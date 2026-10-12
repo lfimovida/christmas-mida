@@ -15,7 +15,7 @@ import { searchKb } from './kb.js';
 import { detect, isCommandText } from './wake.js';
 import { generateReport, reportMarkdown, bestTranscript, transcriptText } from './report.js';
 import { Outbox } from './outbox.js';
-import { request, consumeResponse, mediaUrlAllowed } from './http.js';
+import { request, consumeResponse, mediaUrlResolvedAllowed } from './http.js';
 
 const TERMINAL = new Set(['done', 'fatal', 'cancelled', 'error']);
 const IN_CALL = new Set(['in_call_recording', 'in_call_not_recording']);
@@ -169,7 +169,13 @@ export class Meeting {
             return { status: 'ready', size: st.size, sha256, content_type: contentType };
         }
         data = fs.readFileSync(p);
-        if (kind === 'minutes') data = Buffer.from(reportMarkdown(JSON.parse(data.toString('utf8')), this.meta), 'utf8');
+        if (kind === 'minutes') {
+            try { data = Buffer.from(reportMarkdown(store.readJson(this.sid, 'report.json'), this.meta), 'utf8'); }
+            catch {
+                console.error(`[${this.sid}] invalid minutes artifact preserved`);
+                return { status: 'failed', size: null, sha256: null, content_type: contentType };
+            }
+        }
         if (kind === 'transcript') { const t = bestTranscript(this.sid, this.meta); data = Buffer.from(transcriptText(t.lines), 'utf8'); }
         return { status: 'ready', size: data.length, sha256: crypto.createHash('sha256').update(data).digest('hex'), content_type: contentType };
     }
@@ -584,7 +590,7 @@ export class Meeting {
         const m = recall.mediaUrls(bot);
         if (m.transcript && !this.meta.recallTranscript) {
             try {
-                if (this.deps.fetchMedia === fetch && !mediaUrlAllowed(m.transcript)) throw new Error('media host not allowed');
+                if (this.deps.fetchMedia === fetch && !await mediaUrlResolvedAllowed(m.transcript)) throw new Error('media host not allowed');
                 const res = await request(this.deps.fetchMedia, m.transcript, {}, { timeoutMs: 30000, maxBytes: 16 * 1024 * 1024 });
                 if (res.ok) {
                     const text = await res.text(); if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024) throw new Error('transcript exceeds 16 MiB');
@@ -596,7 +602,7 @@ export class Meeting {
         }
         if (m.video && !this.meta.recording) {
             try {
-                if (this.deps.fetchMedia === fetch && !mediaUrlAllowed(m.video)) throw new Error('media host not allowed');
+                if (this.deps.fetchMedia === fetch && !await mediaUrlResolvedAllowed(m.video)) throw new Error('media host not allowed');
                 await consumeResponse(this.deps.fetchMedia, m.video, {}, { timeoutMs: 30 * 60 * 1000 }, async (res, signal) => {
                 if (res.ok && res.body) {
                     const tmp = store.file(this.sid, 'recording.mp4.part');
@@ -669,12 +675,15 @@ export class Meeting {
     sendMinutes() {
         const r = store.readJson(this.sid, 'report.json');
         if (!r) return;
+        let minutesText;
+        try { minutesText = reportMarkdown(r, this.meta); }
+        catch { console.error(`[${this.sid}] invalid minutes artifact preserved`); return; }
         this.outbox.send('minutes', {
             generation: this.meta.generation || null,
             transcript_ready: !!this.meta.recallTranscript,
             source: r.source,
             title: r.titulo,
-            minutes_text: reportMarkdown(r, this.meta),
+            minutes_text: minutesText,
             summary: r.resumo,
             participants: r.participantes,
             decisions: r.decisoes,

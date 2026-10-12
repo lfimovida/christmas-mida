@@ -30,17 +30,37 @@ export function remove(sid) {
     fs.rmSync(path.join(root(), sid), { recursive: true, force: true });
 }
 export function releaseReceipt(uuid, generation, ack) {
+    if (readRelease(uuid)?.corrupt) throw new Error('release receipt unavailable');
     fs.mkdirSync(releaseRoot(), { recursive: true, mode: 0o700 });
     const safe = String(uuid).replace(/[^a-zA-Z0-9_-]/g, '_');
     writeFileAtomic(path.join(releaseRoot(), `${safe}.json`), JSON.stringify({ uuid, generation, ack, releasedAt: new Date().toISOString() }));
 }
-export function readRelease(uuid) { const p = path.join(releaseRoot(), `${String(uuid).replace(/[^a-zA-Z0-9_-]/g, '_')}.json`); try { return JSON.parse(fs.readFileSync(p, 'utf8')); } catch { return null; } }
+export function readRelease(uuid) {
+    const p = path.join(releaseRoot(), `${String(uuid).replace(/[^a-zA-Z0-9_-]/g, '_')}.json`);
+    if (!fs.existsSync(p)) return null;
+    try {
+        const receipt = JSON.parse(fs.readFileSync(p, 'utf8'));
+        if (!receipt || receipt.uuid !== uuid || !/^[0-9a-f-]{36}$/i.test(receipt.generation || '')
+            || !receipt.ack || typeof receipt.ack !== 'object' || !Number.isFinite(Date.parse(receipt.releasedAt))) throw new Error('invalid receipt');
+        return receipt;
+    } catch { console.error('invalid release receipt preserved'); return { corrupt: true }; }
+}
 
 export function archivedGeneration(sid, generation) {
     checkSid(sid);
     const sessions = path.join(root(), sid, 'sessions');
     if (!fs.existsSync(sessions)) return false;
-    return fs.readdirSync(sessions).some((name) => JSON.parse(fs.readFileSync(path.join(sessions, name, 'meta.json'), 'utf8')).generation === generation);
+    return fs.readdirSync(sessions).some((name) => {
+        try {
+            const meta = JSON.parse(fs.readFileSync(path.join(sessions, name, 'meta.json'), 'utf8'));
+            if (!meta || !/^[0-9a-f-]{36}$/i.test(meta.generation || '')) throw new Error('unknown archived generation');
+            return meta.generation === generation;
+        } catch {
+            // Preserve the damaged session as evidence; it must not prevent other generations.
+            console.error(`[${sid}] invalid archived metadata preserved`);
+            return true; // fail closed: an unknown archived generation must never be reused
+        }
+    });
 }
 
 export function hasMeta(sid) {
@@ -111,11 +131,18 @@ export function readJsonl(sid, name) {
 
 export function readJson(sid, name) {
     const p = file(sid, name);
-    return fs.existsSync(p) ? JSON.parse(fs.readFileSync(p, 'utf8')) : null;
+    if (!fs.existsSync(p)) return null;
+    try { return JSON.parse(fs.readFileSync(p, 'utf8')); }
+    catch { console.error(`[${sid}] invalid ${name} preserved`); return null; }
 }
 
 export function writeJson(sid, name, obj) {
-    writeFileAtomic(file(sid, name), JSON.stringify(obj, null, 2));
+    const p = file(sid, name);
+    if (fs.existsSync(p)) {
+        try { JSON.parse(fs.readFileSync(p, 'utf8')); }
+        catch { throw new Error('existing JSON unavailable; evidence preserved'); }
+    }
+    writeFileAtomic(p, JSON.stringify(obj, null, 2));
 }
 
 export function settingsPath() {

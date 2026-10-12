@@ -82,6 +82,15 @@ export function urlProblem(value) {
     return 'https required';
 }
 
+export function callbackUrlProblem(value) {
+    const problem = urlProblem(value);
+    if (problem) return problem;
+    const u = new URL(value);
+    if (u.protocol === 'http:' && config.allowHttp && LOCAL_HOST.test(u.hostname)) return null;
+    if (u.protocol !== 'https:' || !config.callbackOrigins.includes(u.origin)) return 'callback origin not allowed';
+    return null;
+}
+
 export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     const meetings = new Map(store.loadAllMetas().map((m) => {
         if (!m.botId && m.creation?.status === 'pending') { m.creation = { ...m.creation, status: 'creation_unknown', recoveredAt: new Date().toISOString() }; m.status = 'created'; store.saveMeta(m); }
@@ -235,7 +244,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         const joinProblem = typeof b.join_url === 'string' && !b.join_url.startsWith('https://') ? 'https required' : urlProblem(b.join_url);
         if (joinProblem) errors.join_url = joinProblem; // meeting links are always https, even in local dev
         if (!VARIANTS.includes(b.variant)) errors.variant = `one of ${VARIANTS.join(', ')}`;
-        const cbProblem = urlProblem(b.callback_url);
+        const cbProblem = callbackUrlProblem(b.callback_url);
         if (cbProblem) errors.callback_url = cbProblem;
         if (typeof b.callback_token !== 'string' || !b.callback_token) errors.callback_token = 'required';
         if (b.language != null && !/^[a-z]{2}-[A-Z]{2}$/.test(String(b.language))) errors.language = 'like pt-PT';

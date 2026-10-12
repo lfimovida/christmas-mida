@@ -189,7 +189,7 @@ or `kill -HUP <pid>`. Check that `/healthz` reports `kb_chunks: 643`. Regenerati
 cd tools/mida-meet && npm ci
 node scripts/dev-fake.mjs          # worker on :3000 with FAKE Recall + Azure and a fake platform that prints callbacks
 node server.js                     # the real thing: needs the env above
-docker build -t mida-meet-worker . # image (node:20-alpine, HEALTHCHECK on /healthz)
+docker build -t mida-meet-worker . # image (node:24-alpine, HEALTHCHECK on /healthz)
 ```
 
 `scripts/dev-fake.mjs` prints ready-to-paste `curl` commands (create, then `simulate`); bots walk to
@@ -215,3 +215,44 @@ abrupt termination, replay/outbox recovery, ambiguous creation and automatic min
 
 Phase 1 is a local checkpoint. It does not authorize shared infrastructure, provider calls, real meetings
 or a deployment. The implementation report records remaining findings and the NOT READY decision.
+
+## Phase 2: destinations and recovery
+
+Real callbacks require `MIDA_MEET_CALLBACK_ORIGINS`: comma-separated exact HTTPS origins of the approved
+platform (scheme and host, no path). Real downloads require `MIDA_MEET_MEDIA_HOSTS`: comma-separated exact
+approved media hostnames, without wildcards. Missing lists fail closed. Neither list is automatically
+learned from a callback or provider response. Approve the actual Recall EU storage hosts before activation.
+The configured Recall and Azure HTTPS origins are also allowed for their API calls.
+
+Application HTTP calls resolve DNS within the existing deadline, reject mixed public/private answers,
+and pin the socket lookup to the checked addresses. TLS verifies the original hostname; redirects are
+refused and bodies retain their existing limits. `MIDA_MEET_ALLOW_HTTP=1` permits only loopback HTTP
+for local fakes. Injected test fetch implementations make no provider calls. Speech SDK traffic does
+not use this HTTP transport: operational egress policy still needs to cover Speech, Recall-side meeting
+downloads, proxy logs and approved DNS/network routes. This is not infrastructure validation.
+
+Corrupt metadata, archived generation identities, release receipts, outbox and JSON artifacts must stay
+preserved. A damaged archive blocks recreation of that meeting, not unrelated meetings. Damaged release
+receipts block UUID reuse. Invalid minutes produce a failed manifest entry instead of a content-bearing
+parse error; JSON writers refuse to replace an invalid existing JSON file. Failed atomic publication
+keeps the old file and temporary evidence. Alerts contain identifiers and fixed messages, never content.
+
+Recovery requires an operator-approved offline copy of the affected directory and metadata-only
+inventory. Validate UUID, generation, bot metadata and artifact hashes against independent evidence;
+repair into a separate directory, validate with fakes, then authorize replacement. Do not remove the
+damaged file to clear a guard, generate a new bot blindly, or manufacture an ACK. Unknown historic
+generations require a coordinated mapping/rollout; automatic generation assignment is unsafe.
+
+Release removes the whole meeting directory, including archived generations, temporary files and
+outbox, only after the existing ACK gate. The UUID release tombstone holds metadata, not meeting content;
+its maximum lifetime and backup treatment remain to be approved. A missing ACK can still prevent TTL
+deletion: unresolved copy/absence proofs must be monitored and reconciled, not bypassed. Platform purge
+now covers recognized old recording/transcript copies and `.part` files even when current paths are null.
+Backup snapshots, orphan directories without a DB row, unknown legacy filenames and provider copies
+require a separate inventory and authorized cleanup. No remote deletion/compliance claim follows from
+these local tests. Atas (including previous_minutes) retain the existing indefinite policy.
+
+`test/egress.test.mjs` covers destination lists, private/mapped DNS, socket pinning, DNS abort and local
+redirect/204/body limits. `test/store-phase2.test.mjs` covers corrupt receipts/reports/archives, isolated
+API use, failed publication and complete directory release. See `docs/lf-100512-phase2-validation.md`
+in the repository for results, remaining blockers and the historical rollout strategy.

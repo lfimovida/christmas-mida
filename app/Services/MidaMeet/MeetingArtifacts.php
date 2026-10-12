@@ -248,6 +248,23 @@ class MeetingArtifacts
         return true;
     }
 
+    /** Include superseded hashes, generations and interrupted transfers, but keep minutes. */
+    public function deleteCopies(MidaMeeting $meeting, string $kind): bool
+    {
+        $deleted = true;
+        foreach (Storage::disk(self::DISK)->allFiles($meeting->storageDir()) as $path) {
+            $name = basename($path);
+            $pattern = $kind === 'recording'
+                ? '/^recording(?:-[a-f0-9]{64})?\.(?:mp4|webm)(?:\.[a-f0-9-]{36}\.part|\.part)?$/D'
+                : '/^transcript(?:-[a-f0-9]{64})?\.(?:txt|json)(?:\.[a-f0-9-]{36}\.part|\.part)?$/D';
+            if (preg_match($pattern, $name) && ! $this->deleteFile($path)) {
+                $deleted = false;
+            }
+        }
+
+        return $deleted;
+    }
+
     private function extension(string $kind, string $type): string
     {
         return $kind === 'recording' ? (str_contains($type, 'webm') ? '.webm' : '.mp4')

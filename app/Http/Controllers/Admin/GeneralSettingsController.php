@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
 use App\Models\Role;
+use App\Support\MidaMeetingAccess;
 use App\Support\ProcessEmailAccess;
 use App\Support\VisibilityScope;
 use Illuminate\Http\Request;
@@ -19,7 +20,7 @@ class GeneralSettingsController extends Controller
     private function checkAccess(): void
     {
         $user = auth()->user();
-        if (!$user || !$user->hasRole(['CEO', 'SuperAdmin'])) {
+        if (! $user || ! $user->hasRole(['CEO', 'SuperAdmin'])) {
             abort(403, 'Apenas o CEO tem acesso a esta página.');
         }
     }
@@ -61,6 +62,9 @@ class GeneralSettingsController extends Controller
                     ->map(fn ($r) => ['name' => $r->name, 'label' => $r->display_name ?: $r->name])
                     ->values(),
                 'current' => ProcessEmailAccess::visibleRoles(),
+            ],
+            'midaMeetingsAccess' => [
+                'current' => MidaMeetingAccess::roles(),
             ],
             'visibilityScope' => [
                 'roles' => collect(VisibilityScope::ROLES)
@@ -199,7 +203,7 @@ class GeneralSettingsController extends Controller
         GeneralSetting::setValue('cc_upload_mandatory_funding', $validated['cc_upload_mandatory_funding']);
 
         if (isset($validated['vh_default_euribor'])) {
-            GeneralSetting::setValue('vh_default_euribor', (string)$validated['vh_default_euribor']);
+            GeneralSetting::setValue('vh_default_euribor', (string) $validated['vh_default_euribor']);
         }
 
         foreach (['life_quote_itp60', 'life_quote_doencas_graves', 'life_quote_update_capital'] as $lifeKey) {
@@ -252,4 +256,3 @@ class GeneralSettingsController extends Controller
         }
     }
 }
-

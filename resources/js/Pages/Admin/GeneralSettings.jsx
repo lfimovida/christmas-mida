@@ -7,7 +7,7 @@ import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
 import { useEffect } from "react";
 
-export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null }) {
+export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null }) {
     const { flash } = usePage().props;
 
     const { data, setData, post, processing, errors } = useForm({
@@ -36,9 +36,9 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
             : ['CEO', 'SuperAdmin', 'MarketingDirector'],
         // LF-100512 — quem abre «Reuniões da Mida». Vazia = ninguém; o default
         // do servidor (MidaMeetingAccess::DEFAULT_ROLES) é só o CEO.
-        mida_meetings_access_roles: Array.isArray(settings?.mida_meetings_access_roles?.value)
-            ? settings.mida_meetings_access_roles.value
-            : ['CEO'],
+        mida_meetings_access_roles: Array.isArray(midaMeetingsAccess?.current)
+            ? midaMeetingsAccess.current
+            : (Array.isArray(settings?.mida_meetings_access_roles?.value) ? settings.mida_meetings_access_roles.value : ['CEO']),
         // LF-100309 — âmbito de visibilidade por cargo (papel => valor). O
         // servidor manda o que está em vigor, já com os valores por omissão.
         visibility_scope: { ...(visibilityScope?.current ?? {}) },

@@ -96,6 +96,7 @@ export async function generateReport(sid, meta, { chat = azureChat } = {}) {
 }
 
 export function reportMarkdown(r, meta) {
+    if (!r || !['participantes', 'decisoes', 'tarefas', 'questoes_em_aberto'].every((key) => Array.isArray(r[key]))) throw new Error('minutes artifact unavailable');
     const li = (xs) => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : '- (nenhuma)');
     const tasks = r.tarefas.length
         ? r.tarefas.map((t) => `- ${t.tarefa} — ${t.responsavel || 'responsável por definir'}${t.prazo ? ` (prazo: ${t.prazo})` : ''}`).join('\n')

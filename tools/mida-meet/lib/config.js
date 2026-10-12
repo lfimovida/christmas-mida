@@ -1,6 +1,7 @@
 // All configuration comes from the environment (README.md lists every variable). Nothing secret has a default.
 const env = (k, d = '') => process.env[k] ?? d;
 const flag = (k) => env(k).trim() === '1';
+const list = (k) => env(k).split(',').map((v) => v.trim().replace(/\/$/, '')).filter(Boolean);
 // A blank variable (Coolify keeps empty ones) means "unset": Number('') would be 0 and turn polling off,
 // remove retry delays or pick a random port. Non-numeric or negative values also fall back to the default.
 export const num = (k, d) => {
@@ -58,6 +59,8 @@ export const config = {
     maxMeetings: num('MIDA_MEET_MAX_MEETINGS', 5),
     // http:// callback/join URLs only for 127.0.0.1/localhost, and only with this flag (local dev, tests).
     allowHttp: flag('MIDA_MEET_ALLOW_HTTP'),
+    callbackOrigins: list('MIDA_MEET_CALLBACK_ORIGINS'),
+    mediaHosts: list('MIDA_MEET_MEDIA_HOSTS'),
     pollMs: num('MIDA_MEET_POLL_MS', 20000), // 0 = no automatic Recall polling (tests drive it by hand)
     // After Recall says "done", wait this long for its pt transcript before writing the minutes from live STT.
     transcriptWaitMs: num('MIDA_MEET_TRANSCRIPT_WAIT_MS', 20 * 60 * 1000),

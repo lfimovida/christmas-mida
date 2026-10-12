@@ -908,7 +908,9 @@ class RgpdRetentionInventoryTest extends TestCase
      */
     private const MIDA_MEETINGS_RETENTION = [
         "Schedule::command('mida-meetings:purge')->dailyAt(" => 'routes/console.php',
-        "\$endedBefore(\$finished(),\$recordingCutoff)->whereNotNull('recording_path')" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        "\$endedBefore(\$finished(),\$recordingCutoff)" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        "\$artifacts->deleteCopies(\$m, 'recording')" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        "\$artifacts->deleteCopies(\$m, 'transcript')" => 'app/Console/Commands/PurgeMidaMeetings.php',
         "\$endedBefore(\$finished(),\$transcriptCutoff)" => 'app/Console/Commands/PurgeMidaMeetings.php',
         "\$counts['events']+=\$events->delete();" => 'app/Console/Commands/PurgeMidaMeetings.php',
     ];

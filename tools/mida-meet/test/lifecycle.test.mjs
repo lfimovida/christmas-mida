@@ -250,7 +250,11 @@ test('URLs: https only (http just for localhost with the dev flag), never link-l
     } finally {
         cfg.allowHttp = true;
     }
-    assert.equal((await create(u, { callback_url: 'https://platform.test/api/mida-meet/meetings/x' })).status, 201);
+    const origins = cfg.callbackOrigins;
+    cfg.callbackOrigins = ['https://platform.test'];
+    try {
+        assert.equal((await create(u, { callback_url: 'https://platform.test/api/mida-meet/meetings/x' })).status, 201);
+    } finally { cfg.callbackOrigins = origins; }
 });
 
 test('capacity: one create over MIDA_MEET_MAX_MEETINGS active meetings → 503', async () => {

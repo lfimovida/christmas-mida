@@ -18,6 +18,7 @@
 import fs from 'node:fs';
 import * as store from './store.js';
 import { request } from './http.js';
+import { config } from './config.js';
 
 export const MAX_EVENT_TEXT = 2000;
 const log = (sid, msg) => console.log(`[${new Date().toISOString()}] [${sid}] outbox: ${msg}`);
@@ -172,6 +173,8 @@ export class Outbox {
     async post(item) {
         try {
             const target = new URL(this.url);
+            const local = target.protocol === 'http:' && config.allowHttp && /^(localhost|127\.0\.0\.1)$/.test(target.hostname);
+            if (this.fetch === globalThis.fetch && !local && (target.protocol !== 'https:' || !config.callbackOrigins.includes(target.origin))) throw new Error('callback origin not allowed');
             target.pathname = `${target.pathname.replace(/\/$/, '')}/${item.type}`;
             const res = await request(this.fetch, target.href, {
                 method: 'POST',

@@ -7,7 +7,6 @@ use App\Models\MidaMeetingEvent;
 use App\Services\MidaMeet\MeetingArtifacts;
 use App\Services\MidaMeet\MeetingLock;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 
 /**
  * LF-100512 — a retenção das reuniões da Mida (inventário RGPD), diária.
@@ -58,18 +57,21 @@ class PurgeMidaMeetings extends Command
             ->orWhere(fn ($q) => $q->whereNull('ended_at')->where('created_at', '<', $cutoff)));
 
         // 1. Gravações.
-        $endedBefore($finished(), $recordingCutoff)->whereNotNull('recording_path')
-            ->eachById(function (MidaMeeting $m) use ($artifacts, $dry, &$counts) {
+        $endedBefore($finished(), $recordingCutoff)
+            ->eachById(function (MidaMeeting $m) use ($artifacts, $dry, &$counts, $recordingCutoff, $stuckCutoff) {
                 if ($dry) {
-                    $counts['recordings']++;
+                    $counts['recordings'] += $m->recording_path ? 1 : 0;
 
                     return;
                 }
-                MeetingLock::run($m->id, function () use ($m, $artifacts, &$counts) {
+                MeetingLock::run($m->id, function () use ($m, $artifacts, &$counts, $recordingCutoff, $stuckCutoff) {
                     $m->refresh();
-                    if ($artifacts->deleteFile($m->recording_path)) {
+                    if (! $this->eligible($m, $recordingCutoff, $stuckCutoff)) {
+                        return;
+                    }
+                    if ($artifacts->deleteCopies($m, 'recording') && $artifacts->deleteFile($m->recording_path)) {
+                        $counts['recordings'] += $m->recording_path ? 1 : 0;
                         $m->forceFill(['recording_path' => null])->save();
-                        $counts['recordings']++;
                     } else {
                         $counts['kept']++;
                     }
@@ -78,14 +80,12 @@ class PurgeMidaMeetings extends Command
 
         // 2. Transcrições, eventos, participantes e o link da reunião.
         $endedBefore($finished(), $transcriptCutoff)
-            ->where(fn ($q) => $q->whereNotNull('transcript_path')
-                ->orWhereNotNull('join_url')
-                ->orWhereNotNull('participants')
-                ->orWhereExists(fn ($e) => $e->select(DB::raw(1))->from('mida_meeting_events')
-                    ->whereColumn('mida_meeting_events.meeting_id', 'mida_meetings.id')))
-            ->eachById(function (MidaMeeting $m) use ($artifacts, $dry, &$counts) {
-                MeetingLock::run($m->id, function () use ($m, $artifacts, $dry, &$counts) {
+            ->eachById(function (MidaMeeting $m) use ($artifacts, $dry, &$counts, $transcriptCutoff, $stuckCutoff) {
+                MeetingLock::run($m->id, function () use ($m, $artifacts, $dry, &$counts, $transcriptCutoff, $stuckCutoff) {
                     $m->refresh();
+                    if (! $this->eligible($m, $transcriptCutoff, $stuckCutoff)) {
+                        return;
+                    }
                     $events = MidaMeetingEvent::where('meeting_id', $m->id);
                     if ($dry) {
                         $counts['transcripts'] += $m->transcript_path ? 1 : 0;
@@ -99,16 +99,13 @@ class PurgeMidaMeetings extends Command
                     $counts['events'] += $events->delete();
                     // Os nomes dos participantes são da reunião como a transcrição.
                     $fill = ['join_url' => null, 'participants' => null];
-                    if ($m->transcript_path) {
-                        if ($artifacts->deleteFile($m->transcript_path)) {
-                            $fill['transcript_path'] = null;
-                            $counts['transcripts']++;
-                        } else {
-                            $counts['kept']++;
-                        }
+                    if ($artifacts->deleteCopies($m, 'transcript') && $artifacts->deleteFile($m->transcript_path)) {
+                        $counts['transcripts'] += $m->transcript_path ? 1 : 0;
+                        $fill['transcript_path'] = null;
+                    } else {
+                        $counts['kept']++;
                     }
                     $m->forceFill($fill)->save();
-                    $m->forceFill(['data_purged_at' => now()])->save();
                 });
             });
 
@@ -119,5 +116,11 @@ class PurgeMidaMeetings extends Command
         ));
 
         return self::SUCCESS;
+    }
+
+    private function eligible(MidaMeeting $meeting, $cutoff, $stuckCutoff): bool
+    {
+        return ($meeting->isFinished() || $meeting->created_at->lt($stuckCutoff))
+            && ($meeting->ended_at ?? $meeting->created_at)->lt($cutoff);
     }
 }
