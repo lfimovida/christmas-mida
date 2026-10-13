@@ -13,8 +13,8 @@ use Symfony\Component\Mailer\Exception\TransportException;
  */
 final class MailServerUnavailable extends TransportException
 {
-    public function __construct(public readonly ?string $downUntil = null)
+    public function __construct(public readonly ?string $downUntil = null, ?string $reason = null)
     {
-        parent::__construct(MailCircuitBreaker::REASON);
+        parent::__construct($reason ?? MailCircuitBreaker::REASON);
     }
 }

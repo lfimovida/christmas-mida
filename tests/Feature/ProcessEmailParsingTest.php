@@ -95,8 +95,10 @@ class ProcessEmailParsingTest extends TestCase
     {
         $this->assertSame('auth', ImapClient::loginFailureKind('NO [AUTHENTICATIONFAILED] Authentication failed.'));
         $this->assertSame('auth', ImapClient::loginFailureKind('NO Authentication failed.'));
-        $this->assertSame('connection', ImapClient::loginFailureKind('NO [UNAVAILABLE] Temporary authentication failure.'));
+        // LF-100519: [UNAVAILABLE] is what the poller hammered until the IP was banned.
+        $this->assertSame('auth', ImapClient::loginFailureKind('NO [UNAVAILABLE] Temporary authentication failure.'));
         $this->assertSame('connection', ImapClient::loginFailureKind('NO [SERVERBUG] Internal error'));
+        $this->assertSame('connection', ImapClient::loginFailureKind('NO [INUSE] Mailbox in use'));
     }
 
     public function test_imap_values_with_line_breaks_are_refused_before_reaching_the_server(): void
