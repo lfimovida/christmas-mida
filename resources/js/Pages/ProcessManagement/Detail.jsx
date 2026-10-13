@@ -601,6 +601,21 @@ function RgpdConsentProofModal({ consent, onClose }) {
                             )}
                         </>
                     )}
+                    {/* LF-1494: a type whose documents are paused has no list yet;
+                        the section stays so the proof keeps its numbering. */}
+                    {!(Array.isArray(proof.documents) && proof.documents.length > 0) && proof.documents_paused && (
+                        <>
+                            <h4 className="text-base font-bold">5. Inventário de Documentos Abrangidos</h4>
+                            <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+                                <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">
+                                    Documentos Abrangidos
+                                </div>
+                                <p className="px-5 py-3.5 text-sm text-gray-500">
+                                    A lista de documentos será indicada pela gestora de crédito quando o banco a enviar.
+                                </p>
+                            </div>
+                        </>
+                    )}
 
                     {/* 6. Salvaguarda Legal e Direitos */}
                     {/* Retention is stated as POLICY (per the Política de

@@ -2604,10 +2604,16 @@ class ProcessManagementController extends Controller
                 ->first();
         }
 
+        // LF-1494: a company process is known by its company, not by its
+        // first managing partner.
+        $companyName = \App\Support\FinancingType::isCompany($proposal->proposalDetails?->financing_type)
+            ? $proposal->proposalDetails?->company_name
+            : null;
+
         return [
             'id' => $proposal->id,
             'processId' => $proposal->number ?? (string)$proposal->id,
-            'clientName' => $firstHolder ? $firstHolder->name : 'N/A',
+            'clientName' => $companyName ?: ($firstHolder ? $firstHolder->name : 'N/A'),
             'gcNumber' => $proposal->number ?? 'N/A',
             // null (not 'N/A') when there is no creator: the process came in through
             // the public website, and the cards say so explicitly.
@@ -4690,6 +4696,8 @@ class ProcessManagementController extends Controller
                             : [],
                         'docs_submitted' => $proposal->docs_submitted_at !== null,
                         'docs_submitted_at_formatted' => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
+                        // LF-1494: section 5 says the list is still to come.
+                        'documents_paused' => \App\Support\FinancingType::documentsPaused($financingType),
                     ] : null;
 
                     return [

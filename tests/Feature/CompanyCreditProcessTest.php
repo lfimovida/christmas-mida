@@ -369,6 +369,22 @@ class CompanyCreditProcessTest extends TestCase
         $this->assertSame('Sócio-gerente 2', $rows->firstWhere('account_holder_id', $consents[1]->account_holder_id)['holder_label']);
     }
 
+    public function test_the_stage_list_shows_the_company(): void
+    {
+        $proposal = $this->makeCompanyProcess(2);
+
+        $names = function (array $query) {
+            $response = $this->actingAs($this->creditManager)->get(route('process.stage', ['stage' => 'RGPD enviado'] + $query));
+            $response->assertOk();
+
+            return collect($response->viewData('page')['props']['proposals'] ?? [])->pluck('clientName', 'id')->all();
+        };
+
+        // The board's search box filters on this name, so it finds the company too.
+        $this->assertSame('Construções Ribeiro, Lda', $names([])[$proposal->id] ?? null,
+            'the card names the company, not the first managing partner');
+    }
+
     public function test_the_process_mailbox_numbers_the_managing_partners(): void
     {
         $proposal = $this->makeCompanyProcess(3);
@@ -387,6 +403,7 @@ class CompanyCreditProcessTest extends TestCase
         $row = collect($this->detailProps($proposal)['rgpdConsentsByHolder'])->first();
         $this->assertSame([], $row['proof']['documents'],
             'the proof sent to banks must not list another type\'s documents (CC, IRS, recibos…)');
+        $this->assertTrue($row['proof']['documents_paused'], 'section 5 says the list is still to come');
     }
 
     public function test_the_rgpd_is_complete_only_when_every_partner_signed_and_no_document_request_goes_out(): void
