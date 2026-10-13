@@ -286,6 +286,28 @@ class CompanyCreditProcessTest extends TestCase
         $this->assertSame(4, ProposalRgpdConsent::where('proposal_id', $proposal->id)->whereNotNull('sent_at')->count());
     }
 
+    public function test_removing_a_partner_added_mid_process_takes_their_name_out_of_the_history(): void
+    {
+        $proposal = $this->makeCompanyProcess(2);
+
+        $this->actingAs($this->creditManager)->post(route('process.add-holder', ['proposalId' => $proposal->id]), [
+            'name'       => 'Dora Quintela',
+            'email'      => 'dora@ribeiro.pt',
+            'phone'      => '913333333',
+            'birth_date' => '1985-02-02',
+        ])->assertSessionHasNoErrors();
+        $added = AccountHolder::where('email', 'dora@ribeiro.pt')->firstOrFail();
+        $this->assertTrue(\App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', 'Sócio-gerente adicionado: Dora Quintela (dora@ribeiro.pt).%')->exists());
+
+        \App\Services\SecondHolderService::remove($proposal->fresh(), $added->fresh(), $this->creditManager);
+
+        $history = \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->pluck('description')->implode("\n");
+        $this->assertStringNotContainsString('Dora Quintela', $history);
+        $this->assertStringNotContainsString('dora@ribeiro.pt', $history);
+        $this->assertStringContainsString('Sócio-gerente adicionado: ' . RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $history);
+    }
+
     public function test_a_private_person_process_still_stops_at_two_holders(): void
     {
         $proposal = $this->makeCompanyProcess(2);

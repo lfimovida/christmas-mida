@@ -386,17 +386,27 @@ class SecondHolderService
             ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($name)])
             ->exists();
 
-        $addLine = $name !== '' && $email !== ''
-            ? '2.º titular adicionado: ' . $name . ' (' . $email . ').'
-            : null;
+        // LF-1494: a managing partner's add line opens with «Sócio-gerente
+        // adicionado:» (historyDescription), not «2.º titular adicionado:».
+        $addPrefixes = ['2.º titular adicionado: ', 'Sócio-gerente adicionado: '];
         $replyPrefix = $name !== '' ? $name . ' respondeu ao email «' : null;
 
-        $scrubHistory = function (?string $text) use ($scrubEmail, $addLine, $replyPrefix, $name, $placeholder, $homonym) {
+        $scrubHistory = function (?string $text) use ($scrubEmail, $addPrefixes, $replyPrefix, $name, $email, $placeholder, $homonym) {
             if ($text === null) {
                 return $text;
             }
-            if ($addLine !== null && str_starts_with($text, $addLine)) {
-                $text = '2.º titular adicionado: ' . $placeholder . ' (' . $placeholder . ').' . substr($text, strlen($addLine));
+            $addPrefix = null;
+            if ($name !== '' && $email !== '') {
+                foreach ($addPrefixes as $prefix) {
+                    if (str_starts_with($text, $prefix . $name . ' (' . $email . ').')) {
+                        $addPrefix = $prefix;
+                        break;
+                    }
+                }
+            }
+            if ($addPrefix !== null) {
+                $addLine = $addPrefix . $name . ' (' . $email . ').';
+                $text = $addPrefix . $placeholder . ' (' . $placeholder . ').' . substr($text, strlen($addLine));
             } elseif (!$homonym && $replyPrefix !== null && str_starts_with($text, $replyPrefix)) {
                 $text = $placeholder . substr($text, strlen($name));
             }
