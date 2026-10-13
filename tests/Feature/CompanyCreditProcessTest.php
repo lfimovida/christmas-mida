@@ -425,7 +425,7 @@ class CompanyCreditProcessTest extends TestCase
 
         $this->actingAs($this->creditManager)
             ->post(route('process.docs-request.resend', ['proposalId' => $proposal->id]))
-            ->assertSessionHasErrors('docs_resend');
+            ->assertSessionHasErrors(['docs_resend' => 'Ainda não há lista de documentos para o «Crédito Empresarial (Hipotecário)»: o pedido de documentos fica em pausa até o banco a enviar.']);
         $this->assertNull($proposal->fresh()->docs_request_token);
     }
 
