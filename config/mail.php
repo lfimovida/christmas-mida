@@ -55,6 +55,12 @@ return [
             // a leitura da resposta ao DATA conta, e anexos de ~15 MB num relay que analisa conteúdo
             // demoram a ser aceites (um erro falso levaria a reenvio duplicado).
             'timeout' => max(1, (int) EnvDefault::get('MAIL_TIMEOUT', 15)),
+            // LF-100519: um só método de autenticação por envio (login, plain,
+            // cram-md5, xoauth2). O Symfony tentava todos os que o servidor
+            // anuncia, e cada tentativa recusada conta para o banimento do IP
+            // pelo alojamento (5 numa hora). Vale também para o SMTP das caixas
+            // das gestoras (ProcessEmailSender::smtpConfig).
+            'auth_mode' => EnvDefault::get('MAIL_AUTH_MODE', \App\Support\SmtpAuthMode::DEFAULT),
             'local_domain' => env('MAIL_EHLO_DOMAIN', parse_url(env('APP_URL', 'http://localhost'), PHP_URL_HOST)),
         ],
 
