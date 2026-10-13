@@ -110,6 +110,19 @@ class ProcessManagementController extends Controller
         if ($newStage === 'Banco Selecionado' && !empty($proposal->selected_bank_name)) {
             return;
         }
+        // LF-1494: jumping to «Simulação banco» before the documentation was
+        // approved skips the documents phase. Only a financing type whose
+        // documents are paused (no list from the bank yet) may do it; the RGPD
+        // of every holder is still required (ensureRgpdConsentAllowsStage).
+        if ($newStage === 'Simulação banco'
+            && in_array($proposal->stage, ['Novo', 'RGPD enviado', 'RGPD Submetido', 'Documentos requisitados', 'Documentos em validação'], true)) {
+            $proposal->loadProposalDetails();
+            if (!\App\Support\FinancingType::documentsPaused($proposal->proposalDetails?->financing_type)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'stage' => 'A «Simulação banco» só chega depois de a documentação do cliente ser aprovada.',
+                ]);
+            }
+        }
         if (array_key_exists($newStage, self::AUTO_MANAGED_STAGES)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => self::AUTO_MANAGED_STAGES[$newStage],

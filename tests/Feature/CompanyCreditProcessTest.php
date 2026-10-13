@@ -544,4 +544,54 @@ class CompanyCreditProcessTest extends TestCase
 
         $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
     }
+
+    // ——— Moving on without documents (13/10) ———
+
+    public function test_with_every_partner_signed_the_credit_manager_moves_straight_to_simulacao_banco(): void
+    {
+        $proposal = $this->makeCompanyProcess(2);
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->update(['signed_at' => now()]);
+
+        $this->actingAs($this->creditManager)
+            ->patchJson(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Simulação banco'])
+            ->assertOk();
+        $this->assertSame('Simulação banco', $proposal->fresh()->stage);
+    }
+
+    public function test_the_jump_waits_for_every_partner_to_sign(): void
+    {
+        $proposal = $this->makeCompanyProcess(2);
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->orderBy('id')->limit(1)->update(['signed_at' => now()]);
+
+        $this->actingAs($this->creditManager)
+            ->patchJson(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Simulação banco'])
+            ->assertStatus(422);
+        $this->assertSame('RGPD enviado', $proposal->fresh()->stage);
+    }
+
+    public function test_the_documents_stages_stay_locked_for_the_company_type(): void
+    {
+        $proposal = $this->makeCompanyProcess(1);
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->update(['signed_at' => now()]);
+
+        foreach (['Documentos requisitados', 'Documentos Aprovados'] as $stage) {
+            $this->actingAs($this->creditManager)
+                ->patchJson(route('process.update-stage', ['id' => $proposal->id]), ['stage' => $stage])
+                ->assertStatus(422);
+        }
+        $this->assertSame('RGPD enviado', $proposal->fresh()->stage);
+    }
+
+    public function test_other_types_still_cannot_skip_the_documents_to_simulacao_banco(): void
+    {
+        $proposal = $this->makeCompanyProcess(1);
+        FundingProposal::where('proposal_id', $proposal->id)->update(['financing_type' => 'Nova Aquisição']);
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->update(['signed_at' => now()]);
+
+        $this->actingAs($this->creditManager)
+            ->patchJson(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Simulação banco'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['stage' => 'A «Simulação banco» só chega depois de a documentação do cliente ser aprovada.']);
+        $this->assertSame('RGPD enviado', $proposal->fresh()->stage);
+    }
 }
