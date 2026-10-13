@@ -1369,20 +1369,29 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
     } : {};
     const unlockedByPausedDocs = (stage) => documentsPaused && rgpdComplete && stage === "Simulação banco";
 
-    const pausedNotice = documentsPaused ? (
+    // One notice only (Ricardo, 13/10): once every partner has signed and the
+    // process still sits in «RGPD enviado», the same block turns green and
+    // carries the «RGPD completo» message; there is no second banner above
+    // the partner cards.
+    const readyToJump = documentsPaused && rgpdComplete && anchorStage === "RGPD enviado";
+    const pausedNotice = !documentsPaused ? null : readyToJump ? (
+        <div className="mb-6 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800" role="status">
+            <p className="font-bold">RGPD completo — todos os sócios-gerentes assinaram.</p>
+            <p className="mt-1">
+                Ainda não há lista de documentos do banco para este tipo, por isso não foi enviado nenhum pedido de
+                documentos: <strong>podes passar o processo diretamente para «Simulação banco»</strong>.
+            </p>
+        </div>
+    ) : (
         <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="note">
             <p className="font-bold">Documentos em pausa neste tipo de financiamento</p>
             <p className="mt-1">
                 Ainda não sabemos que documentos o banco pede para o «Crédito Empresarial (Hipotecário)», por isso a
                 plataforma não pede nenhum ao cliente e as etapas de documentos ficam bloqueadas.
-                {!rgpdComplete
-                    ? <> Quando todos os sócios-gerentes assinarem o RGPD, podes passar o processo diretamente para «Simulação banco».</>
-                    : (anchorStage === "RGPD enviado"
-                        ? <> O RGPD está completo: <strong>podes passar o processo diretamente para «Simulação banco»</strong>.</>
-                        : null)}
+                {!rgpdComplete && <> Quando todos os sócios-gerentes assinarem o RGPD, podes passar o processo diretamente para «Simulação banco».</>}
             </p>
         </div>
-    ) : null;
+    );
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
@@ -9049,16 +9058,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {/* Holders Section - Hide for Coordinator */}
                         {!isCoordinator && (
                             <section className="mb-6 sm:mb-8">
-                                {companyRgpdComplete && currentStage === 'RGPD enviado' && (
-                                    <div className="mb-4 sm:mb-6 rounded-2xl border border-green-200 bg-green-50 px-4 py-3 sm:px-6 sm:py-4 text-sm text-green-800" role="status">
-                                        <p className="font-bold">RGPD completo — todos os sócios-gerentes assinaram.</p>
-                                        <p className="mt-1">
-                                            Ainda não há lista de documentos do banco para este tipo, por isso não foi enviado nenhum
-                                            pedido de documentos. Quando estiveres pronta, passa o processo para «Simulação banco»
-                                            no cartão da etapa.
-                                        </p>
-                                    </div>
-                                )}
                                 <div className="flex flex-col gap-4 sm:gap-6">
                                     <div className="flex flex-col gap-2" id={holder1Data.id ? `holder-${holder1Data.id}` : undefined}>
                                         <HolderCard
