@@ -612,4 +612,12 @@ class CompanyCreditProcessTest extends TestCase
         $private = view('emails.notifications.rgpd-consent-confirmed', ['data' => ['client_name' => 'João', 'remaining_signatures' => 1]])->render();
         $this->assertStringContainsString('restantes titulares', $private);
     }
+
+    public function test_the_staff_email_type_has_a_neutral_name(): void
+    {
+        $this->assertSame(
+            'RGPD Assinado por Todos (Notificação ao Staff)',
+            \App\Models\EmailNotificationType::where('key', 'funding_rgpd_signed')->value('name')
+        );
+    }
 }
