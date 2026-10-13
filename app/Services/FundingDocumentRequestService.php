@@ -54,6 +54,17 @@ class FundingDocumentRequestService
             return false;
         }
 
+        // LF-1494: no document list yet for this type (the bank has not sent
+        // it). Nothing goes out, property documents included, and the process
+        // stays where it is; the credit team moves it on by hand.
+        if (\App\Support\FinancingType::documentsPaused($details->financing_type)) {
+            Log::info('Docs request skipped — documents paused for this financing type', [
+                'proposal_id'    => $proposal->id,
+                'financing_type' => $details->financing_type,
+            ]);
+            return false;
+        }
+
         $firstHolder = $details->accountHolders()->where('first_holder', true)->first()
             ?? $details->accountHolders()->first();
 

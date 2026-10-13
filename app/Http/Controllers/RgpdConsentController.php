@@ -94,6 +94,12 @@ class RgpdConsentController extends Controller
             // cidadão, comprovativos de rendimento…». Mesma fonte e mesma lista
             // que os emails do fluxo e a prova de consentimento.
             'scopeDocuments' => ConsentDocumentScope::forProposal($consent->proposal),
+            // LF-1494: on a company process the holder is a managing partner and
+            // the page names the company they sign for. Null otherwise.
+            'company' => \App\Models\ProposalRgpdConsent::companyFor($consent->proposal, $consent),
+            // LF-1494: no document request goes out for this type yet, so the
+            // page must not promise one after signing.
+            'documentsPaused' => \App\Support\FinancingType::documentsPaused($consent->proposal?->proposalDetails?->financing_type),
             // A resposta que o titular deu à caixa de marketing, para a página de
             // confirmação lha poder devolver: até aqui o cliente nunca via, em
             // lado nenhum, o que tinha respondido.
@@ -185,7 +191,14 @@ class RgpdConsentController extends Controller
             // distinct from the pre-feature `null` ("never asked").
             $marketingConsent = $request->boolean('marketing_consent');
 
+            // LF-1494: freeze the company the partner signed for, so the proof
+            // that goes to the banks does not change when the process is edited.
+            $company = \App\Models\ProposalRgpdConsent::companyFor($consent->proposal);
+
             $consent->update([
+                'company_name'         => $company['name'] ?? null,
+                'company_nif'          => $company['nif'] ?? null,
+                'company_email'        => $company['email'] ?? null,
                 'client_name'          => $validated['name'],
                 'client_email'         => $validated['email'],
                 'client_nif'           => $validated['nif'],
@@ -333,6 +346,10 @@ class RgpdConsentController extends Controller
                         // Este email sai DEPOIS da assinatura: «depois de autorizares»
                         // já não se aplica.
                         'scope_note'            => 'Vamos pedir-te estes documentos em breve.',
+                        // LF-1494: the company signed for, and no «pedido de
+                        // documentos em breve» while that type's list is paused.
+                        'company'               => \App\Models\ProposalRgpdConsent::companyFor($proposal, $consent->fresh()),
+                        'documents_paused'      => \App\Support\FinancingType::documentsPaused($details?->financing_type),
                     ],
                     $proposal,
                     $consent->client_email
@@ -385,9 +402,15 @@ class RgpdConsentController extends Controller
                                 'proposal_id'         => $proposal->id,
                                 'proposal_number'     => $proposal->number,
                                 'client_name'         => $firstHolder?->name,
-                                'financing_type'      => $details?->financing_type,
+                                'financing_type'      => \App\Support\FinancingType::isCompany($details?->financing_type)
+                                    ? \App\Support\FinancingType::label($details?->financing_type)
+                                    : $details?->financing_type,
                                 'signed_at_formatted' => now()->format('d-m-Y H:i'),
                                 'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                                // LF-1494: a company process names its company and,
+                                // with documents paused, did not move on by itself.
+                                'company_name'        => \App\Support\FinancingType::isCompany($details?->financing_type) ? $details?->company_name : null,
+                                'documents_paused'    => \App\Support\FinancingType::documentsPaused($details?->financing_type),
                             ],
                             $proposal
                         );
@@ -534,6 +557,8 @@ class RgpdConsentController extends Controller
                         // A refusal by a titular added mid-process refuses HIM,
                         // not the process — the template says so.
                         'reason'          => $isLateAddition ? 'late_addition_explicit' : 'client_explicit',
+                        // LF-1494: a company process adds managing partners, not holders.
+                        'holder_noun'     => \App\Models\ProposalRgpdConsent::companyFor($consent->proposal) ? 'sócio-gerente' : 'titular',
                     ],
                     $consent->proposal,
                     $consent->client_email
@@ -559,6 +584,8 @@ class RgpdConsentController extends Controller
                         'sent_at'         => optional($consent->sent_at)->format('Y-m-d H:i'),
                         'rejected_at'     => optional($consent->fresh()->rejected_at)->format('Y-m-d H:i'),
                         'reason'          => $isLateAddition ? 'late_addition_explicit' : 'client_explicit',
+                        // LF-1494: a company process adds managing partners, not holders.
+                        'holder_noun'     => \App\Models\ProposalRgpdConsent::companyFor($consent->proposal) ? 'sócio-gerente' : 'titular',
                     ],
                     $consent->proposal
                 );

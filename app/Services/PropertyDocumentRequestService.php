@@ -96,6 +96,10 @@ class PropertyDocumentRequestService
         if (! FinancingType::involvesProperty($type)) {
             return 'Este tipo de financiamento (' . FinancingType::label($type) . ') não tem imóvel a avaliar.';
         }
+        // LF-1494: has a property, but no document is asked until the bank's list arrives.
+        if (FinancingType::documentsPaused($type)) {
+            return 'Os documentos do ' . FinancingType::label($type) . ' estão em pausa até o banco enviar a lista.';
+        }
         if (! FundingRequiredDocument::query()->propertySlots()->exists()) {
             return 'A lista dos documentos do imóvel está vazia (Administração → Documentos Exigidos).';
         }

@@ -81,7 +81,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'rgpd_consent_expired': 'Consentimento RGPD Expirado',
             'rgpd_consent_confirmed': 'Consentimento RGPD Aceite',
             'rgpd_consent_rejected': 'Consentimento RGPD Recusado',
-            'funding_rgpd_signed': 'RGPD Assinado por Todos os Titulares',
+            'funding_rgpd_signed': 'RGPD Assinado por Todos',
             'funding_documents_request': 'Pedido de Documentos',
             'funding_documents_reminder': 'Lembrete de Documentos',
             'funding_documents_submitted': 'Documentos em validação',
