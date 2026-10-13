@@ -4244,11 +4244,16 @@ class ProcessManagementController extends Controller
         };
 
         $noteRecipientHolders = \App\Services\WhatsAppService::holdersOf($proposal)->keyBy('id');
+        // LF-1494: «Sócio-gerente N» on a company process, «1.º/2.º titular» otherwise.
+        $holderLabelMap = \App\Support\HolderLabel::forHolders(
+            $noteRecipientHolders,
+            \App\Support\FinancingType::isCompany(\App\Models\FundingProposal::where('proposal_id', $proposal->id)->value('financing_type'))
+        );
         $processNotes = \App\Models\ProcessNote::where('proposal_id', $proposal->id)
             ->with('user')
             ->orderBy('created_at', 'desc')
             ->get()
-            ->map(function ($note) use ($noteRoleInfo, $noteRecipientHolders, $isCoordinator) {
+            ->map(function ($note) use ($noteRoleInfo, $noteRecipientHolders, $isCoordinator, $holderLabelMap) {
                 $info = $noteRoleInfo($note->user);
                 return [
                     'id' => $note->id,
@@ -4258,7 +4263,7 @@ class ProcessManagementController extends Controller
                     // LF-100467: a quem do casal a nota ao cliente foi dirigida.
                     'recipient_label' => ($h = $noteRecipientHolders->get($note->recipient_holder_id))
                         // Coordenadores veem os titulares anonimizados: só o rótulo.
-                        ? (($h->first_holder ? '1.º titular' : '2.º titular') . ($isCoordinator ? '' : ' ' . $h->name))
+                        ? (($holderLabelMap[$h->id] ?? ($h->first_holder ? '1.º titular' : '2.º titular')) . ($isCoordinator ? '' : ' ' . $h->name))
                         : null,
                     'user' => [
                         'id' => $note->user->id,
@@ -5016,7 +5021,7 @@ class ProcessManagementController extends Controller
             // outbound sends (with delivery/read status reconciled from Meta's
             // status webhooks) AND inbound client replies, oldest→newest so the
             // panel reads as a chat thread. Capped at the latest 200 messages.
-            'whatsappLogs' => (function () use ($proposal, $isCoordinator, $canViewDocuments) {
+            'whatsappLogs' => (function () use ($proposal, $isCoordinator, $canViewDocuments, $holderLabelMap) {
                 $messages = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
                     ->orderByDesc('created_at')
                     ->orderByDesc('id')
@@ -5088,7 +5093,7 @@ class ProcessManagementController extends Controller
                     'holder_label'      => ($h = $holders->get($m->account_holder_id))
                         ? (($m->direction === 'inbound' && \App\Services\WhatsAppService::sharesPhoneWithAnotherHolder($processHolders, $h))
                             ? 'Titular 1/2 (número partilhado)'
-                            : ($h->first_holder ? '1.º titular' : '2.º titular'))
+                            : ($holderLabelMap[$h->id] ?? ($h->first_holder ? '1.º titular' : '2.º titular')))
                         : null,
                     'holder_name'       => ($isCoordinator || ($m->direction === 'inbound' && ($h = $holders->get($m->account_holder_id)) && \App\Services\WhatsAppService::sharesPhoneWithAnotherHolder($processHolders, $h)))
                         ? null
@@ -5105,7 +5110,7 @@ class ProcessManagementController extends Controller
             // sent right now (Meta's 24h customer-service window anchored on the
             // client's last inbound message) and, when it may not, why — so the
             // UI can hint that only approved templates remain available.
-            'whatsappMeta' => (function () use ($proposal, $canViewDocuments, $isCoordinator) {
+            'whatsappMeta' => (function () use ($proposal, $canViewDocuments, $isCoordinator, $holderLabelMap) {
                 // LF-100467: o mesmo estado por titular do compositor (o
                 // predefinido, o 1.º), para o painel e o compositor concordarem.
                 $state = \App\Services\WhatsAppService::replyStateFor($proposal, \App\Services\WhatsAppService::defaultRecipientFor($proposal));
@@ -5184,7 +5189,7 @@ class ProcessManagementController extends Controller
                 $recipients = \App\Services\WhatsAppService::holdersOf($proposal)
                     ->map(fn ($h) => [
                         'id'          => $h->id,
-                        'label'       => $h->first_holder ? '1.º titular' : '2.º titular',
+                        'label'       => $holderLabelMap[$h->id] ?? ($h->first_holder ? '1.º titular' : '2.º titular'),
                         'name'        => $isCoordinator ? null : $h->name,
                         'phone'       => $isCoordinator ? null : $h->phone_number,
                         'email'       => $isCoordinator ? null : $h->email,
@@ -11266,13 +11271,8 @@ class ProcessManagementController extends Controller
             return [];
         }
 
-        $first = $holders->firstWhere('first_holder', true) ?? $holders->first();
-        $labels = [];
-        foreach ($holders as $holder) {
-            $labels[$holder->id] = $holder->id === $first?->id ? '1º Titular' : '2º Titular';
-        }
-
-        return $labels;
+        // LF-1494: «Sócio-gerente N» on a company process.
+        return \App\Support\HolderLabel::map($proposal->proposalDetails, 'title');
     }
 
     /**

@@ -399,9 +399,15 @@ class RgpdConsentController extends Controller
                                 'proposal_id'         => $proposal->id,
                                 'proposal_number'     => $proposal->number,
                                 'client_name'         => $firstHolder?->name,
-                                'financing_type'      => $details?->financing_type,
+                                'financing_type'      => \App\Support\FinancingType::isCompany($details?->financing_type)
+                                    ? \App\Support\FinancingType::label($details?->financing_type)
+                                    : $details?->financing_type,
                                 'signed_at_formatted' => now()->format('d-m-Y H:i'),
                                 'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                                // LF-1494: a company process names its company and,
+                                // with documents paused, did not move on by itself.
+                                'company_name'        => \App\Support\FinancingType::isCompany($details?->financing_type) ? $details?->company_name : null,
+                                'documents_paused'    => \App\Support\FinancingType::documentsPaused($details?->financing_type),
                             ],
                             $proposal
                         );

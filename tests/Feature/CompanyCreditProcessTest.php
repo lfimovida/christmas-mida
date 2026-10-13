@@ -492,4 +492,56 @@ class CompanyCreditProcessTest extends TestCase
         $this->assertNull($row->company_nif);
         $this->assertNull($row->company_email);
     }
+
+    // ——— Review of 13/10: labels, staff notification, a partner refusing ———
+
+    public function test_document_and_note_labels_number_the_managing_partners(): void
+    {
+        $proposal = $this->makeCompanyProcess(3);
+        $proposal->loadProposalDetails();
+
+        $labels = array_values(\App\Http\Controllers\ProcessManagementController::documentHolderLabels($proposal));
+        $this->assertSame(['Sócio-gerente 1', 'Sócio-gerente 2', 'Sócio-gerente 3'], $labels);
+
+        $proposal->proposalDetails->update(['financing_type' => 'Nova Aquisição']);
+        $proposal->loadProposalDetails();
+        $this->assertSame(['1º Titular', '2º Titular', '2º Titular'], array_values(\App\Http\Controllers\ProcessManagementController::documentHolderLabels($proposal)));
+    }
+
+    public function test_the_staff_notification_says_the_partners_signed_and_nothing_was_requested(): void
+    {
+        \Illuminate\Support\Facades\Notification::fake();
+        $proposal = $this->makeCompanyProcess(1);
+        $consent = ProposalRgpdConsent::where('proposal_id', $proposal->id)->first();
+
+        $this->sign($consent)->assertRedirect();
+
+        $html = view('emails.notifications.funding-rgpd-signed', ['data' => [
+            'proposal_id' => $proposal->id, 'company_name' => 'Construções Ribeiro, Lda', 'documents_paused' => true,
+            'financing_type' => 'Crédito Empresarial (Hipotecário)',
+        ]])->render();
+        $this->assertStringContainsString('Todos os sócios-gerentes', $html);
+        $this->assertStringContainsString('Construções Ribeiro, Lda', $html);
+        $this->assertStringContainsString('nenhum pedido de documentos foi enviado', $html);
+        $this->assertStringNotContainsString('avançou automaticamente para', $html);
+
+        $subject = new \ReflectionMethod(\App\Notifications\FundingRgpdSignedNotification::class, 'getSubject');
+        $notification = new \App\Notifications\FundingRgpdSignedNotification(['proposal_number' => '5019', 'company_name' => 'Construções Ribeiro, Lda']);
+        $this->assertSame('RGPD assinado por todos os sócios-gerentes — Proposta 5019', $subject->invoke($notification));
+    }
+
+    public function test_one_managing_partner_refusing_closes_the_process(): void
+    {
+        $proposal = $this->makeCompanyProcess(3);
+        if (! ProposalStatus::where('slug', 'funding-rgpd-rejected')->exists()) {
+            (new ProposalStatus())->forceFill([
+                'slug' => 'funding-rgpd-rejected', 'name' => 'RGPD recusado', 'business_sector_id' => 2,
+            ])->save();
+        }
+        $second = ProposalRgpdConsent::where('proposal_id', $proposal->id)->orderBy('id')->skip(1)->first();
+
+        $this->post(route('public.rgpd.reject', ['token' => $second->token]))->assertRedirect();
+
+        $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+    }
 }

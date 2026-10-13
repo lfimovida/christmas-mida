@@ -11,6 +11,7 @@ import {
     sizeLabel,
     replyStateLabel,
     consultantCopyWarning,
+    holderKeys,
 } from "@/lib/clientEmail";
 
 // LF-1459 — «Enviar email ao cliente» no cartão «Notas sobre o processo».
@@ -74,7 +75,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
     const chosenBanks = chosen.banks || [];
     const toggleBank = (id) => setChosen((c) => ({ ...c, banks: (c.banks || []).includes(id) ? c.banks.filter((x) => x !== id) : [...(c.banks || []), id] }));
     // Titulares, bancos do processo, ou os dois (LF-1469, ronda 4).
-    const noHolder = !chosen.holder1 && !chosen.holder2 && chosenBanks.length === 0;
+    const noHolder = !holderKeys(chosen).some((key) => chosen[key] === true) && chosenBanks.length === 0;
     const blocked = !!state.refusal;
     const copyWarning = consultantCopyWarning(chosen, docIds, state.consultant_document_ids);
 
@@ -158,8 +159,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
 
                 <div className="space-y-2.5 rounded-xl bg-gray-100 px-4 py-3">
                     <p className="text-xs font-bold text-gray-600">Para</p>
-                    {recipientRow("holder1", recipients?.holder1)}
-                    {recipientRow("holder2", recipients?.holder2, "opcional")}
+                    {holderKeys(recipients).map((key) => recipientRow(key, recipients[key], key === "holder1" ? null : "opcional"))}
                     {bankOptions.length > 0 && (
                         <div data-testid="client-email-banks">
                             <p className="text-xs font-bold text-gray-600 pt-1">Bancos do processo</p>

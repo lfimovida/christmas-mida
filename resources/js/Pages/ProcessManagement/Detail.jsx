@@ -7502,6 +7502,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const getRgpdConsentForHolder = (holderId) =>
         rgpdConsentsByHolder.find(c => c.account_holder_id === holderId) || null;
 
+    // LF-1494: on a company process with documents paused, nothing moves the
+    // process on once every managing partner has signed; say so instead of
+    // leaving «RGPD enviado» looking stuck.
+    const companyRgpdComplete = isCompanyFinancingType(proposal?.fundingProposal?.financing_type)
+        && rgpdConsentsByHolder.length > 0
+        && rgpdConsentsByHolder.every((c) => c.status === 'signed');
+
     // Top-of-page status banner — surfaces what (if anything) needs attention
     // without forcing the consultor to scroll to the holder cards. Holder names
     // inside the message are rendered as clickable links that smooth-scroll to
@@ -8981,6 +8988,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {/* Holders Section - Hide for Coordinator */}
                         {!isCoordinator && (
                             <section className="mb-6 sm:mb-8">
+                                {companyRgpdComplete && currentStage === 'RGPD enviado' && (
+                                    <div className="mb-4 sm:mb-6 rounded-2xl border border-green-200 bg-green-50 px-4 py-3 sm:px-6 sm:py-4 text-sm text-green-800" role="status">
+                                        <p className="font-bold">RGPD completo — todos os sócios-gerentes assinaram.</p>
+                                        <p className="mt-1">
+                                            Ainda não há lista de documentos do banco para este tipo, por isso não foi enviado nenhum
+                                            pedido de documentos. Move o processo para a etapa seguinte quando for altura.
+                                        </p>
+                                    </div>
+                                )}
                                 <div className="flex flex-col gap-4 sm:gap-6">
                                     <div className="flex flex-col gap-2" id={holder1Data.id ? `holder-${holder1Data.id}` : undefined}>
                                         <HolderCard
