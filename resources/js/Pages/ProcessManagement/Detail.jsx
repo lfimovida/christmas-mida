@@ -613,8 +613,8 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         direito de acesso, retificação, limitação ou apagamento ("direito ao esquecimento")
                         dos seus dados pessoais. Para exercer estes direitos ou retirar este consentimento,
                         o titular deverá enviar um pedido por escrito para o e-mail:
-                        financiamento@lfimovida.pt, contactar o consultor responsável ou clicar no link de
-                        retirada de consentimento disponível no email.
+                        financiamento@lfimovida.pt ou clicar no link de retirada de consentimento
+                        disponível no email.
                     </p>
                     <p className="mt-3 text-sm text-gray-700 leading-relaxed">
                         <span className="font-bold">Autoridade de Controlo:</span> O titular tem o direito de
