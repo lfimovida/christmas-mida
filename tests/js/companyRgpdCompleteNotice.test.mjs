@@ -36,3 +36,15 @@ test('«Outros Documentos» asks whose document it is, in plain words', () => {
 test('the partner card does not mention a documents request on a company process', () => {
     assert.match(detail, /isCompany \? ' Este sócio-gerente recebe tudo por email\.'/);
 });
+
+// LF-1494 — documents paused: the client has no documents page, so «Outros
+// Documentos» and «Documentos do Processo» must not say he will see an upload
+// (Ricardo, 13/10). The private wording stays for every other type.
+test('documents-paused wording in the documents cards, private wording kept', () => {
+    assert.match(docsCard, /function useDocumentsPaused\(\)/);
+    const internal = docsCard.match(/Documento interno, por agora\./g) || [];
+    assert.ok(internal.length >= 3, 'CC notice, category notice and upload dialog');
+    assert.match(docsCard, /Neste tipo de financiamento ainda não há pedido de documentos ao cliente\./);
+    assert.match(docsCard, /O cliente vai ver este documento\./, 'private processes keep their notice');
+    assert.match(docsCard, /categoryId && !isIdentity && !documentsPaused && !docsSubmitted && !docsApproved/);
+});
