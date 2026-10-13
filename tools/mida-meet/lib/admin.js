@@ -106,11 +106,11 @@ function invitesSection(inv) {
 <td>${canCancel ? `<form class="inline" method="post" action="/invites/cancel" onsubmit="return confirm('Cancelar a ida da Mida a esta reunião?')"><input type="hidden" name="key" value="${esc(i.key)}"><button class="ghost">Cancelar</button></form>` : ''}</td></tr>`;
     }).join('');
     const health = imap.stopped
-        ? `<span style="color:var(--warn)"><b>Parado</b>: ${esc(imap.lastError || '')}</span> <form class="inline" method="post" action="/invites/resume"><button class="ghost">Retomar</button></form>`
+        ? `<span style="color:var(--warn)"><b>Parado</b>: ${esc(imap.lastError || '')}. Rever credencial e persistência antes de reativar.</span>`
         : imap.lastError ? `<span style="color:var(--warn)">Último erro: ${esc(imap.lastError)}</span>` : `OK · última leitura ${esc(lisbon(imap.lastOk))}`;
     const recent = (st.log || []).slice(-8).reverse().map((l) => `${l.at.slice(5, 16).replace('T', ' ')} ${l.kind.padEnd(12)} ${l.reason}`).join('\n');
-    return `<h2>Convites <span class="mute">(convide mida@lfimovida.pt para a reunião)</span></h2>
-<div class="card"><p class="mute" style="margin-top:0">Caixa: ${health}</p>
+    return `<h2>Convites</h2>
+<div class="card"><p class="mute" style="margin-top:0">Host: ${esc(imap.host || '—')} · Caixa: ${health} · Próxima tentativa: ${esc(lisbon(imap.nextAttempt))}</p>
 ${rows ? `<table><tr><th>Reunião</th><th>Início</th><th>Link</th><th>Estado</th><th></th></tr>${rows}</table>` : '<p class="mute">Ainda nenhum convite aceite.</p>'}
 ${recent ? `<details><summary class="mute">Últimas decisões da caixa</summary><pre>${esc(recent)}</pre></details>` : ''}</div>`;
 }

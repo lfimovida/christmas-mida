@@ -1,4 +1,4 @@
-// Auto-join by invitation: poll mida@lfimovida.pt over IMAP every 60 s, read meeting invitations
+// Auto-join by invitation: poll the explicitly configured mailbox over IMAP, read meeting invitations
 // (text/calendar REQUEST/CANCEL, or a bare join link sent "now"), and schedule / reschedule / cancel
 // Recall bots. Only allowlisted organizers/senders. Never sends mail, never RSVPs.
 import fs from 'node:fs';
@@ -6,6 +6,7 @@ import path from 'node:path';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import { config } from './config.js';
+import { ImapLoginGuard } from './imap-login-guard.js';
 import { parseIcs, findJoinLink, allowed } from './ics.js';
 
 const JOIN_BEFORE_MS = 2 * 60 * 1000; // bot joins 2 min before the start
@@ -13,7 +14,6 @@ const SCHEDULE_MIN_LEAD_MS = 10 * 60 * 1000; // Recall: join_at > 10 min ahead =
 const BARE_LINK_MAX_AGE_MS = 15 * 60 * 1000; // a link without a time means "join now", only if fresh
 const DEFAULT_DURATION_MS = 60 * 60 * 1000;
 const LOOKBACK_DAYS = 14;
-const MAX_AUTH_FAILURES = 3;
 const FLAG = '$MidaProcessed';
 
 const statePath = () => path.join(config.dataDir, 'invites.json');
@@ -143,10 +143,11 @@ export class InvitePoller {
         this.deps = deps;
         this.state = loadState();
         this.running = false;
+        this.loginGuard = new ImapLoginGuard(config.dataDir);
     }
 
     enabled() {
-        return !!(process.env.MIDA_IMAP_HOST && process.env.MIDA_IMAP_USER && process.env.MIDA_IMAP_PASSWORD);
+        return config.invites && !!(process.env.MIDA_IMAP_HOST && process.env.MIDA_IMAP_USER && process.env.MIDA_IMAP_PASSWORD);
     }
 
     note(kind, reason, extra = {}) {
@@ -154,16 +155,11 @@ export class InvitePoller {
         log(`${kind}: ${reason}`);
     }
 
-    resume() {
-        this.state.imap = { ...this.state.imap, authFailures: 0, stopped: false, lastError: null };
-        saveState(this.state);
-    }
-
     async tick() {
         if (this.running) return;
         this.running = true;
         try {
-            if (this.enabled() && !this.state.imap.stopped) await this.pollImap();
+            if (this.enabled()) await this.pollImap();
             await this.createDue();
         } finally {
             this.running = false;
@@ -172,52 +168,55 @@ export class InvitePoller {
     }
 
     async pollImap() {
+        if (!this.enabled()) return;
         const imap = this.state.imap;
-        const client = new ImapFlow({
+        const options = {
             host: process.env.MIDA_IMAP_HOST, port: Number(process.env.MIDA_IMAP_PORT || 993), secure: true,
-            auth: { user: process.env.MIDA_IMAP_USER, pass: process.env.MIDA_IMAP_PASSWORD },
-            logger: false, socketTimeout: 60000,
-        });
-        imap.lastPollAt = new Date().toISOString();
-        try {
-            await client.connect();
-            imap.authFailures = 0;
-            const lock = await client.getMailboxLock('INBOX');
+            auth: { user: process.env.MIDA_IMAP_USER, pass: process.env.MIDA_IMAP_PASSWORD, loginMethod: 'LOGIN' },
+            logger: false, socketTimeout: 60000, connectionTimeout: 30000, greetingTimeout: 15000,
+        };
+        const status = await this.loginGuard.run({ host: options.host, password: options.auth.pass }, async (attempt) => {
+            const client = this.deps.imapClient ? this.deps.imapClient(options) : new ImapFlow(options);
+            // ImapFlow 2.2.10: intercept dispatch to observe AUTH and forbid any second mechanism.
+            const run = client.run.bind(client);
+            client.run = async (command, ...args) => {
+                if (command === 'LOGIN' || command === 'AUTHENTICATE') attempt.beforeAuth();
+                return run(command, ...args);
+            };
+            // Socket errors can also arrive as events; connect()/commands provide the caught failure.
+            client.on('error', () => {});
+            imap.lastPollAt = new Date().toISOString();
             try {
-                const box = client.mailbox;
-                const canFlag = (box.permanentFlags || new Set()).has('\\*');
-                const since = new Date(Date.now() - LOOKBACK_DAYS * 86400000);
-                const uids = (await client.search({ since }, { uid: true })) || [];
-                for (const uid of uids) {
-                    const pkey = `${box.uidValidity}:${uid}`;
-                    if (this.state.processed[pkey]) continue;
-                    const msg = await client.fetchOne(String(uid), { source: true, flags: true }, { uid: true });
-                    if (!msg?.source) continue;
-                    const mail = await simpleParser(msg.source);
-                    await this.handleMail(mail);
-                    this.state.processed[pkey] = new Date().toISOString();
-                    if (canFlag && !msg.flags?.has(FLAG)) await client.messageFlagsAdd(String(uid), [FLAG], { uid: true }).catch(() => {});
+                await client.connect();
+                attempt.authenticated();
+                const lock = await client.getMailboxLock('INBOX');
+                try {
+                    const box = client.mailbox;
+                    const canFlag = (box.permanentFlags || new Set()).has('\\*');
+                    const since = new Date(Date.now() - LOOKBACK_DAYS * 86400000);
+                    const uids = (await client.search({ since }, { uid: true })) || [];
+                    for (const uid of uids) {
+                        const pkey = `${box.uidValidity}:${uid}`;
+                        if (this.state.processed[pkey]) continue;
+                        const msg = await client.fetchOne(String(uid), { source: true, flags: true }, { uid: true });
+                        if (!msg?.source) continue;
+                        const mail = await simpleParser(msg.source);
+                        await this.handleMail(mail);
+                        this.state.processed[pkey] = new Date().toISOString();
+                        if (canFlag && !msg.flags?.has(FLAG)) await client.messageFlagsAdd(String(uid), [FLAG], { uid: true }).catch(() => {});
+                    }
+                    imap.lastOk = new Date().toISOString();
+                    imap.lastError = null;
+                    imap.messagesSeen = uids.length;
+                } finally {
+                    lock.release();
                 }
-                imap.lastOk = new Date().toISOString();
-                imap.lastError = null;
-                imap.messagesSeen = uids.length;
+                await client.logout();
             } finally {
-                lock.release();
+                try { client.close(); } catch { /* already closed */ }
             }
-            await client.logout();
-        } catch (e) {
-            const auth = e.authenticationFailed || /auth/i.test(e.responseText || '') || /AUTHENTICATIONFAILED/i.test(e.message || '');
-            imap.lastError = (auth ? 'autenticação falhou: ' : '') + (e.responseText || e.message || String(e)).slice(0, 200);
-            if (auth) {
-                imap.authFailures = (imap.authFailures || 0) + 1;
-                if (imap.authFailures >= MAX_AUTH_FAILURES) {
-                    imap.stopped = true;
-                    this.note('imap-stopped', `${imap.authFailures} falhas de autenticação seguidas: polling parado até «Retomar»`);
-                }
-            }
-            log('IMAP error: ' + imap.lastError);
-            try { client.close(); } catch { /* already closed */ }
-        }
+        });
+        Object.assign(imap, status, { lastError: status.reason === 'poll-ok' ? null : status.reason });
     }
 
     async handleMail(mail) {

@@ -32,7 +32,7 @@ export function legacyAdminRouter({ meetings, launchMeeting, invites }) {
         if (!m) res.status(404).send('Reunião não encontrada');
         return m;
     };
-    const inv = () => invites() || { enabled: () => false, state: {}, cancelByKey: async () => {}, resume: () => {} };
+    const inv = () => invites() || { enabled: () => false, state: {}, cancelByKey: async () => {} };
 
     admin.get('/', (req, res) => res.send(homePage([...meetings.values()].map((m) => m.meta), store.loadSettings(), kbSize(), {
         enabled: inv().enabled(), state: inv().state, meetings: Object.fromEntries([...meetings].map(([k, m]) => [k, m.meta])),
@@ -44,8 +44,7 @@ export function legacyAdminRouter({ meetings, launchMeeting, invites }) {
     });
 
     admin.post('/invites/resume', (req, res) => {
-        inv().resume();
-        res.redirect(303, '/');
+        res.status(409).send('O bloqueio IMAP não pode ser limpo no painel. É necessária uma credencial diferente e persistência válida.');
     });
 
     admin.post('/settings', (req, res) => {

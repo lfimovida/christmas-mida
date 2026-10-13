@@ -207,6 +207,53 @@ A blank numeric variable counts as unset and uses the default. So do non-numeric
 | `MIDA_IMAP_HOST` / `MIDA_IMAP_PORT` / `MIDA_IMAP_USER` / `MIDA_IMAP_PASSWORD` | – / `993` / – / – | Mailbox polled by the invites feature |
 | `MIDA_INVITE_ALLOWLIST` | `*@lfimovida.pt,global@outsmartis.com` | Who may invite Mida |
 
+## IMAP safety (LF-100519)
+
+Keep `MIDA_MEET_INVITES=0`. The image defaults to off and the legacy deployment script explicitly
+forces it off, even if its env file says otherwise. Neither the code nor these docs establish which
+mailbox is installed: only the installed `MIDA_IMAP_HOST` and `MIDA_IMAP_USER` do. There is no default
+host/user/password and no hardcoded `mida@lfimovida.pt` or `testes.site` mailbox selection.
+
+The poller pins one IMAP `LOGIN` command over TLS, with protocol logging disabled. The first refusal,
+including `[UNAVAILABLE]`, permanently suspends that password. Unknown outcomes and connection loss
+or timeout during authentication are also suspended. Only a different password permits a new attempt;
+changing host, port, user, flags, restarting or clicking an old resume URL cannot reset it. Passwords
+previously refused remain blocked if selected again. No passwords or unkeyed password hashes are stored.
+
+`DATA_DIR/imap-login-guard.json` stores HMAC fingerprints and retry state; the random 32-byte HMAC key is
+in `DATA_DIR/imap-login-guard.key`. Both files are private (`0600` on Linux). Keep the key and state together
+on the **same persistent volume across restarts/redeployments**. Missing, corrupt or mismatched storage
+fails closed. An existing legacy `invites.json` with errors/refusals migrates to a conservative block.
+Before any connection, the guard durably records an unknown outcome, so a crash cannot grant a fresh login.
+
+Only known connection failures before AUTH, or after a confirmed successful login, retry at 5, 15, 30,
+60 minutes and then every hour. A successful poll resets the backoff and still enforces a shared minute
+interval. Logs contain host, a fixed reason and the next attempt (null for indefinite suspension), never
+raw errors, authentication commands, credential fingerprints or secrets.
+
+`DATA_DIR/imap-login-guard.lock` is an exclusive directory held for the whole poll. All concurrent
+pollers must share this storage. Do not deploy replicas with separate volumes; run one replica until
+the shared filesystem's exclusive-directory and durability semantics have been verified. Locks are
+never stolen on a timer. An abrupt process exit or storage failure leaves a lock and suspends polling.
+Recover an orphan lock only with IMAP off, **all pollers stopped**, and the volume healthy: preserve/verify
+the key and JSON together before removing only the empty lock directory. Never delete/reinitialize the
+guard files to clear a refusal. Removing a lock still leaves refused/uncertain credentials blocked.
+
+Future enablement requires confirming the installed mailbox/host, reviewing the credential and the mail
+provider's IP block status, validating durable storage/ownership and single-replica operation, and an
+explicit operational decision. This change performs no installation or activation and cannot coordinate
+other applications sharing the egress IP. Review the pinned ImapFlow dispatch interception when upgrading
+that dependency. See [the isolated implementation report](../../docs/lf-100519-imap-safety.md).
+
+Offline focused validation (the preload also guards subprocesses):
+
+```sh
+NODE_OPTIONS='--import ./test-support/offline-guard.mjs' node --test test/imap-login-guard.test.mjs test/invites.test.mjs
+```
+
+The tests use fake IMAP clients and subprocesses, synthetic credentials, and temporary local storage.
+They never connect to an email server, Recall or Azure.
+
 ## Knowledge base
 
 Provision only explicitly approved general documents/manuals. Existing platform product-document and
