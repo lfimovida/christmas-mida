@@ -126,7 +126,22 @@ currencies separate, and expose usage quality separately from estimated cost. Mi
 time segmentation or meeting allocation produce unknown/partial results. Periods use start-inclusive,
 end-exclusive bounds; an interval crossing a tariff/period boundary must be segmented from real
 measurements, never proportionally invented. Invoice comparison reports differences or unallocated
-amounts. It has no real tariff configuration, billing connector, dashboard, limits or financial policy.
+amounts. Laravel now persists immutable tariff versions and cumulative calculation snapshots without
+foreign keys to/from MIDA tables. Validity boundaries are canonical UTC strings; prices remain exact
+decimals. Calculation identity includes the meeting/generation, persisted usage and tariff catalogue.
+Replayed callbacks do not add another charge. New catalogue entries can price formerly unknown usage
+in a new snapshot while previously priced components retain their frozen tariffs, including across
+generations. Unsegmented changes retain the known lower bound and explicitly flag the remainder.
+Token input/output have separate units (`input_token` / `output_token`, or their `million_*` variants).
+Observed operation intervals support month allocation; legacy missing intervals stay unknown.
+
+State/minutes ingestion attempts financial capture after usage is durable; failure does not reject the
+callback. `php artisan mida-meetings:estimate-costs` retries from local persisted usage without provider
+calls. Do not run this command or migrations in an unapproved environment. The initial existing-meeting
+pages include component estimates and UTC monthly queries using only the latest cumulative snapshot.
+The separate, directly invoked financial guard denies every role until André approves access; no role
+or Gate bypass grants costs automatically. There are no real prices/seeds, invoice imports, automatic
+billing, limits or external alerts. No result is labelled reconciled by this persistence path.
 
 Delivery uses a per-meeting outbox in `DATA_DIR/meetings/<sid>/outbox.json`. Each item is written to the file
 before any attempt, items are sent in order (one request in flight per meeting), and a restart resumes from
@@ -169,7 +184,7 @@ A blank numeric variable counts as unset and uses the default. So do non-numeric
 | `BOT_NAME` | `Mida (LF)` | Bot name shown in the meeting (its own lines are ignored by name) |
 | `PUBLIC_URL` | `http://localhost:3000` | Public base URL of this worker (avatar page, Recall webhooks) |
 | `PORT` | `3000` | HTTP port |
-| `DATA_DIR` | `./data` (`/data` in Docker) | Per-meeting files, outboxes, `kb.json` |
+| `DATA_DIR` | `./data` (`/data` in Docker) | Per-meeting files, outboxes, authorized knowledge snapshots |
 | `ASSETS_DIR` | `./assets` (`/assets` in Docker) | Avatar model and fallback portrait |
 | `MIDA_MEET_POLL_MS` | `20000` | Recall status polling per meeting (`0` = off) |
 | `MIDA_MEET_TRANSCRIPT_WAIT_MS` | `1200000` | How long the minutes wait for Recall's pt transcript after the call |
@@ -194,24 +209,61 @@ A blank numeric variable counts as unset and uses the default. So do non-numeric
 
 ## Knowledge base
 
-`DATA_DIR/kb.json` is a JSON array of `{src, h, c, e}` items: source title, heading, text, and an embedding
-(float[1536], `text-embedding-3-small`, the same as the platform's Mida). Nothing in this worker builds it
-and nothing provisions it, so a fresh volume runs with **0 chunks**. `/healthz` then shows `kb_chunks: 0`,
-`kb_empty: true`, and the log warns at the first search.
+Provision only explicitly approved general documents/manuals. Existing platform product-document and
+general-manual chunks are the intended sources; preparation consumes a selected offline record file,
+never queries customer/process tables or calls an embedding provider. No real corpus has been selected
+or exported by this development phase. Existing ingest/reindex commands may call real embeddings and
+must not be used as an offline preparation shortcut.
 
-Where the current base comes from: the prototype's `/opt/mida-meet/data/kb.json` on development-central has
-643 chunks from 11 sources:
-- 641 chunks from the platform's `mida_document_chunks` (`mida_documents` = Real Vida Condições Gerais and
-  Informações Pré-Contratuais: Saúde, Saúde Único, Acidentes Pessoais Global, Vida Pleno, Vida Habitação).
-  `src` = `«title» — «Condições Gerais|Informações Pré-Contratuais» («version»)`, `h` = `heading`.
-- 2 chunks from `manual_article_chunks` of the general manual article «Introdução ao portal»
-  (`src` = `Manual: «title»`).
+The trusted, separately managed `DATA_DIR/AUTH.json` has `schema: "mida-kb-authorization"`,
+`version: "1.0"` and a nonempty `documents` list. Each authorization contains `id`, `kind`
+(`manual` or `document`), `source`, `sha256`, `chunks` (expected count) and
+`embedding_dimensions`. The digest is `documentDigest(chunks)` from `lib/snapshot.js`: SHA-256 of
+canonical sorted-key JSON for `{src,h,c,e}`, in chunk order, with an absent heading normalized to an
+empty string. Approve this exact content and provenance externally; the CLI never creates authorization.
+All documents must use the same embedding dimension. The source ID of each chunk equals its document ID.
 
-It holds public documents only: no client, proposal or person data.
+From the worker directory, run:
 
-To install it: copy that file into the worker's `DATA_DIR` (owner uid 1000), then run `POST /api/kb/reload`
-or `kill -HUP <pid>`. Check that `/healthz` reports `kb_chunks: 643`. Regenerating it from the platform
-(an artisan export of those two tables) is for P3, next to the deploy.
+```bash
+node scripts/prepare-kb.mjs records.json DATA_DIR approved-document-id...
+```
+
+Records contain `id, source, sha256, chunks`; every selected ID must match current
+external authorization. Unknown record metadata is excluded. The snapshot stores only the approved
+document fields and `{src,h,c,e}` chunks. Unsupported schema versions, empty/incomplete sets, duplicate
+documents/chunks, tampered content, zero/nonfinite vectors and mismatched dimensions are rejected.
+Snapshots are immutable `snapshot-<full SHA-256>.json` files; `CURRENT` atomically commits the current
+and immediately previous filenames. Recovery follows those names only, verifies complete file hashes,
+and rechecks current authorization. Invalid updates retain an authorized cached/previous version.
+Revoked or missing authorization clears the cache even when reload fails; it never restores revoked
+content. `POST /api/kb/reload` and SIGHUP reuse this path. An optional `MIDA_KB_ALLOWED_DOCS` comma list
+can further restrict, never expand, the externally approved set.
+
+**Upgrade requires authorized reprovisioning:** bare legacy `kb.json` arrays are deliberately not loaded.
+The old README's 643-chunk count was a historical prototype observation, not a current authorization or
+integrity check. A fresh/unprovisioned volume exposes zero chunks in `/healthz`. Do not copy that real
+snapshot or publish real content without approval.
+
+## Approved avatar assets
+
+Keep the approved `mida.glb` and `mida-fallback.png` unchanged in `ASSETS_DIR`. After approval and local
+provisioning, `node scripts/inventory-assets.mjs APPROVED_ASSETS_DIR` emits a candidate `manifest.json`
+without copying assets or downloading dependencies. It requires both files, checks formats, records
+SHA-256 hashes and pins the installed Three version plus all five imported module hashes.
+The versioned `mida-assets` `1.0` manifest belongs beside the assets.
+
+Serving revalidates files, paths, hashes and dependencies. GLB must be glTF 2.0 with valid aligned chunks
+and embedded resources; PNG has checked header/chunks/CRC/end; JPEG has checked frame/scan markers.
+Invalid/unavailable 3D or Three modules use the existing 2D path; the portrait is served only when
+independently valid. Unknown asset paths and the manifest are not public assets. Missing manifests fail
+closed. These changes do not redesign the avatar or authorize replacements.
+
+An optional local browser check is `node scripts/test-avatar-browser.mjs`, with
+`MIDA_TEST_BROWSER_EXECUTABLE` pointing to an installed browser when needed. Preload the same offline
+guard as the worker suite. A fresh browser profile, loopback-only page requests and synthetic GLB/PNG,
+MP3 and visemes test playback, interruption, invalid audio, queue recovery and corrupt-3D fallback.
+This does not test approved model framing or audio delivery to remote participants.
 
 ## Run
 

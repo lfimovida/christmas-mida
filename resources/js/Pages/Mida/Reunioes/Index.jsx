@@ -1,7 +1,8 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
+import MeetingCosts from "@/Components/Mida/MeetingCosts";
 import { handleToast } from "@/Components/toast";
-import { Head, Link, useForm, usePage } from "@inertiajs/react";
+import { Head, Link, router, useForm, usePage } from "@inertiajs/react";
 import { useEffect } from "react";
 import { meetingDate, statusClass } from "@/lib/midaMeetings";
 
@@ -44,7 +45,7 @@ function MeetingList({ title, items, empty }) {
     );
 }
 
-export default function MidaReunioesIndex({ auth, live = [], scheduled = [], finished = [], workerConfigured = false, platforms = [], variants = [] }) {
+export default function MidaReunioesIndex({ auth, finance = null, live = [], scheduled = [], finished = [], workerConfigured = false, platforms = [], variants = [] }) {
     const { flash } = usePage().props;
     const form = useForm({
         title: "",
@@ -155,6 +156,15 @@ export default function MidaReunioesIndex({ auth, live = [], scheduled = [], fin
                             </form>
                         </section>
 
+                        {finance && (
+                            <label className="block text-sm text-gray-600 mb-3">
+                                Mês (UTC)
+                                <input type="month" className="ml-3 rounded-md border-gray-300 text-sm"
+                                    value={finance.from.slice(0, 7)}
+                                    onChange={(e) => e.target.value && router.get(route("mida-meetings.index"), { month: e.target.value }, { preserveScroll: true })} />
+                            </label>
+                        )}
+                        <MeetingCosts finance={finance} title="Estimativa mensal de custos" />
                         <MeetingList title="A decorrer" items={live} empty="Nenhuma reunião a decorrer." />
                         <MeetingList title="Agendadas" items={scheduled} empty="Nenhuma reunião agendada." />
                         <MeetingList title="Terminadas" items={finished} empty="Ainda não há reuniões terminadas." />

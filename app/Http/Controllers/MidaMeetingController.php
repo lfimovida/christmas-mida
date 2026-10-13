@@ -6,6 +6,8 @@ use App\Jobs\CreateMidaMeetingBot;
 use App\Models\MidaMeeting;
 use App\Models\MidaMeetingEvent;
 use App\Policies\MidaMeetingPolicy;
+use App\Policies\MidaMeetingFinancePolicy;
+use App\Services\MidaMeet\Finance\FinancialSummary;
 use App\Services\MidaMeet\MeetingArtifacts;
 use App\Services\MidaMeet\MeetingLock;
 use App\Services\MidaMeet\WorkerClient;
@@ -55,6 +57,11 @@ class MidaMeetingController extends Controller
             $query->where('requested_by', $user->id);
         }
         $meetings = $query->limit(200)->get();
+        $finance = null;
+        if (app(MidaMeetingFinancePolicy::class)->viewAny($user)->allowed()) {
+            $month = $request->validate(['month' => 'nullable|date_format:Y-m'])['month'] ?? now('UTC')->format('Y-m');
+            $finance = app(FinancialSummary::class)->month((clone $query)->limit(null), $month);
+        }
 
         $group = fn (array $statuses) => $meetings->whereIn('status', $statuses)->values()->map(fn ($m) => $this->row($m));
 
@@ -65,6 +72,7 @@ class MidaMeetingController extends Controller
             'workerConfigured' => $this->worker->configured(),
             'platforms' => collect(MidaMeeting::PLATFORMS)->map(fn ($label, $value) => compact('value', 'label'))->values(),
             'variants' => collect(MidaMeeting::VARIANTS)->map(fn ($label, $value) => compact('value', 'label'))->values(),
+            'finance' => $finance,
         ]);
     }
 
@@ -140,6 +148,7 @@ class MidaMeetingController extends Controller
             ...$this->eventsPage($meeting, 0),
             'workerConfigured' => $this->worker->configured(),
             'sayMax' => self::SAY_MAX,
+            'finance' => $this->financialDetail($request, $meeting),
         ]);
     }
 
@@ -153,8 +162,15 @@ class MidaMeetingController extends Controller
 
         return response()->json([
             'meeting' => $this->detail($meeting),
+            'finance' => $this->financialDetail($request, $meeting),
             ...$this->eventsPage($meeting, $after),
         ]);
+    }
+
+    private function financialDetail(Request $request, MidaMeeting $meeting): ?array
+    {
+        return app(MidaMeetingFinancePolicy::class)->view($request->user(), $meeting)->allowed()
+            ? app(FinancialSummary::class)->meeting($meeting) : null;
     }
 
     /** POST …/acoes — Silenciar, Sugestões, Tirar da reunião, Dizer, Simular. */

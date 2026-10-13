@@ -2,6 +2,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import DangerButton from "@/Components/DangerButton";
+import MeetingCosts from "@/Components/Mida/MeetingCosts";
 import { handleToast } from "@/Components/toast";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
@@ -11,9 +12,10 @@ import { KIND_LABELS, eventTime, meetingDate, mergeEvents, pollInterval, statusC
 // LF-100512 — uma reunião da Mida: estado, comandos (Silenciar/Ativar som,
 // Sugestões, Tirar da reunião, Dizer, Simular), transcrição e decisões ao vivo
 // (polling de 3 s a /estado enquanto não termina), ata e artefactos.
-export default function MidaReunioesShow({ auth, meeting: initialMeeting, events: initialEvents = [], has_more: initialHasMore = false, workerConfigured = false, sayMax = 600 }) {
+export default function MidaReunioesShow({ auth, meeting: initialMeeting, finance: initialFinance = null, events: initialEvents = [], has_more: initialHasMore = false, workerConfigured = false, sayMax = 600 }) {
     const { flash } = usePage().props;
     const [meeting, setMeeting] = useState(initialMeeting);
+    const [finance, setFinance] = useState({ userId: auth.user.id, value: initialFinance });
     const [events, setEvents] = useState(initialEvents);
     // Uma reunião terminada com mais de uma página de eventos: «Mostrar mais».
     const [hasMore, setHasMore] = useState(initialHasMore);
@@ -24,6 +26,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
     const lastId = useRef(initialEvents.length ? initialEvents[initialEvents.length - 1].id : 0);
 
     useEffect(() => setMeeting(initialMeeting), [initialMeeting]);
+    useEffect(() => setFinance({ userId: auth.user.id, value: initialFinance }), [initialFinance, initialMeeting.uuid]);
 
     useEffect(() => {
         if (flash?.success) handleToast({ message: flash.success, type: "success" });
@@ -39,6 +42,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
                 const { data } = await axios.get(route("mida-meetings.state", meeting.uuid), { params: { after: lastId.current } });
                 if (stopped) return;
                 setMeeting(data.meeting);
+                setFinance({ userId: auth.user.id, value: data.finance ?? null });
                 if (data.events?.length) {
                     lastId.current = data.events[data.events.length - 1].id;
                     setEvents((current) => mergeEvents(current, data.events));
@@ -53,12 +57,13 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
             stopped = true;
             clearInterval(timer);
         };
-    }, [meeting?.uuid, meeting?.is_finished, meeting?.has_minutes, meeting?.minutes_retry_pending]);
+    }, [meeting?.uuid, meeting?.is_finished, meeting?.has_minutes, meeting?.minutes_retry_pending, auth.user.id]);
 
     const showMore = async () => {
         setLoadingMore(true);
         try {
             const { data } = await axios.get(route("mida-meetings.state", meeting.uuid), { params: { after: lastId.current } });
+            setFinance({ userId: auth.user.id, value: data.finance ?? null });
             if (data.events?.length) {
                 lastId.current = data.events[data.events.length - 1].id;
                 setEvents((current) => mergeEvents(current, data.events));
@@ -283,6 +288,8 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
                                 </section>
                             </div>
                         </div>
+
+                        <MeetingCosts finance={finance.userId === auth.user.id ? finance.value : null} />
 
                         <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Ata">
                             <div className="flex items-center justify-between gap-3 mb-3">
