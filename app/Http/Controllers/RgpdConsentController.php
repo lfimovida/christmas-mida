@@ -554,6 +554,8 @@ class RgpdConsentController extends Controller
                         // A refusal by a titular added mid-process refuses HIM,
                         // not the process — the template says so.
                         'reason'          => $isLateAddition ? 'late_addition_explicit' : 'client_explicit',
+                        // LF-1494: a company process adds managing partners, not holders.
+                        'holder_noun'     => \App\Models\ProposalRgpdConsent::companyFor($consent->proposal) ? 'sócio-gerente' : 'titular',
                     ],
                     $consent->proposal,
                     $consent->client_email
@@ -579,6 +581,8 @@ class RgpdConsentController extends Controller
                         'sent_at'         => optional($consent->sent_at)->format('Y-m-d H:i'),
                         'rejected_at'     => optional($consent->fresh()->rejected_at)->format('Y-m-d H:i'),
                         'reason'          => $isLateAddition ? 'late_addition_explicit' : 'client_explicit',
+                        // LF-1494: a company process adds managing partners, not holders.
+                        'holder_noun'     => \App\Models\ProposalRgpdConsent::companyFor($consent->proposal) ? 'sócio-gerente' : 'titular',
                     ],
                     $consent->proposal
                 );

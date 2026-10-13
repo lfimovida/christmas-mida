@@ -30,6 +30,7 @@ import { groupByDay, dayLabel } from "@/lib/processEmail";
 import {
     DEFAULT_FILTERS, activeFilterCount, appendPage, anchorFilters, buildParams, channelsLabel, hashAnchor, loadFilters, mergeFresh, noteAudience, noteClientLabel, replySubject, saveFilters, visibleChips,
 } from "@/lib/processTimeline";
+import { useHolderNouns } from "@/lib/holderNouns";
 
 // Uma cor e um ícone por origem. Classes escritas por extenso: o Tailwind não
 // vê nomes montados em runtime.
@@ -71,9 +72,10 @@ function SourceDot({ source }) {
 }
 
 function Body({ item, expanded }) {
+    const holderNouns = useHolderNouns();
     const { source, meta } = item;
     if (source === "email") {
-        if (meta.purged) return <p className="text-sm italic text-gray-500">Conteúdo removido (o titular retirou o consentimento).</p>;
+        if (meta.purged) return <p className="text-sm italic text-gray-500">Conteúdo removido (o {holderNouns.one} retirou o consentimento).</p>;
         if (meta.truncated) return <p className="text-sm italic text-gray-500">Não foi possível trazer o texto desta mensagem para a plataforma — abre-a no teu programa de email.</p>;
         return expanded ? (
             <>
@@ -84,7 +86,7 @@ function Body({ item, expanded }) {
             <p className="line-clamp-2 break-words text-sm text-gray-700">{item.preview || "Sem texto."}</p>
         );
     }
-    if (source === "client_email" && meta.purged) return <p className="text-sm italic text-gray-500">Conteúdo removido (o titular retirou o consentimento).</p>;
+    if (source === "client_email" && meta.purged) return <p className="text-sm italic text-gray-500">Conteúdo removido (o {holderNouns.one} retirou o consentimento).</p>;
     if (source === "client_reply") return null;
     const text = expanded ? item.body : item.preview;
     if (!text) return source === "whatsapp" && meta.media ? null : <p className="text-sm italic text-gray-500">Sem texto.</p>;
@@ -324,6 +326,7 @@ export default function ProcessTimeline({
     onRejectCandidate = null,
     notice = null,
 }) {
+    const holderNouns = useHolderNouns();
     const [filters, setFilters] = useState(() => {
         const anchor = typeof window !== "undefined" ? hashAnchor(window.location.hash) : null;
         return anchor ? anchorFilters(anchor) : loadFilters(userId);
@@ -526,7 +529,7 @@ export default function ProcessTimeline({
                         active={composer}
                         whatsappOk={whatsappOk}
                         whatsappHint={whatsappHint}
-                        emailBlocked={clientState?.refusal || (data.withdrawn ? "O titular retirou o consentimento RGPD." : null)}
+                        emailBlocked={clientState?.refusal || (data.withdrawn ? `O ${holderNouns.one} retirou o consentimento RGPD.` : null)}
                         pendingSigned={clientEmail.pending}
                         onNote={() => setComposer("note")}
                         onWhatsApp={() => setComposer("whatsapp")}

@@ -23,6 +23,7 @@ import { maybeCompressImage } from '@/lib/compressImage';
 import { validationCounterState } from '@/lib/docValidation';
 import { useCollapseMemory, useCollapsedSectionsMemory } from '@/lib/collapseMemory';
 import { uploadDisabledNotice } from '@/Utils/uploadDisabledNotice';
+import { useHolderNouns } from "@/lib/holderNouns";
 
 // Cores da marca: accent (#EAB849, dourado), primary (#333, escuro).
 const STATUS = {
@@ -432,6 +433,7 @@ export default function ClientSubmittedDocsCard({
     // null = not on offer; { blocker: null } = ready; { blocker: '…' } = why not yet.
     staffAdvance = null,
 }) {
+    const holderNouns = useHolderNouns();
     const isReturned = !!returnedAt && !showSubmissionChrome;
     // Everything that shows a document's verdict — statuses, dots, column header.
     // Present both while validating and while the documentation sits with the
@@ -1810,7 +1812,7 @@ export default function ClientSubmittedDocsCard({
                             «Submeter documentos».
                         </p>
                         <ul className="text-sm text-gray-600 mb-4 list-disc pl-5 space-y-1">
-                            <li>O <strong>Cartão de Cidadão</strong> de cada titular fica validado por ti.</li>
+                            <li>O <strong>Cartão de Cidadão</strong> de cada {holderNouns.one} fica validado por ti.</li>
                             <li>O cliente recebe o aviso de documentação validada e deixa de poder submeter documentos pelo link.</li>
                             <li>Fica registado no histórico que foste tu a avançar.</li>
                         </ul>
@@ -1926,7 +1928,7 @@ export default function ClientSubmittedDocsCard({
                         <p className="text-sm text-gray-600 mb-3">
                             {selectedIds.length === 1
                                 ? 'O ficheiro é transferido com o nome com que aparece no painel.'
-                                : 'Os ficheiros são agrupados num ficheiro .zip, numa pasta por titular.'}
+                                : `Os ficheiros são agrupados num ficheiro .zip, numa pasta por ${holderNouns.one}.`}
                         </p>
                         <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 mb-3 space-y-2">
                             {selectedForDownload.map((block, i) => (
@@ -1965,7 +1967,7 @@ export default function ClientSubmittedDocsCard({
                     <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
                         <h3 className="text-lg font-black text-primary mb-3">Enviar lembrete ao cliente?</h3>
                         <p className="text-sm text-gray-600 mb-3">
-                            {clientName ? <><strong>{clientName}</strong></> : 'O 1º titular'}
+                            {clientName ? <><strong>{clientName}</strong></> : `O ${holderNouns.first}`}
                             {clientEmail ? <> ({clientEmail})</> : ''} recebe um email com a lista dos{' '}
                             <strong>{missingDocuments.length}</strong> documento{missingDocuments.length === 1 ? '' : 's'} em
                             falta e o link para os enviar. O processo não é alterado.
@@ -2032,6 +2034,7 @@ export function OtherDocumentsCard({
     rgpdWithdrawn = false,
     rgpdRejectionKind = null,
 }) {
+    const holderNouns = useHolderNouns();
     // A caixa arranca aberta; o que se guarda é o estado recolhido (LF-1086).
     const [collapsed, setCollapsed] = useCollapseMemory('other-documents');
     const open = !collapsed;
@@ -2258,11 +2261,11 @@ export function OtherDocumentsCard({
                                 className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3"
                             >
                                 <span className="min-w-0">
-                                    <span className="block text-sm font-semibold text-gray-700">Titular do documento</span>
+                                    <span className="block text-sm font-semibold text-gray-700">{holderNouns.One} do documento</span>
                                     <span className="block text-xs text-gray-500 truncate">
                                         {categoryIsShared
                                             ? 'Não se aplica — documento comum ao processo'
-                                            : (holderOptions.find((h) => h.id === holderId)?.label || 'Sem titulares')}
+                                            : (holderOptions.find((h) => h.id === holderId)?.label || `Sem ${holderNouns.many}`)}
                                     </span>
                                 </span>
                                 <FaChevronDown className={`text-accent shrink-0 transition-transform ${holderOpen ? '' : '-rotate-90'}`} />
@@ -2270,7 +2273,7 @@ export function OtherDocumentsCard({
                             {holderOpen && (
                                 <div className={`mt-2 rounded-xl border border-gray-200 divide-y divide-gray-50 ${categoryIsShared ? 'opacity-50 pointer-events-none' : ''}`}>
                                     {holderOptions.length === 0 && (
-                                        <p className="px-3 py-2 text-xs text-gray-400 italic">Sem titulares.</p>
+                                        <p className="px-3 py-2 text-xs text-gray-400 italic">Sem {holderNouns.many}.</p>
                                     )}
                                     {holderOptions.map((h) => (
                                         <label key={h.id} className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">

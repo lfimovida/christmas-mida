@@ -84,6 +84,7 @@ import {
     simDpaCompositionFor,
     simDpaPartsToText,
 } from '@/lib/simulationMap';
+import { useHolderNouns, holderNounsFor } from "@/lib/holderNouns";
 import FineSourceWarning from '@/Components/ProcessManagement/FineSourceWarning';
 import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
@@ -98,11 +99,12 @@ import { isLeavingFinalStage, leaveFinalStageMessage } from '@/Utils/finalStages
 // Data-driven: the consent prop is null when no record exists yet (legacy case
 // for a 2nd holder of an old proposal — we never backfill those).
 function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof, delivery = null }) {
+    const nouns = useHolderNouns();
     if (!consent || consent.status === 'missing') {
         return (
             <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs sm:text-sm">
                 <span>⚠️</span>
-                <span>Sem pedido de RGPD registado para este titular — ver o aviso no topo da página.</span>
+                <span>Sem pedido de RGPD registado para este {nouns.one} — ver o aviso no topo da página.</span>
             </div>
         );
     }
@@ -1717,6 +1719,7 @@ function deliveryNote(delivery, forRgpd = false) {
 }
 
 function HolderCard({ holderNumber, title = null, isCompany = false, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, resendOnlyReturn = false, slotsMismatchType = null, canRepairSlots = false, repairBlockedReason = null, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false, canRemindDocs = false, docsRemindCount = 0, docsReminderSentToday = false, onDocsReminder = null }) {
+    const nouns = useHolderNouns();
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
@@ -1832,7 +1835,7 @@ function HolderCard({ holderNumber, title = null, isCompany = false, holderName,
                 preserveScroll: true,
                 onSuccess: () => {
                     setIsEditing(false);
-                    handleToast({ message: 'Titular guardado', type: 'success' });
+                    handleToast({ message: `${nouns.One} guardado`, type: 'success' });
                 },
                 onError: (errors) => {
                     handleToast({
@@ -1913,9 +1916,9 @@ function HolderCard({ holderNumber, title = null, isCompany = false, holderName,
             {addedAt && rgpdConsent?.status === 'rejected' && (
                 <div className="mb-6 rounded-lg bg-red-50 text-red-800 text-sm px-4 py-3">
                     <p>
-                        <strong>Este titular recusou o RGPD</strong>
+                        <strong>Este {nouns.one} recusou o RGPD</strong>
                         {rgpdConsent.rejected_at_formatted ? <> em {rgpdConsent.rejected_at_formatted}</> : null}.
-                        {' '}O processo <strong>não</strong> foi encerrado, mas não avança enquanto ele constar como titular.
+                        {' '}O processo <strong>não</strong> foi encerrado, mas não avança enquanto ele constar como {nouns.one}.
                     </p>
                     <p className="mt-1">
                         Remove-o para o processo voltar ao ponto onde estava, ou corrige os dados dele e envia um novo pedido.
@@ -2312,7 +2315,7 @@ function HolderCard({ holderNumber, title = null, isCompany = false, holderName,
                                         precisamente aquele cujo email não chega. */}
                                     {rgpdAwaitingSignature && (
                                         <li>
-                                            O <strong>RGPD deste titular ainda está por assinar</strong>. O pedido
+                                            O <strong>RGPD deste {nouns.one} ainda está por assinar</strong>. O pedido
                                             de assinatura e os lembretes seguem hoje por email <em>e</em> por
                                             WhatsApp; sem esta autorização passam a sair só por email. Se o RGPD
                                             é para avançar, convém deixar assinar primeiro e retirar a
@@ -2565,6 +2568,7 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName, isComp
 // nem lista. `preset="whatsapp"` abre-o já atribuído ao Cliente e com a via
 // WhatsApp ligada.
 function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false, canEmailClient = false, hasPartner = false, whatsappMeta = null, composerOnly = false, preset = 'note', onDone = null, onCancel = null }) {
+    const holderNouns = useHolderNouns();
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
@@ -2648,7 +2652,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     // partes do ecrã não dizerem o mesmo de maneiras diferentes.
     const whatsappChannelHint = !assign.cliente
         ? 'O WhatsApp só chega ao cliente — atribui a nota ao Cliente para ativares esta via.'
-        : (whatsappReplyHint(replyMeta) || 'O canal de WhatsApp não está disponível neste momento.');
+        : (whatsappReplyHint(replyMeta, holderNouns) || 'O canal de WhatsApp não está disponível neste momento.');
 
     // "Todos" só pode marcar o que está disponível.
     const availableChannels = [
@@ -2894,7 +2898,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                     </select>
                     {selectedRecipient && selectedRecipient.reply_state !== 'ok' && (
                         <p className="text-xs text-amber-700" data-testid="note-recipient-hint">
-                            WhatsApp indisponível para o {selectedRecipient.label}: {whatsappReplyHint(selectedRecipient)}
+                            WhatsApp indisponível para o {selectedRecipient.label}: {whatsappReplyHint(selectedRecipient, holderNouns)}
                         </p>
                     )}
                     {selectedRecipient && (
@@ -5994,7 +5998,7 @@ const WHATSAPP_STATUS_STYLES = {
 
 // Hints for every reply_state except 'ok' (server-computed; the server is the
 // gate — this is only the explanation shown instead of the reply box).
-function whatsappReplyHint(meta) {
+function whatsappReplyHint(meta, nouns = holderNounsFor(null)) {
     switch (meta?.reply_state) {
         case 'disabled':
             return 'O envio por WhatsApp está desligado nas Definições de Email.';
@@ -6009,22 +6013,22 @@ function whatsappReplyHint(meta) {
         // a resposta em texto livre, e um modelo nunca se dispara daqui. Traduzir
         // os keys para português deixava a lista legível e na mesma inútil.
         case 'no_conversation':
-            return 'O cliente ainda não escreveu neste processo. Só é possível escrever-lhe texto livre nas 24 horas seguintes a uma mensagem dele — é uma regra da Meta, não uma definição nossa. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do titular.';
+            return `O cliente ainda não escreveu neste processo. Só é possível escrever-lhe texto livre nas 24 horas seguintes a uma mensagem dele — é uma regra da Meta, não uma definição nossa. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do ${nouns.one}.`;
         case 'window_closed':
-            return `A janela de 24 horas fechou${meta?.window_expires_at_formatted ? ` (terminou a ${meta.window_expires_at_formatted})` : ''} e só reabre quando o cliente voltar a escrever. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do titular.`;
+            return `A janela de 24 horas fechou${meta?.window_expires_at_formatted ? ` (terminou a ${meta.window_expires_at_formatted})` : ''} e só reabre quando o cliente voltar a escrever. As mensagens automáticas do processo continuam a sair normalmente; para falar com ele agora, usa o email ou o telefone no cartão do ${nouns.one}.`;
         // Escreveu o 2.º titular, e só ele. O canal fala com o 1.º titular, por
         // isso não há para onde responder aqui — mas a mensagem está no fio e
         // tem de ser respondida por alguma via.
         case 'second_holder_only':
-            return 'Quem escreveu foi o 2.º titular. O WhatsApp do processo é o do 1.º titular, por isso a resposta não pode sair por aqui — responde-lhe por email ou telefone, pelo cartão do titular.';
+            return `Quem escreveu foi o ${nouns.second}. O WhatsApp do processo é o do ${nouns.first}, por isso a resposta não pode sair por aqui — responde-lhe por email ou telefone, pelo cartão do ${nouns.one}.`;
         case 'no_opt_in':
-            return 'O cliente ainda não autorizou o WhatsApp, por isso não é possível responder-lhe aqui. Pode autorizar ao assinar o RGPD; se te deu autorização por outra via, regista-a no cartão do titular.';
+            return `O cliente ainda não autorizou o WhatsApp, por isso não é possível responder-lhe aqui. Pode autorizar ao assinar o RGPD; se te deu autorização por outra via, regista-a no cartão do ${nouns.one}.`;
         // A conversa foi aberta por um número que não é o contacto atual do
         // titular — ou o contacto foi corrigido depois de o cliente escrever,
         // ou a mensagem nunca foi do cliente. Responder por ali mandaria os
         // dados do processo para o telemóvel errado.
         case 'phone_mismatch':
-            return 'O número que iniciou esta conversa não corresponde ao telefone do titular no processo, por isso a resposta está bloqueada — para não responder à pessoa errada. Confirma o contacto no cartão do titular.';
+            return `O número que iniciou esta conversa não corresponde ao telefone do ${nouns.one} no processo, por isso a resposta está bloqueada — para não responder à pessoa errada. Confirma o contacto no cartão do ${nouns.one}.`;
         default:
             return null;
     }
@@ -6057,10 +6061,11 @@ function WhatsAppSamePhoneNotice({ meta = null }) {
 // panel. What stays here is the explanation of WHY the channel is unavailable,
 // which is the question this panel can answer and the notes card cannot.
 function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCategoryOptions = [], holderOptions = [] }) {
+    const holderNouns = useHolderNouns();
     const [expanded, setExpanded] = useState(false);
     // Thread is oldest→newest; when collapsed show the most recent 10.
     const visibleLogs = expanded ? logs : logs.slice(-10);
-    const hint = whatsappReplyHint(meta);
+    const hint = whatsappReplyHint(meta, holderNouns);
 
     // LF-1462: o sino liga a #conversa-whatsapp — a conversa fica bem abaixo do
     // topo do processo. Só ao montar, e só se o endereço pedir este painel.
@@ -7397,6 +7402,8 @@ function useLiveProcessState({ processId, revision, paused }) {
 }
 
 export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {}, timelineEnabled = false }) {
+    // LF-1494: «sócio-gerente» on a company process, «titular» otherwise.
+    const holderNouns = useHolderNouns();
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -7505,7 +7512,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         || rgpdConsent?.rejected_at_formatted
         || '';
     const rejectedHolderLabel = rejectedHolderConsent
-        ? `${rejectedHolderConsent.is_first_holder ? '1º' : '2º'} titular (${rejectedHolderConsent.holder_name})`
+        ? `${rejectedHolderConsent.holder_label || `${rejectedHolderConsent.is_first_holder ? '1º' : '2º'} titular`} (${rejectedHolderConsent.holder_name})`
         : 'O cliente';
     // Three distinct paths land in "Recusado RGPD" — backend tells us which
     // one so the banner doesn't fall back to the wrong copy (specifically the
@@ -7563,7 +7570,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         // we're listing right now).
         const totalHolders = rgpdConsentsByHolder.length;
         const labelFor = (c) =>
-            (totalHolders > 1 ? `${c.is_first_holder ? '1º titular' : '2º titular'} (${c.holder_name})` : c.holder_name);
+            (totalHolders > 1 ? `${c.holder_label || (c.is_first_holder ? '1º titular' : '2º titular')} (${c.holder_name})` : c.holder_name);
 
         // Case: every holder is missing a consent record. Two very different
         // situations share this shape and the message must not confuse them
@@ -7686,7 +7693,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 ))}
                             </>
                         )}
-                        {' '}Corrige os dados do titular afetado e reenvia.
+                        {' '}Corrige os dados do {holderNouns.one} afetado e reenvia.
                     </>
                 ),
             });
@@ -8006,7 +8013,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         const groups = [];
         // holderId travels with the group: uploading identification is per titular
         // and per side, so the card must know who the column belongs to.
-        if (hasSecondHolder) {
+        if (isCompanyProcess) {
+            // LF-1494: one group per managing partner, «Sócio-gerente N».
+            labeledHolders.forEach(({ holder, label }) => groups.push({ label, holderId: holder.id, identityType: identityTypeByHolder.get(holder.id), categories: buildCategoriesFrom(holder.required_documents) }));
+            if ((sharedRequiredDocuments || []).length) {
+                groups.push({ label: 'Documentos Comuns', categories: buildCategoriesFrom(sharedRequiredDocuments) });
+            }
+        } else if (hasSecondHolder) {
             groups.push({ label: '1º Titular', holderId: holder1Data.id, identityType: identityTypeByHolder.get(holder1Data.id), categories: buildCategoriesFrom(holder1Data.required_documents) });
             groups.push({ label: '2º Titular', holderId: holder2Data.id, identityType: identityTypeByHolder.get(holder2Data.id), categories: buildCategoriesFrom(holder2Data.required_documents) });
             if ((sharedRequiredDocuments || []).length) {
@@ -8016,7 +8029,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             groups.push({ label: null, holderId: holder1Data.id, identityType: identityTypeByHolder.get(holder1Data.id), categories: buildCategoriesFrom(holder1RequiredDocuments) });
         }
         return groups.filter((g) => g.categories.length > 0);
-    }, [hasSecondHolder, holder1Data.id, holder1Data.required_documents, holder2Data.id, holder2Data.required_documents, sharedRequiredDocuments, holder1RequiredDocuments, identityTypeByHolder]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [hasSecondHolder, holder1Data.id, holder1Data.required_documents, holder2Data.id, holder2Data.required_documents, sharedRequiredDocuments, holder1RequiredDocuments, identityTypeByHolder, isCompanyProcess, accountHolders]);
 
     // When each bank last heard from this process. bankEmailLogs arrives newest
     // first, so the first row per bank is the latest one.
@@ -8253,9 +8267,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 preserveScroll: true,
                 preserveState: false,
                 onFinish: () => setHolderRemoving(prev => ({ ...prev, [holderId]: false })),
-                onSuccess: () => handleToast({ message: 'Titular removido do processo', type: 'success' }),
+                onSuccess: () => handleToast({ message: `${holderNouns.One} removido do processo`, type: 'success' }),
                 onError: (errors) => handleToast({
-                    message: 'Não foi possível remover o titular',
+                    message: `Não foi possível remover o ${holderNouns.one}`,
                     description: Object.values(errors || {})[0],
                     type: 'error',
                 }),
@@ -8876,8 +8890,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             ))}
                                         </ul>
                                         <p className="text-xs sm:text-sm text-red-700 mt-2">
-                                            O cliente <strong>não foi avisado</strong>. Confirma o email do titular (edita-o no cartão do
-                                            titular) e reenvia o email em causa — o aviso desaparece quando um envio do mesmo tipo
+                                            O cliente <strong>não foi avisado</strong>. Confirma o email do {holderNouns.one} (edita-o no cartão do
+                                            {' '}{holderNouns.one}) e reenvia o email em causa — o aviso desaparece quando um envio do mesmo tipo
                                             chegar ao cliente. O detalhe fica em «Emails enviados».
                                         </p>
                                     </div>
@@ -9335,7 +9349,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     canAddNote={effectivePermissions.canAddProcessNote}
                                     canEmailClient={!!effectivePermissions.canSendClientEmail}
                                     whatsappMeta={proposal?.whatsappMeta || null}
-                                    whatsappHint={whatsappReplyHint(proposal?.whatsappMeta || null)}
+                                    whatsappHint={whatsappReplyHint(proposal?.whatsappMeta || null, holderNouns)}
                                     notice={<WhatsAppSamePhoneNotice meta={proposal?.whatsappMeta || null} />}
                                     saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
                                     holderOptions={docHolderOptions}

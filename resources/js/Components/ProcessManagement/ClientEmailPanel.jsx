@@ -13,6 +13,7 @@ import {
     consultantCopyWarning,
     holderKeys,
 } from "@/lib/clientEmail";
+import { useHolderNouns } from "@/lib/holderNouns";
 
 // LF-1459 — «Enviar email ao cliente» no cartão «Notas sobre o processo».
 //
@@ -46,6 +47,7 @@ const REVIEW_LABELS = {
 };
 
 export function ComposeModal({ open, state, proposalId, onClose, onSent, initialSubject = null }) {
+    const holderNouns = useHolderNouns();
     const [chosen, setChosen] = useState({ holder1: false, holder2: false, consultant: false });
     const [subject, setSubject] = useState("");
     const [body, setBody] = useState("");
@@ -83,7 +85,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
 
     const send = async () => {
         setError(null);
-        if (noHolder) return setError("Escolhe pelo menos um titular ou um banco.");
+        if (noHolder) return setError(`Escolhe pelo menos um ${holderNouns.one} ou um banco.`);
         if (problems.length) return setError(problems[0]);
         setSending(true);
         try {
@@ -149,7 +151,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
                         : state.sender
                         ? <>Sai pela plataforma, em nome de <strong>{state.sender.name || state.sender.address}</strong> ({state.sender.address}){state.sender.is_gc ? "" : " — o processo não tem Gestora de Crédito atribuída"}.</>
                         : "Sai pelo remetente de clientes da plataforma."}
-                    {" "}Cada titular recebe o seu email, com o seu botão «Responder com o documento assinado» (válido {state.reply_days} dias, sem login). A cópia ao consultor segue à parte, sem esse botão.
+                    {" "}Cada {holderNouns.one} recebe o seu email, com o seu botão «Responder com o documento assinado» (válido {state.reply_days} dias, sem login). A cópia ao consultor segue à parte, sem esse botão.
                     {bankOptions.length > 0 && " Cada banco recebe o seu email, com a referência do processo no assunto (a resposta volta ao processo) e sem esse botão."}
                 </p>
 
@@ -306,6 +308,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
  * «Comunicação do processo» (LF-1469). `enabled` = falso não pede nada.
  */
 export function useClientEmailState(proposalId, enabled = true, onChanged = null) {
+    const holderNouns = useHolderNouns();
     const [state, setState] = useState(null);
     const [validating, setValidating] = useState(null);
     const [closing, setClosing] = useState(null);
@@ -345,7 +348,7 @@ export function useClientEmailState(proposalId, enabled = true, onChanged = null
     };
 
     const closeLink = async (linkId) => {
-        if (!window.confirm("Fechar este link? O titular deixa de poder enviar ficheiros por ele.")) return;
+        if (!window.confirm(`Fechar este link? O ${holderNouns.one} deixa de poder enviar ficheiros por ele.`)) return;
         setClosing(linkId);
         try {
             await axios.post(route("process.client-email.close-link", { id: proposalId, linkId }));

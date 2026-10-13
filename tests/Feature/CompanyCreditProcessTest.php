@@ -594,4 +594,22 @@ class CompanyCreditProcessTest extends TestCase
             ->assertJsonValidationErrors(['stage' => 'A «Simulação banco» só chega depois de a documentação do cliente ser aprovada.']);
         $this->assertSame('RGPD enviado', $proposal->fresh()->stage);
     }
+
+    public function test_the_rgpd_emails_name_managing_partners_on_a_company_process(): void
+    {
+        $confirmed = view('emails.notifications.rgpd-consent-confirmed', ['data' => [
+            'client_name' => 'Ana Ribeiro', 'remaining_signatures' => 2, 'company' => ['name' => 'Construções Ribeiro, Lda', 'nif' => '509876543', 'email' => 'geral@ribeiro.pt'],
+        ]])->render();
+        $this->assertStringContainsString('restantes sócios-gerentes', $confirmed);
+        $this->assertStringNotContainsString('restantes titulares', $confirmed);
+
+        $refused = view('emails.notifications.rgpd-consent-expired', ['data' => [
+            'client_name' => 'Diogo Ribeiro', 'reason' => 'late_addition_explicit', 'holder_noun' => 'sócio-gerente',
+        ]])->render();
+        $this->assertStringContainsString('sócio-gerente acrescentado a meio do processo', $refused);
+        $this->assertStringNotContainsString('titular acrescentado', $refused);
+
+        $private = view('emails.notifications.rgpd-consent-confirmed', ['data' => ['client_name' => 'João', 'remaining_signatures' => 1]])->render();
+        $this->assertStringContainsString('restantes titulares', $private);
+    }
 }
