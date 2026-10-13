@@ -658,10 +658,13 @@ class ProcessEmailController extends Controller
     {
         $proposal->loadProposalDetails();
 
+        // LF-1494: «Sócio-gerente N» on a company process, as everywhere else.
+        $labels = \App\Support\HolderLabel::map($proposal->proposalDetails);
+
         return collect($proposal->proposalDetails?->accountHolders ?? [])
-            ->sortByDesc(fn ($h) => (bool) $h->first_holder)
+            ->sortBy([['first_holder', 'desc'], ['id', 'asc']])
             ->values()
-            ->map(fn ($h, $i) => ['id' => $h->id, 'label' => ($h->first_holder ? '1.º titular' : ($i + 1) . '.º titular') . ($h->name ? ' — ' . $h->name : '')])
+            ->map(fn ($h, $i) => ['id' => $h->id, 'label' => ($labels[$h->id] ?? ($h->first_holder ? '1.º titular' : ($i + 1) . '.º titular')) . ($h->name ? ' — ' . $h->name : '')])
             ->all();
     }
 

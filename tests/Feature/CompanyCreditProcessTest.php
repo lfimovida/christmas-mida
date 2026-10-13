@@ -368,6 +368,15 @@ class CompanyCreditProcessTest extends TestCase
         $this->assertSame('Sócio-gerente 2', $rows->firstWhere('account_holder_id', $consents[1]->account_holder_id)['holder_label']);
     }
 
+    public function test_the_process_mailbox_numbers_the_managing_partners(): void
+    {
+        $proposal = $this->makeCompanyProcess(3);
+
+        $labels = array_column(\App\Http\Controllers\ProcessEmailController::composerContext($this->creditManager, $proposal)['holders'], 'label');
+
+        $this->assertSame(['Sócio-gerente 1 — Sócio 1', 'Sócio-gerente 2 — Sócio 2', 'Sócio-gerente 3 — Sócio 3'], $labels);
+    }
+
     public function test_the_proof_lists_no_documents_while_the_type_is_paused(): void
     {
         $proposal = $this->makeCompanyProcess(1);
