@@ -389,7 +389,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         {proof.financing_type ? (
                             <>
                                 {' · '}Tipo de financiamento:{' '}
-                                <span className="font-bold text-gray-700">{proof.financing_type}</span>
+                                <span className="font-bold text-gray-700">{financingTypeLabel(proof.financing_type)}</span>
                             </>
                         ) : null}
                     </p>

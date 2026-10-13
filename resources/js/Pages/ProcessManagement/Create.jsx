@@ -92,30 +92,30 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                 <TextInput id={`partner-${index}-name`} type="text" value={values.name} onChange={(e) => onChange("name", e.target.value)} className="w-full" required />
                 <InputError message={errorKey("name")} />
             </div>
+            <div>
+                <label htmlFor={`partner-${index}-birth_date`} className="block text-sm font-bold text-gray-700 mb-2">Data de Nascimento *</label>
+                <DateInput
+                    id={`partner-${index}-birth_date`}
+                    name={`partner_${index}_birth_date`}
+                    value={values.birth_date}
+                    onChange={(e) => onChange("birth_date", e.target.value)}
+                    max={new Date().toISOString().split("T")[0]}
+                    className="w-full"
+                    required
+                />
+                <InputError message={errorKey("birth_date")} />
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                    <label htmlFor={`partner-${index}-birth_date`} className="block text-sm font-bold text-gray-700 mb-2">Data de Nascimento *</label>
-                    <DateInput
-                        id={`partner-${index}-birth_date`}
-                        name={`partner_${index}_birth_date`}
-                        value={values.birth_date}
-                        onChange={(e) => onChange("birth_date", e.target.value)}
-                        max={new Date().toISOString().split("T")[0]}
-                        className="w-full"
-                        required
-                    />
-                    <InputError message={errorKey("birth_date")} />
-                </div>
                 <div>
                     <label htmlFor={`partner-${index}-phone`} className="block text-sm font-bold text-gray-700 mb-2">Telefone *</label>
                     <TextInput id={`partner-${index}-phone`} type="text" value={values.phone} onChange={(e) => onChange("phone", e.target.value)} className="w-full" required />
                     <InputError message={errorKey("phone")} />
                 </div>
-            </div>
-            <div>
-                <label htmlFor={`partner-${index}-email`} className="block text-sm font-bold text-gray-700 mb-2">Email * <span className="font-normal text-gray-500">(recebe o pedido de RGPD)</span></label>
-                <TextInput id={`partner-${index}-email`} type="email" value={values.email} onChange={(e) => onChange("email", e.target.value)} className="w-full" required />
-                <InputError message={errorKey("email")} />
+                <div>
+                    <label htmlFor={`partner-${index}-email`} className="block text-sm font-bold text-gray-700 mb-2">Email * <span className="font-normal text-gray-500">(recebe o pedido de RGPD)</span></label>
+                    <TextInput id={`partner-${index}-email`} type="email" value={values.email} onChange={(e) => onChange("email", e.target.value)} className="w-full" required />
+                    <InputError message={errorKey("email")} />
+                </div>
             </div>
         </div>
     );
