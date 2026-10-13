@@ -10,8 +10,10 @@ class MidaMeetingFinancePolicy
 {
     public function viewAny(User $user): Response
     {
-        // André has not yet approved financial roles; invoke directly to avoid Gate::before.
-        return Response::deny('O acesso financeiro às reuniões aguarda aprovação.');
+        // Provisório: CEO + SuperAdmin, pendente de validação pelo André; chamar sem Gate::before.
+        return $user->getRoleNames()->intersect(['CEO', 'SuperAdmin'])->isNotEmpty()
+            ? Response::allow()
+            : Response::deny('Não tem acesso financeiro às reuniões da Mida.');
     }
 
     public function view(User $user, MidaMeeting $meeting): Response

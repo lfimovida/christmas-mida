@@ -29,7 +29,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  * LF-100512 (P1) — «Reuniões da Mida»: enviar a Mida a uma reunião, ver e
  * comandar cada reunião, ler a ata e descarregar os artefactos.
  *
- * Toda a rota passa por authorizeMeeting(), que pergunta à MidaMeetingPolicy
+ * Toda a rota operacional passa por authorizeMeeting(), que pergunta à MidaMeetingPolicy
  * diretamente (não ao Gate — ver a policy). O tempo real vive no worker
  * (WorkerClient); aqui só há o que a plataforma guarda.
  */
@@ -46,6 +46,26 @@ class MidaMeetingController extends Controller
     public const SAY_MAX = 600;
 
     public function __construct(private WorkerClient $worker) {}
+
+    public function finance(Request $request): Response
+    {
+        return Inertia::render('Mida/Financeiro/Index', ['finance' => $this->financialMonth($request)]);
+    }
+
+    public function financeState(Request $request): JsonResponse
+    {
+        return response()->json(['finance' => $this->financialMonth($request)]);
+    }
+
+    private function financialMonth(Request $request): array
+    {
+        // Consulta financeira não concede acesso operacional, mesmo ao SuperAdmin.
+        app(MidaMeetingFinancePolicy::class)->viewAny($request->user())->authorize();
+        $month = $request->validate(['month' => 'nullable|date_format:Y-m'])['month'] ?? now('UTC')->format('Y-m');
+        $summary = app(FinancialSummary::class);
+
+        return $summary->aggregate($summary->month(MidaMeeting::query(), $month));
+    }
 
     public function index(Request $request): Response
     {
@@ -300,7 +320,7 @@ class MidaMeetingController extends Controller
     }
 
     /**
-     * A guarda de todas as rotas (WriteRouteAuthorizationTest procura esta
+     * A guarda das rotas operacionais (WriteRouteAuthorizationTest procura esta
      * chamada): a MidaMeetingPolicy, perguntada diretamente — o Gate::before
      * daria tudo ao SuperAdmin.
      */

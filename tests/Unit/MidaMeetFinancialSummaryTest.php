@@ -9,6 +9,32 @@ use PHPUnit\Framework\TestCase;
 
 final class MidaMeetFinancialSummaryTest extends TestCase
 {
+    public function test_aggregate_groups_usage_and_cost_without_private_measurements_or_tariffs(): void
+    {
+        $engine = new QuoteEngine;
+        $tariff = new Tariff('fixture', 'tts', 'synthetic', 'character', 'EUR', '0.01', provenance: 'private contract');
+        $measurement = ['provider' => 'fixture', 'service' => 'tts', 'model' => 'synthetic', 'unit' => 'character', 'currency' => 'EUR',
+            'quantity' => '100', 'at' => '2026-10-13', 'meeting_id' => 'private-one', 'session' => 'private-session'];
+        $quote = $engine->quote([$measurement, [...$measurement, 'meeting_id' => 'private-two', 'quantity' => '500']], [$tariff]);
+        $quote['unknown'] = [['measurement' => [...$measurement, 'complete' => false], 'reason' => 'missing_tariff'],
+            ['measurement' => [...$measurement, 'meeting_id' => 'private-two'], 'reason' => 'missing_tariff'],
+            ['reason' => 'missing_quote', 'meetings' => 3]];
+        $quote['incomplete'] = true;
+        $summary = new FinancialSummary;
+        $aggregate = $summary->aggregate($summary->period([$quote], '2026-10-01', '2026-11-01'));
+        self::assertSame(['EUR' => '6.00'], $aggregate['totals']);
+        self::assertCount(1, $aggregate['lines']);
+        self::assertSame('600.000000000000', $aggregate['lines'][0]['quantity']);
+        self::assertSame('6.00', $aggregate['lines'][0]['amount']);
+        self::assertSame(['provider' => 'fixture', 'service' => 'tts', 'unit' => 'character'], $aggregate['lines'][0]['measurement']);
+        self::assertSame([2, 3], array_column($aggregate['unknown'], 'count'));
+        self::assertSame('partial', $aggregate['cost_status']);
+        self::assertTrue($aggregate['incomplete']);
+        foreach (['private', 'meeting_id', 'session', '"tariff"', '"at"'] as $sensitive) {
+            self::assertStringNotContainsString($sensitive, json_encode($aggregate, JSON_THROW_ON_ERROR));
+        }
+    }
+
     public function test_period_uses_frozen_prices_and_keeps_missing_and_unsegmented_dates_unknown(): void
     {
         $tariff = new Tariff('fixture', 'tts', 'synthetic', 'character', 'EUR', '0.01', provenance: 'fixture');

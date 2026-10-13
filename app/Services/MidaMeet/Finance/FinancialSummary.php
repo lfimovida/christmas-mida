@@ -8,6 +8,37 @@ use Illuminate\Database\Eloquent\Builder;
 
 final class FinancialSummary
 {
+    /** Public financial totals: whitelist fields and group away all meeting identities. */
+    public function aggregate(array $summary): array
+    {
+        $lines = [];
+        $unknown = [];
+        foreach ($summary['lines'] as $line) {
+            $measurement = array_intersect_key($line['measurement'], array_flip(['provider', 'service', 'unit']));
+            $key = json_encode([$measurement, $line['currency'], $line['cost_status']], JSON_THROW_ON_ERROR);
+            $group = $lines[$key] ?? [
+                'measurement' => $measurement, 'quantity' => '0', 'amount' => '0',
+                'currency' => $line['currency'], 'cost_status' => $line['cost_status'],
+            ];
+            $group['quantity'] = Decimal::add($group['quantity'], $line['measurement']['quantity']);
+            $group['amount'] = Decimal::money(Decimal::add($group['amount'], $line['amount']), $line['tariff']['moneyScale']);
+            $lines[$key] = $group;
+        }
+        foreach ($summary['unknown'] as $item) {
+            $measurement = array_intersect_key($item['measurement'] ?? [], array_flip(['provider', 'service', 'unit']));
+            $key = json_encode([$measurement, $item['reason']], JSON_THROW_ON_ERROR);
+            $group = $unknown[$key] ?? ['measurement' => $measurement, 'reason' => $item['reason'], 'count' => 0];
+            $group['count'] += $item['meetings'] ?? 1;
+            $unknown[$key] = $group;
+        }
+
+        return [
+            'from' => $summary['from'], 'until' => $summary['until'],
+            'lines' => array_values($lines), 'unknown' => array_values($unknown),
+            'totals' => $summary['totals'], 'incomplete' => $summary['incomplete'], 'cost_status' => $summary['cost_status'],
+        ];
+    }
+
     public function meeting(MidaMeeting $meeting): array
     {
         $saved = app(MeetingFinance::class)->latest($meeting);

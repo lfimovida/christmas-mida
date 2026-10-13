@@ -18,6 +18,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     // LF-100512 — «Reuniões da Mida» só para os cargos de Definições Gerais
     // (a mesma regra da MidaMeetingPolicy; por omissão só o CEO).
     const showMidaMeetings = !!routeAccess?.midaMeetings;
+    const showMidaMeetingFinance = !!routeAccess?.midaMeetingFinance;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
     // LF-100391 — «Novo ticket» abre por cima da página atual.
     const [showTicketModal, setShowTicketModal] = useState(false);
@@ -150,6 +151,11 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                                     Reuniões da Mida
                                                 </Dropdown.Link>
                                             )}
+                                            {showMidaMeetingFinance && (
+                                                <Dropdown.Link href={route("mida-meetings.finance")}>
+                                                    Painel financeiro da Mida
+                                                </Dropdown.Link>
+                                            )}
                                         </>
                                     )}
                                     <Dropdown.Link href={route("profile.edit")}>
@@ -242,6 +248,11 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                         {showMidaMeetings && (
                                             <Dropdown.Link href={route("mida-meetings.index")}>
                                                 Reuniões da Mida
+                                            </Dropdown.Link>
+                                        )}
+                                        {showMidaMeetingFinance && (
+                                            <Dropdown.Link href={route("mida-meetings.finance")}>
+                                                Painel financeiro da Mida
                                             </Dropdown.Link>
                                         )}
                                     </>

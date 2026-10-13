@@ -104,6 +104,9 @@ class HandleInertiaRequests extends Middleware
                 // LF-100512 — «Reuniões da Mida» no menu: a mesma regra da
                 // MidaMeetingPolicy::viewAny (Definições Gerais, só CEO por omissão).
                 'midaMeetings' => \App\Support\MidaMeetingAccess::allows($user),
+                // Finance is a separate read-only surface; it must not imply
+                // access to the operational meetings panel.
+                'midaMeetingFinance' => $user && app(\App\Policies\MidaMeetingFinancePolicy::class)->viewAny($user)->allowed(),
             ]),
             // Card audiences narrower than their routes. Mida navigation reads
             // these same decisions; they are not authorization for the routes.

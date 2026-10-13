@@ -1400,6 +1400,12 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{ticket}', [\App\Http\Controllers\SupportTicketController::class, 'update'])->whereNumber('ticket')->name('admin.tickets.update');
     });
 
+    // LF-100513 — leitura financeira independente; policy direta, sem Gate::before.
+    Route::middleware('verified')->prefix('mida/financeiro')->group(function () {
+        Route::get('/', [\App\Http\Controllers\MidaMeetingController::class, 'finance'])->name('mida-meetings.finance');
+        Route::get('/estado', [\App\Http\Controllers\MidaMeetingController::class, 'financeState'])->name('mida-meetings.finance-state');
+    });
+
     // LF-100512 — «Reuniões da Mida». Quem entra decide a MidaMeetingPolicy
     // (Definições Gerais → mida_meetings_access_roles, por omissão só o CEO),
     // chamada em cada método por authorizeMeeting().

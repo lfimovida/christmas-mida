@@ -64,6 +64,12 @@ test('Menu: «Reuniões da Mida» só com routeAccess.midaMeetings, nos dois men
     assert.strictEqual(layout.split('Reuniões da Mida\n').length - 1, 2);
 });
 
+test('financial navigation has an independent permission in mobile and desktop menus', () => {
+    assert.ok(layout.includes('const showMidaMeetingFinance = !!routeAccess?.midaMeetingFinance;'));
+    assert.strictEqual(layout.split('{showMidaMeetingFinance && (').length - 1, 2);
+    assert.strictEqual(layout.split('href={route("mida-meetings.finance")}').length - 1, 2);
+});
+
 test('lib: eventos sem repetidos e por ordem; polling só antes do fim; consumo rotulado', async () => {
     const lib = await import(pathToFileURL(resolve(root, 'resources/js/lib/midaMeetings.js')).href);
     const merged = lib.mergeEvents([{ id: 1 }, { id: 3 }], [{ id: 3 }, { id: 2 }, { id: 4 }]);

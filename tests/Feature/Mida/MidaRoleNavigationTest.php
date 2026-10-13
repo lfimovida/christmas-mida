@@ -52,6 +52,16 @@ class MidaRoleNavigationTest extends TestCase
             app(MidaNavigation::class)->explicitCommand('Abre as reuniões da Mida'));
     }
 
+    public function test_mida_finance_is_independent_and_limited_to_finance_roles(): void
+    {
+        foreach (['CEO', 'SuperAdmin'] as $role) {
+            $this->assertSame('/mida/financeiro', $this->url('mida_finance', $this->user($role)), $role);
+        }
+        foreach (['Consultant', 'CreditManager', 'MarketingDirector'] as $role) {
+            $this->assertNull($this->url('mida_finance', $this->user($role)), $role);
+        }
+    }
+
     public function test_leads_use_the_effective_homepage_role(): void
     {
         foreach (['CEO', 'SuperAdmin', 'Consultant', 'NationalCoordinator'] as $role) {

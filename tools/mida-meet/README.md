@@ -139,8 +139,12 @@ State/minutes ingestion attempts financial capture after usage is durable; failu
 callback. `php artisan mida-meetings:estimate-costs` retries from local persisted usage without provider
 calls. Do not run this command or migrations in an unapproved environment. The initial existing-meeting
 pages include component estimates and UTC monthly queries using only the latest cumulative snapshot.
-The separate, directly invoked financial guard denies every role until André approves access; no role
-or Gate bypass grants costs automatically. There are no real prices/seeds, invoice imports, automatic
+The separate financial guard provisionally allows CEO and SuperAdmin read-only access, pending André's
+validation. `/mida/financeiro` and `/mida/financeiro/estado` expose monthly aggregates by provider/service,
+without meeting identities, timestamps, private metadata or tariff provenance. Financial access never
+grants operational meeting access; details and artifacts still require the directly invoked meeting policy,
+including for SuperAdmin. CEO keeps the existing global meeting scope. No Gate bypass grants meeting data.
+There are no financial write/export routes, real prices/seeds, invoice imports, automatic
 billing, limits or external alerts. No result is labelled reconciled by this persistence path.
 
 Delivery uses a per-meeting outbox in `DATA_DIR/meetings/<sid>/outbox.json`. Each item is written to the file
