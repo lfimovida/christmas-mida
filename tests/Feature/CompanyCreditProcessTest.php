@@ -1,0 +1,435 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccountHolder;
+use App\Models\BusinessSector;
+use App\Models\FundingProposal;
+use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\PropertyDocumentRequestService;
+use App\Support\ConsentDocumentScope;
+use Database\Seeders\EmailNotificationTypesSeeder;
+use Database\Seeders\FundingRequiredDocumentsSeeder;
+use Database\Seeders\RolesSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+/**
+ * LF-1494 — «Crédito Empresarial (Hipotecário)».
+ *
+ * The client of this type is a company: the process carries the company's
+ * name, NIF and email, and its account holders are the managing partners
+ * (sócios-gerentes), as many as the company has. Each partner signs their own
+ * RGPD consent, which names the company. No document is requested until the
+ * bank sends its list, and only the credit-management roles can pick the type.
+ */
+class CompanyCreditProcessTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const TYPE = 'Crédito Empresarial';
+
+    private User $creditManager;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->withoutVite();
+        $this->seed(RolesSeeder::class);
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+        $this->seed(EmailNotificationTypesSeeder::class);
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        $this->fundingStatus();
+
+        $this->creditManager = User::factory()->create();
+        $this->creditManager->assignRole('CreditManager');
+    }
+
+    // ————————————————————————————— helpers —————————————————————————————
+
+    private function fundingStatus(): ProposalStatus
+    {
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (! $status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug'               => 'funding-pending-validation',
+                'name'               => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        return $status;
+    }
+
+    private function createPayload(array $overrides = []): array
+    {
+        return array_merge([
+            'requested_capital' => 250000,
+            'financing_type'    => self::TYPE,
+            'company_name'      => 'Construções Ribeiro, Lda',
+            'company_nif'       => '509876543',
+            'company_email'     => 'Geral@Ribeiro.pt',
+            // The first managing partner rides on the client_* fields.
+            'client_name'       => 'Ana Ribeiro',
+            'client_birth_date' => '1975-03-02',
+            'client_email'      => 'ana@ribeiro.pt',
+            'client_phone'      => '912000001',
+            'partners'          => [
+                ['name' => 'Bruno Ribeiro', 'birth_date' => '1978-06-10', 'email' => 'bruno@ribeiro.pt', 'phone' => '912000002'],
+                ['name' => 'Carla Ribeiro', 'birth_date' => '1981-09-21', 'email' => 'carla@ribeiro.pt', 'phone' => '912000003'],
+            ],
+        ], $overrides);
+    }
+
+    private function createAs(User $user, array $overrides = [])
+    {
+        return $this->actingAs($user)->post(route('process.store'), $this->createPayload($overrides));
+    }
+
+    private function lastProcess(): Proposal
+    {
+        $proposal = Proposal::where('business_sector_id', 2)->latest('id')->firstOrFail();
+        $proposal->loadProposalDetails();
+
+        return $proposal;
+    }
+
+    /** A company process with `$partners` managing partners, at `$stage`. */
+    private function makeCompanyProcess(int $partners = 2, string $stage = 'RGPD enviado'): Proposal
+    {
+        $proposal = Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $this->fundingStatus()->id,
+            'creator_id'         => $this->creditManager->id,
+            'stage'              => $stage,
+            'priority'           => 'media',
+        ]);
+        $details = FundingProposal::create([
+            'proposal_id'       => $proposal->id,
+            'financing_type'    => self::TYPE,
+            'requested_capital' => 250000,
+            'company_name'      => 'Construções Ribeiro, Lda',
+            'company_nif'       => '509876543',
+            'company_email'     => 'geral@ribeiro.pt',
+        ]);
+        for ($i = 1; $i <= $partners; $i++) {
+            $holder = (new AccountHolder())->forceFill([
+                'funding_proposal_id' => $details->id,
+                'name'                => "Sócio {$i}",
+                'email'               => "socio{$i}@ribeiro.pt",
+                'phone_number'        => '91200000' . $i,
+                'birth_date'          => '1980-01-01',
+                'first_holder'        => $i === 1,
+            ]);
+            $holder->save();
+            (new ProposalRgpdConsent())->forceFill([
+                'proposal_id'       => $proposal->id,
+                'account_holder_id' => $holder->id,
+                'client_email'      => $holder->email,
+                'client_name'       => $holder->name,
+                'token'             => 'rgpd-' . $i . '-' . uniqid(),
+                'sent_at'           => now()->subDay(),
+            ])->save();
+        }
+
+        return $proposal->fresh();
+    }
+
+    private function sign(ProposalRgpdConsent $consent, string $nif = '123456789')
+    {
+        return $this->post(route('public.rgpd.accept', ['token' => $consent->token]), [
+            'name'           => $consent->client_name,
+            'email'          => $consent->client_email,
+            'nif'            => $nif,
+            'phone'          => '912000009',
+            'terms_accepted' => 'on',
+        ]);
+    }
+
+    private function detailProps(Proposal $proposal): array
+    {
+        $response = $this->actingAs($this->creditManager)->get("/processos/detalhe/{$proposal->id}");
+        $response->assertOk();
+
+        return $response->viewData('page')['props']['proposal'];
+    }
+
+    // ——— Creating a company process ———
+
+    public function test_a_credit_manager_creates_a_company_process_with_every_managing_partner(): void
+    {
+        $this->createAs($this->creditManager)->assertRedirect();
+
+        $proposal = $this->lastProcess();
+        $details = $proposal->proposalDetails;
+        $this->assertSame(self::TYPE, $details->financing_type);
+        $this->assertSame('Construções Ribeiro, Lda', $details->company_name);
+        $this->assertSame('509876543', $details->company_nif);
+        $this->assertSame('geral@ribeiro.pt', $details->company_email, 'the company email is stored lower-cased');
+
+        $holders = $details->accountHolders()->orderBy('id')->get();
+        $this->assertSame(['Ana Ribeiro', 'Bruno Ribeiro', 'Carla Ribeiro'], $holders->pluck('name')->all(),
+            'three managing partners must become three account holders, with no limit of two');
+        $this->assertSame([true, false, false], $holders->map(fn ($h) => (bool) $h->first_holder)->all());
+
+        foreach ($holders as $holder) {
+            $consent = ProposalRgpdConsent::where('account_holder_id', $holder->id)->first();
+            $this->assertNotNull($consent, "{$holder->name} got no RGPD consent");
+            $this->assertNotNull($consent->sent_at, "the RGPD request never left for {$holder->name}");
+            $this->assertSame($holder->email, $consent->client_email, 'each partner is asked at their own email');
+        }
+        $this->assertSame(0, ProposalRgpdConsent::where('client_email', 'geral@ribeiro.pt')->count(),
+            'the company email never receives the RGPD request');
+    }
+
+    public function test_the_ceo_and_the_credit_team_manager_can_also_pick_the_type(): void
+    {
+        foreach (['CEO', 'CreditTeamManager'] as $role) {
+            $user = User::factory()->create();
+            $user->assignRole($role);
+
+            $this->createAs($user, ['company_nif' => $role === 'CEO' ? '509876540' : '509876541'])->assertSessionHasNoErrors();
+            $this->assertSame(self::TYPE, $this->lastProcess()->proposalDetails->financing_type, "{$role} could not create it");
+        }
+    }
+
+    public function test_other_roles_that_create_processes_are_refused_the_type(): void
+    {
+        foreach (['Coordinator', 'TeamDirector', 'OperationsDirector'] as $role) {
+            $user = User::factory()->create();
+            $user->assignRole($role);
+
+            $this->createAs($user)->assertSessionHasErrors('financing_type');
+        }
+
+        $this->assertSame(0, FundingProposal::where('financing_type', self::TYPE)->count());
+    }
+
+    public function test_the_company_data_is_required_and_its_nif_has_nine_digits(): void
+    {
+        $this->createAs($this->creditManager, ['company_name' => '', 'company_nif' => '12345', 'company_email' => 'nao-e-email'])
+            ->assertSessionHasErrors([
+                'company_name'  => 'O nome da empresa é obrigatório.',
+                'company_nif'   => 'O NIF da empresa deve ter 9 dígitos.',
+                'company_email' => 'O email da empresa deve ser um endereço válido.',
+            ]);
+    }
+
+    public function test_every_managing_partner_needs_name_birth_date_email_and_phone(): void
+    {
+        $this->createAs($this->creditManager, ['partners' => [['name' => '', 'birth_date' => '', 'email' => 'x', 'phone' => '']]])
+            ->assertSessionHasErrors(['partners.0.name', 'partners.0.birth_date', 'partners.0.email', 'partners.0.phone']);
+    }
+
+    public function test_a_private_person_process_is_unchanged_and_ignores_company_fields(): void
+    {
+        $this->createAs($this->creditManager, [
+            'financing_type' => 'Nova Aquisição',
+            'partners'       => [],
+        ])->assertSessionHasNoErrors();
+
+        $details = $this->lastProcess()->proposalDetails;
+        $this->assertNull($details->company_name);
+        $this->assertNull($details->company_nif);
+        $this->assertCount(1, $details->accountHolders()->get());
+    }
+
+    // ——— Where the type is not offered ———
+
+    public function test_the_public_form_and_the_emission_wizard_refuse_the_type(): void
+    {
+        $this->post(route('financiamento.store'), [
+            'requested_capital' => 100000,
+            'financing_type'    => self::TYPE,
+            'client_name'       => 'Visitante',
+            'client_email'      => 'visitante@teste.pt',
+            'client_phone'      => '912345678',
+        ])->assertSessionHasErrors('financing_type');
+
+        $consultant = User::factory()->create();
+        $consultant->assignRole('Consultant');
+        // The wizard's routes need its session (EnsureProposalSessionExists).
+        $this->actingAs($consultant)
+            ->withSession(['proposal' => ['business_sector_id' => 2, 'steps' => []]])
+            ->post(route('proposal.funding-details-post'), [
+                'requested_capital' => 100000,
+                'financing_type'    => self::TYPE,
+            ])
+            ->assertSessionHasErrors('financing_type');
+    }
+
+    // ——— Adding managing partners later ———
+
+    public function test_a_third_and_fourth_managing_partner_can_be_added_to_a_running_process(): void
+    {
+        $proposal = $this->makeCompanyProcess(2);
+
+        foreach (['dora@ribeiro.pt', 'eva@ribeiro.pt'] as $i => $email) {
+            $this->actingAs($this->creditManager)->post(route('process.add-holder', ['proposalId' => $proposal->id]), [
+                'name'       => 'Sócia ' . ($i + 3),
+                'email'      => $email,
+                'phone'      => '913333333',
+                'birth_date' => '1985-02-02',
+            ])->assertSessionHasNoErrors()
+              ->assertSessionHas('success', fn ($m) => str_starts_with($m, 'Sócio-gerente adicionado.'));
+        }
+
+        $proposal->loadProposalDetails();
+        $this->assertCount(4, $proposal->proposalDetails->accountHolders()->get());
+        $this->assertSame(4, ProposalRgpdConsent::where('proposal_id', $proposal->id)->whereNotNull('sent_at')->count());
+    }
+
+    public function test_a_private_person_process_still_stops_at_two_holders(): void
+    {
+        $proposal = $this->makeCompanyProcess(2);
+        $proposal->proposalDetails->update(['financing_type' => 'Nova Aquisição']);
+
+        $this->actingAs($this->creditManager)->post(route('process.add-holder', ['proposalId' => $proposal->id]), [
+            'name'       => 'Terceiro',
+            'email'      => 'terceiro@teste.pt',
+            'phone'      => '913333333',
+            'birth_date' => '1985-02-02',
+        ])->assertSessionHasErrors(['titular' => 'Este processo já tem dois titulares.']);
+    }
+
+    // ——— RGPD: the company in what the partner sees and signs ———
+
+    public function test_the_signing_page_names_the_company_the_partner_represents(): void
+    {
+        $proposal = $this->makeCompanyProcess(2);
+        $consent = ProposalRgpdConsent::where('proposal_id', $proposal->id)->orderBy('id')->first();
+
+        $this->get(route('public.rgpd.show', ['token' => $consent->token]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('company.name', 'Construções Ribeiro, Lda')
+                ->where('company.nif', '509876543')
+                ->where('company.email', 'geral@ribeiro.pt')
+                ->where('scopeDocuments', []));
+    }
+
+    public function test_the_signing_page_of_a_private_person_has_no_company(): void
+    {
+        $proposal = $this->makeCompanyProcess(1);
+        $proposal->proposalDetails->update(['financing_type' => 'Nova Aquisição']);
+        $consent = ProposalRgpdConsent::where('proposal_id', $proposal->id)->first();
+
+        $this->get(route('public.rgpd.show', ['token' => $consent->token]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('company', null));
+    }
+
+    public function test_signing_freezes_the_company_and_the_proof_keeps_it_after_an_edit(): void
+    {
+        $proposal = $this->makeCompanyProcess(2);
+        $consents = ProposalRgpdConsent::where('proposal_id', $proposal->id)->orderBy('id')->get();
+
+        $this->sign($consents[0])->assertRedirect();
+        $this->assertSame('Construções Ribeiro, Lda', $consents[0]->fresh()->company_name);
+        $this->assertSame('509876543', $consents[0]->fresh()->company_nif);
+
+        // The process's company is corrected afterwards: the signed proof must not move.
+        $proposal->proposalDetails->update(['company_name' => 'Ribeiro & Filhos, SA']);
+
+        $rows = collect($this->detailProps($proposal)['rgpdConsentsByHolder']);
+        $first = $rows->firstWhere('account_holder_id', $consents[0]->account_holder_id);
+        $this->assertSame('Sócio-gerente 1', $first['holder_label']);
+        $this->assertSame('Construções Ribeiro, Lda', $first['proof']['company']['name'],
+            'the proof that goes to the banks shows the company as it was signed');
+        $this->assertSame('Sócio-gerente 2', $rows->firstWhere('account_holder_id', $consents[1]->account_holder_id)['holder_label']);
+    }
+
+    public function test_the_rgpd_is_complete_only_when_every_partner_signed_and_no_document_request_goes_out(): void
+    {
+        $proposal = $this->makeCompanyProcess(3);
+        $consents = ProposalRgpdConsent::where('proposal_id', $proposal->id)->orderBy('id')->get();
+
+        $this->sign($consents[0], '111111111');
+        $this->sign($consents[1], '222222222');
+        $this->assertNotSame([], $proposal->fresh()->pendingRgpdHolderNames(), 'two of three signatures is not complete');
+
+        $this->sign($consents[2], '333333333');
+        $fresh = $proposal->fresh();
+        $this->assertSame([], $fresh->pendingRgpdHolderNames());
+        $this->assertNull($fresh->docs_request_token, 'no documents request while the type has no list');
+        $this->assertNull($fresh->docs_request_sent_at);
+        $this->assertSame('RGPD enviado', $fresh->stage, 'the process waits for the credit team, not for documents');
+    }
+
+    // ——— Documents paused ———
+
+    public function test_the_consent_names_no_documents_and_property_documents_are_refused(): void
+    {
+        $proposal = $this->makeCompanyProcess(1);
+        // Past the RGPD gate, so the refusal below is the type's and not the consent's.
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->update(['signed_at' => now()]);
+
+        $this->assertSame([], ConsentDocumentScope::forProposal($proposal),
+            'no fallback to another type\'s list: the consent must not name documents nobody will ask for');
+        $this->assertStringContainsString('em pausa', (string) PropertyDocumentRequestService::requestRefusal($proposal));
+    }
+
+    public function test_resending_the_documents_request_says_it_is_paused(): void
+    {
+        $proposal = $this->makeCompanyProcess(1);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.docs-request.resend', ['proposalId' => $proposal->id]))
+            ->assertSessionHasErrors('docs_resend');
+        $this->assertNull($proposal->fresh()->docs_request_token);
+    }
+
+    // ——— Editing on the process page ———
+
+    public function test_the_company_is_edited_on_the_details_card_but_the_type_cannot_switch(): void
+    {
+        $proposal = $this->makeCompanyProcess(1);
+        $url = route('process.update-funding-details', ['id' => $proposal->id]);
+
+        $this->actingAs($this->creditManager)->patchJson($url, [
+            'financing_type' => self::TYPE,
+            'company_name'   => 'Ribeiro & Filhos, SA',
+            'company_nif'    => '509876543',
+            'company_email'  => 'Admin@Ribeiro.pt',
+        ])->assertOk();
+        $details = FundingProposal::where('proposal_id', $proposal->id)->first();
+        $this->assertSame('Ribeiro & Filhos, SA', $details->company_name);
+        $this->assertSame('admin@ribeiro.pt', $details->company_email);
+
+        $this->actingAs($this->creditManager)->patchJson($url, ['financing_type' => 'Nova Aquisição'])
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'O «Crédito Empresarial (Hipotecário)» só pode ser escolhido ao criar o processo e não pode ser trocado por outro tipo.');
+        $this->assertSame(self::TYPE, FundingProposal::where('proposal_id', $proposal->id)->value('financing_type'));
+
+        $this->actingAs($this->creditManager)->patchJson($url, ['financing_type' => self::TYPE, 'company_name' => ''])
+            ->assertStatus(422)
+            ->assertJsonPath('message', 'O nome da empresa é obrigatório.');
+        $this->assertSame('Ribeiro & Filhos, SA', FundingProposal::where('proposal_id', $proposal->id)->value('company_name'));
+    }
+
+    public function test_a_private_person_process_cannot_be_switched_into_the_company_type(): void
+    {
+        $proposal = $this->makeCompanyProcess(1);
+        FundingProposal::where('proposal_id', $proposal->id)->update(['financing_type' => 'Nova Aquisição']);
+
+        $this->actingAs($this->creditManager)
+            ->patchJson(route('process.update-funding-details', ['id' => $proposal->id]), ['financing_type' => self::TYPE])
+            ->assertStatus(422);
+        $this->assertSame('Nova Aquisição', FundingProposal::where('proposal_id', $proposal->id)->value('financing_type'));
+    }
+
+    public function test_the_process_page_sends_the_company_to_the_details_card(): void
+    {
+        $proposal = $this->makeCompanyProcess(2);
+
+        $funding = $this->detailProps($proposal)['fundingProposal'];
+        $this->assertSame('Construções Ribeiro, Lda', $funding['company_name']);
+        $this->assertSame('509876543', $funding['company_nif']);
+        $this->assertCount(2, $funding['accountHolders']);
+    }
+}

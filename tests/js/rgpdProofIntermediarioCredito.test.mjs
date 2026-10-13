@@ -25,9 +25,19 @@ test('o bloco da prova existe e foi isolado', () => {
 
 test('a prova não desenha o consultor', () => {
     assert.doesNotMatch(proofModal, /consultant_name/);
-    // A etiqueta da linha 1. (O texto legal de «Exercício de Direitos» ainda
-    // diz «contactar o consultor responsável», sem nome: fora deste cartão.)
+    // A etiqueta da linha 1.
     assert.doesNotMatch(proofModal, /Consultor Respons[áa]vel:/);
+});
+
+// LF-1489 — o texto legal de «Exercício de Direitos» também deixa de mandar o
+// titular ao consultor: o pedido vai para a L&F (email) ou pelo link de retirada.
+test('o «Exercício de Direitos» não remete para o consultor', () => {
+    const at = proofModal.indexOf('Exercício de Direitos:');
+    assert.ok(at >= 0, '«Exercício de Direitos» não encontrado na prova');
+    const paragraph = proofModal.slice(at, proofModal.indexOf('</p>', at));
+    assert.doesNotMatch(paragraph, /consultor/i);
+    assert.match(paragraph, /financiamento@lfimovida\.pt/);
+    assert.match(paragraph, /link de retirada/);
 });
 
 test('a linha 1 é o intermediário de crédito e a gestora atribuída', () => {
