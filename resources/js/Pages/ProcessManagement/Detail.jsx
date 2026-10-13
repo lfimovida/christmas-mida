@@ -1358,9 +1358,11 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
             <p className="mt-1">
                 Ainda não sabemos que documentos o banco pede para o «Crédito Empresarial (Hipotecário)», por isso a
                 plataforma não pede nenhum ao cliente e as etapas de documentos ficam bloqueadas.
-                {rgpdComplete
-                    ? <> O RGPD está completo: <strong>podes passar o processo diretamente para «Simulação banco»</strong>.</>
-                    : <> Quando todos os sócios-gerentes assinarem o RGPD, podes passar o processo diretamente para «Simulação banco».</>}
+                {!rgpdComplete
+                    ? <> Quando todos os sócios-gerentes assinarem o RGPD, podes passar o processo diretamente para «Simulação banco».</>
+                    : (anchorStage === "RGPD enviado"
+                        ? <> O RGPD está completo: <strong>podes passar o processo diretamente para «Simulação banco»</strong>.</>
+                        : null)}
             </p>
         </div>
     ) : null;
