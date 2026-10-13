@@ -86,9 +86,9 @@ creation), JSON, header `X-Mida-Meet-Delivery: <uuid>:<n>` (same value on every 
 - `state`: `{uuid, status, recall_status, bot_id, started_at, ended_at, muted, suggestions, usage, error}`
   on every Recall status change, and on mute / suggestions changes.
   `usage = {recall_seconds, variant, stt_seconds, tts_chars, llm_tokens, estimated: ["recall_seconds"]}`:
-  - `stt_seconds`: exact, the audio pushed to Azure STT (16 kHz mono).
-  - `tts_chars`: exact text characters sent to Azure TTS (the SSML wrapper is not counted).
-  - `llm_tokens`: exact, Azure OpenAI's `usage.total_tokens` summed over answers, wake checks, proactive
+  - `stt_seconds`: locally measured audio pushed to Azure STT (16 kHz mono).
+  - `tts_chars`: locally submitted text characters sent to Azure TTS (the SSML wrapper is not counted).
+  - `llm_tokens`: Azure OpenAI's observed `usage.total_tokens` summed over answers, wake checks, proactive
     judge, minutes and query embeddings.
   - `recall_seconds`: estimated, from the first in-call status to the end (Recall bills bot time; we only see
     status timestamps).
@@ -99,8 +99,34 @@ creation), JSON, header `X-Mida-Meet-Delivery: <uuid>:<n>` (same value on every 
   live Azure transcript and `transcript_ready` is `false`.
 
 After the minutes, one last `state` goes out with the full `usage` (the minutes also cost LLM tokens), and
-`minutes` carries `usage` too. If the recording was not available yet when the minutes went out, it is tried
-once more on the next poll.
+`minutes` carries `usage` too. Recording recovery remains pending across restarts and retries at most
+96 times, 15 minutes apart, within 24 hours of the end (all three bounds are configurable). Missing URLs
+and HTTP 404 remain pending, 408/429/5xx/network failures are temporary, other HTTP failures are final.
+Exhaustion means failed recovery, never proof that no recording was produced. Pending/failed artifacts
+continue to prevent release; copies, hashes and current-generation ACKs are still required.
+
+Usage also carries `session` (the generation), monotonic `revision`, `schema_version`, `operations`,
+`incomplete` and `unknown`. `usage.json` atomically checkpoints request intents before provider calls,
+observed results, and STT at one-second intervals and clean closure. Restart with an unresolved request
+or open audio stream preserves the measured lower bound and flags gaps. Corrupt/foreign ledgers are
+preserved. Accounting errors do not stop voice; missing quantities remain unknown. Operation dimensions
+include provider, deployment/model and token splits when available. These are local measurements and
+estimates, not provider invoices. Laravel merges cumulative snapshots by generation/revision across all
+ingestion paths; a decreasing counter never creates another financial session.
+
+`retry_minutes` requires the current `generation` and an optional `request_id`; repeating the same ID
+reuses its durable result, including after restart. Only failed minutes of terminal meetings can retry,
+at most three manual attempts per generation. Laravel exposes this through the existing control policy
+and retains pending receipts across HTTP timeouts. A receipt completes only after minutes are stored.
+
+The isolated Laravel `MidaMeet/Finance` engine accepts explicit measurements and versioned tariff
+snapshots (provider, service/model, unit, currency, exact decimal price, validity, provenance and
+configured monetary precision). Calculations retain each snapshot for historical replay, keep
+currencies separate, and expose usage quality separately from estimated cost. Missing units, prices,
+time segmentation or meeting allocation produce unknown/partial results. Periods use start-inclusive,
+end-exclusive bounds; an interval crossing a tariff/period boundary must be segmented from real
+measurements, never proportionally invented. Invoice comparison reports differences or unallocated
+amounts. It has no real tariff configuration, billing connector, dashboard, limits or financial policy.
 
 Delivery uses a per-meeting outbox in `DATA_DIR/meetings/<sid>/outbox.json`. Each item is written to the file
 before any attempt, items are sent in order (one request in flight per meeting), and a restart resumes from
@@ -147,6 +173,9 @@ A blank numeric variable counts as unset and uses the default. So do non-numeric
 | `ASSETS_DIR` | `./assets` (`/assets` in Docker) | Avatar model and fallback portrait |
 | `MIDA_MEET_POLL_MS` | `20000` | Recall status polling per meeting (`0` = off) |
 | `MIDA_MEET_TRANSCRIPT_WAIT_MS` | `1200000` | How long the minutes wait for Recall's pt transcript after the call |
+| `MIDA_MEET_RECORDING_MAX_ATTEMPTS` | `96` | Maximum bounded attempts to recover a late Recall recording |
+| `MIDA_MEET_RECORDING_RECOVERY_MS` | `86400000` | Recovery window after the call; exhaustion is `failed`, never `not_produced` |
+| `MIDA_MEET_RECORDING_RETRY_MS` | `900000` | Minimum delay between recording recovery attempts |
 | `MIDA_MEET_CALLBACK_BATCH_MS` | `2000` | Event batching window |
 | `MIDA_MEET_CALLBACK_MAX_BATCH` | `50` | Events per request |
 | `MIDA_MEET_CALLBACK_RETRY_MS` | `1000` | First retry delay |
