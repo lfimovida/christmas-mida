@@ -1,59 +1,84 @@
-// Read-only knowledge base: a snapshot of Mida's PUBLIC product documents (Real Vida IPC / Condições
-// Gerais) and GENERAL manual articles, exported with their embeddings to DATA_DIR/kb.json.
-// No database connection and no client, proposal or person data ever reaches this service.
+// Shared immutable knowledge; authorization is checked before every cache reuse.
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import { embed } from './azure.js';
+import { recoverSnapshot, validateSnapshot, readAuthorization } from './snapshot.js';
 
-// Read-only cache shared by every meeting on purpose: the same public documents for all of them.
-let chunks = null;
-
-const kbPath = () => path.join(config.dataDir, 'kb.json');
-
-/** Read DATA_DIR/kb.json: [{src, h, c, e: float[]}]. Malformed chunks are skipped (and counted in the log). */
-export function readKbFile(p = kbPath()) {
-    if (!fs.existsSync(p)) return [];
-    const raw = JSON.parse(fs.readFileSync(p, 'utf8'));
-    if (!Array.isArray(raw)) throw new Error('kb.json is not an array');
-    const ok = raw.filter((c) => c && typeof c.src === 'string' && typeof c.c === 'string' && Array.isArray(c.e) && c.e.length);
-    if (ok.length !== raw.length) console.warn(`kb.json: skipped ${raw.length - ok.length} malformed chunks`);
-    for (const c of ok) c.n = Math.hypot(...c.e);
-    return ok;
+let cached = null;
+let signature = null;
+let authorizationSignature = null;
+let chunks = [];
+const allowedIds = () => new Set((process.env.MIDA_KB_ALLOWED_DOCS || '').split(',').map((v) => v.trim()).filter(Boolean));
+function flatten(snapshot) {
+    const ids = allowedIds();
+    return Object.freeze(snapshot.documents.filter((doc) => !ids.size || ids.has(doc.id))
+        .flatMap((doc) => doc.chunks).map((chunk) => Object.freeze({ ...chunk, e: Object.freeze([...chunk.e]), n: Math.hypot(...chunk.e) })));
 }
 
-function load() {
-    if (chunks) return chunks;
+export function readKbFile(file = path.join(config.dataDir, 'kb.json')) {
+    const snapshot = JSON.parse(fs.readFileSync(file, 'utf8'));
+    validateSnapshot(snapshot, { authorization: readAuthorization(path.dirname(file)) });
+    return flatten(snapshot);
+}
+
+function load(force = false) {
+    let authorization;
     try {
-        chunks = readKbFile();
-    } catch (e) {
-        console.error('kb.json unreadable: ' + e.message);
-        chunks = [];
+        authorization = readAuthorization(config.dataDir);
+    } catch (error) {
+        cached = null; chunks = []; signature = null; authorizationSignature = null;
+        if (force) throw error;
+        return chunks;
     }
-    if (!chunks.length) console.warn(`knowledge base EMPTY: no ${kbPath()} (see README «Knowledge base»)`);
+    const authSignature = JSON.stringify(authorization);
+    if (cached && (force || authorizationSignature !== authSignature)) {
+        try { validateSnapshot(cached, { authorization }); }
+        catch { cached = null; chunks = []; signature = null; }
+    }
+    let nextSignature;
+    try {
+        const pointer = path.join(config.dataDir, 'CURRENT');
+        if (fs.existsSync(pointer) && fs.lstatSync(pointer).isSymbolicLink()) throw Error('invalid CURRENT path');
+        nextSignature = authSignature + (process.env.MIDA_KB_ALLOWED_DOCS || '')
+            + (fs.existsSync(pointer) ? fs.readFileSync(pointer, 'utf8') : '');
+    } catch (error) {
+        if (force) throw error;
+        return cached ? flatten(cached) : [];
+    }
+    if (!force && cached && signature === nextSignature) return chunks;
+    try {
+        cached = recoverSnapshot(config.dataDir);
+        chunks = flatten(cached);
+        signature = nextSignature;
+        authorizationSignature = authSignature;
+    } catch (error) {
+        // The cached version survived current authorization validation above.
+        chunks = cached ? flatten(cached) : [];
+        signature = null;
+        if (force) throw error;
+    }
     return chunks;
 }
 
-/** Re-read kb.json (SIGHUP or POST /api/kb/reload). A broken file keeps the previous base. */
 export function reloadKb() {
-    const next = readKbFile();
-    chunks = next;
-    if (!chunks.length) console.warn(`knowledge base EMPTY after reload: ${kbPath()}`);
-    return chunks.length;
+    const next = load(true);
+    if (!next.length) throw Error('snapshot empty or has no authorised chunks');
+    return next.length;
 }
-
 export function kbSize() { return load().length; }
 
 export async function searchKb(query, topK = 4, minScore = 0.3, { onUsage = null, onRequest = null } = {}) {
     const all = load();
     if (!all.length || !query.trim() || !config.azure.embeddingDeployment) return [];
-    let q;
-    try { onRequest?.(); q = await embed(query, { onUsage }); } catch { return []; }
-    if (!q.length) return [];
-    const qn = Math.hypot(...q);
-    return all.map((c) => {
-        let dot = 0;
-        for (let i = 0; i < q.length; i++) dot += q[i] * (c.e[i] || 0);
-        return { src: c.src, h: c.h, c: c.c, score: dot / (qn * c.n || 1) };
-    }).filter((r) => r.score >= minScore).sort((a, b) => b.score - a.score).slice(0, topK);
+    let vector;
+    try { onRequest?.(); vector = await embed(query, { onUsage }); } catch { return []; }
+    // Authorization may change while the embedding request is pending.
+    const current = load();
+    const norm = Math.hypot(...vector);
+    if (!vector.length || !Number.isFinite(norm) || norm === 0 || vector.some((n) => !Number.isFinite(n))) return [];
+    return current.filter((chunk) => chunk.e.length === vector.length).map((chunk) => {
+        const dot = vector.reduce((sum, value, i) => sum + value * chunk.e[i], 0);
+        return { src: chunk.src, h: chunk.h, c: chunk.c, score: dot / (norm * chunk.n) };
+    }).filter((row) => row.score >= minScore).sort((a, b) => b.score - a.score).slice(0, topK);
 }

@@ -299,22 +299,30 @@ test('the avatar token stops working when the meeting ends: socket closed, page 
     assert.equal(await wsStatus(wsUrl), 401);
 });
 
-test('knowledge base: /healthz shows kb_chunks; POST /api/kb/reload (bearer) re-reads DATA_DIR/kb.json', async () => {
+test('knowledge base: /healthz shows authorized chunks; authenticated reload preserves valid cached content', async () => {
+    const { documentDigest, publishSnapshot } = await import('../lib/snapshot.js');
     let hz = await (await fetch(w.base + '/healthz')).json();
     assert.equal(hz.kb_chunks, 0);
     assert.equal(hz.kb_empty, true);
-    fs.writeFileSync(path.join(h.dataDirPath, 'kb.json'), JSON.stringify([
-        { src: 'Doc teste', h: 'Artigo 1', c: 'texto', e: [0.1, 0.2, 0.3] },
-        { src: 'Doc teste', h: 'Artigo 2', c: 'mais texto', e: [0.3, 0.2, 0.1] },
-        { src: 'malformado' },
-    ]));
+    const chunks = [
+        { src: 'synthetic', h: 'Artigo 1', c: 'texto sintético', e: [0.1, 0.2, 0.3] },
+        { src: 'synthetic', h: 'Artigo 2', c: 'mais texto sintético', e: [0.3, 0.2, 0.1] },
+    ];
+    const doc = { id: 'synthetic', source: 'fixture://synthetic', sha256: documentDigest(chunks), chunks };
+    fs.writeFileSync(path.join(h.dataDirPath, 'AUTH.json'), JSON.stringify({
+        schema: 'mida-kb-authorization', version: '1.0',
+        documents: [{ ...doc, chunks: 2, embedding_dimensions: 3, kind: 'manual' }],
+    }));
+    const input = path.join(h.dataDirPath, 'synthetic-input.json');
+    fs.writeFileSync(input, JSON.stringify({ schema: 'mida-kb', version: '1.0', documents: [doc] }));
+    const published = publishSnapshot({ input, root: h.dataDirPath });
     assert.equal((await w.api('POST', '/api/kb/reload', {}, null)).status, 401);
     const r = await w.api('POST', '/api/kb/reload', {});
     assert.equal(r.status, 200);
     assert.equal(r.json.kb_chunks, 2);
     hz = await (await fetch(w.base + '/healthz')).json();
     assert.equal(hz.kb_chunks, 2);
-    fs.writeFileSync(path.join(h.dataDirPath, 'kb.json'), '{broken');
+    fs.writeFileSync(published.path, '{broken');
     assert.equal((await w.api('POST', '/api/kb/reload', {})).status, 500);
     assert.equal((await (await fetch(w.base + '/healthz')).json()).kb_chunks, 2, 'a broken file keeps the previous base');
 });

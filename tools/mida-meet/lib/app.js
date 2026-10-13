@@ -18,6 +18,7 @@ import { Meeting, newSid, newToken, defaultDeps, platformStatus } from './meetin
 import { bestTranscript, transcriptText, reportMarkdown } from './report.js';
 import { kbSize, reloadKb } from './kb.js';
 import { legacyAdminRouter } from './legacy-admin.js';
+import { assetAvailability, THREE_FILES } from './assets.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -165,6 +166,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     }
 
     const app = express();
+    const threeRoot = path.join(here, '..', 'node_modules', 'three');
     app.disable('x-powered-by');
     app.set('trust proxy', true);
     app.use((req, res, next) => { res.set('X-Robots-Tag', 'noindex, nofollow'); next(); });
@@ -432,8 +434,17 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         res.sendFile(path.join(here, '..', 'public', 'avatar.html'));
     });
     app.use('/static', express.static(path.join(here, '..', 'public'), { maxAge: '1h', index: false }));
-    app.use('/vendor/three', express.static(path.join(here, '..', 'node_modules', 'three'), { maxAge: '7d', index: false }));
-    app.use('/assets', express.static(config.assetsDir, { maxAge: '1h', index: false }));
+    app.use('/vendor/three', (req, res, next) => {
+        if (!THREE_FILES.includes(req.path.slice(1)) || !assetAvailability(config.assetsDir, threeRoot).three) return res.status(404).end();
+        res.set('Cache-Control', 'no-store');
+        next();
+    }, express.static(threeRoot, { maxAge: 0, index: false }));
+    app.use('/assets', (req, res, next) => {
+        const available = assetAvailability(config.assetsDir, threeRoot);
+        if (req.path === '/mida.glb' ? !available.three : req.path !== '/mida-fallback.png' || !available.fallback) return res.status(404).end();
+        res.set('Cache-Control', 'no-store');
+        next();
+    }, express.static(config.assetsDir, { maxAge: 0, index: false }));
 
     // ---------- legacy admin panel (prototype UI), off unless MIDA_MEET_LEGACY_ADMIN=1 ----------
     if (config.legacyAdmin) {
