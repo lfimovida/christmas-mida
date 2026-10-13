@@ -1686,7 +1686,7 @@ function deliveryNote(delivery, forRgpd = false) {
     }
 }
 
-function HolderCard({ holderNumber, title = null, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, resendOnlyReturn = false, slotsMismatchType = null, canRepairSlots = false, repairBlockedReason = null, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false, canRemindDocs = false, docsRemindCount = 0, docsReminderSentToday = false, onDocsReminder = null }) {
+function HolderCard({ holderNumber, title = null, isCompany = false, holderName, email, phone, nif, birthDate, holderId, proposalId, firstHolderOptIn = false, rgpdResendDelivery = null, docsResendDelivery = null, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, whatsappOptInSource = null, whatsappPhoneUsable = true, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, resendAsksStage = false, resendStage = null, resendOnlyReturn = false, slotsMismatchType = null, canRepairSlots = false, repairBlockedReason = null, fundingProposal = null, addedAt = null, addedBy = null, onRemove = null, removing = false, canRemindDocs = false, docsRemindCount = 0, docsReminderSentToday = false, onDocsReminder = null }) {
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
@@ -1871,7 +1871,7 @@ function HolderCard({ holderNumber, title = null, holderName, email, phone, nif,
                             disabled={removing}
                             className="text-xs font-semibold text-red-600 hover:text-red-700 underline disabled:opacity-50"
                         >
-                            {removing ? 'A remover…' : 'Remover titular'}
+                            {removing ? 'A remover…' : (isCompany ? 'Remover sócio-gerente' : 'Remover titular')}
                         </button>
                     )}
                 </div>
@@ -2001,15 +2001,15 @@ function HolderCard({ holderNumber, title = null, holderName, email, phone, nif,
                     <div className="rounded-lg border border-gray-200 bg-gray-50 px-3 py-2 text-xs text-gray-600">
                         {firstHolderOptIn ? (
                             <>
-                                O contacto por WhatsApp é acordado com o <span className="font-bold">1.º titular</span>,
+                                O contacto por WhatsApp é acordado com o <span className="font-bold">{isCompany ? '1.º sócio-gerente' : '1.º titular'}</span>,
                                 que é quem o canal contacta. O pedido de documentos é único e cobre todos os titulares;
-                                este titular recebe tudo por email.
+                                {isCompany ? ' este sócio-gerente' : ' este titular'} recebe tudo por email.
                             </>
                         ) : (
                             <>
-                                <span className="font-bold">Este processo não usa WhatsApp</span> — o 1.º titular não
+                                <span className="font-bold">Este processo não usa WhatsApp</span> — o {isCompany ? '1.º sócio-gerente' : '1.º titular'} não
                                 autorizou o contacto por essa via. O WhatsApp, quando existe, é acordado só com ele;
-                                este titular recebe sempre tudo por email.
+                                {isCompany ? ' este sócio-gerente' : ' este titular'} recebe sempre tudo por email.
                             </>
                         )}
                     </div>
@@ -2487,7 +2487,7 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName, isComp
                     {field('Nome', 'name', 'text', 'Nome completo')}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         {field('Data de Nascimento', 'birth_date', 'date')}
-                        {field('NIF (opcional)', 'nif', 'text', 'Preenchido pelo titular no RGPD')}
+                        {field('NIF (opcional)', 'nif', 'text', isCompany ? 'Preenchido no RGPD' : 'Preenchido pelo titular no RGPD')}
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         {field('Email', 'email', 'email', isCompany ? 'socio@empresa.pt' : 'titular2@email.pt')}
@@ -8986,6 +8986,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         <HolderCard
                                             holderNumber={1}
                                             title={isCompanyProcess ? 'Sócio-gerente 1' : null}
+                                            isCompany={isCompanyProcess}
                                             holderName={holder1Data.holderName || holder1Data.name}
                                             email={holder1Data.email}
                                             phone={holder1Data.phone || holder1Data.phone_number}
@@ -9031,6 +9032,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             <HolderCard
                                                 holderNumber={i + 2}
                                                 title={isCompanyProcess ? `Sócio-gerente ${i + 2}` : null}
+                                                isCompany={isCompanyProcess}
                                                 holderName={h.holderName || h.name}
                                                 email={h.email}
                                                 phone={h.phone || h.phone_number}
