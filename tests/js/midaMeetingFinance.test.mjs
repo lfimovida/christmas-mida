@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { costLabel, costRows } from '../../resources/js/lib/midaMeetingFinance.js';
+import { costLabel, costRows, reconciliationRows, limitRows } from '../../resources/js/lib/midaMeetingFinance.js';
 
 test('financial presentation keeps decimals, separates currencies and never makes unknown free', () => {
     const rows = costRows({
@@ -47,4 +47,53 @@ test('financial page renders aggregates and incomplete costs without meeting con
     assert.match(text, /Desconhecido/);
     assert.doesNotMatch(text, /Enviar a Mida|Silenciar|Descarregar|Importar faturas|Alterar tarifas/);
     assert.match(html, /type="month"/);
+});
+
+test('reconciliation preserves currencies and unknown values', () => {
+    const rows = reconciliationRows({ reconciliation: { rows: [
+        { provider: 'fixture', service: 'recall', currency: 'USD', from: '2026-10-01', until: '2026-11-01', estimated: '10.00', invoiced: null, difference: null, unallocated: '2.00', status: 'partial', reasons: ['missing_usage'] },
+    ] } });
+    assert.equal(rows[0].estimated, '10.00');
+    assert.equal(rows[0].invoiced, 'Desconhecido');
+    assert.equal(rows[0].unallocated, '2.00');
+    assert.equal(rows[0].incomplete, true);
+});
+
+test('limits stay read-only and indeterminate values are not zero', () => {
+    const rows = limitRows({ reconciliation: { limits: [{ currency: 'EUR', basis: 'estimated', threshold: '100', amount: null, status: 'indeterminate', delivery: 'disabled' }] } });
+    assert.equal(rows[0].value, 'Desconhecido');
+    assert.equal(rows[0].status, 'Indeterminado');
+});
+
+test('financial panel renders reconciliation totals, credits and disabled alert history', async () => {
+    const { loadPage, renderPage, plain } = await import('./renderPage.mjs');
+    const Page = await loadPage('Mida/Financeiro/Index.jsx');
+    const text = plain(renderPage(Page, { auth: { user: { id: 1, name: 'Reader', roles: ['CEO'] } }, finance: {
+        from: '2026-10-01', until: '2026-11-01', lines: [], totals: {}, reconciliation: {
+            synthetic: true, status: 'difference', persisted: false,
+            rows: [
+                { provider: 'fixture', service: 'recall', currency: 'EUR', from: '2026-10-01', until: '2026-11-01', estimated: '0.00', invoiced: null, difference: null, unallocated: '0.00', status: 'partial', reasons: ['tax', 'period_mismatch'] },
+                { provider: 'fixture', service: 'tts', currency: 'USD', from: '2026-10-01', until: '2026-11-01', estimated: null, invoiced: '0', difference: '0', unallocated: null, status: 'matched', reasons: ['ambiguous_usage_currency'] },
+            ],
+            totals: { EUR: { estimated: '0.00', invoiced: null, difference: null, unallocated: '0.00' }, USD: { estimated: null, invoiced: '0', difference: '0', unallocated: null } },
+            limits: [{ currency: 'EUR', basis: 'estimated', threshold: '100', amount: null, status: 'indeterminate', delivery: 'disabled' }],
+            credits: [{ provider: 'fixture', service: 'recall', unit: 'second', granted: '0', balance: null, balance_status: 'unavailable', eligible: '0', remaining: null, observed: '0', billable: '0', estimated: '0', pay_as_you_go: null, from: '2026-10-01', until: '2026-10-31', conditions: 'synthetic' }],
+            alerts: { delivery: 'disabled', count: 2 },
+        },
+    } }));
+    assert.match(text, /Estado: Com diferenças/);
+    assert.match(text, /EUR estimado: 0.00/);
+    assert.match(text, /USD estimado: Desconhecido/);
+    assert.match(text, /Fatura em falta|Faturado: Desconhecido/);
+    assert.match(text, /Valor agregado de outro período/);
+    assert.match(text, /pay-as-you-go desconhecido second/);
+    assert.match(text, /Entrega desativada; histórico de alertas: 2/);
+    assert.doesNotMatch(text, /Enviar|email real|Ativar/);
+});
+
+test('financial panel states provider balance unavailable without credits', async () => {
+    const { loadPage, renderPage, plain } = await import('./renderPage.mjs');
+    const Page = await loadPage('Mida/Financeiro/Index.jsx');
+    const text = plain(renderPage(Page, { auth: { user: { id: 1, name: 'Reader', roles: ['SuperAdmin'] } }, finance: { from: '2026-10-01', until: '2026-11-01', reconciliation: { synthetic: true, status: 'unknown', persisted: true, rows: [], totals: {}, limits: [], credits: [], alerts: { delivery: 'disabled', count: 0 } } } }));
+    assert.match(text, /Saldo do fornecedor indisponível/);
 });
