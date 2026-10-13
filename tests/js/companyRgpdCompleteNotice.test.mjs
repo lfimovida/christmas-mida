@@ -23,3 +23,16 @@ test('«RGPD completo» is said once, inside the stage card', () => {
 test('the green notice only shows while the process still sits in «RGPD enviado»', () => {
     assert.match(detail, /const readyToJump = documentsPaused && rgpdComplete && anchorStage === "RGPD enviado";/);
 });
+
+// LF-1494 — wording on a company process (Ricardo, 13/10): «titular» meant
+// different things; these two places must not keep the private wording.
+const docsCard = readFileSync(resolve(root, 'resources/js/Components/ProcessManagement/ClientSubmittedDocsCard.jsx'), 'utf8');
+
+test('«Outros Documentos» asks whose document it is, in plain words', () => {
+    assert.match(docsCard, /De que sócio-gerente é o documento/);
+    assert.doesNotMatch(docsCard, /\{holderNouns\.One\} do documento/);
+});
+
+test('the partner card does not mention a documents request on a company process', () => {
+    assert.match(detail, /isCompany \? ' Este sócio-gerente recebe tudo por email\.'/);
+});

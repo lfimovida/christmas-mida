@@ -5046,6 +5046,8 @@ class ProcessManagementController extends Controller
             // status webhooks) AND inbound client replies, oldest→newest so the
             // panel reads as a chat thread. Capped at the latest 200 messages.
             'whatsappLogs' => (function () use ($proposal, $isCoordinator, $canViewDocuments, $holderLabelMap) {
+                // LF-1494: on a company process a shared phone belongs to managing partners.
+                $isCompanyProcess = \App\Support\FinancingType::isCompany(\App\Models\FundingProposal::where('proposal_id', $proposal->id)->value('financing_type'));
                 $messages = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
                     ->orderByDesc('created_at')
                     ->orderByDesc('id')
@@ -5116,7 +5118,8 @@ class ProcessManagementController extends Controller
                     // unlabelled message is honest there, and the panel says so.
                     'holder_label'      => ($h = $holders->get($m->account_holder_id))
                         ? (($m->direction === 'inbound' && \App\Services\WhatsAppService::sharesPhoneWithAnotherHolder($processHolders, $h))
-                            ? 'Titular 1/2 (número partilhado)'
+                            // LF-1494: on a company process the phone is shared by managing partners.
+                            ? ($isCompanyProcess ? 'Sócios-gerentes (número partilhado)' : 'Titular 1/2 (número partilhado)')
                             : ($holderLabelMap[$h->id] ?? ($h->first_holder ? '1.º titular' : '2.º titular')))
                         : null,
                     'holder_name'       => ($isCoordinator || ($m->direction === 'inbound' && ($h = $holders->get($m->account_holder_id)) && \App\Services\WhatsAppService::sharesPhoneWithAnotherHolder($processHolders, $h)))

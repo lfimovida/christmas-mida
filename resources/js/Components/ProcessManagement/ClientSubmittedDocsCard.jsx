@@ -2261,7 +2261,7 @@ export function OtherDocumentsCard({
                                 className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3"
                             >
                                 <span className="min-w-0">
-                                    <span className="block text-sm font-semibold text-gray-700">{holderNouns.One} do documento</span>
+                                    <span className="block text-sm font-semibold text-gray-700">{holderNouns.one === 'sócio-gerente' ? 'De que sócio-gerente é o documento' : 'Titular do documento'}</span>
                                     <span className="block text-xs text-gray-500 truncate">
                                         {categoryIsShared
                                             ? 'Não se aplica — documento comum ao processo'

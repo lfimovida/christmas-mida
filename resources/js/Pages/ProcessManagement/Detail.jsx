@@ -2059,8 +2059,9 @@ function HolderCard({ holderNumber, title = null, isCompany = false, holderName,
                         {firstHolderOptIn ? (
                             <>
                                 O contacto por WhatsApp é acordado com o <span className="font-bold">{isCompany ? '1.º sócio-gerente' : '1.º titular'}</span>,
-                                que é quem o canal contacta. O pedido de documentos é único e cobre todos os titulares;
-                                {isCompany ? ' este sócio-gerente' : ' este titular'} recebe tudo por email.
+                                que é quem o canal contacta.
+                                {/* LF-1494: a company process has no documents request (paused). */}
+                                {isCompany ? ' Este sócio-gerente recebe tudo por email.' : ' O pedido de documentos é único e cobre todos os titulares; este titular recebe tudo por email.'}
                             </>
                         ) : (
                             <>
