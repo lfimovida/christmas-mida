@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 use App\Mail\Transport\CircuitBreakerTransport;
+use App\Mail\Transport\LoginGuardTransport;
+use App\Support\MailLoginGuard;
 use App\Support\MailCircuitBreaker;
 use App\Support\SmtpAuthMode;
 use Illuminate\Support\Facades\Cache;
@@ -46,6 +48,7 @@ class SmtpSingleAuthTest extends TestCase
         Cache::forget(MailCircuitBreaker::DOWN_KEY);
         Cache::forget(MailCircuitBreaker::CAUSE_KEY);
         Cache::forget(MailCircuitBreaker::RECOVERING_KEY);
+        MailLoginGuard::reset('fake.example.invalid');
     }
 
     /** Swaps the socket of the configured SMTP mailer for the scripted server. */
@@ -53,7 +56,9 @@ class SmtpSingleAuthTest extends TestCase
     {
         $transport = Mail::mailer($mailer)->getSymfonyTransport();
         $this->assertInstanceOf(CircuitBreakerTransport::class, $transport);
-        $inner = $transport->inner();
+        $guard = $transport->inner();
+        $this->assertInstanceOf(LoginGuardTransport::class, $guard);
+        $inner = $guard->inner();
         $this->assertInstanceOf(EsmtpTransport::class, $inner);
 
         $stream = new \ReflectionProperty(SmtpTransport::class, 'stream');
@@ -130,7 +135,11 @@ class SmtpSingleAuthTest extends TestCase
     {
         $mailer = Mail::build(\App\Services\ProcessEmail\ProcessEmailSender::smtpConfig('gestora@example.invalid', 'secret'));
         $transport = $mailer->getSymfonyTransport();
-        $this->assertInstanceOf(EsmtpTransport::class, $transport, 'Mail::build stays outside the breaker, as documented');
+        $this->assertNotInstanceOf(CircuitBreakerTransport::class, $transport, 'Mail::build stays outside the breaker, as documented');
+        $this->assertInstanceOf(LoginGuardTransport::class, $transport, 'but inside the hourly cap on failed logins');
+        $this->assertSame('smtp:mailbox', (new \ReflectionProperty(LoginGuardTransport::class, 'path'))->getValue($transport));
+        $transport = $transport->inner();
+        $this->assertInstanceOf(EsmtpTransport::class, $transport);
 
         $authenticators = $this->authenticatorsOf($transport);
         $this->assertCount(1, $authenticators);

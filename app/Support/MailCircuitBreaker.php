@@ -154,7 +154,12 @@ final class MailCircuitBreaker
     /** The reason to record on a send blocked right now (REASON or REASON_AUTH). */
     public static function reason(): string
     {
-        return self::cause() === self::CAUSE_AUTH ? self::REASON_AUTH : self::REASON;
+        return match (true) {
+            self::cause() === self::CAUSE_AUTH => self::REASON_AUTH,
+            self::cause() === self::CAUSE_CONNECTION => self::REASON,
+            ! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost()) => MailLoginGuard::REASON,
+            default => self::REASON,
+        };
     }
 
     /**
@@ -166,6 +171,10 @@ final class MailCircuitBreaker
     public static function shouldPostpone(): bool
     {
         if (self::isDown()) {
+            return true;
+        }
+        // LF-100519: the hourly cap on failed logins for the platform's mail host.
+        if (! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost())) {
             return true;
         }
 

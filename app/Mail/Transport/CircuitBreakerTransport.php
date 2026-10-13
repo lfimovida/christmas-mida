@@ -54,6 +54,8 @@ final class CircuitBreakerTransport implements TransportInterface
                 MailCircuitBreaker::trip($e, ['mailer' => $this->mailer]);
             } elseif (MailCircuitBreaker::isAuthRefusal($e)) {
                 MailCircuitBreaker::tripAuth($e, ['mailer' => $this->mailer]);
+            } elseif ($e instanceof MailLoginsExhausted) {
+                // Not attempted (hourly cap on failed logins): the server was not asked.
             } elseif ($probing) {
                 // Respondeu (p.ex. recusou o destinatário): o servidor está lá.
                 MailCircuitBreaker::recovered();

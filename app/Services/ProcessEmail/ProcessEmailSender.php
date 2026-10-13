@@ -267,8 +267,10 @@ class ProcessEmailSender
             // Nunca AUTH em claro: no 587 sem STARTTLS o envio falha.
             'require_tls' => true,
             'verify_peer' => (bool) config('process_email.tls_verify'),
-            // LF-100519: one authentication method per send (see config/mail.php).
+            // LF-100519: one authentication method per send (see config/mail.php);
+            // 'name' tags the managers' SMTP in the login-guard log.
             'auth_mode'   => config('mail.mailers.smtp.auth_mode'),
+            'name'        => 'mailbox',
         ];
     }
 
