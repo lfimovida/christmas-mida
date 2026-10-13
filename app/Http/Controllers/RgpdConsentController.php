@@ -97,6 +97,9 @@ class RgpdConsentController extends Controller
             // LF-1494: on a company process the holder is a managing partner and
             // the page names the company they sign for. Null otherwise.
             'company' => \App\Models\ProposalRgpdConsent::companyFor($consent->proposal, $consent),
+            // LF-1494: no document request goes out for this type yet, so the
+            // page must not promise one after signing.
+            'documentsPaused' => \App\Support\FinancingType::documentsPaused($consent->proposal?->proposalDetails?->financing_type),
             // A resposta que o titular deu à caixa de marketing, para a página de
             // confirmação lha poder devolver: até aqui o cliente nunca via, em
             // lado nenhum, o que tinha respondido.

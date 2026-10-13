@@ -334,7 +334,8 @@ class CompanyCreditProcessTest extends TestCase
                 ->where('company.name', 'Construções Ribeiro, Lda')
                 ->where('company.nif', '509876543')
                 ->where('company.email', 'geral@ribeiro.pt')
-                ->where('scopeDocuments', []));
+                ->where('scopeDocuments', [])
+                ->where('documentsPaused', true));
     }
 
     public function test_the_signing_page_of_a_private_person_has_no_company(): void
@@ -345,7 +346,7 @@ class CompanyCreditProcessTest extends TestCase
 
         $this->get(route('public.rgpd.show', ['token' => $consent->token]))
             ->assertOk()
-            ->assertInertia(fn ($page) => $page->where('company', null));
+            ->assertInertia(fn ($page) => $page->where('company', null)->where('documentsPaused', false));
     }
 
     public function test_signing_freezes_the_company_and_the_proof_keeps_it_after_an_edit(): void

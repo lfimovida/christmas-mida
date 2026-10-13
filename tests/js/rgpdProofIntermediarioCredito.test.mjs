@@ -53,3 +53,24 @@ test('o controlador não envia o nome do consultor no payload da prova', () => {
     assert.doesNotMatch(proofPayload, /consultant_name/);
     assert.match(proofPayload, /'credit_manager_name'\s*=>\s*\$creditManagerName/);
 });
+
+// LF-1489 — a página pública onde o titular assina diz o mesmo que a prova:
+// retirada pelo email de confirmação ou por escrito para financiamento@, sem
+// remeter para o consultor.
+const consentPage = readFileSync(resolve(root, 'resources/js/Pages/Public/RgpdConsent.jsx'), 'utf8');
+
+test('a página de assinatura não remete os direitos para o consultor', () => {
+    const at = consentPage.indexOf('retirar o teu consentimento</span>');
+    assert.ok(at >= 0, 'frase da retirada não encontrada');
+    const sentence = consentPage.slice(at, consentPage.indexOf('</p>', at));
+    assert.doesNotMatch(sentence, /consultor/i);
+    assert.match(sentence, /financiamento@lfimovida\.pt/);
+    assert.doesNotMatch(consentPage, /contacta o\s+consultor respons[áa]vel/);
+});
+
+// LF-1494 — num tipo com documentos em pausa a página não promete um pedido.
+test('a página de assinatura não promete documentos num tipo em pausa', () => {
+    const at = consentPage.indexOf('Vamos pedir-te estes documentos depois de autorizares.');
+    assert.ok(at >= 0);
+    assert.match(consentPage.slice(Math.max(0, at - 200), at), /!documentsPaused &&/);
+});

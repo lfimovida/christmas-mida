@@ -14,7 +14,7 @@ const DATA_FIELDS = [
     { key: "phone", label: "Contacto telefónico", type: "tel", placeholder: "Preenche o teu contacto" },
 ];
 
-export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, withdrawnAt, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null, whatsappOptIn = null, company = null }) {
+export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, withdrawnAt, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null, whatsappOptIn = null, company = null, documentsPaused = false }) {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
         email: clientData?.email || "",
@@ -274,16 +274,21 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                         </ul>
                                     ) : (
                                         <div className="rounded-b-xl rounded-tr-xl bg-[#E6E6E6] px-5 py-3 text-sm text-neutral-500">
-                                            Os documentos necessários serão indicados no pedido de documentação.
+                                            {documentsPaused
+                                                ? "A gestora de crédito indica-te mais tarde os documentos necessários."
+                                                : "Os documentos necessários serão indicados no pedido de documentação."}
                                         </div>
                                     )}
                                     {/* Diz QUANDO os pedimos. Sem isto, uma lista de documentos
                                         num ecrã de autorização lê-se como uma lista de coisas em
                                         falta — e o cliente não pode ter falhado nada: o pedido só
                                         sai depois de todos os titulares assinarem. */}
-                                    <p className="mt-2 text-sm text-neutral-500">
-                                        Vamos pedir-te estes documentos depois de autorizares.
-                                    </p>
+                                    {/* LF-1494: nothing is requested while the type's list is paused. */}
+                                    {!documentsPaused && (
+                                        <p className="mt-2 text-sm text-neutral-500">
+                                            Vamos pedir-te estes documentos depois de autorizares.
+                                        </p>
+                                    )}
                                 </div>
 
                                 {/* ——— As duas autorizações ———
@@ -365,13 +370,15 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 )}
 
                                 {/* A retirada, dita uma vez e nos termos que existem de facto:
-                                    a ligação do email de confirmação e o consultor responsável.
-                                    Não há ligação de cancelamento em rodapé de email nenhum. */}
+                                    a ligação do email de confirmação e um pedido por escrito para
+                                    financiamento@ (LF-1489: o consultor não é intermediário de
+                                    crédito, como na prova de consentimento). Não há ligação de
+                                    cancelamento em rodapé de email nenhum. */}
                                 <p className="mt-4 text-sm text-neutral-600">
                                     Poderás{" "}
                                     <span className="font-bold text-[#E2A90C]">retirar o teu consentimento</span>{" "}
-                                    através do email de confirmação ou contactando o consultor responsável pelo
-                                    teu processo.
+                                    através do email de confirmação ou com um pedido por escrito para
+                                    financiamento@lfimovida.pt.
                                 </p>
 
                                 <div className="mt-8 flex flex-wrap items-center gap-6">
@@ -570,8 +577,8 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 apagar os dados deste processo, mesmo a teu pedido.
                             </p>
                             <p className="mx-auto max-w-lg leading-relaxed text-neutral-700">
-                                Para outras questões relacionadas com os teus dados, contacta o
-                                consultor responsável pelo teu processo.
+                                Para outras questões relacionadas com os teus dados, escreve-nos
+                                para financiamento@lfimovida.pt.
                             </p>
                         </div>
                     )}
