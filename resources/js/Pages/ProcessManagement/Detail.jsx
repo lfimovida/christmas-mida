@@ -238,7 +238,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
 
     if (!consent?.proof) return null;
     const { proof, holder_name, is_first_holder, holder_label, rejected_at_formatted, rejected_explicit } = consent;
-    // LF-1494: «Sócio-gerente N» num crédito a empresa; o servidor numera-os.
+    // LF-1494: «Sócio-gerente N» on a company process; the server numbers them.
     const holderTab = holder_label || (is_first_holder ? '1º Titular' : '2º Titular');
     // A prova continua acessível depois de o titular retirar o consentimento — a
     // prova do Art. 7.º continua a ser nossa. Mas então tem de DIZER que foi
@@ -431,9 +431,8 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         </dl>
                     </div>
 
-                    {/* LF-1494: crédito a empresa — o sócio-gerente assina em nome
-                        próprio, em representação da empresa, tal como ficou no
-                        momento da assinatura. */}
+                    {/* LF-1494: company credit — the managing partner signs in their
+                        own name, representing the company as it was at signing. */}
                     {proof.company?.name && (
                         <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
                             <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">
@@ -2436,7 +2435,7 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName, isComp
             </div>
 
             {!open && isCompany ? (
-                // LF-1494: os sócios-gerentes não têm limite; cada um assina o seu RGPD.
+                // LF-1494: no limit on managing partners; each signs their own RGPD.
                 <p className="mt-3 text-sm text-gray-600">
                     Se a empresa tiver mais sócios-gerentes, acrescenta-os aqui. Cada um recebe o seu
                     pedido de RGPD, com os dados da empresa.
@@ -5382,10 +5381,11 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
         companyEmail: details.companyEmail || "",
     });
 
-    // LF-1494: o tipo de um crédito a empresa escolhe-se ao criar e não troca;
-    // os dados da empresa editam-se aqui, no mesmo cartão.
+    // LF-1494: a company type is chosen on creation and never switched; the
+    // company is edited here, on the same card, by the credit-management roles
+    // only (others receive masked values and must not send them back).
     const isCompany = isCompanyFinancingType(details.financingType);
-    const companyPayload = () => (isCompany ? {
+    const companyPayload = () => (isCompany && canEditAcquisition ? {
         company_name: formData.companyName,
         company_nif: formData.companyNif,
         company_email: formData.companyEmail,
@@ -5613,7 +5613,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                                 <label htmlFor={`details-${key}`} className="block text-sm font-bold text-gray-700 mb-2">
                                     {label}
                                 </label>
-                                {isEditing ? (
+                                {isEditing && canEditAcquisition ? (
                                     <input
                                         id={`details-${key}`}
                                         {...input}
@@ -7885,12 +7885,18 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     }
 
     const hasSecondHolder = !!holder2Data.id;
-    // LF-1494: num crédito a empresa os titulares são os sócios-gerentes, tantos
-    // quantos a empresa tiver; nos restantes há no máximo um 2.º titular.
+    // LF-1494: on a company process the holders are the managing partners, as
+    // many as the company has; every other process has at most a 2nd holder.
     const isCompanyProcess = isCompanyFinancingType(proposal?.fundingProposal?.financing_type);
     const otherHolders = isCompanyProcess
         ? accountHolders.filter(isSecondHolder)
         : (holder2Data.id ? [holder2Data] : []);
+    // Every holder with the label the document panels show: «Sócio-gerente N»
+    // on a company process, «1º/2º Titular» otherwise.
+    const labeledHolders = [
+        ...(holder1Data.id ? [{ holder: holder1Data, label: isCompanyProcess ? 'Sócio-gerente 1' : '1º Titular' }] : []),
+        ...otherHolders.map((h, i) => ({ holder: h, label: isCompanyProcess ? `Sócio-gerente ${i + 2}` : '2º Titular' })),
+    ];
 
     // The "Documentos comuns" section only makes sense with two holders (to
     // distinguish shared docs from each holder's). With a single holder there is
@@ -8070,12 +8076,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         return opts;
     }, [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments, effectivePermissions.canViewDocuments]);
 
-    const docHolderOptions = useMemo(() => {
-        const opts = [];
-        if (holder1Data.id) opts.push({ id: holder1Data.id, label: '1º Titular' });
-        if (holder2Data.id) opts.push({ id: holder2Data.id, label: '2º Titular' });
-        return opts;
-    }, [holder1Data.id, holder2Data.id]);
+    const docHolderOptions = useMemo(
+        () => labeledHolders.map(({ holder, label }) => ({ id: holder.id, label })),
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [labeledHolders.map(({ holder, label }) => `${holder.id}:${label}`).join('|')]
+    );
 
     // How many files each category already holds, per titular, so the upload can
     // warn before piling more on top. Shared categories are keyed 'shared'.
@@ -8131,8 +8136,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             const name = holder?.holderName || holder?.name;
             return name && name !== 'N/A' ? `${prefix} · ${name}` : prefix;
         };
-        const holder1Label = holderLabel('1º Titular', holder1Data);
-        const holder2Label = holderLabel('2º Titular', holder2Data);
+        const holder1Label = holderLabel(labeledHolders[0]?.label || '1º Titular', holder1Data);
+        const others = labeledHolders.slice(1).map(({ holder, label }) => ({ holder, label: holderLabel(label, holder) }));
 
         // clientVisible drives the delete warning: only files filed under a
         // checklist category reach the client's upload page (the public page
@@ -8142,7 +8147,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             .map((d) => ({ id: d.id, name: d.name, holderLabel: label, categoryLabel: null, clientVisible: false }));
         const freeAttachments = [
             ...tag(holder1Data.documents, holder1Label),
-            ...(holder2Data.id ? tag(holder2Data.documents, holder2Label) : []),
+            ...others.flatMap(({ holder, label }) => tag(holder.documents, label)),
         ];
 
         const staffUploads = (rows, label) => (rows || []).flatMap((r) =>
@@ -8152,7 +8157,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         );
         const staffUploadsInSlots = [
             ...staffUploads(holder1Data.required_documents, holder1Label),
-            ...(holder2Data.id ? staffUploads(holder2Data.required_documents, holder2Label) : []),
+            ...others.flatMap(({ holder, label }) => staffUploads(holder.required_documents, label)),
             // Shared documents have no titular of their own; with a single
             // holder everything is his, so they carry his label instead.
             ...staffUploads(sharedRequiredDocuments, hasSecondHolder ? 'Documentos Comuns' : holder1Label),
@@ -8164,7 +8169,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             seen.add(d.id);
             return true;
         });
-    }, [holder1Data, holder2Data, hasSecondHolder, sharedRequiredDocuments]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [holder1Data, holder2Data, hasSecondHolder, sharedRequiredDocuments, accountHolders, isCompanyProcess]);
 
     // Process notes
     const [processNotes, setProcessNotes] = useState(

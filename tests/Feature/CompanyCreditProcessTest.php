@@ -10,11 +10,13 @@ use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
 use App\Services\PropertyDocumentRequestService;
+use App\Services\RgpdConsentWithdrawalService;
 use App\Support\ConsentDocumentScope;
 use Database\Seeders\EmailNotificationTypesSeeder;
 use Database\Seeders\FundingRequiredDocumentsSeeder;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Tests\TestCase;
 
 /**
@@ -431,5 +433,63 @@ class CompanyCreditProcessTest extends TestCase
         $this->assertSame('Construções Ribeiro, Lda', $funding['company_name']);
         $this->assertSame('509876543', $funding['company_nif']);
         $this->assertCount(2, $funding['accountHolders']);
+    }
+
+    public function test_the_same_person_cannot_be_two_managing_partners(): void
+    {
+        $this->createAs($this->creditManager, ['partners' => [
+            ['name' => 'Ana outra vez', 'birth_date' => '1975-03-02', 'email' => 'ANA@ribeiro.pt', 'phone' => '912000004'],
+        ]])->assertSessionHasErrors(['partners.0.email']);
+
+        $this->createAs($this->creditManager, ['partners' => [
+            ['name' => 'Bruno', 'birth_date' => '1978-06-10', 'email' => 'bruno@ribeiro.pt', 'phone' => '912000002'],
+            ['name' => 'Bruno bis', 'birth_date' => '1978-06-10', 'email' => 'bruno@ribeiro.pt', 'phone' => '912000005'],
+        ]])->assertSessionHasErrors(['partners.1.email']);
+
+        $this->assertSame(0, FundingProposal::where('financing_type', self::TYPE)->count());
+    }
+
+    public function test_a_role_outside_credit_management_saves_the_card_without_touching_the_company(): void
+    {
+        $consultant = User::factory()->create();
+        $consultant->assignRole('Consultant');
+        $proposal = $this->makeCompanyProcess(1);
+        $proposal->update(['creator_id' => $consultant->id, 'assigned_id' => $consultant->id]);
+
+        // What a masked payload looks like: it must neither fail nor overwrite.
+        $this->actingAs($consultant)->patchJson(route('process.update-funding-details', ['id' => $proposal->id]), [
+            'financing_type' => self::TYPE,
+            'notes'          => 'Nota do consultor',
+            'company_nif'    => 'N/A',
+            'company_email'  => 'anonymized@example.com',
+        ])->assertOk();
+
+        $details = FundingProposal::where('proposal_id', $proposal->id)->first();
+        $this->assertSame('Nota do consultor', $details->notes);
+        $this->assertSame('509876543', $details->company_nif);
+        $this->assertSame('geral@ribeiro.pt', $details->company_email);
+    }
+
+    public function test_a_withdrawal_purges_the_company_with_the_partners(): void
+    {
+        if (! ProposalStatus::where('slug', 'funding-rgpd-rejected')->exists()) {
+            (new ProposalStatus())->forceFill([
+                'slug' => 'funding-rgpd-rejected', 'name' => 'RGPD recusado', 'business_sector_id' => 2,
+            ])->save();
+        }
+        $proposal = $this->makeCompanyProcess(1);
+        $consent = ProposalRgpdConsent::where('proposal_id', $proposal->id)->first();
+        $this->sign($consent, '245678913');
+
+        RgpdConsentWithdrawalService::withdraw($consent->fresh(), '245678913', Request::create('/', 'POST'));
+
+        $details = FundingProposal::where('proposal_id', $proposal->id)->first();
+        $this->assertNotSame('Construções Ribeiro, Lda', $details->company_name);
+        $this->assertNull($details->company_nif);
+        $this->assertNull($details->company_email);
+        $row = $consent->fresh();
+        $this->assertNotSame('Construções Ribeiro, Lda', $row->company_name);
+        $this->assertNull($row->company_nif);
+        $this->assertNull($row->company_email);
     }
 }

@@ -4379,7 +4379,11 @@ class ProcessManagementController extends Controller
                 'acquisition_value_submitted' => $fundingDetails?->acquisition_value_submitted,
                 // No detail row → no titulares. The frontend already treats a
                 // missing/empty list as "sem titulares" (Detail.jsx `|| []`).
-                'accountHolders' => ($fundingDetails?->accountHolders ?? collect())->map(function ($holder) use ($holderDocuments, $requiredChecklist, $isCoordinator) {
+                // First holder first, then in registration order: a company
+                // process numbers its managing partners by this order (LF-1494).
+                'accountHolders' => ($fundingDetails?->accountHolders ?? collect())
+                    ->sortBy([['first_holder', 'desc'], ['id', 'asc']])->values()
+                    ->map(function ($holder) use ($holderDocuments, $requiredChecklist, $isCoordinator) {
                     // Anonymize holder name for Coordinator
                     $holderName = $holder->name;
                     if ($isCoordinator) {
@@ -4537,7 +4541,7 @@ class ProcessManagementController extends Controller
                 // LF-1494: on a company process every holder is a managing
                 // partner, numbered in the order they were registered.
                 $isCompany = \App\Support\FinancingType::isCompany($financingType);
-                $holders = $holders->sortByDesc(fn ($h) => (int) $h->first_holder)->values();
+                $holders = $holders->sortBy([['first_holder', 'desc'], ['id', 'asc']])->values();
 
                 return $holders->map(function ($holder, $index) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments, $creditManagerName, $processGc, $financingType, $marketingRegistry, $isCompany) {
                     $holderLabel = $isCompany
@@ -4593,6 +4597,7 @@ class ProcessManagementController extends Controller
                         // LF-1494: the company this managing partner signed for,
                         // as frozen at signing. Null on a private-person process.
                         'company' => (function () use ($proposal, $consent, $isCoordinator) {
+                            // companyFor() reuses the already loaded details.
                             $company = \App\Models\ProposalRgpdConsent::companyFor($proposal, $consent);
                             if ($company && $isCoordinator) {
                                 $company['nif'] = 'N/A';
@@ -11322,6 +11327,15 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
+        // LF-1494: only the credit-management roles edit a process's company,
+        // like the acquisition value. Other roles that may save this card (e.g.
+        // a Coordinator) receive masked company data; whatever they send back
+        // is dropped before validation, so it can neither fail nor overwrite.
+        $canEditCompany = in_array(Auth::user()?->getRoleNames()->first(), \App\Support\FinancingType::BACK_OFFICE_ROLES, true);
+        if (!$canEditCompany) {
+            $request->replace($request->except(['company_name', 'company_nif', 'company_email']));
+        }
+
         $validated = $request->validate([
             // Keep in step with the public form's enum (FinanciamentoController)
             // and with FINANCING_TYPES in Detail.jsx. The public form can create
@@ -11439,7 +11453,7 @@ class ProcessManagementController extends Controller
             }
             return response()->json(['success' => false, 'message' => $reason], 422);
         }
-        if (\App\Support\FinancingType::isCompany($oldType)) {
+        if (\App\Support\FinancingType::isCompany($oldType) && $canEditCompany) {
             $companyErrors = [];
             foreach (['company_name' => 'O nome da empresa é obrigatório.', 'company_nif' => 'O NIF da empresa é obrigatório.', 'company_email' => 'O email da empresa é obrigatório.'] as $field => $message) {
                 if (array_key_exists($field, $validated) && trim((string) $validated[$field]) === '') {
@@ -13140,6 +13154,22 @@ class ProcessManagementController extends Controller
         }
 
         $validated = $request->validate($validationRules, $validationMessages);
+
+        // LF-1494: the same person twice would get two RGPD requests and count
+        // as two managing partners on the proof. SecondHolderService::add()
+        // refuses the same for a partner added later.
+        if ($isCompany) {
+            $seen = [Str::lower(trim($validated['client_email'])) => true];
+            foreach ($validated['partners'] ?? [] as $i => $partner) {
+                $email = Str::lower(trim($partner['email']));
+                if (isset($seen[$email])) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        "partners.{$i}.email" => 'Este email já é de outro sócio-gerente deste processo. Cada sócio-gerente tem de ter o seu email.',
+                    ]);
+                }
+                $seen[$email] = true;
+            }
+        }
 
         // Check if mock mode is enabled
         if (MockModeService::isMockModeEnabled()) {

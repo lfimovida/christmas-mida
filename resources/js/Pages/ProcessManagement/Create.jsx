@@ -31,17 +31,17 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
         second_holder_birth_date: "",
         second_holder_email: "",
         second_holder_phone: "",
-        // LF-1494 — crédito a empresa: os dados da empresa e os sócios-gerentes
-        // além do primeiro (o primeiro usa os campos client_*).
+        // LF-1494 — company credit: the company and the managing partners after
+        // the first (the first one uses the client_* fields).
         company_name: "",
         company_nif: "",
         company_email: "",
         partners: [],
     });
 
-    // O tipo empresarial só é oferecido à gestão de crédito (o servidor recusa-o
-    // aos restantes perfis). Num processo de empresa não há «2º Titular»: há os
-    // sócios-gerentes, tantos quantos a empresa tiver.
+    // The company type is only offered to the credit-management roles (the
+    // server refuses it to everyone else). A company process has no «2º
+    // Titular»: it has its managing partners, as many as the company has.
     const userRole = (auth?.user?.roles || []).map((r) => (typeof r === "string" ? r : r?.name))[0] ?? null;
     const typeOptions = financingTypesFor({ role: userRole });
     const isCompany = isCompanyFinancingType(data.financing_type);
@@ -71,8 +71,8 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
         });
     };
 
-    // Sub-blocos como constantes JSX (não componentes inline), para os campos
-    // não perderem o foco a cada tecla.
+    // Sub-blocks as JSX values (not inline components), so the inputs keep
+    // their focus on every keystroke.
     const partnerBlock = (index, values, onChange, errorKey, onRemove) => (
         <div key={index} className="rounded-xl border border-gray-200 p-4 sm:p-5 space-y-4">
             <div className="flex items-center justify-between gap-4">
@@ -310,9 +310,8 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                             </div>
                         )}
 
-                        {/* Client Information — num crédito a empresa o cliente é a
-                            empresa e estes campos passam a ser o 1.º sócio-gerente,
-                            mais abaixo. */}
+                        {/* Client Information — on a company process the client is the
+                            company and these fields become managing partner 1, below. */}
                         {!isCompany && (
                         <div>
                             <h3 className="text-primary font-bold text-lg mb-4">Informações do Cliente</h3>

@@ -753,7 +753,7 @@ class SecondHolderService
 
         return $base
             . ' Processo recuado de «' . $oldStage . '» para «RGPD enviado»'
-            . ' — a documentação já submetida e as validações do 1.º titular mantêm-se.';
+            . ($isCompany ? '.' : ' — a documentação já submetida e as validações do 1.º titular mantêm-se.');
     }
 
     /**

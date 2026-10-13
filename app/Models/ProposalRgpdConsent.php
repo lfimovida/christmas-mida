@@ -187,13 +187,6 @@ class ProposalRgpdConsent extends Model
      * confusing message in his inbox.
      */
     /**
-     * @param  \App\Models\WhatsAppMessage|null  $whatsapp  Out-param: the ledger
-     *         row when the WhatsApp half was actually attempted, null when a gate
-     *         refused it. By reference and optional so existing callers stay as
-     *         they are — only the "Reenviar" button needs to tell the gestor
-     *         which channels the client was actually written to.
-     */
-    /**
      * The company a managing partner signs for (LF-1494), or null when the
      * process is not a company type. A signed consent answers with what was
      * frozen at signing (company_* on the row); otherwise the process's current
@@ -207,7 +200,9 @@ class ProposalRgpdConsent extends Model
         if (!$proposal) {
             return null;
         }
-        $proposal->loadProposalDetails();
+        if (!$proposal->relationLoaded('proposalDetails')) {
+            $proposal->loadProposalDetails();
+        }
         $details = $proposal->proposalDetails;
         if (!$details || !\App\Support\FinancingType::isCompany($details->financing_type)) {
             return null;
@@ -216,6 +211,13 @@ class ProposalRgpdConsent extends Model
         return ['name' => $details->company_name, 'nif' => $details->company_nif, 'email' => $details->company_email];
     }
 
+    /**
+     * @param  \App\Models\WhatsAppMessage|null  $whatsapp  Out-param: the ledger
+     *         row when the WhatsApp half was actually attempted, null when a gate
+     *         refused it. By reference and optional so existing callers stay as
+     *         they are — only the "Reenviar" button needs to tell the gestor
+     *         which channels the client was actually written to.
+     */
     public static function dispatchForHolder(
         \App\Models\Proposal $proposal,
         AccountHolder $holder,

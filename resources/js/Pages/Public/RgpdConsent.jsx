@@ -153,9 +153,9 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     Tabela de duas colunas, como no XD: o rótulo à esquerda e o
                                     valor à direita. Os valores vêm do que o consultor escreveu e
                                     é o titular que os confirma ou corrige antes de consentir. */}
-                                {/* LF-1494: num crédito a empresa o titular é sócio-gerente e
-                                    consente em nome próprio; o documento identifica a empresa
-                                    que representa. Só leitura: é a gestora que a regista. */}
+                                {/* LF-1494: on a company credit the holder is a managing partner
+                                    consenting in their own name; the page names the company they
+                                    represent. Read-only: the credit manager records it. */}
                                 {company?.name && (
                                     <>
                                         <p className="mt-8 font-bold text-black">

@@ -28,8 +28,8 @@ export const FINANCING_TYPES = [
     { value: "Crédito Pessoal", label: "Crédito Pessoal (Novo Banco)" },
     // Produto empresarial — sem banco exclusivo.
     { value: "Crédito ao Consumo", label: "Crédito ao Consumo (Empresarial)" },
-    // LF-1494: crédito a empresas com hipoteca. Só no backoffice, só para a
-    // gestão de crédito; os titulares são os sócios-gerentes.
+    // LF-1494: company credit secured by a mortgage. Back office only, credit
+    // management only; the holders are the managing partners.
     { value: "Crédito Empresarial", label: "Crédito Empresarial (Hipotecário)", company: true, backOfficeOnly: true },
 ];
 

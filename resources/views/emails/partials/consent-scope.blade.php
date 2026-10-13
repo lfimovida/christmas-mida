@@ -39,8 +39,8 @@
 @endphp
 
 {{-- ============ EMPRESA REPRESENTADA (LF-1494) ============
-     Só no «Crédito Empresarial (Hipotecário)»: o sócio-gerente consente em
-     nome próprio e o documento identifica a empresa que representa. --}}
+     Only on «Crédito Empresarial (Hipotecário)»: the managing partner consents
+     in their own name and the email names the company they represent. --}}
 @if (!empty($data['company']['name']))
     <tr>
         <td style="padding: 26px 32px 0;">
