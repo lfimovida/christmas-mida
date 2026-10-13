@@ -490,6 +490,9 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     <span className="font-bold">Documentos abrangidos: </span>
                                     {scopeDocuments.length > 0 ? (
                                         <span>{scopeDocuments.map((d) => d.title).join(", ")}.</span>
+                                    ) : documentsPaused ? (
+                                        // LF-1494: same promise as before signing; no private-person examples.
+                                        <span>a gestora de crédito indica-te mais tarde os documentos necessários.</span>
                                     ) : (
                                         <span>
                                             os que enviares para a análise do crédito (ex.: cartão de cidadão,
