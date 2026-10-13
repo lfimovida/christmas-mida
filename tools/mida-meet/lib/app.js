@@ -359,6 +359,8 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         const text = String(req.body?.text || '').trim().slice(0, 600);
         if (!ACTIONS.includes(action)) return res.status(422).json({ error: `action must be one of ${ACTIONS.join(', ')}` });
         if ((action === 'say' || action === 'simulate') && !text) return res.status(422).json({ error: 'text required' });
+        if (action === 'retry_minutes' && req.body?.request_id != null && !/^[a-zA-Z0-9_-]{1,100}$/.test(String(req.body.request_id))) return res.status(422).json({ error: 'invalid request_id' });
+        let retry;
         try {
             switch (action) {
                 case 'mute': if (!m.meta.muted) m.silence('plataforma'); break;
@@ -369,13 +371,13 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
                 case 'say': m.enqueueSpeak(text); break;
                 // Feeds a "heard" utterance through exactly the same decision path as live STT.
                 case 'simulate': await m.handleUtterance(String(req.body?.speaker || 'Teste').trim().slice(0, 60), text); break;
-                case 'retry_minutes': await m.retryMinutes(); break;
+                case 'retry_minutes': retry = await m.retryMinutes(req.body?.request_id || null); break;
                 default: break;
             }
         } catch (e) {
-            return res.status(502).json({ error: e.message.slice(0, 300) });
+            return res.status(action === 'retry_minutes' && e.status === 409 ? 409 : 502).json({ error: e.message.slice(0, 300) });
         }
-        res.json({ ok: true, state: m.state() });
+        res.json({ ok: true, state: m.state(), ...(retry ? { retry } : {}) });
     });
 
     api.get('/meetings/:uuid/artifacts/:kind', (req, res) => {

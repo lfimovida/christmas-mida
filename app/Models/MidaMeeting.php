@@ -189,8 +189,8 @@ class MidaMeeting extends Model
      * O worker manda sempre o acumulado DA SESSÃO; uma recriação (mesmo uuid
      * depois de `failed`) começa uma sessão nova a zero. Guarda-se o último
      * valor de cada sessão (`sessions`) e os totais são a soma. A sessão vem em
-     * `usage.session` quando o worker a manda; sem ela, um contador que desce
-     * quer dizer sessão nova.
+     * `usage.session` é a geração durável. Uma descida não cria uma sessão:
+     * pode ser entrega fora de ordem ou medição incompleta após restart.
      *
      * @param  array<string, mixed>  $incoming  já filtrado (números, variant, estimated, session?)
      * @return array<string, mixed>
@@ -198,7 +198,7 @@ class MidaMeeting extends Model
     public static function mergeUsage(?array $stored, array $incoming): array
     {
         $sessions = array_values(array_filter((array) ($stored['sessions'] ?? []), 'is_array'));
-        $entry = array_intersect_key($incoming, array_flip([...self::USAGE_COUNTERS, 'session', 'variant']));
+        $entry = array_intersect_key($incoming, array_flip([...self::USAGE_COUNTERS, 'session', 'variant', 'revision', 'schema_version', 'incomplete', 'unknown', 'estimated', 'operations']));
         $session = array_key_exists('session', $entry) ? (string) $entry['session'] : '__legacy';
         $index = null;
         foreach ($sessions as $i => $saved) {
@@ -211,18 +211,59 @@ class MidaMeeting extends Model
             $sessions[] = $entry;
             $index = count($sessions) - 1;
         } else {
+            $older = isset($entry['revision'], $sessions[$index]['revision']) && $entry['revision'] < $sessions[$index]['revision'];
             foreach (self::USAGE_COUNTERS as $key) {
-                if (isset($sessions[$index][$key]) || isset($entry[$key])) {
+                if (! $older && (isset($sessions[$index][$key]) || isset($entry[$key]))) {
                     $old = $sessions[$index][$key] ?? 0;
                     $new = $entry[$key] ?? 0;
+                    if (isset($entry['revision'], $sessions[$index]['revision'], $entry[$key])
+                        && $entry['revision'] > $sessions[$index]['revision'] && $new < $old) {
+                        $entry['incomplete'] = true;
+                        $entry['unknown'] = array_unique([...(array) ($entry['unknown'] ?? []), 'counter_decreased']);
+                    }
                     $value = max($old + 0, $new + 0);
                     $sessions[$index][$key] = is_int($old) && is_int($new) ? (int) $value : $value;
                 }
             }
-            foreach (['session', 'variant'] as $key) {
-                if (array_key_exists($key, $entry)) {
+            foreach (['session', 'variant', 'revision', 'schema_version'] as $key) {
+                if (! $older && array_key_exists($key, $entry)) {
                     $sessions[$index][$key] = $entry[$key];
                 }
+            }
+            if (! $older) {
+                foreach ((array) ($entry['operations'] ?? []) as $key => $operation) {
+                    $saved = $sessions[$index]['operations'][$key] ?? [];
+                    foreach (['calls', 'input_tokens', 'output_tokens', 'total_tokens', 'chars', 'seconds'] as $field) {
+                        if (isset($operation[$field])) {
+                            $saved[$field] = max($saved[$field] ?? 0, $operation[$field]);
+                        }
+                    }
+                    foreach (['provider', 'service', 'model', 'deployment', 'operation', 'unit'] as $field) {
+                        if (isset($operation[$field])) {
+                            if (isset($saved[$field]) && $saved[$field] !== $operation[$field]) {
+                                $saved['incomplete'] = true;
+                                $entry['incomplete'] = true;
+                            } else {
+                                $saved[$field] = $operation[$field];
+                            }
+                        }
+                    }
+                    foreach (['incomplete', 'estimated'] as $field) {
+                        if (array_key_exists($field, $operation) || array_key_exists($field, $saved)) {
+                            $saved[$field] = ($saved[$field] ?? false) || ($operation[$field] ?? false);
+                        }
+                    }
+                    $sessions[$index]['operations'][$key] = $saved;
+                }
+            }
+            if (array_key_exists('incomplete', $entry)) {
+                $sessions[$index]['incomplete'] = ($sessions[$index]['incomplete'] ?? false) || $entry['incomplete'];
+            }
+            if (isset($entry['unknown'])) {
+                $sessions[$index]['unknown'] = array_values(array_unique([...(array) ($sessions[$index]['unknown'] ?? []), ...$entry['unknown']]));
+            }
+            if (isset($entry['estimated'])) {
+                $sessions[$index]['estimated'] = array_values(array_unique([...(array) ($sessions[$index]['estimated'] ?? []), ...$entry['estimated']]));
             }
         }
 
@@ -236,7 +277,18 @@ class MidaMeeting extends Model
         if (isset($incoming['variant'])) {
             $out['variant'] = $incoming['variant'];
         }
-        $out['estimated'] = $incoming['estimated'] ?? ($stored['estimated'] ?? ['recall_seconds']);
+        $out['estimated'] = array_values(array_unique([...(array) ($stored['estimated'] ?? []), ...(array) ($incoming['estimated'] ?? ['recall_seconds']), ...array_merge([], ...array_map(fn ($s) => (array) ($s['estimated'] ?? []), $sessions))]));
+        if (isset($incoming['schema_version']) || array_key_exists('incomplete', $incoming) || array_key_exists('incomplete', $stored ?? [])) {
+            $out['incomplete'] = ($stored['incomplete'] ?? false) || in_array(true, array_column($sessions, 'incomplete'), true);
+            $out['unknown'] = array_values(array_unique(array_merge((array) ($stored['unknown'] ?? []), ...array_map(fn ($s) => (array) ($s['unknown'] ?? []), $sessions))));
+            if ($session !== '__legacy' && in_array('__legacy', array_map(fn ($s) => $s['session'] ?? '__legacy', $sessions), true)) {
+                $out['incomplete'] = true;
+                $out['unknown'][] = 'legacy_snapshot';
+            }
+        }
+        if (isset($incoming['schema_version'])) {
+            $out['schema_version'] = $incoming['schema_version'];
+        }
         $out['sessions'] = $sessions;
 
         return $out;

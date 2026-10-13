@@ -19,6 +19,14 @@ final class MeetingMinutes
             if (trim($text) === '') {
                 return ['stored' => false, 'reason' => 'empty'];
             }
+            // Every ingestion path, including artifact recovery, uses the same generation.
+            if ($usage !== null) {
+                $usage = MeetingState::usage($usage);
+                if (isset($usage['session']) && $usage['session'] !== $generation) {
+                    return ['stored' => false, 'reason' => 'usage_generation'];
+                }
+                $usage['session'] = $generation;
+            }
             if ($locked->minutes !== null && $locked->generation === $generation) {
                 if ($usage !== null) {
                     $locked->forceFill(['usage' => MidaMeeting::mergeUsage($locked->usage, $usage), 'last_callback_at' => now()])->save();
@@ -31,6 +39,15 @@ final class MeetingMinutes
                 $fill['usage'] = MidaMeeting::mergeUsage($locked->usage, $usage);
             }
             $locked->forceFill($fill)->save();
+
+            // Close local retry receipts only after this generation's minutes are durable.
+            foreach ($locked->events()->where('kind', 'error')->where('text', 'like', '%"type":"minutes_retry"%')->get() as $event) {
+                $receipt = json_decode((string) $event->text, true);
+                if (is_array($receipt) && ($receipt['generation'] ?? null) === $generation && ($receipt['status'] ?? null) === 'pending') {
+                    $receipt['status'] = 'completed';
+                    $event->forceFill(['text' => json_encode($receipt, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)])->save();
+                }
+            }
 
             return ['stored' => true, 'notify' => $locked->notification_sent_at === null];
         });

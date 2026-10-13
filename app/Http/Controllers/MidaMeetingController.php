@@ -7,6 +7,7 @@ use App\Models\MidaMeeting;
 use App\Models\MidaMeetingEvent;
 use App\Policies\MidaMeetingPolicy;
 use App\Services\MidaMeet\MeetingArtifacts;
+use App\Services\MidaMeet\MeetingLock;
 use App\Services\MidaMeet\WorkerClient;
 use App\Services\MidaMeet\WorkerUnavailable;
 use App\Support\ReleaseClientEarly;
@@ -165,22 +166,45 @@ class MidaMeetingController extends Controller
         $validated = $request->validate([
             'action' => ['required', Rule::in(WorkerClient::ACTIONS)],
             'text' => 'nullable|string|max:'.self::SAY_MAX.'|required_if:action,say,simulate',
+            'retry_key' => 'nullable|string|max:100|alpha_dash',
         ], [
             'text.required_if' => 'Escreva o texto.',
         ]);
 
-        if ($meeting->isFinished()) {
+        $action = $validated['action'];
+        if ($action === 'retry_minutes' && (! $meeting->isFinished() || $meeting->data_purged_at || $meeting->worker_released_at)) {
+            return back()->with('error', 'A recuperação da ata não está disponível nesta reunião.');
+        }
+        if ($meeting->isFinished() && $action !== 'retry_minutes') {
             return back()->with('error', 'Esta reunião já terminou.');
         }
 
-        $action = $validated['action'];
         $text = in_array($action, ['say', 'simulate'], true) ? trim((string) $validated['text']) : null;
 
+        if ($action === 'retry_minutes' && $meeting->minutes !== null) {
+            return back()->with('error', 'A ata desta reunião já está finalizada.');
+        }
+        $retryEvent = null;
+        $retryKey = null;
+        if ($action === 'retry_minutes') {
+            [$retryKey, $retryEvent] = $this->minutesRetryRequest($meeting, $validated['retry_key'] ?? null);
+        }
+
         try {
-            $this->worker->action($meeting, $action, $text);
+            $workerResult = $this->worker->action($meeting, $action, $text, $retryKey);
         } catch (WorkerUnavailable $e) {
+            if ($retryEvent && $e->httpStatus >= 400 && $e->httpStatus < 500) {
+                $this->finishMinutesRetryEvent($retryEvent, 'failed');
+            }
+
             return back()->with('error', $e->getMessage());
         }
+        if ($retryEvent && (($workerResult['retry']['status'] ?? null) === 'failed')) {
+            $this->finishMinutesRetryEvent($retryEvent, 'failed');
+        }
+        // Keep the marker pending until a minutes callback (or a definitive
+        // worker error) arrives; an HTTP 2xx only means the worker accepted
+        // the request, not that report generation finished.
 
         $flags = [
             'mute' => ['muted' => true],
@@ -200,6 +224,7 @@ class MidaMeetingController extends Controller
             'leave' => 'A Mida vai sair da reunião.',
             'say' => 'A Mida vai dizer o texto.',
             'simulate' => 'Pergunta simulada enviada.',
+            'retry_minutes' => 'Foi pedida uma nova tentativa de geração da ata.',
         ];
 
         return back()->with('success', $messages[$action]);
@@ -295,6 +320,55 @@ class MidaMeetingController extends Controller
         return false;
     }
 
+    /** @return array{0:string,1:?MidaMeetingEvent} */
+    private function minutesRetryRequest(MidaMeeting $meeting, ?string $requestedKey): array
+    {
+        return MeetingLock::run($meeting->id, function () use ($meeting, $requestedKey): array {
+            $meeting->refresh();
+            abort_if(! $meeting->isFinished() || $meeting->minutes !== null || $meeting->data_purged_at || $meeting->worker_released_at, 409);
+            $latest = $this->pendingMinutesRetry($meeting);
+            if ($latest) {
+                $data = json_decode((string) $latest->text, true);
+
+                return [(string) $data['request_id'], $latest];
+            }
+
+            $key = 'minutes-'.substr(hash('sha256', $meeting->generation.':'.($requestedKey ?? Str::uuid()->toString())), 0, 40);
+            $event = $meeting->events()->create([
+                'at' => now(),
+                'kind' => 'error',
+                'text' => json_encode(['type' => 'minutes_retry', 'generation' => $meeting->generation, 'request_id' => $key, 'status' => 'pending'], JSON_UNESCAPED_SLASHES),
+            ]);
+
+            return [$key, $event];
+        });
+    }
+
+    private function pendingMinutesRetry(MidaMeeting $meeting): ?MidaMeetingEvent
+    {
+        return $meeting->events()->where('kind', 'error')->where('text', 'like', '%"type":"minutes_retry"%')->latest('id')->get()->first(function (MidaMeetingEvent $event) use ($meeting) {
+            $data = json_decode((string) $event->text, true);
+
+            return is_array($data) && ($data['type'] ?? null) === 'minutes_retry'
+                && ($data['generation'] ?? null) === $meeting->generation && ($data['status'] ?? null) === 'pending';
+        });
+    }
+
+    private function finishMinutesRetryEvent(MidaMeetingEvent $event, string $status): void
+    {
+        MeetingLock::run($event->meeting_id, function () use ($event, $status): void {
+            $event->refresh();
+            $meeting = MidaMeeting::find($event->meeting_id);
+            $data = json_decode((string) $event->text, true);
+            if (! $meeting || ! is_array($data) || ($data['status'] ?? null) !== 'pending' || ($data['generation'] ?? null) !== $meeting->generation || $meeting->minutes !== null) {
+                return;
+            }
+            $data['status'] = $status;
+            $data['resolved_at'] = now()->toIso8601String();
+            $event->forceFill(['text' => json_encode($data, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)])->save();
+        });
+    }
+
     private function row(MidaMeeting $m): array
     {
         return [
@@ -323,6 +397,8 @@ class MidaMeetingController extends Controller
             'minutes' => $m->minutes,
             'is_finished' => $m->isFinished(),
             'previous_minutes' => $m->previous_minutes,
+            'minutes_retry_pending' => $this->pendingMinutesRetry($m) !== null,
+            'minutes_retry_available' => $m->isFinished() && $m->minutes === null && ! $m->data_purged_at && ! $m->worker_released_at,
             'artifacts' => [
                 'recording' => (bool) $m->recording_path,
                 'transcript' => (bool) $m->transcript_path,
@@ -347,13 +423,22 @@ class MidaMeetingController extends Controller
             ->orderBy('id')
             ->limit($limit)
             ->get(['id', 'at', 'kind', 'speaker', 'text', 'confidence'])
-            ->map(fn (MidaMeetingEvent $e) => [
-                'id' => $e->id,
-                'at' => $e->at?->toIso8601String(),
-                'kind' => $e->kind,
-                'speaker' => $e->speaker,
-                'text' => $e->text,
-                'confidence' => $e->confidence,
-            ])->all();
+            ->map(function (MidaMeetingEvent $e): array {
+                $receipt = json_decode((string) $e->text, true);
+                $retry = is_array($receipt) && ($receipt['type'] ?? null) === 'minutes_retry';
+
+                return [
+                    'id' => $e->id,
+                    'at' => $e->at?->toIso8601String(),
+                    'kind' => $e->kind,
+                    'speaker' => $e->speaker,
+                    'text' => $retry ? match ($receipt['status'] ?? 'pending') {
+                        'completed' => 'Ata recuperada.',
+                        'failed' => 'Não foi possível recuperar a ata nesta tentativa.',
+                        default => 'Foi pedida uma nova tentativa de geração da ata.',
+                    } : $e->text,
+                    'confidence' => $e->confidence,
+                ];
+            })->all();
     }
 }

@@ -5,6 +5,8 @@ namespace Tests\Feature\Mida;
 use App\Jobs\CopyMidaMeetingArtifacts;
 use App\Models\MidaMeeting;
 use App\Services\MidaMeet\MeetingArtifacts;
+use App\Services\MidaMeet\MeetingMinutes;
+use App\Services\MidaMeet\MeetingState;
 use App\Services\MidaMeet\WorkerClient;
 use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -46,6 +48,8 @@ class MidaMeetingArtifactIntegrityTest extends TestCase
 
             public array $missing = [];
 
+            public ?array $usage = null;
+
             public function __construct(private MidaMeeting $meeting)
             {
                 $this->files = [
@@ -63,7 +67,7 @@ class MidaMeetingArtifactIntegrityTest extends TestCase
                 }
 
                 return ['uuid' => $meeting->uuid, 'generation' => $meeting->generation, 'status' => 'ended',
-                    'usage' => ['session' => $meeting->generation, 'llm_tokens' => 40],
+                    'usage' => $this->usage ?? ['session' => $meeting->generation, 'llm_tokens' => 40],
                     'artifacts' => array_replace($entries, $this->overrides)];
             }
 
@@ -98,6 +102,22 @@ class MidaMeetingArtifactIntegrityTest extends TestCase
         self::assertSame(1, $this->worker->deletes);
         $job->handle($artifacts, $this->worker);
         self::assertSame(1, $this->worker->deletes);
+    }
+
+    public function test_state_minutes_manifest_and_sync_share_one_financial_session_without_legacy_session_field(): void
+    {
+        $usage = ['llm_tokens' => 40, 'tts_chars' => 20];
+        MeetingState::apply($this->meeting, ['generation' => $this->meeting->generation, 'status' => 'ended', 'usage' => $usage]);
+        MeetingMinutes::store($this->meeting, '# Synthetic minutes', $this->meeting->generation, $usage);
+        $this->worker->usage = $usage;
+        $artifacts = new MeetingArtifacts($this->worker);
+        $artifacts->copyFromWorker($this->meeting->fresh());
+        $artifacts->copyFromWorker($this->meeting->fresh());
+        $stored = $this->meeting->fresh()->usage;
+        self::assertSame(40, $stored['llm_tokens']);
+        self::assertSame(20, $stored['tts_chars']);
+        self::assertCount(1, $stored['sessions']);
+        self::assertSame($this->meeting->generation, $stored['sessions'][0]['session']);
     }
 
     public function test_checksum_failure_never_publishes_a_receipt_or_releases_the_worker(): void

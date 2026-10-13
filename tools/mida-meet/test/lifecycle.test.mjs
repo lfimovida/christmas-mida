@@ -141,7 +141,7 @@ test('after the minutes, a last state callback carries the full usage (minutes t
     assert.ok(order.lastIndexOf('state') > order.indexOf('minutes'));
 });
 
-test('the recording is retried once after the minutes, then polling stops', async () => {
+test('the recording is retried after the recovery delay and minutes, then polling stops', async () => {
     const u = h.uuidFor(306);
     const r = await create(u);
     const m = w.worker.byUuid(u);
@@ -154,6 +154,7 @@ test('the recording is retried once after the minutes, then polling stops', asyn
     const vUrl = `https://recall.test/${r.json.bot_id}/late.mp4`;
     media.set(vUrl, 'late-mp4');
     recall.setMedia(r.json.bot_id, { videoUrl: vUrl });
+    m.meta.recordingRecovery.nextAttemptAt = new Date(0).toISOString();
     await w.worker.pollAll();
     assert.equal(m.meta.recording, 'recording.mp4');
     let calls = 0;

@@ -5,7 +5,7 @@ import { config } from './config.js';
 import { request } from './http.js';
 
 // onUsage(tokens) receives Azure's own usage.total_tokens for each call (counted per meeting for costs).
-export async function chat(messages, { json = false, maxTokens = 400, temperature = 0.4, onUsage = null } = {}) {
+export async function chat(messages, { json = false, maxTokens = 400, temperature = 0.4, onUsage = null, operation = 'answer' } = {}) {
     const a = config.azure;
     const url = `${a.endpoint}/openai/deployments/${a.deployment}/chat/completions?api-version=${a.apiVersion}`;
     const body = { messages, max_tokens: maxTokens, temperature };
@@ -13,19 +13,19 @@ export async function chat(messages, { json = false, maxTokens = 400, temperatur
     const res = await request(fetch, url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify(body) }, { timeoutMs: 30000, maxBytes: 4 * 1024 * 1024 });
     if (!res.ok) throw new Error(`Azure chat ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const out = await res.json();
-    if (onUsage && out.usage?.total_tokens) onUsage(out.usage.total_tokens);
+    if (onUsage && typeof out.usage?.total_tokens === 'number') onUsage(out.usage.total_tokens, { operation, input_tokens: out.usage.prompt_tokens, output_tokens: out.usage.completion_tokens, total_tokens: out.usage.total_tokens, provider: 'azure_openai', service: 'chat', model: out.model, deployment: a.deployment, unit: 'token' });
     const text = out.choices?.[0]?.message?.content ?? '';
     return json ? JSON.parse(text || '{}') : text.trim();
 }
 
-export async function embed(text, { onUsage = null } = {}) {
+export async function embed(text, { onUsage = null, operation = 'embeddings' } = {}) {
     const a = config.azure;
     if (!a.embeddingDeployment) return [];
     const url = `${a.endpoint}/openai/deployments/${a.embeddingDeployment}/embeddings?api-version=${a.apiVersion}`;
     const res = await request(fetch, url, { method: 'POST', headers: { 'api-key': a.key, 'content-type': 'application/json' }, body: JSON.stringify({ input: [text] }) }, { timeoutMs: 30000, maxBytes: 4 * 1024 * 1024 });
     if (!res.ok) throw new Error(`Azure embeddings ${res.status}`);
     const out = await res.json();
-    if (onUsage && out.usage?.total_tokens) onUsage(out.usage.total_tokens);
+    if (onUsage && typeof out.usage?.total_tokens === 'number') onUsage(out.usage.total_tokens, { operation, input_tokens: out.usage.prompt_tokens ?? out.usage.total_tokens, output_tokens: 0, total_tokens: out.usage.total_tokens, provider: 'azure_openai', service: 'embeddings', model: out.model, deployment: a.embeddingDeployment, unit: 'token' });
     return out.data?.[0]?.embedding ?? [];
 }
 

@@ -108,9 +108,12 @@ class MeetingState
     public static function usage(array $usage): array
     {
         $out = [];
+        $missing = [];
         foreach (self::COUNTERS as $key) {
             if (is_numeric($usage[$key] ?? null) && is_finite((float) $usage[$key]) && (float) $usage[$key] >= 0) {
                 $out[$key] = $usage[$key] + 0;
+            } elseif (array_key_exists($key, $usage) || isset($usage['schema_version'])) {
+                $missing[] = $key;
             }
         }
         if (is_string($usage['variant'] ?? null)) {
@@ -123,6 +126,50 @@ class MeetingState
             is_array($usage['estimated'] ?? null) ? $usage['estimated'] : [],
             self::COUNTERS
         ));
+
+        foreach (['revision', 'schema_version'] as $key) {
+            if (is_int($usage[$key] ?? null) && $usage[$key] >= 0) {
+                $out[$key] = $usage[$key];
+            }
+        }
+        if (is_bool($usage['incomplete'] ?? null)) {
+            $out['incomplete'] = $usage['incomplete'];
+        }
+        $unknown = [...$missing, ...array_values(array_intersect(array_filter((array) ($usage['unknown'] ?? []), 'is_string'),
+            [...self::COUNTERS, 'input_tokens', 'output_tokens', 'operations', 'persistence', 'pending_request', 'legacy_snapshot', 'counter_decreased']))];
+        if ($unknown !== []) {
+            $out['unknown'] = array_values(array_unique($unknown));
+            $out['incomplete'] = true;
+        }
+        if (is_array($usage['operations'] ?? null)) {
+            if (count($usage['operations']) > 100) {
+                $out['incomplete'] = true;
+                $out['unknown'] = array_values(array_unique([...(array) ($out['unknown'] ?? []), 'operations']));
+            }
+            $out['operations'] = [];
+            foreach (array_slice($usage['operations'], 0, 100, true) as $key => $operation) {
+                if (! is_array($operation) || ! is_string($key) || ! preg_match('/^[a-zA-Z0-9_.:-]{1,160}$/D', $key)) {
+                    continue;
+                }
+                $clean = [];
+                foreach (['calls', 'input_tokens', 'output_tokens', 'total_tokens', 'chars', 'seconds'] as $field) {
+                    if (is_numeric($operation[$field] ?? null) && is_finite((float) $operation[$field]) && (float) $operation[$field] >= 0) {
+                        $clean[$field] = $operation[$field] + 0;
+                    }
+                }
+                foreach (['provider', 'service', 'model', 'deployment', 'operation', 'unit'] as $field) {
+                    if (is_string($operation[$field] ?? null)) {
+                        $clean[$field] = mb_substr($operation[$field], 0, 160);
+                    }
+                }
+                foreach (['estimated', 'incomplete'] as $field) {
+                    if (is_bool($operation[$field] ?? null)) {
+                        $clean[$field] = $operation[$field];
+                    }
+                }
+                $out['operations'][$key] = $clean;
+            }
+        }
 
         return $out;
     }

@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\Http;
  */
 class WorkerClient
 {
-    public const ACTIONS = ['mute', 'unmute', 'suggestions_on', 'suggestions_off', 'leave', 'say', 'simulate'];
+    public const ACTIONS = ['mute', 'unmute', 'suggestions_on', 'suggestions_off', 'leave', 'say', 'simulate', 'retry_minutes'];
 
     public function configured(): bool
     {
@@ -93,7 +93,7 @@ class WorkerClient
         }
     }
 
-    public function action(MidaMeeting $meeting, string $action, ?string $text = null): array
+    public function action(MidaMeeting $meeting, string $action, ?string $text = null, ?string $requestId = null): array
     {
         if (! in_array($action, self::ACTIONS, true)) {
             throw new \InvalidArgumentException("Ação desconhecida: {$action}");
@@ -102,6 +102,9 @@ class WorkerClient
         $payload = ['action' => $action, 'generation' => $meeting->generation];
         if ($text !== null) {
             $payload['text'] = $text;
+        }
+        if ($requestId !== null) {
+            $payload['request_id'] = $requestId;
         }
 
         $response = $this->send(fn (PendingRequest $http) => $http->post(

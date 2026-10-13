@@ -16,6 +16,7 @@ import { detect, isCommandText } from './wake.js';
 import { generateReport, reportMarkdown, bestTranscript, transcriptText } from './report.js';
 import { Outbox } from './outbox.js';
 import { request, consumeResponse, mediaUrlResolvedAllowed } from './http.js';
+import { UsageLedger } from './usage.js';
 
 const TERMINAL = new Set(['done', 'fatal', 'cancelled', 'error']);
 const IN_CALL = new Set(['in_call_recording', 'in_call_not_recording']);
@@ -49,8 +50,15 @@ export class Meeting {
         this.meta = meta;
         this.sid = meta.sid;
         this.deps = deps;
-        meta.usage = { recall_seconds: 0, variant: meta.gpu ? 'web_gpu' : 'web_4_core', stt_seconds: 0, tts_chars: 0, llm_tokens: 0, ...(meta.usage || {}) };
-        this.countTokens = (n) => { this.meta.usage.llm_tokens += n; };
+        this.ledger = new UsageLedger({ generation: meta.generation || null, fresh: meta.status === 'created' && !meta.usage,
+            previous: { variant: meta.gpu ? 'web_gpu' : 'web_4_core', ...(meta.usage || {}) },
+            read: () => store.readJson(this.sid, 'usage.json'), write: (data) => {
+                const current = store.readJson(this.sid, 'meta.json');
+                if (this.deleted || (current?.generation && current.generation !== meta.generation)) throw new Error('retired usage generation');
+                store.writeJson(this.sid, 'usage.json', data);
+            },
+            onError: () => { console.error(`[${this.sid}] usage checkpoint unavailable`); } });
+        meta.usage = this.ledger.state;
         this.outbox = new Outbox({
             sid: meta.sid, uuid: meta.uuid || meta.sid, url: meta.callbackUrl || null, token: meta.callbackToken || null,
             generation: meta.generation || null,
@@ -78,12 +86,37 @@ export class Meeting {
         this.audioSockets = new Set();
         this.audioDisconnected = false;
         this.sttSession = 0;
+        for (const receipt of Object.values(meta.manualReportRequests || {})) {
+            if (receipt.status === 'running') {
+                receipt.status = 'failed'; receipt.reason = 'interrupted_by_restart';
+                meta.reportStatus = 'erro: interrupted_by_restart';
+                meta.finalReport = true;
+            }
+        }
     }
 
     save() {
-        if (this.deleted) return;
+        if (this.deleted || this.closed) return;
         this.meta.participants = Object.fromEntries(this.participants);
         store.saveMeta(this.meta);
+    }
+
+    async countedChat(operation, messages, options = {}) {
+        const id = this.ledger.begin(operation);
+        try { return await this.deps.chat(messages, { ...options, operation,
+            onUsage: (total, details) => this.ledger.tokens(id, total, details) }); }
+        finally { this.ledger.finish(id); }
+    }
+
+    async countedSearch(query, topK, minScore) {
+        let id = null;
+        try { return await this.deps.searchKb(query, topK, minScore, {
+            onRequest: () => { id ??= this.ledger.begin('embeddings'); },
+            onUsage: (total, details) => { id ??= this.ledger.begin('embeddings'); this.ledger.tokens(id, total, details); },
+        }); }
+        finally {
+            if (id) this.ledger.finish(id);
+        }
     }
 
     /** The platform rotated its callback token (or URL): pending and future callbacks use the new one. */
@@ -138,17 +171,19 @@ export class Meeting {
     // ---------- platform view ----------
 
     usage() {
-        const u = this.meta.usage;
+        const u = this.ledger.snapshot();
         // Recall bills the bot's time in the call; we only see status timestamps, so this is an estimate.
         const from = this.meta.liveAt ? Date.parse(this.meta.liveAt) : null;
         const to = this.meta.endedAt ? Date.parse(this.meta.endedAt) : Date.now();
         return {
-            recall_seconds: from ? Math.max(0, Math.round((to - from) / 1000)) : 0,
+            ...u,
+            recall_seconds: from ? Math.max(0, Math.round((to - from) / 1000)) : platformStatus(this.meta.status) === 'joining' ? 0 : null,
             variant: u.variant,
-            stt_seconds: Math.round(u.stt_seconds),
+            stt_seconds: typeof u.stt_seconds === 'number' ? Math.round(u.stt_seconds) : null,
             tts_chars: u.tts_chars,
             llm_tokens: u.llm_tokens,
             estimated: ['recall_seconds'],
+            incomplete: !!u.incomplete,
         };
     }
 
@@ -179,7 +214,7 @@ export class Meeting {
         if (kind === 'recording') { p = this.meta.recording && store.file(this.sid, this.meta.recording); contentType = 'video/mp4'; }
         else if (kind === 'transcript') { p = store.file(this.sid, 'recall-final.json'); contentType = 'text/plain; charset=utf-8'; if (!fs.existsSync(p)) p = store.file(this.sid, 'live.jsonl'); }
         else { p = store.file(this.sid, 'report.json'); contentType = 'text/markdown'; }
-        if (!p || !fs.existsSync(p) || fs.statSync(p).size === 0) return { status: kind === 'minutes' && this.meta.reportStatus && this.meta.reportStatus.startsWith('erro') ? 'failed' : 'pending', size: null, sha256: null, content_type: contentType };
+        if (!p || !fs.existsSync(p) || fs.statSync(p).size === 0) return { status: kind === 'recording' && this.meta.recordingRecovery?.status === 'failed' ? 'failed' : kind === 'minutes' && this.meta.reportStatus && this.meta.reportStatus.startsWith('erro') ? 'failed' : 'pending', size: null, sha256: null, content_type: contentType };
         let data;
         if (kind === 'recording') {
             const st = fs.statSync(p); const cache = this.meta.artifactHashes?.[kind];
@@ -328,6 +363,7 @@ export class Meeting {
             });
             if (session !== this.sttSession) { try { recognizer.close(); } catch { /* failed startup */ } return; }
             this.recognizer = recognizer;
+            this.ledger.startAudio();
             log(this.sid, 'STT session started');
         }
         const buf = Buffer.from(d.buffer, 'base64');
@@ -337,8 +373,8 @@ export class Meeting {
             if (this.checkpoints.length > 20000) this.checkpoints.splice(0, 10000);
         }
         this.samples += buf.length / 2;
-        this.meta.usage.stt_seconds += buf.length / 2 / 16000; // exactly the audio sent to Azure STT
-        this.recognizer.push(buf);
+        try { this.recognizer.push(buf); this.ledger.audio(buf.length / 2 / 16000); }
+        catch (error) { this.ledger.markUnknown('stt_seconds', 'stt'); this.ledger.persist(); throw error; }
     }
 
     sampleToRel(sample, cps = this.checkpoints) {
@@ -421,10 +457,10 @@ export class Meeting {
     async confirmAddressed(speaker, text, gen = this.generation) {
         if (!this.speechAllowed(gen)) return false;
         try {
-            const r = await this.deps.chat([
+            const r = await this.countedChat('wake', [
                 { role: 'system', content: 'Numa reunião em português está presente uma assistente virtual chamada Mida. A transcrição automática pode escrever o nome dela mal (Nida, Meda, Mira, Mita). Decida se a frase é dirigida DIRETAMENTE à Mida (vocativo, pedido ou pergunta a ela). Falar SOBRE a Mida na terceira pessoa não conta. Responda em JSON: {"addressed": true|false}.' },
                 { role: 'user', content: `Contexto recente:\n${this.recentLines(6)}\n\nFrase de ${speaker}: "${text}"` },
-            ], { json: true, maxTokens: 20, temperature: 0, onUsage: this.countTokens });
+            ], { json: true, maxTokens: 20, temperature: 0 });
             return r.addressed === true;
         } catch (e) {
             this.error('confirmAddressed failed: ' + e.message);
@@ -470,15 +506,15 @@ export class Meeting {
         this.chain = this.chain.then(async () => {
             if (!this.speechAllowed(gen)) return;
             const t0 = Date.now();
-            const snippets = await this.deps.searchKb(question, 4, 0.3, { onUsage: this.countTokens });
+            const snippets = await this.countedSearch(question, 4, 0.3);
             if (!this.speechAllowed(gen)) return;
             const kbText = snippets.length
                 ? snippets.map((s, i) => `[${i + 1}] ${s.src}${s.h ? ' — ' + s.h : ''}\n${s.c.slice(0, 1200)}`).join('\n\n')
                 : '(nenhum excerto relevante)';
-            const answer = await this.deps.chat([
+            const answer = await this.countedChat('answer', [
                 { role: 'system', content: PERSONA() },
                 { role: 'user', content: `Transcrição recente da reunião:\n${this.recentLines(40)}\n\nExcertos da base de conhecimento:\n${kbText}\n\n${speaker} dirigiu-se a si: "${question}"\nResponda em voz (máximo 3 frases curtas).` },
-            ], { maxTokens: 220, temperature: 0.4, onUsage: this.countTokens });
+            ], { maxTokens: 220, temperature: 0.4 });
             if (!this.speechAllowed(gen)) return;
             this.decision('answer', { speaker, reason: `LLM ${Date.now() - t0} ms, ${snippets.length} kb snippets`, sources: snippets.map((s) => s.src) });
             await this.speakNow(answer, gen);
@@ -507,8 +543,11 @@ export class Meeting {
             return;
         }
         const t0 = Date.now();
-        this.meta.usage.tts_chars += text.length; // text characters (the SSML wrapper is not counted)
-        const { audio, visemes } = await this.deps.tts(text, { signal: this.speechAbort.signal });
+        const intent = this.ledger.begin('tts');
+        this.ledger.tts(intent, text.length, config.speech.voice);
+        let audio, visemes;
+        try { ({ audio, visemes } = await this.deps.tts(text, { signal: this.speechAbort.signal })); this.ledger.finish(intent, true); }
+        catch (error) { this.ledger.finish(intent); throw error; }
         if (!this.speechAllowed(gen)) return;
         for (const ws of targets) if (ws.readyState !== 1 || !this.avatars.has(ws)) targets.delete(ws);
         if (!targets.size) { this.error('audio playback interrupted before delivery'); return; }
@@ -594,13 +633,13 @@ export class Meeting {
         if (!this.speechAllowed(gen) || !this.meta.proactive) return;
         const recent = this.recentLines(25);
         const lastLines = store.readJsonl(this.sid, 'live.jsonl').slice(-4).map((l) => l.text).join(' ');
-        const snippets = await this.deps.searchKb(lastLines, 3, 0.45, { onUsage: this.countTokens });
+        const snippets = await this.countedSearch(lastLines, 3, 0.45);
         if (!this.speechAllowed(gen) || !this.meta.proactive) return;
         const kbText = snippets.map((s) => `- ${s.src}: ${s.c.slice(0, 600)}`).join('\n') || '(nenhum)';
-        const r = await this.deps.chat([
+        const r = await this.countedChat('suggestions', [
             { role: 'system', content: 'É a Mida, assistente virtual da LF Seguros, a ouvir uma reunião. Só intervém por escrito no chat quando tem algo CONCRETO, CORRETO e ÚTIL que ninguém disse: corrigir um facto errado sobre um produto Real Vida com base nos excertos, ou dar um dado que alguém procura e não sabe. Em dúvida, fica calada. Nunca comente por comentar, nunca resuma, nunca cumprimente. Responda em JSON: {"speak": true|false, "confidence": 0..1, "message": "texto curto em PT-PT, máximo 2 frases, a começar por algo como \'Se ajudar:\'"}.' },
             { role: 'user', content: `Transcrição recente:\n${recent}\n\nExcertos da base de conhecimento:\n${kbText}` },
-        ], { json: true, maxTokens: 160, temperature: 0, onUsage: this.countTokens });
+        ], { json: true, maxTokens: 160, temperature: 0 });
         if (!this.speechAllowed(gen) || !this.meta.proactive) return;
         const conf = Number(r.confidence) || 0;
         const go = r.speak === true && conf >= config.proactive.minConfidence && !!r.message;
@@ -619,7 +658,7 @@ export class Meeting {
         if (!this.meta.botId) return;
         // "done" keeps being polled until the minutes went out (Recall's pt transcript arrives minutes later).
         // After the minutes, one more poll retries a recording Recall had not published yet.
-        if (this.meta.status === 'done' ? this.meta.finalReport && (this.meta.recording || this.meta.recordingRetried) : TERMINAL.has(this.meta.status)) return;
+        if (this.meta.status === 'done' ? this.meta.finalReport && (this.meta.recording || ['ready', 'failed'].includes(this.meta.recordingRecovery?.status)) : TERMINAL.has(this.meta.status)) return;
         // Scheduled bot: nothing to watch until shortly before it joins.
         if (this.meta.joinAt && Date.parse(this.meta.joinAt) - now > 60000) return;
         let bot;
@@ -658,6 +697,7 @@ export class Meeting {
         this.checkpoints = [];
         if (recognizer) {
             try { recognizer.close(); } catch { /* session already closed */ }
+            this.ledger.stopAudio();
             log(this.sid, 'STT session closed');
         }
     }
@@ -693,7 +733,16 @@ export class Meeting {
                 }
             } catch { this.error('transcript download failed'); }
         }
-        if (m.video && !this.meta.recording) {
+        if (!this.meta.recording && this.recordingRecoveryAllowed(now)) {
+            if (!m.video) {
+                const r = this.meta.recordingRecovery || { status: 'pending', attempts: 0, startedAt: new Date().toISOString() };
+                this.meta.recordingRecovery = { ...r, status: 'pending', attempts: (r.attempts || 0) + 1, lastAttemptAt: new Date().toISOString(), lastClassification: 'not_yet_published', nextAttemptAt: new Date(Date.now() + config.recordingRecovery.retryMs).toISOString() };
+                this.save();
+            }
+        }
+        if (m.video && !this.meta.recording && this.recordingRecoveryAllowed(now)) {
+            this.meta.recordingRecovery = { ...(this.meta.recordingRecovery || {}), status: 'pending', attempts: (this.meta.recordingRecovery?.attempts || 0) + 1, lastAttemptAt: new Date().toISOString() };
+            this.save();
             try {
                 if (this.deps.fetchMedia === fetch && !await mediaUrlResolvedAllowed(m.video)) throw new Error('media host not allowed');
                 await consumeResponse(this.deps.fetchMedia, m.video, {}, { timeoutMs: 30 * 60 * 1000 }, async (res, signal) => {
@@ -706,15 +755,24 @@ export class Meeting {
                     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
                     fs.renameSync(tmp, store.file(this.sid, 'recording.mp4'));
                     this.meta.recording = 'recording.mp4';
+                    this.meta.recordingRecovery = { ...this.meta.recordingRecovery, status: 'ready', readyAt: new Date().toISOString(), lastClassification: 'available' };
                     this.save();
                     log(this.sid, 'recording downloaded');
+                } else {
+                    const classification = res.status === 404 ? 'not_yet_available' : (res.status >= 500 || res.status === 408 || res.status === 429 ? 'temporary_error' : 'permanent_error');
+                    this.meta.recordingRecovery = { ...this.meta.recordingRecovery, lastClassification: classification, nextAttemptAt: new Date(Date.now() + config.recordingRecovery.retryMs).toISOString() };
+                    if (classification === 'permanent_error') {
+                        this.meta.recordingRecovery.status = 'failed';
+                        this.error('recording recovery failed: permanent_error');
+                    }
+                    this.save();
                 }
                 });
-            } catch { this.error('recording download failed'); }
+            } catch { this.meta.recordingRecovery = { ...this.meta.recordingRecovery, lastClassification: 'temporary_error', nextAttemptAt: new Date(Date.now() + config.recordingRecovery.retryMs).toISOString() }; this.save(); this.error('recording download failed'); }
         }
         if (this.meta.finalReport) {
-            if (!this.meta.recording) {
-                this.meta.recordingRetried = true;
+            if (!this.meta.recording && !this.meta.recordingRecovery) {
+                this.meta.recordingRecovery = { status: 'pending', attempts: 0, startedAt: new Date().toISOString(), lastClassification: 'provider_not_published' };
                 this.save();
             }
             return;
@@ -735,12 +793,34 @@ export class Meeting {
         }
     }
 
+    recordingRecoveryAllowed(now = Date.now()) {
+        const r = this.meta.recordingRecovery || {};
+        if (r.status === 'ready' || r.status === 'failed') return false;
+        const ended = Date.parse(this.meta.endedAt || this.meta.statusAt || '') || now;
+        if (now - ended > config.recordingRecovery.windowMs || (r.attempts || 0) >= config.recordingRecovery.maxAttempts) {
+            // Exhaustion is an operational failure, never proof that no recording exists.
+            this.meta.recordingRecovery = { ...r, status: 'failed', lastClassification: 'recovery_exhausted' };
+            this.save();
+            this.error('recording recovery failed: recovery_exhausted');
+            return false;
+        }
+        return !r.nextAttemptAt || Date.parse(r.nextAttemptAt) <= now;
+    }
+
     async makeReport(trigger) {
+        if (this.reportTask) return this.reportTask;
+        this.reportTask = this.generateReportTask(trigger);
+        try { return await this.reportTask; }
+        finally { this.reportTask = null; }
+    }
+
+    async generateReportTask(trigger) {
         this.meta.reportStatus = 'a gerar';
         this.save();
         try {
-            const chatCounted = (messages, opts = {}) => this.deps.chat(messages, { ...opts, onUsage: this.countTokens });
+            const chatCounted = (messages, opts = {}) => this.countedChat('minutes', messages, opts);
             const report = await this.deps.generateReport(this.sid, this.meta, { chat: chatCounted });
+            if (this.closed || this.deleted || store.readJson(this.sid, 'meta.json')?.generation !== this.meta.generation) return;
             report.trigger = trigger;
             store.writeJson(this.sid, 'report.json', report);
             this.meta.reportAt = new Date().toISOString();
@@ -753,19 +833,36 @@ export class Meeting {
         this.save();
     }
 
-    async retryMinutes() {
-        if (!['ended', 'failed'].includes(platformStatus(this.meta.status))) throw new Error('meeting is not terminal');
-        if (this.meta.reportStatus === 'pronta' || this.meta.artifactAck) throw new Error('minutes already finalized');
-        if ((this.meta.manualReportRetries || 0) >= 3) throw new Error('manual minutes retry limit reached');
+    async retryMinutes(requestId = null) {
+        const refuse = (message) => { const error = new Error(message); error.status = 409; throw error; };
+        if (!['ended', 'failed'].includes(platformStatus(this.meta.status))) return refuse('meeting is not terminal');
+        const key = requestId ? String(requestId).slice(0, 100) : null;
+        this.meta.manualReportRequests ||= {};
+        if (key && this.meta.manualReportRequests[key]) return this.meta.manualReportRequests[key];
+        if (this.meta.reportStatus === 'pronta' || this.meta.artifactAck) return refuse('minutes already finalized');
+        if (this.reportTask || this.manualRetryRunning) return refuse('minutes already processing');
+        if (!this.meta.reportStatus?.startsWith('erro')) return refuse('minutes have not failed');
+        if ((this.meta.manualReportRetries || 0) >= 3) return refuse('manual minutes retry limit reached');
         this.meta.manualReportRetries = (this.meta.manualReportRetries || 0) + 1;
-        this.meta.finalReport = false; this.meta.reportStatus = null; this.meta.reportAt = null;
-        this.save(); await this.makeReport('manual retry');
-        if (this.meta.reportStatus === 'pronta') this.sendMinutes();
-        this.sendState();
+        if (key) this.meta.manualReportRequests[key] = { generation: this.meta.generation || null, status: 'running', attempt: this.meta.manualReportRetries };
+        this.manualRetryRunning = true;
+        this.meta.reportStatus = null; this.meta.reportAt = null;
+        this.save();
+        try {
+            await this.makeReport('manual retry');
+            if (this.closed || this.deleted) return refuse('meeting generation retired');
+            this.meta.finalReport = true;
+            if (this.meta.reportStatus === 'pronta') this.sendMinutes();
+            this.sendState();
+            const result = { generation: this.meta.generation || null, status: this.meta.reportStatus === 'pronta' ? 'pronta' : 'failed', attempt: this.meta.manualReportRetries };
+            if (key) this.meta.manualReportRequests[key] = result;
+            this.save(); return result;
+        } finally { this.manualRetryRunning = false; }
     }
 
     /** Minutes callback: the merged 15-minute-block minutes, as markdown text plus structured lists. */
     sendMinutes() {
+        if (this.closed || this.deleted || store.readJson(this.sid, 'meta.json')?.generation !== this.meta.generation) return;
         const r = store.readJson(this.sid, 'report.json');
         if (!r) return;
         let minutesText;

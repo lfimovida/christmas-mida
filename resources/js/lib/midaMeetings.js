@@ -52,6 +52,7 @@ export function pollInterval(meeting) {
     if (!meeting) return null;
     if (!meeting.is_finished) return POLL_MS;
     if (meeting.status === "ended" && !meeting.has_minutes) return SLOW_POLL_MS;
+    if (meeting.minutes_retry_pending && !meeting.has_minutes) return SLOW_POLL_MS;
     return null;
 }
 
@@ -91,10 +92,13 @@ export function usageRows(usage) {
     if (!usage || typeof usage !== "object") return [];
     const estimated = new Set(Array.isArray(usage.estimated) ? usage.estimated : ["recall_seconds"]);
     estimated.add("recall_seconds");
-    return USAGE_FIELDS.filter(([key]) => typeof usage[key] === "number").map(([key, label, format]) => ({
+    const incomplete = usage.incomplete === true || usage.quality === "incomplete";
+    const unknown = new Set(Array.isArray(usage.unknown) ? usage.unknown : []);
+    return USAGE_FIELDS.filter(([key]) => typeof usage[key] === "number" || unknown.has(key)).map(([key, label, format]) => ({
         key,
         label,
-        value: format(usage[key]),
+        value: typeof usage[key] === "number" ? format(usage[key]) : "Desconhecido",
         estimated: estimated.has(key),
+        incomplete,
     }));
 }

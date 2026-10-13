@@ -42,7 +42,7 @@ test('Show: polling ao /estado enquanto a reunião não terminou, e os artefacto
     assert.ok(show.includes('Mostrar mais') && show.includes('hasMore && meeting.is_finished'));
     assert.ok(show.includes('maxLength={sayMax}'));
     assert.ok(show.includes('Decisões da Mida'));
-    assert.ok(show.includes('estimado') && show.includes('exato'), 'o consumo diz o que é estimado e o que é exato');
+    assert.ok(show.includes('estimado') && show.includes('medido localmente'), 'o consumo distingue estimativas de medições locais');
 });
 
 test('Index: formulário de envio e as três listas', () => {
@@ -75,6 +75,7 @@ test('lib: eventos sem repetidos e por ordem; polling só antes do fim; consumo 
     assert.strictEqual(lib.pollInterval({ is_finished: true, status: 'ended', has_minutes: false }), 30000);
     assert.strictEqual(lib.pollInterval({ is_finished: true, status: 'ended', has_minutes: true }), null);
     assert.strictEqual(lib.pollInterval({ is_finished: true, status: 'failed', has_minutes: false }), null);
+    assert.strictEqual(lib.pollInterval({ is_finished: true, status: 'failed', has_minutes: false, minutes_retry_pending: true }), 30000);
     assert.strictEqual(lib.shouldPoll(null), false);
 
     const rows = lib.usageRows({ recall_seconds: 3725, stt_seconds: 61, tts_chars: 1234, llm_tokens: 98765, estimated: ['recall_seconds'] });
@@ -85,5 +86,8 @@ test('lib: eventos sem repetidos e por ordem; polling só antes do fim; consumo 
     assert.strictEqual(rows[1].value, '1 min 01 s');
     // Sem a lista do worker, a Recall continua a ser estimada.
     assert.strictEqual(lib.usageRows({ recall_seconds: 10 })[0].estimated, true);
+    const incomplete = lib.usageRows({ stt_seconds: 10, incomplete: true });
+    assert.strictEqual(incomplete[0].incomplete, true);
+    assert.strictEqual(lib.usageRows({ unknown: ['stt_seconds'], incomplete: true })[0].value, 'Desconhecido');
     assert.deepStrictEqual(lib.usageRows(null), []);
 });

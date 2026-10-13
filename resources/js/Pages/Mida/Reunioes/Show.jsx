@@ -53,7 +53,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
             stopped = true;
             clearInterval(timer);
         };
-    }, [meeting?.uuid, meeting?.is_finished, meeting?.has_minutes]);
+    }, [meeting?.uuid, meeting?.is_finished, meeting?.has_minutes, meeting?.minutes_retry_pending]);
 
     const showMore = async () => {
         setLoadingMore(true);
@@ -246,16 +246,19 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
                                     {usageRows(meeting.usage).length === 0 ? (
                                         <p className="text-sm text-gray-500">Ainda sem dados de consumo.</p>
                                     ) : (
+                                        <>
+                                        {meeting.usage?.incomplete && <p className="mb-2 text-xs text-amber-700">Consumo incompleto; os valores apresentados podem ser inferiores ao real.</p>}
                                         <dl className="text-sm grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
                                             {usageRows(meeting.usage).map((row) => (
                                                 <div key={row.key} className="contents">
                                                     <dt className="text-gray-600">
-                                                        {row.label} <span className="text-xs text-gray-400">({row.estimated ? "estimado" : "exato"})</span>
+                                                        {row.label} <span className="text-xs text-gray-400">({row.incomplete ? "incompleto" : row.estimated ? "estimado" : "medido localmente"})</span>
                                                     </dt>
                                                     <dd className="text-right text-gray-900">{row.value}</dd>
                                                 </div>
                                             ))}
                                         </dl>
+                                        </>
                                     )}
                                 </section>
                                 <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Artefactos">
@@ -282,7 +285,14 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, events
                         </div>
 
                         <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Ata">
-                            <h2 className="text-lg font-bold text-primary mb-3">Ata</h2>
+                            <div className="flex items-center justify-between gap-3 mb-3">
+                                <h2 className="text-lg font-bold text-primary">Ata</h2>
+                                {meeting.minutes_retry_available && workerConfigured && (
+                                    <SecondaryButton type="button" disabled={busy} onClick={() => act("retry_minutes")}>
+                                        {meeting.minutes_retry_pending ? "Repetir pedido de recuperação" : "Tentar gerar novamente"}
+                                    </SecondaryButton>
+                                )}
+                            </div>
                             {meeting.minutes ? (
                                 <pre className="whitespace-pre-wrap font-sans text-sm text-gray-800">{meeting.minutes}</pre>
                             ) : (

@@ -65,6 +65,11 @@ export const config = {
     pollMs: num('MIDA_MEET_POLL_MS', 20000), // 0 = no automatic Recall polling (tests drive it by hand)
     // After Recall says "done", wait this long for its pt transcript before writing the minutes from live STT.
     transcriptWaitMs: num('MIDA_MEET_TRANSCRIPT_WAIT_MS', 20 * 60 * 1000),
+    recordingRecovery: {
+        maxAttempts: num('MIDA_MEET_RECORDING_MAX_ATTEMPTS', 96),
+        windowMs: num('MIDA_MEET_RECORDING_RECOVERY_MS', 24 * 60 * 60 * 1000),
+        retryMs: num('MIDA_MEET_RECORDING_RETRY_MS', 15 * 60 * 1000),
+    },
     greeting: 'Olá, sou a Mida, assistente virtual da LF. Esta reunião está a ser gravada e transcrita para a ata.',
     proactive: { minConfidence: 0.85, cooldownMs: 3 * 60 * 1000, everyNFinals: 4 },
     followUpWindowMs: 8000,

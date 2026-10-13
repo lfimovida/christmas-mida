@@ -104,7 +104,7 @@ test('restart resumes finalization and minutes delivery from durable synthetic t
         await worker.stop(true);
         worker = await start();
         await worker.poll();
-        assert.equal((await worker.api('POST', `/api/meetings/${uuid}/actions`, { generation, action: 'retry_minutes' })).status, 502, 'finalized minutes cannot be regenerated');
+        assert.equal((await worker.api('POST', `/api/meetings/${uuid}/actions`, { generation, action: 'retry_minutes' })).status, 409, 'finalized minutes conflict with a retry and cannot be regenerated');
         const manifest = await worker.api('GET', `/api/meetings/${uuid}/manifest?generation=${generation}`);
         assert.equal(JSON.parse(manifest.text).artifacts.minutes.status, 'ready');
         assert.equal(h.lib.store.readJson(sid, 'report.json').generatedAt, report.generatedAt, 'finalization is not repeated');

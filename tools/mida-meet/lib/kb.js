@@ -44,11 +44,11 @@ export function reloadKb() {
 
 export function kbSize() { return load().length; }
 
-export async function searchKb(query, topK = 4, minScore = 0.3, { onUsage = null } = {}) {
+export async function searchKb(query, topK = 4, minScore = 0.3, { onUsage = null, onRequest = null } = {}) {
     const all = load();
-    if (!all.length || !query.trim()) return [];
+    if (!all.length || !query.trim() || !config.azure.embeddingDeployment) return [];
     let q;
-    try { q = await embed(query, { onUsage }); } catch { return []; }
+    try { onRequest?.(); q = await embed(query, { onUsage }); } catch { return []; }
     if (!q.length) return [];
     const qn = Math.hypot(...q);
     return all.map((c) => {
