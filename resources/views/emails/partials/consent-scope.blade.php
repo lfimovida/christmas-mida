@@ -38,6 +38,25 @@
         : null;
 @endphp
 
+{{-- ============ EMPRESA REPRESENTADA (LF-1494) ============
+     Só no «Crédito Empresarial (Hipotecário)»: o sócio-gerente consente em
+     nome próprio e o documento identifica a empresa que representa. --}}
+@if (!empty($data['company']['name']))
+    <tr>
+        <td style="padding: 26px 32px 0;">
+            <p style="margin: 0 0 12px; color: #000000; font-size: 14px; font-weight: bold;">Empresa que representas, como sócio-gerente:</p>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 12px;">
+                @foreach (['Empresa' => $data['company']['name'] ?? null, 'NIF da empresa' => $data['company']['nif'] ?? null, 'Email da empresa' => $data['company']['email'] ?? null] as $label => $value)
+                    <tr>
+                        <td style="padding: 11px 16px; color: #000000; font-size: 13px; font-weight: bold;">{{ $label }}</td>
+                        <td align="right" style="padding: 11px 16px; color: #555555; font-size: 13px; word-break: break-all;">{{ $value ?: '—' }}</td>
+                    </tr>
+                @endforeach
+            </table>
+        </td>
+    </tr>
+@endif
+
 {{-- ============ LISTA DE DADOS ============ --}}
 <tr>
     <td style="padding: 26px 32px 0;">

@@ -692,6 +692,13 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tens permissão para esta acção nesta proposta.');
         }
 
+        // LF-1494: said plainly, instead of the generic «verifica o email» that
+        // a refused dispatch() would otherwise surface.
+        $proposal->loadProposalDetails();
+        if (\App\Support\FinancingType::documentsPaused($proposal->proposalDetails?->financing_type)) {
+            return back()->withErrors(['docs_resend' => 'Ainda não há lista de documentos para o «Crédito Empresarial (Hipotecário)»: o pedido de documentos fica em pausa até o banco a enviar.']);
+        }
+
         // LF-100475 — reparação: documentos ligados à lista de OUTRO tipo (o
         // tipo mudou sem o reenvio, antes do LF-100475). Aí a submissão é de
         // uma lista que já não é a do processo, por isso «Reenviar e devolver»
@@ -4361,6 +4368,10 @@ class ProcessManagementController extends Controller
                 'id' => $fundingDetails?->id,
                 'requested_capital' => $fundingDetails?->requested_capital,
                 'financing_type' => $fundingDetails?->financing_type,
+                // LF-1494: the company of a company-type process (null fields otherwise).
+                'company_name' => $fundingDetails?->company_name,
+                'company_nif' => $isCoordinator && $fundingDetails?->company_nif ? 'N/A' : $fundingDetails?->company_nif,
+                'company_email' => $isCoordinator && $fundingDetails?->company_email ? 'anonymized@example.com' : $fundingDetails?->company_email,
                 'notes' => $fundingDetails?->notes,
                 'down_payment' => $fundingDetails?->down_payment,
                 'loan_capital' => $fundingDetails?->loan_capital ?? $fundingDetails?->requested_capital,
@@ -4523,7 +4534,15 @@ class ProcessManagementController extends Controller
                 // proposalDetails relation.
                 $financingType = $details->financing_type;
 
-                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments, $creditManagerName, $processGc, $financingType, $marketingRegistry) {
+                // LF-1494: on a company process every holder is a managing
+                // partner, numbered in the order they were registered.
+                $isCompany = \App\Support\FinancingType::isCompany($financingType);
+                $holders = $holders->sortByDesc(fn ($h) => (int) $h->first_holder)->values();
+
+                return $holders->map(function ($holder, $index) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments, $creditManagerName, $processGc, $financingType, $marketingRegistry, $isCompany) {
+                    $holderLabel = $isCompany
+                        ? 'Sócio-gerente ' . ($index + 1)
+                        : ($holder->first_holder ? '1º Titular' : '2º Titular');
                     $holderConsents = $allConsents->get($holder->id) ?? collect();
                     $consent = $holderConsents->firstWhere('superseded_at', null)
                         ?? $holderConsents->first();
@@ -4533,6 +4552,7 @@ class ProcessManagementController extends Controller
                             'account_holder_id' => $holder->id,
                             'holder_name'       => $holder->name,
                             'is_first_holder'   => (bool) $holder->first_holder,
+                            'holder_label'      => $holderLabel,
                             'status'            => 'missing',
                             'sent_at_formatted' => null,
                             'signed_at_formatted' => null,
@@ -4570,6 +4590,17 @@ class ProcessManagementController extends Controller
                         'client_email' => $isCoordinator ? 'anonymized@example.com' : $consent->client_email,
                         'client_nif'   => $isCoordinator ? 'N/A' : $consent->client_nif,
                         'client_phone' => $isCoordinator ? 'N/A' : $consent->client_phone,
+                        // LF-1494: the company this managing partner signed for,
+                        // as frozen at signing. Null on a private-person process.
+                        'company' => (function () use ($proposal, $consent, $isCoordinator) {
+                            $company = \App\Models\ProposalRgpdConsent::companyFor($proposal, $consent);
+                            if ($company && $isCoordinator) {
+                                $company['nif'] = 'N/A';
+                                $company['email'] = 'anonymized@example.com';
+                            }
+
+                            return $company;
+                        })(),
                         // Header fields for the branded proof document (LF-225 XD).
                         'process_gc'      => $processGc,
                         'credit_manager_name' => $creditManagerName,
@@ -4639,6 +4670,7 @@ class ProcessManagementController extends Controller
                         'account_holder_id'     => $holder->id,
                         'holder_name'           => $holder->name,
                         'is_first_holder'       => (bool) $holder->first_holder,
+                        'holder_label'          => $holderLabel,
                         'status'                => $status,
                         'sent_at_formatted'     => $consent->sent_at?->format('d-m-Y H:i'),
                         'signed_at_formatted'   => $consent->signed_at?->format('d-m-Y H:i'),
@@ -4671,7 +4703,9 @@ class ProcessManagementController extends Controller
                     : null;
 
                 return [
-                    'applies'                => \App\Support\FinancingType::involvesProperty($proposal->proposalDetails?->financing_type),
+                    // LF-1494: a paused type has a property but no document panel yet.
+                    'applies'                => \App\Support\FinancingType::involvesProperty($proposal->proposalDetails?->financing_type)
+                        && !\App\Support\FinancingType::documentsPaused($proposal->proposalDetails?->financing_type),
                     'auto_enabled'           => $service::autoRequestEnabled(),
                     'requested_at_formatted' => $proposal->property_docs_requested_at?->format('d-m-Y H:i'),
                     'send_failed'            => (bool) $proposal->property_docs_request_send_failed,
@@ -6660,6 +6694,11 @@ class ProcessManagementController extends Controller
             abort(403, 'Apenas a gestão de crédito pode adicionar um titular ao processo.');
         }
 
+        // LF-1494: on a company process the person added is a managing partner.
+        $proposal->loadProposalDetails();
+        $isCompany = \App\Support\FinancingType::isCompany($proposal->proposalDetails?->financing_type);
+        $who = $isCompany ? 'sócio-gerente' : '2.º titular';
+
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
             'name'       => 'required|string|max:255',
@@ -6668,26 +6707,26 @@ class ProcessManagementController extends Controller
             'birth_date' => 'required|date|before_or_equal:today',
             'nif'        => 'nullable|digits:9',
         ], [
-            'name.required'                => 'O nome do 2.º titular é obrigatório.',
-            'email.required'               => 'O email do 2.º titular é obrigatório.',
+            'name.required'                => "O nome do {$who} é obrigatório.",
+            'email.required'               => "O email do {$who} é obrigatório.",
             'email.email'                  => 'Indica um email válido — é para lá que segue o pedido de RGPD.',
-            'phone.required'               => 'O contacto telefónico do 2.º titular é obrigatório.',
+            'phone.required'               => "O contacto telefónico do {$who} é obrigatório.",
             'phone.regex'                  => 'O telefone deve ter entre 7 e 20 caracteres (números, espaços, hífens ou +).',
-            'birth_date.required'          => 'A data de nascimento do 2.º titular é obrigatória.',
+            'birth_date.required'          => "A data de nascimento do {$who} é obrigatória.",
             'birth_date.before_or_equal'   => 'A data de nascimento deve ser hoje ou no passado.',
             'nif.digits'                   => 'O NIF deve ter 9 dígitos.',
         ]);
 
         $result = \App\Services\SecondHolderService::add($proposal, $validated, Auth::user());
 
-        $message = '2.º titular adicionado.';
+        $message = $isCompany ? 'Sócio-gerente adicionado.' : '2.º titular adicionado.';
         $message .= $result['email_sent']
             ? ' Pedido de RGPD enviado a ' . $result['holder']->name . '.'
-            : ' O pedido de RGPD não saiu — usa "Enviar novo pedido" no cartão do titular.';
+            : ' O pedido de RGPD não saiu — usa "Enviar novo pedido" no cartão do ' . ($isCompany ? 'sócio-gerente' : 'titular') . '.';
 
         if ($result['rewound_from']) {
-            $message .= ' O processo recuou de «' . $result['rewound_from'] . '» para «RGPD enviado»;'
-                . ' a documentação já validada do 1.º titular mantém-se.';
+            $message .= ' O processo recuou de «' . $result['rewound_from'] . '» para «RGPD enviado»'
+                . ($isCompany ? '.' : '; a documentação já validada do 1.º titular mantém-se.');
         }
 
         return redirect()->back()->with('success', $message);
@@ -11292,7 +11331,12 @@ class ProcessManagementController extends Controller
             // (notes, values, everything) unsaveable for those proposals.
             'financing_type' => ['required', 'string', \Illuminate\Validation\Rule::in([
                 'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal', 'Crédito ao Consumo',
+                'Crédito Empresarial',
             ])],
+            // LF-1494: the company of a company-type process, edited on the same card.
+            'company_name' => 'nullable|string|max:255',
+            'company_nif' => 'nullable|digits:9',
+            'company_email' => 'nullable|string|email|max:255',
             'notes' => 'nullable|string|max:5000',
             'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
             'loan_capital' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
@@ -11305,6 +11349,8 @@ class ProcessManagementController extends Controller
         ], [
             'financing_type.required' => 'O tipo de financiamento é obrigatório.',
             'financing_type.in' => 'O tipo de financiamento selecionado é inválido.',
+            'company_nif.digits' => 'O NIF da empresa deve ter 9 dígitos.',
+            'company_email.email' => 'O email da empresa deve ser um endereço válido.',
             'down_payment.max' => 'O valor de entrada não pode exceder 999.999.999.999,99 €.',
             'loan_capital.max' => 'O capital de empréstimo não pode exceder o limite.',
         ]);
@@ -11381,6 +11427,37 @@ class ProcessManagementController extends Controller
                 return redirect()->back()->withErrors(['financing_type' => $this->typeChangeLockedReason($proposal)]);
             }
             return response()->json(['success' => false, 'message' => $this->typeChangeLockedReason($proposal)], 422);
+        }
+        // LF-1494: a company process and a private-person process hold different
+        // people (managing partners vs holders) and a company record; switching
+        // between the two after creation would leave one of them wrong. The
+        // company type is chosen on the create form, and stays.
+        if (\App\Support\FinancingType::isCompany($validated['financing_type'] ?? null) !== \App\Support\FinancingType::isCompany($oldType)) {
+            $reason = 'O «Crédito Empresarial (Hipotecário)» só pode ser escolhido ao criar o processo e não pode ser trocado por outro tipo.';
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['financing_type' => $reason]);
+            }
+            return response()->json(['success' => false, 'message' => $reason], 422);
+        }
+        if (\App\Support\FinancingType::isCompany($oldType)) {
+            $companyErrors = [];
+            foreach (['company_name' => 'O nome da empresa é obrigatório.', 'company_nif' => 'O NIF da empresa é obrigatório.', 'company_email' => 'O email da empresa é obrigatório.'] as $field => $message) {
+                if (array_key_exists($field, $validated) && trim((string) $validated[$field]) === '') {
+                    $companyErrors[$field] = $message;
+                }
+            }
+            if ($companyErrors) {
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors($companyErrors);
+                }
+                return response()->json(['success' => false, 'message' => reset($companyErrors)], 422);
+            }
+            foreach (['company_name', 'company_nif', 'company_email'] as $field) {
+                if (array_key_exists($field, $validated)) {
+                    $value = trim((string) $validated[$field]);
+                    $fundingProposal->{$field} = $field === 'company_email' ? Str::lower($value) : $value;
+                }
+            }
         }
         $fundingProposal->financing_type = $validated['financing_type'] ?? null;
         $fundingProposal->notes = $validated['notes'] ?? null;
@@ -13017,6 +13094,51 @@ class ProcessManagementController extends Controller
             $validationRules['creator_id'] = 'nullable|integer|exists:users,id';
         }
 
+        // LF-1494: a company type («Crédito Empresarial (Hipotecário)») is only
+        // offered to the credit-management roles. Its client is the company;
+        // client_* is the first managing partner and `partners` the others,
+        // with no limit. There is no «2º titular» on a company process.
+        $isCompany = \App\Support\FinancingType::isCompany($request->input('financing_type'));
+        if (!\App\Support\FinancingType::offeredToRole($request->input('financing_type'), $userRole)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'financing_type' => 'Este tipo de financiamento só pode ser criado pela gestão de crédito.',
+            ]);
+        }
+        if ($isCompany) {
+            $request->merge([
+                'has_second_holder' => false,
+                'company_email' => $request->company_email ? Str::lower($request->company_email) : '',
+                'partners' => collect($request->input('partners', []))
+                    ->map(fn ($p) => is_array($p) ? array_merge($p, ['email' => Str::lower((string) ($p['email'] ?? ''))]) : $p)
+                    ->all(),
+            ]);
+            $validationRules += [
+                'company_name' => 'required|string|max:255',
+                'company_nif' => 'required|digits:9',
+                'company_email' => 'required|string|email|max:255',
+                'partners' => 'nullable|array',
+                'partners.*.name' => 'required|string|max:255',
+                'partners.*.birth_date' => 'required|date|before_or_equal:today',
+                'partners.*.email' => 'required|string|email|max:255',
+                'partners.*.phone' => ['required', 'string', 'max:255', 'regex:/^[0-9+\s-]{7,20}$/'],
+            ];
+            $validationMessages += [
+                'company_name.required' => 'O nome da empresa é obrigatório.',
+                'company_nif.required' => 'O NIF da empresa é obrigatório.',
+                'company_nif.digits' => 'O NIF da empresa deve ter 9 dígitos.',
+                'company_email.required' => 'O email da empresa é obrigatório.',
+                'company_email.email' => 'O email da empresa deve ser um endereço válido.',
+                'partners.*.name.required' => 'O nome do sócio-gerente é obrigatório.',
+                'partners.*.birth_date.required' => 'A data de nascimento do sócio-gerente é obrigatória.',
+                'partners.*.birth_date.date' => 'A data de nascimento do sócio-gerente deve ser válida.',
+                'partners.*.birth_date.before_or_equal' => 'A data de nascimento do sócio-gerente deve ser hoje ou no passado.',
+                'partners.*.email.required' => 'O email do sócio-gerente é obrigatório.',
+                'partners.*.email.email' => 'O email do sócio-gerente deve ser válido.',
+                'partners.*.phone.required' => 'O telefone do sócio-gerente é obrigatório.',
+                'partners.*.phone.regex' => 'O telefone do sócio-gerente deve ter entre 7 e 20 caracteres.',
+            ];
+        }
+
         $validated = $request->validate($validationRules, $validationMessages);
 
         // Check if mock mode is enabled
@@ -13112,6 +13234,11 @@ class ProcessManagementController extends Controller
             // current value and as the immutable "submitted" record.
             $fundingProposal->acquisition_value = $acquisitionValue;
             $fundingProposal->acquisition_value_submitted = $acquisitionValue;
+            if ($isCompany) {
+                $fundingProposal->company_name = trim($validated['company_name']);
+                $fundingProposal->company_nif = $validated['company_nif'];
+                $fundingProposal->company_email = $validated['company_email'];
+            }
             $proposal->proposalDetails()->save($fundingProposal);
 
             // Create first account holder
@@ -13132,6 +13259,20 @@ class ProcessManagementController extends Controller
                 $secondHolder->birth_date = $validated['second_holder_birth_date'];
                 $secondHolder->first_holder = false;
                 $fundingProposal->accountHolders()->save($secondHolder);
+            }
+
+            // LF-1494: the other managing partners, in the order given. Each is
+            // an account holder, so each gets their own RGPD consent below.
+            if ($isCompany) {
+                foreach ($validated['partners'] ?? [] as $partner) {
+                    $holder = new AccountHolder();
+                    $holder->name = $partner['name'];
+                    $holder->email = $partner['email'];
+                    $holder->phone_number = $partner['phone'];
+                    $holder->birth_date = $partner['birth_date'];
+                    $holder->first_holder = false;
+                    $fundingProposal->accountHolders()->save($holder);
+                }
             }
 
             DB::commit();

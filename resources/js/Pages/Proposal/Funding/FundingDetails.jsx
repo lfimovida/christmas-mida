@@ -8,7 +8,7 @@ import MonetaryInput from "@/Components/MonetaryInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
-import { FINANCING_TYPES } from "@/lib/financingTypes";
+import { financingTypesFor } from "@/lib/financingTypes";
 
 export default function FundingDetails({ auth, stepData, previousRoute }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -80,7 +80,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                             className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm"
                         >
                             <option value="">— Selecionar —</option>
-                            {FINANCING_TYPES.map((t) => (
+                            {financingTypesFor().map((t) => (
                                 <option key={t.value} value={t.value}>{t.label}</option>
                             ))}
                         </select>

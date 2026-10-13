@@ -103,6 +103,8 @@
             <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
                 @if(!empty($data['remaining_signatures']) && $data['remaining_signatures'] > 0)
                     Ainda falta o consentimento dos restantes titulares para avançarmos com a análise. Vamos avisar-te quando o processo passar à fase seguinte.
+                @elseif(!empty($data['documents_paused']))
+                    A gestora de crédito vai entrar em contacto contigo com os próximos passos da análise do financiamento.
                 @else
                     Em breve receberás um novo email com o pedido de documentos necessários para a análise do teu financiamento.
                 @endif

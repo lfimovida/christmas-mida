@@ -94,6 +94,9 @@ class RgpdConsentController extends Controller
             // cidadão, comprovativos de rendimento…». Mesma fonte e mesma lista
             // que os emails do fluxo e a prova de consentimento.
             'scopeDocuments' => ConsentDocumentScope::forProposal($consent->proposal),
+            // LF-1494: on a company process the holder is a managing partner and
+            // the page names the company they sign for. Null otherwise.
+            'company' => \App\Models\ProposalRgpdConsent::companyFor($consent->proposal, $consent),
             // A resposta que o titular deu à caixa de marketing, para a página de
             // confirmação lha poder devolver: até aqui o cliente nunca via, em
             // lado nenhum, o que tinha respondido.
@@ -185,7 +188,14 @@ class RgpdConsentController extends Controller
             // distinct from the pre-feature `null` ("never asked").
             $marketingConsent = $request->boolean('marketing_consent');
 
+            // LF-1494: freeze the company the partner signed for, so the proof
+            // that goes to the banks does not change when the process is edited.
+            $company = \App\Models\ProposalRgpdConsent::companyFor($consent->proposal);
+
             $consent->update([
+                'company_name'         => $company['name'] ?? null,
+                'company_nif'          => $company['nif'] ?? null,
+                'company_email'        => $company['email'] ?? null,
                 'client_name'          => $validated['name'],
                 'client_email'         => $validated['email'],
                 'client_nif'           => $validated['nif'],
@@ -333,6 +343,10 @@ class RgpdConsentController extends Controller
                         // Este email sai DEPOIS da assinatura: «depois de autorizares»
                         // já não se aplica.
                         'scope_note'            => 'Vamos pedir-te estes documentos em breve.',
+                        // LF-1494: the company signed for, and no «pedido de
+                        // documentos em breve» while that type's list is paused.
+                        'company'               => \App\Models\ProposalRgpdConsent::companyFor($proposal, $consent->fresh()),
+                        'documents_paused'      => \App\Support\FinancingType::documentsPaused($details?->financing_type),
                     ],
                     $proposal,
                     $consent->client_email

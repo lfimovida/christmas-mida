@@ -193,6 +193,29 @@ class ProposalRgpdConsent extends Model
      *         they are — only the "Reenviar" button needs to tell the gestor
      *         which channels the client was actually written to.
      */
+    /**
+     * The company a managing partner signs for (LF-1494), or null when the
+     * process is not a company type. A signed consent answers with what was
+     * frozen at signing (company_* on the row); otherwise the process's current
+     * company. Shape: ['name' => ?string, 'nif' => ?string, 'email' => ?string].
+     */
+    public static function companyFor(?\App\Models\Proposal $proposal, ?self $consent = null): ?array
+    {
+        if ($consent && $consent->company_name !== null) {
+            return ['name' => $consent->company_name, 'nif' => $consent->company_nif, 'email' => $consent->company_email];
+        }
+        if (!$proposal) {
+            return null;
+        }
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+        if (!$details || !\App\Support\FinancingType::isCompany($details->financing_type)) {
+            return null;
+        }
+
+        return ['name' => $details->company_name, 'nif' => $details->company_nif, 'email' => $details->company_email];
+    }
+
     public static function dispatchForHolder(
         \App\Models\Proposal $proposal,
         AccountHolder $holder,
@@ -283,6 +306,8 @@ class ProposalRgpdConsent extends Model
                 'client_nif'         => $consent->client_nif,
                 'client_phone'       => $consent->client_phone,
                 'scope_documents'    => \App\Support\ConsentDocumentScope::forProposal($proposal),
+                // LF-1494: the company the managing partner is signing for.
+                'company'            => self::companyFor($proposal, $consent),
             ],
             $proposal,
             $consent->client_email

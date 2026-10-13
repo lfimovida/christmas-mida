@@ -14,7 +14,7 @@ const DATA_FIELDS = [
     { key: "phone", label: "Contacto telefónico", type: "tel", placeholder: "Preenche o teu contacto" },
 ];
 
-export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, withdrawnAt, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null, whatsappOptIn = null }) {
+export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, withdrawnAt, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null, whatsappOptIn = null, company = null }) {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
         email: clientData?.email || "",
@@ -153,6 +153,32 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     Tabela de duas colunas, como no XD: o rótulo à esquerda e o
                                     valor à direita. Os valores vêm do que o consultor escreveu e
                                     é o titular que os confirma ou corrige antes de consentir. */}
+                                {/* LF-1494: num crédito a empresa o titular é sócio-gerente e
+                                    consente em nome próprio; o documento identifica a empresa
+                                    que representa. Só leitura: é a gestora que a regista. */}
+                                {company?.name && (
+                                    <>
+                                        <p className="mt-8 font-bold text-black">
+                                            Empresa que representas, como sócio-gerente:
+                                        </p>
+                                        <dl className="mt-3 overflow-hidden rounded-xl">
+                                            {[
+                                                ["Empresa", company.name],
+                                                ["NIF da empresa", company.nif],
+                                                ["Email da empresa", company.email],
+                                            ].map(([label, value]) => (
+                                                <div
+                                                    key={label}
+                                                    className="flex items-center justify-between gap-4 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0"
+                                                >
+                                                    <dt className="text-sm font-bold text-black">{label}</dt>
+                                                    <dd className="min-w-0 break-all text-right text-sm text-neutral-700">{value || "—"}</dd>
+                                                </div>
+                                            ))}
+                                        </dl>
+                                    </>
+                                )}
+
                                 <p className="mt-8 font-bold text-black">
                                     Lista de dados que vais consentir que tratemos:
                                 </p>
