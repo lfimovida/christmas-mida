@@ -5,6 +5,7 @@ namespace App\Services\MidaMeet;
 use App\Models\MidaMeeting;
 use App\Models\MidaMeetingEvent;
 use Illuminate\Support\Carbon;
+use App\Services\MidaMeet\Finance\MeetingFinance;
 
 /**
  * LF-100512 — aplica um estado do worker a uma reunião. Um só caminho para o
@@ -101,6 +102,8 @@ class MeetingState
             $mutex->release();
         }
 
+        MeetingFinance::captureSafely($meeting);
+
         return $result;
     }
 
@@ -166,6 +169,18 @@ class MeetingState
                     if (is_bool($operation[$field] ?? null)) {
                         $clean[$field] = $operation[$field];
                     }
+                }
+                foreach (['at', 'from', 'until'] as $field) {
+                    if (isset($operation[$field])) {
+                        try {
+                            $clean[$field] = \App\Services\MidaMeet\Finance\Tariff::date($operation[$field])->format('Y-m-d\TH:i:s.u\Z');
+                        } catch (\Throwable) {
+                            $clean['incomplete'] = true;
+                        }
+                    }
+                }
+                if (is_string($operation['currency'] ?? null) && preg_match('/^[A-Z]{3}$/D', $operation['currency'])) {
+                    $clean['currency'] = $operation['currency'];
                 }
                 $out['operations'][$key] = $clean;
             }

@@ -8,6 +8,24 @@ use PHPUnit\Framework\TestCase;
 
 final class MidaMeetingUsageTest extends TestCase
 {
+    public function test_financial_intervals_survive_sanitization_and_cumulative_merge(): void
+    {
+        $payload = ['session' => 'a', 'revision' => 1, 'operations' => ['tts' => [
+            'service' => 'tts', 'chars' => 10, 'from' => '2026-10-13T10:00:00Z', 'until' => '2026-10-13T10:01:00Z', 'currency' => 'EUR',
+        ]]];
+        $stored = MidaMeeting::mergeUsage(null, MeetingState::usage($payload));
+        $payload['revision'] = 2;
+        $payload['operations']['tts']['chars'] = 20;
+        $payload['operations']['tts']['until'] = '2026-10-13T10:02:00Z';
+        $stored = MidaMeeting::mergeUsage($stored, MeetingState::usage($payload));
+        self::assertSame('2026-10-13T10:02:00.000000Z', $stored['sessions'][0]['operations']['tts']['until']);
+        self::assertSame('EUR', $stored['sessions'][0]['operations']['tts']['currency']);
+        $payload['revision'] = 3;
+        $payload['operations']['tts']['chars'] = 5;
+        $stored = MidaMeeting::mergeUsage($stored, MeetingState::usage($payload));
+        self::assertSame(20, $stored['sessions'][0]['operations']['tts']['chars']);
+        self::assertTrue($stored['sessions'][0]['operations']['tts']['incomplete']);
+    }
     public function test_duplicate_endpoints_and_older_snapshots_never_double_count(): void
     {
         $snapshot = MeetingState::usage(['session' => 'generation-a', 'llm_tokens' => 100, 'tts_chars' => 20, 'stt_seconds' => 0, 'recall_seconds' => 0, 'revision' => 5, 'schema_version' => 1, 'incomplete' => false]);

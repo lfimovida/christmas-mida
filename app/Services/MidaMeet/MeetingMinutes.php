@@ -5,6 +5,7 @@ namespace App\Services\MidaMeet;
 use App\Models\MidaMeeting;
 use App\Services\EmailNotificationService;
 use Illuminate\Support\Facades\Log;
+use App\Services\MidaMeet\Finance\MeetingFinance;
 
 /** Durable, generation-aware minutes persistence shared by callbacks and sync. */
 final class MeetingMinutes
@@ -30,6 +31,7 @@ final class MeetingMinutes
             if ($locked->minutes !== null && $locked->generation === $generation) {
                 if ($usage !== null) {
                     $locked->forceFill(['usage' => MidaMeeting::mergeUsage($locked->usage, $usage), 'last_callback_at' => now()])->save();
+                    MeetingFinance::captureSafely($locked);
                 }
 
                 return ['stored' => false, 'reason' => 'duplicate'];
@@ -49,7 +51,10 @@ final class MeetingMinutes
                 }
             }
 
-            return ['stored' => true, 'notify' => $locked->notification_sent_at === null];
+            $result = ['stored' => true, 'notify' => $locked->notification_sent_at === null];
+            MeetingFinance::captureSafely($locked);
+
+            return $result;
         });
     }
 

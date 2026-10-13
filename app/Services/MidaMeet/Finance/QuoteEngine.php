@@ -146,7 +146,7 @@ final class QuoteEngine
         if ($input === $billing) {
             return $quantity;
         }
-        $divisors = ['second:hour' => '3600', 'character:million_character' => '1000000', 'token:million_token' => '1000000'];
+        $divisors = ['second:hour' => '3600', 'character:million_character' => '1000000', 'token:million_token' => '1000000', 'input_token:million_input_token' => '1000000', 'output_token:million_output_token' => '1000000'];
         $key = $input.':'.$billing;
         if (! isset($divisors[$key])) {
             return $quantity;
@@ -157,12 +157,12 @@ final class QuoteEngine
 
     private static function divisor(string $input, string $billing): string
     {
-        return ['second:hour' => '3600', 'character:million_character' => '1000000', 'token:million_token' => '1000000'][$input.':'.$billing] ?? '1';
+        return ['second:hour' => '3600', 'character:million_character' => '1000000', 'token:million_token' => '1000000', 'input_token:million_input_token' => '1000000', 'output_token:million_output_token' => '1000000'][$input.':'.$billing] ?? '1';
     }
 
-    private static function compatible(string $input, string $billing): bool
+    public static function compatible(string $input, string $billing): bool
     {
-        return $input === $billing || isset(['second:hour' => 1, 'character:million_character' => 1, 'token:million_token' => 1][$input.':'.$billing]);
+        return $input === $billing || isset(['second:hour' => 1, 'character:million_character' => 1, 'token:million_token' => 1, 'input_token:million_input_token' => 1, 'output_token:million_output_token' => 1][$input.':'.$billing]);
     }
 
     public function reconcile(array $quote, string $invoiceAmount, string $currency): array

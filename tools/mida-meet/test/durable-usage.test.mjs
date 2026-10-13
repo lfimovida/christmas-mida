@@ -4,6 +4,25 @@ import { UsageLedger } from '../lib/usage.js';
 import * as h from '../test-support/harness.mjs';
 
 const details = { provider: 'azure_openai', service: 'chat', model: 'synthetic-model', deployment: 'synthetic-deployment', unit: 'token', input_tokens: 7, output_tokens: 3 };
+test('financial intervals use observed clocks and survive restart without inventing historical timestamps', () => {
+    const f = fixture();
+    f.clock(1000);
+    const ledger = f.ledger();
+    const id = ledger.begin('answer');
+    f.clock(2000);
+    ledger.tokens(id, 10, details); ledger.finish(id);
+    ledger.startAudio();
+    f.clock(3000);
+    ledger.audio(1); ledger.stopAudio();
+    const operations = Object.values(f.ledger().snapshot().operations);
+    const answer = operations.find((item) => item.operation === 'answer');
+    assert.equal(answer.from, '1970-01-01T00:00:01.000Z');
+    assert.equal(answer.until, '1970-01-01T00:00:02.000Z');
+    const stt = operations.find((item) => item.operation === 'stt');
+    assert.equal(stt.from, '1970-01-01T00:00:02.000Z');
+    assert.equal(stt.until, '1970-01-01T00:00:03.000Z');
+    assert.equal(stt.incomplete, false);
+});
 function fixture(extra = {}) {
     let saved = null, writes = 0, clock = 0;
     const options = { generation: 'generation-a', fresh: true, read: () => structuredClone(saved), write: (data) => { writes++; saved = structuredClone(data); }, now: () => clock, ...extra };

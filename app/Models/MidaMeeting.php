@@ -25,6 +25,7 @@ class MidaMeeting extends Model
             $meeting->generation ??= (string) Str::uuid();
         });
         static::deleting(function (self $meeting): void {
+            \App\Models\MidaMeetingQuote::where('meeting_id', $meeting->id)->delete();
             $meeting->forceFill(['data_purged_at' => now()])->saveQuietly();
             // MyISAM does not cascade; never leave event rows behind.
             $meeting->events()->delete();
@@ -211,6 +212,7 @@ class MidaMeeting extends Model
             $sessions[] = $entry;
             $index = count($sessions) - 1;
         } else {
+            $previousRevision = $sessions[$index]['revision'] ?? null;
             $older = isset($entry['revision'], $sessions[$index]['revision']) && $entry['revision'] < $sessions[$index]['revision'];
             foreach (self::USAGE_COUNTERS as $key) {
                 if (! $older && (isset($sessions[$index][$key]) || isset($entry[$key]))) {
@@ -235,10 +237,16 @@ class MidaMeeting extends Model
                     $saved = $sessions[$index]['operations'][$key] ?? [];
                     foreach (['calls', 'input_tokens', 'output_tokens', 'total_tokens', 'chars', 'seconds'] as $field) {
                         if (isset($operation[$field])) {
+                            if (isset($saved[$field], $entry['revision'], $previousRevision)
+                                && $entry['revision'] > $previousRevision && $operation[$field] < $saved[$field]) {
+                                $saved['incomplete'] = true;
+                                $entry['incomplete'] = true;
+                                $entry['unknown'][] = 'counter_decreased';
+                            }
                             $saved[$field] = max($saved[$field] ?? 0, $operation[$field]);
                         }
                     }
-                    foreach (['provider', 'service', 'model', 'deployment', 'operation', 'unit'] as $field) {
+                    foreach (['provider', 'service', 'model', 'deployment', 'operation', 'unit', 'currency', 'at', 'from'] as $field) {
                         if (isset($operation[$field])) {
                             if (isset($saved[$field]) && $saved[$field] !== $operation[$field]) {
                                 $saved['incomplete'] = true;
@@ -247,6 +255,9 @@ class MidaMeeting extends Model
                                 $saved[$field] = $operation[$field];
                             }
                         }
+                    }
+                    if (isset($operation['until'])) {
+                        $saved['until'] = isset($saved['until']) && $saved['until'] > $operation['until'] ? $saved['until'] : $operation['until'];
                     }
                     foreach (['incomplete', 'estimated'] as $field) {
                         if (array_key_exists($field, $operation) || array_key_exists($field, $saved)) {

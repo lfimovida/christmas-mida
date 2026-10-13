@@ -32,6 +32,11 @@ export function addOperation(usage, operation, details = {}) {
     if (details.provider) item.provider = String(details.provider);
     if (details.estimated) item.estimated = true;
     item.incomplete = !!item.incomplete || !!details.incomplete;
+    if (details.from && details.until) {
+        if (!item.from && item.calls > (details.calls ?? 1)) item.incomplete = true;
+        item.from = item.from && item.from < details.from ? item.from : details.from;
+        item.until = item.until && item.until > details.until ? item.until : details.until;
+    }
     if (details.idempotencyKey) usage.observed[details.idempotencyKey] = true;
     return true;
 }
@@ -100,14 +105,14 @@ export class UsageLedger {
     }
 
     begin(operation) {
-        const id = crypto.randomUUID(); this.state.pending[id] = { operation, observed: false }; this.persist(); return id;
+        const id = crypto.randomUUID(); this.state.pending[id] = { operation, observed: false, from: new Date(this.now()).toISOString() }; this.persist(); return id;
     }
 
     tokens(id, total, details = {}) {
         const intent = this.state.pending[id];
         if (!intent || intent.observed || !valid(total)) return;
         const incomplete = !valid(details.input_tokens) || !valid(details.output_tokens);
-        if (addOperation(this.state, intent.operation, { ...details, total_tokens: total, incomplete, idempotencyKey: id })) {
+        if (addOperation(this.state, intent.operation, { ...details, total_tokens: total, incomplete, idempotencyKey: id, from: intent.from, until: new Date(this.now()).toISOString() })) {
             this.state.llm_tokens = (this.state.llm_tokens || 0) + total;
         }
         if (incomplete) this.markUnknown(!valid(details.input_tokens) ? 'input_tokens' : 'output_tokens', intent.operation);
@@ -122,7 +127,7 @@ export class UsageLedger {
 
     tts(id, chars, voice) {
         const intent = this.state.pending[id]; if (!intent || intent.observed) return;
-        addOperation(this.state, 'tts', { chars, provider: 'azure_speech', service: 'tts', model: voice, unit: 'character', idempotencyKey: id });
+        addOperation(this.state, 'tts', { chars, provider: 'azure_speech', service: 'tts', model: voice, unit: 'character', idempotencyKey: id, from: intent.from, until: new Date(this.now()).toISOString() });
         this.state.tts_chars = (this.state.tts_chars || 0) + chars;
         // Count locally submitted characters; leave the intent until SDK success.
         this.persist();
@@ -130,13 +135,14 @@ export class UsageLedger {
 
     startAudio() {
         this.state.audio_open = true;
-        addOperation(this.state, 'stt', { calls: 1, provider: 'azure_speech', service: 'stt', unit: 'second' }); this.persist();
+        this.audioFrom = new Date(this.now()).toISOString();
+        addOperation(this.state, 'stt', { calls: 1, provider: 'azure_speech', service: 'stt', unit: 'second', from: this.audioFrom, until: this.audioFrom }); this.persist();
     }
 
     audio(seconds) {
         if (!valid(seconds)) return;
         this.state.stt_seconds = (this.state.stt_seconds || 0) + seconds;
-        addOperation(this.state, 'stt', { calls: 0, seconds, provider: 'azure_speech', service: 'stt', unit: 'second' });
+        addOperation(this.state, 'stt', { calls: 0, seconds, provider: 'azure_speech', service: 'stt', unit: 'second', from: this.audioFrom, until: new Date(this.now()).toISOString() });
         if (this.now() - this.lastAudioSave >= 1000) { this.lastAudioSave = this.now(); this.persist(); }
     }
 

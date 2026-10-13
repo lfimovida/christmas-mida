@@ -584,6 +584,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'lead_deletions'                        => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado',
         'mida_meetings'                         => self::MIDA_REUNIOES,
         'mida_meeting_events'                   => self::MIDA_REUNIOES,
+        'mida_meeting_quotes'                   => self::MIDA_REUNIOES . ' (métricas e snapshots técnicos, sem transcrição; limpeza explícita ao eliminar a reunião)',
+        'mida_tariffs'                          => self::SITE . ' (referência de tarifas e proveniência, sem dados de clientes/processos)',
         'mida_dre_document_chunks'              => self::REFERENCIA_LEGAL,
         'mida_dre_documents'                    => self::REFERENCIA_LEGAL,
         'mida_external_document_chunks'         => self::REFERENCIA_LEGAL,
