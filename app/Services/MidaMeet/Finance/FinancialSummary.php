@@ -51,6 +51,12 @@ final class FinancialSummary
     {
         $from = Tariff::date($month.'-01');
         $until = $from->modify('+1 month');
+
+        return $this->range($visibleMeetings, $from->format('Y-m-d\TH:i:s\Z'), $until->format('Y-m-d\TH:i:s\Z'));
+    }
+
+    public function range(Builder $visibleMeetings, string $from, string $until): array
+    {
         $scope = (clone $visibleMeetings)->reorder()->select('mida_meetings.id', 'mida_meetings.uuid', 'mida_meetings.generation');
         $latest = MidaMeetingQuote::query()
             ->joinSub($scope, 'visible', fn ($join) => $join->on('visible.id', '=', 'mida_meeting_quotes.meeting_id')
@@ -68,7 +74,7 @@ final class FinancialSummary
             $quotes[] = ['unknown' => [['reason' => 'missing_quote', 'meetings' => $missing]]];
         }
 
-        return $this->period($quotes, $from->format('Y-m-d\TH:i:s\Z'), $until->format('Y-m-d\TH:i:s\Z'));
+        return $this->period($quotes, $from, $until);
     }
 
     /** Reuse frozen tariffs, never today's catalogue, when assigning period costs. */

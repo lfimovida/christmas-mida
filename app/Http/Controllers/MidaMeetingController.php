@@ -8,6 +8,7 @@ use App\Models\MidaMeetingEvent;
 use App\Policies\MidaMeetingPolicy;
 use App\Policies\MidaMeetingFinancePolicy;
 use App\Services\MidaMeet\Finance\FinancialSummary;
+use App\Services\MidaMeet\Finance\FinancialReconciliation;
 use App\Services\MidaMeet\MeetingArtifacts;
 use App\Services\MidaMeet\MeetingLock;
 use App\Services\MidaMeet\WorkerClient;
@@ -64,7 +65,10 @@ class MidaMeetingController extends Controller
         $month = $request->validate(['month' => 'nullable|date_format:Y-m'])['month'] ?? now('UTC')->format('Y-m');
         $summary = app(FinancialSummary::class);
 
-        return $summary->aggregate($summary->month(MidaMeeting::query(), $month));
+        $finance = $summary->aggregate($summary->month(MidaMeeting::query(), $month));
+        $finance['reconciliation'] = app(FinancialReconciliation::class)->preview($finance)['result'];
+
+        return $finance;
     }
 
     public function index(Request $request): Response
