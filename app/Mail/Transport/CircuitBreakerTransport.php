@@ -12,6 +12,9 @@ use Symfony\Component\Mime\RawMessage;
  * LF-100506 — envolve o transporte de um mailer configurado: com o disjuntor
  * armado não liga (lança MailServerUnavailable); uma falha de ligação do
  * transporte arma-o e segue para quem chamou, como antes.
+ *
+ * LF-100519 — a refused authentication (535) arms it for an hour: the mail
+ * host bans the IP after 5 failed logins in an hour.
  */
 final class CircuitBreakerTransport implements TransportInterface
 {
@@ -24,7 +27,7 @@ final class CircuitBreakerTransport implements TransportInterface
     public function send(RawMessage $message, ?Envelope $envelope = null): ?SentMessage
     {
         if (($until = MailCircuitBreaker::downUntil()) !== null) {
-            throw new MailServerUnavailable($until);
+            throw new MailServerUnavailable($until, MailCircuitBreaker::reason());
         }
 
         // Meio-aberto (falha recente, disjuntor já expirado): só um envio de
@@ -34,7 +37,7 @@ final class CircuitBreakerTransport implements TransportInterface
         $probing = false;
         if (MailCircuitBreaker::recovering()) {
             if (! MailCircuitBreaker::claimProbe($this->mailer)) {
-                throw new MailServerUnavailable();
+                throw new MailServerUnavailable(null, MailCircuitBreaker::reason());
             }
             $probing = true;
         }
@@ -49,6 +52,8 @@ final class CircuitBreakerTransport implements TransportInterface
         } catch (\Throwable $e) {
             if (MailCircuitBreaker::isConnectionFailure($e)) {
                 MailCircuitBreaker::trip($e, ['mailer' => $this->mailer]);
+            } elseif (MailCircuitBreaker::isAuthRefusal($e)) {
+                MailCircuitBreaker::tripAuth($e, ['mailer' => $this->mailer]);
             } elseif ($probing) {
                 // Respondeu (p.ex. recusou o destinatário): o servidor está lá.
                 MailCircuitBreaker::recovered();

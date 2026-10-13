@@ -21,11 +21,20 @@ use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
  * falha como qualquer outra (LF-1133: fica no histórico do processo e o
  * utilizador vê «NÃO foi enviado»).
  *
- * Não dispara: um 5xx a recusar um destinatário ou o remetente, uma
- * autenticação recusada (535) — é o nosso pedido ou a nossa configuração, o
- * servidor respondeu. O disjuntor só envolve os mailers configurados
+ * Não dispara: um 5xx a recusar um destinatário ou o remetente — é o nosso
+ * pedido, o servidor respondeu. O disjuntor só envolve os mailers configurados
  * (config/mail.php, ver BreakerMailManager); o SMTP próprio de cada gestora
  * (Mail::build, LF-100372) é outro servidor e fica de fora.
+ *
+ * LF-100519 — a refused authentication (535) ALSO arms the breaker, but for
+ * AUTH_DOWN_SECONDS (one hour), not one minute. The mail host bans the source
+ * IP after 5 failed logins in an hour, and that IP is shared by every app on
+ * the server: with the password refused, a per-minute reminder made 120 failed
+ * logins an hour and the IP was banned within 5 minutes. During the hour no
+ * send tries to connect; after it, a single send probes the server (half-open,
+ * as after a connection failure) and, if still refused, re-arms for another
+ * hour. The reason recorded on the blocked sends tells the two cases apart
+ * (reason()).
  */
 final class MailCircuitBreaker
 {
@@ -34,6 +43,20 @@ final class MailCircuitBreaker
 
     /** Quanto tempo o servidor fica marcado como indisponível depois de uma falha de ligação. */
     public const DOWN_SECONDS = 60;
+
+    /**
+     * LF-100519: how long sends stay suspended after a refused authentication.
+     * One hour is the window in which the mail host counts failed logins
+     * before banning the IP.
+     */
+    public const AUTH_DOWN_SECONDS = 3600;
+
+    /** Cache key: why the breaker is armed ('connection' or 'auth'). */
+    public const CAUSE_KEY = 'mail:down:cause';
+
+    public const CAUSE_CONNECTION = 'connection';
+
+    public const CAUSE_AUTH = 'auth';
 
     /**
      * Meio-aberto: houve uma falha de ligação e ainda nenhum envio passou
@@ -46,8 +69,11 @@ final class MailCircuitBreaker
     /** O cadeado da tentativa de prova (Cache::add: só um ganha). */
     public const PROBE_KEY = 'mail:probing';
 
-    /** O motivo registado em cada envio que o disjuntor travou. */
+    /** The reason recorded on every send the breaker blocked (connection failure). */
     public const REASON = 'servidor de email indisponível';
+
+    /** The reason recorded when the breaker was armed by a refused authentication (LF-100519). */
+    public const REASON_AUTH = 'autenticação recusada pelo servidor de email';
 
     /** O disjuntor está armado (houve uma falha de ligação há menos de DOWN_SECONDS). */
     public static function isDown(): bool
@@ -67,23 +93,68 @@ final class MailCircuitBreaker
         return is_string($until) && $until !== '' ? $until : null;
     }
 
-    /** Arma o disjuntor. $context: só ids/nomes técnicos, nunca endereços. */
+    /** Arms the breaker after a connection failure. $context: technical ids/names only, never addresses. */
     public static function trip(\Throwable $cause, array $context = []): void
     {
-        $until = now()->addSeconds(self::DOWN_SECONDS);
+        self::arm(self::CAUSE_CONNECTION, self::DOWN_SECONDS, $cause, $context);
+    }
+
+    /**
+     * LF-100519: arms the breaker after a refused authentication — one hour,
+     * so the refused account costs at most one failed login per hour on every
+     * path that goes through here.
+     */
+    public static function tripAuth(\Throwable $cause, array $context = []): void
+    {
+        self::arm(self::CAUSE_AUTH, self::AUTH_DOWN_SECONDS, $cause, $context);
+    }
+
+    private static function arm(string $why, int $seconds, \Throwable $cause, array $context): void
+    {
+        $until = now()->addSeconds($seconds);
 
         try {
             Cache::put(self::DOWN_KEY, $until->toIso8601String(), $until);
+            Cache::put(self::CAUSE_KEY, $why, $until);
             // Fica até um envio passar (recovered()); o dia é só um tecto.
             Cache::put(self::RECOVERING_KEY, true, now()->addDay());
         } catch (\Throwable) {
             // sem cache não há disjuntor; o envio continua a falhar como antes
         }
 
-        Log::warning('Email: falha de ligação ao servidor de email; envios suspensos por ' . self::DOWN_SECONDS . ' s.', $context + [
-            'error' => get_class($cause),
-            'code' => $cause->getCode(),
-        ]);
+        $mailer = (string) ($context['mailer'] ?? config('mail.default'));
+        $host = $context['host'] ?? config("mail.mailers.{$mailer}.host");
+
+        Log::warning(
+            ($why === self::CAUSE_AUTH
+                ? 'Email: autenticação recusada pelo servidor de email; envios suspensos por '
+                : 'Email: falha de ligação ao servidor de email; envios suspensos por ')
+            . $seconds . ' s.',
+            $context + [
+                'host' => $host,
+                'next_attempt_at' => $until->toIso8601String(),
+                'error' => get_class($cause),
+                'code' => $cause->getCode(),
+            ]
+        );
+    }
+
+    /** Why the breaker is armed: CAUSE_CONNECTION, CAUSE_AUTH or null (not armed). */
+    public static function cause(): ?string
+    {
+        try {
+            $cause = Cache::get(self::CAUSE_KEY);
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return is_string($cause) && $cause !== '' ? $cause : null;
+    }
+
+    /** The reason to record on a send blocked right now (REASON or REASON_AUTH). */
+    public static function reason(): string
+    {
+        return self::cause() === self::CAUSE_AUTH ? self::REASON_AUTH : self::REASON;
     }
 
     /**
@@ -144,6 +215,7 @@ final class MailCircuitBreaker
         try {
             Cache::forget(self::RECOVERING_KEY);
             Cache::forget(self::DOWN_KEY);
+            Cache::forget(self::CAUSE_KEY);
         } catch (\Throwable) {
         }
     }
@@ -190,6 +262,26 @@ final class MailCircuitBreaker
             && (int) $e->getCode() === 0
             && preg_match(self::CONNECTION_FAILURE_PATTERN, $e->getMessage()) === 1;
     }
+
+    /**
+     * LF-100519: the server refused the credentials. symfony/mailer tries each
+     * authenticator (LOGIN, PLAIN…) and throws a TransportException with the
+     * last SMTP code (535 «authentication failed»; 530/534/538 are variants:
+     * authentication required, mechanism refused). The «Failed to authenticate»
+     * text covers a server that refuses without a useful code.
+     */
+    public static function isAuthRefusal(\Throwable $e): bool
+    {
+        if ($e instanceof \App\Mail\Transport\MailServerUnavailable || ! $e instanceof TransportException) {
+            return false;
+        }
+
+        return in_array((int) $e->getCode(), self::AUTH_REFUSAL_CODES, true)
+            || stripos($e->getMessage(), 'Failed to authenticate') !== false;
+    }
+
+    /** SMTP codes for refused/required authentication (RFC 4954). */
+    private const AUTH_REFUSAL_CODES = [530, 534, 535, 538];
 
     /** Os textos das falhas de ligação do symfony/mailer (Transport/Smtp/Stream). */
     private const CONNECTION_FAILURE_PATTERN = '/could not be established|timed out|closed unexpectedly|Unable to (write bytes|read from connection)|Connection refused|Network is unreachable|getaddrinfo|php_network_getaddresses/i';

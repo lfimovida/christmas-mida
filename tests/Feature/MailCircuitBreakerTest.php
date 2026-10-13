@@ -22,6 +22,7 @@ use Illuminate\Foundation\Http\Events\RequestHandled;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
@@ -62,6 +63,8 @@ class MailCircuitBreakerTest extends TestCase
         ]);
         Mail::forgetMailers();
         Cache::forget(MailCircuitBreaker::DOWN_KEY);
+        Cache::forget(MailCircuitBreaker::CAUSE_KEY);
+        Cache::forget(MailCircuitBreaker::RECOVERING_KEY);
     }
 
     protected function tearDown(): void
@@ -193,7 +196,7 @@ class MailCircuitBreakerTest extends TestCase
         }
     }
 
-    public function test_a_recipient_rejection_or_an_auth_failure_does_not_arm_it(): void
+    public function test_a_recipient_rejection_does_not_arm_it(): void
     {
         $this->seedClientType();
         $proposal = $this->makeProposal();
@@ -205,14 +208,116 @@ class MailCircuitBreakerTest extends TestCase
         $failures = ProposalEmailLog::takeRecordedFailures($proposal->id);
         $this->assertStringContainsString('550', $failures[0]['error']);
 
-        $this->transport->mode = 'auth_535';
-        $this->assertFalse($this->sendClientEmail($proposal));
-        $this->assertFalse(MailCircuitBreaker::isDown(), 'uma autenticação recusada não é o servidor em baixo');
-
         $this->transport->mode = 'ok';
         $this->assertTrue($this->sendClientEmail($proposal));
-        $this->assertSame(3, $this->transport->calls, 'cada envio tentou ligar');
+        $this->assertSame(2, $this->transport->calls, 'cada envio tentou ligar');
+    }
 
+    /**
+     * LF-100519 — the mail host bans the IP after 5 failed logins in an hour:
+     * a refused authentication suspends sends for an hour, not a minute, and
+     * the blocked sends say why.
+     */
+    public function test_an_auth_refusal_arms_the_breaker_for_an_hour_with_its_own_reason(): void
+    {
+        $this->seedClientType();
+        $proposal = $this->makeProposal();
+
+        $this->transport->mode = 'auth_535';
+        $this->assertFalse($this->sendClientEmail($proposal));
+        $this->assertSame(1, $this->transport->calls);
+        $this->assertTrue(MailCircuitBreaker::isDown());
+        $this->assertSame(MailCircuitBreaker::CAUSE_AUTH, MailCircuitBreaker::cause());
+        $this->assertSame(MailCircuitBreaker::REASON_AUTH, MailCircuitBreaker::reason());
+        $failures = ProposalEmailLog::takeRecordedFailures($proposal->id);
+        $this->assertStringContainsString('Failed to authenticate', $failures[0]['error'], 'a recusa em si fica com a mensagem do servidor');
+
+        // At 59 minutes it is still armed: no attempt, even with the password already right.
+        $this->transport->mode = 'ok';
+        $this->travel(59)->minutes();
+        $this->assertFalse($this->sendClientEmail($proposal));
+        $this->assertSame(1, $this->transport->calls, 'com o disjuntor armado por AUTH ninguém tenta o login');
+        $failures = ProposalEmailLog::takeRecordedFailures($proposal->id);
+        $this->assertCount(1, $failures);
+        $this->assertSame(MailCircuitBreaker::REASON_AUTH, $failures[0]['error']);
+        $this->assertStringContainsString(MailCircuitBreaker::REASON_AUTH, ProposalEmailLog::failureWarning($failures));
+        $row = ProposalEmailLog::pendingFor($proposal)->first();
+        $this->assertSame(MailCircuitBreaker::REASON_AUTH, $row->context['error']);
+
+        // After the hour: half-open, one send probes the server and gets through.
+        $this->travel(2)->minutes();
+        $this->assertFalse(MailCircuitBreaker::isDown());
+        $this->assertTrue(MailCircuitBreaker::recovering());
+        $this->assertTrue($this->sendClientEmail($proposal));
+        $this->assertSame(2, $this->transport->calls);
+        $this->assertNull(MailCircuitBreaker::cause());
+        $this->assertSame(MailCircuitBreaker::REASON, MailCircuitBreaker::reason());
+    }
+
+    /** LF-100519 — the probe after the hour still refused: re-arms for another hour, not a minute. */
+    public function test_a_probe_still_refused_rearms_for_another_hour(): void
+    {
+        $this->transport->mode = 'auth_535';
+        try {
+            Mail::raw('a', fn ($m) => $m->to('a@example.invalid'));
+        } catch (TransportException) {
+        }
+        $this->assertSame(1, $this->transport->calls);
+
+        $this->travel(61)->minutes();
+        $this->assertFalse(MailCircuitBreaker::isDown());
+        try {
+            Mail::raw('b', fn ($m) => $m->to('b@example.invalid'));
+        } catch (TransportException) {
+        }
+        $this->assertSame(2, $this->transport->calls, 'uma prova, e só uma');
+        $this->assertTrue(MailCircuitBreaker::isDown());
+        $this->assertNull(Cache::get(MailCircuitBreaker::PROBE_KEY));
+
+        $this->travel(59)->minutes();
+        $this->assertTrue(MailCircuitBreaker::isDown(), 'rearmado por uma hora, não por um minuto');
+        try {
+            Mail::raw('c', fn ($m) => $m->to('c@example.invalid'));
+        } catch (MailServerUnavailable $e) {
+            $this->assertSame(MailCircuitBreaker::REASON_AUTH, $e->getMessage());
+        }
+        $this->assertSame(2, $this->transport->calls);
+
+        // Two failed logins in two hours: one per hour in total.
+    }
+
+    /** LF-100519 — the scheduler postpones reminders while authentication is refused. */
+    public function test_the_scheduler_postpones_while_auth_is_refused(): void
+    {
+        $this->transport->mode = 'auth_535';
+        try {
+            Mail::raw('a', fn ($m) => $m->to('a@example.invalid'));
+        } catch (TransportException) {
+        }
+
+        $this->travel(30)->minutes();
+        $this->assertTrue(MailCircuitBreaker::shouldPostpone());
+    }
+
+    /** LF-100519 — the log warning names the host and when the next attempt is. */
+    public function test_the_trip_is_logged_with_the_host_and_the_next_attempt(): void
+    {
+        config(['mail.mailers.lf_breaker_test.host' => 'mail.example.invalid']);
+        Log::spy();
+
+        $this->transport->mode = 'auth_535';
+        try {
+            Mail::raw('a', fn ($m) => $m->to('a@example.invalid'));
+        } catch (TransportException) {
+        }
+
+        Log::shouldHaveReceived('warning')->withArgs(function (string $message, array $context) {
+            return str_contains($message, 'autenticação recusada')
+                && ($context['host'] ?? null) === 'mail.example.invalid'
+                && isset($context['next_attempt_at'])
+                && now()->addSeconds(MailCircuitBreaker::AUTH_DOWN_SECONDS)->diffInSeconds(\Carbon\Carbon::parse($context['next_attempt_at'])) < 5
+                && ($context['code'] ?? null) === 535;
+        })->once();
     }
 
     public function test_the_classifier(): void
@@ -230,6 +335,15 @@ class MailCircuitBreakerTest extends TestCase
         $this->assertTrue(MailCircuitBreaker::isConnectionFailure(new TransportException('Unable to write bytes on the wire.')));
         $this->assertFalse(MailCircuitBreaker::isConnectionFailure(new MailServerUnavailable()));
         $this->assertFalse(MailCircuitBreaker::isConnectionFailure(new \RuntimeException('view not found')));
+
+        // LF-100519: authentication refusals.
+        $this->assertTrue(MailCircuitBreaker::isAuthRefusal(new TransportException('Failed to authenticate on SMTP server with username "x" using the following authenticators: "LOGIN", "PLAIN".', 535)));
+        $this->assertTrue(MailCircuitBreaker::isAuthRefusal(new TransportException('Failed to authenticate on SMTP server with username "x" using the following authenticators: "LOGIN".', 0)), 'sem código útil, o texto chega');
+        $this->assertTrue(MailCircuitBreaker::isAuthRefusal(new UnexpectedResponseException('530 5.7.0 Authentication required', 530)));
+        $this->assertFalse(MailCircuitBreaker::isAuthRefusal(new UnexpectedResponseException('550 user unknown', 550)));
+        $this->assertFalse(MailCircuitBreaker::isAuthRefusal(new TransportException('Connection to "x" timed out.')));
+        $this->assertFalse(MailCircuitBreaker::isAuthRefusal(new MailServerUnavailable(null, MailCircuitBreaker::REASON_AUTH)));
+        $this->assertFalse(MailCircuitBreaker::isAuthRefusal(new \RuntimeException('Failed to authenticate elsewhere')), 'só falhas de transporte');
     }
 
     public function test_breaker_armed_the_stage_change_still_saves_and_warns_that_the_client_email_did_not_go(): void
