@@ -175,18 +175,6 @@ class ProposalRgpdConsent extends Model
     }
 
     /**
-     * Create (or refresh) the active consent for ONE holder and put the RGPD
-     * request in their inbox. Returns the consent row; `sent_at` is null when
-     * the email did not leave the system, which is what the detail page reads
-     * to offer "Enviar novo pedido".
-     *
-     * Superseded consents (the holder's email was corrected) are left alone
-     * for audit and a fresh row is created instead. A consent already signed
-     * or refused is returned untouched and nothing is emailed: re-asking a
-     * holder who has decided would both re-open a settled record and put a
-     * confusing message in his inbox.
-     */
-    /**
      * The company a managing partner signs for (LF-1494), or null when the
      * process is not a company type. A signed consent answers with what was
      * frozen at signing (company_* on the row); otherwise the process's current
@@ -211,6 +199,18 @@ class ProposalRgpdConsent extends Model
         return ['name' => $details->company_name, 'nif' => $details->company_nif, 'email' => $details->company_email];
     }
 
+    /**
+     * Create (or refresh) the active consent for ONE holder and put the RGPD
+     * request in their inbox. Returns the consent row; `sent_at` is null when
+     * the email did not leave the system, which is what the detail page reads
+     * to offer "Enviar novo pedido".
+     *
+     * Superseded consents (the holder's email was corrected) are left alone
+     * for audit and a fresh row is created instead. A consent already signed
+     * or refused is returned untouched and nothing is emailed: re-asking a
+     * holder who has decided would both re-open a settled record and put a
+     * confusing message in his inbox.
+     */
     /**
      * @param  \App\Models\WhatsAppMessage|null  $whatsapp  Out-param: the ledger
      *         row when the WhatsApp half was actually attempted, null when a gate
