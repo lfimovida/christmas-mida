@@ -270,7 +270,7 @@ export async function connectAvatar(wsBase, avatarUrl) {
         const m = JSON.parse(raw.toString());
         if (m.type === 'speak') {
             spoken.push(m.text);
-            ws.send(JSON.stringify({ type: 'ended', id: m.id }));
+            ws.send(JSON.stringify({ type: 'ended', id: m.id, outcome: 'completed' }));
         }
     });
     await new Promise((r, j) => { ws.on('open', r); ws.on('error', j); });

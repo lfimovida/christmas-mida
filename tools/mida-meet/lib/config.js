@@ -43,6 +43,7 @@ export const config = {
         region: env('MIDA_SPEECH_REGION', 'swedencentral'),
         voice: env('MIDA_SPEECH_VOICE', 'pt-PT-RaquelNeural'),
         sttLanguage: env('MIDA_STT_LANGUAGE', 'pt-PT'),
+        ttsTimeoutMs: num('MIDA_TTS_TIMEOUT_MS', 15000) || 15000,
     },
     callbacks: {
         batchMs: num('MIDA_MEET_CALLBACK_BATCH_MS', 2000),

@@ -21,32 +21,44 @@ function setState(s) {
 }
 
 function stopSpeech() {
-    if (!current) return;
+    return finishSpeech('interrupted');
+}
+
+function finishSpeech(outcome) {
     const c = current;
+    if (!c) return false;
     current = null;
     c.audio.pause();
     URL.revokeObjectURL(c.url);
     avatar?.viseme(0);
-    send({ type: 'ended', id: c.id });
+    send({ type: 'ended', id: c.id, outcome });
     setState('idle');
+    return true;
 }
 
 async function speak(msg) {
     stopSpeech();
+    if (muted) {
+        send({ type: 'ended', id: msg.id, outcome: 'refused' });
+        return;
+    }
     const bytes = Uint8Array.from(atob(msg.audio), (ch) => ch.charCodeAt(0));
     const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/mpeg' }));
     const audio = new Audio(url);
     current = { id: msg.id, audio, visemes: msg.visemes || [], url, vi: 0 };
     captionEl.textContent = msg.text;
-    audio.onended = () => { if (current?.audio === audio) stopSpeech(); };
-    audio.onerror = () => { report('audio error'); if (current?.audio === audio) stopSpeech(); };
+    audio.onended = () => { if (current?.audio === audio) finishSpeech('completed'); };
+    audio.onerror = () => { report('audio error'); if (current?.audio === audio) finishSpeech('failed'); };
     setState('speaking');
     try {
         await audio.play();
-        report(`speaking #${msg.id} (${msg.visemes?.length || 0} visemes)`);
+        if (current?.audio === audio) {
+            report(`speaking #${msg.id} (${msg.visemes?.length || 0} visemes)`);
+        }
     } catch (e) {
+        if (current?.audio !== audio) return;
         report('audio.play() refused: ' + e.message);
-        stopSpeech();
+        finishSpeech('refused');
     }
 }
 
@@ -65,16 +77,28 @@ function tickVisemes() {
 
 function connect() {
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    ws = new WebSocket(`${proto}://${location.host}/ws/avatar?s=${encodeURIComponent(q.get('s') || '')}&t=${encodeURIComponent(q.get('t') || '')}`);
-    ws.onopen = () => { send({ type: 'ready' }); report(avatar ? 'ready (3D)' : 'ready (2D)'); };
-    ws.onmessage = (ev) => {
+    const socket = new WebSocket(`${proto}://${location.host}/ws/avatar?s=${encodeURIComponent(q.get('s') || '')}&t=${encodeURIComponent(q.get('t') || '')}`);
+    ws = socket;
+    socket.onopen = () => { if (ws !== socket) return; send({ type: 'ready' }); report(avatar ? 'ready (3D)' : 'ready (2D)'); };
+    socket.onmessage = (ev) => {
+        if (ws !== socket) return;
         const msg = JSON.parse(ev.data);
         if (msg.type === 'hello') { muted = !!msg.muted; setState('idle'); }
         if (msg.type === 'speak') speak(msg);
         if (msg.type === 'stop') { stopSpeech(); }
-        if (msg.type === 'state') { muted = !!msg.muted; if (!current) setState(msg.state); }
+        if (msg.type === 'state') {
+            muted = !!msg.muted;
+            if (muted) stopSpeech();
+            if (!current) setState(msg.state);
+        }
     };
-    ws.onclose = () => setTimeout(connect, 1500);
+    socket.onclose = (event) => {
+        if (ws !== socket) return;
+        stopSpeech();
+        const reason = String(event?.reason || '').toLowerCase();
+        if (event?.code === 1000 && reason.includes('meeting ended')) return;
+        setTimeout(connect, 1500);
+    };
 }
 
 async function init3d() {

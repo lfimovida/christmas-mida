@@ -32,22 +32,64 @@ export async function embed(text, { onUsage = null } = {}) {
 const escapeXml = (s) => s.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
 
 /** Synthesize `text` → { audio: Buffer (mp3), visemes: [[offsetMs, visemeId], ...] }. */
-export function tts(text) {
+export function tts(text, { signal = null, timeoutMs = config.speech.ttsTimeoutMs, sdk: sdkOverride = sdk } = {}) {
     return new Promise((resolve, reject) => {
-        const cfg = sdk.SpeechConfig.fromSubscription(config.speech.key, config.speech.region);
-        cfg.speechSynthesisOutputFormat = sdk.SpeechSynthesisOutputFormat.Audio24Khz48KBitRateMonoMp3;
-        const synth = new sdk.SpeechSynthesizer(cfg, null);
-        const visemes = [];
-        synth.visemeReceived = (_s, e) => visemes.push([Math.round(e.audioOffset / 10000), e.visemeId]);
-        const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="pt-PT"><voice name="${config.speech.voice}"><prosody rate="+4%">${escapeXml(text)}</prosody></voice></speak>`;
-        synth.speakSsmlAsync(ssml, (result) => {
-            synth.close();
-            if (result.reason === sdk.ResultReason.SynthesizingAudioCompleted) {
-                resolve({ audio: Buffer.from(result.audioData), visemes });
-            } else {
-                reject(new Error('TTS failed: ' + (result.errorDetails || result.reason)));
+        let synth;
+        let timer;
+        let settled = false;
+        let closed = false;
+        const close = () => {
+            if (closed || !synth) return;
+            closed = true;
+            try { synth.close(); } catch { /* SDK close is best effort */ }
+        };
+        const finish = (error, value) => {
+            if (settled) return;
+            settled = true;
+            if (timer) clearTimeout(timer);
+            signal?.removeEventListener('abort', onAbort);
+            close();
+            if (error) reject(error); else resolve(value);
+        };
+        const onAbort = () => {
+            if (settled) return;
+            finish(new Error('TTS aborted'));
+        };
+        if (signal?.aborted) return onAbort();
+        signal?.addEventListener('abort', onAbort, { once: true });
+        try {
+            const cfg = sdkOverride.SpeechConfig.fromSubscription(config.speech.key, config.speech.region);
+            if (settled) return;
+            cfg.speechSynthesisOutputFormat = sdkOverride.SpeechSynthesisOutputFormat.Audio24Khz48KBitRateMonoMp3;
+            synth = new sdkOverride.SpeechSynthesizer(cfg, null);
+            if (settled) {
+                close();
+                return;
             }
-        }, (err) => { synth.close(); reject(new Error('TTS error: ' + err)); });
+            const visemes = [];
+            synth.visemeReceived = (_s, e) => { if (!settled) visemes.push([Math.round(e.audioOffset / 10000), e.visemeId]); };
+            const ssml = `<speak version="1.0" xmlns="http://www.w3.org/2001/10/synthesis" xml:lang="pt-PT"><voice name="${config.speech.voice}"><prosody rate="+4%">${escapeXml(text)}</prosody></voice></speak>`;
+            const requestedDeadline = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : config.speech.ttsTimeoutMs;
+            const deadline = Math.min(requestedDeadline, 2_147_483_647);
+            timer = setTimeout(() => finish(new Error('TTS timeout')), deadline);
+            synth.speakSsmlAsync(ssml, (result) => {
+                if (settled) return;
+                try {
+                    if (result?.reason === sdkOverride.ResultReason.SynthesizingAudioCompleted) {
+                        finish(null, { audio: Buffer.from(result.audioData), visemes });
+                    } else {
+                        finish(new Error('TTS failed'));
+                    }
+                } catch {
+                    finish(new Error('TTS failed'));
+                }
+            }, () => {
+                if (settled) return;
+                finish(new Error('TTS error'));
+            });
+        } catch {
+            finish(new Error('TTS error'));
+        }
     });
 }
 

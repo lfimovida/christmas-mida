@@ -1,6 +1,7 @@
 // Meeting minutes (ata) in pt-PT from the best transcript available.
 import * as store from './store.js';
 import { chat as azureChat } from './azure.js';
+import { config } from './config.js';
 
 const fmt = (sec) => {
     if (sec == null || Number.isNaN(sec)) return '--:--';
@@ -11,14 +12,35 @@ const fmt = (sec) => {
 function recallFinalLines(sid) {
     const data = store.readJson(sid, 'recall-final.json');
     if (!Array.isArray(data)) return [];
-    return data.map((seg) => {
+    return data.filter((seg) => String(seg.participant?.name || '').trim().toLowerCase() !== config.botName.toLowerCase()).map((seg) => {
         const words = seg.words || [];
         return {
             rel: words[0]?.start_timestamp?.relative ?? null,
+            end: words.at(-1)?.end_timestamp?.relative ?? null,
             speaker: seg.participant?.name || 'Participante',
             text: words.map((w) => w.text).join(' ').replace(/\s+([,.!?;:])/g, '$1').trim(),
         };
     }).filter((l) => l.text);
+}
+
+// Provider segmentation varies. Require its intervals (with 30 s tolerance) to cover
+// every timed live human phrase, so a large late section cannot hide a missing start/middle.
+function coversLive(candidate, live) {
+    if (!live.length) return true;
+    const ranges = candidate.filter((l) => Number.isFinite(l.rel)).map((l) => [l.rel - 30, Math.max(l.rel, Number.isFinite(l.end) ? l.end : l.rel) + 30]).sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const range of ranges) {
+        const last = merged.at(-1);
+        if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+        else merged.push(range);
+    }
+    let i = 0;
+    for (const line of [...live].sort((a, b) => a.rel - b.rel)) {
+        if (!Number.isFinite(line.rel)) return false;
+        while (merged[i] && merged[i][1] < line.rel) i++;
+        if (!merged[i] || merged[i][0] > line.rel || merged[i][1] < Math.max(line.rel, Number.isFinite(line.end) ? line.end : line.rel)) return false;
+    }
+    return true;
 }
 
 /**
@@ -34,13 +56,13 @@ export function bestTranscript(sid, meta = {}) {
     const humanWords = (ls) => ls.reduce((n, l) => n + l.text.split(/\s+/).length, 0);
     const liveWords = humanWords(liveHuman);
     let base = liveHuman, source = 'live (Azure STT)';
-    if (final.length && humanWords(final) >= 0.6 * liveWords) { base = final; source = 'Recall (final)'; }
-    else if (rt.length && humanWords(rt) >= 0.8 * liveWords) { base = rt; source = 'Recall (tempo real)'; }
+    if (final.length && humanWords(final) >= 0.6 * liveWords && coversLive(final, liveHuman)) { base = final; source = 'Recall (final)'; }
+    else if (rt.length && humanWords(rt) >= 0.8 * liveWords && coversLive(rt, liveHuman)) { base = rt; source = 'Recall (tempo real)'; }
     const lines = [...base, ...mida].sort((a, b) => (a.rel ?? 0) - (b.rel ?? 0));
     return { lines, source, counts: { live: liveHuman.length, recallRealtime: rt.length, recallFinal: final.length, mida: mida.length } };
 }
 
-const meetingDate = (meta) => new Date(meta.statusAt && meta.status !== 'done' ? meta.statusAt : meta.createdAt || Date.now())
+const meetingDate = (meta) => new Date([meta.liveAt, meta.joinAt, meta.createdAt].find((value) => value && Number.isFinite(Date.parse(value))) || Date.now())
     .toLocaleDateString('pt-PT', { timeZone: 'Europe/Lisbon', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
 
 export const transcriptText = (lines) => lines.map((l) => `[${fmt(l.rel)}] ${l.speaker}: ${l.text}`).join('\n');

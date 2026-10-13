@@ -73,6 +73,11 @@ export class Meeting {
         this.lastRel = 0;
         this.recordingLive = false;
         this.speakSeq = 0;
+        this.speechAbort = new AbortController();
+        this.closed = false;
+        this.audioSockets = new Set();
+        this.audioDisconnected = false;
+        this.sttSession = 0;
     }
 
     save() {
@@ -93,6 +98,22 @@ export class Meeting {
     avatarAllowed() {
         const st = platformStatus(this.meta.status);
         return st === 'joining' || st === 'live';
+    }
+
+    speechAllowed(gen = this.generation) {
+        return !this.deleted && !this.closed && !this.meta.muted && this.avatarAllowed() && gen === this.generation;
+    }
+
+    cancelSpeech() {
+        this.generation++;
+        this.speechAbort.abort();
+        this.speechAbort = new AbortController();
+        this.chain = Promise.resolve();
+        this.pendingBare.clear();
+        if (this.greetTimer) clearTimeout(this.greetTimer);
+        this.greetTimer = null;
+        this.speakDone?.resolve('interrupted');
+        this.broadcast({ type: 'stop' });
     }
 
     decision(kind, detail) {
@@ -222,7 +243,11 @@ export class Meeting {
         this.save();
         if (prev !== now) this.emit({ kind: 'state', text: now, recall_status: code });
         this.sendState();
-        if (!this.avatarAllowed()) this.closeAvatars();
+        if (!this.avatarAllowed()) {
+            this.cancelSpeech();
+            this.stopStt();
+            this.closeAvatars();
+        }
     }
 
     sendState() {
@@ -285,20 +310,24 @@ export class Meeting {
     }
 
     onAudio(d) {
-        if (!d.buffer) return;
+        if (!d.buffer || this.closed || !this.avatarAllowed()) return;
         if (!this.recognizer) {
-            this.recognizer = this.deps.createRecognizer({
+            const session = ++this.sttSession;
+            const checkpoints = this.checkpoints;
+            const recognizer = this.deps.createRecognizer({
                 language: this.meta.language || config.speech.sttLanguage,
-                onFinal: (r) => this.onFinal(r).catch((e) => this.error('onFinal error: ' + e.message)),
+                // A closing stream may flush one last human phrase. Keep its own clock,
+                // including after terminal status; handleUtterance prevents any new reply.
+                onFinal: (r) => this.onFinal(r, checkpoints).catch((e) => this.error('onFinal error: ' + e.message)),
                 onError: (e) => {
+                    if (session !== this.sttSession) return;
                     this.error(e.message);
                     // Azure dropped the session: start a new one on the next buffer.
-                    try { this.recognizer?.close(); } catch { /* ignore */ }
-                    this.recognizer = null;
-                    this.samples = 0;
-                    this.checkpoints = [];
+                    this.stopStt();
                 },
             });
+            if (session !== this.sttSession) { try { recognizer.close(); } catch { /* failed startup */ } return; }
+            this.recognizer = recognizer;
             log(this.sid, 'STT session started');
         }
         const buf = Buffer.from(d.buffer, 'base64');
@@ -312,8 +341,7 @@ export class Meeting {
         this.recognizer.push(buf);
     }
 
-    sampleToRel(sample) {
-        const cps = this.checkpoints;
+    sampleToRel(sample, cps = this.checkpoints) {
         if (!cps.length) return this.lastRel;
         let lo = 0, hi = cps.length - 1;
         while (lo < hi) {
@@ -343,9 +371,10 @@ export class Meeting {
 
     // ---------- live utterances ----------
 
-    async onFinal({ text, offsetSec, durationSec }) {
-        const s = this.sampleToRel(offsetSec * 16000);
-        const e = this.sampleToRel((offsetSec + durationSec) * 16000);
+    async onFinal({ text, offsetSec, durationSec }, checkpoints = this.checkpoints) {
+        if (this.deleted || this.closed) return;
+        const s = this.sampleToRel(offsetSec * 16000, checkpoints);
+        const e = this.sampleToRel((offsetSec + durationSec) * 16000, checkpoints);
         const speaker = this.speakerFor(s, e);
         if (speaker === null) return; // the bot itself
         return this.handleUtterance(speaker, text, s, e);
@@ -356,6 +385,8 @@ export class Meeting {
         store.append(this.sid, 'live.jsonl', { rel: +s.toFixed(2), end: +e.toFixed(2), speaker, text });
         this.emit({ kind: 'transcript', speaker, text, rel: +s.toFixed(2) });
         this.lastRel = Math.max(this.lastRel, e);
+        if (this.closed || !this.avatarAllowed()) return;
+        const gen = this.generation;
 
         let det = detect(text);
         const pending = this.pendingBare.get(speaker);
@@ -366,13 +397,17 @@ export class Meeting {
         this.decision(det.kind, { speaker, reason: det.reason, command: det.command, text });
 
         if (det.kind === 'bare') {
+            if (!this.speechAllowed(gen)) return;
             this.pendingBare.set(speaker, Date.now() + config.followUpWindowMs);
             this.setState('listening');
             return;
         }
         if (det.kind === 'addressed' || det.kind === 'mention') {
+            // Muted meetings still transcribe and accept an explicit resume, but do no answer work.
+            if (this.meta.muted && det.command !== 'resume') return;
             if (det.weak) {
-                const ok = await this.confirmAddressed(speaker, text);
+                const ok = await this.confirmAddressed(speaker, text, gen);
+                if (gen !== this.generation || this.closed || !this.avatarAllowed()) return;
                 this.decision(ok ? 'weak-confirmed' : 'weak-rejected', { speaker, reason: 'LLM check of look-alike/third-person wake word' });
                 if (!ok) return this.afterFinal();
             }
@@ -383,7 +418,8 @@ export class Meeting {
         return this.afterFinal();
     }
 
-    async confirmAddressed(speaker, text) {
+    async confirmAddressed(speaker, text, gen = this.generation) {
+        if (!this.speechAllowed(gen)) return false;
         try {
             const r = await this.deps.chat([
                 { role: 'system', content: 'Numa reunião em português está presente uma assistente virtual chamada Mida. A transcrição automática pode escrever o nome dela mal (Nida, Meda, Mira, Mita). Decida se a frase é dirigida DIRETAMENTE à Mida (vocativo, pedido ou pergunta a ela). Falar SOBRE a Mida na terceira pessoa não conta. Responda em JSON: {"addressed": true|false}.' },
@@ -401,10 +437,9 @@ export class Meeting {
     }
 
     silence(speaker) {
-        this.generation++;
         this.meta.muted = true;
+        this.cancelSpeech();
         this.save();
-        this.broadcast({ type: 'stop' });
         this.setState('idle');
         this.decision('muted', { speaker, reason: 'silêncio: speech stopped, proactive hints off' });
         this.emit({ kind: 'state', text: 'muted', speaker, muted: true });
@@ -412,6 +447,7 @@ export class Meeting {
     }
 
     resume(speaker) {
+        if (this.closed || !this.avatarAllowed()) return;
         this.meta.muted = false;
         this.save();
         this.decision('unmuted', { speaker, reason: 'podes falar' });
@@ -429,11 +465,13 @@ export class Meeting {
 
     enqueueAnswer(speaker, question) {
         const gen = this.generation;
+        if (!this.speechAllowed(gen)) return;
         this.setState('thinking');
         this.chain = this.chain.then(async () => {
-            if (gen !== this.generation) return;
+            if (!this.speechAllowed(gen)) return;
             const t0 = Date.now();
             const snippets = await this.deps.searchKb(question, 4, 0.3, { onUsage: this.countTokens });
+            if (!this.speechAllowed(gen)) return;
             const kbText = snippets.length
                 ? snippets.map((s, i) => `[${i + 1}] ${s.src}${s.h ? ' — ' + s.h : ''}\n${s.c.slice(0, 1200)}`).join('\n\n')
                 : '(nenhum excerto relevante)';
@@ -441,43 +479,71 @@ export class Meeting {
                 { role: 'system', content: PERSONA() },
                 { role: 'user', content: `Transcrição recente da reunião:\n${this.recentLines(40)}\n\nExcertos da base de conhecimento:\n${kbText}\n\n${speaker} dirigiu-se a si: "${question}"\nResponda em voz (máximo 3 frases curtas).` },
             ], { maxTokens: 220, temperature: 0.4, onUsage: this.countTokens });
+            if (!this.speechAllowed(gen)) return;
             this.decision('answer', { speaker, reason: `LLM ${Date.now() - t0} ms, ${snippets.length} kb snippets`, sources: snippets.map((s) => s.src) });
-            if (gen !== this.generation) return;
             await this.speakNow(answer, gen);
-            this.lastAnswerAt = Date.now();
-        }).catch((e) => this.error('answer failed: ' + e.message));
+            if (this.speechAllowed(gen)) this.lastAnswerAt = Date.now();
+        }).catch((e) => { if (this.speechAllowed(gen)) { this.error('answer failed: ' + e.message); this.setState('idle'); } });
     }
 
     enqueueSpeak(text) {
         const gen = this.generation;
-        this.chain = this.chain.then(() => this.speakNow(text, gen)).catch((e) => this.error('speak failed: ' + e.message));
+        if (!this.speechAllowed(gen)) return this.chain;
+        this.chain = this.chain.then(() => this.speakNow(text, gen)).catch((e) => { if (this.speechAllowed(gen)) { this.error('speak failed: ' + e.message); this.setState('idle'); } });
         return this.chain;
     }
 
     async speakNow(text, gen) {
-        store.append(this.sid, 'live.jsonl', { rel: +this.lastRel.toFixed(2), speaker: 'Mida', text, mida: true });
-        if (!this.avatars.size) {
+        if (!this.speechAllowed(gen)) return;
+        const rel = +this.lastRel.toFixed(2);
+        const targets = new Set([...this.avatars].filter((ws) => ws.readyState === 1));
+        if (!targets.size) {
             this.decision('chat-fallback', { reason: 'no avatar page connected' });
-            this.emit({ kind: 'mida_said', speaker: 'Mida', text, channel: 'chat', rel: +this.lastRel.toFixed(2) });
-            if (this.meta.botId) await this.deps.recall.sendChat(this.meta.botId, `Mida: ${text}`).catch((e) => this.error('chat failed: ' + e.message));
+            if (!this.meta.botId) return;
+            await this.deps.recall.sendChat(this.meta.botId, `Mida: ${text}`);
+            if (!this.speechAllowed(gen)) return;
+            store.append(this.sid, 'live.jsonl', { rel, speaker: 'Mida', text, mida: true });
+            this.emit({ kind: 'mida_said', speaker: 'Mida', text, channel: 'chat', rel });
             return;
         }
-        this.emit({ kind: 'mida_said', speaker: 'Mida', text, channel: 'voice', rel: +this.lastRel.toFixed(2) });
         const t0 = Date.now();
         this.meta.usage.tts_chars += text.length; // text characters (the SSML wrapper is not counted)
-        const { audio, visemes } = await this.deps.tts(text);
-        if (gen !== this.generation) return;
+        const { audio, visemes } = await this.deps.tts(text, { signal: this.speechAbort.signal });
+        if (!this.speechAllowed(gen)) return;
+        for (const ws of targets) if (ws.readyState !== 1 || !this.avatars.has(ws)) targets.delete(ws);
+        if (!targets.size) { this.error('audio playback interrupted before delivery'); return; }
         const id = ++this.speakSeq;
         log(this.sid, `TTS ${Date.now() - t0} ms, ${audio.length} bytes, ${visemes.length} visemes`);
-        const done = new Promise((resolve) => { this.speakDone = { id, resolve }; });
-        this.broadcast({ type: 'speak', id, text, audio: audio.toString('base64'), visemes });
-        // Wait for the page to report the end (or a generous timeout) so answers never overlap.
+        let timer;
+        const done = new Promise((resolve) => { this.speakDone = { id, resolve, targets }; });
         const lastMs = visemes.length ? visemes[visemes.length - 1][0] : text.length * 70;
-        await Promise.race([done, new Promise((r) => setTimeout(r, lastMs + 4000))]);
+        timer = setTimeout(() => this.speakDone?.id === id && this.speakDone.resolve('timeout'), lastMs + 4000);
+        let outcome;
+        try {
+            const payload = JSON.stringify({ type: 'speak', id, text, audio: audio.toString('base64'), visemes });
+            for (const ws of targets) ws.send(payload);
+            outcome = await done;
+        } finally {
+            clearTimeout(timer);
+            if (this.speakDone?.id === id) this.speakDone = null;
+        }
+        if (!this.speechAllowed(gen)) return;
+        if (outcome === 'completed') {
+            store.append(this.sid, 'live.jsonl', { rel, speaker: 'Mida', text, mida: true });
+            this.emit({ kind: 'mida_said', speaker: 'Mida', text, channel: 'voice', rel });
+        } else {
+            this.error(`audio playback ${outcome}`);
+            this.broadcast({ type: 'stop' });
+        }
+        this.setState('idle');
     }
 
-    onAvatarMessage(msg) {
-        if (msg.type === 'ended' && this.speakDone?.id === msg.id) this.speakDone.resolve();
+    onAvatarMessage(msg, ws) {
+        if (msg.type === 'ended' && this.speakDone?.id === msg.id && this.speakDone.targets.has(ws)) {
+            const outcome = ['completed', 'refused', 'interrupted', 'failed'].includes(msg.outcome) ? msg.outcome : 'unconfirmed';
+            this.speakDone.targets.delete(ws);
+            if (outcome === 'completed' || !this.speakDone.targets.size) this.speakDone.resolve(outcome);
+        }
         if (msg.type === 'ready') this.maybeGreet();
         if (msg.type === 'log') log(this.sid, 'avatar diagnostic received');
     }
@@ -499,10 +565,12 @@ export class Meeting {
 
     removeAvatar(ws) {
         this.avatars.delete(ws);
+        if (this.speakDone?.targets.delete(ws) && !this.speakDone.targets.size) this.speakDone.resolve('interrupted');
         log(this.sid, `avatar disconnected (${this.avatars.size})`);
     }
 
     maybeGreet() {
+        if (!this.speechAllowed()) return;
         if (this.meta.greeted || !this.avatars.size || !(this.recordingLive || IN_CALL.has(this.meta.status))) return;
         this.meta.greeted = true;
         this.save();
@@ -522,14 +590,18 @@ export class Meeting {
     }
 
     async judge() {
+        const gen = this.generation;
+        if (!this.speechAllowed(gen) || !this.meta.proactive) return;
         const recent = this.recentLines(25);
         const lastLines = store.readJsonl(this.sid, 'live.jsonl').slice(-4).map((l) => l.text).join(' ');
         const snippets = await this.deps.searchKb(lastLines, 3, 0.45, { onUsage: this.countTokens });
+        if (!this.speechAllowed(gen) || !this.meta.proactive) return;
         const kbText = snippets.map((s) => `- ${s.src}: ${s.c.slice(0, 600)}`).join('\n') || '(nenhum)';
         const r = await this.deps.chat([
             { role: 'system', content: 'É a Mida, assistente virtual da LF Seguros, a ouvir uma reunião. Só intervém por escrito no chat quando tem algo CONCRETO, CORRETO e ÚTIL que ninguém disse: corrigir um facto errado sobre um produto Real Vida com base nos excertos, ou dar um dado que alguém procura e não sabe. Em dúvida, fica calada. Nunca comente por comentar, nunca resuma, nunca cumprimente. Responda em JSON: {"speak": true|false, "confidence": 0..1, "message": "texto curto em PT-PT, máximo 2 frases, a começar por algo como \'Se ajudar:\'"}.' },
             { role: 'user', content: `Transcrição recente:\n${recent}\n\nExcertos da base de conhecimento:\n${kbText}` },
         ], { json: true, maxTokens: 160, temperature: 0, onUsage: this.countTokens });
+        if (!this.speechAllowed(gen) || !this.meta.proactive) return;
         const conf = Number(r.confidence) || 0;
         const go = r.speak === true && conf >= config.proactive.minConfidence && !!r.message;
         this.decision(go ? 'proactive-chat' : 'proactive-skip', { reason: `judge speak=${r.speak} confidence=${conf}`, message: r.message || '' });
@@ -579,10 +651,31 @@ export class Meeting {
     }
 
     stopStt() {
-        if (this.recognizer) {
-            this.recognizer.close();
-            this.recognizer = null;
+        const recognizer = this.recognizer;
+        this.recognizer = null;
+        this.sttSession++;
+        this.samples = 0;
+        this.checkpoints = [];
+        if (recognizer) {
+            try { recognizer.close(); } catch { /* session already closed */ }
             log(this.sid, 'STT session closed');
+        }
+    }
+
+    audioConnected(ws) {
+        this.audioSockets.add(ws);
+        if (this.audioDisconnected && !this.closed && this.avatarAllowed()) {
+            this.decision('audio-restored', { reason: 'Recall audio websocket reconnected; same bot' });
+        }
+        this.audioDisconnected = false;
+    }
+
+    audioClosed(ws) {
+        if (!this.audioSockets.delete(ws) || this.audioSockets.size) return;
+        this.stopStt();
+        if (!this.closed && this.avatarAllowed()) {
+            this.audioDisconnected = true;
+            this.error('Recall audio websocket disconnected; waiting for provider reconnection');
         }
     }
 
@@ -708,8 +801,8 @@ export class Meeting {
     }
 
     close() {
-        if (this.greetTimer) clearTimeout(this.greetTimer);
-        this.greetTimer = null;
+        this.closed = true;
+        this.cancelSpeech();
         this.stopStt();
         this.outbox.stop();
         this.closeAvatars();

@@ -138,6 +138,7 @@ A blank numeric variable counts as unset and uses the default. So do non-numeric
 | `MIDA_SPEECH_KEY` | (required) | Azure Speech key (STT + TTS) |
 | `MIDA_SPEECH_REGION` | `swedencentral` | Azure Speech region |
 | `MIDA_SPEECH_VOICE` | `pt-PT-RaquelNeural` | TTS voice |
+| `MIDA_TTS_TIMEOUT_MS` | `15000` | Positive synthesis deadline; timeout/abort closes the SDK and discards late audio |
 | `MIDA_STT_LANGUAGE` | `pt-PT` | Default STT language (a meeting's `language` overrides it) |
 | `BOT_NAME` | `Mida (LF)` | Bot name shown in the meeting (its own lines are ignored by name) |
 | `PUBLIC_URL` | `http://localhost:3000` | Public base URL of this worker (avatar page, Recall webhooks) |
@@ -204,6 +205,21 @@ cd tools/mida-meet && npm test
 ```
 
 No network: Recall and Azure are fakes (`test-support/harness.mjs`), the platform is a local HTTP server.
+For guarded offline validation, preload `test-support/offline-guard.mjs` through Node's `--import`
+(or `NODE_OPTIONS` so restarted child processes inherit it). It clears provider secrets, disables IMAP
+and refuses non-loopback TCP/DNS. Reuse installed dependencies; no provider SDK authentication is needed.
+
+Mute and terminal states cancel pending responses and TTS while preserving human transcription.
+The avatar's existing `ended` message includes an optional `outcome` (`completed`, `refused`,
+`interrupted`, `failed`). Only `completed` enters the voice transcript/callback. Legacy acknowledgements
+without an outcome remain accepted but unconfirmed; update worker and avatar together for confirmation.
+This confirms page playback, not delivery to every remote participant. Missing acknowledgement times
+out and stops playback. Audio websocket loss emits an existing error event; provider reconnection restarts
+STT on the same bot and emits an `audio-restored` decision. No replacement bot is created automatically.
+Recall transcripts must cover live human speech intervals (30 s segmentation tolerance), in addition
+to the existing word-count thresholds; otherwise minutes keep the live Azure source. Meeting dates
+use the actual start, then the scheduled start, then creation for older metadata.
+
 `test/api.test.mjs` (auth, create → state callbacks, actions routing, artifacts), `test/lifecycle.test.mjs`
 (Recall secrets, 202/token rotation, clean session after failure, usage after minutes, recording retry,
 deleted bot, DELETE + TTL sweep, URL rules, capacity, file modes, avatar token after the end, KB reload),

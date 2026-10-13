@@ -462,6 +462,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
             if (kind === 'recall') {
+                meeting.audioConnected(ws);
                 console.log(`[${q.sid}] recall websocket connected`);
                 ws.on('message', (raw) => {
                     let msg;
@@ -473,11 +474,11 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
                         try { m.onRecallEvent(msg); } catch { console.error('recall websocket event failed'); }
                     }
                 });
-                ws.on('close', () => console.log(`[${q.sid}] recall websocket closed`));
+                ws.on('close', () => { meeting.audioClosed(ws); console.log(`[${q.sid}] recall websocket closed`); });
             } else {
                 meeting.addAvatar(ws);
                 ws.on('message', (raw) => {
-                    try { meeting.onAvatarMessage(JSON.parse(raw.toString())); } catch { /* ignore junk */ }
+                    try { meeting.onAvatarMessage(JSON.parse(raw.toString()), ws); } catch { /* ignore junk */ }
                 });
                 ws.on('close', () => meeting.removeAvatar(ws));
                 const ping = setInterval(() => ws.readyState === 1 && ws.ping(), 20000);
