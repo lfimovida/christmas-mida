@@ -368,6 +368,17 @@ class CompanyCreditProcessTest extends TestCase
         $this->assertSame('Sócio-gerente 2', $rows->firstWhere('account_holder_id', $consents[1]->account_holder_id)['holder_label']);
     }
 
+    public function test_the_proof_lists_no_documents_while_the_type_is_paused(): void
+    {
+        $proposal = $this->makeCompanyProcess(1);
+        $consent = ProposalRgpdConsent::where('proposal_id', $proposal->id)->first();
+        $this->sign($consent)->assertRedirect();
+
+        $row = collect($this->detailProps($proposal)['rgpdConsentsByHolder'])->first();
+        $this->assertSame([], $row['proof']['documents'],
+            'the proof sent to banks must not list another type\'s documents (CC, IRS, recibos…)');
+    }
+
     public function test_the_rgpd_is_complete_only_when_every_partner_signed_and_no_document_request_goes_out(): void
     {
         $proposal = $this->makeCompanyProcess(3);

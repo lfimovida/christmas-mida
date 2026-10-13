@@ -4662,7 +4662,10 @@ class ProcessManagementController extends Controller
                         // guarda, o Consultor (que só recebe o andaime de
                         // categorias com files vazio) veria a prova a marcar tudo
                         // como "em falta", mesmo com o cliente a ter submetido.
-                        'documents' => $canViewDocuments
+                        // LF-1494: a type whose documents are paused has no list
+                        // of its own; the checklist above falls back to another
+                        // type's, which must not reach a proof sent to banks.
+                        'documents' => $canViewDocuments && !\App\Support\FinancingType::documentsPaused($financingType)
                             ? collect($sharedChecklist)
                                 ->merge($requiredChecklist[$holder->id] ?? [])
                                 ->sortBy('order')
