@@ -5659,7 +5659,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                                         className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
                                     />
                                 ) : (
-                                    <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center break-all">
+                                    <div className={`w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center ${key === 'companyEmail' ? 'break-all' : 'break-words'}`}>
                                         {details[key] || '\u00A0'}
                                     </div>
                                 )}
