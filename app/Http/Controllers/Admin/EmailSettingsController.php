@@ -20,6 +20,14 @@ use Inertia\Response;
 
 class EmailSettingsController extends Controller
 {
+    private const FINANCIAL_ALERT_KEY = 'mida_finance_alert';
+
+    private function rejectFinancialAlertMutation(EmailNotificationType $type): void
+    {
+        if ($type->key === self::FINANCIAL_ALERT_KEY) {
+            throw ValidationException::withMessages(['is_enabled' => 'Os alertas financeiros estão desativados até aprovação operacional.']);
+        }
+    }
     /**
      * Check if user has access to email settings
      */
@@ -258,6 +266,7 @@ class EmailSettingsController extends Controller
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);
+        $this->rejectFinancialAlertMutation($notificationType);
 
         if ($error = $this->clientRecipientError($notificationType, $validated)) {
             throw ValidationException::withMessages(['user_related_field' => $error]);
@@ -295,6 +304,7 @@ class EmailSettingsController extends Controller
         $this->checkAccess();
 
         $notificationType = EmailNotificationType::findOrFail($id);
+        $this->rejectFinancialAlertMutation($notificationType);
         $mailDriver = config('mail.default');
 
         // Check if mail driver is configured
@@ -386,6 +396,7 @@ class EmailSettingsController extends Controller
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);
+        $this->rejectFinancialAlertMutation($notificationType);
         $mailDriver = config('mail.default');
 
         // Check if mail driver is configured
@@ -539,6 +550,9 @@ class EmailSettingsController extends Controller
         $errors = [];
         foreach ($validated['settings'] as $index => $settingData) {
             $type = $types->get($settingData['id']);
+            if ($type?->key === self::FINANCIAL_ALERT_KEY) {
+                $errors["settings.{$index}.is_enabled"] = 'Os alertas financeiros estão desativados até aprovação operacional.';
+            }
             if ($type && ($error = $this->clientRecipientError($type, $settingData))) {
                 $errors["settings.{$index}.user_related_field"] = $error;
             }

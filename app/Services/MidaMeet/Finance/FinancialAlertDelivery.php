@@ -2,9 +2,8 @@
 
 namespace App\Services\MidaMeet\Finance;
 
-/** Future adapter for Admin Email Settings / EmailNotificationSetting.
- * Requires approved recipients and trigger policy before implementation/binding.
- * Offline evaluation never resolves or invokes this interface.
+/** Email Settings preparation contract. The current adapter records held attempts only.
+ * Real transport requires separately approved recipients, policy and implementation.
  */
 interface FinancialAlertDelivery
 {

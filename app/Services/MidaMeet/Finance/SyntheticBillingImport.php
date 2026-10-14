@@ -63,17 +63,34 @@ final class SyntheticBillingImport
         $rules = [
             'invoice' => ['amount' => 'required', 'complete' => 'required|boolean', 'reason' => 'nullable|in:tax,rounding,provider_adjustment,credit,late_usage'],
             'usage' => ['quantity' => 'nullable', 'unit' => 'required|in:second,hour,credit,character,input_token,output_token,token', 'complete' => 'required|boolean',
-                'observed' => 'nullable', 'billable' => 'nullable', 'estimated' => 'nullable', 'eligible' => 'nullable'],
+                'observed' => 'nullable', 'billable' => 'nullable', 'billed' => 'nullable', 'estimated' => 'nullable', 'eligible' => 'nullable'],
             'credit' => ['granted' => 'nullable', 'balance' => 'nullable', 'unit' => 'required|in:second,hour,credit',
                 'balance_status' => 'required|in:synthetic_confirmed,unavailable', 'conditions' => 'required|string|max:500'],
             'limit' => ['threshold' => 'required', 'basis' => 'required|in:estimated,invoiced'],
         ][$data['kind']];
-        foreach (['amount', 'quantity', 'observed', 'billable', 'estimated', 'eligible', 'granted', 'balance', 'threshold'] as $field) {
+        foreach (['amount', 'quantity', 'observed', 'billable', 'billed', 'estimated', 'eligible', 'granted', 'balance', 'threshold'] as $field) {
             if (isset($rules[$field])) {
                 $rules[$field] .= '|string|regex:/^\d{1,18}(?:\.\d{1,12})?$/D';
             }
         }
-        $payload = Validator::make($data['payload'], $rules)->validate();
+        $payload = Validator::make($data['payload'], [...$rules,
+            'scope' => 'sometimes|required|in:aggregate,bot_session',
+            'origin' => 'sometimes|required|in:workspace_usage,bot_lifecycle,billing_document,manual_correction',
+            'reference' => 'sometimes|required|string|max:255',
+            'workspace_id' => 'sometimes|required|string|max:80', 'region' => 'sometimes|required|string|max:80',
+            'bot_id' => 'sometimes|nullable|string|max:80', 'session_id' => 'sometimes|nullable|string|max:80',
+            'recording_id' => 'sometimes|nullable|string|max:80',
+        ])->validate();
+        if (($payload['scope'] ?? null) === 'bot_session' && (empty($payload['bot_id']) || empty($payload['session_id']))) {
+            throw new \InvalidArgumentException('Bot sessions require explicit identities');
+        }
+        if (($payload['scope'] ?? null) === 'aggregate' && array_filter(array_intersect_key($payload, array_flip(['bot_id', 'session_id', 'recording_id'])))) {
+            throw new \InvalidArgumentException('Aggregate data cannot claim bot attribution');
+        }
+        if (in_array($payload['origin'] ?? null, ['workspace_usage', 'bot_lifecycle'])
+            && ($data['kind'] !== 'usage' || isset($payload['billed']))) {
+            throw new \InvalidArgumentException('Usage observations are not billing evidence');
+        }
         if (in_array($data['kind'], ['invoice', 'limit']) && empty($data['currency'])) {
             throw new \InvalidArgumentException('Monetary records require a currency');
         }

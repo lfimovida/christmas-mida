@@ -2,7 +2,7 @@
 
 namespace App\Services\MidaMeet\Finance;
 
-/** Future Recall adapter must normalize provider data to this versioned document contract.
+/** Sources normalize local financial evidence to the versioned synthetic document contract.
  * No network implementation or provider credentials are configured in this phase.
  */
 interface BillingImportSource

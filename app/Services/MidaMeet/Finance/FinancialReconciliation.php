@@ -125,6 +125,8 @@ final class FinancialReconciliation
                 ...array_intersect_key($group, array_flip(['provider', 'service', 'currency', 'from', 'until', 'estimated', 'invoiced'])),
                 'difference' => $difference, 'unallocated' => $group['invoiced'], 'status' => $status,
                 'reported_quantity' => $reported, 'unit' => $unit, 'reasons' => array_values(array_unique($reasons)),
+                // Whitelist financial metrics; provider bot/session IDs stay in the import history.
+                'usage_reports' => array_map(fn ($r) => array_intersect_key($r, array_flip(['quantity', 'unit', 'complete', 'observed', 'billable', 'billed', 'estimated', 'eligible', 'scope', 'origin'])), $group['reports']),
             ];
         }
         $totals = [];
@@ -204,6 +206,28 @@ final class FinancialReconciliation
                 $r->payload = json_decode($r->payload, true, flags: JSON_THROW_ON_ERROR);
                 return $r;
             })->all();
+    }
+
+    /** Read-only, bounded history without import, meeting or recipient identities. */
+    public function history(string $from, string $until): array
+    {
+        $calculations = DB::table('mida_finance_reconciliations')->where('from', $from)->where('until', $until)
+            ->orderByDesc('id')->limit(20)->get()->map(function ($row) {
+                $result = json_decode($row->result, true, flags: JSON_THROW_ON_ERROR);
+                return ['calculated_at' => $row->created_at, 'status' => $result['status'], 'totals' => $result['totals']];
+            })->all();
+        $alerts = DB::table('mida_finance_alerts AS alerts')
+            ->where('alerts.from', $from)->where('alerts.until', $until)->orderByDesc('alerts.id')->limit(20)
+            ->select('alerts.created_at', 'alerts.currency', 'alerts.basis', 'alerts.status', 'alerts.delivery', 'alerts.evaluation')
+            ->selectSub(DB::table('mida_finance_alert_attempts')->selectRaw('COUNT(*)')
+                ->whereColumn('mida_finance_alert_attempts.event_hash', 'alerts.event_hash'), 'count')
+            ->get()->map(fn ($row) => [
+                'created_at' => $row->created_at, 'currency' => $row->currency, 'basis' => $row->basis,
+                'status' => $row->status, 'delivery' => $row->delivery, 'attempts' => (int) ($row->count ?? 0),
+                ...array_intersect_key(json_decode($row->evaluation, true, flags: JSON_THROW_ON_ERROR), array_flip(['amount', 'threshold', 'incomplete'])),
+            ])->all();
+
+        return ['calculations' => $calculations, 'alerts' => $alerts, 'limit' => 20];
     }
 
     private function hasUnknown(array $summary, ?string $provider, ?string $service, ?string $currency): bool
@@ -286,7 +310,7 @@ final class FinancialReconciliation
                 continue;
             }
             $p = $credit->payload;
-            $durations = ['observed' => null, 'billable' => null, 'estimated' => null, 'eligible' => null];
+            $durations = ['observed' => null, 'billable' => null, 'billed' => null, 'estimated' => null, 'eligible' => null];
             $missing = [];
             $found = false;
             $reports = 0;

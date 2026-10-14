@@ -375,6 +375,11 @@ final class MidaFinancialReconciliationTest extends TestCase
         $this->assertSame(1, DB::table('mida_finance_reconciliations')->count());
         $this->assertSame(1, DB::table('mida_finance_alerts')->count());
         $this->artisan('mida-finance:offline', ['--from' => self::UNTIL, '--until' => self::FROM])->assertFailed();
+        $this->assertSame(1, DB::table('mida_finance_alert_attempts')->count());
+        $history = (new FinancialReconciliation)->history(self::FROM, self::UNTIL);
+        $this->assertCount(1, $history['calculations']);
+        $this->assertCount(1, $history['alerts']);
+        $this->assertSame(1, $history['alerts'][0]['attempts']);
         Mail::assertNothingSent();
         Notification::assertNothingSent();
         Http::assertNothingSent();
@@ -397,7 +402,7 @@ final class MidaFinancialReconciliationTest extends TestCase
 
     public function test_financial_history_tables_use_innodb_and_no_foreign_keys(): void
     {
-        foreach (['imports', 'records', 'reconciliations', 'alerts'] as $name) {
+        foreach (['imports', 'records', 'reconciliations', 'alerts', 'alert_attempts'] as $name) {
             $table = 'mida_finance_'.$name;
             $this->assertSame('InnoDB', DB::selectOne('SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?', [$table])->ENGINE);
             $this->assertSame(0, (int) DB::selectOne("SELECT COUNT(*) AS n FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = ? AND CONSTRAINT_TYPE = 'FOREIGN KEY'", [$table])->n);

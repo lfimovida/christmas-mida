@@ -67,6 +67,7 @@ class MidaMeetingController extends Controller
 
         $finance = $summary->aggregate($summary->month(MidaMeeting::query(), $month));
         $finance['reconciliation'] = app(FinancialReconciliation::class)->preview($finance)['result'];
+        $finance['history'] = app(FinancialReconciliation::class)->history($finance['from'], $finance['until']);
 
         return $finance;
     }

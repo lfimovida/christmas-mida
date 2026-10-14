@@ -22,6 +22,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->singleton(
+            \App\Services\MidaMeet\Finance\FinancialAlertDelivery::class,
+            \App\Services\MidaMeet\Finance\EmailSettingsFinancialAlertDelivery::class,
+        );
         // O canal `mail` das notificações com o reenvio dos financiamentos
         // quando o relay recusa a GC como remetente (GcSenderFallback). O
         // ChannelManager resolve o MailChannel pelo container, por isso o
