@@ -26,6 +26,43 @@ final class MidaMeetingFinanceTest extends TestCase
         return new Tariff('synthetic', $service, 'fixture', $unit, 'EUR', $price, provenance: 'fixture', version: $version);
     }
 
+    public function test_terminal_recall_period_is_priceable_monthly_without_assigning_dates_to_old_generations(): void
+    {
+        $session = ['session' => 'generation-fixture', 'variant' => 'web_gpu', 'recall_seconds' => 60,
+            'stt_seconds' => 0, 'tts_chars' => 0, 'llm_tokens' => 0, 'operations' => []];
+        $meeting = $this->meeting(['sessions' => [$session]]);
+        MeetingFinance::provision(new Tariff('recall', 'bot', 'web_gpu', 'second', 'EUR', '0.01', provenance: 'fixture'));
+        $ledger = new MeetingFinance;
+        $first = $ledger->capture($meeting);
+        $meeting->forceFill(['started_at' => \Carbon\Carbon::parse('2026-10-14T08:00:00Z')->setTimezone(config('app.timezone')),
+            'ended_at' => \Carbon\Carbon::parse('2026-10-14T08:01:00Z')->setTimezone(config('app.timezone'))])->save();
+        $dated = $ledger->capture($meeting->fresh());
+        $this->assertNotSame($first->id, $dated->id, 'new observed bounds must create a new immutable calculation');
+        $summary = new \App\Services\MidaMeet\Finance\FinancialSummary;
+        $month = $summary->month(MidaMeeting::query(), '2026-10');
+        $this->assertSame('estimated', $month['cost_status']);
+        $this->assertSame(['EUR' => '0.60'], $month['totals']);
+        $meeting->forceFill(['usage' => ['sessions' => [array_replace($session, ['session' => 'old-generation', 'recall_seconds' => 30]), $session]]])->save();
+        $ledger->capture($meeting->fresh());
+        $month = $summary->month(MidaMeeting::query(), '2026-10');
+        $this->assertSame('partial', $month['cost_status']);
+        $this->assertSame(['EUR' => '0.60'], $month['totals']);
+        $this->assertContains('unknown_period', array_column($month['unknown'], 'reason'));
+    }
+
+    public function test_recall_crossing_months_remains_unsegmented_instead_of_being_prorated(): void
+    {
+        $meeting = $this->meeting(['sessions' => [['session' => 'generation-fixture', 'variant' => 'web_gpu',
+            'recall_seconds' => 3600, 'stt_seconds' => 0, 'tts_chars' => 0, 'llm_tokens' => 0, 'operations' => []]]]);
+        $meeting->forceFill(['started_at' => \Carbon\Carbon::parse('2026-10-31T23:30:00Z')->setTimezone(config('app.timezone')),
+            'ended_at' => \Carbon\Carbon::parse('2026-11-01T00:30:00Z')->setTimezone(config('app.timezone'))])->save();
+        MeetingFinance::provision(new Tariff('recall', 'bot', 'web_gpu', 'second', 'EUR', '0.01', provenance: 'fixture'));
+        (new MeetingFinance)->capture($meeting);
+        $month = (new \App\Services\MidaMeet\Finance\FinancialSummary)->month(MidaMeeting::query(), '2026-10');
+        $this->assertSame([], $month['totals']);
+        $this->assertContains('unsegmented_period', array_column($month['unknown'], 'reason'));
+    }
+
     public function test_capture_is_idempotent_and_keeps_unknown_components_visible(): void
     {
         $m = $this->meeting(['sessions' => [['session' => 'generation-fixture', 'operations' => ['tts' => ['provider' => 'synthetic', 'service' => 'tts', 'model' => 'fixture', 'unit' => 'character', 'chars' => 100], 'recall' => ['provider' => 'synthetic', 'service' => 'recall', 'model' => 'fixture', 'unit' => 'second', 'seconds' => 60]]]]]);

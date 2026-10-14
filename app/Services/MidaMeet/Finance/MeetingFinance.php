@@ -56,7 +56,7 @@ final class MeetingFinance
             if (isset($usage['session']) && $usage['session'] !== $locked->generation) {
                 throw new \InvalidArgumentException('Financial session mismatch');
             }
-            $hash = hash('sha256', json_encode($usage, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
+            $hash = hash('sha256', json_encode([$usage, $this->recallPeriod($locked)], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR));
             $tariffs = MidaTariff::query()->orderBy('id')->get()->map(fn ($t) => $t->tariff())->all();
             $tariffHash = hash('sha256', json_encode(array_map(fn ($tariff) => $tariff->snapshot(), $tariffs), JSON_THROW_ON_ERROR));
             $existing = MidaMeetingQuote::where('meeting_id', $locked->id)->where('generation', $locked->generation)->where('usage_hash', $hash)->where('tariff_hash', $tariffHash)->first();
@@ -145,6 +145,16 @@ final class MeetingFinance
         return array_map(fn ($key) => $measurement[$key] ?? null, ['meeting_id', 'generation', 'operation', 'component', 'provider', 'service', 'model', 'unit']);
     }
 
+    private function recallPeriod(MidaMeeting $meeting): array
+    {
+        if (! $meeting->isFinished() || ! $meeting->started_at || ! $meeting->ended_at || $meeting->started_at >= $meeting->ended_at) {
+            return [];
+        }
+
+        return ['from' => $meeting->started_at->copy()->utc()->format('Y-m-d\TH:i:s.u\Z'),
+            'until' => $meeting->ended_at->copy()->utc()->format('Y-m-d\TH:i:s.u\Z')];
+    }
+
     private function measurements(MidaMeeting $meeting): array
     {
         $out = [];
@@ -206,6 +216,7 @@ final class MeetingFinance
                 'quantity' => isset($session['recall_seconds']) ? (string) $session['recall_seconds'] : null,
                 'currency' => '', 'estimated' => true, 'complete' => ! in_array('recall_seconds', $session['unknown'] ?? []),
                 'provenance' => 'worker_duration_estimate',
+                ...($generation === $meeting->generation ? $this->recallPeriod($meeting) : []),
             ];
         }
 

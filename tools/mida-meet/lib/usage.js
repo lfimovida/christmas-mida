@@ -136,13 +136,14 @@ export class UsageLedger {
     startAudio() {
         this.state.audio_open = true;
         this.audioFrom = new Date(this.now()).toISOString();
-        addOperation(this.state, 'stt', { calls: 1, provider: 'azure_speech', service: 'stt', unit: 'second', from: this.audioFrom, until: this.audioFrom }); this.persist();
+        // Internal billing dimension for the streaming recognizer; not a provider SKU or price.
+        addOperation(this.state, 'stt', { calls: 1, provider: 'azure_speech', service: 'stt', model: 'streaming', unit: 'second', from: this.audioFrom, until: this.audioFrom }); this.persist();
     }
 
     audio(seconds) {
         if (!valid(seconds)) return;
         this.state.stt_seconds = (this.state.stt_seconds || 0) + seconds;
-        addOperation(this.state, 'stt', { calls: 0, seconds, provider: 'azure_speech', service: 'stt', unit: 'second', from: this.audioFrom, until: new Date(this.now()).toISOString() });
+        addOperation(this.state, 'stt', { calls: 0, seconds, provider: 'azure_speech', service: 'stt', model: 'streaming', unit: 'second', from: this.audioFrom, until: new Date(this.now()).toISOString() });
         if (this.now() - this.lastAudioSave >= 1000) { this.lastAudioSave = this.now(); this.persist(); }
     }
 

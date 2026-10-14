@@ -15,6 +15,7 @@ test('financial intervals use observed clocks and survive restart without invent
     f.clock(3000);
     ledger.audio(1); ledger.stopAudio();
     const operations = Object.values(f.ledger().snapshot().operations);
+    assert.equal(operations.find(item => item.service === 'stt').model, 'streaming', 'measured streaming STT must have a priceable dimension');
     const answer = operations.find((item) => item.operation === 'answer');
     assert.equal(answer.from, '1970-01-01T00:00:01.000Z');
     assert.equal(answer.until, '1970-01-01T00:00:02.000Z');
