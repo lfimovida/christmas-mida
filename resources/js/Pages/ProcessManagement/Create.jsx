@@ -51,6 +51,46 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
     const addPartner = () => setData("partners", [...data.partners, { ...emptyPartner }]);
     const removePartner = (index) => setData("partners", data.partners.filter((_, i) => i !== index));
 
+    // Switching between a private and a company type never drops a person: the
+    // 2º titular becomes managing partner 2, and back again. Partner 1 already
+    // shares the client_* fields.
+    const changeFinancingType = (value) => {
+        const toCompany = isCompanyFinancingType(value);
+        if (toCompany === isCompany) {
+            setData("financing_type", value);
+            return;
+        }
+        if (toCompany) {
+            const second = { name: data.second_holder_name, birth_date: data.second_holder_birth_date, email: data.second_holder_email, phone: data.second_holder_phone };
+            const hasSecond = hasSecondHolder && Object.values(second).some((v) => v);
+            setHasSecondHolder(false);
+            setData((d) => ({
+                ...d,
+                financing_type: value,
+                has_second_holder: false,
+                second_holder_name: "", second_holder_birth_date: "", second_holder_email: "", second_holder_phone: "",
+                partners: hasSecond ? [second, ...d.partners] : d.partners,
+            }));
+            return;
+        }
+        const [first, ...rest] = data.partners;
+        if (first && !hasSecondHolder) {
+            setHasSecondHolder(true);
+            setData((d) => ({
+                ...d,
+                financing_type: value,
+                has_second_holder: true,
+                second_holder_name: first.name, second_holder_birth_date: first.birth_date,
+                second_holder_email: first.email, second_holder_phone: first.phone,
+                // The others stay in the form state (not sent for a private type)
+                // and come back if the company type is chosen again.
+                partners: rest,
+            }));
+            return;
+        }
+        setData("financing_type", value);
+    };
+
     // Filter users based on search query
     const filteredUsers = useMemo(() => {
         if (!users || users.length === 0) {
@@ -310,8 +350,36 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                             </div>
                         )}
 
+                        {/* Financing type first: it decides which people the form asks
+                            for (client + 2º titular, or company + managing partners). */}
+                        <div>
+                            <h3 className="text-primary font-bold text-lg mb-4">Tipo de Financiamento</h3>
+                            <select
+                                id="financing_type"
+                                aria-label="Tipo de Financiamento"
+                                value={data.financing_type}
+                                onChange={(e) => changeFinancingType(e.target.value)}
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
+                            >
+                                <option value="">— Selecionar —</option>
+                                {typeOptions.map((t) => (
+                                    <option key={t.value} value={t.value}>{t.label}</option>
+                                ))}
+                            </select>
+                            <InputError message={errors.financing_type} />
+                            {isCompany && (
+                                <p className="mt-2 text-xs text-gray-600">
+                                    Crédito a empresa: preenche abaixo os dados da empresa e os sócios-gerentes.
+                                    Cada sócio-gerente recebe o seu pedido de RGPD. O pedido de documentos fica
+                                    em pausa até haver a lista do banco.
+                                </p>
+                            )}
+                        </div>
+
+                        {isCompany && companySections}
+
                         {/* Client Information — on a company process the client is the
-                            company and these fields become managing partner 1, below. */}
+                            company and these fields become managing partner 1, above. */}
                         {!isCompany && (
                         <div>
                             <h3 className="text-primary font-bold text-lg mb-4">Informações do Cliente</h3>
@@ -414,30 +482,6 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
 
                                 <div>
                                     <label className="block text-sm font-bold text-gray-700 mb-2">
-                                        Tipo de Financiamento
-                                    </label>
-                                    <select
-                                        value={data.financing_type}
-                                        onChange={(e) => setData('financing_type', e.target.value)}
-                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
-                                    >
-                                        <option value="">— Selecionar —</option>
-                                        {typeOptions.map((t) => (
-                                            <option key={t.value} value={t.value}>{t.label}</option>
-                                        ))}
-                                    </select>
-                                    <InputError message={errors.financing_type} />
-                                    {isCompany && (
-                                        <p className="mt-2 text-xs text-gray-600">
-                                            Crédito a empresa: preenche abaixo os dados da empresa e os sócios-gerentes.
-                                            Cada sócio-gerente recebe o seu pedido de RGPD. O pedido de documentos fica
-                                            em pausa até haver a lista do banco.
-                                        </p>
-                                    )}
-                                </div>
-
-                                <div>
-                                    <label className="block text-sm font-bold text-gray-700 mb-2">
                                         Valor de Entrada (€)
                                     </label>
                                     <TextInput
@@ -500,8 +544,6 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 </div>
                             </div>
                         </div>
-
-                        {isCompany && companySections}
 
                         {/* 2nd Titular Section */}
                         {!isCompany && (
