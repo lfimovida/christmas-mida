@@ -32,3 +32,13 @@ Recall, Azure, real knowledge documents, MP3/viseme/avatar assets, recordings, t
 ## Qualification evidence
 
 Attach the static check output, focused offline worker tests, Laravel/worker/frontend test results from the relevant release, image digest, mount/backup evidence, queue/scheduler health and rollback rehearsal. Keep customer data and real provider responses out of the qualification fixtures.
+
+## Offline platform/browser rehearsal
+
+`scripts/test-platform-integration.mjs` runs the actual Laravel HTTP kernel, database queue, worker API and installed Playwright-compatible browser against synthetic providers. Run it from the repository with `LF_MIDA_INTEGRATED_OFFLINE=1` and an installed test browser (`MIDA_TEST_BROWSER_EXECUTABLE`); it never downloads a browser. `MIDA_TEST_PHP` selects the PHP executable. The defaults match the Windows qualification workstation.
+
+Use an isolated worktree without `.env`, `.env.testing` or cached application configuration. The harness refuses those files and verifies `APP_ENV=testing`, MySQL `test_lf_seguros` on loopback port 3416 and its actual data directory `.local-validation/mysql-data` before rebuilding the private schema. Never point it at an existing development database. It uses only synthetic credentials/accounts/tariffs, array mail and fake notifications. Installed PHP/Node/browser dependencies and the built frontend must already exist.
+
+Ports 8431–8434 must be free. Separate UI and callback PHP processes reproduce a server worker pool on Windows; the CLI server cannot serve simultaneous requests. Each run uses a fresh worker directory, then restarts that same directory to check pending callback recovery. Results, screenshots, provider fixtures and private copied artifacts remain in ignored `.local-validation/integrated`. The recording is a transfer fixture, not a playable Zoom recording. Original copied bytes are checked against SHA-256 receipts; the downloaded minutes are checked against Laravel's normalized text.
+
+The rehearsal checks concurrent creation/mute/transcription/minutes, signed synthetic audio streams, real 2D/3D MP3/viseme playback, restart without duplicate bots/events, copies/ACK/release, financial states/reconciliation/correction and role isolation. It does not prove real knowledge answers, provider billing/credits, participant consent or deployed volumes/backups. Keep those acceptance gates open. Confirm the intended production queue driver and supervise its workers separately; a local database queue is not evidence of a running production queue.
