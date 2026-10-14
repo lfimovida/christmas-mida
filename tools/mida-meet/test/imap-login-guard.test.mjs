@@ -29,6 +29,9 @@ function fixture(t) {
 
 for (const [name, error] of [
     ['authenticationFailed', rejected()],
+    ...['AUTHENTICATIONFAILED', 'AUTHORIZATIONFAILED', 'EXPIRED', 'UNAVAILABLE'].map(code => [
+        `${code} before AUTH with connection error`, Object.assign(new Error(`NO [${code}] refusal`), { serverResponseCode: code, code: 'ECONNRESET' }),
+    ]),
     ['UNAVAILABLE before AUTH', Object.assign(new Error('NO [UNAVAILABLE] server refusal'), { serverResponseCode: 'UNAVAILABLE' })],
     ['tagged NO during AUTH', Object.assign(new Error('NO'), { responseStatus: 'NO' })],
     ['tagged BAD during AUTH', Object.assign(new Error('BAD'), { responseStatus: 'BAD' })],

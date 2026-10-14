@@ -7,7 +7,7 @@ const DELAYS = [5, 15, 30, 60].map((minutes) => minutes * 60000);
 const REASONS = ['ready', 'authentication-refused', 'authentication-outcome-unknown', 'legacy-block', 'connection-failed', 'poll-ok'];
 const digest = (value) => /^[a-f0-9]{64}$/.test(value);
 const connectionFailure = (e) => ['ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'ETIMEDOUT', 'ETIMEOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(e?.code);
-const refusal = (e) => e?.authenticationFailed || /AUTHENTICATIONFAILED|UNAVAILABLE|\bauth(?:entication)?\b.*(?:fail|refus|denied)|invalid credentials/i.test([e?.serverResponseCode, e?.responseStatus, e?.responseText, e?.response, e?.message].join(' '));
+const refusal = (e) => e?.authenticationFailed || /AUTHENTICATIONFAILED|AUTHORIZATIONFAILED|EXPIRED|UNAVAILABLE|\bauth(?:entication)?\b.*(?:fail|refus|denied)|invalid credentials/i.test([e?.serverResponseCode, e?.responseStatus, e?.responseText, e?.response, e?.message].join(' '));
 
 export class ImapLoginGuard {
     constructor(dataDir, { now = Date.now, io = fs, log = (status) => console.log('[imap]', JSON.stringify(status)) } = {}) {
