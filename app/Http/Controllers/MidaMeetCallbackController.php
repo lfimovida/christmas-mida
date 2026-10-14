@@ -225,28 +225,32 @@ class MidaMeetCallbackController extends Controller
     public static function composeMinutes(string $minutes, array $decisions, array $tasks): string
     {
         $text = trim($minutes);
-        $line = function ($item): string {
+        $line = function ($item, bool $task): string {
             if (is_array($item)) {
                 $parts = [trim((string) ($item['text'] ?? ''))];
-                if (! empty($item['owner'])) {
-                    $parts[] = 'responsável: '.trim((string) $item['owner']);
-                }
-                if (! empty($item['due'])) {
-                    $parts[] = 'prazo: '.trim((string) $item['due']);
+                if ($task) {
+                    $parts[] = 'Responsável: '.(trim((string) ($item['owner'] ?? '')) ?: 'Por definir');
+                    $parts[] = 'Prazo: '.(trim((string) ($item['due'] ?? '')) ?: 'Por definir');
                 }
 
                 return $parts[0] === '' ? '' : implode(' — ', $parts);
             }
 
-            return is_scalar($item) ? trim((string) $item) : '';
+            $value = is_scalar($item) ? trim((string) $item) : '';
+
+            return $value !== '' && $task ? $value.' — Responsável: Por definir — Prazo: Por definir' : $value;
         };
 
         foreach (['Decisões' => $decisions, 'Tarefas' => $tasks] as $heading => $items) {
-            $items = array_values(array_filter(array_map($line, $items), function (string $i) use ($text) {
-                return $i !== '' && ! str_contains($text, explode(' — ', $i)[0]);
-            }));
+            preg_match('/(?:^|\n)\h*#{0,6}\h*'.preg_quote($heading, '/').'\h*\R(.*?)(?=\R\h*#{1,6}\h|\z)/su', $text, $section);
+            $existing = $section[1] ?? '';
+            $items = array_values(array_unique(array_filter(array_map(fn ($item) => $line($item, $heading === 'Tarefas'), $items), function (string $i) use ($existing) {
+                $description = preg_quote(explode(' — ', $i)[0], '/');
+
+                return $i !== '' && ! preg_match('/^\h*[-*]\h+'.$description.'(?:\h*—|\h*$)/mu', $existing);
+            })));
             if ($items !== []) {
-                $text .= "\n\n{$heading}\n".implode("\n", array_map(fn ($i) => "- {$i}", $items));
+                $text .= "\n\n## {$heading}\n".implode("\n", array_map(fn ($i) => "- {$i}", $items));
             }
         }
 

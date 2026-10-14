@@ -41,7 +41,7 @@ test('Show: polling ao /estado enquanto a reunião não terminou, e os artefacto
     assert.ok(show.includes('meeting.artifacts?.[kind] ?'), 'o link só aparece quando o ficheiro existe');
     assert.ok(show.includes('Mostrar mais') && show.includes('hasMore && meeting.is_finished'));
     assert.ok(show.includes('maxLength={sayMax}'));
-    assert.ok(show.includes('Decisões da Mida'));
+    assert.ok(show.includes('Decisões e intervenções relevantes') && show.includes('Diagnóstico técnico'));
     assert.ok(show.includes('estimado') && show.includes('medido localmente'), 'o consumo distingue estimativas de medições locais');
 });
 
@@ -57,17 +57,17 @@ test('Index: formulário de envio e as três listas', () => {
     }
 });
 
-test('Menu: «Reuniões da Mida» só com routeAccess.midaMeetings, nos dois menus', () => {
+test('Área Mida: «Reuniões da Mida» só com routeAccess.midaMeetings, fora do dropdown', () => {
     assert.ok(layout.includes('const showMidaMeetings = !!routeAccess?.midaMeetings;'));
-    const entries = layout.split('{showMidaMeetings && (').length - 1;
-    assert.strictEqual(entries, 2, 'o item tem de estar no menu do telemóvel e no do computador');
-    assert.strictEqual(layout.split('Reuniões da Mida\n').length - 1, 2);
+    assert.strictEqual(layout.split('{showMidaMeetings && (').length - 1, 1);
+    assert.ok(layout.includes('aria-label="Área Mida"'));
+    assert.strictEqual(layout.split('Reuniões da Mida').length - 1, 2);
 });
 
-test('financial navigation has an independent permission in mobile and desktop menus', () => {
+test('financial navigation has an independent permission in the Área Mida strip', () => {
     assert.ok(layout.includes('const showMidaMeetingFinance = !!routeAccess?.midaMeetingFinance;'));
-    assert.strictEqual(layout.split('{showMidaMeetingFinance && (').length - 1, 2);
-    assert.strictEqual(layout.split('href={route("mida-meetings.finance")}').length - 1, 2);
+    assert.strictEqual(layout.split('{showMidaMeetingFinance && (').length - 1, 1);
+    assert.strictEqual(layout.split('href={route("mida-meetings.finance")}').length - 1, 1);
 });
 
 test('lib: eventos sem repetidos e por ordem; polling só antes do fim; consumo rotulado', async () => {

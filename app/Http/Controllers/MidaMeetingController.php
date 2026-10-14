@@ -11,6 +11,7 @@ use App\Services\MidaMeet\Finance\FinancialSummary;
 use App\Services\MidaMeet\Finance\FinancialReconciliation;
 use App\Services\MidaMeet\MeetingArtifacts;
 use App\Services\MidaMeet\MeetingLock;
+use App\Services\MidaMeet\MeetingPdf;
 use App\Services\MidaMeet\WorkerClient;
 use App\Services\MidaMeet\WorkerUnavailable;
 use App\Support\ReleaseClientEarly;
@@ -272,7 +273,7 @@ class MidaMeetingController extends Controller
     }
 
     /** GET …/artefactos/{kind} — a cópia da plataforma, senão o worker. */
-    public function artifact(Request $request, string $uuid, string $kind, MeetingArtifacts $artifacts): StreamedResponse|\Symfony\Component\HttpFoundation\Response
+    public function artifact(Request $request, string $uuid, string $kind, MeetingArtifacts $artifacts, MeetingPdf $pdf): StreamedResponse|\Symfony\Component\HttpFoundation\Response
     {
         $meeting = $this->find($uuid);
         $this->authorizeMeeting('artifacts', $meeting);
@@ -287,6 +288,12 @@ class MidaMeetingController extends Controller
         $base = Str::slug($meeting->title) ?: 'reuniao';
 
         if ($kind === 'minutes' && $meeting->minutes !== null) {
+            if ($request->boolean('pdf')) {
+                return response($pdf->render($meeting, 'minutes', $meeting->minutes), 200, [
+                    'Content-Type' => 'application/pdf',
+                    'Content-Disposition' => 'attachment; filename="'.$base.'-ata.pdf"',
+                ]);
+            }
             return response()->streamDownload(fn () => print ($meeting->minutes), "{$base}-ata.txt", [
                 'Content-Type' => 'text/plain; charset=UTF-8',
             ]);
@@ -295,6 +302,12 @@ class MidaMeetingController extends Controller
         $column = $kind === 'recording' ? 'recording_path' : ($kind === 'transcript' ? 'transcript_path' : null);
         $disk = Storage::disk(MeetingArtifacts::DISK);
         if ($column && $meeting->{$column} && $disk->exists($meeting->{$column})) {
+            if ($request->boolean('pdf') && $kind === 'transcript') {
+                return response($pdf->render($meeting, 'transcript', $disk->get($meeting->{$column})), 200, [
+                    'Content-Type' => 'application/pdf',
+                    'Content-Disposition' => 'attachment; filename="'.$base.'-transcricao.pdf"',
+                ]);
+            }
             $ext = pathinfo($meeting->{$column}, PATHINFO_EXTENSION);
 
             return $disk->download($meeting->{$column}, "{$base}-{$kind}.{$ext}");
@@ -315,6 +328,15 @@ class MidaMeetingController extends Controller
         $type = (string) ($upstream->header('Content-Type') ?: 'application/octet-stream');
         $ext = $kind === 'recording' ? 'mp4' : (str_contains($type, 'json') ? 'json' : 'txt');
         $body = $upstream->toPsrResponse()->getBody();
+
+        if ($request->boolean('pdf') && in_array($kind, ['minutes', 'transcript'], true)) {
+            $suffix = $kind === 'minutes' ? 'ata' : 'transcricao';
+
+            return response($pdf->render($meeting, $kind, $body->getContents()), 200, [
+                'Content-Type' => 'application/pdf',
+                'Content-Disposition' => 'attachment; filename="'.$base.'-'.$suffix.'.pdf"',
+            ]);
+        }
 
         return response()->streamDownload(function () use ($body) {
             while (! $body->eof()) {

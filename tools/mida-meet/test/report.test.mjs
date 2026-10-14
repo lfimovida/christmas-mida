@@ -1,9 +1,20 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as h from '../test-support/harness.mjs';
-import { bestTranscript, generateReport } from '../lib/report.js';
+import { bestTranscript, generateReport, reportMarkdown } from '../lib/report.js';
 
 let n = 1300;
+
+test('minutes formatting preserves Unicode and declares missing task owner and deadline without changing content', () => {
+    const report = { titulo: 'São João', generatedAt: '2026-10-14T12:00:00Z', source: 'fixture', participantes: ['Participante sintético'], resumo: 'Conteúdo original preservado.', decisoes: ['Ação aprovada'], tarefas: [{ tarefa: 'Rever documentação', responsavel: null, prazo: null }], questoes_em_aberto: [] };
+    const original = structuredClone(report);
+    const text = reportMarkdown(report, { title: 'Reunião sintética' });
+    assert.match(text, /Participante sintético/);
+    assert.match(text, /Responsável: Por definir — Prazo: Por definir/);
+    assert.match(text, /Conteúdo original preservado/);
+    assert.equal(text.match(/Ação aprovada/g).length, 1);
+    assert.deepEqual(report, original);
+});
 const finalSegment = (line, name = line.speaker) => ({ participant: { name }, words: line.text.split(' ').map((text) => ({ text, start_timestamp: { relative: line.rel }, end_timestamp: { relative: line.end ?? line.rel + 5 } })) });
 const lines = [0, 900, 1800, 2700, 3600, 4500].map((rel, i) => ({ rel, end: rel + 5, speaker: 'Ana', text: `Ficou decidido preservar o tema sintético número ${i}.` }));
 function transcript(live = lines, final = [], realtime = []) {

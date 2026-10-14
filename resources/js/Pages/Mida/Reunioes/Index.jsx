@@ -46,7 +46,7 @@ function MeetingList({ title, items, empty }) {
 }
 
 export default function MidaReunioesIndex({ auth, finance = null, live = [], scheduled = [], finished = [], workerConfigured = false, platforms = [], variants = [] }) {
-    const { flash } = usePage().props;
+    const { flash, routeAccess = {} } = usePage().props;
     const form = useForm({
         title: "",
         platform: platforms[0]?.value ?? "zoom",
@@ -164,7 +164,7 @@ export default function MidaReunioesIndex({ auth, finance = null, live = [], sch
                                     onChange={(e) => e.target.value && router.get(route("mida-meetings.index"), { month: e.target.value }, { preserveScroll: true })} />
                             </label>
                         )}
-                        <MeetingCosts finance={finance} title="Estimativa mensal de custos" />
+                        <MeetingCosts finance={finance} compact title="Resumo mensal de custos" financeLink={!!routeAccess.midaMeetingFinance} />
                         <MeetingList title="A decorrer" items={live} empty="Nenhuma reunião a decorrer." />
                         <MeetingList title="Agendadas" items={scheduled} empty="Nenhuma reunião agendada." />
                         <MeetingList title="Terminadas" items={finished} empty="Ainda não há reuniões terminadas." />

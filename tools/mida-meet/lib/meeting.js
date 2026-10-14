@@ -286,7 +286,7 @@ export class Meeting {
     }
 
     sendState() {
-        const { participants, avatars, stt, last_event_at, minutes_status, uuid, ...body } = this.state();
+        const { avatars, stt, last_event_at, minutes_status, uuid, ...body } = this.state();
         this.outbox.send('state', { generation: this.meta.generation || null, ...body });
     }
 
@@ -296,7 +296,14 @@ export class Meeting {
         const ev = msg.event;
         const d = msg.data?.data || {};
         const p = d.participant;
-        if (p?.id != null && p.name) this.participants.set(String(p.id), p.name);
+        const participantId = p?.id != null ? String(p.id) : null;
+        const previousName = participantId ? this.participants.get(participantId) : null;
+        const participantChanged = !!(participantId && p.name && previousName !== p.name);
+        if (participantChanged) {
+            this.participants.set(participantId, p.name);
+            this.save();
+            this.sendState();
+        }
         const rel = d.timestamp?.relative;
         if (typeof rel === 'number') this.lastRel = Math.max(this.lastRel, rel);
         if (!this.recordingLive) {
@@ -317,7 +324,7 @@ export class Meeting {
             }
             case 'participant_events.join':
             case 'participant_events.leave':
-                if (ev.endsWith('join') && p) this.save();
+                if (p && !participantChanged) { this.save(); this.sendState(); }
                 return;
             case 'participant_events.chat_message':
                 store.append(this.sid, 'chat.jsonl', { rel, speaker: p?.name, text: d.data?.text });

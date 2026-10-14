@@ -121,7 +121,8 @@ export function reportMarkdown(r, meta) {
     if (!r || !['participantes', 'decisoes', 'tarefas', 'questoes_em_aberto'].every((key) => Array.isArray(r[key]))) throw new Error('minutes artifact unavailable');
     const li = (xs) => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : '- (nenhuma)');
     const tasks = r.tarefas.length
-        ? r.tarefas.map((t) => `- ${t.tarefa} — ${t.responsavel || 'responsável por definir'}${t.prazo ? ` (prazo: ${t.prazo})` : ''}`).join('\n')
+        ? r.tarefas.map((t) => `- ${t.tarefa} — Responsável: ${t.responsavel || 'Por definir'} — Prazo: ${t.prazo || 'Por definir'}`).join('\n')
         : '- (nenhuma)';
-    return `# Ata — ${r.titulo}\n\nReunião: ${meta.title || meta.meetingUrl}\nGerada: ${r.generatedAt} (fonte: ${r.source})\n\n## Participantes\n${li(r.participantes)}\n\n## Resumo\n${r.resumo}\n\n## Decisões\n${li(r.decisoes)}\n\n## Tarefas\n${tasks}\n\n## Questões em aberto\n${li(r.questoes_em_aberto)}\n`;
+    const generated = r.generatedAt ? new Date(r.generatedAt).toLocaleString('pt-PT', { timeZone: 'Europe/Lisbon' }) : 'data desconhecida';
+    return `# Ata — ${r.titulo}\n\nReunião: ${meta.title || meta.meetingUrl}\nGerada: ${generated} (fonte: ${r.source})\n\n## Participantes\n${li(r.participantes)}\n\n## Resumo\n${r.resumo}\n\n## Decisões\n${li(r.decisoes)}\n\n## Tarefas\n${tasks}\n\n## Questões em aberto\n${li(r.questoes_em_aberto)}\n`;
 }

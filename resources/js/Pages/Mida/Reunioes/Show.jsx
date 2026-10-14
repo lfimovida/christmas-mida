@@ -3,11 +3,12 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import DangerButton from "@/Components/DangerButton";
 import MeetingCosts from "@/Components/Mida/MeetingCosts";
+import MeetingMinutes from "@/Components/Mida/MeetingMinutes";
 import { handleToast } from "@/Components/toast";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { KIND_LABELS, eventTime, meetingDate, mergeEvents, pollInterval, statusClass, usageRows } from "@/lib/midaMeetings";
+import { KIND_LABELS, eventTime, meetingDate, meetingEvents, meetingSpeakers, mergeEvents, pollInterval, statusClass, usageRows } from "@/lib/midaMeetings";
 
 // LF-100512 — uma reunião da Mida: estado, comandos (Silenciar/Ativar som,
 // Sugestões, Tirar da reunião, Dizer, Simular), transcrição e decisões ao vivo
@@ -87,8 +88,8 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
     };
 
     const controlsDisabled = busy || meeting.is_finished || !workerConfigured;
-    const transcript = events.filter((e) => e.kind !== "decision");
-    const decisions = events.filter((e) => e.kind === "decision");
+    const { transcript, interventions, diagnostics } = meetingEvents(events);
+    const speakers = meetingSpeakers(meeting.participants, events);
 
     return (
         <>
@@ -201,7 +202,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                 ) : (
                                     <ol className="space-y-2 max-h-[520px] overflow-y-auto text-sm">
                                         {transcript.map((e) => (
-                                            <li key={e.id} className={e.kind === "mida_said" ? "text-primary" : e.kind === "error" ? "text-red-700" : "text-gray-800"}>
+                                            <li key={e.id} className="text-gray-800">
                                                 <span className="text-xs text-gray-400 mr-2">{eventTime(e.at)}</span>
                                                 <span className="font-semibold mr-1">
                                                     {e.kind === "transcript" ? (e.speaker || "Participante") : KIND_LABELS[e.kind]}:
@@ -220,24 +221,34 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                             <div className="space-y-6">
                                 <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Participantes">
                                     <h2 className="text-lg font-bold text-primary mb-3">Participantes</h2>
-                                    {meeting.participants?.length ? (
+                                    <h3 className="text-sm font-semibold mb-2">Identificados pela fonte da reunião</h3>
+                                    {speakers.identified.length ? (
                                         <ul className="text-sm text-gray-800 list-disc pl-5">
-                                            {meeting.participants.map((p, i) => <li key={`${p}-${i}`}>{p}</li>)}
+                                            {speakers.identified.map((p) => <li key={p}>{p}</li>)}
                                         </ul>
                                     ) : (
-                                        <p className="text-sm text-gray-500">Sem participantes conhecidos.</p>
+                                        <p className="text-sm text-gray-500">A fonte ainda não identificou participantes.</p>
                                     )}
+                                    <p className="text-xs text-gray-500 mt-2">Os nomes comunicados pela fonte não verificam a identidade das pessoas.</p>
+                                    {speakers.unassociated.length > 0 && (
+                                        <>
+                                            <h3 className="text-sm font-semibold mt-4 mb-2">Oradores ainda não associados</h3>
+                                            <ul className="text-sm list-disc pl-5">{speakers.unassociated.map((name) => <li key={name}>{name}</li>)}</ul>
+                                            <p className="text-xs text-gray-500 mt-2">Nomes da transcrição carregada, sem associação confirmada pela fonte.</p>
+                                        </>
+                                    )}
+                                    {speakers.unknown && <p className="text-sm text-gray-500 mt-3">Há intervenções sem orador identificado.</p>}
                                 </section>
-                                <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Decisões da Mida">
-                                    <h2 className="text-lg font-bold text-primary mb-3">Decisões da Mida</h2>
-                                    {decisions.length === 0 ? (
-                                        <p className="text-sm text-gray-500">Nenhuma decisão registada.</p>
+                                <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Decisões e intervenções relevantes">
+                                    <h2 className="text-lg font-bold text-primary mb-3">Decisões e intervenções relevantes</h2>
+                                    {interventions.length === 0 ? (
+                                        <p className="text-sm text-gray-500">Ainda sem decisões ou intervenções relevantes. As decisões identificadas na ata aparecem abaixo quando esta estiver disponível.</p>
                                     ) : (
                                         <ul className="space-y-2 text-sm">
-                                            {decisions.map((e) => (
+                                            {interventions.map((e) => (
                                                 <li key={e.id}>
                                                     <span className="text-xs text-gray-400 mr-2">{eventTime(e.at)}</span>
-                                                    {e.text}
+                                                    <span className="font-semibold">{e.kind === "mida_said" ? "Mida: " : "Decisão registada: "}</span>{e.text}
                                                     {e.confidence !== null && e.confidence !== undefined && (
                                                         <span className="text-xs text-gray-500"> ({Math.round(e.confidence * 100)}%)</span>
                                                     )}
@@ -270,10 +281,10 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     <h2 className="text-lg font-bold text-primary mb-3">Artefactos</h2>
                                     {/* Só o que a plataforma já tem: um link para um ficheiro que falta dava 404. */}
                                     <ul className="text-sm space-y-1">
-                                        {[["minutes", "Descarregar ata"], ["transcript", "Descarregar transcrição"], ["recording", "Descarregar gravação"]].map(([kind, label]) => (
+                                        {[["minutes", "Descarregar ata (PDF)"], ["transcript", "Descarregar transcrição (PDF)"], ["recording", "Descarregar gravação (MP4)"]].map(([kind, label]) => (
                                             <li key={kind}>
                                                 {meeting.artifacts?.[kind] ? (
-                                                    <a className="text-accent hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, kind])}>
+                                                    <a className="text-accent hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, kind]) + (kind === "recording" ? "" : "?pdf=1")}>
                                                         {label}
                                                     </a>
                                                 ) : (
@@ -289,6 +300,16 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                             </div>
                         </div>
 
+                        <details className="bg-white rounded-lg shadow-sm p-5 mb-6">
+                            <summary className="font-semibold text-primary cursor-pointer">Diagnóstico técnico ({diagnostics.length})</summary>
+                            <p className="text-xs text-gray-500 mt-2">Eventos de execução, latências, fallbacks e erros. Não representam decisões da reunião.</p>
+                            {diagnostics.length ? (
+                                <ol className="mt-3 space-y-2 max-h-[360px] overflow-y-auto text-xs">
+                                    {diagnostics.map((event) => <li key={event.id} className={event.kind === "error" ? "text-red-700" : "text-gray-600"}><time className="mr-2">{eventTime(event.at)}</time><span className="font-semibold">{KIND_LABELS[event.kind] || event.kind}: </span>{event.text}</li>)}
+                                </ol>
+                            ) : <p className="text-sm text-gray-500 mt-3">Sem eventos de diagnóstico.</p>}
+                        </details>
+
                         <MeetingCosts finance={finance.userId === auth.user.id ? finance.value : null} />
 
                         <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Ata">
@@ -301,7 +322,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                 )}
                             </div>
                             {meeting.minutes ? (
-                                <pre className="whitespace-pre-wrap font-sans text-sm text-gray-800">{meeting.minutes}</pre>
+                                <MeetingMinutes text={meeting.minutes} participants={speakers.identified} />
                             ) : (
                                 <p className="text-sm text-gray-500">
                                     A ata chega alguns minutos depois do fim da reunião e é enviada por email a quem pediu a reunião.
@@ -310,7 +331,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                             {meeting.previous_minutes && (
                                 <details className="mt-4">
                                     <summary className="text-sm font-semibold text-gray-700 cursor-pointer">Atas de sessões anteriores</summary>
-                                    <pre className="whitespace-pre-wrap font-sans text-sm text-gray-600 mt-2">{meeting.previous_minutes}</pre>
+                                    <MeetingMinutes text={meeting.previous_minutes} />
                                 </details>
                             )}
                         </section>

@@ -130,6 +130,25 @@ try {
     assert.ok(!avatars[0].messages.some(m => /Beta/.test(m.text || '')) && !avatars[1].messages.some(m => /Alfa/.test(m.text || '')));
     await until(() => Promise.all(avatars.map(avatar => avatar.page.locator('body').getAttribute('class'))).then(classes => classes.every(c => !c?.includes('speaking'))), 'MP3 completed');
     pass('signed Recall streams -> synthetic STT -> responses/TTS -> actual 2D/3D avatar browser');
+    assert.ok((await state(a)).meeting.participants.includes('Ana Alfa'));
+    assert.ok((await state(b)).meeting.participants.includes('Bruno Beta'));
+    await a.page.locator('section[aria-label="Participantes"]').getByText('Ana Alfa', { exact: true }).waitFor();
+    assert.doesNotMatch(await a.page.locator('section[aria-label="Decisões e intervenções relevantes"]').innerText(), /\[(?:addressed|answer)\]|LLM \d+ ms/);
+    await a.page.getByRole('button', { name: 'Sugestões: ligadas', exact: true }).click();
+    await until(async () => !(await state(a)).meeting.suggestions_enabled, 'suggestions off');
+    assert.equal((await state(b)).meeting.suggestions_enabled, true);
+    await a.page.getByRole('button', { name: 'Sugestões: desligadas', exact: true }).click();
+    await until(async () => (await state(a)).meeting.suggestions_enabled, 'suggestions on');
+    await a.page.getByPlaceholder('Texto que a Mida diz na reunião').fill('Comando Dizer Alfa sintético.');
+    await a.page.getByRole('button', { name: 'Dizer', exact: true }).click();
+    await b.page.getByPlaceholder('Pergunta simulada (como se alguém falasse)').fill('Mida, validar comandos Beta.');
+    await b.page.getByRole('button', { name: 'Simular', exact: true }).click();
+    await until(async () => (await state(a)).events.some(e => e.kind === 'mida_said' && e.text === 'Comando Dizer Alfa sintético.') && (await state(b)).events.some(e => e.kind === 'transcript' && e.text === 'Mida, validar comandos Beta.'), 'say and simulate through UI');
+    a.page.once('dialog', dialog => dialog.accept());
+    await a.page.getByRole('button', { name: 'Tirar da reunião', exact: true }).click();
+    await until(async () => (await state(a)).events.some(e => e.kind === 'decision' && e.text.startsWith('[leave]')), 'leave command');
+    assert.ok(!(await state(b)).events.some(e => e.kind === 'decision' && e.text.startsWith('[leave]')));
+    pass('updated browser UX: identified speakers, separated diagnostics, suggestions, say, simulate and leave');
     await stop(callbackServer);
     await control('/feed', { uuid: a.uuid, speaker: 'Ana Alfa', text: 'Recuperação Alfa persistente.' });
     await Promise.all([control('/end', { uuid: a.uuid }), control('/end', { uuid: b.uuid })]);
@@ -156,9 +175,11 @@ try {
     assert.match(alfa.meeting.minutes, /Alfa/); assert.doesNotMatch(alfa.meeting.minutes, /Beta/);
     assert.match(beta.meeting.minutes, /Beta/); assert.doesNotMatch(beta.meeting.minutes, /Alfa/);
     await a.page.reload(); await b.page.reload();
+    await a.page.locator('section[aria-label="Ata"] h3').first().waitFor();
+    assert.equal(await a.page.locator('section[aria-label="Ata"] pre').count(), 0);
     for (const meeting of [a, b]) {
         const receipt = receipts.find(row => row.uuid === meeting.uuid);
-        const links = await meeting.page.locator('a').evaluateAll(nodes => nodes.map(node => node.href).filter(href => /\/(recording|transcript|minutes)$/.test(href)));
+        const links = await meeting.page.locator('a').evaluateAll(nodes => nodes.map(node => node.href).filter(href => /\/(recording|transcript|minutes)$/.test(new URL(href).pathname)));
         assert.equal(links.length, 3);
         for (const link of links) {
             const kind = new URL(link).pathname.split('/').at(-1);
@@ -166,9 +187,19 @@ try {
             assert.equal(response.status(), 200);
             const bytes = await response.body();
             assert.equal(receipt.copied_sha256[kind], receipt.artifact_receipts[kind].sha256);
-            if (kind === 'minutes') assert.equal(bytes.toString(), meeting === a ? alfa.meeting.minutes : beta.meeting.minutes);
-            else assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'), receipt.artifact_receipts[kind].sha256);
-            if (kind !== 'recording') assert.ok(!bytes.toString().includes(meeting === a ? 'Beta' : 'Alfa'));
+            if (kind === 'recording') assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'), receipt.artifact_receipts[kind].sha256);
+            else {
+                assert.equal(new URL(link).searchParams.get('pdf'), '1');
+                assert.equal(response.headers()['content-type'], 'application/pdf');
+                assert.equal(bytes.subarray(0, 5).toString(), '%PDF-');
+                fs.writeFileSync(path.join(run, `${kind}-${meeting === a ? 'alfa' : 'beta'}.pdf`), bytes);
+                const raw = await ceo.context.request.get(link.split('?')[0]);
+                assert.equal(raw.status(), 200);
+                const original = await raw.body();
+                if (kind === 'minutes') assert.equal(original.toString(), meeting === a ? alfa.meeting.minutes : beta.meeting.minutes);
+                else assert.equal(crypto.createHash('sha256').update(original).digest('hex'), receipt.artifact_receipts[kind].sha256);
+                assert.ok(!original.toString().includes(meeting === a ? 'Beta' : 'Alfa'));
+            }
         }
     }
     await a.page.screenshot({ path: path.join(run, 'meeting-alfa.png'), fullPage: true });
@@ -200,7 +231,7 @@ try {
     assert.equal(finance.history.alerts.length, 1);
     assert.equal(finance.history.alerts[0].attempts, 1);
     await ceo.page.reload();
-    await ceo.page.getByText(/recall.*Com diferenças/).waitFor();
+    await ceo.page.getByText(/Recall.*Com diferenças/).waitFor();
     await ceo.page.screenshot({ path: path.join(run, 'finance-difference.png'), fullPage: true });
     fs.writeFileSync(path.join(run, 'finance.json'), JSON.stringify(finance, null, 2));
     pass('financial UI: unknown -> partial -> estimated -> synthetic matched/difference; replayed correction holds one alert preparation');

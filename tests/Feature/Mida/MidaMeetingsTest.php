@@ -835,7 +835,7 @@ class MidaMeetingsTest extends TestCase
 
         $meeting->refresh();
         $this->assertStringContainsString("Decisões\n- Aprovar X", $meeting->minutes);
-        $this->assertStringContainsString("Tarefas\n- enviar Y — responsável: André — prazo: 2026-10-15", $meeting->minutes);
+        $this->assertStringContainsString("Tarefas\n- enviar Y — Responsável: André — Prazo: 2026-10-15", $meeting->minutes);
     }
 
     public function test_no_email_when_the_type_is_disabled_in_email_settings(): void

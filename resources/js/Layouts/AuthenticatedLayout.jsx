@@ -146,16 +146,6 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                             <Dropdown.Link href={route("tickets.index")}>
                                                 Os meus tickets
                                             </Dropdown.Link>
-                                            {showMidaMeetings && (
-                                                <Dropdown.Link href={route("mida-meetings.index")}>
-                                                    Reuniões da Mida
-                                                </Dropdown.Link>
-                                            )}
-                                            {showMidaMeetingFinance && (
-                                                <Dropdown.Link href={route("mida-meetings.finance")}>
-                                                    Painel financeiro da Mida
-                                                </Dropdown.Link>
-                                            )}
                                         </>
                                     )}
                                     <Dropdown.Link href={route("profile.edit")}>
@@ -178,6 +168,21 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             </Dropdown>
                         </div>
                     </div>
+
+                    {(showMidaMeetings || showMidaMeetingFinance) && (
+                        <nav className="flex flex-wrap items-center justify-center gap-2 sm:gap-3" aria-label="Área Mida">
+                            {showMidaMeetings && (
+                                <Link href={route("mida-meetings.index")} className="rounded-full bg-white/15 px-3 py-1.5 text-sm font-bold text-white hover:bg-white/25">
+                                    Reuniões da Mida
+                                </Link>
+                            )}
+                            {showMidaMeetingFinance && (
+                                <Link href={route("mida-meetings.finance")} className="rounded-full bg-white/15 px-3 py-1.5 text-sm font-bold text-white hover:bg-white/25">
+                                    Painel financeiro da Mida
+                                </Link>
+                            )}
+                        </nav>
+                    )}
 
                     {/* Greeting text */}
                     <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[45px] text-white leading-tight sm:leading-normal text-center sm:text-left flex-1 sm:flex-none w-full sm:w-auto">
@@ -245,16 +250,6 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                         <Dropdown.Link href={route("tickets.index")}>
                                             Os meus tickets
                                         </Dropdown.Link>
-                                        {showMidaMeetings && (
-                                            <Dropdown.Link href={route("mida-meetings.index")}>
-                                                Reuniões da Mida
-                                            </Dropdown.Link>
-                                        )}
-                                        {showMidaMeetingFinance && (
-                                            <Dropdown.Link href={route("mida-meetings.finance")}>
-                                                Painel financeiro da Mida
-                                            </Dropdown.Link>
-                                        )}
                                     </>
                                 )}
                                 <Dropdown.Link href={route("profile.edit")}>

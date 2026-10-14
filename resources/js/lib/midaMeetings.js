@@ -69,6 +69,41 @@ export const KIND_LABELS = {
     error: "Erro",
 };
 
+// Worker execution choices are not decisions made by meeting participants.
+const TECHNICAL_DECISIONS = /^(?:\[(?:addressed|mention|none|answer|weak-confirmed|weak-rejected|muted|unmuted|chat-fallback|greet|proactive-chat|proactive-skip|audio-restored|leave)\]|(?:LLM\s+\d+\s*ms|chat-fallback)\b)/i;
+
+export function meetingEvents(events = []) {
+    const transcript = [], interventions = [], diagnostics = [];
+    for (const event of events) {
+        if (["error", "state"].includes(event.kind) || (event.kind === "decision" && TECHNICAL_DECISIONS.test(event.text || ""))) diagnostics.push(event);
+        else if (["mida_said", "decision"].includes(event.kind)) interventions.push(event);
+        else if (["transcript", "chat"].includes(event.kind)) transcript.push(event);
+        else diagnostics.push(event);
+    }
+    return { transcript, interventions, diagnostics };
+}
+
+const unknownSpeaker = (name) => !name || /^(?:Participante(?:\s+(?:\d+|\?))?|Orador(?:\s+(?:\d+|\?))?|Unknown|Speaker\s*\d*)$/i.test(name);
+
+export function meetingSpeakers(participants = [], events = []) {
+    const identified = [...new Set(participants.filter((name) => typeof name === "string").map((name) => name.trim()).filter((name) => !unknownSpeaker(name)))];
+    const speakers = events.filter((event) => event.kind === "transcript").map((event) => (event.speaker || "").trim());
+    return {
+        identified,
+        unassociated: [...new Set(speakers.filter((name) => !unknownSpeaker(name) && !identified.includes(name)))],
+        unknown: speakers.some(unknownSpeaker),
+    };
+}
+
+export function minutesWarnings(text = "", participants = []) {
+    const section = (title) => text.match(new RegExp(`(?:^|\\n)#{1,6}\\s+${title}[^\\n]*\\n([\\s\\S]*?)(?=\\n#{1,6}\\s|$)`, "i"))?.[1] || "";
+    const warnings = [];
+    if ((section("Resumo").match(/\[\d+:\d{2}\]/g) || []).length >= 2) warnings.push("O resumo recebido reproduz intervenções da transcrição. O conteúdo foi preservado para revisão.");
+    if (/\[\d+:\d{2}\].*Mida:/.test(section("Decisões"))) warnings.push("As decisões recebidas incluem falas transcritas da Mida. Confirme possíveis repetições no conteúdo gerado.");
+    if (participants.length && /\(nenhuma\)/i.test(section("Participantes"))) warnings.push("A ata recebida não incluiu os participantes identificados pela fonte da reunião.");
+    return warnings;
+}
+
 // Consumo da reunião (usage do worker). `recall_seconds` é estimado (o worker
 // só vê as horas dos estados da Recall); STT, TTS e tokens são exatos. O worker
 // diz quais são estimativas em `usage.estimated`; sem essa lista, a Recall

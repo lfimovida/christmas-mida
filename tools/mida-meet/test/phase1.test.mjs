@@ -41,6 +41,27 @@ test('a failed generation cannot create a second bot', async () => {
     assert.equal(recall.calls.create.length, before);
 });
 
+test('provider participants reach state callbacks once with Unicode and remain isolated and durable', async () => {
+    const uuid = h.uuidFor(920), other = h.uuidFor(921);
+    await w.api('POST', '/api/meetings', h.createBody(uuid, platform));
+    await w.api('POST', '/api/meetings', h.createBody(other, platform));
+    const m = w.worker.byUuid(uuid);
+    await h.waitFor(() => platform.of(uuid, 'state').length > 0);
+    const before = platform.of(uuid, 'state').length;
+    const event = { event: 'participant_events.join', data: { data: { participant: { id: 'synthetic-ana', name: 'Participante sintético — São João' }, timestamp: { relative: 1 } } } };
+    m.onRecallEvent(event);
+    await h.waitFor(() => platform.of(uuid, 'state').length === before + 1);
+    assert.deepEqual(platform.of(uuid, 'state').at(-1).participants, ['Participante sintético — São João']);
+    assert.deepEqual(w.worker.byUuid(other).state().participants, []);
+    assert.equal(h.lib.store.readJson(m.sid, 'meta.json').participants['synthetic-ana'], 'Participante sintético — São João');
+    m.onRecallEvent({ ...event, event: 'participant_events.speech_on' });
+    await h.sleep(80);
+    assert.equal(platform.of(uuid, 'state').length, before + 1, 'unchanged speaker does not flood callbacks');
+    m.onRecallEvent({ ...event, data: { data: { ...event.data.data, participant: { id: 'synthetic-ana', name: 'Ana São João' } } } });
+    await h.waitFor(() => platform.of(uuid, 'state').length === before + 2);
+    assert.deepEqual(platform.of(uuid, 'state').at(-1).participants, ['Ana São João']);
+});
+
 test('ambiguous bot creation requires reconciliation against sid and generation metadata', async () => {
     const uuid = h.uuidFor(908), body = h.createBody(uuid, platform);
     const create = recall.createBot;

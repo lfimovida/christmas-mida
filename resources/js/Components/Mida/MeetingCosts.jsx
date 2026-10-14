@@ -1,104 +1,74 @@
-import { costLabel, costRows, reconciliationRows, limitRows, reconciliationLabel, reconciliationTotals, creditRows } from "@/lib/midaMeetingFinance";
+import { Link } from "@inertiajs/react";
+import { costLabel, costRows, reconciliationRows, limitRows, reconciliationLabel, reconciliationTotals, creditRows, monthStatus, monthStatusLabel, formatMoney, humanLabel, formatQuantity, monthLabel, financeDate } from "@/lib/midaMeetingFinance";
 
-export default function MeetingCosts({ finance, title = "Estimativa de custos" }) {
+export default function MeetingCosts({ finance, title = "Estimativa de custos", compact = false, financeLink = false, dashboard = false }) {
     if (!finance) return null;
-    const rows = costRows(finance);
-    const reconciliation = reconciliationRows(finance);
-    const limits = limitRows(finance);
-    const reconciliationTotalsRows = reconciliationTotals(finance);
-    const credits = creditRows(finance);
-    const reconciliationData = finance.reconciliation;
+    const status = monthStatus(finance);
+    const totals = Object.entries(finance.totals || {});
+    const subtotal = totals.map(([currency, amount]) => formatMoney(amount, currency)).join(" · ") || "Desconhecido";
+    const warning = status === "partial" ? "Há consumos ou preços incompletos. O subtotal conhecido não representa o custo total." : "Não há dados suficientes para determinar o custo.";
+    if (compact) return (
+        <section className="bg-white rounded-lg shadow-sm p-5 mb-6" aria-label={title}>
+            <div className="flex flex-wrap justify-between items-start gap-4"><div><h2 className="text-lg font-bold text-primary">{title}</h2><p className="text-sm text-gray-500 mt-1">{monthLabel(finance.from)} (UTC)</p></div><span className="rounded-full bg-gray-50 px-3 py-1 text-xs font-semibold">{monthStatusLabel(status)}</span></div>
+            <p className="text-sm text-gray-600 mt-4">Subtotal de custos conhecidos</p><p className="text-2xl font-semibold text-primary mt-1">{subtotal}</p>
+            {status !== "complete" && <p className="text-sm text-amber-800 mt-3">{warning}</p>}
+            {financeLink && <Link href={route("mida-meetings.finance")} className="inline-block text-sm text-accent underline mt-4">Abrir painel financeiro detalhado</Link>}
+        </section>
+    );
 
+    const rows = costRows(finance), reconciliation = reconciliationRows(finance), limits = limitRows(finance);
+    const reconciledTotals = reconciliationTotals(finance), credits = creditRows(finance);
+    const data = finance.reconciliation, history = finance.history;
+    const confirmedRecall = credits.filter((credit) => credit.provider === "recall" && ["synthetic_confirmed", "confirmed"].includes(credit.balance_status));
+    const cards = [
+        { title: "Custo estimado conhecido", value: subtotal, note: monthStatusLabel(status) },
+        { title: "Faturação importada", value: reconciledTotals.map((total) => formatMoney(total.invoiced, total.currency)).join(" · ") || "Desconhecida", note: "Valores importados; a cobertura pode ser incompleta." },
+        { title: "Limite mensal", value: limits.map((limit) => formatMoney(limit.threshold, limit.currency)).join(" · ") || "Sem limite configurado", note: limits.map((limit) => `${limit.status} · base: ${limit.label}`).join("; ") },
+        { title: "Créditos Recall", value: confirmedRecall.map((credit) => formatQuantity(credit.balance, credit.unit)).join(" · ") || "Sem saldo confirmado", note: confirmedRecall.map((credit) => `Saldo comunicado (${credit.balanceLabel}); restante: ${formatQuantity(credit.remaining, credit.unit)}`).join("; ") },
+        { title: "Reconciliação", value: data ? reconciliationLabel(data.status) : "Sem dados", note: data ? (data.persisted ? "Cálculo guardado" : "Pré-visualização não guardada. O estado acima descreve os dados disponíveis.") : "" },
+    ];
     return (
         <section className="bg-white rounded-lg shadow-sm p-5 mb-6" aria-label={title}>
-            <h2 className="text-lg font-bold text-primary mb-3">{title}</h2>
-            <p className="text-sm text-gray-600 mb-3">
-                {costLabel(finance.cost_status)}
-                {finance.from && finance.until ? ` · ${finance.from.slice(0, 10)} a ${finance.until.slice(0, 10)} (UTC)` : ""}
-            </p>
-            {(finance.incomplete || finance.unknown?.length > 0) && (
-                <p className="text-sm text-amber-800 mb-3">
-                    Métricas ou preços incompletos. Os valores conhecidos não representam o custo total.
-                </p>
-            )}
-            <dl className="text-sm space-y-2">
-                {rows.map((row) => (
-                    <div key={row.key} className="flex justify-between gap-4">
-                        <dt className="text-gray-600">{row.label}</dt>
-                        <dd className="text-gray-900 text-right">{row.value}</dd>
-                    </div>
-                ))}
-            </dl>
-            <dl className="text-sm font-semibold mt-4 space-y-1">
-                {Object.entries(finance.totals || {}).map(([currency, amount]) => (
-                    <div key={currency} className="flex justify-between gap-4">
-                        <dt>{finance.unknown?.length || finance.incomplete ? "Subtotal conhecido" : "Total"} ({currency})</dt>
-                        <dd>{amount} {currency}</dd>
-                    </div>
-                ))}
-            </dl>
-            {Object.keys(finance.totals || {}).length === 0 && (
-                <p className="text-sm text-gray-500 mt-3">Custo desconhecido.</p>
-            )}
-            {finance.reconciliation && (
-                <div className="mt-5 border-t pt-4" aria-label="Reconciliação financeira">
-                    <h3 className="font-semibold text-gray-900">Reconciliação de faturas sintéticas</h3>
-                    <p className="text-sm text-gray-600 mt-1">Estado: {reconciliationLabel(reconciliationData.status)} ({reconciliationData.persisted ? "persistido" : "pendente de persistência"}). Dados sintéticos; valores não atribuídos permanecem separados.</p>
-                    {reconciliationTotalsRows.map((total) => <div key={total.currency} className="grid grid-cols-2 gap-x-4 text-sm mt-2"><span>{total.currency} estimado: {total.estimated ?? "Desconhecido"}</span><span>Faturado: {total.invoiced ?? "Desconhecido"}</span><span>Diferença: {total.difference ?? "Desconhecido"}</span><span>Não atribuído: {total.unallocated ?? "Desconhecido"}</span></div>)}
-                    {reconciliation.map((row) => (
-                        <div key={row.key} className="mt-3 border rounded p-3 text-sm">
-                            <div className="font-medium">{row.label} · {row.period} · {row.status}</div>
-                            <div className="grid grid-cols-2 gap-x-4 gap-y-1 mt-2 text-gray-700">
-                                <span>Estimado: {row.estimated}</span><span>Faturado: {row.invoiced}</span>
-                                <span>Diferença: {row.difference}</span><span>Não atribuído: {row.unallocated}</span>
-                            </div>
-                            {row.incomplete && <div className="text-amber-800 mt-2">Utilização ou preço incompleto.</div>}
-                            {row.usage.map((usage, i) => <p key={i} className="text-gray-700 mt-2">
-                                {usage.scope} ({usage.unit}): observado {usage.observed}; estimado {usage.estimated}; faturável {usage.billable}; faturado {usage.billed}.
-                                {!usage.complete && " Informação incompleta."}
-                            </p>)}
-                            {row.reasons.length > 0 && <div className="text-gray-600 mt-1">Motivos: {row.reasons.join(", ")}</div>}
-                            {row.periodMismatch && <div className="text-gray-600 mt-1">Valor agregado de outro período; não incluído nos totais do período selecionado.</div>}
-                        </div>
-                    ))}
-                    {reconciliation.length === 0 && <p className="text-sm text-gray-500 mt-2">Sem linhas de reconciliação.</p>}
-                </div>
-            )}
-            {limits.length > 0 && (
-                <div className="mt-5 border-t pt-4" aria-label="Limites financeiros">
-                    <h3 className="font-semibold text-gray-900">Limites financeiros</h3>
-                    {limits.map((limit) => <p key={limit.key} className="text-sm text-gray-700 mt-2">{limit.label}: {limit.value} / limite {limit.threshold} ({limit.status})</p>)}
-                    <p className="text-xs text-gray-500 mt-2">Alertas desativados; nenhuma notificação é enviada.</p>
-                </div>
-            )}
-            {reconciliationData && (
-                <div className="mt-5 border-t pt-4 text-sm" aria-label="Alertas financeiros"><h3 className="font-semibold text-gray-900">Limites e alertas</h3><p className="text-gray-600 mt-1">Entrega desativada; histórico de alertas: {reconciliationData.alerts?.count || 0}. Nenhum email é enviado.</p></div>
-            )}
-            {finance.history && (
-                <div className="mt-5 border-t pt-4 text-sm" aria-label="Histórico financeiro">
-                    <h3 className="font-semibold text-gray-900">Histórico financeiro sintético</h3>
-                    <p className="text-gray-600 mt-1">Últimos {finance.history.limit} cálculos e eventos do período. Gestão financeira pendente de aprovação.</p>
-                    {finance.history.calculations.map((entry, i) => <p key={i} className="mt-2">
-                        {entry.calculated_at} · {reconciliationLabel(entry.status)}
-                        {Object.entries(entry.totals).map(([currency, total]) => ` · ${currency}: estimado ${total.estimated ?? "Desconhecido"}, faturado ${total.invoiced ?? "Desconhecido"}, diferença ${total.difference ?? "Desconhecido"}`)}
-                    </p>)}
-                    {finance.history.alerts.map((event, i) => <p key={i} className="mt-2">
-                        {event.created_at} · Limite {event.status === "reached" ? "atingido" : "ultrapassado"} · {event.basis === "invoiced" ? "Faturado" : "Estimado"} ({event.currency}): {event.amount ?? "Desconhecido"} / {event.threshold ?? "Desconhecido"}.
-                        {event.incomplete && " Base incompleta."} Entrega desativada; preparações registadas: {event.attempts}.
-                    </p>)}
-                    {finance.history.calculations.length === 0 && finance.history.alerts.length === 0 && <p className="text-gray-500 mt-2">Sem histórico persistido neste período.</p>}
-                </div>
-            )}
-            {(credits.length > 0 || reconciliationData) && (
-                <div className="mt-5 border-t pt-4" aria-label="Créditos de utilização">
-                    <h3 className="font-semibold text-gray-900">Horas e créditos de utilização</h3>
-                    {credits.length === 0 && <p className="text-sm text-gray-700 mt-2">Saldo do fornecedor indisponível; não há saldo real confirmado.</p>}
-                    {credits.map((credit) => <p key={credit.key} className="text-sm text-gray-700 mt-2">{credit.provider} · {credit.service}: saldo {credit.balance ?? "indisponível"} ({credit.balanceLabel}); concedido {credit.granted ?? "desconhecido"} {credit.unit || ""}, elegível {credit.eligible ?? "desconhecido"}, restante {credit.remaining ?? "desconhecido"}; observado {credit.observed ?? "desconhecido"}, faturável {credit.billable ?? "desconhecido"}, estimado {credit.estimated ?? "desconhecido"}, pay-as-you-go {credit.pay_as_you_go ?? "desconhecido"} {credit.unit || ""}. Validade: {credit.from ?? "?"} a {credit.until ?? "?"}. {credit.conditions || ""}</p>)}
-                </div>
-            )}
-            <p className="text-xs text-gray-500 mt-3">
-                As estimativas usam as versões de tarifas guardadas em cada cálculo. Não representam uma fatura.
-            </p>
+            <h2 className="text-lg font-bold text-primary">{title}</h2><p className="text-sm text-gray-500 mt-1 mb-5">{finance.from ? `${monthLabel(finance.from)} (UTC) · ` : ""}{costLabel(finance.cost_status)}</p>
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4" aria-label="Indicadores financeiros">{cards.filter((_, index) => dashboard || index === 0).map((card) => <div key={card.title} className="rounded-lg border p-4"><h3 className="text-sm text-gray-600">{card.title}</h3><p className="text-xl font-semibold text-primary mt-2">{card.value}</p>{card.note && <p className="text-xs text-gray-500 mt-2">{card.note}</p>}</div>)}</div>
+            {status !== "complete" && <p className="text-sm text-amber-800 rounded bg-amber-50 p-3 mt-5">{warning}</p>}
+
+            <details className="border-t mt-6 pt-4" open><summary className="font-semibold text-primary cursor-pointer">Consumo e custos por fornecedor</summary>
+                <dl className="text-sm mt-4 space-y-3">{rows.map((row) => <div key={row.key} className="flex flex-wrap justify-between gap-2"><dt className="text-gray-600">{row.label}</dt><dd className="text-gray-900">{row.value}</dd></div>)}</dl>
+                {!rows.length && <p className="text-sm text-gray-500 mt-3">Ainda sem dados de consumo.</p>}
+            </details>
+
+            {data && <div className="mt-6 border-t pt-4" aria-label="Reconciliação financeira"><h3 className="font-semibold text-primary">Reconciliação</h3><p className="text-sm text-gray-600 mt-2">Estado: {reconciliationLabel(data.status)}. Valores não atribuídos a reuniões permanecem separados.</p>
+                <div className="overflow-x-auto mt-4"><table className="w-full text-sm text-left"><thead><tr className="border-b text-gray-600">{["Moeda", "Estimativa conhecida", "Faturação", "Diferença", "Não atribuído"].map((label) => <th key={label} className="p-2 font-medium">{label}</th>)}</tr></thead><tbody>{reconciledTotals.map((total) => <tr key={total.currency} className="border-b"><td className="p-2">{total.currency}</td>{["estimated", "invoiced", "difference", "unallocated"].map((field) => <td key={field} className="p-2">{formatMoney(total[field], total.currency)}</td>)}</tr>)}</tbody></table></div>
+                {reconciliation.map((row) => <div key={row.key} className="rounded border p-4 mt-4 text-sm"><h4 className="font-semibold">{row.label} · {row.status}</h4><p className="text-xs text-gray-500 mt-1">{row.period}</p>
+                    <div className="grid sm:grid-cols-2 gap-2 mt-3"><span>Estimado: {formatMoney(row.estimated, row.currency)}</span><span>Faturado: {formatMoney(row.invoiced, row.currency)}</span><span>Diferença: {formatMoney(row.difference, row.currency)}</span><span>Não atribuído: {formatMoney(row.unallocated, row.currency)}</span></div>
+                    {row.incomplete && <p className="text-amber-800 mt-3">Utilização ou preço incompleto.</p>}
+                    {row.usage.map((usage, i) => <p key={i} className="text-gray-600 mt-2">{usage.scope}: observado {usage.observed}; estimado {usage.estimated}; faturável {usage.billable}; faturado {usage.billed}.{!usage.complete && " Informação incompleta."}</p>)}
+                    {row.reasons.length > 0 && <p className="text-gray-600 mt-2">Motivos: {row.reasons.join("; ")}</p>}
+                    {row.periodMismatch && <p className="text-gray-600 mt-2">Valor agregado de outro período; não incluído nos totais do período selecionado.</p>}
+                </div>)}{!reconciliation.length && <p className="text-sm text-gray-500 mt-3">Sem linhas de reconciliação.</p>}
+            </div>}
+
+            {(dashboard || data || history) && <div className="mt-6 border-t pt-4" aria-label="Limites e alertas"><h3 className="font-semibold text-primary">Limites e alertas</h3>
+                {limits.map((limit) => <p key={limit.key} className="text-sm text-gray-700 mt-3">Consumo considerado ({limit.label}): {formatMoney(limit.value, limit.currency)} / limite {formatMoney(limit.threshold, limit.currency)} · {limit.status}.</p>)}
+                {data && <p className="text-sm text-gray-600 mt-3">Alertas registados: {data.alerts?.count ?? 0}. Entrega desativada; nenhuma notificação é enviada.</p>}
+                <p className="text-xs text-gray-500 mt-2">A preparação de um alerta não significa que tenha sido enviado.</p>
+            </div>}
+
+            {history && <div className="mt-6 border-t pt-4 text-sm" aria-label="Histórico financeiro"><h3 className="font-semibold text-primary">Histórico financeiro</h3><p className="text-xs text-gray-500 mt-2">Até {history.limit} cálculos e eventos guardados neste período.</p>
+                {(history.calculations || []).map((entry, i) => <div key={`calculation-${i}`} className="border-b py-3"><p className="font-medium">{financeDate(entry.calculated_at)} · Reconciliação · {reconciliationLabel(entry.status)}</p>{Object.entries(entry.totals || {}).map(([currency, total]) => <p key={currency} className="text-gray-600 mt-1">Estimativa: {formatMoney(total.estimated, currency)} · Faturação: {formatMoney(total.invoiced, currency)} · Diferença: {formatMoney(total.difference, currency)}</p>)}</div>)}
+                {(history.alerts || []).map((event, i) => <div key={`alert-${i}`} className="border-b py-3"><p className="font-medium">{financeDate(event.created_at)} · Alerta de limite {event.status === "reached" ? "atingido" : "ultrapassado"}</p><p className="text-gray-600 mt-1">{event.basis === "invoiced" ? "Faturado" : "Estimado"}: {formatMoney(event.amount, event.currency)} / {formatMoney(event.threshold, event.currency)}.{event.incomplete && " Base incompleta."}</p><p className="text-xs text-gray-500 mt-1">Preparações registadas: {event.attempts ?? 0}. {event.delivery === "sent" ? "Envio registado no histórico." : "Sem envio; entrega desativada."}</p></div>)}
+                {!(history.calculations || []).length && !(history.alerts || []).length && <p className="text-gray-500 mt-3">Sem histórico guardado neste período.</p>}
+            </div>}
+
+            {data && <div className="mt-6 border-t pt-4" aria-label="Créditos de utilização"><h3 className="font-semibold text-primary">Horas e créditos de utilização</h3>
+                {!credits.length && <p className="text-sm text-gray-500 mt-3">Saldo do fornecedor indisponível; não há saldo confirmado.</p>}
+                {credits.map((credit) => <div key={credit.key} className="rounded border p-4 mt-3 text-sm"><h4 className="font-semibold">{humanLabel(credit.provider)} — {humanLabel(credit.service)}</h4><p className="text-xs text-gray-500 mt-1">{credit.balanceLabel} · validade: {financeDate(credit.from, true)} a {financeDate(credit.until, true)} (fim exclusivo)</p>
+                    <dl className="grid sm:grid-cols-2 gap-3 mt-4">{[["Créditos concedidos", "granted"], ["Utilização elegível", "eligible"], ["Saldo comunicado", "balance"], ["Saldo restante calculado", "remaining"]].map(([label, field]) => <div key={field}><dt className="text-gray-500">{label}</dt><dd className="font-medium mt-1">{formatQuantity(credit[field], credit.unit)}</dd></div>)}</dl>
+                    {credit.conditions && <p className="text-xs text-gray-500 mt-3">{credit.conditions}</p>}
+                </div>)}
+            </div>}
+            <p className="text-xs text-gray-500 mt-5">As estimativas usam as versões de tarifas guardadas em cada cálculo. Não representam uma fatura.</p>
         </section>
     );
 }
