@@ -53,6 +53,10 @@ export default function MeetingCosts({ finance, title = "Estimativa de custos" }
                                 <span>Diferença: {row.difference}</span><span>Não atribuído: {row.unallocated}</span>
                             </div>
                             {row.incomplete && <div className="text-amber-800 mt-2">Utilização ou preço incompleto.</div>}
+                            {row.usage.map((usage, i) => <p key={i} className="text-gray-700 mt-2">
+                                {usage.scope} ({usage.unit}): observado {usage.observed}; estimado {usage.estimated}; faturável {usage.billable}; faturado {usage.billed}.
+                                {!usage.complete && " Informação incompleta."}
+                            </p>)}
                             {row.reasons.length > 0 && <div className="text-gray-600 mt-1">Motivos: {row.reasons.join(", ")}</div>}
                             {row.periodMismatch && <div className="text-gray-600 mt-1">Valor agregado de outro período; não incluído nos totais do período selecionado.</div>}
                         </div>
@@ -69,6 +73,21 @@ export default function MeetingCosts({ finance, title = "Estimativa de custos" }
             )}
             {reconciliationData && (
                 <div className="mt-5 border-t pt-4 text-sm" aria-label="Alertas financeiros"><h3 className="font-semibold text-gray-900">Limites e alertas</h3><p className="text-gray-600 mt-1">Entrega desativada; histórico de alertas: {reconciliationData.alerts?.count || 0}. Nenhum email é enviado.</p></div>
+            )}
+            {finance.history && (
+                <div className="mt-5 border-t pt-4 text-sm" aria-label="Histórico financeiro">
+                    <h3 className="font-semibold text-gray-900">Histórico financeiro sintético</h3>
+                    <p className="text-gray-600 mt-1">Últimos {finance.history.limit} cálculos e eventos do período. Gestão financeira pendente de aprovação.</p>
+                    {finance.history.calculations.map((entry, i) => <p key={i} className="mt-2">
+                        {entry.calculated_at} · {reconciliationLabel(entry.status)}
+                        {Object.entries(entry.totals).map(([currency, total]) => ` · ${currency}: estimado ${total.estimated ?? "Desconhecido"}, faturado ${total.invoiced ?? "Desconhecido"}, diferença ${total.difference ?? "Desconhecido"}`)}
+                    </p>)}
+                    {finance.history.alerts.map((event, i) => <p key={i} className="mt-2">
+                        {event.created_at} · Limite {event.status === "reached" ? "atingido" : "ultrapassado"} · {event.basis === "invoiced" ? "Faturado" : "Estimado"} ({event.currency}): {event.amount ?? "Desconhecido"} / {event.threshold ?? "Desconhecido"}.
+                        {event.incomplete && " Base incompleta."} Entrega desativada; preparações registadas: {event.attempts}.
+                    </p>)}
+                    {finance.history.calculations.length === 0 && finance.history.alerts.length === 0 && <p className="text-gray-500 mt-2">Sem histórico persistido neste período.</p>}
+                </div>
             )}
             {(credits.length > 0 || reconciliationData) && (
                 <div className="mt-5 border-t pt-4" aria-label="Créditos de utilização">

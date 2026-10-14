@@ -97,3 +97,28 @@ test('financial panel states provider balance unavailable without credits', asyn
     const text = plain(renderPage(Page, { auth: { user: { id: 1, name: 'Reader', roles: ['SuperAdmin'] } }, finance: { from: '2026-10-01', until: '2026-11-01', reconciliation: { synthetic: true, status: 'unknown', persisted: true, rows: [], totals: {}, limits: [], credits: [], alerts: { delivery: 'disabled', count: 0 } } } }));
     assert.match(text, /Saldo do fornecedor indisponível/);
 });
+
+test('provider durations preserve zero and unknown separately from billed usage', () => {
+    const rows = reconciliationRows({ reconciliation: { rows: [{ usage_reports: [
+        { scope: 'bot_session', unit: 'second', observed: '0', estimated: '20', billable: null, billed: '10', complete: false },
+    ] }] } });
+    assert.equal(rows[0].usage[0].observed, '0');
+    assert.equal(rows[0].usage[0].billable, 'Desconhecido');
+    assert.equal(rows[0].usage[0].billed, '10');
+});
+
+test('financial history shows calculation differences and held alert attempts without write controls', async () => {
+    const { loadPage, renderPage, plain } = await import('./renderPage.mjs');
+    const Page = await loadPage('Mida/Financeiro/Index.jsx');
+    const text = plain(renderPage(Page, { auth: { user: { id: 1, name: 'Reader', roles: ['SuperAdmin'] } }, finance: {
+        from: '2026-10-01', until: '2026-11-01', totals: {}, history: { limit: 20,
+            calculations: [{ calculated_at: '2026-10-14', status: 'difference', totals: { EUR: { estimated: '0', invoiced: '5', difference: '5' } } }],
+            alerts: [{ created_at: '2026-10-14', status: 'reached', basis: 'invoiced', currency: 'EUR', amount: '5', threshold: '5', attempts: 1 }],
+        },
+    } }));
+    assert.match(text, /Histórico financeiro sintético/);
+    assert.match(text, /EUR: estimado 0, faturado 5, diferença 5/);
+    assert.match(text, /Limite atingido/);
+    assert.match(text, /Entrega desativada; preparações registadas: 1/);
+    assert.doesNotMatch(text, /Enviar|Alterar tarifas|Ativar/);
+});

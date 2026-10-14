@@ -52,6 +52,15 @@ export function reconciliationRows(finance) {
         incomplete: row.status === "partial" || row.status === "unknown" || row.status === "unreconciled" || (row.reasons || []).some((reason) => ["period_mismatch", "account_scope_unmapped", "incomplete_invoice", "incomplete_local_cost", "missing_local_estimate", "missing_invoice", "incomplete_provider_usage", "incompatible_usage_units", "missing_local_usage", "usage_difference"].includes(reason)),
         reasons: (row.reasons || []).map(reasonLabel),
         periodMismatch: (row.reasons || []).includes("period_mismatch"),
+        usage: (row.usage_reports || []).map((report) => ({
+            scope: report.scope === "bot_session" ? "Sessão de bot" : "Agregado",
+            unit: report.unit,
+            observed: report.observed ?? "Desconhecido",
+            estimated: report.estimated ?? "Desconhecido",
+            billable: report.billable ?? "Desconhecido",
+            billed: report.billed ?? "Desconhecido",
+            complete: report.complete,
+        })),
     }));
 }
 

@@ -182,7 +182,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         if (!hasChanges) return;
         
         setSaving(true);
-        const settingsToSave = Object.keys(settings).map((typeId) => ({
+        const settingsToSave = Object.keys(settings)
+            .filter((typeId) => notificationTypes.find((type) => type.id === Number(typeId))?.key !== "mida_finance_alert")
+            .map((typeId) => ({
             id: parseInt(typeId),
             is_enabled: settings[typeId].is_enabled,
             channel: settings[typeId].channel,
@@ -542,6 +544,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                     {expandedCategories[category] && (
                                         <div className="p-6 space-y-6">
                                             {groupedTypes[category].map((type) => {
+                                                const financeAlert = type.key === "mida_finance_alert";
                                                 const setting = settings[type.id] || {};
                                                 return (
                                                     <div
@@ -562,10 +565,11 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                             Enviada ao cliente
                                                                         </span>
                                                                     )}
-                                                                    <label className="relative inline-flex items-center cursor-pointer">
+                                                                    <label className={`relative inline-flex items-center ${financeAlert ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
                                                                         <input
                                                                             type="checkbox"
-                                                                            checked={setting.is_enabled || false}
+                                                                            disabled={financeAlert}
+                                                                            checked={!financeAlert && (setting.is_enabled || false)}
                                                                             onChange={(e) => {
                                                                                 updateSetting(
                                                                                     type.id,
@@ -577,30 +581,31 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         />
                                                                         <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
                                                                         <span className="ml-3 text-sm font-medium text-gray-700">
-                                                                            {setting.is_enabled ? "Ativo" : "Inativo"}
+                                                                            {!financeAlert && setting.is_enabled ? "Ativo" : "Inativo"}
                                                                         </span>
                                                                     </label>
                                                                 </div>
                                                                 <p className="text-gray-600 text-sm">{type.description}</p>
                                                             </div>
                                                             <div className="flex gap-2 ml-4">
-                                                                <SecondaryButton
+                                                                {!financeAlert && <SecondaryButton
                                                                     onClick={() => sendTestEmail(type.id)}
                                                                     disabled={sendingTest[type.id]}
                                                                 >
                                                                     {sendingTest[type.id] ? "A enviar..." : "Testar Email"}
-                                                                </SecondaryButton>
-                                                                <SecondaryButton
+                                                                </SecondaryButton>}
+                                                                {!financeAlert && <SecondaryButton
                                                                     onClick={() => openTestModal(type)}
                                                                     disabled={sendingTest[type.id]}
                                                                     className="text-xs"
                                                                 >
                                                                     {sendingTest[type.id] ? "A enviar..." : "Testar Email (customizado)"}
-                                                                </SecondaryButton>
+                                                                </SecondaryButton>}
+                                                                {financeAlert && <span className="px-3 py-2 text-xs text-amber-700">A aguardar aprovação operacional</span>}
                                                             </div>
                                                         </div>
 
-                                                        {setting.is_enabled && (
+                                                        {!financeAlert && setting.is_enabled && (
                                                             <div className="mt-4 space-y-4 border-t pt-4">
                                                                 {/* LF-100152: linha gravada sem o cliente (antes desta correcção) */}
                                                                 {type.is_client_facing &&
