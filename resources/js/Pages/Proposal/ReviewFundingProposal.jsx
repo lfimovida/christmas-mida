@@ -169,7 +169,7 @@ export default function ReviewFundingProposal({
                         {ccDocuments && ccDocuments.length > 0 && (
                             <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-3xl">
                                 <h2 className="text-xl font-bold text-primary mb-6 uppercase">
-                                    Cartões de Cidadão
+                                    Documentos de Identificação
                                 </h2>
                                 <div className="space-y-4">
                                     {ccDocuments.map((ccDocGroup, index) => (

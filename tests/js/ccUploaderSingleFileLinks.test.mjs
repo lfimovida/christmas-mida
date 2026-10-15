@@ -12,6 +12,9 @@ import assert from 'node:assert/strict';
 import React from 'react';
 import { act, render } from './reactHarness.mjs';
 import { loadModule } from './renderPage.mjs';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 globalThis.window = globalThis.window ?? { localStorage: { getItem: () => null, setItem() {} } };
 // react-dropzone listens on window/document; sonner dismisses toasts on a frame.
@@ -122,5 +125,15 @@ await test('a wizard (session) upload has no stored document, so no links', () =
     assert.ok(textOf(tree).includes('passaporte.pdf'));
     assert.deepEqual(links(tree), []);
 });
+
+// The section lists passports, residence permits and «Outro» too, so its title
+// names the category, not the Cartão de Cidadão.
+for (const page of ['ReviewInsuranceProposal.jsx', 'ReviewFundingProposal.jsx']) {
+    await test(`${page}: the identity documents section is titled «Documentos de Identificação»`, () => {
+        const src = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../resources/js/Pages/Proposal', page), 'utf8');
+        assert.match(src, /<h2[^>]*>\s*Documentos de Identificação\s*<\/h2>/);
+        assert.doesNotMatch(src, /<h2[^>]*>\s*Cartões de Cidadão\s*<\/h2>/);
+    });
+}
 
 console.log(`ccUploaderSingleFileLinks: ${passed} passed`);
