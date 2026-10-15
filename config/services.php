@@ -113,6 +113,8 @@ return [
 
     'mida' => [
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
+        // LF-100457: manual generation by existing ticket managers; never automatic sending.
+        'ticket_drafts_enabled' => EnvDefault::get('MIDA_TICKET_DRAFTS_ENABLED', false),
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
         'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),
         // When on, Mida knows her own origin story (created by Francisco with

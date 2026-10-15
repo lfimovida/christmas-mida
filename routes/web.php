@@ -1398,6 +1398,8 @@ Route::middleware('auth')->group(function () {
     Route::group(['prefix' => 'admin/tickets', 'middleware' => ['verified', 'role:SuperAdmin|CEO']], function () {
         Route::get('/', [\App\Http\Controllers\SupportTicketController::class, 'manage'])->name('admin.tickets.index');
         Route::patch('/{ticket}', [\App\Http\Controllers\SupportTicketController::class, 'update'])->whereNumber('ticket')->name('admin.tickets.update');
+        Route::post('/{ticket}/mida-sugestao', [\App\Http\Controllers\SupportTicketController::class, 'suggest'])
+            ->whereNumber('ticket')->middleware('throttle:6,1')->name('admin.tickets.suggest');
     });
 
     // LF-264 — simulador de crédito interno: todos os perfis autenticados

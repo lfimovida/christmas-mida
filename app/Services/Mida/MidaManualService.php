@@ -133,11 +133,12 @@ class MidaManualService
     /**
      * Return the top-k most relevant manual passages for a query, restricted to
      * articles the user may see (general, or sharing one of $userRoleNames).
+     * Tickets opt into exceptions to distinguish an outage from missing documentation.
      *
      * @param  list<string>  $userRoleNames  Spatie role names of the asking user.
      * @return list<array{title: string, slug: string, content: string, score: float, citation: string}>
      */
-    public function search(string $query, array $userRoleNames = [], ?int $topK = null, ?float $minScore = null): array
+    public function search(string $query, array $userRoleNames = [], ?int $topK = null, ?float $minScore = null, bool $throwOnFailure = false): array
     {
         $query = trim($query);
         if ($query === '' || ! $this->enabled()) {
@@ -150,6 +151,10 @@ class MidaManualService
         try {
             $queryVector = $this->embedder->embedOne($query);
         } catch (Throwable $e) {
+            if ($throwOnFailure) {
+                throw $e;
+            }
+
             return [];
         }
 

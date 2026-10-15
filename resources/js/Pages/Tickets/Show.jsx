@@ -2,13 +2,14 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import InputError from "@/Components/InputError";
 import PrimaryButton from "@/Components/PrimaryButton";
 import TicketStatusBadge from "@/Components/Tickets/TicketStatusBadge";
+import MidaTicketSuggestion from "@/Components/Tickets/MidaTicketSuggestion";
 import { toastFlash } from "@/Components/toast";
 import { formatTicketDate, formatTicketFileSize } from "@/lib/tickets";
 import { Head, Link, useForm } from "@inertiajs/react";
 
 // LF-100391 — um ticket: a descrição, a conversa e, para quem gere os
 // tickets, o estado, a atribuição e o contexto recolhido na abertura.
-export default function TicketShow({ auth, ticket, comments = [], canManage = false, statuses = {}, managers = [] }) {
+export default function TicketShow({ auth, ticket, comments = [], canManage = false, statuses = {}, managers = [], midaDraftsEnabled = false, midaSuggestion = null, midaAutomation = null }) {
     const reply = useForm({ body: "" });
     const manage = useForm({
         status: ticket.status,
@@ -36,6 +37,8 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
     };
 
     const canReply = canManage || !ticket.is_closed;
+    const automationState = ["queued", "answered", "escalated", "invalidated"].includes(midaAutomation?.state) ? midaAutomation.state : null;
+    const automationLabel = { queued: "Análise MIDA pendente", answered: "Resposta MIDA", escalated: "Suporte humano necessário", invalidated: "Análise MIDA invalidada" }[automationState];
     const fieldClass = "w-full rounded-md border-gray-300 focus:border-accent focus:ring-accent text-sm";
 
     return (
@@ -84,6 +87,8 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                     )}
                                 </section>
 
+                                {canManage && midaDraftsEnabled && <MidaTicketSuggestion key={`${auth.user.id}:${ticket.id}`} ticket={ticket} suggestion={midaSuggestion} />}
+
                                 <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Conversa">
                                     <h2 className="text-sm font-bold uppercase text-gray-500 mb-4">Conversa</h2>
                                     {comments.length === 0 ? (
@@ -93,8 +98,9 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                             {comments.map((c) => (
                                                 <li key={c.id} className={`rounded-md p-3 ${c.is_author ? "bg-gray-50" : "bg-amber-50"}`}>
                                                     <p className="text-xs text-gray-500 mb-1">
-                                                        <span className="font-semibold text-gray-700">{c.author_name || "—"}</span>
+                                                        <span className="font-semibold text-gray-700">{c.is_mida ? "MIDA" : (c.author_name || "—")}</span>
                                                         {" · "}{formatTicketDate(c.created_at)}
+                                                        {c.is_mida && <span className="ml-2 rounded bg-blue-100 px-1.5 py-0.5 text-xs font-semibold text-blue-800">Assistência automática MIDA</span>}
                                                     </p>
                                                     {c.status_to && (
                                                         <p className="text-sm text-gray-700 italic">
@@ -102,6 +108,7 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                                         </p>
                                                     )}
                                                     {c.body && <p className="whitespace-pre-wrap break-words text-gray-900">{c.body}</p>}
+                                                    {c.sources?.length > 0 && <p className="mt-2 text-sm text-gray-600">Fontes consultadas: {c.sources.map((source, index) => <span key={`${source.url}-${index}`}>{index > 0 && ", "}<Link href={source.url} className="font-semibold text-accent hover:underline">Manual — {source.title}</Link></span>)}</p>}
                                                 </li>
                                             ))}
                                         </ol>
@@ -136,6 +143,15 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
 
                             {canManage && (
                                 <aside className="space-y-6">
+                                    {automationState && (
+                                        <section className={`rounded-lg shadow-sm p-5 space-y-2 ${automationState === "escalated" ? "bg-amber-50" : "bg-white"}`} aria-label="Estado da análise automática MIDA">
+                                            <div className="flex items-start justify-between gap-2">
+                                                <h2 className="text-sm font-bold uppercase text-gray-500">{automationLabel}</h2>
+                                                {midaAutomation.completed_at && <span className="text-xs text-gray-500">{formatTicketDate(midaAutomation.completed_at)}</span>}
+                                            </div>
+                                            {midaAutomation.explanation && <p className="text-sm text-gray-700 whitespace-pre-wrap break-words">{midaAutomation.explanation}</p>}
+                                        </section>
+                                    )}
                                     <form onSubmit={submitManage} className="bg-white rounded-lg shadow-sm p-5 space-y-4" aria-label="Gerir ticket">
                                         <h2 className="text-sm font-bold uppercase text-gray-500">Gerir</h2>
                                         <div>
@@ -185,19 +201,24 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                                 ) : ticket.process_link.label}
                                             </p>
                                         )}
-                                        {ticket.page_url && (
-                                            <p className="break-all">
-                                                <span className="text-gray-500">Página:</span>{" "}
-                                                <a href={ticket.page_url} className="text-accent hover:underline">{ticket.page_url}</a>
-                                            </p>
-                                        )}
-                                        {ticket.user_agent && (
-                                            <p className="break-words"><span className="text-gray-500">Browser:</span> {ticket.user_agent}</p>
-                                        )}
-                                        <p>
-                                            <span className="text-gray-500">ProjectsTasks:</span>{" "}
-                                            {ticket.projectstasks_task_id || "ainda sem card"}
-                                        </p>
+                                        <details className="pt-2">
+                                            <summary className="cursor-pointer font-semibold text-gray-700">Detalhes técnicos</summary>
+                                            <div className="mt-2 space-y-2">
+                                                {ticket.page_url && (
+                                                    <p className="break-all">
+                                                        <span className="text-gray-500">Página:</span>{" "}
+                                                        <a href={ticket.page_url} className="text-accent hover:underline">{ticket.page_url}</a>
+                                                    </p>
+                                                )}
+                                                {ticket.user_agent && (
+                                                    <p className="break-words"><span className="text-gray-500">Browser:</span> {ticket.user_agent}</p>
+                                                )}
+                                                <p>
+                                                    <span className="text-gray-500">ProjectsTasks:</span>{" "}
+                                                    {ticket.projectstasks_task_id || "ainda sem card"}
+                                                </p>
+                                            </div>
+                                        </details>
                                     </section>
                                 </aside>
                             )}

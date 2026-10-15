@@ -1,0 +1,176 @@
+import InputError from "@/Components/InputError";
+import PrimaryButton from "@/Components/PrimaryButton";
+import { toastFlash } from "@/Components/toast";
+import { useForm } from "@inertiajs/react";
+import { useRef } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+export default function MidaTicketSuggestion({ ticket, suggestion }) {
+    const analysis = useForm({ expected_generation: null });
+    const submitting = useRef(false);
+    const sources = suggestion?.sources || [];
+    const allowedUrls = new Set(
+        sources
+            .map((source) => source.url)
+            .filter(
+                (url) =>
+                    typeof url === "string" &&
+                    /^\/manual\/[A-Za-z0-9][A-Za-z0-9_-]*$/.test(url),
+            ),
+    );
+    const markdownComponents = {
+        a: ({ node, href, children, ...props }) =>
+            allowedUrls.has(href) ? (
+                <a
+                    {...props}
+                    href={href}
+                    className="text-accent underline underline-offset-2"
+                >
+                    {children}
+                </a>
+            ) : (
+                <span>{children}</span>
+            ),
+        img: () => null,
+        p: ({ node, ...props }) => (
+            <p {...props} className="my-2 leading-relaxed" />
+        ),
+        ul: ({ node, ...props }) => (
+            <ul {...props} className="list-disc pl-5 my-2 space-y-1" />
+        ),
+        ol: ({ node, ...props }) => (
+            <ol {...props} className="list-decimal pl-5 my-2 space-y-1" />
+        ),
+        h1: ({ node, ...props }) => (
+            <h1 {...props} className="text-lg font-bold my-3" />
+        ),
+        h2: ({ node, ...props }) => (
+            <h2 {...props} className="text-base font-bold my-3" />
+        ),
+        h3: ({ node, ...props }) => (
+            <h3 {...props} className="text-sm font-bold my-2" />
+        ),
+    };
+    const analyse = (event) => {
+        event.preventDefault();
+        if (submitting.current || analysis.processing) return;
+        submitting.current = true;
+        analysis.transform(() => ({
+            expected_generation: suggestion?.generation_id ?? null,
+        }));
+        analysis.post(route("admin.tickets.suggest", ticket.id), {
+            preserveScroll: true,
+            onSuccess: (page) =>
+                toastFlash(page, "Análise preparada para revisão."),
+            onFinish: () => {
+                submitting.current = false;
+            },
+        });
+    };
+    return (
+        <section
+            className="bg-white rounded-lg shadow-sm border border-blue-100 p-5 space-y-4"
+            aria-label="Análise complementar MIDA"
+        >
+            <h2 className="text-sm font-bold uppercase text-gray-500">
+                Análise complementar MIDA
+            </h2>
+            <p className="text-sm text-gray-600">
+                Rascunho interno para revisão humana. Nenhuma resposta é enviada
+                automaticamente.
+            </p>
+            {suggestion && (
+                <div className="space-y-3" role="status">
+                    <p className="font-semibold text-sm">
+                        {suggestion.status === "suggested"
+                            ? "Orientação encontrada no manual"
+                            : "Intervenção humana necessária"}
+                    </p>
+                    {suggestion.explanation && (
+                        <p className="text-sm text-gray-700">
+                            {suggestion.explanation}
+                        </p>
+                    )}
+                    {suggestion.body && (
+                        <div className="rounded-md bg-blue-50 border border-blue-100 p-4 text-gray-900 max-w-none break-words">
+                            <ReactMarkdown
+                                remarkPlugins={[remarkGfm]}
+                                skipHtml
+                                components={markdownComponents}
+                            >
+                                {suggestion.body}
+                            </ReactMarkdown>
+                        </div>
+                    )}
+                    {sources.length > 0 && (
+                        <div className="text-sm">
+                            <p className="font-semibold text-gray-700">
+                                Fontes
+                            </p>
+                            <ul className="list-disc pl-5">
+                                {sources.map((source) => (
+                                    <li key={source.id ?? source.url}>
+                                        {allowedUrls.has(source.url) ? (
+                                            <a
+                                                href={source.url}
+                                                className="text-accent underline"
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                            >
+                                                {source.title}
+                                            </a>
+                                        ) : (
+                                            source.title
+                                        )}
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+                    )}
+                    {suggestion.evidence_quote && (
+                        <details className="text-sm">
+                            <summary className="cursor-pointer font-semibold text-gray-700">
+                                Ver excerto da fonte
+                            </summary>
+                            <div className="mt-2 rounded bg-gray-50 p-3 text-gray-700 max-w-none break-words">
+                                <ReactMarkdown
+                                    remarkPlugins={[remarkGfm]}
+                                    skipHtml
+                                    components={markdownComponents}
+                                >
+                                    {suggestion.evidence_quote}
+                                </ReactMarkdown>
+                            </div>
+                        </details>
+                    )}
+                    {suggestion.body && (
+                        <p className="text-xs text-gray-600">
+                            Confirme a relevância e atualidade da fonte. Se
+                            decidir responder, use o formulário de resposta do
+                            ticket.
+                        </p>
+                    )}
+                </div>
+            )}
+            {!ticket.is_closed &&
+                !["resolvido", "fechado"].includes(ticket.status) && (
+                    <form onSubmit={analyse}>
+                        <PrimaryButton
+                            type="submit"
+                            disabled={analysis.processing || submitting.current}
+                        >
+                            {analysis.processing
+                                ? "A preparar sugestão…"
+                                : suggestion
+                                  ? suggestion.reason === "service_failure"
+                                      ? "Tentar novamente"
+                                      : "Pedir nova análise"
+                                  : "Preparar sugestão para revisão humana"}
+                        </PrimaryButton>
+                        <InputError message={analysis.errors.suggestion} />
+                    </form>
+                )}
+        </section>
+    );
+}

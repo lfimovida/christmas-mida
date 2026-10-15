@@ -50,6 +50,24 @@ class AppServiceProvider extends ServiceProvider
             }
         );
 
+        // Ticket decisions require JSON, with no fallback request or automatic retry.
+        $this->app->bind(\App\Services\Tickets\MidaTicketSuggestionService::class, function ($app) {
+            $provider = $app->make(\App\Services\Mida\Contracts\MidaProvider::class);
+            $provider = $provider instanceof \App\Services\Mida\AzureOpenAIProvider
+                ? new \App\Services\Mida\AzureOpenAIProvider(
+                    maxTokens: min(700, (int) config('services.mida.max_tokens', 700)),
+                    rateLimitBudgetSeconds: 0,
+                    rateLimitMaxAttempts: 1,
+                    responseFormat: ['type' => 'json_object'],
+                    responseFormatFallback: false,
+                )
+                : $provider;
+
+            return new \App\Services\Tickets\MidaTicketSuggestionService(
+                $app->make(\App\Services\Mida\MidaManualService::class), $provider,
+            );
+        });
+
         // LF-100372 — as caixas de email das gestoras lêem-se por IMAP; os
         // testes do poller trocam o conector por um falso.
         // LF-100519: inside the global cap on failed logins per mail host.

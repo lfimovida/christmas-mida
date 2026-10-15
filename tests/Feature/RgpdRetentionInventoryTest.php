@@ -394,6 +394,8 @@ class RgpdRetentionInventoryTest extends TestCase
         // --- LF-100391: caixa de tickets (anonymiseSupportTickets, só os tickets LIGADOS ao processo) ---
         'support_tickets.title'                      => 'expurgada (anonymiseSupportTickets)',
         'support_tickets.description'                => 'expurgada (anonymiseSupportTickets)',
+        'support_tickets.mida_suggestion'            => 'expurgada (anonymiseSupportTickets): rascunho interno MIDA',
+        'support_tickets.mida_automation'            => 'expurgada (anonymiseSupportTickets): decisão e auditoria da primeira linha MIDA',
         'support_tickets.page_url'                   => 'expurgada (anonymiseSupportTickets): o URL pode trazer uma pesquisa pelo nome do cliente',
         'support_tickets.attachment_path'            => 'expurgada (anonymiseSupportTickets): o ficheiro é apagado do disco',
         'support_tickets.attachment_name'            => 'expurgada (anonymiseSupportTickets)',
@@ -405,6 +407,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'support_tickets.projectstasks_task_id'      => 'mantida: id do card no quadro (o card só leva referência, categoria, estado, cargo do autor e link — nenhum texto do autor)',
         'support_tickets.projectstasks_synced_status' => 'mantida: último estado confirmado pelo quadro',
         'support_ticket_comments.body'               => 'expurgada (anonymiseSupportTickets)',
+        'support_ticket_comments.mida_provenance'    => 'expurgada (anonymiseSupportTickets): proveniência da resposta MIDA',
+        'support_ticket_comments.mida_key'           => 'mantida: hash técnico de idempotência, sem texto do ticket',
         'support_ticket_comments.status_from'        => 'mantida: mudança de estado, sem texto',
         'support_ticket_comments.status_to'          => 'mantida: mudança de estado, sem texto',
 
