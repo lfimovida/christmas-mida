@@ -5,7 +5,7 @@
 
 @section('content')
     @php
-        $financingType = !empty($data['financing_type']) ? $data['financing_type'] : 'Financiamento';
+        $financingType = \App\Support\FinancingType::labelOrGeneric($data['financing_type'] ?? null, 'Financiamento');
         $proposalUrl   = $data['proposal_detail_url'] ?? null;
     @endphp
 
@@ -67,7 +67,7 @@
                         <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
                             @if(!empty($data['proposal_number']) || !empty($data['proposal_id']))<strong>Número da Proposta:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}<br>@endif
                             @include('emails.partials.consultant-info')
-                            @if(!empty($data['financing_type']))<strong>Tipo:</strong> {{ $data['financing_type'] }}<br>@endif
+                            @if(!empty($data['financing_type']))<strong>Tipo:</strong> {{ \App\Support\FinancingType::label($data['financing_type']) }}<br>@endif
                             @if(!empty($data['rejected_at_formatted']))<strong>Devolvida em:</strong> {{ $data['rejected_at_formatted'] }}@endif
                         </td>
                     </tr>

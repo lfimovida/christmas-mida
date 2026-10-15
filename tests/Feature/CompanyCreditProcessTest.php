@@ -503,6 +503,20 @@ class CompanyCreditProcessTest extends TestCase
             ->where('email_type_key', 'funding_documents_request')->pluck('recipient_email')->all());
     }
 
+    public function test_the_documents_emails_write_the_type_by_its_label(): void
+    {
+        $data = ['financing_type' => self::TYPE, 'upload_url' => 'https://example.test/docs', 'documents' => [], 'client_name' => 'Ana'];
+        $this->assertStringContainsString('Crédito Empresarial (Hipotecário)', view('emails.notifications.funding-documents-request', ['data' => $data])->render());
+        $this->assertStringContainsString('Crédito ao Consumo (Empresarial)', view('emails.notifications.funding-documents-approved', ['data' => ['financing_type' => 'Crédito ao Consumo', 'client_name' => 'Ana']])->render());
+        $this->assertStringContainsString('Transferência BBVA', view('emails.notifications.funding-documents-approved', ['data' => ['financing_type' => 'Transferência BBVA', 'client_name' => 'Ana']])->render(), 'legacy free-text types read as stored');
+
+        $subject = (new \ReflectionMethod(\App\Notifications\FundingDocumentsRequestNotification::class, 'getSubject'));
+        $subject->setAccessible(true);
+        $notification = (new \ReflectionClass(\App\Notifications\FundingDocumentsRequestNotification::class))->newInstanceWithoutConstructor();
+        (function () { $this->data = ['financing_type' => 'Crédito Empresarial']; })->call($notification);
+        $this->assertSame('Documentos necessários — Crédito Empresarial (Hipotecário)', $subject->invoke($notification));
+    }
+
     public function test_the_documents_request_email_names_every_person(): void
     {
         $base = ['financing_type' => self::TYPE, 'upload_url' => 'https://example.test/docs', 'documents' => [['title' => 'Certidão Permanente', 'subtitle' => null]], 'client_name' => 'Ana'];

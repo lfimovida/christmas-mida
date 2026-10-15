@@ -51,6 +51,12 @@
                 'pill'  => 'Análise de Crédito',
                 'intro' => 'Para avançarmos com a análise do teu crédito ao consumo, solicitamos o envio dos seguintes documentos.',
             ],
+            // LF-1494: crédito a empresa com hipoteca; os documentos são da
+            // empresa e dos sócios-gerentes.
+            'Crédito Empresarial' => [
+                'pill'  => 'Análise de Crédito',
+                'intro' => 'Para avançarmos com a análise do crédito da empresa junto das Instituições Bancárias, solicitamos o envio dos seguintes documentos.',
+            ],
         ];
         $cfg       = $byType[$financingType] ?? $fallback;
         $pillLabel = $cfg['pill'];
@@ -61,7 +67,9 @@
         // Lido do tipo EXATO, nunca do $cfg: o $cfg cai no texto por omissão
         // quando o tipo não está no mapa, e um cabeçalho herdado por essa via
         // poria o nome do produto errado no email de um processo antigo.
-        $headingType = $byType[$financingType]['heading'] ?? $financingType;
+        // The screen label («Crédito Empresarial (Hipotecário)», «Crédito ao Consumo
+        // (Empresarial)»…); legacy free-text types read as stored.
+        $headingType = $byType[$financingType]['heading'] ?? \App\Support\FinancingType::labelOrGeneric($financingType, 'Financiamento');
         $intro     = $cfg['intro'];
     @endphp
 

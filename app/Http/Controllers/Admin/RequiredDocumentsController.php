@@ -206,10 +206,11 @@ class RequiredDocumentsController extends Controller
     }
 
     /**
-     * The credit lists, one per financing type. Every type the platform offers
-     * is listed (FinancingType::LABELS, in that order, by its screen label),
-     * including the ones with no list of their own yet, so a list can be
-     * created for them here; any other stored type follows.
+     * The credit lists, one per financing type the platform offers
+     * (FinancingType::LABELS, in that order, by its screen label), including
+     * the ones with no list of their own yet, so a list can be created for
+     * them here. Legacy free-text types (no longer offered) are not listed:
+     * their processes keep their own rows, or «Crédito Pessoal» without any.
      */
     private function fundingGroups(): array
     {
@@ -255,11 +256,6 @@ class RequiredDocumentsController extends Controller
         $groups = [];
         foreach (array_keys(FinancingType::LABELS) as $type) {
             $groups[] = $group($type, $rowsByType->get($type, []));
-        }
-        foreach ($rowsByType as $type => $rows) {
-            if (! array_key_exists($type, FinancingType::LABELS)) {
-                $groups[] = $group((string) $type, $rows);
-            }
         }
 
         return $groups;

@@ -323,6 +323,18 @@ class AdminRequiredDocumentsTest extends TestCase
             });
     }
 
+    public function test_legacy_free_text_types_are_not_listed_but_keep_their_rows(): void
+    {
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+        (new FundingRequiredDocument())->forceFill(['financing_type' => 'Transferência BBVA', 'title' => 'Extrato do crédito atual', 'order' => 1, 'is_required' => true, 'is_per_holder' => false])->save();
+
+        $this->actingAs($this->ceo)->get(route('admin.required-documents.index'))
+            ->assertInertia(function ($page) {
+                $this->assertSame(array_keys(\App\Support\FinancingType::LABELS), array_column($page->toArray()['props']['funding']['groups'], 'type'));
+            });
+        $this->assertSame(['Extrato do crédito atual'], \App\Support\FundingDocumentsMode::rows('Transferência BBVA')->pluck('title')->all());
+    }
+
     public function test_a_published_list_cannot_be_emptied(): void
     {
         $this->seed(FundingRequiredDocumentsSeeder::class);
