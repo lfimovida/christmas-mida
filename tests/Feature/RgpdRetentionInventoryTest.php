@@ -244,6 +244,12 @@ class RgpdRetentionInventoryTest extends TestCase
         'fine_extractions.raw_response'            => self::PURGED_TEXT . ' (purgeFines)',
         'fine_extractions.scenarios'               => self::PURGED_TEXT . ' (purgeFines)',
         'funding_proposals.notes'                  => self::PURGED_TEXT . ' (anonymiseProcessFreeText)',
+        // LF-1494: the company a «Crédito Empresarial (Hipotecário)» process is for. A company's name/NIF/email are not a natural
+        // person's data in themselves, but on a small company the email is often the managing partner's own address and the name
+        // can carry a surname: the withdrawal purges the three (name → placeholder, NIF/email → null), with the account holders.
+        'funding_proposals.company_name'           => self::PURGED_TEXT . ' (anonymiseAccountHolders)',
+        'funding_proposals.company_nif'            => self::PURGED_TEXT . ' (anonymiseAccountHolders)',
+        'funding_proposals.company_email'          => self::PURGED_TEXT . ' (anonymiseAccountHolders)',
         'lead_activities.meta'                     => 'mantida SEM as chaves da pessoa: saem birth_date_1/2 e submitted_contacts das submissões do simulador (anonymiseOriginatingLeads, LEAD_ACTIVITY_PERSONAL_META_KEYS); ficam estados, origem, ids/nomes da equipa, montantes e número da proposta',
         'mida_memories.value'                      => 'linha apagada (deleteMidaMemories) quando cita o número do processo, ou o nome completo de um titular nas memórias de quem teve conversas do processo',
         'mida_memories.key'                        => 'linha apagada com o value (deleteMidaMemories)',
@@ -384,6 +390,10 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposal_rgpd_consents.client_email'        => 'expurgada (anonymiseAllConsents)',
         'proposal_rgpd_consents.client_nif'          => 'expurgada (anonymiseAllConsents)',
         'proposal_rgpd_consents.client_phone'        => 'expurgada (anonymiseAllConsents)',
+        // LF-1494: the company frozen on each managing partner's consent at signing; purged with the partner's own data.
+        'proposal_rgpd_consents.company_name'        => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.company_nif'         => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.company_email'       => 'expurgada (anonymiseAllConsents)',
         'proposal_rgpd_consents.signed_user_agent'   => 'expurgada (anonymiseAllConsents)',
         'proposal_rgpd_consents.signed_ip'           => 'mantida: prova legal de que a aceitação aconteceu (Art. 7)',
         'proposal_rgpd_consents.rejected_ip'         => 'mantida: prova legal de que a RETIRADA aconteceu',

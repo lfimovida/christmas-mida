@@ -2,6 +2,7 @@ import UserAvatar from "../UserAvatar";
 import { IoPeople } from "react-icons/io5";
 import InfoTip from "@/Components/InfoTip";
 import { structureChip } from "./structureChip";
+import { formatMoneyPt, formatNumberPt } from "@/lib/formatPt";
 
 /**
  * The team, ordered by production — a sub-section of the counter block it lives
@@ -139,11 +140,7 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                                     {row.name}
                                 </span>
                                 <span className="shrink-0 text-xs sm:text-sm font-bold text-accent tabular-nums whitespace-nowrap">
-                                    {(row.value ?? 0).toLocaleString("de-DE", {
-                                        minimumFractionDigits: 2,
-                                        maximumFractionDigits: 2,
-                                    })}{" "}
-                                    {unit}
+                                    {isFunding ? formatMoneyPt(row.value ?? 0) : `${formatNumberPt(row.value ?? 0, { min: 2, max: 2 })} ${unit}`}
                                 </span>
                             </li>
                         ))}

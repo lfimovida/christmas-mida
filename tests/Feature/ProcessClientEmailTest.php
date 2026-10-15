@@ -1009,4 +1009,51 @@ class ProcessClientEmailTest extends TestCase
         $this->assertSame([], Storage::disk('private')->allFiles("proposals/{$p->id}/client-emails"));
         $this->assertSame(1, ProposalEmailLog::where('proposal_id', $p->id)->where('email_type_key', ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)->count());
     }
+
+    // ------------------------------------------------------------------
+    // LF-1494 — a company process offers every managing partner
+    // ------------------------------------------------------------------
+
+    public function test_a_company_process_offers_and_sends_to_every_managing_partner(): void
+    {
+        [$p, $h1, $h2] = $this->process();
+        FundingProposal::where('proposal_id', $p->id)->update([
+            'financing_type' => 'Crédito Empresarial',
+            'company_name'   => 'Martins & Filhos, Lda',
+        ]);
+        $h3 = new AccountHolder();
+        $h3->forceFill([
+            'funding_proposal_id' => $h1->funding_proposal_id,
+            'name'                => 'Rita Martins',
+            'email'               => 'rita.martins@cliente.test',
+            'phone_number'        => '912345679',
+            'first_holder'        => false,
+        ])->save();
+        (new ProposalRgpdConsent())->forceFill([
+            'proposal_id' => $p->id, 'account_holder_id' => $h3->id, 'client_name' => 'Rita Martins',
+            'client_email' => $h3->email, 'token' => Str::random(48), 'sent_at' => now()->subDays(2), 'signed_at' => now()->subDay(),
+        ])->save();
+
+        $state = $this->actingAs($this->gc)->getJson(route('process.client-email.state', ['id' => $p->id]))->assertOk()->json();
+        $this->assertSame('Sócio-gerente 1', $state['recipients']['holder1']['label']);
+        $this->assertSame('Sócio-gerente 2', $state['recipients']['holder2']['label']);
+        $this->assertSame('Sócio-gerente 3', $state['recipients']['holder3']['label']);
+        $this->assertSame($h3->id, $state['recipients']['holder3']['id']);
+
+        $this->send($this->gc, $p, ['to' => ['holder3']])->assertOk();
+        Mail::assertSent(ProcessClientEmailMail::class, fn ($m) => $m->hasTo($h3->email));
+        Mail::assertNotSent(ProcessClientEmailMail::class, fn ($m) => $m->hasTo($h1->email));
+    }
+
+    public function test_a_private_process_still_has_only_two_holder_recipients(): void
+    {
+        [$p] = $this->process();
+
+        $state = $this->actingAs($this->gc)->getJson(route('process.client-email.state', ['id' => $p->id]))->assertOk()->json();
+        $this->assertSame('1.º titular', $state['recipients']['holder1']['label']);
+        $this->assertSame('2.º titular', $state['recipients']['holder2']['label']);
+        $this->assertArrayNotHasKey('holder3', $state['recipients']);
+
+        $this->send($this->gc, $p, ['to' => ['holder3']])->assertStatus(422)->assertJsonValidationErrors('to');
+    }
 }

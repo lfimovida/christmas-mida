@@ -159,6 +159,8 @@ export default function CCUploader({
                                     };
                                     if (side === 'front') {
                                         setFrontFile(docState);
+                                    } else if (side === 'single') {
+                                        setSingleFile(docState);
                                     } else {
                                         setBackFile(docState);
                                     }
@@ -447,9 +449,10 @@ export default function CCUploader({
                     });
                 }
             } else {
-                // Existing-proposal file with id: only clear local state.
+                // Same reasoning as the 'front' branch above: only clear local state.
+                // Notifying the parent reloaded existingFront and put the file back,
+                // so «Substituir ficheiro» did nothing for a single document (LF-1495).
                 setSingleFile(null);
-                if (onRemove) onRemove('single');
             }
         }
     };
@@ -749,7 +752,33 @@ export default function CCUploader({
                                     </div>
                                 </div>
                             </div>
-                            
+
+                            {singleFile.id && (singleFile.view_url || singleFile.download_url) && (
+                                <div className="flex flex-col gap-2 mb-2">
+                                    {singleFile.view_url && (
+                                        <a
+                                            href={singleFile.view_url}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition-colors cursor-pointer"
+                                        >
+                                            <MdVisibility size={14} />
+                                            Ver
+                                        </a>
+                                    )}
+                                    {singleFile.download_url && (
+                                        <a
+                                            href={singleFile.download_url}
+                                            download
+                                            className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition-colors cursor-pointer"
+                                        >
+                                            <MdDownload size={14} />
+                                            Descarregar
+                                        </a>
+                                    )}
+                                </div>
+                            )}
+
                             {singleFile.preview && !singleFile.isPdf && (
                                 <img
                                     src={singleFile.preview}

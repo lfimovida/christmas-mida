@@ -10,6 +10,7 @@ import BancosMutuantesCard from "../ResponsibilityCards/BancosMutuantes";
 import EmitFundingCard from "../ResponsibilityCards/EmitFunding";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import SimulateCard from "../ResponsibilityCards/Simulate";
+import RequiredDocumentsCard from "../ResponsibilityCards/RequiredDocuments";
 
 export default function CreditManagerResponsibilities() {
 
@@ -25,6 +26,8 @@ export default function CreditManagerResponsibilities() {
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             <SimulateCard invertColors />
+            {/* LF-1494: the documents each financing type asks for. */}
+            <RequiredDocumentsCard invertColors />
         </ResponsibilityContainer>
     );
 }

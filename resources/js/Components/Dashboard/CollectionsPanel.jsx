@@ -2,6 +2,7 @@ import React from "react";
 import { Link } from "@inertiajs/react";
 import { FaExclamationTriangle, FaTimes, FaSyncAlt } from "react-icons/fa";
 import InfoTip from "@/Components/InfoTip";
+import { formatMoneyPt, formatCountPt, pluralise } from "@/lib/formatPt";
 
 /**
  * "Cobranças" tab for commercial roles (Consultant / DE / DDJ) — XD screen 39.
@@ -127,11 +128,9 @@ function CardTip({ name, children }) {
     );
 }
 
-const fmtMoney = (v) =>
-    new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR", useGrouping: "always" })
-        .format(Number(v) || 0);
+const fmtMoney = (v) => formatMoneyPt(Number(v) || 0);
 
-const fmtNumber = (v) => new Intl.NumberFormat("pt-PT").format(Number(v) || 0);
+const fmtNumber = (v) => formatCountPt(Number(v) || 0);
 
 const fmtDateTime = (d) => {
     if (!d) return null;
@@ -224,7 +223,7 @@ function PriorityCard({ priorityKey, label, bg, faded, count, hint }) {
             <Link
                 href={route("reminders.at-risk", { card: "overdue", priority: priorityKey })}
                 className={`${bg} rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow`}
-                aria-label={`Prioridade ${label}: ${fmtNumber(count)} apólices em atraso`}
+                aria-label={`Prioridade ${label}: ${pluralise(count, "apólice", "apólices", { format: fmtNumber })} em atraso`}
             >
                 <PriorityFunnel faded={faded} />
             </Link>
@@ -232,7 +231,7 @@ function PriorityCard({ priorityKey, label, bg, faded, count, hint }) {
                 {label}
                 <CardTip name={name}>{hint}</CardTip>
             </span>
-            <span className="text-gray-600 text-center text-xs">{fmtNumber(count)} apólices</span>
+            <span className="text-gray-600 text-center text-xs">{pluralise(count, "apólice", "apólices", { format: fmtNumber })}</span>
         </div>
     );
 }
@@ -246,7 +245,7 @@ function StageCircle({ card, label, count, hint }) {
             <Link
                 href={atRiskUrl(card)}
                 className="bg-accent rounded-full w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center shadow-below cursor-pointer hover:scale-105 transition-transform flex-shrink-0"
-                aria-label={`${label}: ${fmtNumber(count)} apólices`}
+                aria-label={`${label}: ${pluralise(count, "apólice", "apólices", { format: fmtNumber })}`}
             >
                 <span className="text-white font-bold text-lg sm:text-xl md:text-2xl">{fmtNumber(count)}</span>
             </Link>

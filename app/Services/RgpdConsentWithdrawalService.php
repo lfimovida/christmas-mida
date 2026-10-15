@@ -335,6 +335,11 @@ class RgpdConsentWithdrawalService
                 'client_nif'         => null,
                 'client_phone'       => null,
                 'signed_user_agent'  => null,
+                // LF-1494: the company a managing partner signed for. On a small
+                // company its email is often the partner's own address.
+                'company_name'       => $c->company_name !== null ? self::PURGED_PLACEHOLDER : null,
+                'company_nif'        => null,
+                'company_email'      => null,
             ];
 
             // A full Art. 17 withdrawal revokes every consent, including the
@@ -370,6 +375,14 @@ class RgpdConsentWithdrawalService
     {
         if (!$proposal || !$proposal->proposalDetails) {
             return;
+        }
+        // LF-1494: the company of a company-type process goes with its partners.
+        if ($proposal->proposalDetails->company_name !== null) {
+            $proposal->proposalDetails->forceFill([
+                'company_name'  => self::PURGED_PLACEHOLDER,
+                'company_nif'   => null,
+                'company_email' => null,
+            ])->save();
         }
         AccountHolder::where('funding_proposal_id', $proposal->proposalDetails->id)
             ->each(function ($holder) {

@@ -269,6 +269,24 @@ class ProcessNoteWhatsAppRecipientTest extends TestCase
         $this->assertSame('ok', $meta['recipients'][0]['reply_state']);
     }
 
+    public function test_a_company_process_labels_the_shared_number_as_managing_partners(): void
+    {
+        [$p, $one, $two] = $this->couple();
+        // LF-1494: the same couple, as the managing partners of a company.
+        \App\Models\FundingProposal::where('proposal_id', $p->id)->update(['financing_type' => 'Crédito Empresarial']);
+        $this->inbound($p, $two, now()->subMinutes(5));
+
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        $this->flushHeaders();
+        $props = $this->actingAs($this->user('CEO'))
+            ->get(route('process.detail', ['processId' => $p->id]))
+            ->assertOk()
+            ->viewData('page')['props']['proposal'];
+
+        $inbound = collect($props['whatsappLogs'])->firstWhere('direction', 'inbound');
+        $this->assertSame('Sócios-gerentes (número partilhado)', $inbound['holder_label']);
+    }
+
     public function test_the_detail_page_offers_both_holders_and_labels_the_shared_number(): void
     {
         [$p, $one, $two] = $this->couple();

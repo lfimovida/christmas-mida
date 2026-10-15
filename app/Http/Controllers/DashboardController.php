@@ -2925,7 +2925,22 @@ class DashboardController extends Controller
      *
      * Presentation, not authorization — see the note on PAYMENTS_HIDDEN_ROLES.
      */
-    private const CHARGES_HIDDEN_ROLES = ['AdministrativeCoordinator'];
+    private const CHARGES_HIDDEN_ROLES = [
+        'AdministrativeCoordinator',
+        // LF-1485 — o painel da coordenação (Coordenador, Nacional, Norte, Sul)
+        // não desenha o separador «Cobranças», mas /painel/cobrancas respondia
+        // 200 com a página vazia. Vai para casa como os outros separadores
+        // fechados.
+        'Coordinator',
+        'NationalCoordinator',
+        'NorthCoordinator',
+        'SouthCoordinator',
+        // Idem: nem o painel do Marketing nem o do Super Gestor de Crédito
+        // desenham o separador (Pages/Dashboard/Index.jsx), e o do Marketing
+        // ignora `reference`, por isso a rota dava 200 com o painel errado.
+        'MarketingDirector',
+        'CreditManager',
+    ];
 
     /**
      * The Cobranças tab: the collection cycle read from the Real Vida

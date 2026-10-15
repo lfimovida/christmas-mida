@@ -8,7 +8,7 @@ Listagem de produção com pesquisa e filtros, que permite rever o estado das pr
 
 ## Como aceder
 
-Na **Página Inicial**, dentro da área de **Gestão de Crédito / Seguros**, abra o cartão **Rever Propostas** (caminho `/proposta/revisao`). Fica visível apenas para as funções com acesso à produção.
+Na **Página Inicial**, dentro da área de **Gestão de Crédito / Seguros**, abra o cartão **Rever Propostas** (caminho `/proposta/revisao`). O cartão só aparece a quem pode abrir o ecrã: CEO, Coordenador(a), Diretora Financeira, Coordenadora Administrativa, Diretor(a) de Equipa, Diretor(a) Distrital Júnior, Consultor(a), Formando(a) e Gestor(a) de Crédito. As contas só de crédito (sem acesso aos seguros) não têm este cartão.
 
 ## Passo a passo
 
