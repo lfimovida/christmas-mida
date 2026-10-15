@@ -115,18 +115,13 @@ class DocumentUploadController extends Controller
         $holders = collect([$firstHolder, $secondHolder])->filter()->values();
 
         $financingType = $details->financing_type ?? '';
-        $requiredDocs = FundingRequiredDocument::forType($financingType)->get();
-
-        // Fallback: legacy or partially-filled proposals can reach this page
-        // without a financing_type set, which would yield zero slots and leave
-        // the client staring at an empty page. Default to "Crédito Pessoal"
-        // (which all four seeded types share in v1) so the upload UI is always
-        // usable. Staff can correct the financing_type on the detail page.
-        if ($requiredDocs->isEmpty()) {
-            $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
-            if (empty($financingType)) {
-                $financingType = 'Análise de Crédito';
-            }
+        // The list the type is served on Documentos Exigidos. A legacy or
+        // partially-filled proposal with no financing_type gets the «Crédito
+        // Pessoal» list, so the page is never empty; staff can correct the
+        // type on the detail page.
+        $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
+        if (empty($financingType)) {
+            $financingType = 'Análise de Crédito';
         }
 
         // Existing uploads grouped by required-doc id + holder id. Includes
@@ -479,10 +474,7 @@ class DocumentUploadController extends Controller
         // exige o titular. Antes aceitava-se um slot de outro tipo (o ficheiro
         // ficava arquivado fora do ciclo de validação) ou um CC sem titular.
         $financingType = (string) ($proposal->proposalDetails?->financing_type ?? '');
-        $slotIds = FundingRequiredDocument::forType($financingType)->pluck('id');
-        if ($slotIds->isEmpty()) {
-            $slotIds = FundingRequiredDocument::forType('Crédito Pessoal')->pluck('id');
-        }
+        $slotIds = \App\Support\FundingDocumentsMode::rowsQuery($financingType)->pluck('id');
         if (! $slotIds->contains($requiredDoc->id)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'required_document_id' => 'Este documento não faz parte do pedido deste processo.',

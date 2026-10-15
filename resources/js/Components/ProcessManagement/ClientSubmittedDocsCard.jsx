@@ -24,12 +24,12 @@ import { validationCounterState } from '@/lib/docValidation';
 import { useCollapseMemory, useCollapsedSectionsMemory } from '@/lib/collapseMemory';
 import { uploadDisabledNotice } from '@/Utils/uploadDisabledNotice';
 import { useHolderNouns } from "@/lib/holderNouns";
-import { financingTypeDocumentsPaused } from "@/lib/financingTypes";
 
-// LF-1494: on a type whose documents are paused no documents request goes out,
-// so the client has no documents page: nothing the team uploads reaches him.
+// On a type whose documents are paused (Documentos Exigidos) no documents
+// request goes out, so the client has no documents page: nothing the team
+// uploads reaches him. The server says so per process.
 function useDocumentsPaused() {
-    return financingTypeDocumentsPaused(usePage().props?.proposal?.fundingProposal?.financing_type);
+    return !!usePage().props?.proposal?.fundingProposal?.documents_paused;
 }
 
 // Cores da marca: accent (#EAB849, dourado), primary (#333, escuro).

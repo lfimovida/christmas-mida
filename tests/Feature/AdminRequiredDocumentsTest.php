@@ -233,6 +233,82 @@ class AdminRequiredDocumentsTest extends TestCase
             });
     }
 
+    // ——— The documents request mode per type (Ricardo, 15/10/2026) ———
+
+    public function test_each_type_starts_in_the_mode_it_had_before(): void
+    {
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+
+        $this->assertSame('own', \App\Support\FundingDocumentsMode::mode('Nova Aquisição'));
+        $this->assertSame('fallback', \App\Support\FundingDocumentsMode::mode('Crédito ao Consumo'), 'it borrowed Crédito Pessoal silently');
+        $this->assertSame('paused', \App\Support\FundingDocumentsMode::mode('Crédito Empresarial'));
+        $this->assertSame('fallback', \App\Support\FundingDocumentsMode::mode('Transferência BBVA'), 'legacy free-text types keep the Crédito Pessoal list');
+        $this->assertSame('fallback', \App\Support\FundingDocumentsMode::mode(''));
+
+        $pessoal = FundingRequiredDocument::forType('Crédito Pessoal')->pluck('title')->all();
+        $this->assertSame($pessoal, \App\Support\FundingDocumentsMode::rows('Crédito ao Consumo')->pluck('title')->all());
+        $this->assertSame($pessoal, \App\Support\FundingDocumentsMode::rows('Transferência BBVA')->pluck('title')->all());
+        $this->assertSame([], \App\Support\FundingDocumentsMode::rows('Crédito Empresarial')->all());
+        $this->assertTrue(\App\Support\FundingDocumentsMode::paused('Crédito Empresarial'));
+        $this->assertFalse(\App\Support\FundingDocumentsMode::paused('Crédito ao Consumo'));
+    }
+
+    public function test_the_mode_is_changed_on_the_page_and_publishing_needs_a_list(): void
+    {
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+        $gc = $this->userWithRole('CreditManager');
+        $post = fn (array $p) => $this->actingAs($gc)->post(route('admin.required-documents.funding-mode'), $p);
+
+        // Empty list: cannot be published.
+        $post(['type' => 'Crédito Empresarial', 'mode' => 'own'])->assertSessionHasErrors('mode');
+        $this->assertSame('paused', \App\Support\FundingDocumentsMode::mode('Crédito Empresarial'));
+
+        // With a list, it can; the processes then ask for exactly that list.
+        $this->save(['list' => 'funding', 'type' => 'Crédito Empresarial', 'items' => [
+            ['id' => null, 'title' => 'Certidão Permanente', 'subtitle' => null, 'is_required' => true, 'is_per_holder' => false],
+        ]], $gc)->assertSessionHasNoErrors();
+        $post(['type' => 'Crédito Empresarial', 'mode' => 'own'])->assertSessionHasNoErrors();
+        $this->assertSame('own', \App\Support\FundingDocumentsMode::mode('Crédito Empresarial'));
+        $this->assertFalse(\App\Support\FundingDocumentsMode::paused('Crédito Empresarial'));
+        $this->assertSame(['Certidão Permanente'], \App\Support\FundingDocumentsMode::rows('Crédito Empresarial')->pluck('title')->all());
+
+        // The Consumo list can be paused (nothing asked) and pointed back at Crédito Pessoal.
+        $post(['type' => 'Crédito ao Consumo', 'mode' => 'paused'])->assertSessionHasNoErrors();
+        $this->assertTrue(\App\Support\FundingDocumentsMode::paused('Crédito ao Consumo'));
+        $this->assertSame([], \App\Support\FundingDocumentsMode::rows('Crédito ao Consumo')->all());
+        $post(['type' => 'Crédito ao Consumo', 'mode' => 'fallback'])->assertSessionHasNoErrors();
+        $this->assertFalse(\App\Support\FundingDocumentsMode::paused('Crédito ao Consumo'));
+
+        // Crédito Pessoal cannot borrow itself; unknown types and modes are refused.
+        $post(['type' => 'Crédito Pessoal', 'mode' => 'fallback'])->assertSessionHasErrors('mode');
+        $post(['type' => 'Transferência BBVA', 'mode' => 'paused'])->assertSessionHasErrors('type');
+        $post(['type' => 'Nova Aquisição', 'mode' => 'later'])->assertSessionHasErrors('mode');
+
+        // The page reports the mode of each type.
+        $this->actingAs($gc)->get(route('admin.required-documents.index'))
+            ->assertInertia(function ($page) {
+                $groups = collect($page->toArray()['props']['funding']['groups'])->keyBy('type');
+                $this->assertSame('own', $groups['Crédito Empresarial']['mode']);
+                $this->assertSame('fallback', $groups['Crédito ao Consumo']['mode']);
+                $this->assertSame(0, $groups['Crédito Empresarial']['waiting']);
+            });
+    }
+
+    public function test_a_published_list_cannot_be_emptied(): void
+    {
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+
+        $this->save(['list' => 'funding', 'type' => 'Nova Aquisição', 'items' => []])
+            ->assertSessionHasErrors('items');
+        $this->assertTrue(FundingRequiredDocument::forType('Nova Aquisição')->exists());
+
+        // Paused first, then it can.
+        \App\Support\FundingDocumentsMode::setMode('Nova Aquisição', 'paused');
+        $this->save(['list' => 'funding', 'type' => 'Nova Aquisição', 'items' => []])
+            ->assertSessionHasNoErrors();
+        $this->assertFalse(FundingRequiredDocument::forType('Nova Aquisição')->exists());
+    }
+
     public function test_a_type_without_a_list_gets_its_first_one_here(): void
     {
         $this->seed(FundingRequiredDocumentsSeeder::class);

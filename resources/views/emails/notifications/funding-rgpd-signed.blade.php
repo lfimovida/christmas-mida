@@ -2,7 +2,7 @@
 
 @section('title', 'RGPD assinado')
 @section('preheader', !empty($data['documents_paused'])
-    ? 'Todos os sócios-gerentes assinaram o RGPD — o processo aguarda o próximo passo da gestão de crédito.'
+    ? 'Todos os ' . (!empty($data['company_name']) ? 'sócios-gerentes' : 'titulares') . ' assinaram o RGPD — o processo aguarda o próximo passo da gestão de crédito.'
     : 'Todos os titulares assinaram o RGPD — o processo avançou para o pedido de documentos.')
 
 @section('content')
@@ -28,11 +28,11 @@
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            {{-- LF-1494: company process — documents paused, nothing moved on by itself. --}}
+                            {{-- Documents paused on Documentos Exigidos: nothing moved on by itself. --}}
                             @if(!empty($data['documents_paused']))
-                                Todos os sócios-gerentes{!! !empty($data['company_name']) ? ' de <strong>' . e($data['company_name']) . '</strong>' : '' !!} assinaram
-                                o consentimento <strong>RGPD</strong>. Ainda não há lista de documentos do banco para este tipo, por isso
-                                nenhum pedido de documentos foi enviado: o processo fica em <strong>RGPD enviado</strong> até decidires o próximo passo.
+                                Todos os {{ !empty($data['company_name']) ? 'sócios-gerentes' : 'titulares' }}{!! !empty($data['company_name']) ? ' de <strong>' . e($data['company_name']) . '</strong>' : '' !!} assinaram
+                                o consentimento <strong>RGPD</strong>. O pedido de documentos deste tipo de financiamento está em pausa, por isso
+                                nenhum pedido foi enviado: o processo fica em <strong>RGPD enviado</strong> até decidires o próximo passo.
                             @else
                             @if(!empty($data['client_name']))<strong>{{ $data['client_name'] }}</strong> e os restantes titulares assinaram @else Todos os titulares assinaram @endif
                             o consentimento <strong>RGPD</strong>. O processo avançou automaticamente para <strong>Documentos requisitados</strong> e o cliente já recebeu o pedido de documentos.
@@ -67,7 +67,7 @@
         <td align="center" style="padding: 18px 32px 0;">
             <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.6;">
                 @if(!empty($data['documents_paused']))
-                    O pedido de documentos deste tipo fica em pausa até o banco enviar a lista.
+                    O pedido de documentos deste tipo está em pausa (Administração → Documentos Exigidos).
                 @else
                 Aguarda-se agora que o cliente submeta os documentos pedidos. Vais receber nova notificação assim que isso acontecer.
                 @endif

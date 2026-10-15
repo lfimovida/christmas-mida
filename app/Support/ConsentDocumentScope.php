@@ -40,16 +40,10 @@ class ConsentDocumentScope
         $proposal->loadProposalDetails();
         $financingType = $proposal->proposalDetails?->financing_type ?? '';
 
-        // LF-1494: no list for this type yet, and no fallback to another
-        // type's: the consent must not name documents nobody will ask for.
-        if (FinancingType::documentsPaused($financingType)) {
-            return [];
-        }
-
-        $required = FundingRequiredDocument::forType($financingType)->get();
-        if ($required->isEmpty()) {
-            $required = FundingRequiredDocument::forType('Crédito Pessoal')->get();
-        }
+        // The list the type is served on Documentos Exigidos: its own, the
+        // «Crédito Pessoal» one, or none while paused — the consent must not
+        // name documents nobody will ask for.
+        $required = FundingDocumentsMode::rows($financingType);
 
         if ($required->isEmpty()) {
             return [];

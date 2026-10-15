@@ -99,7 +99,7 @@ class RgpdConsentController extends Controller
             'company' => \App\Models\ProposalRgpdConsent::companyFor($consent->proposal, $consent),
             // LF-1494: no document request goes out for this type yet, so the
             // page must not promise one after signing.
-            'documentsPaused' => \App\Support\FinancingType::documentsPaused($consent->proposal?->proposalDetails?->financing_type),
+            'documentsPaused' => \App\Support\FundingDocumentsMode::paused($consent->proposal?->proposalDetails?->financing_type),
             // A resposta que o titular deu à caixa de marketing, para a página de
             // confirmação lha poder devolver: até aqui o cliente nunca via, em
             // lado nenhum, o que tinha respondido.
@@ -349,7 +349,7 @@ class RgpdConsentController extends Controller
                         // LF-1494: the company signed for, and no «pedido de
                         // documentos em breve» while that type's list is paused.
                         'company'               => \App\Models\ProposalRgpdConsent::companyFor($proposal, $consent->fresh()),
-                        'documents_paused'      => \App\Support\FinancingType::documentsPaused($details?->financing_type),
+                        'documents_paused'      => \App\Support\FundingDocumentsMode::paused($details?->financing_type),
                     ],
                     $proposal,
                     $consent->client_email
@@ -410,7 +410,7 @@ class RgpdConsentController extends Controller
                                 // LF-1494: a company process names its company and,
                                 // with documents paused, did not move on by itself.
                                 'company_name'        => \App\Support\FinancingType::isCompany($details?->financing_type) ? $details?->company_name : null,
-                                'documents_paused'    => \App\Support\FinancingType::documentsPaused($details?->financing_type),
+                                'documents_paused'    => \App\Support\FundingDocumentsMode::paused($details?->financing_type),
                             ],
                             $proposal
                         );

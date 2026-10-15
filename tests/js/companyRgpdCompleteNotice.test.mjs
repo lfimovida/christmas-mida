@@ -13,11 +13,11 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const detail = readFileSync(resolve(root, 'resources/js/Pages/ProcessManagement/Detail.jsx'), 'utf8');
 
 test('«RGPD completo» is said once, inside the stage card', () => {
-    const hits = detail.match(/RGPD completo — todos os sócios-gerentes assinaram\./g) || [];
+    const hits = detail.match(/RGPD completo — todos os \{nouns\.many\} assinaram\./g) || [];
     assert.strictEqual(hits.length, 1);
     const start = detail.indexOf('function ProcessStageCard(');
     const end = detail.indexOf('\nfunction ', start + 1);
-    assert.ok(detail.slice(start, end).includes('RGPD completo — todos os sócios-gerentes assinaram.'));
+    assert.ok(detail.slice(start, end).includes('RGPD completo — todos os {nouns.many} assinaram.'));
 });
 
 test('the green notice only shows while the process still sits in «RGPD enviado»', () => {

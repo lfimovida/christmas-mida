@@ -26,7 +26,7 @@ import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/
 import FileInput from "@/Components/FileInput";
 import WhatsAppMedia, { whatsappAttachmentProblem, whatsappSaveCategoryOptions, WHATSAPP_ATTACHMENT_ACCEPT } from "@/Components/ProcessManagement/WhatsAppMedia";
 import AssignmentCard from "@/Components/AssignmentCard";
-import { financingTypesFor, financingTypeLabel, isCompanyFinancingType, financingTypeDocumentsPaused } from "@/lib/financingTypes";
+import { financingTypesFor, financingTypeLabel, isCompanyFinancingType } from "@/lib/financingTypes";
 import { holdersIntegrityBanner, holderDocsStatusLine, docsBannerAction, DOCS_LINE_PENDING } from "@/lib/processHolderIntegrity";
 import axios from "axios";
 import {
@@ -1356,16 +1356,16 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
         "Banco Selecionado": "Definido automaticamente quando o cliente confirma o banco escolhido na página que lhe enviaste.",
     };
 
-    // LF-1494: only for a financing type whose documents are paused («Crédito
-    // Empresarial (Hipotecário)» until the bank sends its list). Nothing asks
-    // for documents, so the documents stages can never be reached: once every
-    // managing partner has signed the RGPD, the credit team may move the
-    // process straight to «Simulação banco». Every other type is unchanged.
+    // Only for a financing type whose documents request is paused on
+    // Documentos Exigidos. Nothing asks for documents, so the documents stages
+    // can never be reached: once every holder has signed the RGPD, the credit
+    // team may move the process straight to «Simulação banco».
+    const nouns = useHolderNouns();
     const pausedOverrides = documentsPaused ? {
-        "Documentos requisitados": "Em pausa neste tipo de financiamento: ainda não há lista de documentos do banco.",
-        "Documentos em validação": "Em pausa neste tipo de financiamento: ainda não há lista de documentos do banco.",
-        "Documentos Aprovados": "Em pausa neste tipo de financiamento: ainda não há lista de documentos do banco.",
-        "Simulação banco": "Disponível quando todos os sócios-gerentes tiverem assinado o RGPD.",
+        "Documentos requisitados": "Em pausa neste tipo de financiamento (Administração → Documentos Exigidos).",
+        "Documentos em validação": "Em pausa neste tipo de financiamento (Administração → Documentos Exigidos).",
+        "Documentos Aprovados": "Em pausa neste tipo de financiamento (Administração → Documentos Exigidos).",
+        "Simulação banco": `Disponível quando todos os ${nouns.many} tiverem assinado o RGPD.`,
     } : {};
     const unlockedByPausedDocs = (stage) => documentsPaused && rgpdComplete && stage === "Simulação banco";
 
@@ -1376,19 +1376,19 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
     const readyToJump = documentsPaused && rgpdComplete && anchorStage === "RGPD enviado";
     const pausedNotice = !documentsPaused ? null : readyToJump ? (
         <div className="mb-6 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800" role="status">
-            <p className="font-bold">RGPD completo — todos os sócios-gerentes assinaram.</p>
+            <p className="font-bold">RGPD completo — todos os {nouns.many} assinaram.</p>
             <p className="mt-1">
-                Ainda não há lista de documentos do banco para este tipo, por isso não foi enviado nenhum pedido de
-                documentos: <strong>podes passar o processo diretamente para «Simulação banco»</strong>.
+                O pedido de documentos deste tipo está em pausa, por isso não foi enviado nenhum pedido ao
+                cliente: <strong>podes passar o processo diretamente para «Simulação banco»</strong>.
             </p>
         </div>
     ) : (
         <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="note">
             <p className="font-bold">Documentos em pausa neste tipo de financiamento</p>
             <p className="mt-1">
-                Ainda não sabemos que documentos o banco pede para o «Crédito Empresarial (Hipotecário)», por isso a
+                O pedido de documentos deste tipo está em pausa (Administração → Documentos Exigidos), por isso a
                 plataforma não pede nenhum ao cliente e as etapas de documentos ficam bloqueadas.
-                {!rgpdComplete && <> Quando todos os sócios-gerentes assinarem o RGPD, podes passar o processo diretamente para «Simulação banco».</>}
+                {!rgpdComplete && <> Quando todos os {nouns.many} assinarem o RGPD, podes passar o processo diretamente para «Simulação banco».</>}
             </p>
         </div>
     );
@@ -7567,7 +7567,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // LF-1494: on a company process with documents paused, nothing moves the
     // process on once every managing partner has signed; say so instead of
     // leaving «RGPD enviado» looking stuck.
-    const companyRgpdComplete = isCompanyFinancingType(proposal?.fundingProposal?.financing_type)
+    const pausedRgpdComplete = !!proposal?.fundingProposal?.documents_paused
         && rgpdConsentsByHolder.length > 0
         && rgpdConsentsByHolder.every((c) => c.status === 'signed');
 
@@ -9019,8 +9019,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             isLegacyProcess={!!proposal?.isLegacyProcess}
                                             resendClientEmail={resendClientEmail}
                                             onResendClientEmailChange={setResendClientEmail}
-                                            documentsPaused={financingTypeDocumentsPaused(proposal?.fundingProposal?.financing_type)}
-                                            rgpdComplete={companyRgpdComplete}
+                                            documentsPaused={!!proposal?.fundingProposal?.documents_paused}
+                                            rgpdComplete={pausedRgpdComplete}
                                         />
                                     </div>
                                 </div>

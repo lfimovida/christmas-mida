@@ -11,7 +11,7 @@ import { financingTypesFor, isCompanyFinancingType } from "@/lib/financingTypes"
 // LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
 
-export default function Create({ auth, users = [], canCreateProcesso = false }) {
+export default function Create({ auth, users = [], canCreateProcesso = false, pausedFinancingTypes = [] }) {
     const [searchQuery, setSearchQuery] = useState("");
     const [hasSecondHolder, setHasSecondHolder] = useState(false);
     const { data, setData, post, processing, errors } = useForm({
@@ -370,8 +370,13 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                             {isCompany && (
                                 <p className="mt-2 text-xs text-gray-600">
                                     Crédito a empresa: preenche abaixo os dados da empresa e os sócios-gerentes.
-                                    Cada sócio-gerente recebe o seu pedido de RGPD. O pedido de documentos fica
-                                    em pausa até haver a lista do banco.
+                                    Cada sócio-gerente recebe o seu pedido de RGPD.
+                                </p>
+                            )}
+                            {data.financing_type && pausedFinancingTypes.includes(data.financing_type) && (
+                                <p className="mt-2 text-xs text-amber-700">
+                                    O pedido de documentos deste tipo está em pausa (Administração → Documentos Exigidos):
+                                    nada é pedido ao cliente até a lista ser publicada.
                                 </p>
                             )}
                         </div>

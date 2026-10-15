@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Document;
+use App\Models\FundingProposal;
 use App\Models\FundingRequiredDocument;
 use App\Models\GeneralSetting;
 use App\Models\PropertyChecklistConfirmation;
@@ -12,6 +13,7 @@ use App\Models\RealEstateProcess;
 use App\Services\PropertyDocumentRequestService;
 use App\Services\RealEstateStageAutoAdvance;
 use App\Support\FinancingType;
+use App\Support\FundingDocumentsMode;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -90,8 +92,8 @@ class RequiredDocumentsController extends Controller
             ],
             'funding' => [
                 'groups' => $this->fundingGroups(),
-                'fallbackType' => 'Crédito Pessoal',
-                'fallbackLabel' => FinancingType::label('Crédito Pessoal'),
+                'fallbackType' => FundingDocumentsMode::FALLBACK_TYPE,
+                'fallbackLabel' => FinancingType::label(FundingDocumentsMode::FALLBACK_TYPE),
             ],
             // LF-1460 — os documentos do imóvel que o banco pede para a
             // avaliação, e o interruptor «pedir na escolha do banco».
@@ -236,9 +238,13 @@ class RequiredDocumentsController extends Controller
                 'order' => $row->order,
                 'uploads' => (int) ($uploadCounts[$row->id] ?? 0),
             ])->values(),
-            // LF-1494: an empty list means the type borrows the fallback list,
-            // except a documents-paused type, which asks for nothing yet.
-            'documents_paused' => FinancingType::documentsPaused($type),
+            // What the processes of this type ask the client for (own list,
+            // the «Crédito Pessoal» one, or nothing while paused) — chosen here.
+            'mode' => FundingDocumentsMode::mode($type),
+            'documents_paused' => FundingDocumentsMode::paused($type),
+            // Processes that signed every RGPD and are waiting for a request:
+            // the number the publish confirmation quotes.
+            'waiting' => $this->waitingForRequest($type),
             // LF-1494: per-person documents are «um por sócio-gerente».
             'company' => FinancingType::isCompany($type),
         ];
@@ -254,6 +260,53 @@ class RequiredDocumentsController extends Controller
         }
 
         return $groups;
+    }
+
+    /**
+     * Processes of a type sitting in «RGPD enviado» with no documents request
+     * sent yet: once the type is published, the credit team sends it from each
+     * process («Reenviar pedido»); nothing goes out by itself.
+     */
+    private function waitingForRequest(string $type): int
+    {
+        return (int) \App\Models\Proposal::where('business_sector_id', 2)
+            ->where('stage', 'RGPD enviado')
+            ->whereNull('docs_request_sent_at')
+            ->whereIn('id', FundingProposal::where('financing_type', $type)->select('proposal_id'))
+            ->count();
+    }
+
+    /**
+     * The documents request mode of a financing type: its own list, the
+     * «Crédito Pessoal» list, or paused (Ricardo, 15/10/2026).
+     */
+    public function updateFundingMode(Request $request)
+    {
+        $validated = $request->validate([
+            'type' => ['required', 'string', \Illuminate\Validation\Rule::in(array_keys(FinancingType::LABELS))],
+            'mode' => ['required', 'string', \Illuminate\Validation\Rule::in(FundingDocumentsMode::MODES)],
+        ], [
+            'type.in' => 'Esse tipo de financiamento não existe.',
+        ]);
+
+        $type = $validated['type'];
+        $mode = $validated['mode'];
+        $label = FinancingType::label($type);
+
+        if ($mode === FundingDocumentsMode::OWN && ! FundingRequiredDocument::forType($type)->exists()) {
+            throw ValidationException::withMessages(['mode' => 'A lista do «' . $label . '» está vazia: acrescenta e guarda pelo menos um documento antes de a publicar.']);
+        }
+        if ($mode === FundingDocumentsMode::FALLBACK && $type === FundingDocumentsMode::FALLBACK_TYPE) {
+            throw ValidationException::withMessages(['mode' => 'O «' . $label . '» é a própria lista de recurso.']);
+        }
+
+        FundingDocumentsMode::setMode($type, $mode);
+
+        return redirect()->back()->with('success', match ($mode) {
+            FundingDocumentsMode::OWN => 'A lista do «' . $label . '» passa a ser pedida aos clientes.',
+            FundingDocumentsMode::FALLBACK => 'Os processos de «' . $label . '» passam a usar a lista do «' . FinancingType::label(FundingDocumentsMode::FALLBACK_TYPE) . '».',
+            default => 'O pedido de documentos do «' . $label . '» fica em pausa: nada é pedido ao cliente.',
+        });
     }
 
     /**
@@ -311,6 +364,18 @@ class RequiredDocumentsController extends Controller
         $titles = array_map(fn (array $i) => PropertyRequiredDocument::titleKey($i['title']), $validated['items']);
         if (count($titles) !== count(array_unique($titles))) {
             throw ValidationException::withMessages(['items' => 'Há documentos repetidos nesta lista.']);
+        }
+
+        // A published credit list cannot be emptied from under the processes
+        // that use it: pause it (or point it at «Crédito Pessoal») first.
+        if ($validated['list'] === 'funding'
+            && $validated['items'] === []
+            && FundingDocumentsMode::mode($type) === FundingDocumentsMode::OWN
+            && FundingRequiredDocument::forType($type)->exists()) {
+            throw ValidationException::withMessages([
+                'items' => 'Esta lista está publicada: para a deixar vazia, muda primeiro o «Pedido de documentos» para «Em pausa» ou para a lista do «'
+                    . FinancingType::label(FundingDocumentsMode::FALLBACK_TYPE) . '».',
+            ]);
         }
 
         if ($isProperty

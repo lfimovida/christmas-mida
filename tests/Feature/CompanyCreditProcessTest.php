@@ -425,6 +425,31 @@ class CompanyCreditProcessTest extends TestCase
 
     // ——— Documents paused ———
 
+    public function test_once_the_company_list_is_published_the_last_signature_sends_the_documents_request(): void
+    {
+        (new \App\Models\FundingRequiredDocument())->forceFill([
+            'financing_type' => self::TYPE, 'title' => 'Certidão Permanente', 'order' => 1,
+            'is_required' => true, 'is_per_holder' => false,
+        ])->save();
+        \App\Support\FundingDocumentsMode::setMode(self::TYPE, 'own');
+
+        $proposal = $this->makeCompanyProcess(3);
+        $consents = ProposalRgpdConsent::where('proposal_id', $proposal->id)->orderBy('id')->get();
+        $this->sign($consents[0], '111111111');
+        $this->sign($consents[1], '222222222');
+        $this->assertNull($proposal->fresh()->docs_request_token, 'not before the last partner signs');
+
+        $this->sign($consents[2], '333333333');
+        $fresh = $proposal->fresh();
+        $this->assertNotNull($fresh->docs_request_token, 'the request went out, like any other type');
+        $this->assertSame('Documentos requisitados', $fresh->stage);
+        $this->assertSame(['Certidão Permanente'], array_column(ConsentDocumentScope::forProposal($fresh), 'title'));
+        // The waiting count on Documentos Exigidos is no longer about this process.
+        $this->actingAs($this->creditManager)
+            ->patchJson(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Simulação banco'])
+            ->assertStatus(422);
+    }
+
     public function test_the_consent_names_no_documents_and_property_documents_are_refused(): void
     {
         $proposal = $this->makeCompanyProcess(1);
@@ -442,7 +467,7 @@ class CompanyCreditProcessTest extends TestCase
 
         $this->actingAs($this->creditManager)
             ->post(route('process.docs-request.resend', ['proposalId' => $proposal->id]))
-            ->assertSessionHasErrors(['docs_resend' => 'Ainda não há lista de documentos para o «Crédito Empresarial (Hipotecário)»: o pedido de documentos fica em pausa até o banco a enviar.']);
+            ->assertSessionHasErrors(['docs_resend' => 'O pedido de documentos do «Crédito Empresarial (Hipotecário)» está em pausa (Administração → Documentos Exigidos): nada é pedido ao cliente até a lista ser publicada.']);
         $this->assertNull($proposal->fresh()->docs_request_token);
     }
 
@@ -582,7 +607,7 @@ class CompanyCreditProcessTest extends TestCase
         ]])->render();
         $this->assertStringContainsString('Todos os sócios-gerentes', $html);
         $this->assertStringContainsString('Construções Ribeiro, Lda', $html);
-        $this->assertStringContainsString('nenhum pedido de documentos foi enviado', $html);
+        $this->assertStringContainsString('nenhum pedido foi enviado', $html);
         $this->assertStringNotContainsString('avançou automaticamente para', $html);
 
         $subject = new \ReflectionMethod(\App\Notifications\FundingRgpdSignedNotification::class, 'getSubject');

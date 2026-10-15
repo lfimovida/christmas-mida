@@ -148,9 +148,11 @@ export default function RequiredDocuments({ auth, property, funding, fundingProp
                     ) : (
                         <>
                             <div className="rounded-2xl bg-white shadow-below px-5 py-4 text-sm text-gray-700">
-                                Um tipo de financiamento sem lista própria usa a lista de
-                                «{funding.fallbackLabel || funding.fallbackType}». Cada documento pode ser pedido <strong>por titular</strong> (um
-                                ficheiro por pessoa) ou uma vez só para o processo.
+                                Em cada tipo, o <strong>«Pedido de documentos»</strong> diz o que os processos desse tipo pedem ao
+                                cliente: a <strong>lista própria</strong> (publicada), a lista do
+                                <strong> «{funding.fallbackLabel || funding.fallbackType}»</strong>, ou <strong>nada, em pausa</strong> — enquanto
+                                a lista se prepara, ou até o banco a confirmar. Cada documento pode ser pedido <strong>por
+                                titular</strong> (um ficheiro por pessoa) ou uma vez só para o processo.
                             </div>
                             {funding.groups.map((group) => (
                                 <ListEditor key={group.type} list="funding" group={group} withPerHolder fallbackLabel={funding.fallbackLabel || funding.fallbackType} />
@@ -160,6 +162,79 @@ export default function RequiredDocuments({ auth, property, funding, fundingProp
                 </div>
             </div>
         </AuthenticatedLayout>
+    );
+}
+
+// What the processes of a financing type ask the client for: the type's own
+// list (published), the fallback list, or nothing while paused. Changing it
+// takes effect at once on the next documents request; publishing quotes how many
+// processes are waiting for one, since nothing is sent by itself.
+function FundingModeControl({ group, fallbackLabel, savedCount }) {
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState(null);
+    const isFallbackType = group.label === fallbackLabel;
+    const mode = group.mode || "own";
+
+    const options = [
+        { id: "own", label: "Lista própria — pedida aos clientes", disabled: savedCount === 0, hint: savedCount === 0 ? "guarda pelo menos um documento" : null },
+        ...(isFallbackType ? [] : [{ id: "fallback", label: `Lista do «${fallbackLabel}»` }]),
+        { id: "paused", label: "Em pausa — nada é pedido ao cliente" },
+    ];
+
+    const change = (next) => {
+        if (next === mode) return;
+        if (next === "own") {
+            const waiting = group.waiting || 0;
+            const text = `Publicar a lista do «${group.label}»?\n\nA partir de agora os processos deste tipo pedem estes documentos ao cliente assim que todos assinarem o RGPD.`
+                + (waiting > 0 ? `\n\n${waiting} processo(s) já com o RGPD completo estão à espera do pedido: envia-o em cada um, com «Reenviar pedido»` : "");
+            if (!window.confirm(text)) return;
+        }
+        setSaving(true);
+        setError(null);
+        router.post(
+            route("admin.required-documents.funding-mode"),
+            { type: group.type, mode: next },
+            {
+                preserveScroll: true,
+                onSuccess: (page) => toastFlash(page, "Pedido de documentos atualizado."),
+                onError: (e) => { setError(Object.values(e || {})[0]); toastErrors(e, "Não foi possível alterar o pedido de documentos."); },
+                onFinish: () => setSaving(false),
+            }
+        );
+    };
+
+    const pill = mode === "own"
+        ? { tone: "bg-green-50 text-green-800 border-green-200", text: "Publicada" }
+        : mode === "fallback"
+            ? { tone: "bg-gray-100 text-gray-700 border-gray-200", text: `Usa a lista do «${fallbackLabel}»` }
+            : { tone: "bg-amber-50 text-amber-800 border-amber-200", text: "Em pausa" };
+
+    return (
+        <div className="mb-4 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-3">
+                <label htmlFor={`mode-${group.type}`} className="text-sm font-bold text-gray-700">Pedido de documentos</label>
+                <select
+                    id={`mode-${group.type}`}
+                    value={mode}
+                    disabled={saving}
+                    onChange={(e) => change(e.target.value)}
+                    className="rounded-lg border-gray-300 text-sm focus:ring-accent focus:border-accent disabled:opacity-60"
+                >
+                    {options.map((o) => (
+                        <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}{o.hint ? ` (${o.hint})` : ""}</option>
+                    ))}
+                </select>
+                <span className={`rounded-full border px-3 py-1 text-xs font-bold ${pill.tone}`}>{pill.text}</span>
+            </div>
+            <p className="mt-2 text-xs text-gray-600">
+                {mode === "own" && "Os processos deste tipo pedem esta lista ao cliente; as alterações guardadas aqui valem no próximo pedido."}
+                {mode === "fallback" && `Os processos deste tipo pedem a lista do «${fallbackLabel}». A lista abaixo fica guardada e só é pedida depois de a publicares.`}
+                {mode === "paused" && "Nada é pedido ao cliente. Com o RGPD completo, o processo fica em «RGPD enviado» e a gestora passa-o diretamente para «Simulação banco». A lista abaixo fica guardada até a publicares."}
+            </p>
+            {error && (
+                <p className="mt-2 text-sm text-red-600 flex items-start gap-2"><FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />{error}</p>
+            )}
+        </div>
     );
 }
 
@@ -243,22 +318,8 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
                 </p>
             )}
 
-            {/* LF-1494: a documents-paused type asks for nothing yet; any other
-                type without a list of its own borrows the fallback list. */}
-            {list === "funding" && group.documents_paused && (
-                <p className="text-sm text-amber-800 bg-amber-50 rounded-lg px-4 py-2.5 mb-4 flex items-start gap-2">
-                    <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
-                    <span>
-                        <strong>Pedido de documentos em pausa.</strong> A lista fica guardada e começa a ser pedida
-                        quando ligarmos este tipo de financiamento.
-                    </span>
-                </p>
-            )}
-            {list === "funding" && !group.documents_paused && group.items.length === 0 && fallbackLabel && group.label !== fallbackLabel && (
-                <p className="text-sm text-gray-600 bg-gray-50 rounded-lg px-4 py-2.5 mb-4">
-                    Ainda sem lista própria: os processos deste tipo usam a lista de «{fallbackLabel}». Ao guardar
-                    uma lista aqui, passam a usar esta.
-                </p>
+            {list === "funding" && (
+                <FundingModeControl group={group} fallbackLabel={fallbackLabel} savedCount={group.items.length} />
             )}
 
             <ul className="space-y-3">

@@ -643,10 +643,7 @@ class ProcessEmailController extends Controller
     {
         $proposal->loadProposalDetails();
         $type = $proposal->proposalDetails?->financing_type ?? '';
-        $docs = FundingRequiredDocument::forType($type)->get();
-        if ($docs->isEmpty()) {
-            $docs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
-        }
+        $docs = \App\Support\FundingDocumentsMode::rows($type);
         $docs = $docs->reject(fn ($d) => $d->isCcSlot())->values();
 
         return $asModels

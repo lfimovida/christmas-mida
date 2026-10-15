@@ -55,14 +55,6 @@ class FinancingType
     public const COMPANY = ['Crédito Empresarial'];
 
     /**
-     * Types whose document request is paused (LF-1494): the bank has not sent
-     * the list yet, so no document request goes out at all, property documents
-     * included. Turning it on is removing the type from here and seeding its
-     * FundingRequiredDocument list.
-     */
-    public const DOCUMENTS_PAUSED = ['Crédito Empresarial'];
-
-    /**
      * Types offered only on the back office, and only to the credit-management
      * roles (LF-1494: there is no agent proposal for it yet). Not on the public
      * financing form, the emission wizard or Mida, which keep their own lists.
@@ -126,12 +118,6 @@ class FinancingType
     public static function isCompany(?string $value): bool
     {
         return in_array(trim((string) $value), self::COMPANY, true);
-    }
-
-    /** Is the document request paused for this type? */
-    public static function documentsPaused(?string $value): bool
-    {
-        return in_array(trim((string) $value), self::DOCUMENTS_PAUSED, true);
     }
 
     /** May a user with this role pick this type? */

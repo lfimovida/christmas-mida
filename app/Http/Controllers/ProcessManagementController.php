@@ -117,7 +117,7 @@ class ProcessManagementController extends Controller
         if ($newStage === 'Simulação banco'
             && in_array($proposal->stage, ['Novo', 'RGPD enviado', 'RGPD Submetido', 'Documentos requisitados', 'Documentos em validação'], true)) {
             $proposal->loadProposalDetails();
-            if (!\App\Support\FinancingType::documentsPaused($proposal->proposalDetails?->financing_type)) {
+            if (!\App\Support\FundingDocumentsMode::paused($proposal->proposalDetails?->financing_type)) {
                 throw \Illuminate\Validation\ValidationException::withMessages([
                     'stage' => 'A «Simulação banco» só chega depois de a documentação do cliente ser aprovada.',
                 ]);
@@ -708,8 +708,8 @@ class ProcessManagementController extends Controller
         // LF-1494: said plainly, instead of the generic «verifica o email» that
         // a refused dispatch() would otherwise surface.
         $proposal->loadProposalDetails();
-        if (\App\Support\FinancingType::documentsPaused($proposal->proposalDetails?->financing_type)) {
-            return back()->withErrors(['docs_resend' => 'Ainda não há lista de documentos para o «Crédito Empresarial (Hipotecário)»: o pedido de documentos fica em pausa até o banco a enviar.']);
+        if (\App\Support\FundingDocumentsMode::paused($proposal->proposalDetails?->financing_type)) {
+            return back()->withErrors(['docs_resend' => 'O pedido de documentos do «' . \App\Support\FinancingType::label($proposal->proposalDetails?->financing_type) . '» está em pausa (Administração → Documentos Exigidos): nada é pedido ao cliente até a lista ser publicada.']);
         }
 
         // LF-100475 — reparação: documentos ligados à lista de OUTRO tipo (o
@@ -3837,10 +3837,7 @@ class ProcessManagementController extends Controller
             // expected documents; we group the actual uploads by slot + holder so
             // each checklist row can show its files / "em falta" status.
             $financingType = $proposal->proposalDetails?->financing_type ?? '';
-            $requiredDocs = FundingRequiredDocument::forType($financingType)->get();
-            if ($requiredDocs->isEmpty()) {
-                $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
-            }
+            $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
             $slotHolderIds = $proposal->proposalDetails?->accountHolders?->pluck('id') ?? collect();
             // Staging: the credit team only sees uploads the client has actually
             // submitted. Pending uploads (added after the last submission) stay
@@ -4104,10 +4101,7 @@ class ProcessManagementController extends Controller
             // "Documentos carregados" continuam vedados (canViewDocuments=false).
             $proposal->loadProposalDetails();
             $financingType = $proposal->proposalDetails?->financing_type ?? '';
-            $requiredDocs = FundingRequiredDocument::forType($financingType)->get();
-            if ($requiredDocs->isEmpty()) {
-                $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
-            }
+            $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
             $scaffoldRow = fn ($req) => [
                 'required_document_id' => $req->id,
                 'title'         => $req->title,
@@ -4392,6 +4386,8 @@ class ProcessManagementController extends Controller
                 'id' => $fundingDetails?->id,
                 'requested_capital' => $fundingDetails?->requested_capital,
                 'financing_type' => $fundingDetails?->financing_type,
+                // Documentos Exigidos: nothing is asked of the client for this type.
+                'documents_paused' => \App\Support\FundingDocumentsMode::paused($fundingDetails?->financing_type),
                 // LF-1494: the company of a company-type process (null fields otherwise).
                 'company_name' => $fundingDetails?->company_name,
                 'company_nif' => $isCoordinator && $fundingDetails?->company_nif ? 'N/A' : $fundingDetails?->company_nif,
@@ -4671,7 +4667,7 @@ class ProcessManagementController extends Controller
                         // LF-1494: a type whose documents are paused has no list
                         // of its own; the checklist above falls back to another
                         // type's, which must not reach a proof sent to banks.
-                        'documents' => $canViewDocuments && !\App\Support\FinancingType::documentsPaused($financingType)
+                        'documents' => $canViewDocuments && !\App\Support\FundingDocumentsMode::paused($financingType)
                             ? collect($sharedChecklist)
                                 ->merge($requiredChecklist[$holder->id] ?? [])
                                 ->sortBy('order')
@@ -4697,7 +4693,7 @@ class ProcessManagementController extends Controller
                         'docs_submitted' => $proposal->docs_submitted_at !== null,
                         'docs_submitted_at_formatted' => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
                         // LF-1494: section 5 says the list is still to come.
-                        'documents_paused' => \App\Support\FinancingType::documentsPaused($financingType),
+                        'documents_paused' => \App\Support\FundingDocumentsMode::paused($financingType),
                     ] : null;
 
                     return [
@@ -4739,7 +4735,7 @@ class ProcessManagementController extends Controller
                 return [
                     // LF-1494: a paused type has a property but no document panel yet.
                     'applies'                => \App\Support\FinancingType::involvesProperty($proposal->proposalDetails?->financing_type)
-                        && !\App\Support\FinancingType::documentsPaused($proposal->proposalDetails?->financing_type),
+                        && !\App\Support\FundingDocumentsMode::paused($proposal->proposalDetails?->financing_type),
                     'auto_enabled'           => $service::autoRequestEnabled(),
                     'requested_at_formatted' => $proposal->property_docs_requested_at?->format('d-m-Y H:i'),
                     'send_failed'            => (bool) $proposal->property_docs_request_send_failed,
@@ -9549,13 +9545,10 @@ class ProcessManagementController extends Controller
             ->findOrFail($messageId);
 
         // A categoria tem de ser uma das deste processo (a mesma lista que o
-        // detalhe mostra, com o mesmo recurso ao Crédito Pessoal).
+        // detalhe mostra, pelo modo escolhido em Documentos Exigidos).
         $proposal->loadProposalDetails();
         $financingType = $proposal->proposalDetails?->financing_type ?? '';
-        $requiredDocs = FundingRequiredDocument::forType($financingType)->get();
-        if ($requiredDocs->isEmpty()) {
-            $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
-        }
+        $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
         $requiredDoc = $requiredDocs->firstWhere('id', (int) $validated['funding_required_document_id']);
         if (! $requiredDoc) {
             throw \Illuminate\Validation\ValidationException::withMessages([
@@ -13060,6 +13053,12 @@ class ProcessManagementController extends Controller
         return Inertia::render('ProcessManagement/Create', [
             'users' => $users,
             'canCreateProcesso' => $canCreateProcesso,
+            // Types whose documents request is paused on Documentos Exigidos:
+            // the form says so under the type, instead of promising a request.
+            'pausedFinancingTypes' => array_values(array_filter(
+                array_keys(\App\Support\FinancingType::LABELS),
+                fn ($t) => \App\Support\FundingDocumentsMode::paused($t)
+            )),
         ]);
     }
 

@@ -54,10 +54,10 @@ class FundingDocumentRequestService
             return false;
         }
 
-        // LF-1494: no document list yet for this type (the bank has not sent
-        // it). Nothing goes out, property documents included, and the process
-        // stays where it is; the credit team moves it on by hand.
-        if (\App\Support\FinancingType::documentsPaused($details->financing_type)) {
+        // Documentos Exigidos: the type's documents are paused. Nothing goes
+        // out, property documents included, and the process stays where it is;
+        // the credit team moves it on by hand.
+        if (\App\Support\FundingDocumentsMode::paused($details->financing_type)) {
             Log::info('Docs request skipped — documents paused for this financing type', [
                 'proposal_id'    => $proposal->id,
                 'financing_type' => $details->financing_type,
@@ -106,13 +106,9 @@ class FundingDocumentRequestService
             $proposal->docs_request_sent_at = now();
         }
 
-        $documents = FundingRequiredDocument::forType($details->financing_type ?? '')->get();
-        // Same fallback as the public page — if the proposal has no
-        // financing_type (legacy / partially-filled), fall back to the
-        // baseline "Crédito Pessoal" doc list so the email isn't sent empty.
-        if ($documents->isEmpty()) {
-            $documents = FundingRequiredDocument::forType('Crédito Pessoal')->get();
-        }
+        // The same list as the public page, by the mode chosen on Documentos
+        // Exigidos (own list, or the «Crédito Pessoal» one).
+        $documents = \App\Support\FundingDocumentsMode::rows($details->financing_type);
 
         // LF-1133: o endereço segue tal como está no titular. Se não validar,
         // é o serviço que regista a falha no histórico do processo (com o
@@ -1127,16 +1123,13 @@ class FundingDocumentRequestService
     }
 
     /**
-     * The required-document rows of the analysis list a type is served. A type
-     * with no list of its own («Crédito ao Consumo», legacy free-text types) gets
-     * the «Crédito Pessoal» list, exactly as the client page, the validation
-     * summary and the request email do.
+     * The required-document rows of the analysis list a type is served, by the
+     * mode chosen on Documentos Exigidos — exactly as the client page, the
+     * validation summary and the request email do.
      */
     public static function requiredRowsForType(?string $financingType): \Illuminate\Support\Collection
     {
-        $rows = FundingRequiredDocument::forType((string) $financingType)->get();
-
-        return $rows->isEmpty() ? FundingRequiredDocument::forType('Crédito Pessoal')->get() : $rows;
+        return \App\Support\FundingDocumentsMode::rows($financingType);
     }
 
     /**
