@@ -17,10 +17,15 @@ const result = qualify({
     workerConfig: read('tools/mida-meet/lib/config.js'),
     workerApp: read('tools/mida-meet/lib/app.js'),
     workerUsage: read('tools/mida-meet/lib/meeting.js'),
+    workerAuthorization: read('tools/mida-meet/lib/authorization.js'),
+    workerRecall: read('tools/mida-meet/lib/recall.js'),
     workerReadme: read('tools/mida-meet/README.md'),
     dockerfile: read('tools/mida-meet/Dockerfile'),
+    dockerignore: read('tools/mida-meet/.dockerignore'),
     deployment: read('tools/mida-meet/deploy.sh'),
     compose: fs.existsSync(path.join(root, 'docker-compose.yml')) ? read('docker-compose.yml') : '',
 });
 for (const c of result.checks) console.log(`${c.ok ? 'PASS' : 'FAIL'} ${c.id}: ${c.detail}`);
+console.log(`Operational GO: ${result.operationalReady ? 'YES' : 'NO'}`);
+for (const blocker of result.blockers) console.log(`BLOCKED: ${blocker}`);
 process.exitCode = result.ok ? 0 : 1;

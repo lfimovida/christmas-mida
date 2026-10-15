@@ -4,3 +4,8 @@ test-support
 scripts
 data
 *.md
+.env
+.env.*
+.git
+.local-validation
+*.log

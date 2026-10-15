@@ -2,7 +2,7 @@
  * Offline qualification checks for the Laravel/worker deployment contract.
  * Inputs are text snapshots so this module never loads .env files or contacts a service.
  */
-export function qualify({ laravelServices, laravelRoutes, laravelSchedule, laravelWorkerClient = '', laravelJobs = '', laravelUsage = '', workerConfig, workerApp = '', workerUsage = '', workerReadme, dockerfile, deployment = '', compose = '' }) {
+export function qualify({ laravelServices, laravelRoutes, laravelSchedule, laravelWorkerClient = '', laravelJobs = '', laravelUsage = '', workerConfig, workerApp = '', workerUsage = '', workerAuthorization = '', workerRecall = '', workerReadme, dockerfile, dockerignore = '', deployment = '', compose = '' }) {
     const checks = [];
     const check = (id, ok, detail) => checks.push({ id, ok: !!ok, detail });
 
@@ -23,5 +23,11 @@ export function qualify({ laravelServices, laravelRoutes, laravelSchedule, larav
     check('unsafe-switches-disabled', /allowUnsignedRecall|MIDA_MEET_ALLOW_UNSIGNED_RECALL/.test(workerConfig) && !activeDeployment('MIDA_MEET_ALLOW_UNSIGNED_RECALL') && !activeDeployment('MIDA_MEET_LEGACY_ADMIN'), 'Unsigned Recall and legacy admin are not activated in deployment');
     check('usage-ledger', /usage/.test(laravelWorkerClient + laravelJobs + laravelUsage) && /usage/.test(workerApp + workerUsage) && /session/.test(workerUsage) && /estimated/.test(laravelUsage + workerUsage), 'Usage/session/estimated fields exist on both sides');
 
-    return { ok: checks.every(({ ok }) => ok), checks };
+    const service = (name) => compose.split(new RegExp(`^  ${name}:\\s*$`, 'm'))[1]?.split(/^  \S/m)[0] || '';
+    check('scheduler-worker-config', ['app', 'scheduler'].every((name) => ['MIDA_MEET_WORKER_URL:', 'MIDA_MEET_WORKER_TOKEN:'].every((key) => service(name).includes(key))), 'App and scheduler declare the same meeting worker URL/token names');
+    check('docker-secret-exclusion', ['.env', '.env.*', 'data', '.local-validation'].every((pattern) => dockerignore.split(/\r?\n/).includes(pattern)), 'Worker build excludes env files and local meeting data');
+    check('capture-hold', /provider_pre_capture_unverified/.test(workerAuthorization) && /syntheticOnly === true/.test(workerAuthorization) && /requireAuthorization\(\{\}\)/.test(workerRecall) && /requireAuthorization/.test(workerApp), 'Real capture remains held independently of payload/environment claims');
+
+    return { ok: checks.every(({ ok }) => ok), checks, operationalReady: false,
+        blockers: ['Approved authorization procedure and verified provider pre-capture mechanism missing', 'Target installation, secret store, volumes/restore and release pair not qualified', 'Real assets/knowledge, billing and controlled Zoom pilot pending approval'] };
 }
