@@ -196,6 +196,43 @@ class AdminRequiredDocumentsTest extends TestCase
             });
     }
 
+    public function test_the_credit_manager_only_keeps_the_credit_financing_lists(): void
+    {
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+        $gc = $this->userWithRole('CreditManager');
+
+        $this->actingAs($gc)->get(route('admin.required-documents.index'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('tabs', ['funding']));
+        $this->actingAs($this->ceo)->get(route('admin.required-documents.index'))
+            ->assertInertia(fn ($page) => $page->where('tabs', ['property', 'funding', 'funding_property']));
+
+        // The credit lists: yes.
+        $this->save(['list' => 'funding', 'type' => 'Crédito ao Consumo', 'items' => [
+            ['id' => null, 'title' => 'Certidão Permanente', 'subtitle' => null, 'is_required' => true, 'is_per_holder' => false],
+        ]], $gc)->assertSessionHasNoErrors();
+        $this->assertSame(1, FundingRequiredDocument::where('financing_type', 'Crédito ao Consumo')->count());
+
+        // Everything else on the page: no.
+        $before = $this->genericItems();
+        $this->save(['list' => 'property', 'type' => PropertyRequiredDocument::GENERIC_TYPE, 'items' => []], $gc)->assertForbidden();
+        $this->save(['list' => 'funding_property', 'type' => '*', 'items' => []], $gc)->assertForbidden();
+        $this->actingAs($gc)->post(route('admin.required-documents.confirm'))->assertForbidden();
+        $this->actingAs($gc)->post(route('admin.required-documents.property-auto'), ['enabled' => false])->assertForbidden();
+        $this->assertSame($before, $this->genericItems());
+        $this->assertFalse(PropertyChecklistConfirmation::isConfirmed());
+    }
+
+    public function test_the_company_list_counts_per_managing_partner(): void
+    {
+        $this->actingAs($this->ceo)->get(route('admin.required-documents.index'))
+            ->assertInertia(function ($page) {
+                $groups = collect($page->toArray()['props']['funding']['groups'])->keyBy('type');
+                $this->assertTrue($groups['Crédito Empresarial']['company']);
+                $this->assertFalse($groups['Nova Aquisição']['company']);
+            });
+    }
+
     public function test_a_type_without_a_list_gets_its_first_one_here(): void
     {
         $this->seed(FundingRequiredDocumentsSeeder::class);

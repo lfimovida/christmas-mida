@@ -15,8 +15,9 @@ const toastErrors = (errors, fallback) =>
  * pedidos — no imobiliário ou no crédito — obrigava a uma migração e a um
  * deploy. Agora é a L&F que manda nas duas listas.
  */
-export default function RequiredDocuments({ auth, property, funding, fundingProperty = null }) {
-    const [tab, setTab] = useState("property");
+export default function RequiredDocuments({ auth, property, funding, fundingProperty = null, tabs = ["property", "funding", "funding_property"] }) {
+    // LF-1494: the credit manager only gets the credit financing lists.
+    const [tab, setTab] = useState(tabs[0]);
     const { flash } = usePage().props;
     // O aviso não pode contar só com o toast: ele desaparece sozinho e isto é
     // uma consequência sobre processos a decorrer. Fica na página até quem o
@@ -74,7 +75,7 @@ export default function RequiredDocuments({ auth, property, funding, fundingProp
                             { id: "funding", label: "Crédito — Documentos de Financiamento" },
                             // LF-1460 — o pedido do imóvel na escolha do banco.
                             ...(fundingProperty ? [{ id: "funding_property", label: "Crédito — Imóvel para a Avaliação Bancária" }] : []),
-                        ].map((t) => (
+                        ].filter((t) => tabs.includes(t.id)).map((t) => (
                             <button
                                 key={t.id}
                                 type="button"
@@ -192,7 +193,8 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
     };
 
     const addItem = () =>
-        setItems([...items, { id: null, title: "", subtitle: "", is_required: true, is_per_holder: true, uploads: 0 }]);
+        // LF-1494: on a company list most documents are the company's (one per process).
+        setItems([...items, { id: null, title: "", subtitle: "", is_required: true, is_per_holder: !group.company, uploads: 0 }]);
 
     const save = () => {
         setSaving(true);
@@ -308,7 +310,7 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
                             {withPerHolder && (
                                 <label className="flex items-center gap-2 text-sm cursor-pointer">
                                     <input type="checkbox" checked={!!item.is_per_holder} onChange={(e) => update(index, { is_per_holder: e.target.checked })} />
-                                    Um por titular
+                                    {group.company ? "Um por sócio-gerente" : "Um por titular"}
                                 </label>
                             )}
                             {item.uploads > 0 && (

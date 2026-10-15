@@ -42,9 +42,25 @@ use Inertia\Inertia;
  */
 class RequiredDocumentsController extends Controller
 {
+    /**
+     * LF-1494 (Ricardo, 15/10): the credit manager only keeps the credit
+     * financing lists; the real-estate lists, their confirmation and the
+     * property switch stay with the CEO and SuperAdmin.
+     */
+    private function onlyFundingLists(): bool
+    {
+        return ! Auth::user()?->hasAnyRole(['CEO', 'SuperAdmin']);
+    }
+
+    private function refuseUnlessFullAccess(): void
+    {
+        abort_if($this->onlyFundingLists(), 403, 'Só podes gerir os documentos de financiamento do crédito.');
+    }
+
     public function index()
     {
         return Inertia::render('Admin/RequiredDocuments', [
+            'tabs' => $this->onlyFundingLists() ? ['funding'] : ['property', 'funding', 'funding_property'],
             'property' => [
                 'genericType' => PropertyRequiredDocument::GENERIC_TYPE,
                 'genericTypeLabel' => PropertyRequiredDocument::GENERIC_TYPE_LABEL,
@@ -94,6 +110,8 @@ class RequiredDocumentsController extends Controller
      */
     public function updatePropertyAutoRequest(Request $request)
     {
+        $this->refuseUnlessFullAccess();
+
         $validated = $request->validate(['enabled' => 'required|boolean']);
 
         GeneralSetting::updateOrCreate(
@@ -142,6 +160,8 @@ class RequiredDocumentsController extends Controller
      */
     public function confirm()
     {
+        $this->refuseUnlessFullAccess();
+
         PropertyChecklistConfirmation::create([
             'confirmed_by' => Auth::id(),
             'confirmed_at' => now(),
@@ -219,6 +239,8 @@ class RequiredDocumentsController extends Controller
             // LF-1494: an empty list means the type borrows the fallback list,
             // except a documents-paused type, which asks for nothing yet.
             'documents_paused' => FinancingType::documentsPaused($type),
+            // LF-1494: per-person documents are «um por sócio-gerente».
+            'company' => FinancingType::isCompany($type),
         ];
 
         $groups = [];
@@ -254,6 +276,10 @@ class RequiredDocumentsController extends Controller
             'items.*.title.required' => 'Cada documento precisa de um nome.',
             'items.*.title.max' => 'O nome do documento não pode exceder 255 caracteres.',
         ]);
+
+        if ($validated['list'] !== 'funding') {
+            $this->refuseUnlessFullAccess();
+        }
 
         $isProperty = $validated['list'] === 'property';
         // LF-1460 — a lista do imóvel do crédito: linhas de funding_required_documents
