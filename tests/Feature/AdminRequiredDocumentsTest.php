@@ -66,8 +66,17 @@ class AdminRequiredDocumentsTest extends TestCase
                 ->where('funding.fallbackType', 'Crédito Pessoal'));
     }
 
-    public function test_only_the_ceo_and_superadmin_get_in(): void
+    public function test_only_the_ceo_superadmin_and_credit_manager_get_in(): void
     {
+        // LF-1494: the credit manager keeps the credit lists.
+        $this->actingAs($this->userWithRole('CreditManager'))
+            ->get(route('admin.required-documents.index'))
+            ->assertOk();
+
+        $this->actingAs($this->userWithRole('CreditTeamManager'))
+            ->get(route('admin.required-documents.index'))
+            ->assertRedirect(route('homepage'));
+
         $this->actingAs($this->userWithRole('Consultant'))
             ->get(route('admin.required-documents.index'))
             ->assertRedirect(route('homepage'));
@@ -164,6 +173,40 @@ class AdminRequiredDocumentsTest extends TestCase
         $this->assertSame(1, PropertyRequiredDocument::forType('Terreno')->count());
         // A genérica fica intacta.
         $this->assertSame(6, PropertyRequiredDocument::forType(PropertyRequiredDocument::GENERIC_TYPE)->count());
+    }
+
+    public function test_every_financing_type_is_listed_even_without_a_list_of_its_own(): void
+    {
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+
+        $this->actingAs($this->ceo)
+            ->get(route('admin.required-documents.index'))
+            ->assertOk()
+            ->assertInertia(function ($page) {
+                $groups = collect($page->toArray()['props']['funding']['groups'])->keyBy('type');
+                // Every type the platform offers, in its order, by its screen label.
+                $this->assertSame(array_keys(\App\Support\FinancingType::LABELS), $groups->keys()->take(count(\App\Support\FinancingType::LABELS))->all());
+                $this->assertSame('Crédito ao Consumo (Empresarial)', $groups['Crédito ao Consumo']['label']);
+                $this->assertSame('Crédito Empresarial (Hipotecário)', $groups['Crédito Empresarial']['label']);
+                $this->assertSame('Crédito Pessoal (Novo Banco)', $groups['Crédito Pessoal']['label']);
+                $this->assertCount(0, $groups['Crédito ao Consumo']['items']);
+                $this->assertTrue($groups['Crédito Empresarial']['documents_paused']);
+                $this->assertFalse($groups['Crédito ao Consumo']['documents_paused']);
+                $this->assertSame('Crédito Pessoal (Novo Banco)', $page->toArray()['props']['funding']['fallbackLabel']);
+            });
+    }
+
+    public function test_a_type_without_a_list_gets_its_first_one_here(): void
+    {
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+
+        $this->save(['list' => 'funding', 'type' => 'Crédito ao Consumo', 'items' => [
+            ['id' => null, 'title' => 'Certidão Permanente', 'subtitle' => null, 'is_required' => true, 'is_per_holder' => false],
+            ['id' => null, 'title' => 'IES dos últimos 2 anos', 'subtitle' => null, 'is_required' => true, 'is_per_holder' => false],
+        ]])->assertSessionHasNoErrors();
+
+        $this->assertSame(['Certidão Permanente', 'IES dos últimos 2 anos'],
+            FundingRequiredDocument::forType('Crédito ao Consumo')->pluck('title')->all());
     }
 
     public function test_the_funding_list_is_editable_too_including_per_holder(): void

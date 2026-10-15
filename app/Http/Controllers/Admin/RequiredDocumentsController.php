@@ -75,6 +75,7 @@ class RequiredDocumentsController extends Controller
             'funding' => [
                 'groups' => $this->fundingGroups(),
                 'fallbackType' => 'Crédito Pessoal',
+                'fallbackLabel' => FinancingType::label('Crédito Pessoal'),
             ],
             // LF-1460 — os documentos do imóvel que o banco pede para a
             // avaliação, e o interruptor «pedir na escolha do banco».
@@ -182,7 +183,12 @@ class RequiredDocumentsController extends Controller
             ->all();
     }
 
-    /** As linhas do crédito, agrupadas por tipo de financiamento. */
+    /**
+     * The credit lists, one per financing type. Every type the platform offers
+     * is listed (FinancingType::LABELS, in that order, by its screen label),
+     * including the ones with no list of their own yet, so a list can be
+     * created for them here; any other stored type follows.
+     */
     private function fundingGroups(): array
     {
         $uploadCounts = Document::query()
@@ -191,27 +197,41 @@ class RequiredDocumentsController extends Controller
             ->groupBy('funding_required_document_id')
             ->pluck('total', 'funding_required_document_id');
 
-        return FundingRequiredDocument::orderBy('financing_type')
+        $rowsByType = FundingRequiredDocument::orderBy('financing_type')
             // LF-1460: a lista do imóvel tem secção própria.
             ->where(fn ($q) => $q->whereNull('kind')->orWhere('kind', '!=', FundingRequiredDocument::KIND_PROPERTY))
             ->orderBy('order')
             ->get()
-            ->groupBy('financing_type')
-            ->map(fn ($rows, $type) => [
-                'type' => $type,
-                'label' => $type,
-                'items' => $rows->map(fn (FundingRequiredDocument $row) => [
-                    'id' => $row->id,
-                    'title' => $row->title,
-                    'subtitle' => $row->subtitle,
-                    'is_required' => (bool) $row->is_required,
-                    'is_per_holder' => (bool) $row->is_per_holder,
-                    'order' => $row->order,
-                    'uploads' => (int) ($uploadCounts[$row->id] ?? 0),
-                ])->values(),
-            ])
-            ->values()
-            ->all();
+            ->groupBy('financing_type');
+
+        $group = fn (string $type, $rows) => [
+            'type' => $type,
+            'label' => FinancingType::label($type),
+            'items' => collect($rows)->map(fn (FundingRequiredDocument $row) => [
+                'id' => $row->id,
+                'title' => $row->title,
+                'subtitle' => $row->subtitle,
+                'is_required' => (bool) $row->is_required,
+                'is_per_holder' => (bool) $row->is_per_holder,
+                'order' => $row->order,
+                'uploads' => (int) ($uploadCounts[$row->id] ?? 0),
+            ])->values(),
+            // LF-1494: an empty list means the type borrows the fallback list,
+            // except a documents-paused type, which asks for nothing yet.
+            'documents_paused' => FinancingType::documentsPaused($type),
+        ];
+
+        $groups = [];
+        foreach (array_keys(FinancingType::LABELS) as $type) {
+            $groups[] = $group($type, $rowsByType->get($type, []));
+        }
+        foreach ($rowsByType as $type => $rows) {
+            if (! array_key_exists($type, FinancingType::LABELS)) {
+                $groups[] = $group((string) $type, $rows);
+            }
+        }
+
+        return $groups;
     }
 
     /**

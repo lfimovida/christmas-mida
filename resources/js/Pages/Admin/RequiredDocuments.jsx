@@ -148,11 +148,11 @@ export default function RequiredDocuments({ auth, property, funding, fundingProp
                         <>
                             <div className="rounded-2xl bg-white shadow-below px-5 py-4 text-sm text-gray-700">
                                 Um tipo de financiamento sem lista própria usa a lista de
-                                «{funding.fallbackType}». Cada documento pode ser pedido <strong>por titular</strong> (um
+                                «{funding.fallbackLabel || funding.fallbackType}». Cada documento pode ser pedido <strong>por titular</strong> (um
                                 ficheiro por pessoa) ou uma vez só para o processo.
                             </div>
                             {funding.groups.map((group) => (
-                                <ListEditor key={group.type} list="funding" group={group} withPerHolder />
+                                <ListEditor key={group.type} list="funding" group={group} withPerHolder fallbackLabel={funding.fallbackLabel || funding.fallbackType} />
                             ))}
                         </>
                     )}
@@ -162,7 +162,7 @@ export default function RequiredDocuments({ auth, property, funding, fundingProp
     );
 }
 
-function ListEditor({ list, group, withPerHolder = false, genericType = null, genericTypeLabel = null }) {
+function ListEditor({ list, group, withPerHolder = false, genericType = null, genericTypeLabel = null, fallbackLabel = null }) {
     const [items, setItems] = useState(group.items);
     const [saving, setSaving] = useState(false);
     const [errors, setErrors] = useState({});
@@ -238,6 +238,24 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
                         Sem nenhum documento obrigatório, os processos deste tipo de imóvel deixam de avançar
                         sozinhos para o «Marketing do Imóvel» — a etapa passa a ter de ser mudada à mão.
                     </span>
+                </p>
+            )}
+
+            {/* LF-1494: a documents-paused type asks for nothing yet; any other
+                type without a list of its own borrows the fallback list. */}
+            {list === "funding" && group.documents_paused && (
+                <p className="text-sm text-amber-800 bg-amber-50 rounded-lg px-4 py-2.5 mb-4 flex items-start gap-2">
+                    <FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />
+                    <span>
+                        <strong>Pedido de documentos em pausa.</strong> A lista fica guardada e começa a ser pedida
+                        quando ligarmos este tipo de financiamento.
+                    </span>
+                </p>
+            )}
+            {list === "funding" && !group.documents_paused && group.items.length === 0 && fallbackLabel && group.label !== fallbackLabel && (
+                <p className="text-sm text-gray-600 bg-gray-50 rounded-lg px-4 py-2.5 mb-4">
+                    Ainda sem lista própria: os processos deste tipo usam a lista de «{fallbackLabel}». Ao guardar
+                    uma lista aqui, passam a usar esta.
                 </p>
             )}
 

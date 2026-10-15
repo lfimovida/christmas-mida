@@ -14,6 +14,9 @@ use Symfony\Component\HttpFoundation\Response;
  * sozinho. Mexer nelas é mexer no processo de toda a gente, por isso o acesso é
  * o mesmo das Configurações Gerais e dos valores do simulador de crédito:
  * CEO e SuperAdmin.
+ *
+ * LF-1494 (Ricardo, 15/10): the credit manager too, who knows which documents
+ * each bank asks for each financing type.
  */
 class RequiredDocumentsSettingsAccess
 {
@@ -26,7 +29,7 @@ class RequiredDocumentsSettingsAccess
             return redirect()->route('login');
         }
 
-        if (! $user->hasAnyRole(['CEO', 'SuperAdmin'])) {
+        if (! $user->hasAnyRole(['CEO', 'SuperAdmin', 'CreditManager'])) {
             return redirect()->route('homepage')
                 ->with('error', 'Não tens permissão para gerir os documentos exigidos.');
         }
