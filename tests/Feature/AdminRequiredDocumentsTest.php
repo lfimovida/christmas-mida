@@ -294,6 +294,35 @@ class AdminRequiredDocumentsTest extends TestCase
             });
     }
 
+    public function test_a_type_with_clients_mid_documents_cannot_be_paused(): void
+    {
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+        $sectorId = \App\Models\BusinessSector::firstOrCreate(['name' => 'Financiamentos'], ['slug' => 'financiamentos'])->id;
+        $status = \App\Models\ProposalStatus::where('slug', 'funding-pending-validation')->first()
+            ?? tap(new \App\Models\ProposalStatus(), fn ($s) => $s->forceFill(['slug' => 'funding-pending-validation', 'name' => 'Pendente de Validação', 'business_sector_id' => $sectorId])->save());
+        $open = \App\Models\Proposal::create(['business_sector_id' => $sectorId, 'proposal_status_id' => $status->id, 'creator_id' => $this->ceo->id, 'stage' => 'Documentos requisitados', 'priority' => 'media']);
+        \App\Models\FundingProposal::create(['proposal_id' => $open->id, 'financing_type' => 'Nova Aquisição', 'requested_capital' => 1000]);
+        $closed = \App\Models\Proposal::create(['business_sector_id' => $sectorId, 'proposal_status_id' => $status->id, 'creator_id' => $this->ceo->id, 'stage' => 'Simulação banco', 'priority' => 'media']);
+        \App\Models\FundingProposal::create(['proposal_id' => $closed->id, 'financing_type' => 'Transferência', 'requested_capital' => 1000]);
+
+        $post = fn (array $p) => $this->actingAs($this->ceo)->post(route('admin.required-documents.funding-mode'), $p);
+
+        // A client holds an active link on a Nova Aquisição: no pause.
+        $post(['type' => 'Nova Aquisição', 'mode' => 'paused'])->assertSessionHasErrors('mode');
+        $this->assertSame('own', \App\Support\FundingDocumentsMode::mode('Nova Aquisição'));
+        // The list switch itself stays possible (the detail page repairs it).
+        $post(['type' => 'Nova Aquisição', 'mode' => 'fallback'])->assertSessionHasNoErrors();
+        // Past the documents phase the type can be paused.
+        $post(['type' => 'Transferência', 'mode' => 'paused'])->assertSessionHasNoErrors();
+
+        $this->actingAs($this->ceo)->get(route('admin.required-documents.index'))
+            ->assertInertia(function ($page) {
+                $groups = collect($page->toArray()['props']['funding']['groups'])->keyBy('type');
+                $this->assertSame(1, $groups['Nova Aquisição']['in_documents_phase']);
+                $this->assertSame(0, $groups['Transferência']['in_documents_phase']);
+            });
+    }
+
     public function test_a_published_list_cannot_be_emptied(): void
     {
         $this->seed(FundingRequiredDocumentsSeeder::class);

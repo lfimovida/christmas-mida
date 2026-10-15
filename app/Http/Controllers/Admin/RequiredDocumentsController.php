@@ -245,6 +245,9 @@ class RequiredDocumentsController extends Controller
             // Processes that signed every RGPD and are waiting for a request:
             // the number the publish confirmation quotes.
             'waiting' => $this->waitingForRequest($type),
+            // Processes whose client holds an active documents link: pausing
+            // would empty his page, and a list switch changes what he sees.
+            'in_documents_phase' => $this->inDocumentsPhase($type)->count(),
             // LF-1494: per-person documents are «um por sócio-gerente».
             'company' => FinancingType::isCompany($type),
         ];
@@ -269,11 +272,24 @@ class RequiredDocumentsController extends Controller
      */
     private function waitingForRequest(string $type): int
     {
-        return (int) \App\Models\Proposal::where('business_sector_id', 2)
+        return (int) \App\Models\Proposal::query()
             ->where('stage', 'RGPD enviado')
             ->whereNull('docs_request_sent_at')
             ->whereIn('id', FundingProposal::where('financing_type', $type)->select('proposal_id'))
             ->count();
+    }
+
+    /**
+     * Processes of a type sitting in the documents phase (the client has an
+     * active upload link): «Documentos requisitados» / «Documentos em validação».
+     */
+    private function inDocumentsPhase(string $type): \Illuminate\Support\Collection
+    {
+        return \App\Models\Proposal::query()
+            ->whereIn('stage', \App\Models\Proposal::DOCS_WINDOW_STAGES)
+            ->whereIn('id', FundingProposal::where('financing_type', $type)->select('proposal_id'))
+            ->orderBy('id')
+            ->get(['id', 'number']);
     }
 
     /**
@@ -298,6 +314,16 @@ class RequiredDocumentsController extends Controller
         }
         if ($mode === FundingDocumentsMode::FALLBACK && $type === FundingDocumentsMode::FALLBACK_TYPE) {
             throw ValidationException::withMessages(['mode' => 'O «' . $label . '» é a própria lista de recurso.']);
+        }
+        // Pausing while a client holds an active link would leave him a page
+        // with nothing to upload and the 30-day auto-cancel still running.
+        if ($mode === FundingDocumentsMode::PAUSED && FundingDocumentsMode::mode($type) !== FundingDocumentsMode::PAUSED) {
+            $open = $this->inDocumentsPhase($type);
+            if ($open->isNotEmpty()) {
+                $numbers = $open->take(5)->map(fn ($p) => 'N° GC ' . ($p->number ?? $p->id))->implode(', ') . ($open->count() > 5 ? '…' : '');
+                throw ValidationException::withMessages(['mode' => $open->count() . ' processo(s) de «' . $label . '» ' . ($open->count() === 1 ? 'está' : 'estão')
+                    . ' a meio dos documentos (' . $numbers . '): não é possível pôr o pedido em pausa enquanto o cliente tiver o link ativo. Conclui ou devolve esses processos primeiro.']);
+            }
         }
 
         FundingDocumentsMode::setMode($type, $mode);

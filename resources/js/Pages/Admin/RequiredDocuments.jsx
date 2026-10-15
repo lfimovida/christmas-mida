@@ -178,11 +178,18 @@ function FundingModeControl({ group, fallbackLabel, savedCount }) {
     const options = [
         { id: "own", label: "Lista própria — pedida aos clientes", disabled: savedCount === 0, hint: savedCount === 0 ? "guarda pelo menos um documento" : null },
         ...(isFallbackType ? [] : [{ id: "fallback", label: `Lista do «${fallbackLabel}»` }]),
-        { id: "paused", label: "Em pausa — nada é pedido ao cliente" },
+        { id: "paused", label: "Em pausa — nada é pedido ao cliente", disabled: mode !== "paused" && (group.in_documents_phase || 0) > 0, hint: mode !== "paused" && (group.in_documents_phase || 0) > 0 ? `${group.in_documents_phase} processo(s) a meio dos documentos` : null },
     ];
 
     const change = (next) => {
         if (next === mode) return;
+        // A list switch (own ↔ Crédito Pessoal) with clients mid-documents:
+        // their page shows the new list at once, and what they already
+        // uploaded stays linked to the old one («Reenviar e devolver»).
+        const open = group.in_documents_phase || 0;
+        if (mode !== "paused" && next !== "paused" && open > 0) {
+            if (!window.confirm(`${open} processo(s) de «${group.label}» estão a meio dos documentos.\n\nO cliente passa a ver a lista nova de imediato; os ficheiros que já carregou ficam presos à lista antiga — nesses processos usa «Reenviar e devolver» no detalhe.\n\nContinuar?`)) return;
+        }
         if (next === "own") {
             const waiting = group.waiting || 0;
             const text = `Publicar a lista do «${group.label}»?\n\nA partir de agora os processos deste tipo pedem estes documentos ao cliente assim que todos assinarem o RGPD.`
