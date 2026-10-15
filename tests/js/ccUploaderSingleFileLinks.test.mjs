@@ -10,7 +10,7 @@
 // it. The client could not open a «Título de Residência» PDF.
 import assert from 'node:assert/strict';
 import React from 'react';
-import { render } from './reactHarness.mjs';
+import { act, render } from './reactHarness.mjs';
 import { loadModule } from './renderPage.mjs';
 
 globalThis.window = globalThis.window ?? { localStorage: { getItem: () => null, setItem() {} } };
@@ -64,11 +64,20 @@ const reviewProps = (documentType, existingFront, existingBack = null) => ({
     canDelete: false,
 });
 
+function find(node, type, text) {
+    for (const child of node.children ?? []) {
+        if (child.type === type && textOf(child).trim() === text) return child;
+        const deeper = find(child, type, text);
+        if (deeper) return deeper;
+    }
+    return null;
+}
+
 let passed = 0;
-const test = (name, fn) => { fn(); passed++; console.log('  ok -', name); };
+const test = async (name, fn) => { await fn(); passed++; console.log('  ok -', name); };
 
 for (const [type, label] of [['titulo_residencia', 'Título de Residência'], ['passport', 'Passaporte'], ['other', 'Outro']]) {
-    test(`a stored «${label}» offers «Ver» and «Descarregar» for that document`, () => {
+    await test(`a stored «${label}» offers «Ver» and «Descarregar» for that document`, () => {
         const tree = render(React.createElement(CCUploader, reviewProps(type, stored(1909, 'RESIDENCIA.pdf'))));
         assert.ok(textOf(tree).includes('RESIDENCIA.pdf'), 'stored document is not shown');
         assert.deepEqual(links(tree), [
@@ -78,7 +87,7 @@ for (const [type, label] of [['titulo_residencia', 'Título de Residência'], ['
     });
 }
 
-test('a stored Cartão de Cidadão still offers both links per side', () => {
+await test('a stored Cartão de Cidadão still offers both links per side', () => {
     const tree = render(React.createElement(CCUploader, reviewProps('cc', stored(10, 'frente.pdf'), stored(11, 'verso.pdf'))));
     assert.deepEqual(links(tree).map((l) => l.href), [
         '/documentos/cc/10/visualizar', '/documentos/cc/10/descarregar',
@@ -86,7 +95,28 @@ test('a stored Cartão de Cidadão still offers both links per side', () => {
     ]);
 });
 
-test('a wizard (session) upload has no stored document, so no links', () => {
+// «Substituir ficheiro» on a stored document opens the dropzone for the new file
+// (the upload endpoint replaces the row). It must not tell the parent: the
+// review page's onRemove reloads titularsForCC, the stored file comes back in
+// existingFront and the click looks like it did nothing — the CC sides already
+// avoid this; the single slot did not.
+for (const [type, existingFront, existingBack] of [
+    ['passport', stored(1909, 'PASSAPORTE.pdf'), null],
+    ['cc', stored(10, 'frente.pdf'), stored(11, 'verso.pdf')],
+]) {
+    await test(`«Substituir ficheiro» on a stored ${type} opens the upload zone without reloading the stored file back`, async () => {
+        const removed = [];
+        const props = { ...reviewProps(type, existingFront, existingBack), onRemove: (side) => removed.push(side) };
+        const tree = render(React.createElement(CCUploader, props));
+        const button = find(tree, 'button', 'Substituir ficheiro');
+        assert.ok(button, '«Substituir ficheiro» not rendered');
+        await act(async () => { await button.props.onClick(); });
+        assert.deepEqual(removed, [], 'the parent was told to reload, which restores the stored file');
+        assert.ok(textOf(tree).includes('Clique ou arraste para carregar'), 'upload zone did not open');
+    });
+}
+
+await test('a wizard (session) upload has no stored document, so no links', () => {
     const props = { ...reviewProps('passport', { name: 'passaporte.pdf', size: 1024, isPdf: true }), proposalId: null, titularId: null };
     const tree = render(React.createElement(CCUploader, props));
     assert.ok(textOf(tree).includes('passaporte.pdf'));

@@ -449,9 +449,10 @@ export default function CCUploader({
                     });
                 }
             } else {
-                // Existing-proposal file with id: only clear local state.
+                // Same reasoning as the 'front' branch above: only clear local state.
+                // Notifying the parent reloaded existingFront and put the file back,
+                // so «Substituir ficheiro» did nothing for a single document (LF-1495).
                 setSingleFile(null);
-                if (onRemove) onRemove('single');
             }
         }
     };
