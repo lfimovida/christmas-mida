@@ -15,10 +15,6 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     const { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0 } = usePage().props;
     // LF-100372 — o envelope só aparece a quem a rota da caixa deixa entrar.
     const showProcessEmail = !!routeAccess?.processEmail;
-    // LF-100512 — «Reuniões da Mida» só para os cargos de Definições Gerais
-    // (a mesma regra da MidaMeetingPolicy; por omissão só o CEO).
-    const showMidaMeetings = !!routeAccess?.midaMeetings;
-    const showMidaMeetingFinance = !!routeAccess?.midaMeetingFinance;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
     // LF-100391 — «Novo ticket» abre por cima da página atual.
     const [showTicketModal, setShowTicketModal] = useState(false);
@@ -168,21 +164,6 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             </Dropdown>
                         </div>
                     </div>
-
-                    {(showMidaMeetings || showMidaMeetingFinance) && (
-                        <nav className="flex flex-wrap items-center justify-center gap-2 sm:gap-3" aria-label="Área Mida">
-                            {showMidaMeetings && (
-                                <Link href={route("mida-meetings.index")} className="rounded-full bg-white/15 px-3 py-1.5 text-sm font-bold text-white hover:bg-white/25">
-                                    Reuniões da Mida
-                                </Link>
-                            )}
-                            {showMidaMeetingFinance && (
-                                <Link href={route("mida-meetings.finance")} className="rounded-full bg-white/15 px-3 py-1.5 text-sm font-bold text-white hover:bg-white/25">
-                                    Painel financeiro da Mida
-                                </Link>
-                            )}
-                        </nav>
-                    )}
 
                     {/* Greeting text */}
                     <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[45px] text-white leading-tight sm:leading-normal text-center sm:text-left flex-1 sm:flex-none w-full sm:w-auto">

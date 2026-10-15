@@ -1,0 +1,57 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { loadComponent, renderPage } from './renderPage.mjs';
+
+globalThis.window = { Laravel: {}, location: { origin: 'http://localhost' } };
+globalThis.__midaAdminProps = {};
+const inertiaStub = `
+import { createElement } from 'react';
+export const usePage = () => ({ props: globalThis.__midaAdminProps });
+export const Link = ({ href, children, ...props }) => createElement('a', { href, ...props }, children);
+export const router = { post() {}, get() {}, visit() {}, reload() {} };
+export const Head = () => null;
+`;
+const Admin = await loadComponent('Components/Homepage/Responsibilities/TopLevel/AdministrationResponsibilities.jsx', { inertiaStub });
+const Card = await loadComponent('Components/Homepage/ResponsibilityCards/MidaMeetings.jsx', { inertiaStub });
+const urls = html => [...html.matchAll(/href="\/__route__\/(mida-meetings\.[^"]+)"/g)].map(match => match[1]);
+function render(role, routeAccess) {
+    globalThis.__midaAdminProps = { routeAccess };
+    return renderPage(Admin, { isOpen: true, user: { roles: [role] }, userRole: role });
+}
+
+test('CEO gets one large yellow administrative card with both authorized destinations', () => {
+    const html = render('CEO', { midaMeetings: true, midaMeetingFinance: true });
+    assert.equal((html.match(/aria-label="MIDA Meetings"/g) || []).length, 1);
+    assert.deepEqual(urls(html), ['mida-meetings.index', 'mida-meetings.finance']);
+    assert.match(html, /w-full rounded-xl bg-accent/);
+    assert.match(html, />Reuniões<\/a>/);
+    assert.match(html, />Financeiro<\/a>/);
+});
+
+test('SuperAdmin sees finance only even though its homepage uses the CEO administrative area', () => {
+    const html = render('SuperAdmin', { midaMeetings: false, midaMeetingFinance: true });
+    assert.deepEqual(urls(html), ['mida-meetings.finance']);
+    assert.match(html, /MIDA Meetings/);
+});
+
+test('other authorized roles follow independent server flags, without new role grants', () => {
+    assert.deepEqual(urls(render('OperationsDirector', { midaMeetings: true, midaMeetingFinance: false })), ['mida-meetings.index']);
+    assert.deepEqual(urls(render('AdministrativeCoordinator', { midaMeetings: false, midaMeetingFinance: true })), ['mida-meetings.finance']);
+    assert.deepEqual(urls(render('Consultant', { midaMeetings: false, midaMeetingFinance: false })), []);
+});
+
+test('missing, false or malformed access flags never draw an empty card or grant through role names', () => {
+    for (const routeAccess of [undefined, {}, { midaMeetings: false, midaMeetingFinance: false }, { midaMeetings: 'true', midaMeetingFinance: 1 }]) {
+        globalThis.__midaAdminProps = { routeAccess };
+        assert.equal(renderPage(Card, {}), '');
+    }
+    assert.doesNotMatch(render('CEO', {}), /aria-label="MIDA Meetings"/);
+});
+
+test('existing administrative area owns the single card; global header has no meeting destinations', () => {
+    const read = path => readFileSync(new URL('../../resources/js/' + path, import.meta.url), 'utf8');
+    const admin = read('Components/Homepage/Responsibilities/TopLevel/AdministrationResponsibilities.jsx');
+    assert.equal((admin.match(/<MidaMeetingsCard\s*\/>/g) || []).length, 1);
+    assert.doesNotMatch(read('Layouts/AuthenticatedLayout.jsx'), /mida-meetings\.(index|finance)|aria-label="Área Mida"/);
+});
