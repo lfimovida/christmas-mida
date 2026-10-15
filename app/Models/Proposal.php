@@ -1431,8 +1431,15 @@ class Proposal extends Model
      */
     private function fundingHolderLabels($holders): array
     {
+        // «Sócio-gerente N» on a company process (LF-1494), «Nº Titular» otherwise.
+        $ordinals = \App\Support\HolderLabel::forHolders(
+            collect($holders),
+            \App\Support\FinancingType::isCompany($this->proposalDetails?->financing_type),
+            'title'
+        );
+
         return $holders->values()->mapWithKeys(fn ($holder, $idx) => [
-            $holder->id => trim((string) $holder->name) ?: (($idx + 1) . 'º Titular'),
+            $holder->id => trim((string) $holder->name) ?: ($ordinals[$holder->id] ?? (($idx + 1) . 'º Titular')),
         ])->all();
     }
 

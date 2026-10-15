@@ -795,6 +795,8 @@ class ProcessManagementController extends Controller
         }
 
         $docsWhatsApp = null;
+        // A first send (the type was published after the signatures) is said as such.
+        $firstSend = empty($proposal->docs_request_token);
         $ok = \App\Services\FundingDocumentRequestService::dispatch(
             $proposal,
             $docsWhatsApp,
@@ -824,7 +826,7 @@ class ProcessManagementController extends Controller
         }
 
         // See resendRgpdForHolder: only a row that actually reached Meta counts.
-        return back()->with('success', 'Pedido de documentos reenviado ao cliente'
+        return back()->with('success', ($firstSend ? 'Pedido de documentos enviado ao cliente' : 'Pedido de documentos reenviado ao cliente')
             . ($docsWhatsApp?->status === 'sent' ? ' por email e WhatsApp.' : ' por email.'));
     }
 
@@ -2102,10 +2104,16 @@ class ProcessManagementController extends Controller
             ->get() ?? collect();
 
         $labels = [null => 'Documentos Comuns'];
+        // «Sócio-gerente N» on a company process (LF-1494), «Nº Titular» otherwise.
+        $ordinals = \App\Support\HolderLabel::forHolders(
+            $holders,
+            \App\Support\FinancingType::isCompany($proposal->proposalDetails?->financing_type),
+            'title'
+        );
 
         foreach ($holders->values() as $idx => $holder) {
             $name = trim((string) $holder->name);
-            $label = ($idx + 1) . 'º Titular' . ($name !== '' ? ' - ' . $name : '');
+            $label = ($ordinals[$holder->id] ?? (($idx + 1) . 'º Titular')) . ($name !== '' ? ' - ' . $name : '');
             $labels[$holder->id] = $this->sanitizeZipFolderName($label);
         }
 

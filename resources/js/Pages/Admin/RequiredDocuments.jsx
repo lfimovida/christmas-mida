@@ -186,7 +186,7 @@ function FundingModeControl({ group, fallbackLabel, savedCount }) {
         if (next === "own") {
             const waiting = group.waiting || 0;
             const text = `Publicar a lista do «${group.label}»?\n\nA partir de agora os processos deste tipo pedem estes documentos ao cliente assim que todos assinarem o RGPD.`
-                + (waiting > 0 ? `\n\n${waiting} processo(s) já com o RGPD completo estão à espera do pedido: envia-o em cada um, com «Reenviar pedido»` : "");
+                + (waiting > 0 ? `\n\n${waiting} processo(s) já com o RGPD completo estão à espera do pedido: envia-o em cada um, no cartão da etapa do processo («Enviar pedido de documentos»).` : "");
             if (!window.confirm(text)) return;
         }
         setSaving(true);

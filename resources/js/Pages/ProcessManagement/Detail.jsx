@@ -1295,7 +1295,7 @@ function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSel
 // LF-100483: etapas de destino que enviam email ao cliente sem passar pelo modal do motivo.
 const STAGES_WITH_CLIENT_EMAIL_NO_REASON = ['Crédito Aprovado', 'Escriturado'];
 
-function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false, canSetBankStages = false, isLegacyProcess = false, resendClientEmail = false, onResendClientEmailChange = null, documentsPaused = false, rgpdComplete = false }) {
+function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false, canSetBankStages = false, isLegacyProcess = false, resendClientEmail = false, onResendClientEmailChange = null, documentsPaused = false, rgpdComplete = false, docsRequestPending = false, onSendDocsRequest = null, sendingDocsRequest = false }) {
     // "Novo" and "RGPD Submetido" are transient/legacy under the new flow
     // (fresh proposals never rest at those stages — see ProposalStatusHistory
     // for the RGPD-complete audit instead). We hide them as DESTINATIONS, but
@@ -1374,7 +1374,29 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
     // carries the «RGPD completo» message; there is no second banner above
     // the partner cards.
     const readyToJump = documentsPaused && rgpdComplete && anchorStage === "RGPD enviado";
-    const pausedNotice = !documentsPaused ? null : readyToJump ? (
+    // The type was published after every holder had signed: nothing sent the
+    // documents request by itself, and «Reenviar pedido» only exists after a
+    // first send — so the first send is offered here.
+    const requestNotSent = !documentsPaused && docsRequestPending && anchorStage === "RGPD enviado";
+    const pausedNotice = requestNotSent ? (
+        <div className="mb-6 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800" role="status">
+            <p className="font-bold">RGPD completo — o pedido de documentos ainda não saiu.</p>
+            <p className="mt-1">
+                Todos os {nouns.many} assinaram, mas a lista de documentos deste tipo foi publicada depois das
+                assinaturas. Envia o pedido agora: o cliente recebe o link e o processo passa para «Documentos requisitados».
+            </p>
+            {canEdit && onSendDocsRequest && (
+                <button
+                    type="button"
+                    onClick={onSendDocsRequest}
+                    disabled={sendingDocsRequest}
+                    className="mt-3 rounded-full bg-accent px-5 py-2 text-sm font-bold text-white hover:bg-accent-hover disabled:opacity-50"
+                >
+                    {sendingDocsRequest ? 'A enviar…' : 'Enviar pedido de documentos'}
+                </button>
+            )}
+        </div>
+    ) : !documentsPaused ? null : readyToJump ? (
         <div className="mb-6 rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800" role="status">
             <p className="font-bold">RGPD completo — todos os {nouns.many} assinaram.</p>
             <p className="mt-1">
@@ -7567,9 +7589,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // LF-1494: on a company process with documents paused, nothing moves the
     // process on once every managing partner has signed; say so instead of
     // leaving «RGPD enviado» looking stuck.
-    const pausedRgpdComplete = !!proposal?.fundingProposal?.documents_paused
-        && rgpdConsentsByHolder.length > 0
+    const rgpdAllSigned = rgpdConsentsByHolder.length > 0
         && rgpdConsentsByHolder.every((c) => c.status === 'signed');
+    const pausedRgpdComplete = !!proposal?.fundingProposal?.documents_paused && rgpdAllSigned;
+    // Published type, every holder signed, no request ever sent (it was paused
+    // when they signed): the stage card offers the first send.
+    const docsRequestPending = !proposal?.fundingProposal?.documents_paused && rgpdAllSigned && !docsRequest.has_token;
 
     // Top-of-page status banner — surfaces what (if anything) needs attention
     // without forcing the consultor to scroll to the holder cards. Holder names
@@ -7971,7 +7996,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // distinguish shared docs from each holder's). With a single holder there is
     // nothing to distinguish, so the shared required documents are folded into
     // that holder's list instead.
-    const holder1RequiredDocuments = hasSecondHolder
+    // More than one person (a 2º titular, or managing partners 2..N).
+    const multiHolder = labeledHolders.length > 1;
+    const holder1RequiredDocuments = multiHolder
         ? (holder1Data.required_documents || [])
         : [...(holder1Data.required_documents || []), ...sharedRequiredDocuments];
 
@@ -8117,18 +8144,17 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // Lista fundida (todas as categorias) — usada pela lista "Documentos carregados".
     const submittedCategories = useMemo(
         () => buildCategoriesFrom([
-            ...(holder1Data.required_documents || []),
-            ...(holder2Data.required_documents || []),
+            ...labeledHolders.flatMap(({ holder }) => holder.required_documents || []),
             ...sharedRequiredDocuments,
         ]),
-        [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments]
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+        [accountHolders, isCompanyProcess, sharedRequiredDocuments]
     );
 
     // Opções para o "Outros Documentos": categorias (slot) únicas por id + titulares.
     const docCategoryOptions = useMemo(() => {
         const src = [
-            ...(holder1Data.required_documents || []),
-            ...(holder2Data.required_documents || []),
+            ...labeledHolders.flatMap(({ holder }) => holder.required_documents || []),
             ...sharedRequiredDocuments,
         ];
         const byId = new Map();
@@ -8150,7 +8176,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             opts = opts.filter((c) => !c.is_cc_slot);
         }
         return opts;
-    }, [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments, effectivePermissions.canViewDocuments]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [accountHolders, isCompanyProcess, sharedRequiredDocuments, effectivePermissions.canViewDocuments]);
 
     const docHolderOptions = useMemo(
         () => labeledHolders.map(({ holder, label }) => ({ id: holder.id, label })),
@@ -8169,11 +8196,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 counts[key] = (counts[key] || 0) + (r.files || []).filter((f) => !f.purged).length;
             }
         };
-        add(holder1Data.required_documents, holder1Data.id);
-        add(holder2Data.required_documents, holder2Data.id);
+        labeledHolders.forEach(({ holder }) => add(holder.required_documents, holder.id));
         add(sharedRequiredDocuments, 'shared');
         return counts;
-    }, [holder1Data.id, holder1Data.required_documents, holder2Data.id, holder2Data.required_documents, sharedRequiredDocuments]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [accountHolders, isCompanyProcess, sharedRequiredDocuments]);
 
     // Identification is not an ordinary category: it is stored encrypted, split by
     // side, and re-uploading a side replaces it. The card needs to know which slot
@@ -8236,7 +8263,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             ...others.flatMap(({ holder, label }) => staffUploads(holder.required_documents, label)),
             // Shared documents have no titular of their own; with a single
             // holder everything is his, so they carry his label instead.
-            ...staffUploads(sharedRequiredDocuments, hasSecondHolder ? 'Documentos Comuns' : holder1Label),
+            ...staffUploads(sharedRequiredDocuments, multiHolder ? 'Documentos Comuns' : holder1Label),
         ];
 
         const seen = new Set();
@@ -8318,6 +8345,24 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 onFinish: () => setDocsResending(false),
                 onSuccess: (page) => handleToast(resendToast(page, 'Pedido de documentos reenviado ao cliente')),
                 onError: (errors) => handleToast({ message: errors?.docs_resend || 'Falha ao reenviar pedido de documentos', type: 'error' }),
+            }
+        );
+    }, [proposal?.id]);
+
+    // The first send of a request that never went out (see ProcessStageCard):
+    // the same endpoint, a first-send message.
+    const handleDocsFirstSend = useCallback(() => {
+        if (!proposal?.id) return;
+        setDocsResending(true);
+        router.post(
+            route('process.docs-request.resend', { proposalId: proposal.id }),
+            {},
+            {
+                preserveScroll: true,
+                preserveState: false,
+                onFinish: () => setDocsResending(false),
+                onSuccess: (page) => handleToast(resendToast(page, 'Pedido de documentos enviado ao cliente')),
+                onError: (errors) => handleToast({ message: errors?.docs_resend || 'Falha ao enviar o pedido de documentos', type: 'error' }),
             }
         );
     }, [proposal?.id]);
@@ -9021,6 +9066,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             onResendClientEmailChange={setResendClientEmail}
                                             documentsPaused={!!proposal?.fundingProposal?.documents_paused}
                                             rgpdComplete={pausedRgpdComplete}
+                                            docsRequestPending={docsRequestPending}
+                                            onSendDocsRequest={handleDocsFirstSend}
+                                            sendingDocsRequest={docsResending}
                                         />
                                     </div>
                                 </div>

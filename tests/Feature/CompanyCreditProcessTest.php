@@ -450,6 +450,81 @@ class CompanyCreditProcessTest extends TestCase
             ->assertStatus(422);
     }
 
+    public function test_the_published_company_list_reaches_every_managing_partner_on_the_client_page(): void
+    {
+        foreach ([['Cartão de Cidadão', true, 1], ['Declaração de IRS', true, 2], ['Certidão Permanente', false, 3]] as [$title, $perHolder, $order]) {
+            (new \App\Models\FundingRequiredDocument())->forceFill([
+                'financing_type' => self::TYPE, 'title' => $title, 'order' => $order, 'is_required' => true, 'is_per_holder' => $perHolder,
+            ])->save();
+        }
+        \App\Support\FundingDocumentsMode::setMode(self::TYPE, 'own');
+        $proposal = $this->makeCompanyProcess(3);
+        foreach (ProposalRgpdConsent::where('proposal_id', $proposal->id)->orderBy('id')->get() as $i => $consent) {
+            $this->sign($consent, '11111111' . $i);
+        }
+        $fresh = $proposal->fresh();
+        $this->assertNotNull($fresh->docs_request_token);
+
+        // The request went to managing partner 1 only, and names all three.
+        $requests = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)->where('email_type_key', 'funding_documents_request')->get();
+        $this->assertSame(['socio1@ribeiro.pt'], $requests->pluck('recipient_email')->all());
+
+        // The client page has one slot per partner on per-holder documents, one on company ones.
+        $page = $this->get(route('public.docs.show', ['token' => $fresh->docs_request_token]))->assertOk()->viewData('page')['props'];
+        $this->assertSame(3, $page['holderCount']);
+        $this->assertSame(['one' => 'sócio-gerente', 'many' => 'sócios-gerentes'], $page['holderNouns']);
+        $byTitle = collect($page['requiredDocuments'])->keyBy('title');
+        $this->assertSame(['Sócio-gerente 1', 'Sócio-gerente 2', 'Sócio-gerente 3'], array_column($byTitle['Declaração de IRS']['slots'], 'holder_label'));
+        $this->assertSame(['Sócio 1', 'Sócio 2', 'Sócio 3'], array_column($byTitle['Declaração de IRS']['slots'], 'holder_name'));
+        $this->assertCount(1, $byTitle['Certidão Permanente']['slots']);
+        $this->assertNull($byTitle['Certidão Permanente']['slots'][0]['holder_id']);
+    }
+
+    public function test_a_process_that_signed_while_paused_gets_its_first_request_from_the_stage_card(): void
+    {
+        $proposal = $this->makeCompanyProcess(2);
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->update(['signed_at' => now()]);
+        $this->assertNull($proposal->fresh()->docs_request_token);
+
+        // Published after the signatures.
+        (new \App\Models\FundingRequiredDocument())->forceFill([
+            'financing_type' => self::TYPE, 'title' => 'Certidão Permanente', 'order' => 1, 'is_required' => true, 'is_per_holder' => false,
+        ])->save();
+        \App\Support\FundingDocumentsMode::setMode(self::TYPE, 'own');
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.docs-request.resend', ['proposalId' => $proposal->id]))
+            ->assertSessionHasNoErrors();
+
+        $fresh = $proposal->fresh();
+        $this->assertNotNull($fresh->docs_request_token);
+        $this->assertSame('Documentos requisitados', $fresh->stage);
+        $this->assertSame(['socio1@ribeiro.pt'], \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'funding_documents_request')->pluck('recipient_email')->all());
+    }
+
+    public function test_the_documents_request_email_names_every_person(): void
+    {
+        $base = ['financing_type' => self::TYPE, 'upload_url' => 'https://example.test/docs', 'documents' => [['title' => 'Certidão Permanente', 'subtitle' => null]], 'client_name' => 'Ana'];
+
+        $company = view('emails.notifications.funding-documents-request', ['data' => $base + [
+            'holder_names' => ['Ana', 'Bruno', 'Carla'], 'holder_noun_plural' => 'sócios-gerentes', 'has_second_holder' => true, 'second_holder_name' => 'Bruno',
+        ]])->render();
+        $this->assertStringContainsString('3 sócios-gerentes', $company);
+        $this->assertStringContainsString('<strong>Ana</strong>, <strong>Bruno</strong>, <strong>Carla</strong>', $company);
+        $this->assertStringNotContainsString('2 titulares', $company);
+
+        // A private process, with the payload the service always sent.
+        $couple = view('emails.notifications.funding-documents-request', ['data' => $base + [
+            'financing_type' => 'Nova Aquisição', 'has_second_holder' => true, 'second_holder_name' => 'Bruno',
+        ]])->render();
+        $this->assertStringContainsString('2 titulares', $couple);
+        $this->assertStringContainsString('<strong>Ana</strong>, <strong>Bruno</strong>', $couple);
+
+        $single = view('emails.notifications.funding-documents-request', ['data' => $base + ['financing_type' => 'Nova Aquisição']])->render();
+        $this->assertStringNotContainsString('Vais precisar de carregar os documentos de cada um', $single);
+    }
+
     public function test_the_consent_names_no_documents_and_property_documents_are_refused(): void
     {
         $proposal = $this->makeCompanyProcess(1);

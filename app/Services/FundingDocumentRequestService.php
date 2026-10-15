@@ -73,9 +73,12 @@ class FundingDocumentRequestService
             return false;
         }
 
-        $secondHolder = $details->accountHolders()
-            ->where('first_holder', false)
-            ->first();
+        // Every other holder — the 2º titular, or managing partners 2..N
+        // (LF-1494). The request goes to the 1st holder and names whose
+        // documents it covers.
+        $otherHolders = $details->accountHolders()->where('first_holder', false)->orderBy('id')->get();
+        $secondHolder = $otherHolders->first();
+        $isCompany = FinancingType::isCompany($details->financing_type);
 
         // Generate or reuse the upload token (idempotent — a resend uses the same URL).
         if (empty($proposal->docs_request_token)) {
@@ -119,6 +122,9 @@ class FundingDocumentRequestService
                 'client_name'        => $firstHolder->name,
                 'second_holder_name' => $secondHolder?->name,
                 'has_second_holder'  => $secondHolder !== null,
+                'holder_names'       => collect([$firstHolder])->merge($otherHolders)->pluck('name')->all(),
+                'holder_noun'        => $isCompany ? 'sócio-gerente' : 'titular',
+                'holder_noun_plural' => $isCompany ? 'sócios-gerentes' : 'titulares',
                 'financing_type'     => $details->financing_type,
                 'proposal_id'        => $proposal->id,
                 'upload_url'         => route('public.docs.show', ['token' => $proposal->docs_request_token]),

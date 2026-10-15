@@ -20,6 +20,13 @@ test('«RGPD completo» is said once, inside the stage card', () => {
     assert.ok(detail.slice(start, end).includes('RGPD completo — todos os {nouns.many} assinaram.'));
 });
 
+test('a published type whose request never went out offers the first send in the stage card', () => {
+    assert.match(detail, /const requestNotSent = !documentsPaused && docsRequestPending && anchorStage === "RGPD enviado";/);
+    assert.match(detail, /RGPD completo — o pedido de documentos ainda não saiu\./);
+    assert.match(detail, /Enviar pedido de documentos/);
+    assert.match(detail, /const docsRequestPending = !proposal\?\.fundingProposal\?\.documents_paused && rgpdAllSigned && !docsRequest\.has_token;/);
+});
+
 test('the green notice only shows while the process still sits in «RGPD enviado»', () => {
     assert.match(detail, /const readyToJump = documentsPaused && rgpdComplete && anchorStage === "RGPD enviado";/);
 });

@@ -109,10 +109,12 @@ class DocumentUploadController extends Controller
             abort(404);
         }
 
-        $firstHolder = $details->accountHolders()->where('first_holder', true)->first()
-            ?? $details->accountHolders()->first();
-        $secondHolder = $details->accountHolders()->where('first_holder', false)->first();
-        $holders = collect([$firstHolder, $secondHolder])->filter()->values();
+        // Every holder, first holder first: a private process has at most two,
+        // a company process (LF-1494) as many managing partners as it has.
+        $holders = $details->accountHolders()->orderByDesc('first_holder')->orderBy('id')->get()->values();
+        $firstHolder = $holders->first();
+        $isCompany = \App\Support\FinancingType::isCompany($details->financing_type);
+        $holderLabels = \App\Support\HolderLabel::forHolders($holders, $isCompany, 'title');
 
         $financingType = $details->financing_type ?? '';
         // The list the type is served on Documentos Exigidos. A legacy or
@@ -213,7 +215,7 @@ class DocumentUploadController extends Controller
             'staff_upload'  => $d->created_by !== null,
         ])->values()->all();
 
-        $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
+        $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $holderLabels, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
             $isIdentityReq = $req->isCcSlot();
             $slots = [];
             if ($req->is_per_holder) {
@@ -244,7 +246,7 @@ class DocumentUploadController extends Controller
                     $slots[] = [
                         'holder_id'   => $holder->id,
                         'holder_name' => $holder->name,
-                        'holder_label' => $holder->first_holder ? '1º Titular' : '2º Titular',
+                        'holder_label' => $holderLabels[$holder->id] ?? ($holder->first_holder ? '1º Titular' : '2º Titular'),
                         'uploaded'    => $uploaded,
                         'on_file'     => null,
                     ];
@@ -298,7 +300,12 @@ class DocumentUploadController extends Controller
                 'id'   => $firstHolder->id,
                 'name' => $firstHolder->name,
             ] : null,
-            'hasSecondHolder' => $secondHolder !== null,
+            'hasSecondHolder' => $holders->count() > 1,
+            'holderCount'    => $holders->count(),
+            // «titular» or «sócio-gerente», for the page's own copy.
+            'holderNouns'    => $isCompany
+                ? ['one' => 'sócio-gerente', 'many' => 'sócios-gerentes']
+                : ['one' => 'titular', 'many' => 'titulares'],
             'requiredDocuments' => $requiredDocsPayload,
             // LF-1460 — secção «Imóvel»: só existe depois de o pedido sair.
             'propertyRequest' => self::propertyRequestPayload($proposal, $viewUrl),
