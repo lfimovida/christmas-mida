@@ -1,6 +1,7 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import MeetingCosts from "@/Components/Mida/MeetingCosts";
+import MeetingNavigation from "@/Components/Mida/MeetingNavigation";
 import { handleToast } from "@/Components/toast";
 import { Head, Link, router, useForm, usePage } from "@inertiajs/react";
 import { useEffect } from "react";
@@ -74,6 +75,7 @@ export default function MidaReunioesIndex({ auth, finance = null, live = [], sch
             <AuthenticatedLayout user={auth.user} news={false}>
                 <div className="py-10">
                     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+                        <MeetingNavigation active="meetings" />
                         <div className="mb-6">
                             <h1 className="text-3xl font-bold text-primary mb-1">Reuniões da Mida</h1>
                             <p className="text-gray-600">
