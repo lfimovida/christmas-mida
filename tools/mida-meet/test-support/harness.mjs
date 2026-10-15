@@ -155,6 +155,7 @@ export function fakeRecognizerFactory() {
 
 export function fakeDeps(overrides = {}) {
     return {
+        syntheticOnly: true,
         recall: fakeRecall(),
         chat: fakeChat(),
         tts: fakeTts,

@@ -55,8 +55,10 @@ export function legacyAdminRouter({ meetings, launchMeeting, invites }) {
     admin.post('/meetings', async (req, res) => {
         const meetingUrl = String(req.body.meetingUrl || '').trim();
         if (!/^https:\/\/\S+$/.test(meetingUrl)) return res.status(400).send('Link inválido');
-        const m = await launchMeeting({ meetingUrl, gpu: req.body.gpu === '1', proactive: req.body.proactive === '1' });
-        res.redirect(303, `/meetings/${m.sid}`);
+        try {
+            const m = await launchMeeting({ meetingUrl, gpu: req.body.gpu === '1', proactive: req.body.proactive === '1' });
+            res.redirect(303, `/meetings/${m.sid}`);
+        } catch (e) { res.status(e.status === 423 ? 423 : 502).send('Criação bloqueada: autorização e mecanismo pré-captação por verificar.'); }
     });
 
     admin.get('/meetings/:sid', (req, res) => { const m = getMeeting(req, res); if (m) res.send(meetingPage(m.meta)); });

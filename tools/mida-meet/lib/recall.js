@@ -1,6 +1,7 @@
 // Thin Recall.ai REST client (EU region). Schema checked against docs.recall.ai on 2026-10-07.
 import { config } from './config.js';
 import { request } from './http.js';
+import { requireAuthorization } from './authorization.js';
 
 async function call(method, p, body) {
     const tries = Math.max(1, config.recall.capacityRetries);
@@ -64,7 +65,10 @@ export function buildCreateBotPayload({ meetingUrl, sid, avatarUrl, gpu, joinAt,
     return payload;
 }
 
-export const createBot = (payload) => call('POST', '/bot/', payload);
+export const createBot = (payload) => {
+    // No payload, secret or environment switch can authorize the real transport.
+    requireAuthorization({});
+};
 export const getBot = (id) => call('GET', `/bot/${id}/`);
 export const deleteBot = (id) => call('DELETE', `/bot/${id}/`);
 export const leaveCall = (id) => call('POST', `/bot/${id}/leave_call/`);

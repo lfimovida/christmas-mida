@@ -17,6 +17,7 @@ import { generateReport, reportMarkdown, bestTranscript, transcriptText } from '
 import { Outbox } from './outbox.js';
 import { request, consumeResponse, mediaUrlResolvedAllowed } from './http.js';
 import { UsageLedger } from './usage.js';
+import { AUTH_STATES, authorizationState, authorizationValid, invalidateForParticipant, requireAuthorization, syntheticAuthorization, PROVIDER_CAPTURE_HOLD } from './authorization.js';
 
 const TERMINAL = new Set(['done', 'fatal', 'cancelled', 'error']);
 const IN_CALL = new Set(['in_call_recording', 'in_call_not_recording']);
@@ -50,6 +51,10 @@ export class Meeting {
         this.meta = meta;
         this.sid = meta.sid;
         this.deps = deps;
+        meta.authorization ||= deps.syntheticOnly === true ? syntheticAuthorization(meta.generation) : { status: 'pending', generation: meta.generation || null, checkedAt: new Date().toISOString(), reason: PROVIDER_CAPTURE_HOLD };
+        // Managed evidence must be rechecked after restart, never silently reused.
+        if (meta.authorization.managed && meta.authorization.status === 'valid') meta.authorization = { ...meta.authorization, status: 'pending', reason: 'restart_reverification_required' };
+        if (deps.syntheticOnly !== true && meta.authorization.status === 'valid') meta.authorization = { ...meta.authorization, status: 'pending', reason: PROVIDER_CAPTURE_HOLD };
         this.ledger = new UsageLedger({ generation: meta.generation || null, fresh: meta.status === 'created' && !meta.usage,
             previous: { variant: meta.gpu ? 'web_gpu' : 'web_4_core', ...(meta.usage || {}) },
             read: () => store.readJson(this.sid, 'usage.json'), write: (data) => {
@@ -93,6 +98,31 @@ export class Meeting {
                 meta.finalReport = true;
             }
         }
+        if (!authorizationValid(meta, deps)) { this.outbox.stop(); this.save(); }
+    }
+
+    // Internal adapter boundary only; there is deliberately no UI/HTTP approval authority.
+    setAuthorization({ status, generation, evidenceRef = null, participantIds = [] }) {
+        if (!AUTH_STATES.has(status) || generation !== this.meta.generation || !Array.isArray(participantIds)) throw new Error('invalid authorization state or generation');
+        if (['refused', 'revoked'].includes(authorizationState(this.meta)) && !['refused', 'revoked'].includes(status)) throw new Error('authorization remains blocked for this generation');
+        if (status === 'valid' && (this.deps.syntheticOnly !== true || typeof evidenceRef !== 'string' || !evidenceRef.trim())) throw new Error(PROVIDER_CAPTURE_HOLD);
+        this.meta.authorization = { status, generation, managed: true, checkedAt: new Date().toISOString(), scope: this.deps.syntheticOnly === true ? 'synthetic' : 'unverified',
+            evidenceHash: evidenceRef ? crypto.createHash('sha256').update(evidenceRef).digest('hex') : null, participantIds: participantIds.map(String) };
+        if (status !== 'valid') this.stopUnauthorizedProcessing();
+        // Persist before any processing can resume. An I/O error also blocks in memory.
+        try { this.save(); }
+        catch (e) { this.meta.authorization.status = 'pending'; this.stopUnauthorizedProcessing(); throw e; }
+        this.emit({ kind: 'state', text: `processing authorization (${this.meta.authorization.scope}): ${status}; evidence: ${this.meta.authorization.evidenceHash || 'none'}` });
+        if (status === 'valid') { this.outbox.stopped = false; this.outbox.kick(0); }
+    }
+
+    stopUnauthorizedProcessing() {
+        this.cancelSpeech();
+        this.stopStt();
+        for (const socket of this.audioSockets) { try { socket.close(1008, 'authorization required'); } catch {} }
+        this.audioSockets.clear();
+        this.closeAvatars();
+        this.outbox.stop();
     }
 
     save() {
@@ -102,6 +132,7 @@ export class Meeting {
     }
 
     async countedChat(operation, messages, options = {}) {
+        requireAuthorization(this.meta, this.deps);
         const id = this.ledger.begin(operation);
         try { return await this.deps.chat(messages, { ...options, operation,
             onUsage: (total, details) => this.ledger.tokens(id, total, details) }); }
@@ -109,6 +140,7 @@ export class Meeting {
     }
 
     async countedSearch(query, topK, minScore) {
+        requireAuthorization(this.meta, this.deps);
         let id = null;
         try { return await this.deps.searchKb(query, topK, minScore, {
             onRequest: () => { id ??= this.ledger.begin('embeddings'); },
@@ -130,7 +162,7 @@ export class Meeting {
     /** False once the meeting ended or failed: the avatar token stops opening the page or its socket. */
     avatarAllowed() {
         const st = platformStatus(this.meta.status);
-        return st === 'joining' || st === 'live';
+        return (st === 'joining' || st === 'live') && authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly });
     }
 
     speechAllowed(gen = this.generation) {
@@ -203,6 +235,7 @@ export class Meeting {
             stt: !!this.recognizer,
             last_event_at: this.lastEventAt || null,
             minutes_status: this.meta.reportStatus || null,
+            authorization: { status: authorizationState(this.meta), generation: this.meta.generation, checked_at: this.meta.authorization.checkedAt, evidence_hash: this.meta.authorization.evidenceHash || null, scope: this.meta.authorization.scope || 'unverified', provider_capture_held: this.deps.syntheticOnly !== true },
             error: this.meta.error || null,
             usage: this.usage(),
         };
@@ -293,10 +326,16 @@ export class Meeting {
     // ---------- Recall realtime input ----------
 
     onRecallEvent(msg) {
+        if (!authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
         const ev = msg.event;
         const d = msg.data?.data || {};
         const p = d.participant;
         const participantId = p?.id != null ? String(p.id) : null;
+        if (participantId && this.meta.authorization?.participantIds && !this.meta.authorization.participantIds.map(String).includes(participantId) && invalidateForParticipant(this.meta, participantId)) {
+            this.stopUnauthorizedProcessing(); this.save();
+            this.emit({ kind: 'state', text: 'processing authorization: pending; reason: uncovered_participant' });
+            return;
+        }
         const previousName = participantId ? this.participants.get(participantId) : null;
         const participantChanged = !!(participantId && p.name && previousName !== p.name);
         if (participantChanged) {
@@ -352,7 +391,7 @@ export class Meeting {
     }
 
     onAudio(d) {
-        if (!d.buffer || this.closed || !this.avatarAllowed()) return;
+        if (!d.buffer || this.closed || !this.avatarAllowed() || !authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
         if (!this.recognizer) {
             const session = ++this.sttSession;
             const checkpoints = this.checkpoints;
@@ -415,7 +454,7 @@ export class Meeting {
     // ---------- live utterances ----------
 
     async onFinal({ text, offsetSec, durationSec }, checkpoints = this.checkpoints) {
-        if (this.deleted || this.closed) return;
+        if (this.deleted || this.closed || !authorizationValid(this.meta, this.deps)) return;
         const s = this.sampleToRel(offsetSec * 16000, checkpoints);
         const e = this.sampleToRel((offsetSec + durationSec) * 16000, checkpoints);
         const speaker = this.speakerFor(s, e);
@@ -425,10 +464,11 @@ export class Meeting {
 
     /** Entry point shared by live STT and the admin "simulate" tool (same decisions, same logs). */
     async handleUtterance(speaker, text, s = this.lastRel, e = this.lastRel) {
+        if (!authorizationValid(this.meta, this.deps)) return;
         store.append(this.sid, 'live.jsonl', { rel: +s.toFixed(2), end: +e.toFixed(2), speaker, text });
         this.emit({ kind: 'transcript', speaker, text, rel: +s.toFixed(2) });
         this.lastRel = Math.max(this.lastRel, e);
-        if (this.closed || !this.avatarAllowed()) return;
+        if (this.closed || !this.avatarAllowed() || !authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
         const gen = this.generation;
 
         let det = detect(text);
@@ -530,6 +570,7 @@ export class Meeting {
     }
 
     enqueueSpeak(text) {
+        if (!authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
         const gen = this.generation;
         if (!this.speechAllowed(gen)) return this.chain;
         this.chain = this.chain.then(() => this.speakNow(text, gen)).catch((e) => { if (this.speechAllowed(gen)) { this.error('speak failed: ' + e.message); this.setState('idle'); } });
@@ -662,6 +703,7 @@ export class Meeting {
     // ---------- lifecycle ----------
 
     async poll(now = Date.now()) {
+        if (!authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
         if (!this.meta.botId) return;
         // "done" keeps being polled until the minutes went out (Recall's pt transcript arrives minutes later).
         // After the minutes, one more poll retries a recording Recall had not published yet.
@@ -727,6 +769,7 @@ export class Meeting {
     }
 
     async finish(bot, now = Date.now()) {
+        if (!authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
         const m = recall.mediaUrls(bot);
         if (m.transcript && !this.meta.recallTranscript) {
             try {
@@ -734,12 +777,14 @@ export class Meeting {
                 const res = await request(this.deps.fetchMedia, m.transcript, {}, { timeoutMs: 30000, maxBytes: 16 * 1024 * 1024 });
                 if (res.ok) {
                     const text = await res.text(); if (Buffer.byteLength(text, 'utf8') > 16 * 1024 * 1024) throw new Error('transcript exceeds 16 MiB');
+                    if (!authorizationValid(this.meta, this.deps)) return;
                     store.writeJson(this.sid, 'recall-final.json', JSON.parse(text));
                     this.meta.recallTranscript = true;
                     this.save();
                 }
             } catch { this.error('transcript download failed'); }
         }
+        if (!authorizationValid(this.meta, this.deps)) return;
         if (!this.meta.recording && this.recordingRecoveryAllowed(now)) {
             if (!m.video) {
                 const r = this.meta.recordingRecovery || { status: 'pending', attempts: 0, startedAt: new Date().toISOString() };
@@ -753,11 +798,14 @@ export class Meeting {
             try {
                 if (this.deps.fetchMedia === fetch && !await mediaUrlResolvedAllowed(m.video)) throw new Error('media host not allowed');
                 await consumeResponse(this.deps.fetchMedia, m.video, {}, { timeoutMs: 30 * 60 * 1000 }, async (res, signal) => {
+                if (!authorizationValid(this.meta, this.deps)) return;
                 if (res.ok && res.body) {
                     const tmp = store.file(this.sid, 'recording.mp4.part');
                     let total = 0;
-                    const bounded = new Transform({ transform(chunk, _enc, cb) { total += chunk.length; if (total > 2 * 1024 * 1024 * 1024) cb(new Error('recording exceeds 2 GiB')); else cb(null, chunk); } });
+                    const authorized = () => authorizationValid(this.meta, this.deps);
+                    const bounded = new Transform({ transform(chunk, _enc, cb) { total += chunk.length; if (!authorized()) cb(new Error('authorization required')); else if (total > 2 * 1024 * 1024 * 1024) cb(new Error('recording exceeds 2 GiB')); else cb(null, chunk); } });
                     await pipeline(Readable.fromWeb(res.body), bounded, fs.createWriteStream(tmp, { mode: 0o600 }), { signal });
+                    if (!authorized()) return;
                     const fd = fs.openSync(tmp, 'r+');
                     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
                     fs.renameSync(tmp, store.file(this.sid, 'recording.mp4'));
@@ -775,8 +823,9 @@ export class Meeting {
                     this.save();
                 }
                 });
-            } catch { this.meta.recordingRecovery = { ...this.meta.recordingRecovery, lastClassification: 'temporary_error', nextAttemptAt: new Date(Date.now() + config.recordingRecovery.retryMs).toISOString() }; this.save(); this.error('recording download failed'); }
+            } catch { if (!authorizationValid(this.meta, this.deps)) return; this.meta.recordingRecovery = { ...this.meta.recordingRecovery, lastClassification: 'temporary_error', nextAttemptAt: new Date(Date.now() + config.recordingRecovery.retryMs).toISOString() }; this.save(); this.error('recording download failed'); }
         }
+        if (!authorizationValid(this.meta, this.deps)) return;
         if (this.meta.finalReport) {
             if (!this.meta.recording && !this.meta.recordingRecovery) {
                 this.meta.recordingRecovery = { status: 'pending', attempts: 0, startedAt: new Date().toISOString(), lastClassification: 'provider_not_published' };
@@ -815,6 +864,7 @@ export class Meeting {
     }
 
     async makeReport(trigger) {
+        if (!authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
         if (this.reportTask) return this.reportTask;
         this.reportTask = this.generateReportTask(trigger);
         try { return await this.reportTask; }
@@ -827,7 +877,7 @@ export class Meeting {
         try {
             const chatCounted = (messages, opts = {}) => this.countedChat('minutes', messages, opts);
             const report = await this.deps.generateReport(this.sid, this.meta, { chat: chatCounted });
-            if (this.closed || this.deleted || store.readJson(this.sid, 'meta.json')?.generation !== this.meta.generation) return;
+            if (this.closed || this.deleted || !authorizationValid(this.meta, this.deps) || store.readJson(this.sid, 'meta.json')?.generation !== this.meta.generation) return;
             report.trigger = trigger;
             store.writeJson(this.sid, 'report.json', report);
             this.meta.reportAt = new Date().toISOString();
@@ -869,7 +919,7 @@ export class Meeting {
 
     /** Minutes callback: the merged 15-minute-block minutes, as markdown text plus structured lists. */
     sendMinutes() {
-        if (this.closed || this.deleted || store.readJson(this.sid, 'meta.json')?.generation !== this.meta.generation) return;
+        if (this.closed || this.deleted || !authorizationValid(this.meta, this.deps) || store.readJson(this.sid, 'meta.json')?.generation !== this.meta.generation) return;
         const r = store.readJson(this.sid, 'report.json');
         if (!r) return;
         let minutesText;

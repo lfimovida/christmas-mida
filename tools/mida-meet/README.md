@@ -1,5 +1,11 @@
 # mida-meet worker (LF-100512 P3)
 
+**Operational hold (LF-100505): real capture/processing is blocked.** The current Recall create payload requests recording, transcription and audio streams before a participant authorization can be checked. No approved pre-capture mechanism or legal procedure exists in this release. A greeting, mute command or HTTP `authorization.status=valid` does not authorize recording. `POST /api/meetings` returns `423` / `provider_pre_capture_unverified` on the real worker; direct real Recall creation is also blocked. There is no environment switch to unlock it.
+
+The internal technical states are `pending`, `valid`, `refused`, `revoked`, scoped to a generation and checked evidence. Effective `valid` exists only in the explicitly injected synthetic harness, not for humans. Managed synthetic checks store a reference hash/time, recheck on restart, block refused/revoked sessions, and suspend local media for an uncovered participant ID. No UI/HTTP approval authority has been invented. Existing unauthorized worker outboxes are held rather than replaying private content automatically. This is local defense, not proof of stopping an already running Recall recording.
+
+Use [OPERATIONS.md](OPERATIONS.md) for the installation gates and [REAL-REHEARSAL.md](REAL-REHEARSAL.md) for the first authorized Zoom protocol. Static qualification now prints `Operational GO: NO` separately from source-contract PASS. The previously validated UX branch remains available unchanged; no provider, IMAP, deployment or real credential was activated by this preparation.
+
 Phase 1 protocol: every meeting has a durable generation UUID. State, events, minutes, manifests and
 ACKs carry it. Deletion requires a terminal meeting and current-generation checksummed artifact ACKs.
 Ambiguous bot creation is marked `creation_unknown` and requires `/reconcile` with Recall metadata

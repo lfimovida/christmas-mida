@@ -328,7 +328,7 @@ test('knowledge base: /healthz shows authorized chunks; authenticated reload pre
 });
 
 const fakeWs = () => ({ readyState: 1, sent: [], send(x) { this.sent.push(x); }, close() { this.readyState = 3; } });
-const bareMeeting = (n) => new h.lib.meeting.Meeting({ sid: `lifecyclebare${n}`, status: 'in_call_recording', gpu: true, proactive: true }, h.fakeDeps());
+const bareMeeting = (n) => new h.lib.meeting.Meeting({ sid: `lifecyclebare${n}`, generation: h.generationForUuid(h.uuidFor(n)), status: 'in_call_recording', gpu: true, proactive: true }, h.fakeDeps());
 
 test('avatar diagnostics do not expose supplied text or allow forged log lines', () => {
     const m = bareMeeting(1);

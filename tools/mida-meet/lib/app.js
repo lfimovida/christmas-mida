@@ -15,6 +15,7 @@ import { config } from './config.js';
 import * as store from './store.js';
 import { VARIANTS, buildCreateBotPayload, lastStatus } from './recall.js';
 import { Meeting, newSid, newToken, defaultDeps, platformStatus } from './meeting.js';
+import { requireAuthorization, authorizationValid, syntheticAuthorization, PROVIDER_CAPTURE_HOLD } from './authorization.js';
 import { bestTranscript, transcriptText, reportMarkdown } from './report.js';
 import { kbSize, reloadKb } from './kb.js';
 import { legacyAdminRouter } from './legacy-admin.js';
@@ -109,6 +110,8 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
             gpu, proactive, muted: false, status: 'created', joinAt, invite,
             generation: platform?.generation || crypto.randomUUID(), creation: { status: 'pending', generation: platform?.generation || null, requestedAt: new Date().toISOString() },
         };
+        if (deps.syntheticOnly === true) meta.authorization = syntheticAuthorization(meta.generation);
+        requireAuthorization(meta, { syntheticOnly: !!deps.syntheticOnly });
         if (platform) {
             Object.assign(meta, {
                 uuid: platform.uuid.toLowerCase(), title: platform.title, platform: platform.platform, language: platform.language,
@@ -207,6 +210,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         const kb = kbSize();
         res.json({
             ok: true,
+            capture: { mode: deps.syntheticOnly === true ? 'synthetic' : 'held', reason: deps.syntheticOnly === true ? null : PROVIDER_CAPTURE_HOLD },
             kb_chunks: kb,
             kb_empty: kb === 0,
             meetings: {
@@ -257,6 +261,9 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         const existing = meetings.get(sidForUuid(b.uuid));
         const generation = String(b.generation || '');
         if (!GENERATION_RE.test(generation)) return res.status(422).json({ error: 'generation UUID required' });
+        // Check before idempotent retries too: stored metadata cannot authorize real capture.
+        try { requireAuthorization(existing?.meta || { generation, authorization: deps.syntheticOnly === true ? syntheticAuthorization(generation) : null }, deps); }
+        catch (e) { return res.status(423).json({ error: e.message, error_code: e.code, authorization_status: existing?.meta.authorization?.status || 'pending' }); }
         if (store.readRelease(b.uuid.toLowerCase())) return res.status(409).json({ error_code: 'uuid_already_released' });
         if (!existing && store.hasMeta(sidForUuid(b.uuid))) return res.status(409).json({ error_code: 'stored_metadata_unavailable' });
         try {
@@ -322,6 +329,8 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
 
     api.post('/meetings/:uuid/reconcile', async (req, res) => {
         const m = byUuid(req, res); if (!m) return;
+        try { requireAuthorization(m.meta, deps); }
+        catch (e) { return res.status(423).json({ error: e.message, error_code: e.code }); }
         if (m.meta.creation?.status !== 'creation_unknown') return res.status(409).json({ error_code: 'not_creation_unknown' });
         if (req.body?.generation !== m.meta.generation || !GENERATION_RE.test(String(req.body?.generation || ''))) return res.status(409).json({ error_code: 'generation_mismatch' });
         if (typeof req.body?.bot_id !== 'string' || !req.body.bot_id) return res.status(422).json({ error: 'bot_id required' });
@@ -358,6 +367,10 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         if (!m) return;
         if (!generationGuard(m, req, res)) return;
         const action = String(req.body?.action || '');
+        if (!['mute', 'unmute', 'leave'].includes(action)) {
+            try { requireAuthorization(m.meta, { syntheticOnly: !!deps.syntheticOnly }); }
+            catch (e) { return res.status(423).json({ error: e.message, error_code: e.code }); }
+        }
         const text = String(req.body?.text || '').trim().slice(0, 600);
         if (!ACTIONS.includes(action)) return res.status(422).json({ error: `action must be one of ${ACTIONS.join(', ')}` });
         if ((action === 'say' || action === 'simulate') && !text) return res.status(422).json({ error: 'text required' });
@@ -462,7 +475,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         const signedWs = url.pathname === '/ws/recall' && recallSignatureOk({ headers: req.headers }, Buffer.alloc(0));
         if (url.pathname === '/ws/recall' && (signedWs || (unsignedRecallAllowed() && safeEq(q.token, config.webhookSecret)))) {
             meeting = meetings.get(q.sid || '') || null;
-            if (meeting && q.generation === meeting.meta.generation) {
+            if (meeting && q.generation === meeting.meta.generation && authorizationValid(meeting.meta, { syntheticOnly: !!deps.syntheticOnly })) {
                 const replay = signedWs ? recallReplay(req.headers['webhook-id'], Buffer.alloc(0)) : { duplicate: false };
                 if (replay && !replay.duplicate) kind = 'recall';
             }
@@ -483,7 +496,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
                     // A websocket URL identifies an expected sid, but payload bot binding is authoritative.
                     // Never let a missing/foreign bot id fall back into this meeting.
                     const m = findByBot(msg.data?.bot?.id);
-                    if (m && m === meeting && q.generation === m.meta.generation) {
+                    if (m && m === meeting && q.generation === m.meta.generation && authorizationValid(m.meta, { syntheticOnly: !!deps.syntheticOnly })) {
                         try { m.onRecallEvent(msg); } catch { console.error('recall websocket event failed'); }
                     }
                 });
