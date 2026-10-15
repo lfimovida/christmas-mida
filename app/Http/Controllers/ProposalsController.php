@@ -1884,13 +1884,16 @@ class ProposalsController extends Controller
                         ];
                     });
 
-                if ($holderCCs->isNotEmpty()) {
-                    $ccDocuments[] = [
-                        'titular_name' => $holder->name,
-                        'titular_type' => 'account_holder',
-                        'documents' => $holderCCs,
-                    ];
-                }
+                // Every holder is listed, even without documents: after the last
+                // one is deleted the section must still offer the upload slot,
+                // typed by what was chosen for the holder (LF-1495).
+                $ccDocuments[] = [
+                    'titular_id' => $holder->id,
+                    'titular_name' => $holder->name,
+                    'titular_type' => 'account_holder',
+                    'identity_document_type' => $holder->identity_document_type ?? 'cc',
+                    'documents' => $holderCCs,
+                ];
             }
         }
 

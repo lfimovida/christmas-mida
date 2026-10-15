@@ -106,6 +106,24 @@ class FundingReviewIdentityDocumentTypeTest extends TestCase
             );
     }
 
+    // Deleting the last identity document used to drop the holder from
+    // ccDocuments: the section vanished and nothing could be uploaded again.
+    public function test_a_holder_without_documents_stays_in_the_review_with_the_type_chosen_for_them(): void
+    {
+        [$proposal, $holder] = $this->fundingProposalWithHolder();
+        $holder->forceFill(['identity_document_type' => 'passport'])->save();
+
+        $this->reviewAsCreditManager($proposal)
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('ccDocuments', 1)
+                ->where('ccDocuments.0.titular_id', $holder->id)
+                ->where('ccDocuments.0.titular_type', 'account_holder')
+                ->where('ccDocuments.0.identity_document_type', 'passport')
+                ->has('ccDocuments.0.documents', 0)
+            );
+    }
+
     public function test_a_legacy_cartao_de_cidadao_keeps_its_sides(): void
     {
         [$proposal, $holder] = $this->fundingProposalWithHolder();

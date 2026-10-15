@@ -178,7 +178,10 @@ export default function ReviewFundingProposal({
                                             documents={ccDocGroup.documents}
                                             titularName={ccDocGroup.titular_name}
                                             titularType={ccDocGroup.titular_type}
+                                            titularId={ccDocGroup.titular_id}
+                                            identityDocumentType={ccDocGroup.identity_document_type}
                                             canDelete={canEdit}
+                                            canUpload={canEdit}
                                             proposalId={proposal.id}
                                         />
                                     ))}
