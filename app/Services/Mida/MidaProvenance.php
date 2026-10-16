@@ -1,0 +1,121 @@
+<?php
+
+namespace App\Services\Mida;
+
+use App\Models\Lead;
+use App\Models\MidaConversation;
+use App\Models\Proposal;
+use Illuminate\Support\Facades\DB;
+use SensitiveParameter;
+
+/** Partition source records before generation; model output never chooses its own provenance. */
+final class MidaProvenance
+{
+    public static function toolSources(string $tool, #[SensitiveParameter] array $args, #[SensitiveParameter] array $result): array
+    {
+        if (! ($result['ok'] ?? false)) {
+            return [];
+        }
+        $decoded = json_decode($result['content'], true);
+        $ids = MidaToolRegistry::proposalsTouched($tool, $args, $result);
+        $collection = match ($tool) {
+            'list_processes' => 'processes',
+            'list_leads' => 'leads',
+            'list_notifications' => 'notifications',
+            default => null,
+        };
+        if ($collection === null) {
+            if (count($ids) > 1) {
+                throw new \RuntimeException('Não foi possível separar os dados dos processos nesta resposta.');
+            }
+            if ($ids === [] && ! in_array($tool, ['get_current_user', 'navigate_platform', 'search_product_docs', 'search_user_manual', 'search_dre', 'search_asf', 'search_bdp', 'search_impic', 'get_process_pipeline_counts', 'get_leads_pipeline_counts'], true)) {
+                return [];
+            }
+
+            $display = match ($tool) {
+                'get_process' => self::rowDisplay([$decoded['number'] ?? null, $decoded['stage'] ?? null, $decoded['priority'] ?? null]),
+                'get_current_user' => self::rowDisplay([$decoded['name'] ?? null]),
+                default => '',
+            };
+
+            return [['proposal_id' => $ids[0] ?? null, 'content' => $result['content'], 'display' => $display]
+                + ($tool === 'get_process_email_context' ? ['email_dependencies' => $result['email_dependencies'] ?? [], 'email_context' => true] : [])];
+        }
+        $sources = [];
+        if ($tool === 'list_processes') {
+            $sources[] = ['proposal_id' => null, 'deterministic' => true,
+                'content' => 'Foram encontrados '.(int) ($decoded['total_matching'] ?? 0).' processos; apresentados '.count($decoded['processes'] ?? []).'.'];
+        }
+        foreach ($decoded[$collection] ?? [] as $row) {
+            $id = match ($tool) {
+                'list_processes' => (int) ($row['id'] ?? 0),
+                'list_leads' => array_key_exists($row['id'] ?? 0, $result['process_links'] ?? [])
+                    ? (int) $result['process_links'][$row['id']]
+                    : (int) Lead::whereKey($row['id'] ?? 0)->value('proposal_id'),
+                'list_notifications' => self::notificationProcess($row),
+            };
+            if (! $id) {
+                continue;
+            }
+            $sources[] = ['proposal_id' => $id ?: null, 'deterministic' => $tool === 'list_processes',
+                'display' => $tool === 'list_leads'
+                    ? self::rowDisplay([$row['name'] ?? null, $row['status'] ?? null, $row['interest'] ?? null])
+                    : ($tool === 'list_notifications' ? self::rowDisplay([$row['type'] ?? null, data_get($row, 'data.message')]) : ''),
+                'content' => $tool === 'list_processes'
+                    ? '- '.implode(' — ', array_filter(array_map(static fn ($value) => str_replace(["\r", "\n"], ' ', (string) $value),
+                        [$row['number'] ?? $id, $row['stage'] ?? null, $row['priority'] ?? null, $row['assigned_to'] ?? null])))
+                    : json_encode([$collection => [$row]], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)];
+        }
+
+        return $sources;
+    }
+
+    public static function carried(MidaConversation $conversation, ?string $question = null): array
+    {
+        // Only an explicit follow-up imports the latest answer's context.
+        // A fresh question lets tools resolve the requested source afresh.
+        if ($question !== null && ! preg_match('/\b(?:este|esse|esta|essa|estes|esses|estas|essas|neste|nesse|nesta|nessa|nestes|nesses|nestas|nessas|deste|desse|desta|dessa|anterior|anteriores|mesmo|mesma|responde|reescreve|traduz|resume|o\s+que\s+achas|e\s+agora|continua|explica\s+(?:apenas\s+)?(?:a|o|as|os)\s+(?:nota|notas|resposta|resultado))\b/iu', $question)) {
+            return [];
+        }
+        $last = $conversation->messages()->where('role', 'assistant')->orderByDesc('id')->value('id');
+
+        return DB::table('mida_message_proposals')
+            ->where('mida_message_id', $last)
+            ->distinct()->pluck('proposal_id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    private static function rowDisplay(array $values): string
+    {
+        return implode(' — ', array_filter(array_map(static fn ($value) => str_replace(["\r", "\n"], ' ', (string) $value), $values), static fn ($value) => $value !== ''));
+    }
+
+    public static function history(MidaConversation $conversation, int $processId, bool $emails = false): array
+    {
+        // New history is partitioned at its source. Mixed legacy text is never guessed into a partition.
+        return DB::table('mida_message_fragments')
+            ->join('mida_messages', 'mida_messages.id', '=', 'mida_message_fragments.message_id')
+            ->where('mida_messages.conversation_id', $conversation->id)
+            ->where('mida_message_fragments.proposal_id', $processId)
+            ->when($emails, fn ($q) => $q->whereNotNull('email_dependencies'), fn ($q) => $q->whereNull('email_dependencies')->where('mida_message_fragments.state', 'active'))
+            ->when($emails, fn ($q) => $q->orderByDesc('mida_messages.id')->limit(1), fn ($q) => $q->orderBy('mida_messages.id'))
+            ->orderBy('position')
+            ->get(['mida_messages.role', 'mida_message_fragments.content', 'mida_message_fragments.id', 'mida_message_fragments.state', 'mida_message_fragments.proposal_id', 'mida_message_fragments.email_dependencies'])
+            ->filter(fn ($row) => ! $emails || ($row->state === 'active' && app(MidaFragmentStore::class)->emailVisible($row, \App\Models\User::findOrFail($conversation->user_id))))
+            ->map(fn ($row) => ['role' => $row->role, 'content' => $row->content])->all();
+    }
+
+    private static function notificationProcess(#[SensitiveParameter] array $row): int
+    {
+        $data = $row['data'] ?? [];
+
+        $ids = array_values(array_unique(array_filter([
+            ($data['related_model_type'] ?? null) === Proposal::class ? (int) ($data['related_model_id'] ?? 0) : 0,
+            (int) data_get($data, 'data.proposal_id', 0), (int) ($data['proposal_id'] ?? 0),
+        ])));
+        if (count($ids) > 1) {
+            throw new \RuntimeException('Não foi possível separar os dados desta notificação.');
+        }
+
+        return $ids[0] ?? 0;
+    }
+}

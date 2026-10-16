@@ -9638,7 +9638,7 @@ class ProcessManagementController extends Controller
      * Assim, uma mensagem só chega ao utilizador quando quem a escreveu o
      * decidiu.
      */
-    private const RGPD_WITHDRAWN_REFUSAL = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
+    public const RGPD_WITHDRAWN_REFUSAL = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
 
     private const REFUSAL_REASON_HEADER = ['X-Refusal-Reason' => '1'];
 
@@ -13844,6 +13844,7 @@ class ProcessManagementController extends Controller
                 \App\Models\EmailAiSummary::purgeProposal((int) $proposal->id);
                 DB::beginTransaction();
                 $started = true;
+                $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
 
                 // Load proposal details (don't use with() as proposalDetails() can return null)
                 $proposal->loadProposalDetails();
@@ -13901,8 +13902,6 @@ class ProcessManagementController extends Controller
                 // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
                 // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
                 // reposto mas sem os seus dados.
-                $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
-
                 // Delete the proposal
                 $proposal->delete();
 

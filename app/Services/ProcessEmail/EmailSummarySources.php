@@ -24,16 +24,17 @@ final class EmailSummarySources
 
     private const MAX_BODY = 2000;
 
-    /** @return array{fingerprint:string,coverage:array,payload:array,links:array} */
+    /** @return array{fingerprint:string,coverage:array,payload:array,links:array,selected_links:array} */
     public function select(User $user, array $criteria): array
     {
-        if (! ProcessEmailAccess::canUseMailbox($user)) {
+        $user = $user->fresh();
+        if (! $user || $user->hasRole('Inactive') || ! ProcessEmailAccess::canUseMailbox($user)) {
             throw ValidationException::withMessages(['summary' => 'Não tens acesso à caixa de email.']);
         }
 
         $single = isset($criteria['source_type'], $criteria['source_id']);
         if ($single) {
-            $rows = $this->single($user, (string) $criteria['source_type'], (int) $criteria['source_id'], $criteria['proposal_id'] ?? null);
+            $rows = $this->single($user, (string) $criteria['source_type'], (int) $criteria['source_id'], $criteria['proposal_id'] ?? null, (bool) ($criteria['allow_unavailable'] ?? false));
         } else {
             $rows = $this->period($user, $criteria);
         }
@@ -46,7 +47,7 @@ final class EmailSummarySources
         $partialContent = false;
         // Scan versions in bounded DB pages. Retain content for at most 40 emails.
         foreach ($rows as $row) {
-            $all[] = array_intersect_key($row, array_flip(['proposal_id', 'source_type', 'id', 'version']));
+            $all[] = array_intersect_key($row, array_flip(['proposal_id', 'source_type', 'id', 'version', 'context_version']));
             $identity = $row['message_key'] ? $row['proposal_id'].':'.$row['message_key'] : $row['proposal_id'].':'.$row['source_type'].':'.$row['id'];
             if (isset($seen[$identity])) {
                 if ($seen[$identity] || ! $row['available']) {
@@ -89,6 +90,8 @@ final class EmailSummarySources
             'coverage' => ['total' => $total, 'selected' => count($selected), 'unavailable' => $unavailable, 'truncated' => max(0, $total - $unavailable - count($selected)), 'partial' => max(0, $total - count($selected)) > 0 || $partialContent, 'characters' => $chars, 'max_emails' => self::MAX_EMAILS, 'max_characters' => self::MAX_CHARS],
             'payload' => array_map(fn ($r) => $this->payloadFor($r), $selected),
             'links' => array_map(fn ($r) => ['source_type' => $r['source_type'], 'source_id' => $r['id'], 'proposal_id' => $r['proposal_id'], 'version' => $r['version']], $all),
+            'selected_links' => array_map(fn ($r) => ['source_type' => $r['source_type'], 'source_id' => $r['id'], 'proposal_id' => $r['proposal_id'], 'version' => $r['version'], 'context_version' => $r['context_version']], $selected),
+            'context_links' => array_map(fn ($r) => ['source_type' => $r['source_type'], 'source_id' => $r['id'], 'proposal_id' => $r['proposal_id'], 'version' => $r['version'], 'context_version' => $r['context_version']], $all),
         ];
     }
 
@@ -97,7 +100,7 @@ final class EmailSummarySources
         return array_intersect_key($row, array_flip(['direction', 'sent_at', 'source_type', 'subject', 'body']));
     }
 
-    private function single(User $user, string $type, int $id, mixed $proposalId): array
+    private function single(User $user, string $type, int $id, mixed $proposalId, bool $allowUnavailable = false): array
     {
         if ($type === 'process_email') {
             $q = ProcessEmail::query()->whereKey($id)->whereNull('purged_at')->with('proposal');
@@ -106,8 +109,13 @@ final class EmailSummarySources
         } else {
             throw ValidationException::withMessages(['summary' => 'Email não encontrado.']);
         }
+        if ($proposalId !== null) {
+            // The MIDA process guard has already authorised this exact process.
+            // Do not load another process's email bytes before rejecting its ID.
+            $q->where('proposal_id', (int) $proposalId);
+        }
         $row = $q->first();
-        if (! $row || ($proposalId !== null && (int) $row->proposal_id !== (int) $proposalId) || ! ProcessEmailAccess::allows($user, $row->proposal) || $row->proposal->stage === 'Recusado RGPD' || ($type === 'process_email' && trim((string) $row->body_text) === '') || ($type === 'proposal_email_log' && ($row->email_type_key === ProcessClientEmailService::TYPE_KEY || ! $this->platformVisible($user, $row) || $this->failed($row) || (trim((string) $row->subject) === '' && trim((string) (($row->context ?? [])['body_preview'] ?? '')) === '')))) {
+        if (! $row || ($proposalId !== null && (int) $row->proposal_id !== (int) $proposalId) || ! ProcessEmailAccess::allows($user, $row->proposal) || $row->proposal->rgpdWithdrawn() || (! $allowUnavailable && $type === 'process_email' && trim((string) $row->body_text) === '') || ($type === 'proposal_email_log' && ($row->email_type_key === ProcessClientEmailService::TYPE_KEY || ! $this->platformVisible($user, $row) || $this->failed($row) || (trim((string) $row->subject) === '' && trim((string) (($row->context ?? [])['body_preview'] ?? '')) === '')))) {
             throw ValidationException::withMessages(['summary' => 'Email não encontrado.']);
         }
 
@@ -117,7 +125,9 @@ final class EmailSummarySources
     private function period(User $user, array $criteria): \Generator
     {
         $allowed = ProcessEmailAccess::scopeProposals(Proposal::query(), $user)
-            ->where(fn ($q) => $q->whereNull('stage')->orWhere('stage', '!=', 'Recusado RGPD'))->pluck('id');
+            ->where(fn ($q) => $q->whereNull('stage')->orWhere('stage', '!=', 'Recusado RGPD'))
+            ->whereDoesntHave('proposalRgpdConsents', fn ($q) => $q->whereNull('superseded_at')->whereNotNull('signed_at')->whereNotNull('rejected_at'))
+            ->pluck('id');
         if (isset($criteria['proposal_id'])) {
             $allowed = $allowed->filter(fn ($id) => (int) $id === (int) $criteria['proposal_id'])->values();
         }
@@ -191,6 +201,18 @@ final class EmailSummarySources
         $body = mb_substr($body, 0, self::MAX_BODY);
         $message = $row->message_id ?? null;
 
-        return ['id' => (int) $row->id, 'source_type' => $type, 'proposal_id' => (int) $row->proposal_id, 'direction' => $type === 'process_email' ? $row->direction : ProcessEmail::DIRECTION_OUT, 'sent_at' => $row->sent_at?->toIso8601String(), 'sort' => $row->sent_at?->toIso8601String() ?? '', 'subject' => $subject, 'body' => $body, 'available' => $type !== 'process_email' || trim($rawOriginalBody) !== '', 'truncated' => $truncated, 'version' => hash('sha256', json_encode([$row->updated_at?->toIso8601String(), $row->sent_at?->toIso8601String(), $row->direction ?? null, $message, $rawSubject, $rawOriginalBody, $terms, (bool) ($row->truncated ?? false)], JSON_UNESCAPED_UNICODE)), 'message_key' => $message ? strtolower(trim($message, " <>\t")) : null];
+        // Both summary and MIDA context versions represent the material source:
+        // only mailbox read state and its update timestamp are non-material.
+        $contextAttributes = $row->getRawOriginal();
+        if ($type === 'process_email') {
+            unset($contextAttributes['read_at'], $contextAttributes['updated_at']);
+        }
+        $contextVersion = hash('sha256', json_encode([$type, $contextAttributes, $terms], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+
+        // `updated_at` changes when the mailbox marks a message as read. That
+        // is presentation state, not a change to the authorised source. Keep
+        // the fingerprint tied to content and material source metadata so a
+        // cached summary survives opening the email and refreshing the page.
+        return ['id' => (int) $row->id, 'source_type' => $type, 'proposal_id' => (int) $row->proposal_id, 'direction' => $type === 'process_email' ? $row->direction : ProcessEmail::DIRECTION_OUT, 'sent_at' => $row->sent_at?->toIso8601String(), 'sort' => $row->sent_at?->toIso8601String() ?? '', 'subject' => $subject, 'body' => $body, 'available' => $type !== 'process_email' || trim($rawOriginalBody) !== '', 'truncated' => $truncated, 'context_version' => $contextVersion, 'version' => $contextVersion, 'message_key' => $message ? strtolower(trim($message, " <>\t")) : null];
     }
 }

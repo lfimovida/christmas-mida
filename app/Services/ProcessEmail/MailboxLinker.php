@@ -81,6 +81,7 @@ class MailboxLinker
 
         $paths = [];
         \App\Models\EmailAiSummary::withProcessLocks([(int) $proposal->id], function () use ($email, &$paths) {
+            app(\App\Services\Mida\MidaEmailLifecycle::class)->invalidate('process_email', (int) $email->id);
             // Durable cache erasure before a source mutation that may not roll back.
             ProcessEmailSummaryInvalidator::forgetEmail((int) $email->proposal_id, $email);
             DB::transaction(function () use ($email, &$paths) {

@@ -14,6 +14,7 @@ const { default: AiSummary } = await loadModule("Components/ProcessEmail/AiSumma
 const walkText = (node) => (node.text !== undefined ? node.text : (node.children ?? []).map(walkText).join(""));
 const walk = (node, fn) => (node.children ?? []).forEach((child) => { fn(child); walk(child, fn); });
 const { MailboxSummary, withSummaryVisit } = await loadPageModule('ProcessEmail/Inbox.jsx');
+const { emailSummaryPeriodError, staticSummaryError } = await loadModule('lib/emailAiSummary.js');
 const nodes = (tree, type) => { const result = []; walk(tree, node => { if (node.type === type) result.push(node); }); return result; };
 
 test('first visit explains missing history while an explicit period remains available', () => {
@@ -38,6 +39,37 @@ test('last visit period is labelled and explicit reversed dates disable only the
     assert.equal(nodes(tree, 'button')[0].props.disabled, false);
 });
 
+test('manual interval validation preserves the backend tolerance and compares absolute instants', () => {
+    const now = Date.parse('2026-10-14T15:00:00+01:00');
+    assert.equal(emailSummaryPeriodError('2026-10-13T00:00:00+01:00', '2026-10-14T23:59:00+01:00', now), 'A data de fim não pode ser posterior à data atual.');
+    for (const from of ['2026-10-12T14:07:00+01:00', '2026-10-13T00:00:00+01:00']) {
+        assert.equal(emailSummaryPeriodError(from, '2026-10-14T14:59:00+01:00', now), null);
+    }
+    assert.equal(emailSummaryPeriodError('2026-10-13T23:00:00Z', '2026-10-14T15:01:00+01:00', now), null);
+    assert.match(emailSummaryPeriodError('2026-10-14T14:00:00Z', '2026-10-14T15:00:00+01:00', now), /anterior/);
+    assert.equal(emailSummaryPeriodError('2026-10-24T23:00:00Z', '2026-10-25T04:00:00Z', Date.parse('2026-10-27T12:00:00Z')), null);
+});
+
+test('future manual end is explained inline, blocks submission and leaves selected dates intact', () => {
+    const tree = render(React.createElement(MailboxSummary, { period: { from: '2026-10-13T00:00:00+01:00', to: '2026-10-14T14:59:00+01:00' }, now: Date.parse('2026-10-14T15:00') }));
+    act(() => nodes(tree, 'input')[1].props.onChange({ target: { value: '2026-10-14T23:59' } }));
+    assert.equal(nodes(tree, 'input')[1].props.value, '2026-10-14T23:59');
+    assert.equal(nodes(tree, 'input')[1].props['aria-invalid'], true);
+    assert.equal(nodes(tree, 'button')[1].props.disabled, true);
+    assert.equal(nodes(tree, 'button')[0].props.disabled, false);
+    assert.match(walkText(tree), /A data de fim não pode ser posterior à data atual/);
+    act(() => nodes(tree, 'input')[1].props.onChange({ target: { value: '2026-10-14T14:59' } }));
+    assert.equal(nodes(tree, 'button')[1].props.disabled, false);
+});
+
+test('only known date validation errors are presented, provider details remain private', () => {
+    const known = 'A data de fim não pode ser posterior à data atual.';
+    assert.equal(staticSummaryError({ response: { status: 422, data: { errors: { summary: [known] } } } }), known);
+    for (const status of [422, 500]) {
+        assert.equal(staticSummaryError({ response: { status, data: { errors: { summary: ['PRIVATE_PROVIDER_TEXT'] }, message: 'PRIVATE_PROVIDER_TEXT' } } }), 'Não foi possível gerar o resumo agora. Tenta novamente.');
+    }
+});
+
 test("rendered completed summary exposes factual text, period and partial coverage", () => {
     const tree = render(React.createElement(AiSummary, {
         payload: { type: "period", from: "2026-10-01T09:00:00Z", to: "2026-10-06T09:00:00Z" },
@@ -58,11 +90,11 @@ test('coverage separates unavailable process bodies from truncation limits', () 
         initial: { status: "completed", text: "Resumo sintético.", coverage: { total: 8, selected: 5, unavailable: 2, partial: true, truncated: true } },
     }));
     const text = walkText(tree);
-    assert.match(text, /5 de 6 emails analisados/);
-    assert.match(text, /2 sem corpo disponível/);
-    assert.match(text, /2 emails não tinham corpo disponível e não foi analisado/);
+    assert.match(text, /5 de 8 emails analisados/);
+    assert.match(text, /2 emails sem conteúdo disponível/);
+    assert.match(text, /2 emails não tinham conteúdo disponível e não foram analisados/);
     assert.match(text, /1 email não foi incluído devido ao limite do resumo/);
-    assert.doesNotMatch(text, /8 emails analisados/);
+    assert.doesNotMatch(text, /5 de 6 emails analisados/);
 });
 
 test('summary_visit survives filter, pagination, selection and F5 URL forms', () => {
@@ -88,6 +120,8 @@ for (const [coverage, headline, note] of [
     [{ total: 1, selected: 1, partial: false }, '1 email analisado', null],
     [{ total: 4, selected: 4, partial: false }, '4 emails analisados', null],
     [{ total: 4, selected: 4, partial: true }, '4 emails analisados', 'Alguns conteúdos estavam disponíveis apenas parcialmente.'],
+    [{ total: 3, selected: 2, unavailable: 1, partial: true }, '2 de 3 emails analisados', '1 email não tinha conteúdo disponível e não foi analisado.'],
+    [{ total: 1, selected: 0, unavailable: 1, partial: true }, '0 de 1 email analisado', '1 email não tinha conteúdo disponível e não foi analisado.'],
     [{ total: 45, selected: 40, partial: true, truncated: 5 }, '40 de 45 emails analisados', '5 emails não foram incluídos devido ao limite do resumo.'],
 ]) {
     test(`coverage copy distinguishes ${headline} and partial content without inventing omissions`, () => {
@@ -440,6 +474,37 @@ test("changing selected email while a request is in flight discards the old resu
         act(() => changeEmail(2));
         await act(async () => { resolveOld({ data: { status: 'completed', text: 'OLD_EMAIL_SECRET' } }); await oldRequest; });
         assert.doesNotMatch(walkText(tree), /OLD_EMAIL_SECRET/);
+        assert.equal(find(tree, 'button').props.disabled, false);
+    } finally { delete globalThis.__summaryAxios; }
+});
+
+test('visible retry button recovers from a failed request and blocks simultaneous retries', async () => {
+    let resolveRequest;
+    let posts = 0;
+    globalThis.__summaryAxios = {
+        post: () => { posts++; return posts === 1 ? Promise.reject({ response: { status: 503 } }) : new Promise(resolve => { resolveRequest = resolve; }); },
+        get: async () => assert.fail('A completed retry does not need polling'),
+    };
+    try {
+        const tree = render(React.createElement(FunctionalSummary, { payload: { type: 'single_email', source_type: 'process_email', source_id: 1 } }));
+        await act(async () => { await find(tree, 'button').props.onClick(); });
+        assert.match(walkText(tree), /Tentar novamente/);
+        assert.match(find(tree, 'button').props.className, /bg-accent/);
+        assert.match(find(tree, 'button').props.className, /text-white/);
+        const retry = find(tree, 'button').props.onClick;
+        let inFlight;
+        act(() => { inFlight = retry(); retry(); });
+        assert.equal(posts, 2);
+        assert.equal(find(tree, 'button').props.disabled, true);
+        assert.equal(find(tree, 'button').props['aria-busy'], true);
+        assert.match(walkText(tree), /A resumir/);
+        await act(async () => { resolveRequest({ data: { id: 81, status: 'failed' } }); await inFlight; });
+        assert.match(walkText(tree), /Não foi possível gerar o resumo agora/);
+        assert.match(walkText(tree), /Tentar novamente/);
+        act(() => { inFlight = find(tree, 'button').props.onClick(); });
+        await act(async () => { resolveRequest({ data: { id: 81, status: 'completed', text: 'Resposta baseada no email.' } }); await inFlight; });
+        assert.match(walkText(tree), /Resposta baseada no email/);
+        assert.equal(posts, 3);
         assert.equal(find(tree, 'button').props.disabled, false);
     } finally { delete globalThis.__summaryAxios; }
 });

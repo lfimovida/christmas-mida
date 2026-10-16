@@ -15,5 +15,29 @@ export const getEmailSummary = async (value) => {
 export const staticSummaryError = (error) => {
     const status = error?.response?.status;
     if (status === 403 || status === 404) return "Não tens acesso a este resumo.";
+    // Only known date validation messages may replace the static error; never
+    // surface raw provider exceptions or arbitrary response text.
+    const dates = [
+        "A data de fim não pode ser posterior à data atual.",
+        "O início tem de ser anterior ao fim.",
+        "Indica as datas com o respetivo fuso horário.",
+        "Escolhe limites fora da hora repetida da mudança de horário.",
+    ];
+    const messages = error?.response?.data?.errors?.summary;
+    if (status === 422 && Array.isArray(messages)) {
+        const message = messages.find(value => dates.includes(value));
+        if (message) return message;
+    }
     return "Não foi possível gerar o resumo agora. Tenta novamente.";
+};
+
+export const emailSummaryPeriodError = (from, to, now = Date.now()) => {
+    if (!from || !to) return null;
+    const start = new Date(from).getTime();
+    const end = new Date(to).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end)) return "Indica datas válidas para o resumo.";
+    if (start >= end) return "A data inicial tem de ser anterior à data final.";
+    // Match the existing HTTP contract, including its one-minute clock tolerance.
+    if (end > now + 60000) return "A data de fim não pode ser posterior à data atual.";
+    return null;
 };

@@ -1,5 +1,7 @@
 # LF-100455 — resumos de emails de processos
 
+Validação final, dependências e passos de DEV/rollback: [lf-100455-validation.md](lf-100455-validation.md).
+
 ## Âmbito
 
 Esta funcionalidade resume apenas corpos locais de emails pertencentes a processos autorizados e logs de envio elegíveis da plataforma. Emails genéricos sem processo, anexos e conteúdo obtido por IMAP ficam fora do resumo. Não há uma nova fonte IMAP, integração com EmailContext/F01 ou ferramentas MIDA.

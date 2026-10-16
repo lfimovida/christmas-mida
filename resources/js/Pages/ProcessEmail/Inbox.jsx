@@ -5,6 +5,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { handleToast, toastFlash } from "@/Components/toast";
 import ReconnectBanner from "@/Components/ProcessEmail/ReconnectBanner";
 import AiSummary from "@/Components/ProcessEmail/AiSummary";
+import { emailSummaryPeriodError } from "@/lib/emailAiSummary";
 import { parseRecipients, invalidRecipients, splitQuoted } from "@/lib/processEmail";
 import { FOLDERS, composeBody, composeDefaults, composeSubject, updatedAgo } from "@/lib/mailbox";
 
@@ -336,16 +337,21 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
     const [showQuoted, setShowQuoted] = useState(false);
     const { own, quoted } = useMemo(() => splitQuoted(email.body), [email.body]);
     const refused = email.attachments.filter((a) => a.status !== "stored").length;
+    const senderName = (email.from_name || "").trim();
+    const senderEmail = (email.from_email || "").trim();
+    const sender = senderEmail && invalidRecipients([senderEmail]).length === 0
+        ? `${senderName ? `${senderName} ` : ""}<${senderEmail}>`
+        : senderName || "Remetente desconhecido";
 
     return (
         <article className="bg-white rounded-2xl p-4 sm:p-5 shadow-below" data-testid="email-detail">
             <Link href={backHref} preserveState className="md:hidden mb-2 inline-block text-sm font-bold text-primary">← Voltar à lista</Link>
             <h2 className="text-lg font-extrabold text-gray-900 break-words">{email.subject || "(sem assunto)"}</h2>
-            <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-2 gap-y-0.5 text-xs text-gray-600">
+            <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-2 gap-y-1 text-sm text-gray-700">
                 <dt className="font-bold">De</dt>
-                <dd className="break-all">{email.direction === "out" ? `Tu (${send.from || ""})` : `${email.from_name ? `${email.from_name} ` : ""}<${email.from_email || ""}>`}</dd>
+                <dd className="break-all">{email.direction === "out" ? `Tu (${send.from || ""})` : sender}</dd>
                 <dt className="font-bold">Para</dt>
-                <dd className="break-all">{email.to_emails.join(", ") || "—"}</dd>
+                <dd className="break-all">{email.to_emails.join(", ") || "Destinatário não disponível"}</dd>
                 {email.cc_emails.length > 0 && (<><dt className="font-bold">Cc</dt><dd className="break-all">{email.cc_emails.join(", ")}</dd></>)}
                 <dt className="font-bold">Data</dt>
                 <dd>{email.date_label}</dd>
@@ -527,7 +533,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
                         <ReconnectBanner mailbox={mailbox} />
                         <MailboxPanel mailbox={mailbox} now={now} />
 
-                        {aiEnabled && <MailboxSummary key={auth?.user?.id} period={summaryPeriod} userId={auth?.user?.id} notice={aiNotice} />}
+                        {aiEnabled && <MailboxSummary key={auth?.user?.id} period={summaryPeriod} userId={auth?.user?.id} notice={aiNotice} now={now} />}
 
                         {emails && (
                             <>
@@ -558,7 +564,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
     );
 }
 
-export function MailboxSummary({ period: currentPeriod, userId = null, notice = null }) {
+export function MailboxSummary({ period: currentPeriod, userId = null, notice = null, now = Date.now() }) {
     const period = currentPeriod;
     useEffect(() => {
         if (!period?.snapshot || typeof window === "undefined") return;
@@ -583,7 +589,8 @@ export function MailboxSummary({ period: currentPeriod, userId = null, notice = 
     const iso = (value) => value && Number.isFinite(new Date(value).getTime()) ? new Date(value).toISOString() : null;
     const validRange = !!iso(from) && !!iso(to) && new Date(from).getTime() < new Date(to).getTime();
     const rangeErrorId = useId();
-    const rangeInvalid = !!from && !!to && !validRange;
+    const rangeError = emailSummaryPeriodError(from, to, now);
+    const rangeInvalid = !!rangeError;
     return <section className="mb-6 rounded-2xl bg-white p-4 shadow-below sm:p-6" aria-label="Resumo de emails de processos autorizados">
         <h2 className="text-primary font-extrabold text-base sm:text-lg">Resumo de emails de processos autorizados</h2>
         {notice && <p className="mt-1 text-xs text-gray-600">{notice}</p>}
@@ -599,8 +606,8 @@ export function MailboxSummary({ period: currentPeriod, userId = null, notice = 
                     <label className="min-w-0 text-xs font-semibold text-gray-600">Desde<input type="datetime-local" value={from} onChange={e => setRange(previous => ({ ...previous, from: e.target.value }))} aria-invalid={rangeInvalid || undefined} aria-describedby={rangeInvalid ? rangeErrorId : undefined} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border-gray-300 text-sm" /></label>
                     <label className="min-w-0 text-xs font-semibold text-gray-600">Até<input type="datetime-local" value={to} onChange={e => setRange(previous => ({ ...previous, to: e.target.value }))} aria-invalid={rangeInvalid || undefined} aria-describedby={rangeInvalid ? rangeErrorId : undefined} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border-gray-300 text-sm" /></label>
                 </div>
-                {rangeInvalid && <p id={rangeErrorId} className="mt-2 text-xs text-red-800">A data inicial tem de ser anterior à data final.</p>}
-                <AiSummary userId={userId} payload={{ type: "period", from: iso(from), to: iso(to) }} label="Resumir período" disabled={!from || !to || !validRange} className="[&_button]:w-full sm:[&_button]:w-auto" />
+                {rangeInvalid && <p id={rangeErrorId} role="alert" className="mt-2 text-xs text-red-800">{rangeError}</p>}
+                <AiSummary userId={userId} payload={{ type: "period", from: iso(from), to: iso(to) }} label="Resumir período" disabled={!from || !to || !validRange || rangeInvalid} className="[&_button]:w-full sm:[&_button]:w-auto" />
             </div>
         </div>
         <details className="mt-4 border-t border-gray-100 pt-3 text-[11px] text-gray-600"><summary className="w-fit cursor-pointer rounded font-semibold">O que é incluído no resumo?</summary><p className="mt-2">São usados corpos locais de emails de processos autorizados e logs elegíveis. Emails sem processo e anexos ficam fora.</p></details>

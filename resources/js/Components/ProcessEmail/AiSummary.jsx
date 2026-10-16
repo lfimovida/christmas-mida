@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { usePage } from "@inertiajs/react";
 import { FaSpinner } from "react-icons/fa";
 import SecondaryButton from "@/Components/SecondaryButton";
+import PrimaryButton from "@/Components/PrimaryButton";
 import { emailSummaryId, getEmailSummary, requestEmailSummary, staticSummaryError } from "@/lib/emailAiSummary";
 
 const ptDate = (value) => value ? new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "";
@@ -20,6 +21,7 @@ function Summary({ payload, label = "Resumir com a MIDA", disabled = false, init
     const timer = useRef(null);
     const starting = useRef(false);
     const payloadKey = JSON.stringify(payload);
+    const pending = busy || summary?.status === "pending";
     const storageKey = userId == null ? null : `lf-email-ai-summary:${userId}:${payloadKey}`;
 
     const remember = (id) => { if (storageKey && emailSummaryId(id) !== null) try { sessionStorage.setItem(storageKey, JSON.stringify({ summaryId: id, userId: String(userId), contextKey: payloadKey })); } catch (_) {} };
@@ -82,7 +84,7 @@ function Summary({ payload, label = "Resumir com a MIDA", disabled = false, init
     };
 
     const start = async () => {
-        if (starting.current || busy) return;
+        if (starting.current || pending || disabled) return;
         starting.current = true;
         generation.current += 1;
         const token = generation.current;
@@ -102,31 +104,33 @@ function Summary({ payload, label = "Resumir com a MIDA", disabled = false, init
     const unavailable = coverage && Number.isFinite(Number(coverage.unavailable)) ? Math.max(0, Number(coverage.unavailable)) : 0;
     const analyzedTotal = coverage ? Math.max(0, Number(coverage.total || 0) - unavailable) : 0;
     const omitted = coverage ? Math.max(0, analyzedTotal - Number(coverage.selected || 0)) : 0;
-    const analyzedLabel = analyzedTotal === 1 ? "email analisado" : "emails analisados";
-    const action = <SecondaryButton type="button" onClick={start} disabled={disabled || busy} disableHoverScale className="min-h-[32px] max-w-full text-xs whitespace-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
-        {busy ? "A resumir…" : (summary?.status === "completed" ? "Resumir de novo" : (summary?.status === "failed" ? "Tentar novamente" : label))}
-    </SecondaryButton>;
-    return <div className={`mt-2 min-w-0 max-w-full ${className}`} aria-busy={busy || summary?.status === "pending"}>
-        {completed && <div className={`rounded-xl border border-gray-200 px-3 py-3 text-xs ${empty ? "bg-white" : "bg-gray-50"}`}>
+    const analyzedLabel = Number(coverage?.total) === 1 ? "email analisado" : "emails analisados";
+    const retry = !!error || summary?.status === "failed";
+    const ActionButton = retry ? PrimaryButton : SecondaryButton;
+    const action = <ActionButton type="button" onClick={start} disabled={disabled || pending} aria-busy={pending} disableHoverScale className="min-h-[32px] max-w-full text-xs whitespace-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
+        {pending ? "A resumir…" : (summary?.status === "completed" ? "Resumir de novo" : (retry ? "Tentar novamente" : label))}
+    </ActionButton>;
+    return <div className={`mt-2 min-w-0 max-w-full ${className}`} aria-busy={pending}>
+        {completed && <div className={`rounded-xl border border-gray-200 px-3 py-3 text-sm leading-relaxed ${empty ? "bg-white" : "bg-gray-50"}`}>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                 <p className="font-bold text-primary">{empty ? "Sem emails neste período" : "Resumo da MIDA"}</p>
-                {!empty && summary.generated_at && <time dateTime={summary.generated_at} className="text-[11px] text-gray-600">Gerado em {ptDate(summary.generated_at)}</time>}
+                {!empty && summary.generated_at && <time dateTime={summary.generated_at} className="text-xs text-gray-700">Gerado em {ptDate(summary.generated_at)}</time>}
             </div>
             {empty ? <p className="mt-1 text-gray-600">Não foi necessário gerar um resumo.</p> : <>
                 <p className="mt-2 whitespace-pre-wrap break-words text-gray-800 [overflow-wrap:anywhere]">{summary.text}</p>
                 {summary.stale && <p className="mt-2 text-gray-600">Há informação nova desde este resumo.</p>}
-                {coverage && <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] text-gray-600">
-                    <span>{omitted > 0 ? `${coverage.selected} de ${analyzedTotal} ${analyzedLabel}` : `${coverage.selected} ${coverage.selected === 1 ? "email analisado" : "emails analisados"}`}</span>
-                    {unavailable > 0 && <span className="rounded-full bg-gray-100 px-2 py-0.5 font-semibold text-gray-800">{unavailable === 1 ? "1 sem corpo disponível" : `${unavailable} sem corpo disponível`}</span>}
+                {coverage && <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-700">
+                    <span>{Number(coverage.selected) < Number(coverage.total) ? `${coverage.selected} de ${coverage.total} ${analyzedLabel}` : `${coverage.selected} ${coverage.selected === 1 ? "email analisado" : "emails analisados"}`}</span>
+                    {unavailable > 0 && <span className="rounded-full bg-gray-100 px-2 py-0.5 font-semibold text-gray-800">{unavailable === 1 ? "1 email sem conteúdo disponível" : `${unavailable} emails sem conteúdo disponível`}</span>}
                     {coverage.partial && <span className="rounded-full bg-accent-light px-2 py-0.5 font-semibold text-gray-800">Cobertura parcial</span>}
                 </div>}
-                {coverage?.partial && <p className="mt-1 text-[11px] text-gray-600">{[
-                    unavailable > 0 ? `${unavailable === 1 ? "1 email não tinha corpo disponível" : `${unavailable} emails não tinham corpo disponível`} e não foi analisado.` : null,
+                {coverage?.partial && <p className="mt-2 text-xs text-gray-700">{[
+                    unavailable > 0 ? (unavailable === 1 ? "1 email não tinha conteúdo disponível e não foi analisado." : `${unavailable} emails não tinham conteúdo disponível e não foram analisados.`) : null,
                     omitted > 0 ? `${omitted === 1 ? "1 email não foi incluído" : `${omitted} emails não foram incluídos`} devido ao limite do resumo.` : null,
                     unavailable === 0 && omitted === 0 ? "Alguns conteúdos estavam disponíveis apenas parcialmente." : null,
                 ].filter(Boolean).join(" ")}</p>}
             </>}
-            {(summary.from || summary.to) && <p className="mt-2 break-words text-[11px] text-gray-600">Período: {ptDate(summary.from)} — {ptDate(summary.to)}</p>}
+            {(summary.from || summary.to) && <p className="mt-2 break-words text-xs text-gray-700">Período: {ptDate(summary.from)} — {ptDate(summary.to)}</p>}
             <div className="mt-3 flex justify-end">{action}</div>
         </div>}
         {(busy || summary?.status === "pending") && <div role="status" className="my-2 flex items-center gap-2 rounded-lg bg-gray-50 px-3 py-2 text-xs text-gray-600">

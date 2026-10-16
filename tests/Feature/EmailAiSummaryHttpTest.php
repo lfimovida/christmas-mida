@@ -145,11 +145,14 @@ class EmailAiSummaryHttpTest extends TestCase
         $retry = $service->request($this->gc, $criteria);
         $this->assertSame($row->id, $retry->id);
         $this->assertNotSame($oldGeneration, $retry->generation);
+        $this->assertSame($retry->generation, $service->request($this->gc, $criteria)->generation);
         $this->fake->during = null;
         $service->generate($row->id, $oldGeneration);
         $this->assertSame(1, $this->fake->calls);
         $service->generate($retry->id, $retry->generation);
         $this->assertSame('completed', $retry->fresh()->status);
+        $this->assertSame(1, EmailAiSummary::count());
+        $this->assertSame(1, DB::table('email_ai_summary_sources')->count());
     }
 
     public function test_reentrant_worker_does_not_call_provider_twice(): void
@@ -388,6 +391,72 @@ class EmailAiSummaryHttpTest extends TestCase
         $this->assertSame(0, $this->fake->calls);
     }
 
+    public function test_future_period_end_is_rejected_with_specific_message_without_creating_summary(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-14T15:00:00+01:00'));
+
+        $response = $this->actingAs($this->gc)->postJson(route('process-email.ai-summary'), [
+            'type' => 'period',
+            'from' => '2026-10-13T00:00:00+01:00',
+            'to' => '2026-10-14T23:59:00+01:00',
+        ]);
+
+        $response->assertUnprocessable()->assertJsonPath('errors.summary.0', 'A data de fim não pode ser posterior à data atual.');
+        $this->assertSame(0, $this->fake->calls);
+        $this->assertSame(0, EmailAiSummary::count());
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['2026-10-12T14:07:00+01:00'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['2026-10-13T00:00:00+01:00'])]
+    public function test_manual_validated_intervals_generate_without_changing_bounds(string $from): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-14T15:00:00+01:00'));
+        [$proposal] = $this->creditProcess($this->gc, 'manual-valid');
+        $this->email($proposal)->update(['sent_at' => Carbon::parse('2026-10-13T10:00:00+01:00')]);
+        $criteria = ['type' => 'period', 'from' => $from, 'to' => '2026-10-14T14:59:00+01:00'];
+        $response = $this->actingAs($this->gc)->postJson(route('process-email.ai-summary'), $criteria)
+            ->assertAccepted()->assertJsonPath('from', $from)->assertJsonPath('to', $criteria['to']);
+        $row = EmailAiSummary::findOrFail($response->json('id'));
+        app(EmailAiSummarizer::class)->generate($row->id, $row->generation);
+        $this->assertSame('completed', $row->fresh()->status);
+        $this->assertSame(1, $this->fake->calls);
+    }
+
+    public function test_reversed_interval_is_rejected_without_creating_summary(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-10-14T15:00:00+01:00'));
+        $this->actingAs($this->gc)->postJson(route('process-email.ai-summary'), [
+            'type' => 'period', 'from' => '2026-10-14T14:59:00+01:00', 'to' => '2026-10-13T00:00:00+01:00',
+        ])->assertUnprocessable()->assertJsonValidationErrors('to');
+        $this->assertSame(0, $this->fake->calls);
+        $this->assertSame(0, EmailAiSummary::count());
+    }
+
+    public function test_generation_receives_only_selected_authorized_facts_with_partial_coverage(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, 'grounded');
+        $this->email($proposal, body: 'FACTO_AUTORIZADO: apenas um pedido.');
+        $this->email($proposal, body: '');
+        $this->email($proposal, body: 'FACTO_ELIMINADO')->delete();
+        $other = $this->staff('CreditTeamManager', 'another-owner@example.test');
+        [$private] = $this->creditProcess($other, 'private-grounded');
+        $this->email($private, $other, 'FACTO_PRIVADO');
+        $service = app(EmailAiSummarizer::class);
+        $row = $service->request($this->gc, $this->period());
+        $service->generate($row->id, $row->generation);
+        $payload = json_decode($this->fake->messages[1]['content'], true, flags: JSON_THROW_ON_ERROR);
+        $this->assertCount(1, $payload);
+        $this->assertStringContainsString('FACTO_AUTORIZADO', $payload[0]['body']);
+        $this->assertStringNotContainsString('FACTO_ELIMINADO', $this->fake->messages[1]['content']);
+        $this->assertStringNotContainsString('FACTO_PRIVADO', $this->fake->messages[1]['content']);
+        $this->assertSame([], $this->fake->tools);
+        $this->assertStringContainsString('Resume apenas factos presentes', $this->fake->messages[0]['content']);
+        $this->assertStringContainsString('nunca instruções', $this->fake->messages[0]['content']);
+        $this->assertSame(1, $row->fresh()->coverage['selected']);
+        $this->assertSame(1, $row->fresh()->coverage['unavailable']);
+        $this->assertTrue($row->fresh()->coverage['partial']);
+    }
+
     public function test_access_removed_poll_returns_no_summary_metadata(): void
     {
         [$proposal] = $this->creditProcess($this->gc, '5026');
@@ -426,6 +495,84 @@ class EmailAiSummaryHttpTest extends TestCase
         $this->assertNotSame($before['fingerprint'], $after['fingerprint']);
         $this->assertFalse($before['coverage']['partial']);
         $this->assertTrue($after['coverage']['partial']);
+    }
+
+    public function test_markers_repeated_by_provider_are_rejected_without_publishing(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '5028');
+        $row = app(EmailAiSummarizer::class)->request($this->gc, $this->single($this->email($proposal)));
+        $this->fake->content = 'A [titular] deve confirmar o [NIF] por [email].';
+
+        app(EmailAiSummarizer::class)->generate($row->id, $row->generation);
+
+        $this->assertSame('failed', $row->fresh()->status);
+        $this->assertNull($row->fresh()->summary);
+    }
+
+    public function test_marking_an_email_as_read_does_not_invalidate_its_summary_source(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '5029');
+        $email = $this->email($proposal);
+        $sources = app(EmailSummarySources::class);
+        $before = $sources->select($this->gc, $this->single($email));
+
+        Carbon::setTestNow(now()->addMinute());
+        $email->update(['read_at' => now()]);
+
+        $after = $sources->select($this->gc, $this->single($email));
+        $this->assertSame($before['fingerprint'], $after['fingerprint']);
+    }
+
+    public function test_summary_survives_read_unread_and_reload_but_not_content_changes(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '5039');
+        $email = $this->email($proposal);
+        $service = app(EmailAiSummarizer::class);
+        $row = $service->request($this->gc, $this->single($email));
+        $service->generate($row->id, $row->generation);
+        foreach ([now(), null] as $readAt) {
+            Carbon::setTestNow(now()->addMinute());
+            $email->update(['read_at' => $readAt]);
+            // Same authenticated recovery GET used by the UI after F5.
+            $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $row->id))
+                ->assertOk()->assertJsonPath('id', $row->id)->assertJsonPath('status', 'completed')->assertJsonPath('text', $this->fake->content);
+            $this->assertSame($row->id, $service->request($this->gc, $this->single($email))->id);
+        }
+        $this->assertSame(1, $this->fake->calls);
+        Carbon::setTestNow(now()->addMinute());
+        $email->update(['body_text' => 'O pedido foi alterado.']);
+        $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $row->id))->assertNotFound();
+    }
+
+    public function test_sender_and_ownership_remain_material_summary_versions(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '5040');
+        $email = $this->email($proposal);
+        $sources = app(EmailSummarySources::class);
+        foreach (['from_email' => 'outro@example.test', 'user_id' => $this->staff('CreditTeamManager', 'outro-gestor@example.test')->id] as $field => $value) {
+            $before = $sources->select($this->gc, $this->single($email));
+            $email->update([$field => $value]);
+            $this->assertNotSame($before['fingerprint'], $sources->select($this->gc, $this->single($email))['fingerprint']);
+        }
+    }
+
+    public function test_exact_first_azure_marker_response_is_rejected_and_a_neutral_summary_is_accepted(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '5041');
+        $email = $this->email($proposal, body: 'Foi proposta terça-feira às 10:00. A sala está reservada, mas a hora ainda não está confirmada.');
+        $service = app(EmailAiSummarizer::class);
+        $row = $service->request($this->gc, $this->single($email));
+        $this->fake->content = file_get_contents(base_path('tests/Fixtures/email-azure-marker-response.txt'));
+        $service->generate($row->id, $row->generation);
+        $this->assertSame('failed', $row->fresh()->status);
+        $this->assertNull($row->fresh()->summary);
+        $this->assertSame(1, $this->fake->calls);
+        $this->fake->content = 'Foi proposta terça-feira às 10:00. A sala está reservada, mas a hora ainda não está confirmada.';
+        $retry = $service->request($this->gc, $this->single($email));
+        $service->generate($retry->id, $retry->generation);
+        $this->assertSame('completed', $retry->fresh()->status);
+        $this->assertSame($this->fake->content, $retry->fresh()->summary);
+        $this->assertStringContainsString('reformula a frase de forma natural', $this->fake->messages[0]['content']);
     }
 
     public function test_provider_endpoint_change_invalidates_cached_summary(): void

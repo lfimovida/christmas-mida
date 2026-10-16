@@ -45,7 +45,7 @@ class EmailAiSummaryController extends Controller
                 $criteria[$field] = Carbon::parse($data[$field])->setTimezone(config('app.timezone'))->toIso8601String();
             }
             if (Carbon::parse($criteria['to'])->gt(now()->addMinute())) {
-                throw ValidationException::withMessages(['summary' => 'O período não pode terminar no futuro.']);
+                throw ValidationException::withMessages(['summary' => 'A data de fim não pode ser posterior à data atual.']);
             }
         }
         $row = $summarizer->request($request->user(), $criteria, $request->boolean('regenerate'));

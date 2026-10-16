@@ -11,7 +11,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -90,7 +89,7 @@ class MidaController extends Controller
         if (! is_array($entry)
             || ! is_string($entry['token'] ?? null)
             || ! is_int($entry['expires_at'] ?? null)
-            || $entry['expires_at'] - self::SPEECH_TOKEN_SAFETY <= $now) {
+            || $now >= $entry['expires_at'] - self::SPEECH_TOKEN_SAFETY) {
             $raw = $this->mintSpeechToken($key, $region);
             $entry = [
                 'token' => $raw,
@@ -160,7 +159,7 @@ class MidaController extends Controller
         ])->timeout(10)->post("https://{$region}.api.cognitive.microsoft.com/sts/v1.0/issueToken");
 
         if (! $response->successful()) {
-            Log::warning('Mida speech token request failed', ['status' => $response->status(), 'body' => mb_substr($response->body(), 0, 300)]);
+            Log::warning('Mida speech token request failed', ['status' => $response->status()]);
             throw new RuntimeException('Azure Speech token request failed');
         }
 
@@ -222,11 +221,12 @@ class MidaController extends Controller
         $messages = $conversation->messages()
             ->whereIn('role', ['user', 'assistant'])
             ->orderBy('created_at')->orderBy('id')
-            ->get(['id', 'role', 'content', 'created_at']);
+            ->get(['id', 'conversation_id', 'role', 'content', 'content_format', 'tool_calls', 'created_at']);
+        app(\App\Services\Mida\MidaFragmentStore::class)->prepareMessages($messages);
 
         return response()->json([
             'conversation' => $conversation->only(['id', 'title']),
-            'messages' => $messages,
+            'messages' => $messages->map(fn ($message) => $message->only(['id', 'role', 'content', 'created_at'])),
         ]);
     }
 
@@ -241,8 +241,11 @@ class MidaController extends Controller
         try {
             $assistant = $chat->send($conversation, Auth::user(), $validated['message']);
         } catch (RuntimeException $e) {
-            // Expected, user-facing failures (timeout, provider down, etc.).
-            return response()->json(['message' => $e->getMessage()], 503);
+            if (! $e instanceof \App\Services\Mida\MidaProviderException) {
+                app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
+            }
+
+            return response()->json(['message' => \App\Services\Mida\MidaProviderException::publicFailure($e)], 503);
         } catch (\Throwable $e) {
             app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
 
@@ -295,27 +298,32 @@ class MidaController extends Controller
 
         $response = new StreamedResponse(function () use ($chat, $conversation, $user, $validated) {
             $emit = function (string $event, array $data): void {
-                echo 'event: ' . $event . "\n";
+                if (connection_aborted()) {
+                    throw new RuntimeException('A conversa já não está disponível.');
+                }
+                echo 'event: '.$event."\n";
                 // INVALID_UTF8_SUBSTITUTE: a delta can end mid-multibyte-character
                 // on the wire, and json_encode returning false would silently ship
                 // an empty `data:` line instead of the text.
-                echo 'data: ' . json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE) . "\n\n";
+                echo 'data: '.json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)."\n\n";
                 $this->flush();
             };
 
             try {
                 $assistant = $chat->stream($conversation, $user, $validated['message'], $emit);
 
-                $emit('done', [
-                    'message_id' => $assistant->id,
-                    'content' => (string) $assistant->content,
-                    'tokens' => (int) ($assistant->tokens_used ?? 0),
-                    'navigation' => $assistant->navigation,
-                ]);
+                app(\App\Services\Mida\MidaFragmentStore::class)->emitMessage($assistant, $user,
+                    fn ($fresh) => $emit('done', [
+                        'message_id' => $assistant->id,
+                        'content' => (string) $fresh->content,
+                        'tokens' => (int) ($assistant->tokens_used ?? 0),
+                        'navigation' => $assistant->navigation,
+                    ]));
             } catch (RuntimeException $e) {
-                // Expected, user-facing failures (timeout, provider down). Already
-                // reported to GlitchTip by MidaChatService with the Azure status.
-                $emit('error', ['message' => $e->getMessage()]);
+                if (! $e instanceof \App\Services\Mida\MidaProviderException) {
+                    app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
+                }
+                $emit('error', ['message' => \App\Services\Mida\MidaProviderException::publicFailure($e)]);
             } catch (\Throwable $e) {
                 app(MidaErrorReporter::class)->captureTurnFailure($e, $user, $conversation->id, 'stream');
 
@@ -354,7 +362,7 @@ class MidaController extends Controller
             'title' => 'required|string|max:120',
         ]);
 
-        $conversation->update(['title' => $validated['title']]);
+        \App\Services\Mida\MidaPrivateQueries::run(fn () => $conversation->update(['title' => $validated['title']]));
 
         return response()->json(['conversation' => $conversation->only(['id', 'title'])]);
     }
@@ -365,7 +373,7 @@ class MidaController extends Controller
         // As mensagens saem com a conversa (MidaConversation::booted). A
         // transacção só vale onde a tabela for InnoDB; em MyISAM a ordem
         // (mensagens primeiro) é o que evita texto órfão.
-        DB::transaction(fn () => $conversation->delete());
+        app(\App\Services\Mida\MidaFragmentStore::class)->deleteConversation($conversation);
 
         return response()->json(['deleted' => true]);
     }
