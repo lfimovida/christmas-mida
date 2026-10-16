@@ -1,5 +1,7 @@
 # Draft — LF-100512 | Handoff ao agente do André
 
+Registo histórico. A estratégia de publicação e o estado atual estão em [MIDA Meetings — PR #588](../../docs/mida-meetings-pr588-review.md); as recomendações abaixo não constituem instruções atuais.
+
 **Para revisão do Francisco. Não enviado.** Data: 12/10/2026.
 
 A integração da LF-100512 foi assumida pelo Francisco. Fechámos a continuação local das reuniões
@@ -71,4 +73,3 @@ que desapareceu sem merge concluído; não está no checkpoint.
 
 O exportador KB fica para fase independente. **O próximo trabalho prioritário será LF-100059 — benchmark
 Fireworks AI, sem esperar pela ativação das reuniões.** Este texto fica em draft para o Francisco rever.
-

@@ -369,4 +369,3 @@ test('close() cancels a pending greeting (no speech after the meeting is closed)
     assert.equal(spoke, 1);
     c.close();
 });
-

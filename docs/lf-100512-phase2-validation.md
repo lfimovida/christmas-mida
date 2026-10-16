@@ -233,4 +233,3 @@ A suite JS global continua vermelha pelas falhas reproduzidas. Não se declara t
 - Rever o tip exato após qualquer mudança e reconciliar #604 apenas quando autorizado/integrado.
 - Sem LF-100513, calendário, IMAP, protótipo ou Fireworks nesta fase.
   **Próximo trabalho prioritário: LF-100059 — benchmark Fireworks AI**, sem esperar pela ativação das reuniões.
-

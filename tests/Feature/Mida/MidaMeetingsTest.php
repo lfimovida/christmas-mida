@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Inertia\Testing\AssertableInertia as Assert;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -320,9 +321,18 @@ class MidaMeetingsTest extends TestCase
         $this->assertSame(0, MidaMeeting::count());
     }
 
-    public function test_a_recall_refusal_marks_the_meeting_failed_without_retrying(): void
+    public static function creationRefusals(): array
     {
-        $this->fakeWorker([], fn () => Http::response(['error' => 'recall down'], 502));
+        return [
+            'provider refusal' => [502, 'recall down'],
+            'pre-capture hold' => [423, 'provider_pre_capture_unverified'],
+        ];
+    }
+
+    #[DataProvider('creationRefusals')]
+    public function test_a_recall_refusal_marks_the_meeting_failed_without_retrying(int $status, string $error): void
+    {
+        $this->fakeWorker([], fn () => Http::response(['error' => $error], $status));
 
         $this->actingAs($this->ceo)->post(route('mida-meetings.store'), [
             'title' => 'Falha', 'platform' => 'meet', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'variant' => 'web_4_core',
@@ -330,6 +340,7 @@ class MidaMeetingsTest extends TestCase
 
         $meeting = MidaMeeting::firstOrFail();
         $this->assertSame(MidaMeeting::STATUS_FAILED, $meeting->status);
+        $this->assertNull($meeting->bot_id);
         $this->assertNotNull($meeting->ended_at);
         $this->assertNull($meeting->callback_token_pending);
         $this->assertSame('error', $meeting->events()->first()->kind);
