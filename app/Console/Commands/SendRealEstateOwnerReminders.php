@@ -90,10 +90,10 @@ class SendRealEstateOwnerReminders extends Command
         }
 
         if ($postponed !== []) {
-            Log::warning('Lembretes ao proprietário adiados para a próxima corrida: ' . MailCircuitBreaker::REASON . '.', [
+            Log::warning('Lembretes ao proprietário adiados para a próxima corrida: ' . MailCircuitBreaker::reason() . '.', [
                 'process_ids' => $postponed,
             ]);
-            $this->warn(count($postponed) . ' lembrete(s) adiado(s): ' . MailCircuitBreaker::REASON . '.');
+            $this->warn(count($postponed) . ' lembrete(s) adiado(s): ' . MailCircuitBreaker::reason() . '.');
         }
 
         $this->info("Enviados {$sent} lembrete(s) ao proprietário.");

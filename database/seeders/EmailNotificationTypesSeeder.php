@@ -272,8 +272,8 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 'key' => 'funding_rgpd_signed',
-                'name' => 'RGPD Assinado por Todos os Titulares (Notificação ao Staff)',
-                'description' => 'Disparado quando o último titular assina o RGPD. Notifica os responsáveis pelo processo (criador, atribuído, responsável hierárquico) e a gestão de crédito.',
+                'name' => 'RGPD Assinado por Todos (Notificação ao Staff)',
+                'description' => 'Disparado quando o último titular (ou sócio-gerente, num crédito a empresa) assina o RGPD. Notifica os responsáveis pelo processo (criador, atribuído, responsável hierárquico) e a gestão de crédito.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [

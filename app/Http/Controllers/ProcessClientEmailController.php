@@ -234,8 +234,9 @@ class ProcessClientEmailController extends Controller
 
         $data = $request->validate([
             // LF-1469 (ronda 4): titulares, bancos do processo, ou os dois.
-            'to'             => 'nullable|array|max:2',
-            'to.*'           => 'required|string|in:holder1,holder2',
+            // LF-1494: holder1, holder2… (a company process has one per managing partner).
+            'to'             => 'nullable|array|max:50',
+            'to.*'           => ['required', 'string', 'regex:/^holder\d{1,2}$/'],
             'banks'          => 'nullable|array|max:20',
             'banks.*'        => 'integer|distinct',
             'cc_consultant'  => 'nullable|boolean',
@@ -294,7 +295,9 @@ class ProcessClientEmailController extends Controller
         foreach (array_unique($data['to'] ?? []) as $key) {
             $holder = $options[$key] ?? null;
             if (! $holder) {
-                throw ValidationException::withMessages(['to' => 'Este processo não tem ' . ($key === 'holder2' ? '2.º' : '1.º') . ' titular.']);
+                throw ValidationException::withMessages(['to' => $key === 'holder1'
+                    ? 'Este processo não tem 1.º titular.'
+                    : ($key === 'holder2' ? 'Este processo não tem 2.º titular.' : 'Este destinatário já não faz parte do processo.')]);
             }
             if (! $holder['email']) {
                 throw ValidationException::withMessages(['to' => 'O ' . $holder['label'] . ' não tem um email válido no processo. Corrige-o antes de enviar.']);

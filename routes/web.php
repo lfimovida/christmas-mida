@@ -1538,6 +1538,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/confirmar', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'confirm'])->name('admin.required-documents.confirm');
         // LF-1460 — pedido automático dos documentos do imóvel na escolha do banco.
         Route::post('/imovel-automatico', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'updatePropertyAutoRequest'])->name('admin.required-documents.property-auto');
+        // O modo do pedido de documentos de cada tipo de financiamento (lista própria / Crédito Pessoal / em pausa).
+        Route::post('/modo-financiamento', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'updateFundingMode'])->name('admin.required-documents.funding-mode');
     });
 
     // Homepage content routes (CEO and MarketingDirector)

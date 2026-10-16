@@ -91,6 +91,16 @@ class SecondHolderService
     public const MAX_HOLDERS = 2;
 
     /**
+     * How many titulares this process may carry. A company process (LF-1494)
+     * holds its managing partners, as many as the company has: its documents
+     * are paused, so the 1º/2º-only surfaces above never come into play.
+     */
+    public static function maxHoldersFor(FundingProposal $details): ?int
+    {
+        return \App\Support\FinancingType::isCompany($details->financing_type) ? null : self::MAX_HOLDERS;
+    }
+
+    /**
      * Add a titular to a running process, dispatch his RGPD request and rewind
      * the process to the step he still owes.
      *
@@ -157,7 +167,8 @@ class SecondHolderService
             // part of the app (1º/2º everywhere) can render.
             $existing = $details->accountHolders()->lockForUpdate()->get();
 
-            if ($existing->count() >= self::MAX_HOLDERS) {
+            $max = self::maxHoldersFor($details);
+            if ($max !== null && $existing->count() >= $max) {
                 throw ValidationException::withMessages([
                     'titular' => 'Este processo já tem dois titulares.',
                 ]);
@@ -177,8 +188,11 @@ class SecondHolderService
 
             if ($duplicate) {
                 throw ValidationException::withMessages([
-                    'titular' => 'Estes dados já são do titular ' . $duplicate->name
-                        . ' neste processo. O 2.º titular tem de ser outra pessoa, com email e NIF próprios.',
+                    'titular' => \App\Support\FinancingType::isCompany($details->financing_type)
+                        ? 'Estes dados já são do sócio-gerente ' . $duplicate->name
+                            . ' neste processo. Cada sócio-gerente tem de ter email e NIF próprios.'
+                        : 'Estes dados já são do titular ' . $duplicate->name
+                            . ' neste processo. O 2.º titular tem de ser outra pessoa, com email e NIF próprios.',
                 ]);
             }
 
@@ -372,17 +386,27 @@ class SecondHolderService
             ->whereRaw('LOWER(TRIM(name)) = ?', [mb_strtolower($name)])
             ->exists();
 
-        $addLine = $name !== '' && $email !== ''
-            ? '2.º titular adicionado: ' . $name . ' (' . $email . ').'
-            : null;
+        // LF-1494: a managing partner's add line opens with «Sócio-gerente
+        // adicionado:» (historyDescription), not «2.º titular adicionado:».
+        $addPrefixes = ['2.º titular adicionado: ', 'Sócio-gerente adicionado: '];
         $replyPrefix = $name !== '' ? $name . ' respondeu ao email «' : null;
 
-        $scrubHistory = function (?string $text) use ($scrubEmail, $addLine, $replyPrefix, $name, $placeholder, $homonym) {
+        $scrubHistory = function (?string $text) use ($scrubEmail, $addPrefixes, $replyPrefix, $name, $email, $placeholder, $homonym) {
             if ($text === null) {
                 return $text;
             }
-            if ($addLine !== null && str_starts_with($text, $addLine)) {
-                $text = '2.º titular adicionado: ' . $placeholder . ' (' . $placeholder . ').' . substr($text, strlen($addLine));
+            $addPrefix = null;
+            if ($name !== '' && $email !== '') {
+                foreach ($addPrefixes as $prefix) {
+                    if (str_starts_with($text, $prefix . $name . ' (' . $email . ').')) {
+                        $addPrefix = $prefix;
+                        break;
+                    }
+                }
+            }
+            if ($addPrefix !== null) {
+                $addLine = $addPrefix . $name . ' (' . $email . ').';
+                $text = $addPrefix . $placeholder . ' (' . $placeholder . ').' . substr($text, strlen($addLine));
             } elseif (!$homonym && $replyPrefix !== null && str_starts_with($text, $replyPrefix)) {
                 $text = $placeholder . substr($text, strlen($name));
             }
@@ -726,8 +750,12 @@ class SecondHolderService
      */
     private static function historyDescription(AccountHolder $holder, string $oldStage, bool $rewound): string
     {
-        $base = '2.º titular adicionado: ' . $holder->name . ' (' . $holder->email . ').'
-            . ' Pedido de RGPD enviado ao novo titular.';
+        $isCompany = \App\Support\FinancingType::isCompany($holder->fundingProposal?->financing_type);
+        $base = $isCompany
+            ? 'Sócio-gerente adicionado: ' . $holder->name . ' (' . $holder->email . ').'
+                . ' Pedido de RGPD enviado ao novo sócio-gerente.'
+            : '2.º titular adicionado: ' . $holder->name . ' (' . $holder->email . ').'
+                . ' Pedido de RGPD enviado ao novo titular.';
 
         if (!$rewound) {
             return $base;
@@ -735,7 +763,7 @@ class SecondHolderService
 
         return $base
             . ' Processo recuado de «' . $oldStage . '» para «RGPD enviado»'
-            . ' — a documentação já submetida e as validações do 1.º titular mantêm-se.';
+            . ($isCompany ? '.' : ' — a documentação já submetida e as validações do 1.º titular mantêm-se.');
     }
 
     /**

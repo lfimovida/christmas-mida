@@ -56,9 +56,10 @@ class AppServiceProvider extends ServiceProvider
 
         // LF-100372 — as caixas de email das gestoras lêem-se por IMAP; os
         // testes do poller trocam o conector por um falso.
+        // LF-100519: inside the global cap on failed logins per mail host.
         $this->app->bind(
             \App\Services\ProcessEmail\MailboxConnector::class,
-            \App\Services\ProcessEmail\ImapConnector::class
+            fn ($app) => new \App\Services\ProcessEmail\GuardedMailboxConnector($app->make(\App\Services\ProcessEmail\ImapConnector::class))
         );
 
         // LF-1165 — a extração da FINE partilha o provider da Mida mas NÃO o

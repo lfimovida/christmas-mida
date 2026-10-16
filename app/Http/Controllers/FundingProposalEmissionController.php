@@ -224,11 +224,14 @@ class FundingProposalEmissionController extends Controller
     {
         $validated = $request->validate([
             'requested_capital' => ['required', 'numeric', 'min:0.01', 'max:999999999999.99'],
-            'financing_type' => ['nullable', 'string', 'max:255'],
+            // LF-1494: the company type is back office only; the wizard has no
+            // company data nor managing partners to collect.
+            'financing_type' => ['nullable', 'string', 'max:255', \Illuminate\Validation\Rule::notIn(\App\Support\FinancingType::BACK_OFFICE_ONLY)],
             'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99'],
             'acquisition_value' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99'],
             'notes' => ['nullable', 'string'],
         ], [
+            'financing_type.not_in' => 'Este tipo de financiamento só pode ser criado pela gestão de crédito.',
             'requested_capital.required' => 'O capital solicitado é obrigatório.',
             'requested_capital.numeric' => 'O capital solicitado deve ser um número.',
             'requested_capital.min' => 'O capital solicitado deve ser pelo menos 0,01.',
