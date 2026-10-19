@@ -97,7 +97,7 @@ export default function ContractsDashboard({ resultados }) {
                         <MonthSelect onRangeSelect={selectEmissoesMonth} value={emissoesMonthLabel} />
                     </div>
                     {/* LF-100369 D8 — grelha vazia = «sem dados», não um título sozinho. */}
-                    {pdeads.length === 0 && (
+                    {emissoes.length === 0 && (
                         <p className="text-sm text-neutral-700">Sem dados no período selecionado.</p>
                     )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 flex-1">
