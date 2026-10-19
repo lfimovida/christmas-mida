@@ -20,6 +20,7 @@ use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Mail\Events\MessageSending;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Str;
@@ -323,6 +324,50 @@ class EmailSendResultTest extends TestCase
                 ->where('email_type_key', 'rgpd_consent_reminder')->count(),
             'Não se manda um lembrete de um link que o cliente nunca recebeu.'
         );
+    }
+
+    /**
+     * LF-100359: the RGPD day count is a calendar count in Lisbon, whatever the
+     * app timezone. Tests run in UTC; in July Lisbon is UTC+1, so 23:30 UTC on
+     * the 10th is already 00:30 on the 11th for the client.
+     */
+    public function test_rgpd_reminder_counts_days_in_lisbon_not_in_the_app_timezone(): void
+    {
+        // The app clock is Lisbon by default (EnvDefault); pin it to UTC the way
+        // a UTC host would run, and restore it afterwards.
+        $previous = date_default_timezone_get();
+        config(['app.timezone' => 'UTC']);
+        date_default_timezone_set('UTC');
+
+        try {
+            $this->assertRgpdReminderDayIsCountedInLisbon();
+        } finally {
+            date_default_timezone_set($previous);
+            config(['app.timezone' => $previous]);
+        }
+    }
+
+    private function assertRgpdReminderDayIsCountedInLisbon(): void
+    {
+        $proposal = $this->makeProposal();
+        // Sent 23:50 Lisbon on 9 July (22:50 UTC).
+        (new ProposalRgpdConsent())->forceFill([
+            'proposal_id'  => $proposal->id,
+            'client_email' => 'cliente@teste.pt',
+            'client_name'  => 'João Silva',
+            'token'        => Str::random(48),
+            'sent_at'      => '2026-07-09 22:50:00',
+        ])->save();
+
+        // 00:30 Lisbon on the 11th: Lisbon day 2 (a reminder day); the UTC
+        // count would say day 1 (no reminder).
+        $this->travelTo(Carbon::parse('2026-07-10 23:30:00', 'UTC'));
+        Artisan::call('reminders:credit-process', ['--proposal' => $proposal->id]);
+
+        $keys = ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'rgpd_consent_reminder')->pluck('dedupe_key')->all();
+        $this->assertCount(1, $keys, 'Day 2 in Lisbon must send the reminder.');
+        $this->assertStringEndsWith(':day:2', $keys[0]);
     }
 
     public function test_rgpd_transport_failure_shows_the_process_as_not_sent(): void
