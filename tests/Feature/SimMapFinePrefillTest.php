@@ -94,7 +94,8 @@ class SimMapFinePrefillTest extends TestCase
     {
         $branch = $this->scenarioTargetBranch();
 
-        $this->assertStringContainsString('fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })', $branch);
+        // LF-1405: o separador novo parte do destino da FINE (targetIdx).
+        $this->assertStringContainsString('fineNewScenario(next[targetIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })', $branch);
         $this->assertMatchesRegularExpression(
             "/target\\.kind === 'adopt'[\\s\\S]*target\\.kind === 'new'/",
             $branch,
@@ -127,8 +128,38 @@ class SimMapFinePrefillTest extends TestCase
         $this->assertSame(2, substr_count($src, 'fineGroupTargets('), 'buildFineGroups and applyFineReview');
         $this->assertStringNotContainsString('scenariosRef.current.find(s => s.type === group.type)', $src);
         $preview = $this->slice('const buildFineGroups = ', 5000);
-        $this->assertStringContainsString('fineGroupTargets(scenariosRef.current, groups, activeIdx, scenarioOpts)', $preview);
+        // LF-1405: os dois partem do separador ativo QUANDO a FINE foi analisada
+        // (o índice guardado na revisão), limitado da mesma forma. A escolha do
+        // destino a partir desse índice é testada em tests/js/fineReviewTargets.test.mjs.
+        $this->assertStringContainsString('fineGroupTargets(scenariosRef.current, groups, fineClampActiveIdx(scenarioOpts.activeIdx ?? activeIdx, scenariosRef.current.length), scenarioOpts)', $preview);
         $this->assertStringContainsString("isNew: !!group.type && target.kind !== 'existing'", $preview);
+
+        $apply = $this->slice('const targetIdx = fineClampActiveIdx(', 400);
+        $this->assertStringStartsWith('const targetIdx = fineClampActiveIdx(fineReview.activeIdx ?? activeIdx, next.length);', $apply);
+        $this->assertStringContainsString('const targets = fineGroupTargets(next, groups || [], targetIdx, {', $apply);
+    }
+
+    /**
+     * LF-1405: a FINE vai para o cenário ATIVO no mapa. O índice é lido quando
+     * a análise começa (mudar de separador durante «A analisar…» não muda o
+     * destino) e guardado na revisão; cada reconstrução da pré-visualização
+     * (trocar o banco, o tipo de cenário, a escolha do conflito) tem de o levar,
+     * senão a pré-visualização mostra um separador e a aplicação escreve noutro.
+     */
+    public function test_the_fine_targets_the_tab_active_when_it_was_analysed(): void
+    {
+        $analyze = $this->slice('const analyzeFineFile = async', 6000);
+        $this->assertStringContainsString('const analysedIdx = activeIdx;', $analyze);
+        $this->assertStringContainsString('groups: buildFineGroups(rawGroups, initialBank, threshold, undefined, { activeIdx: analysedIdx }),', $analyze);
+        $this->assertStringContainsString('activeIdx: analysedIdx,', $analyze);
+
+        $this->assertStringContainsString('activeIdx: review.activeIdx,', $this->slice('const fineReviewScenarioOpts = (review) => ({', 300));
+
+        preg_match_all('/(?<!const )\bbuildFineGroups\(([^\n]*)/', $this->detailSource(), $calls);
+        $this->assertGreaterThanOrEqual(4, count($calls[1]), 'the rebuild paths were not found');
+        foreach ($calls[1] as $args) {
+            $this->assertMatchesRegularExpression('/activeIdx: (analysedIdx|prev\.activeIdx)|fineReviewScenarioOpts\(/', $args, "buildFineGroups without the stored active tab: {$args}");
+        }
     }
 
     /**

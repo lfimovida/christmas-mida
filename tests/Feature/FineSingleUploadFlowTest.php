@@ -252,8 +252,12 @@ class FineSingleUploadFlowTest extends TestCase
         $this->assertStringContainsString('data-testid="fine-analyze-error"', $src);
         $this->assertStringContainsString('Tentar de novo', $src);
         $this->assertStringContainsString('retry: () => analyzeFineFile(lastFineFileRef.current)', $src);
-        // Um novo carregamento limpa o erro anterior.
-        $this->assertMatchesRegularExpression('/lastFineFileRef\.current = file;\s*setFineError\(null\);/', $src);
+        // Um novo carregamento limpa o erro anterior, antes de a análise começar
+        // (LF-1405 guarda aí também o separador ativo, ver SimMapFinePrefillTest).
+        $start = $this->slice('const analyzeFineFile = async', 2000);
+        $start = substr($start, 0, (int) strpos($start, 'setFineAnalyzing(true);'));
+        $this->assertStringContainsString('lastFineFileRef.current = file;', $start);
+        $this->assertStringContainsString('setFineError(null);', $start);
     }
 
     /**
@@ -291,14 +295,20 @@ class FineSingleUploadFlowTest extends TestCase
     /**
      * LF-100211 (B1): um separador criado por uma FINE não copia as colunas
      * vazias; numa Transferência mantém sempre a ATUAL. A regra está em
-     * fineNewScenario (tests/js/simFineNewTab.test.mjs).
+     * fineNewScenario (tests/js/simFineNewTab.test.mjs). LF-1405: o separador
+     * de partida é o destino da FINE (o ativo quando foi analisada, limitado
+     * aos que existem), o mesmo que fineGroupTargets recebeu — não o ativo
+     * de agora.
      */
     public function test_a_fine_created_tab_only_keeps_the_current_loan_column(): void
     {
+        $src = $this->detailSource();
+
         $this->assertStringContainsString(
-            'fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })',
-            $this->detailSource()
+            'fineNewScenario(next[targetIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })',
+            $src
         );
+        $this->assertStringNotContainsString('fineNewScenario(next[activeIdx] || next[0], group.type', $src);
     }
 
     /**
