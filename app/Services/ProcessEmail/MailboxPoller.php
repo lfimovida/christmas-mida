@@ -52,7 +52,8 @@ use Illuminate\Support\Facades\Log;
  *    one account on the server and share the count: one refusal counts for
  *    all of them and they stop together. Reading resumes only when the
  *    mailbox is linked again with ANOTHER password.
- *  - Host at its hourly cap of refused logins (MailLoginGuard, THROTTLED):
+ *  - Host, or this address on it (LF-100521), at its hourly cap of refused
+ *    logins (MailLoginGuard, THROTTLED):
  *    the login is not even tried; the mailbox waits for the window and
  *    counts nothing.
  *  - Palavra-passe que já não se decifra (APP_KEY rodada sem reencriptar):
@@ -611,7 +612,7 @@ class MailboxPoller
      */
     private function throttled(UserMailbox $mailbox): void
     {
-        $until = \App\Support\MailLoginGuard::nextAttemptAt((string) config('process_email.imap.host'));
+        $until = \App\Support\MailLoginGuard::nextAttemptAt((string) config('process_email.imap.host'), (string) $mailbox->email);
         $mailbox->forceFill([
             'last_polled_at' => now(),
             'next_poll_at'   => $until && $until->isFuture() ? $until->copy()->addMinute() : now()->addMinutes(self::CONNECTION_BACKOFF_MINUTES[0]),

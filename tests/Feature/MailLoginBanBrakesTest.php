@@ -24,7 +24,9 @@ use Tests\TestCase;
  * LF-100519 — acceptance: with the password refused, DEV as a whole (the
  * poller over the shared test mailbox, the scheduler's reminders, manual
  * sends, «ligar caixa», the hourly autolink) produces at most 2 failed
- * logins per hour against the mail host.
+ * logins per hour for the shared test account, and (LF-100521) at most
+ * MailLoginGuard::MAX_FAILURES_PER_HOST_PER_HOUR (3) per hour against the
+ * mail host once a second account («ligar caixa» for her own address) joins.
  *
  * One scripted SMTP server (FakeSmtpStream) and one fake IMAP server, both
  * refusing the password, both counting what reached them.
@@ -110,7 +112,8 @@ class MailLoginBanBrakesTest extends TestCase
         $this->assertSame(['mailboxes' => 1, 'stored' => 0, 'failed' => 1], $poller->pollDue());
         $this->assertSame(2, $this->failedLogins());
         $this->assertSame([1, 1], UserMailbox::pluck('consecutive_failures')->all());
-        $this->assertFalse(MailLoginGuard::allows(self::HOST), 'the host is at the cap');
+        $this->assertFalse(MailLoginGuard::allows(self::HOST, self::ADDRESS), 'the shared account is at its cap');
+        $this->assertTrue(MailLoginGuard::allows(self::HOST), 'the host is not (LF-100521)');
 
         // 3. Another manual send and the scheduler: nothing reaches the server.
         $this->assertSame(MailCircuitBreaker::REASON_AUTH, $this->manualSend());
@@ -132,24 +135,32 @@ class MailLoginBanBrakesTest extends TestCase
             $this->assertTrue($row->next_poll_at->between(now()->addMinutes(28), now()->addMinutes(31)), 'due when the window opens');
         }
 
-        // 5. «Ligar caixa» by hand with the same password: told to try later, no login.
+        // 5. «Ligar caixa» by hand for HER address (another account on the host), wrong password:
+        //    LF-100521 lets it try once; the refusal spends the host's third failure of the hour.
         // (APP_ENV is 'local' here for the autolink, which brings the CSRF check back.)
-        $this->withoutMiddleware(\Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class)
+        $csrfOff = \Illuminate\Foundation\Http\Middleware\ValidateCsrfToken::class;
+        $this->withoutMiddleware($csrfOff)
             ->actingAs($a)->post(route('process-email.connect'), ['password' => 'errada'])->assertSessionHasErrors('password');
+        $this->assertStringContainsString('recusou a palavra-passe', (string) session('errors')->first('password'));
+        $this->assertSame(3, $this->failedLogins());
+        $this->assertFalse(MailLoginGuard::allows(self::HOST), 'host budget spent: nobody logs in for the rest of the hour');
+        $this->withoutMiddleware($csrfOff)
+            ->actingAs($b)->post(route('process-email.connect'), ['password' => 'errada'])->assertSessionHasErrors('password');
         $this->assertStringContainsString('Não foi possível ligar', (string) session('errors')->first('password'));
-        $this->assertSame(2, $this->failedLogins());
+        $this->assertSame(3, $this->failedLogins(), 'a third account is not even tried');
 
         // 6. The hourly autolink does not touch the rows (same password, nothing refused yet by status).
         $this->artisan('process-email:dev-autolink')->assertSuccessful();
-        $this->assertSame(2, $this->failedLogins());
+        $this->assertSame(3, $this->failedLogins());
 
-        // 7. Second hour: the breaker probes once, the poller gets one login; the cap closes again.
+        // 7. Second hour: the breaker probes once, the poller gets one login; the cap closes again
+        //    (the account at 2, the host at 3 with step 5's refusal still in the window).
         $this->travel(32)->minutes();
         $this->assertTrue(MailLoginGuard::allows(self::HOST));
         $this->assertStringContainsString('Failed to authenticate', $this->manualSend());
-        $this->assertSame(3, $this->failedLogins());
-        $this->assertSame(['mailboxes' => 1, 'stored' => 0, 'failed' => 1], $poller->pollDue());
         $this->assertSame(4, $this->failedLogins());
+        $this->assertSame(['mailboxes' => 1, 'stored' => 0, 'failed' => 1], $poller->pollDue());
+        $this->assertSame(5, $this->failedLogins());
         $this->assertSame([UserMailbox::STATUS_AUTH_FAILED, UserMailbox::STATUS_AUTH_FAILED], UserMailbox::pluck('status')->all(), 'second refusal inside an hour: both rows stop');
         $this->assertFalse(MailLoginGuard::allows(self::HOST));
         Notification::assertSentToTimes($a, \App\Notifications\MailboxConnectionFailedNotification::class, 1);
@@ -163,7 +174,7 @@ class MailLoginBanBrakesTest extends TestCase
         $this->assertSame([UserMailbox::STATUS_ACTIVE, UserMailbox::STATUS_ACTIVE], UserMailbox::pluck('status')->all());
         $this->assertSame('certa', UserMailbox::first()->password);
 
-        // Two failed logins in each of the two hours.
-        $this->assertSame(4, $this->failedLogins());
+        // Hour 1 (0'-31'): 3 failed logins; hour 2 (31'-63'): 3. Never more than the host budget.
+        $this->assertSame(5, $this->failedLogins());
     }
 }

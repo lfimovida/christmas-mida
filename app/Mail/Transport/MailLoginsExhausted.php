@@ -7,7 +7,8 @@ use Symfony\Component\Mailer\Exception\TransportException;
 
 /**
  * LF-100519 — the send was not attempted: the host already refused
- * MailLoginGuard::MAX_FAILURES_PER_HOUR logins this hour. A TransportException
+ * MailLoginGuard::MAX_FAILURES_PER_ACCOUNT_PER_HOUR logins for this account, or
+ * MAX_FAILURES_PER_HOST_PER_HOUR for every account, this hour. A TransportException
  * so that every caller that already handles transport failures (LF-1133,
  * the process history) treats it like the others; code 0 and this message
  * keep it out of the breaker's classifiers.
