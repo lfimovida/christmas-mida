@@ -11,7 +11,8 @@ use App\Support\MailLoginGuard;
  * cap: MailboxException::THROTTLED, which the poller turns into a wait for
  * the window and the on-demand read into «tenta de novo»), and every
  * refused login is counted against the host and the address, shared with
- * the SMTP paths.
+ * the SMTP paths. LF-100521: the login takes its slot (pool «mailboxes»)
+ * before it runs and gives it back on success.
  */
 class GuardedMailboxConnector implements MailboxConnector
 {
@@ -23,9 +24,10 @@ class GuardedMailboxConnector implements MailboxConnector
     {
         $host = (string) config('process_email.imap.host');
 
-        if (! MailLoginGuard::allows($host, $email)) {
+        $slot = MailLoginGuard::reserve($host, 'imap', $email);
+        if ($slot === null) {
             MailLoginGuard::denied($host, 'imap', username: $email);
-            $until = MailLoginGuard::nextAttemptAt($host, $email);
+            $until = MailLoginGuard::nextAttemptAt($host, $email, MailLoginGuard::POOL_MAILBOXES);
 
             throw new MailboxException(
                 MailboxException::THROTTLED,
@@ -34,14 +36,19 @@ class GuardedMailboxConnector implements MailboxConnector
         }
 
         try {
-            return $this->inner->open($email, $password);
-        } catch (MailboxException $e) {
-            if ($e->kind === MailboxException::AUTH) {
-                MailLoginGuard::recordFailure($host, 'imap', username: $email);
+            $session = $this->inner->open($email, $password);
+        } catch (\Throwable $e) {
+            if ($e instanceof MailboxException && $e->kind === MailboxException::AUTH) {
+                MailLoginGuard::refused($host, $slot, 'imap', username: $email);
+            } else {
+                MailLoginGuard::released($host, $slot, 'imap', $email);
             }
 
             throw $e;
         }
+        MailLoginGuard::released($host, $slot, 'imap', $email);
+
+        return $session;
     }
 
     public function inner(): MailboxConnector

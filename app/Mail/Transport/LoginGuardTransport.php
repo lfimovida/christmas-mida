@@ -13,8 +13,14 @@ use Symfony\Component\Mime\RawMessage;
 /**
  * LF-100519 — wraps every SMTP transport the mail manager builds (configured
  * mailers AND the managers' own SMTP via Mail::build): a refused login counts
- * against the host and the account (username) in MailLoginGuard, and above
- * either hourly cap the send is not attempted at all (MailLoginsExhausted).
+ * in MailLoginGuard, and when a cap is full the send is not attempted at all
+ * (MailLoginsExhausted).
+ *
+ * LF-100521 — the login (connect + AUTH, SmtpTransport::start()) takes a slot
+ * in MailLoginGuard BEFORE it runs, and gives it back once the server has
+ * accepted it; the message itself goes out after that, outside the slot. A
+ * refusal that still happens inside send() (a reconnect after the ping or the
+ * restart threshold) is counted without a slot.
  */
 final class LoginGuardTransport implements TransportInterface
 {
@@ -28,12 +34,14 @@ final class LoginGuardTransport implements TransportInterface
 
     public function send(RawMessage $message, ?Envelope $envelope = null): ?SentMessage
     {
-        $this->assertAllowed();
+        $this->login();
 
         try {
             return $this->inner->send($message, $envelope);
         } catch (\Throwable $e) {
-            $this->countIfRefused($e);
+            if (MailCircuitBreaker::isAuthRefusal($e)) {
+                MailLoginGuard::recordFailure($this->host, $this->path, ['code' => $e->getCode()], $this->username);
+            }
 
             throw $e;
         }
@@ -48,32 +56,36 @@ final class LoginGuardTransport implements TransportInterface
         if (! $this->inner instanceof SmtpTransport) {
             return;
         }
-        $this->assertAllowed();
+        $this->login();
+        $this->inner->stop();
+    }
+
+    /** Connect and authenticate inside a MailLoginGuard slot (a no-op when already connected). */
+    private function login(): void
+    {
+        if (! $this->inner instanceof SmtpTransport) {
+            return;
+        }
+
+        $slot = MailLoginGuard::reserve($this->host, $this->path, $this->username);
+        if ($slot === null) {
+            MailLoginGuard::denied($this->host, $this->path, username: $this->username);
+
+            throw new MailLoginsExhausted(MailLoginGuard::nextAttemptAt($this->host, $this->username, MailLoginGuard::poolFor($this->path))?->toIso8601String());
+        }
 
         try {
             $this->inner->start();
-            $this->inner->stop();
         } catch (\Throwable $e) {
-            $this->countIfRefused($e);
+            if (MailCircuitBreaker::isAuthRefusal($e)) {
+                MailLoginGuard::refused($this->host, $slot, $this->path, ['code' => $e->getCode()], $this->username);
+            } else {
+                MailLoginGuard::released($this->host, $slot, $this->path, $this->username);
+            }
 
             throw $e;
         }
-    }
-
-    private function assertAllowed(): void
-    {
-        if (! MailLoginGuard::allows($this->host, $this->username)) {
-            MailLoginGuard::denied($this->host, $this->path, username: $this->username);
-
-            throw new MailLoginsExhausted(MailLoginGuard::nextAttemptAt($this->host, $this->username)?->toIso8601String());
-        }
-    }
-
-    private function countIfRefused(\Throwable $e): void
-    {
-        if (MailCircuitBreaker::isAuthRefusal($e)) {
-            MailLoginGuard::recordFailure($this->host, $this->path, ['code' => $e->getCode()], $this->username);
-        }
+        MailLoginGuard::released($this->host, $slot, $this->path, $this->username);
     }
 
     public function inner(): TransportInterface

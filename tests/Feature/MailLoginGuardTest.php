@@ -21,13 +21,14 @@ use Tests\TestCase;
 /**
  * LF-100519 — the cap on failed logins per mail host, counted across every
  * path (platform SMTP, the managers' SMTP, the «ligar caixa» test, IMAP), in
- * the shared cache. LF-100521: MAX_FAILURES_PER_ACCOUNT_PER_HOUR (2) per
- * host + username, MAX_FAILURES_PER_HOST_PER_HOUR (3) for the whole host;
+ * the shared cache. LF-100521: 2 per account (host + username), 1 for the
+ * platform's pool and 2 for the managers' pool on each host;
  * MailLoginGuardPerAccountTest covers the accounts sharing the host.
  */
 class MailLoginGuardTest extends TestCase
 {
     private const HOST = 'mail.example.invalid';
+    private const PLATFORM_ACCOUNT = 'testes@example.invalid';
 
     protected function setUp(): void
     {
@@ -85,22 +86,26 @@ class MailLoginGuardTest extends TestCase
         $this->assertCount(1, MailLoginGuard::failuresWithin(self::HOST));
     }
 
-    public function test_three_failures_an_hour_close_the_host_for_every_account(): void
+    public function test_each_pool_has_its_own_budget_on_the_host(): void
     {
         MailLoginGuard::recordFailure(self::HOST, 'smtp:default');
-        $this->travel(10)->minutes();
-        $this->assertSame(2, MailLoginGuard::recordFailure(self::HOST, 'imap'), 'a failure without a username counts against the host only');
-        $this->assertTrue(MailLoginGuard::allows(self::HOST));
-        $this->assertTrue(MailLoginGuard::allows(self::HOST, 'testes@example.invalid'));
+        $this->assertFalse(MailLoginGuard::allows(self::HOST, null, MailLoginGuard::POOL_PLATFORM), 'the platform: 1 an hour');
+        $this->assertTrue(MailLoginGuard::allows(self::HOST, null, MailLoginGuard::POOL_MAILBOXES), 'the managers keep theirs');
 
-        $this->assertSame(3, MailLoginGuard::recordFailure(self::HOST, 'imap'));
-        $this->assertFalse(MailLoginGuard::allows(self::HOST));
-        $this->assertFalse(MailLoginGuard::allows(self::HOST, 'testes@example.invalid'), 'an account that never failed waits too');
-        $this->assertTrue(MailLoginGuard::allows('other.example.invalid'), 'per host');
-        $this->assertEqualsWithDelta(now()->addMinutes(50)->timestamp, MailLoginGuard::nextAttemptAt(self::HOST)->timestamp, 2, 'the oldest failure leaves the window first');
+        $this->travel(10)->minutes();
+        $this->assertSame(2, MailLoginGuard::recordFailure(self::HOST, 'imap'), 'a failure without a username counts against its pool only');
+        $this->assertTrue(MailLoginGuard::allows(self::HOST, 'gestora@example.invalid', MailLoginGuard::POOL_MAILBOXES));
+        $this->assertSame(3, MailLoginGuard::recordFailure(self::HOST, 'smtp:mailbox'));
+        $this->assertFalse(MailLoginGuard::allows(self::HOST, 'gestora@example.invalid', MailLoginGuard::POOL_MAILBOXES), 'an account that never failed waits for its pool');
+        $this->assertFalse(MailLoginGuard::allows(self::HOST), 'host as a whole: 3 an hour');
+        $this->assertTrue(MailLoginGuard::allows('other.example.invalid', null, MailLoginGuard::POOL_MAILBOXES), 'per host');
+        $this->assertEqualsWithDelta(now()->addMinutes(60)->timestamp, MailLoginGuard::nextAttemptAt(self::HOST, null, MailLoginGuard::POOL_MAILBOXES)->timestamp, 2, 'the oldest failure of the pool leaves the window first');
 
         $this->travel(51)->minutes();
-        $this->assertTrue(MailLoginGuard::allows(self::HOST), 'two failures left in the window');
+        $this->assertTrue(MailLoginGuard::allows(self::HOST, null, MailLoginGuard::POOL_PLATFORM), 'the platform failure of minute 0 left the window');
+        $this->assertFalse(MailLoginGuard::allows(self::HOST, null, MailLoginGuard::POOL_MAILBOXES));
+        $this->travel(10)->minutes();
+        $this->assertTrue(MailLoginGuard::allows(self::HOST, null, MailLoginGuard::POOL_MAILBOXES));
     }
 
     /** The managers' own SMTP (Mail::build) is outside the breaker: the cap is what stops it. */
@@ -139,19 +144,16 @@ class MailLoginGuardTest extends TestCase
     {
         MailLoginGuard::recordFailure(self::HOST, 'imap', [], 'gestora@example.invalid');
         MailLoginGuard::recordFailure(self::HOST, 'imap', [], 'gestora@example.invalid');
-        $this->assertTrue(MailLoginGuard::allows(self::HOST), 'the host is not capped: only her account is');
         $this->assertConnectTestThrottled('gestora@example.invalid');
-
-        MailLoginGuard::recordFailure(self::HOST, 'imap', [], 'outra@example.invalid');
-        $this->assertFalse(MailLoginGuard::allows(self::HOST));
-        $this->assertConnectTestThrottled('terceira@example.invalid');
+        $this->assertConnectTestThrottled('terceira@example.invalid', 'her two refusals also fill the managers\' pool');
+        $this->assertTrue(MailLoginGuard::allows(self::HOST, self::PLATFORM_ACCOUNT, MailLoginGuard::POOL_PLATFORM), 'never the platform\'s');
     }
 
-    private function assertConnectTestThrottled(string $address): void
+    private function assertConnectTestThrottled(string $address, string $why = 'capped'): void
     {
         try {
             app(SmtpMailerFactory::class)->verify($address, 'whatever');
-            $this->fail('capped');
+            $this->fail($why);
         } catch (MailboxException $e) {
             $this->assertSame(MailboxException::THROTTLED, $e->kind, 'not a wrong password: she is told to try later');
             $this->assertFalse($e->isAuth());
@@ -185,10 +187,16 @@ class MailLoginGuardTest extends TestCase
             $this->assertMatchesRegularExpression('/próxima tentativa às \d\d:\d\d/', $e->getMessage());
         }
         $this->assertSame(2, $fake->opens, 'the right password is not even tried while the account is capped');
-        $this->assertTrue(MailLoginGuard::allows(self::HOST), 'the other accounts on the host are not');
+        // LF-100521: her two refusals are also the managers' pool for the hour; the platform's is untouched.
         $fake->account('outra@lfimovida.pt', 'certa');
-        $guarded->open('outra@lfimovida.pt', 'certa');
-        $this->assertSame(3, $fake->opens, 'another address logs in');
+        try {
+            $guarded->open('outra@lfimovida.pt', 'certa');
+            $this->fail('the managers\' pool is full');
+        } catch (MailboxException $e) {
+            $this->assertSame(MailboxException::THROTTLED, $e->kind);
+        }
+        $this->assertSame(2, $fake->opens);
+        $this->assertTrue(MailLoginGuard::allows(self::HOST, self::PLATFORM_ACCOUNT, MailLoginGuard::POOL_PLATFORM));
 
         // A credential that no longer decrypts is not a login: it does not count.
         $fake->failWith = MailboxException::CONNECTION;
@@ -207,25 +215,26 @@ class MailLoginGuardTest extends TestCase
     }
 
     /**
-     * One SMTP refusal plus one IMAP refusal for the platform's account: both
-     * paths are closed for that account and the scheduler postpones; a
-     * manager's own account on the same host still sends.
+     * The platform's account: its pool allows 1 refusal an hour, so the
+     * scheduler postpones after the first one. The same account refused on
+     * IMAP shares the account count; a manager's own account still sends
+     * until the managers' pool is full.
      */
-    public function test_smtp_and_imap_share_the_account_count_and_the_scheduler_postpones(): void
+    public function test_the_platform_pool_postpones_the_scheduler_and_the_managers_pool_is_separate(): void
     {
-        MailLoginGuard::recordFailure(self::HOST, 'smtp:default', [], 'testes@example.invalid');
         $this->assertFalse(MailCircuitBreaker::shouldPostpone());
-
-        MailLoginGuard::recordFailure(self::HOST, 'imap', [], 'testes@example.invalid');
+        MailLoginGuard::recordFailure(self::HOST, 'smtp:default', [], self::PLATFORM_ACCOUNT);
         $this->assertTrue(MailCircuitBreaker::shouldPostpone(), 'the reminders wait for the window');
         $this->assertSame(MailLoginGuard::REASON, MailCircuitBreaker::reason());
         $this->assertFalse(MailCircuitBreaker::isDown(), 'the breaker itself is not armed: it is the cap');
 
+        MailLoginGuard::recordFailure(self::HOST, 'imap', [], self::PLATFORM_ACCOUNT);
+        $this->assertFalse(MailLoginGuard::allows(self::HOST, self::PLATFORM_ACCOUNT, MailLoginGuard::POOL_MAILBOXES), 'SMTP and IMAP share the account');
+
         $server = new FakeSmtpStream(acceptAuth: true);
         $this->refusingMailboxMailer($server)->raw('x', fn ($m) => $m->to('a@example.invalid')->from('gestora@example.invalid'));
-        $this->assertSame(1, $server->authAttempts(), 'another account on the host is not capped');
+        $this->assertSame(1, $server->authAttempts(), 'another account, one slot left in the managers\' pool');
 
-        // The host budget: one more refusal from anyone closes every account.
         MailLoginGuard::recordFailure(self::HOST, 'imap', [], 'outra@example.invalid');
         $server = new FakeSmtpStream(acceptAuth: true);
         try {

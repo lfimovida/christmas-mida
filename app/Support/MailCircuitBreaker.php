@@ -157,7 +157,7 @@ final class MailCircuitBreaker
         return match (true) {
             self::cause() === self::CAUSE_AUTH => self::REASON_AUTH,
             self::cause() === self::CAUSE_CONNECTION => self::REASON,
-            ! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost(), MailLoginGuard::defaultSmtpUsername()) => MailLoginGuard::REASON,
+            ! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost(), MailLoginGuard::defaultSmtpUsername(), MailLoginGuard::POOL_PLATFORM) => MailLoginGuard::REASON,
             default => self::REASON,
         };
     }
@@ -174,8 +174,8 @@ final class MailCircuitBreaker
             return true;
         }
         // LF-100519: the hourly cap on failed logins for the platform's mail host;
-        // LF-100521: and for the platform's own account on it (not a manager's).
-        if (! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost(), MailLoginGuard::defaultSmtpUsername())) {
+        // LF-100521: the platform's own pool and account on it (never a manager's).
+        if (! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost(), MailLoginGuard::defaultSmtpUsername(), MailLoginGuard::POOL_PLATFORM)) {
             return true;
         }
 

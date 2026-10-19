@@ -13,6 +13,7 @@ use App\Support\MailLoginGuard;
 use Illuminate\Contracts\Mail\Mailer;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Sleep;
 use Symfony\Component\Mailer\Exception\TransportException;
 use Symfony\Component\Mailer\Transport\Smtp\SmtpTransport;
 use Tests\Support\FakeMailboxConnector;
@@ -20,10 +21,11 @@ use Tests\TestCase;
 
 /**
  * LF-100521 — the platform SMTP and the managers' mailboxes share one mail
- * host (mail.lfimovida.pt in prod and DEV). One manager's wrong password
- * stops HER account for the hour (2 refusals), not the platform mail nor the
- * other managers; the host budget (3 refusals an hour, every account) still
- * keeps the IP under the host's ban threshold of 5.
+ * host (mail.lfimovida.pt in prod and DEV). The platform has its own pool
+ * (1 refusal an hour), the managers share theirs (2 an hour), each account
+ * stops at 2: however many mailboxes are stale, the platform mail goes on,
+ * and the app never costs the host more than 3 refused logins an hour, logins
+ * in flight included (the host bans the IP at the 5th; mida-meet adds 1).
  *
  * Scripted SMTP (FakeSmtpStream) and IMAP (FakeMailboxConnector) only.
  */
@@ -33,6 +35,8 @@ class MailLoginGuardPerAccountTest extends TestCase
     private const PLATFORM = 'noreply@example.invalid';
 
     private FakeSmtpStream $platformServer;
+
+    private SmtpTransport $platformTransport;
 
     protected function setUp(): void
     {
@@ -59,7 +63,8 @@ class MailLoginGuardPerAccountTest extends TestCase
         $this->platformServer = new FakeSmtpStream(acceptAuth: true);
         $breaker = Mail::mailer('smtp')->getSymfonyTransport();
         $this->assertInstanceOf(CircuitBreakerTransport::class, $breaker);
-        (new \ReflectionProperty(SmtpTransport::class, 'stream'))->setValue($breaker->inner()->inner(), $this->platformServer);
+        $this->platformTransport = $breaker->inner()->inner();
+        (new \ReflectionProperty(SmtpTransport::class, 'stream'))->setValue($this->platformTransport, $this->platformServer);
     }
 
     private function managerMailer(string $address, FakeSmtpStream $server): Mailer
@@ -91,6 +96,10 @@ class MailLoginGuardPerAccountTest extends TestCase
             return null;
         } catch (TransportException $e) {
             return $e;
+        } finally {
+            // Each send as its own request: the scripted server answers every
+            // body chunk, so a reused connection would read stale replies.
+            $this->platformTransport->stop();
         }
     }
 
@@ -129,100 +138,161 @@ class MailLoginGuardPerAccountTest extends TestCase
         $this->assertNull($this->platformSend());
         $this->assertSame(1, $this->platformDataCommands());
 
-        // Another manager on the same host still reads her mailbox.
+        // Her two refusals are also the managers' pool for the hour: the other managers wait.
+        try {
+            $guardedImap->open('outra@example.invalid', 'certa');
+            $this->fail('the managers\' pool is full');
+        } catch (MailboxException $e) {
+            $this->assertSame(MailboxException::THROTTLED, $e->kind);
+        }
+        $this->assertSame(0, $imap->opens);
+
+        // An hour after her refusals, everyone may try again.
+        $this->travel(61)->minutes();
+        $this->assertTrue(MailLoginGuard::allows(self::HOST, 'gestora@example.invalid', MailLoginGuard::POOL_MAILBOXES));
         $guardedImap->open('outra@example.invalid', 'certa')->logout();
         $this->assertSame(1, $imap->opens);
-
-        // An hour after her first refusal, she may try again.
-        $this->travel(61)->minutes();
-        $this->assertTrue(MailLoginGuard::allows(self::HOST, 'gestora@example.invalid'));
     }
 
-    public function test_the_host_budget_pauses_every_account_platform_included(): void
+    /**
+     * Review M1: ten stale mailboxes retrying every 5 minutes for three hours
+     * never stop the platform mail (before, the shared host count kept it
+     * stopped for hours).
+     */
+    public function test_stale_mailboxes_never_stop_the_platform_mail(): void
     {
+        $imap = new FakeMailboxConnector();
+        $guardedImap = new GuardedMailboxConnector($imap);
         $refusing = new FakeSmtpStream(acceptAuth: false);
-        $this->managerSend('gestora@example.invalid', $refusing);
-        $this->managerSend('gestora@example.invalid', $refusing);
-        $this->assertTrue(MailLoginGuard::allows(self::HOST), 'two refusals: only her account');
+        $sent = 0;
 
-        $this->travel(10)->minutes();
-        $this->managerSend('outra@example.invalid', $refusing);
-        $this->assertSame(3, $refusing->authAttempts());
-        $this->assertFalse(MailLoginGuard::allows(self::HOST), 'the third refusal of the hour spends the host budget');
+        for ($minute = 0; $minute <= 180; $minute += 5) {
+            foreach (range(1, 10) as $n) {
+                $this->managerSend("gestora{$n}@example.invalid", $refusing);
+                try {
+                    $guardedImap->open("gestora{$n}@example.invalid", 'errada');
+                } catch (MailboxException) {
+                }
+            }
+            $this->assertFalse(MailCircuitBreaker::shouldPostpone(), "minute {$minute}");
+            $this->assertNull($this->platformSend(), "minute {$minute}");
+            $sent++;
+            $this->travel(5)->minutes();
+        }
 
-        // Everyone waits, the platform included: the scheduler postpones and a send is not attempted.
-        $this->assertTrue(MailCircuitBreaker::shouldPostpone());
-        $this->assertSame(MailLoginGuard::REASON, MailCircuitBreaker::reason());
-        $commands = count($this->platformServer->commands);
-        $this->assertSame(MailLoginGuard::REASON, $this->platformSend()?->getMessage());
-        $this->assertSame($commands, count($this->platformServer->commands), 'not even a greeting');
-        $this->assertInstanceOf(MailLoginsExhausted::class, $this->managerSend('terceira@example.invalid', new FakeSmtpStream(acceptAuth: true)));
-
-        // When the refusals of minute 0 leave the window the host reopens.
-        $this->travel(51)->minutes();
-        $this->assertTrue(MailLoginGuard::allows(self::HOST));
-        $this->assertTrue(MailLoginGuard::allows(self::HOST, 'outra@example.invalid'));
-        $this->assertFalse(MailCircuitBreaker::shouldPostpone());
-        $this->assertNull($this->platformSend());
-        $this->assertSame(1, $this->platformDataCommands());
+        $this->assertSame($sent, $this->platformDataCommands(), 'every platform send went out');
+        $this->assertSame(8, $refusing->authAttempts() + $imap->opens, 'the managers\' pool: 2 an hour (minutes 0, 60, 120, 180)');
     }
 
-    public function test_the_platform_account_is_capped_like_any_other(): void
+    public function test_the_platform_account_is_capped_like_any_other_with_its_own_pool(): void
     {
         $this->platformServer->acceptAuth = false;
         $this->assertSame(535, $this->platformSend()?->getCode());
         MailCircuitBreaker::recovered(); // look past the breaker: this test is about the guard
         $this->travel(1)->minutes();
-        $this->assertSame(535, $this->platformSend()?->getCode());
-        MailCircuitBreaker::recovered();
 
-        $this->assertFalse(MailLoginGuard::allows(self::HOST, self::PLATFORM));
-        $this->assertTrue(MailLoginGuard::allows(self::HOST), 'two refusals of one account are not the host budget');
-        $this->assertTrue(MailCircuitBreaker::shouldPostpone(), 'the platform\'s own account is capped');
+        $this->assertFalse(MailLoginGuard::allows(self::HOST, self::PLATFORM, MailLoginGuard::POOL_PLATFORM));
+        $this->assertTrue(MailCircuitBreaker::shouldPostpone(), 'the platform\'s pool: 1 refusal an hour');
         $this->assertSame(MailLoginGuard::REASON, MailCircuitBreaker::reason());
-        $this->assertSame(2, $this->platformServer->authAttempts());
         $this->assertInstanceOf(MailLoginsExhausted::class, $this->platformSend());
+        $this->assertSame(1, $this->platformServer->authAttempts());
 
-        // A manager on the same host still sends.
+        // The managers on the same host still send: their pool is untouched.
         $accepting = new FakeSmtpStream(acceptAuth: true);
         $this->assertNull($this->managerSend('gestora@example.invalid', $accepting));
         $this->assertSame(1, $accepting->authAttempts());
     }
 
     /**
-     * The ban threshold: many accounts with wrong passwords, every path
-     * retrying every five minutes for three hours. No rolling hour sees more
-     * than MAX_FAILURES_PER_HOST_PER_HOUR refused logins reach the server.
+     * The ban threshold: the platform and many accounts with wrong passwords,
+     * every path retrying every five minutes for three hours. No rolling hour
+     * sees more than 3 refused logins reach the server (a literal on purpose:
+     * raising a budget must turn this red).
      */
-    public function test_many_refused_accounts_never_exceed_the_host_budget_in_any_hour(): void
+    public function test_many_refused_accounts_never_exceed_three_refusals_in_any_hour(): void
     {
+        $this->platformServer->acceptAuth = false;
         $imap = new FakeMailboxConnector();
         $guardedImap = new GuardedMailboxConnector($imap);
         $smtp = new FakeSmtpStream(acceptAuth: false);
         $accounts = ['a@example.invalid', 'b@example.invalid', 'c@example.invalid', 'd@example.invalid', 'e@example.invalid'];
         $refusedAt = [];
+        $reached = fn (): int => $smtp->authAttempts() + $imap->opens + $this->platformServer->authAttempts();
 
         for ($minute = 0; $minute <= 180; $minute += 5) {
+            $before = $reached();
+            MailCircuitBreaker::recovered(); // the 535 breaker would hide the platform path: look past it
+            $this->platformSend();
             foreach ($accounts as $address) {
-                $before = $smtp->authAttempts() + $imap->opens;
                 $this->managerSend($address, $smtp);
                 try {
                     $guardedImap->open($address, 'errada');
                 } catch (MailboxException) {
                 }
-                $reached = $smtp->authAttempts() + $imap->opens - $before;
-                for ($i = 0; $i < $reached; $i++) {
-                    $refusedAt[] = $minute;
-                }
+            }
+            for ($i = $reached() - $before; $i > 0; $i--) {
+                $refusedAt[] = $minute;
             }
             $this->travel(5)->minutes();
         }
 
-        $this->assertGreaterThan(MailLoginGuard::MAX_FAILURES_PER_HOST_PER_HOUR, count($refusedAt), 'the scenario does keep trying');
+        $this->assertGreaterThan(6, count($refusedAt), 'the scenario does keep trying');
         foreach ($refusedAt as $from) {
             $inHour = count(array_filter($refusedAt, fn (int $at) => $at >= $from && $at < $from + 60));
-            $this->assertLessThanOrEqual(MailLoginGuard::MAX_FAILURES_PER_HOST_PER_HOUR, $inHour, "hour starting at minute {$from}");
+            $this->assertLessThanOrEqual(3, $inHour, "hour starting at minute {$from}");
         }
-        $this->assertLessThan(5, MailLoginGuard::MAX_FAILURES_PER_HOST_PER_HOUR, 'below the host\'s ban threshold');
+        $this->assertSame(4, $this->platformServer->authAttempts(), 'the platform: 1 an hour (minutes 0, 60, 120, 180)');
+    }
+
+    /**
+     * Review H1: two logins in flight hold the managers' pool before either
+     * comes back, so a third one (another Apache worker) is not attempted:
+     * it waits, and gives up when they do not return.
+     */
+    public function test_logins_in_flight_count_before_they_return(): void
+    {
+        Sleep::fake();
+        $a = MailLoginGuard::reserve(self::HOST, 'imap', 'a@example.invalid');
+        $b = MailLoginGuard::reserve(self::HOST, 'smtp:mailbox', 'b@example.invalid');
+        $this->assertNotNull($a);
+        $this->assertNotNull($b);
+        $this->assertCount(2, MailLoginGuard::failuresWithin(self::HOST, null, MailLoginGuard::POOL_MAILBOXES), 'both slots are taken before any login returns');
+
+        $this->assertNull(MailLoginGuard::reserve(self::HOST, 'imap', 'c@example.invalid'), 'a third login could make 3 refusals: not attempted');
+        Sleep::assertSleptTimes(40); // it waited WAIT_SECONDS for the two in flight
+        $this->assertNotNull(MailLoginGuard::reserve(self::HOST, 'smtp:default', self::PLATFORM), 'the platform\'s pool is its own');
+
+        // Both refused: they stay; the managers' pool is full of failures, nobody waits for it.
+        MailLoginGuard::refused(self::HOST, $a, 'imap', username: 'a@example.invalid');
+        MailLoginGuard::refused(self::HOST, $b, 'smtp:mailbox', username: 'b@example.invalid');
+        Sleep::fake();
+        $this->assertNull(MailLoginGuard::reserve(self::HOST, 'imap', 'c@example.invalid'));
+        Sleep::assertNeverSlept();
+    }
+
+    public function test_a_successful_login_gives_its_slot_back_and_a_waiting_login_takes_it(): void
+    {
+        $a = MailLoginGuard::reserve(self::HOST, 'imap', 'a@example.invalid');
+        MailLoginGuard::reserve(self::HOST, 'imap', 'b@example.invalid');
+
+        // While the third login waits, the first one comes back accepted.
+        Sleep::fake();
+        Sleep::whenFakingSleep(function () use ($a): void {
+            MailLoginGuard::released(self::HOST, $a, 'imap', 'a@example.invalid');
+        });
+        $c = MailLoginGuard::reserve(self::HOST, 'imap', 'c@example.invalid');
+        $this->assertNotNull($c);
+        Sleep::assertSleptTimes(1);
+        $this->assertCount(0, MailLoginGuard::failuresWithin(self::HOST, 'a@example.invalid'), 'a success leaves no trace');
+
+        // A slot that never came back (the process died mid-login) counts as a failure after IN_FLIGHT_SECONDS.
+        MailLoginGuard::released(self::HOST, $c, 'imap', 'c@example.invalid');
+        $this->travel(MailLoginGuard::IN_FLIGHT_SECONDS + 1)->seconds();
+        $d = MailLoginGuard::reserve(self::HOST, 'imap', 'd@example.invalid');
+        $this->assertNotNull($d, 'one stale slot (b) and one free');
+        Sleep::fake();
+        $this->travel(MailLoginGuard::IN_FLIGHT_SECONDS + 1)->seconds();
+        $this->assertNull(MailLoginGuard::reserve(self::HOST, 'imap', 'e@example.invalid'));
+        Sleep::assertNeverSlept();
     }
 }

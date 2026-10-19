@@ -612,7 +612,7 @@ class MailboxPoller
      */
     private function throttled(UserMailbox $mailbox): void
     {
-        $until = \App\Support\MailLoginGuard::nextAttemptAt((string) config('process_email.imap.host'), (string) $mailbox->email);
+        $until = \App\Support\MailLoginGuard::nextAttemptAt((string) config('process_email.imap.host'), (string) $mailbox->email, \App\Support\MailLoginGuard::POOL_MAILBOXES);
         $mailbox->forceFill([
             'last_polled_at' => now(),
             'next_poll_at'   => $until && $until->isFuture() ? $until->copy()->addMinute() : now()->addMinutes(self::CONNECTION_BACKOFF_MINUTES[0]),
