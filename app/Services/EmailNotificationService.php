@@ -53,6 +53,11 @@ class EmailNotificationService
      */
     public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null, ?string $dynamicEmail = null, ?int $excludeUserId = null): bool
     {
+        // Financial alert delivery is held until policy and recipients are approved.
+        if ($typeKey === \App\Services\MidaMeet\Finance\EmailSettingsFinancialAlertDelivery::TYPE) {
+            Log::notice("Email notification '{$typeKey}' is hard-disabled pending approval");
+            return false;
+        }
         try {
             // Get notification type
             $notificationType = EmailNotificationType::where('key', $typeKey)
@@ -471,6 +476,9 @@ class EmailNotificationService
      */
     public static function isEnabled(string $typeKey): bool
     {
+        if ($typeKey === \App\Services\MidaMeet\Finance\EmailSettingsFinancialAlertDelivery::TYPE) {
+            return false;
+        }
         $notificationType = EmailNotificationType::where('key', $typeKey)
             ->where('is_active', true)
             ->first();

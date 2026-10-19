@@ -114,6 +114,9 @@ services:
       # unset/empty falls back to CEO,MarketingDirector; `none` = nobody.
       MIDA_AVATAR_ROLES: ${MIDA_AVATAR_ROLES}
       MIDA_VOICE_ROLES: ${MIDA_VOICE_ROLES}
+      # LF-100512 — worker das reuniões da Mida. Empty URL = feature off.
+      MIDA_MEET_WORKER_URL: ${MIDA_MEET_WORKER_URL}
+      MIDA_MEET_WORKER_TOKEN: ${MIDA_MEET_WORKER_TOKEN}
       # Mida voice (Azure Speech, separate resource). Key never reaches the browser.
       MIDA_SPEECH_KEY: ${MIDA_SPEECH_KEY}
       MIDA_SPEECH_REGION: ${MIDA_SPEECH_REGION}
@@ -201,6 +204,9 @@ services:
     init: true
     command: php artisan schedule:work
     environment:
+      # Same meeting worker contract as app; recovery/copies run here.
+      MIDA_MEET_WORKER_URL: ${MIDA_MEET_WORKER_URL}
+      MIDA_MEET_WORKER_TOKEN: ${MIDA_MEET_WORKER_TOKEN}
       # Migrações (LF-100121): quem migra é o contentor `app`. Este espera (com
       # limite de tempo) que não haja migrações pendentes e só depois arranca o
       # scheduler, para não correr tarefas contra um esquema meio migrado.
