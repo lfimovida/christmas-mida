@@ -26,7 +26,8 @@ import { useCollapseMemory } from "@/lib/collapseMemory";
 import WhatsAppMedia from "@/Components/ProcessManagement/WhatsAppMedia";
 import { AttachmentChip, Composer, EmailBody, SaveDocumentModal } from "@/Components/ProcessManagement/ProcessEmailCard";
 import { ClientEmailLinks, ComposeModal, ReplyDocument, useClientEmailState } from "@/Components/ProcessManagement/ClientEmailPanel";
-import { groupByDay, dayLabel } from "@/lib/processEmail";
+import { dayLabel } from "@/lib/processEmail";
+import { groupRuns, groupBlocksByDay, loadCollapsed, markSeen, saveCollapsed, seenMessageKeys, unseenRunInbound } from "@/lib/whatsappPanel";
 import {
     DEFAULT_FILTERS, activeFilterCount, appendPage, anchorFilters, buildParams, channelsLabel, hashAnchor, loadFilters, mergeFresh, noteAudience, noteClientLabel, replySubject, saveFilters, visibleChips,
 } from "@/lib/processTimeline";
@@ -91,6 +92,44 @@ function Body({ item, expanded }) {
     const text = expanded ? item.body : item.preview;
     if (!text) return source === "whatsapp" && meta.media ? null : <p className="text-sm italic text-gray-500">Sem texto.</p>;
     return <p className={`whitespace-pre-wrap break-words text-sm text-gray-800 ${expanded ? "" : "line-clamp-2"}`}>{text}</p>;
+}
+
+// LF-1477: mensagens de WhatsApp consecutivas num bloco recolhível («Conversa
+// WhatsApp · N mensagens»). Recolhido mostra só a mais recente. A preferência é
+// a mesma do cartão antigo (uma por utilizador, todos os processos). Uma
+// mensagem recebida nova com o bloco fechado só acende o selo; nunca o abre.
+// Exceção: se o endereço aponta a uma mensagem do bloco (#tl-…), abre-se sem gravar.
+function WhatsAppRun({ items, userId, highlight, renderEntry }) {
+    const storage = typeof window !== "undefined" ? window.localStorage : null;
+    const [collapsed, setCollapsed] = useState(() => loadCollapsed(storage, userId, items.length));
+    // «Aberto nesta visita»: o sino / #tl-… destaca uma mensagem do bloco e o bloco
+    // abre-se UMA vez, sem gravar a preferência e sem depender do destaque (que
+    // desaparece ao fim de 4 s). Um clique na seta volta a mandar na preferência.
+    const [visitOpen, setVisitOpen] = useState(false);
+    useEffect(() => { if (highlight && items.some((i) => i.key === highlight)) setVisitOpen(true); }, [highlight]);
+    const shut = collapsed && !visitOpen;
+    // As «vistas» são por mensagem e valem para a página toda (whatsappPanel.js):
+    // juntar dois blocos (filtro «WhatsApp») ou remontar não volta a contar lidas.
+    useState(() => markSeen(items)); // o que existe ao montar já foi visto
+    useEffect(() => { if (!shut) markSeen(items); }, [shut, items]);
+    const unseen = shut ? unseenRunInbound(items, seenMessageKeys) : 0;
+    const toggle = () => { const next = !shut; setVisitOpen(false); setCollapsed(next); saveCollapsed(storage, userId, next); };
+    const last = items[0];
+    return (
+        <li className="relative pb-4 last:pb-0" data-testid="timeline-whatsapp-run">
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-2">
+                <p className="text-sm font-bold text-emerald-800">
+                    Conversa WhatsApp · {items.length} mensagens
+                    {shut && last.at_formatted && <span className="ml-2 text-xs font-normal text-emerald-700">{last.at_formatted}</span>}
+                    {unseen > 0 && <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white" data-testid="whatsapp-unseen">{unseen} {unseen === 1 ? "nova" : "novas"}</span>}
+                </p>
+                <button type="button" onClick={toggle} className="text-accent p-1" title={shut ? "Expandir" : "Recolher"} aria-expanded={!shut}>
+                    <FaChevronDown className={`transition-transform ${shut ? "-rotate-90" : ""}`} />
+                </button>
+            </div>
+            <ol>{(shut ? [last] : items).map(renderEntry)}</ol>
+        </li>
+    );
 }
 
 function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canReply, onReply, canReplyClient = false, onReplyClient = null, clientActions = null, onSaveAttachment, saveCategoryOptions, holderOptions, footer = null }) {
@@ -489,7 +528,7 @@ export default function ProcessTimeline({
 
     const chips = visibleChips(data.chips, data.sources, data.counts);
     const total = Object.values(data.counts).reduce((a, b) => a + b, 0);
-    const groups = groupByDay(data.items);
+    const groups = groupBlocksByDay(groupRuns(data.items));
     const filtered = activeFilterCount(filters) > 0 || filters.source !== "all";
     const emailCtx = data.email;
     const canEmail = !!emailCtx && !data.withdrawn;
@@ -616,24 +655,29 @@ export default function ProcessTimeline({
                                 <section key={g.day} aria-label={dayLabel(g.day)} className="mb-2">
                                     <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-gray-400">{dayLabel(g.day)}</p>
                                     <ol>
-                                        {g.items.map((item) => (
-                                            <Entry
-                                                key={item.key}
-                                                item={item}
-                                                highlighted={highlight === item.key}
-                                                expanded={open.has(item.key)}
-                                                onToggle={() => toggle(item.key)}
-                                                proposalId={proposalId}
-                                                canReply={canEmail && !!emailCtx.send?.allowed}
-                                                onReply={(it) => setComposer({ reply: { id: it.id, direction: it.direction, from_email: it.meta.from_email, to: it.recipients, cc: it.meta.cc, subject: it.title } })}
-                                                canReplyClient={clientReady && !clientState?.refusal}
-                                                onReplyClient={(it) => openClientModal(replySubject(it.meta.subject || it.title))}
-                                                clientActions={clientEmail}
-                                                onSaveAttachment={(a) => setSaving(a)}
-                                                saveCategoryOptions={saveCategoryOptions}
-                                                holderOptions={holderOptions}
-                                            />
-                                        ))}
+                                        {g.blocks.map((block) => {
+                                            const renderEntry = (item) => (
+                                                <Entry
+                                                    key={item.key}
+                                                    item={item}
+                                                    highlighted={highlight === item.key}
+                                                    expanded={open.has(item.key)}
+                                                    onToggle={() => toggle(item.key)}
+                                                    proposalId={proposalId}
+                                                    canReply={canEmail && !!emailCtx.send?.allowed}
+                                                    onReply={(it) => setComposer({ reply: { id: it.id, direction: it.direction, from_email: it.meta.from_email, to: it.recipients, cc: it.meta.cc, subject: it.title } })}
+                                                    canReplyClient={clientReady && !clientState?.refusal}
+                                                    onReplyClient={(it) => openClientModal(replySubject(it.meta.subject || it.title))}
+                                                    clientActions={clientEmail}
+                                                    onSaveAttachment={(a) => setSaving(a)}
+                                                    saveCategoryOptions={saveCategoryOptions}
+                                                    holderOptions={holderOptions}
+                                                />
+                                            );
+                                            return block.kind === "run"
+                                                ? <WhatsAppRun key={block.key} items={block.items} userId={userId} highlight={highlight} renderEntry={renderEntry} />
+                                                : renderEntry(block.item);
+                                        })}
                                     </ol>
                                 </section>
                             ))}
