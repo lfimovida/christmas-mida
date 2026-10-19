@@ -3333,7 +3333,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
     );
 }
 
-function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {}, bankChoice = {} }) {
+export function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {}, bankChoice = {} }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -4676,7 +4676,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // mantém-se: com poucos bancos o mapa não estica até às bordas do cartão.
     const LABEL_COL_MIN = 160;
     const BANK_COL_MIN = 130;
-    const gridMinWidth = LABEL_COL_MIN + Math.max(banks.length, 1) * BANK_COL_MIN;
+    // + os espaços entre colunas (até gap-4 = 16px, em `lg`): sem eles a grelha
+    // é mais larga do que o invólucro e o fundo branco do cabeçalho fixo pára
+    // antes da última coluna (LF-1143).
+    const GAP_MAX = 16;
+    const gridMinWidth = LABEL_COL_MIN + Math.max(banks.length, 1) * BANK_COL_MIN + banks.length * GAP_MAX;
     const gridStyle = {
         gridTemplateColumns: `minmax(${LABEL_COL_MIN}px, 1.2fr) repeat(${banks.length}, minmax(${BANK_COL_MIN}px, 1fr))`,
         maxWidth: `${(banks.length + 1) * 220}px`,
@@ -4864,10 +4868,22 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             {/* Mapa de Simulações — despesas + taxas NUM SÓ scroll horizontal:
                 uma única região de scroll para as colunas dos bancos nunca se
                 desalinharem (antes cada tabela rolava por si). */}
-            <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
-                <div style={{ minWidth: gridMinWidth }}>
+            {/* LF-1143: o scroll é DESTE contentor (horizontal e vertical, com teto de
+                altura) e não da página: a 1.ª coluna (rótulos) fica fixa à esquerda e
+                a linha dos bancos fixa em cima — com 6-8 bancos nunca se perde o
+                banco a que uma célula pertence. Todas as linhas da grelha são filhas
+                diretas do invólucro, por isso o seletor cobre-as sem tocar em cada
+                uma. */}
+            <div
+                data-testid="sim-map-scroll"
+                className="mb-6 overflow-auto max-h-[75vh] -mx-4 sm:-mx-6 px-4 sm:px-6"
+            >
+                <div
+                    style={{ minWidth: gridMinWidth }}
+                    className="[&_.grid>*:first-child]:sticky [&_.grid>*:first-child]:left-0 [&_.grid>*:first-child]:z-10 [&_.grid>*:first-child]:bg-white [&_.grid>*:first-child]:pr-2 [&_.grid>*:first-child]:before:content-[''] [&_.grid>*:first-child]:before:absolute [&_.grid>*:first-child]:before:right-full [&_.grid>*:first-child]:before:top-0 [&_.grid>*:first-child]:before:h-full [&_.grid>*:first-child]:before:w-4 sm:[&_.grid>*:first-child]:before:w-6 [&_.grid>*:first-child]:before:bg-white"
+                >
                     {/* Table Header */}
-                    <div className="grid gap-2 sm:gap-3 lg:gap-4 mb-3 pt-1" style={gridStyle}>
+                    <div className="grid gap-2 sm:gap-3 lg:gap-4 pb-3 pt-1 sticky top-0 z-20 bg-white" style={gridStyle}>
                         <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Bancos</div>
                         {banks.map((bank, index) => (
                             <div key={index} className={`flex flex-col items-center justify-center rounded-lg ${isChosenBank(index) ? 'bg-green-50 ring-2 ring-green-500 p-1' : ''}`}>
@@ -5081,9 +5097,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     )}
                     {/* Rates — na MESMA região de scroll das despesas: Spread, TAN e
                         estrutura acompanham sempre as colunas dos bancos. */}
-                    <div className="mt-6">
-                        {SIM_RATE_ROWS.map((rate) => (
-                            <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
+                    {/* Sem invólucro: as linhas têm de ser irmãs das outras para a
+                        1.ª coluna fixa as apanhar (LF-1143). */}
+                    <>
+                        {SIM_RATE_ROWS.map((rate, rateIdx) => (
+                            <div key={rate.key} className={`grid gap-2 sm:gap-3 lg:gap-4 mb-2 ${rateIdx === 0 ? 'mt-6' : ''}`} style={gridStyle}>
                                 <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
                                     {rate.label}
                                     {rate.key === 'estruturaTaxa' && (
@@ -5131,7 +5149,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 ))}
                             </div>
                         ))}
-                    </div>
+                    </>
                 </div>
             </div>
 
