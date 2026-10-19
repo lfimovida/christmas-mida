@@ -12,6 +12,7 @@ import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { maybeCompressImage } from "@/lib/compressImage";
 import { csrfHeaders } from "@/lib/csrfToken";
 import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory";
+import { loadCollapsed, saveCollapsed, unseenInbound } from "@/lib/whatsappPanel";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import ResendDocsRequestModal from "@/Components/ProcessManagement/ResendDocsRequestModal";
@@ -75,6 +76,7 @@ import {
     simBankMatches,
     simBankNormalize,
     simBankIsCurrentLoan,
+    simChosenBankColumn,
     simAcquisitionDrift,
     simApplyAcquisition,
     simOrphanedBankNames,
@@ -86,7 +88,7 @@ import {
 } from '@/lib/simulationMap';
 import { useHolderNouns, holderNounsFor } from "@/lib/holderNouns";
 import FineSourceWarning from '@/Components/ProcessManagement/FineSourceWarning';
-import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
+import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineClampActiveIdx, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -3331,7 +3333,7 @@ function FineConflictChoice({ conflicts = [], bankName = '', choice = '', replac
     );
 }
 
-function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {} }) {
+export function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null, onFineErrorChange = null, lifeQuoteCoverages = "", bankFines = [], dpaCompositions = {}, bankChoice = {} }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -3434,6 +3436,19 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     const acquisitionDrift = simAcquisitionDrift(scenarios, defaultAcquisition);
     const banks = activeScenario.banks;
     const editableInputs = canEdit && view === "mensal";
+
+    // LF-1109 — the client's pick on the public bank-choice page paints that
+    // bank's column green in every view of the map, but only on the tab of the
+    // scenario the client chose: the server resolves it by fingerprint and, when
+    // the tabs were renumbered after the choice, no tab claims it. Column
+    // matching is the shared library's (simChosenBankColumn: exact name first,
+    // then the canonical bank, never the ATUAL column). bankChoice is in
+    // LIVE_SYNC_PROPS, so "Reabrir escolha" clears the highlight without F5.
+    const chosenBankColumn = simChosenBankColumn(activeScenario, activeIdx, bankChoice);
+    const isChosenBank = (bankIndex) => bankIndex === chosenBankColumn;
+    const chosenTooltip = chosenBankColumn !== -1
+        ? `Cliente escolheu este banco${bankChoice?.selected_at ? ` em ${bankChoice.selected_at}` : ''}`
+        : '';
     // Linhas visíveis dependem da vista (1º mês esconde recorrentes; mensal/anual
     // escondem os custos únicos; período mostra tudo). Os custos únicos editam-se
     // na aba "1º Mês"; as restantes linhas editam-se no "Mensal".
@@ -3662,7 +3677,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         // sem aviso. Os blocos sem campos saem ANTES, para os destinos serem
         // calculados sobre a mesma lista nos dois sítios.
         const groups = rawGroups.filter(group => Object.keys(group.mapped || {}).length > 0);
-        const targets = fineGroupTargets(scenariosRef.current, groups, activeIdx, scenarioOpts);
+        const targets = fineGroupTargets(scenariosRef.current, groups, fineClampActiveIdx(scenarioOpts.activeIdx ?? activeIdx, scenariosRef.current.length), scenarioOpts);
         return groups.map((group, gi) => {
             const target = targets[gi];
             const existing = target.idx >= 0
@@ -3688,7 +3703,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             // LF-100380: a escolha substituir/nova oferta era sobre o banco
             // anterior — recomeça.
             ...FINE_CHOICE_RESET,
-            groups: buildFineGroups(prev.rawGroups, bankName, prev.threshold, undefined, { scenarioType: prev.scenarioType || null, targetKey: prev.scenarioKey || null }),
+            groups: buildFineGroups(prev.rawGroups, bankName, prev.threshold, undefined, { scenarioType: prev.scenarioType || null, targetKey: prev.scenarioKey || null, activeIdx: prev.activeIdx }),
         } : prev);
     };
 
@@ -3711,6 +3726,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // LF-1467: o que a GC escolheu para esta FINE, em termos de cenário do mapa
     // (fineGroupTargets): um cenário NOVO, ou um cenário extra que já existe.
     const fineReviewScenarioOpts = (review) => ({
+        // LF-1405: o separador ativo QUANDO a FINE foi analisada — pré-visualização e aplicação usam o mesmo.
+        activeIdx: review.activeIdx,
         scenarioType: review.scenarioType || null,
         newScenario: review.fineChoice === 'new_scenario' && fineReviewConflicts(review).length > 0,
         targetKey: review.scenarioKey || null,
@@ -3784,6 +3801,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     const analyzeFineFile = async (file) => {
         if (!file || !proposalId || fineAnalyzing) return;
         lastFineFileRef.current = file;
+        const analysedIdx = activeIdx;
         setFineError(null);
 
         setFineAnalyzing(true);
@@ -3851,7 +3869,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 fineBankName,
                 rawGroups,
                 threshold,
-                groups: buildFineGroups(rawGroups, initialBank, threshold),
+                groups: buildFineGroups(rawGroups, initialBank, threshold, undefined, { activeIdx: analysedIdx }),
+                activeIdx: analysedIdx,
                 extractionId: data?.extraction_id ?? null,
                 bankContactId: initialBank ? fineContactIdFor(initialBank) : null,
                 // LF-100181 — cada FINE é de UM cenário. O que a extração
@@ -4022,7 +4041,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             if (newScenarioKey) {
                 mapVersionRef.current = simTokenAfterServerTab(mapVersionRef.current, data?.scenario);
             }
-            const targets = fineGroupTargets(next, groups || [], activeIdx, {
+            const targetIdx = fineClampActiveIdx(fineReview.activeIdx ?? activeIdx, next.length);
+            const targets = fineGroupTargets(next, groups || [], targetIdx, {
                 scenarioType: scenarioType || null,
                 newScenario: !!newScenarioKey,
                 targetKey: fineReview.scenarioKey || null,
@@ -4051,7 +4071,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     // Transferência a ATUAL existe sempre (fineNewScenario).
                     // LF-1467: o bloco do «Novo cenário» nasce com a chave e o nome dados.
                     const scenarioExtra = target.extra && newScenarioKey ? { key: newScenarioKey, name: newScenarioName } : {};
-                    next = [...next, fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })];
+                    next = [...next, fineNewScenario(next[targetIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })];
                     idx = next.length - 1;
                     created += 1;
                 }
@@ -4656,7 +4676,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // mantém-se: com poucos bancos o mapa não estica até às bordas do cartão.
     const LABEL_COL_MIN = 160;
     const BANK_COL_MIN = 130;
-    const gridMinWidth = LABEL_COL_MIN + Math.max(banks.length, 1) * BANK_COL_MIN;
+    // + os espaços entre colunas (até gap-4 = 16px, em `lg`): sem eles a grelha
+    // é mais larga do que o invólucro e o fundo branco do cabeçalho fixo pára
+    // antes da última coluna (LF-1143).
+    const GAP_MAX = 16;
+    const gridMinWidth = LABEL_COL_MIN + Math.max(banks.length, 1) * BANK_COL_MIN + banks.length * GAP_MAX;
     const gridStyle = {
         gridTemplateColumns: `minmax(${LABEL_COL_MIN}px, 1.2fr) repeat(${banks.length}, minmax(${BANK_COL_MIN}px, 1fr))`,
         maxWidth: `${(banks.length + 1) * 220}px`,
@@ -4844,13 +4868,33 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             {/* Mapa de Simulações — despesas + taxas NUM SÓ scroll horizontal:
                 uma única região de scroll para as colunas dos bancos nunca se
                 desalinharem (antes cada tabela rolava por si). */}
-            <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
-                <div style={{ minWidth: gridMinWidth }}>
+            {/* LF-1143: o scroll é DESTE contentor (horizontal e vertical, com teto de
+                altura) e não da página: a 1.ª coluna (rótulos) fica fixa à esquerda e
+                a linha dos bancos fixa em cima — com 6-8 bancos nunca se perde o
+                banco a que uma célula pertence. Todas as linhas da grelha são filhas
+                diretas do invólucro, por isso o seletor cobre-as sem tocar em cada
+                uma. */}
+            <div
+                data-testid="sim-map-scroll"
+                className="mb-6 overflow-auto max-h-[75vh] -mx-4 sm:-mx-6 px-4 sm:px-6"
+            >
+                <div
+                    style={{ minWidth: gridMinWidth }}
+                    className="[&_.grid>*:first-child]:sticky [&_.grid>*:first-child]:left-0 [&_.grid>*:first-child]:z-10 [&_.grid>*:first-child]:bg-white [&_.grid>*:first-child]:pr-2 [&_.grid>*:first-child]:before:content-[''] [&_.grid>*:first-child]:before:absolute [&_.grid>*:first-child]:before:right-full [&_.grid>*:first-child]:before:top-0 [&_.grid>*:first-child]:before:h-full [&_.grid>*:first-child]:before:w-4 sm:[&_.grid>*:first-child]:before:w-6 [&_.grid>*:first-child]:before:bg-white"
+                >
                     {/* Table Header */}
-                    <div className="grid gap-2 sm:gap-3 lg:gap-4 mb-3 pt-1" style={gridStyle}>
+                    <div className="grid gap-2 sm:gap-3 lg:gap-4 pb-3 pt-1 sticky top-0 z-20 bg-white" style={gridStyle}>
                         <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Bancos</div>
                         {banks.map((bank, index) => (
-                            <div key={index} className="flex items-center justify-center">
+                            <div key={index} className={`flex flex-col items-center justify-center rounded-lg ${isChosenBank(index) ? 'bg-green-50 ring-2 ring-green-500 p-1' : ''}`}>
+                                {isChosenBank(index) && (
+                                    <span
+                                        title={chosenTooltip}
+                                        className="mb-1 inline-flex max-w-full items-center justify-center gap-1 rounded-full bg-green-600 text-white text-[9px] sm:text-[10px] font-semibold leading-tight text-center px-2 py-0.5"
+                                    >
+                                        <FaCheck className="w-2.5 h-2.5 flex-shrink-0" /> Escolha do cliente
+                                    </span>
+                                )}
                                 {canEdit ? (
                                     /* LF-1108: os botões de análise de FINE por coluna saíram —
                                        o upload de FINEs é ÚNICO, em baixo ("Adiciona mais
@@ -4930,7 +4974,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                             const formatted = simFmtMoney(simParseNum(v));
                                             s.expenses[expense.key][bankIndex] = formatted;
                                         })}
-                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
+                                        className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full ${isChosenBank(bankIndex) ? 'bg-green-50' : 'bg-gray-100'}`}
                                     />
                                     {/* Impostos de escritura: de cada banco (08/09 — o Selo
                                         sobre o crédito muda com o montante aprovado por cada
@@ -4979,7 +5023,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 ) : (
                                     <div key={bankIndex} className="flex flex-col gap-1">
                                     <div
-                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
+                                        className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm w-full min-h-[30px] sm:min-h-[36px] flex items-center ${isChosenBank(bankIndex) ? 'bg-green-100 text-green-900' : 'bg-gray-200 text-gray-700'}`}
                                     >
                                         {expense.kind === 'duration'
                                             ? (activeScenario.expenses.duracao[bankIndex] || '—')
@@ -5005,7 +5049,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     Despesas recorrentes (período completo)
                                 </div>
                                 {banks.map((bank, bankIndex) => (
-                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
+                                    <div key={bankIndex} className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full ${isChosenBank(bankIndex) ? 'bg-green-100 text-green-900' : 'bg-gray-200 text-gray-800'}`}>
                                         {renderTotal(bankIndex, SIM_RECURRING_FINAL_KEYS, simRecurringTotalOrNull(activeScenario, bankIndex, "final"))}
                                     </div>
                                 ))}
@@ -5019,7 +5063,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     Custos de escritura, impostos incluídos (uma vez)
                                 </div>
                                 {banks.map((bank, bankIndex) => (
-                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
+                                    <div key={bankIndex} className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full ${isChosenBank(bankIndex) ? 'bg-green-100 text-green-900' : 'bg-gray-200 text-gray-800'}`}>
                                         {renderTotal(bankIndex, SIM_ESCRITURA_TOTAL_KEYS, simOnetimeTotalOrNull(activeScenario, bankIndex))}
                                     </div>
                                 ))}
@@ -5029,7 +5073,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     Custo total da operação
                                 </div>
                                 {banks.map((bank, bankIndex) => (
-                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black">
+                                    <div key={bankIndex} title={isChosenBank(bankIndex) ? chosenTooltip : undefined} className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full ${isChosenBank(bankIndex) ? 'bg-green-600 text-white' : 'bg-accent text-black'}`}>
                                         {renderTotal(bankIndex, simTotalKeysForView("final"), simTotalValueOrNull(activeScenario, bankIndex, "final"))}
                                     </div>
                                 ))}
@@ -5043,7 +5087,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             {banks.map((bank, bankIndex) => (
                                 <div
                                     key={bankIndex}
-                                    className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black"
+                                    title={isChosenBank(bankIndex) ? chosenTooltip : undefined}
+                                    className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full ${isChosenBank(bankIndex) ? 'bg-green-600 text-white' : 'bg-accent text-black'}`}
                                 >
                                     {renderTotal(bankIndex, simTotalKeysForView(view), simTotalValueOrNull(activeScenario, bankIndex, view))}
                                 </div>
@@ -5052,9 +5097,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                     )}
                     {/* Rates — na MESMA região de scroll das despesas: Spread, TAN e
                         estrutura acompanham sempre as colunas dos bancos. */}
-                    <div className="mt-6">
-                        {SIM_RATE_ROWS.map((rate) => (
-                            <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
+                    {/* Sem invólucro: as linhas têm de ser irmãs das outras para a
+                        1.ª coluna fixa as apanhar (LF-1143). */}
+                    <>
+                        {SIM_RATE_ROWS.map((rate, rateIdx) => (
+                            <div key={rate.key} className={`grid gap-2 sm:gap-3 lg:gap-4 mb-2 ${rateIdx === 0 ? 'mt-6' : ''}`} style={gridStyle}>
                                 <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
                                     {rate.label}
                                     {rate.key === 'estruturaTaxa' && (
@@ -5089,12 +5136,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                                 delete e.currentTarget.dataset.focusValue;
                                             }}
                                             placeholder={rate.kind === 'text' ? 'Ex.: Fixa 24 meses a 3,1%, depois Euribor 6M + 0,9%' : undefined}
-                                            className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
+                                            className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full ${isChosenBank(bankIndex) ? 'bg-green-50' : 'bg-gray-100'}`}
                                         />
                                     ) : (
                                         <div
                                             key={bankIndex}
-                                            className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
+                                            className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm w-full min-h-[30px] sm:min-h-[36px] flex items-center ${isChosenBank(bankIndex) ? 'bg-green-100 text-green-900' : 'bg-gray-200 text-gray-700'}`}
                                         >
                                             {activeScenario.rates[rate.key]?.[bankIndex] || ''}
                                         </div>
@@ -5102,7 +5149,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 ))}
                             </div>
                         ))}
-                    </div>
+                    </>
                 </div>
             </div>
 
@@ -5271,15 +5318,20 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                             </label>
                             <select
                                 value={fineReview.scenarioType || ''}
-                                onChange={(e) => setFineReview(prev => prev ? {
-                                    ...prev,
-                                    scenarioType: e.target.value,
-                                    // LF-1467: o cenário extra era de outro tipo.
-                                    scenarioKey: '',
-                                    // LF-100380: outro cenário, outras FINEs em conflito.
-                                    ...FINE_CHOICE_RESET,
-                                    groups: buildFineGroups(prev.rawGroups, prev.bankName, prev.threshold),
-                                } : prev)}
+                                onChange={(e) => setFineReview(prev => {
+                                    if (!prev) return prev;
+                                    const next = {
+                                        ...prev,
+                                        scenarioType: e.target.value,
+                                        // LF-1467: o cenário extra era de outro tipo.
+                                        scenarioKey: '',
+                                        // LF-100380: outro cenário, outras FINEs em conflito.
+                                        ...FINE_CHOICE_RESET,
+                                    };
+                                    // LF-1405: a pré-visualização sai do estado NOVO (tipo, chave e
+                                    // escolha já repostos), tal como a aplicação o vai ler.
+                                    return { ...next, groups: buildFineGroups(next.rawGroups, next.bankName, next.threshold, undefined, fineReviewScenarioOpts(next)) };
+                                })}
                                 className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-primary"
                             >
                                 {simFineScenarioOptions().map((o) => (
@@ -6107,9 +6159,20 @@ function WhatsAppSamePhoneNotice({ meta = null }) {
 // next to Email and Site, instead of in a second composer hidden inside this
 // panel. What stays here is the explanation of WHY the channel is unavailable,
 // which is the question this panel can answer and the notes card cannot.
-function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCategoryOptions = [], holderOptions = [] }) {
+function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, userId = null, saveCategoryOptions = [], holderOptions = [] }) {
     const holderNouns = useHolderNouns();
     const [expanded, setExpanded] = useState(false);
+    // LF-1477: painel minimizável; preferência por utilizador (todos os processos).
+    const [panelCollapsed, setPanelCollapsed] = useState(() => loadCollapsed(typeof window !== 'undefined' ? window.localStorage : null, userId, logs.length));
+    const seenIds = useRef(new Set(logs.map((l) => l.id)));
+    useEffect(() => { if (!panelCollapsed) seenIds.current = new Set(logs.map((l) => l.id)); }, [panelCollapsed, logs]);
+    const unseen = panelCollapsed ? unseenInbound(logs, seenIds.current) : 0;
+    const togglePanel = () => {
+        const next = !panelCollapsed;
+        setPanelCollapsed(next);
+        saveCollapsed(typeof window !== 'undefined' ? window.localStorage : null, userId, next);
+    };
+    const countLabel = `${logs.length} ${logs.length === 1 ? 'mensagem' : 'mensagens'}`;
     // Thread is oldest→newest; when collapsed show the most recent 10.
     const visibleLogs = expanded ? logs : logs.slice(-10);
     const hint = whatsappReplyHint(meta, holderNouns);
@@ -6124,9 +6187,25 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
 
     return (
         <div id="conversa-whatsapp" className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
-                Conversa WhatsApp
-            </h3>
+            <div className={`flex items-center justify-between gap-2 ${panelCollapsed ? '' : 'mb-4'}`}>
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                    Conversa WhatsApp
+                    {logs.length > 0 && (
+                        <span className="ml-2 text-xs font-normal text-gray-500">
+                            {panelCollapsed && logs[logs.length - 1]?.sent_at_formatted ? `${logs[logs.length - 1].sent_at_formatted} · ` : ''}{countLabel}
+                        </span>
+                    )}
+                    {unseen > 0 && (
+                        <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white" data-testid="whatsapp-unseen">
+                            {unseen} {unseen === 1 ? 'nova' : 'novas'}
+                        </span>
+                    )}
+                </h3>
+                <button type="button" onClick={togglePanel} className="text-accent p-1" title={panelCollapsed ? 'Expandir' : 'Recolher'} aria-expanded={!panelCollapsed} aria-controls="conversa-whatsapp-corpo">
+                    <FaChevronDown className={`transition-transform ${panelCollapsed ? '-rotate-90' : ''}`} />
+                </button>
+            </div>
+            <div id="conversa-whatsapp-corpo" hidden={panelCollapsed}>
 
             {/* O mesmo número em mais do que um processo aberto — o cliente que
                 volta para um segundo crédito, ou um casal com um telemóvel. A
@@ -6228,6 +6307,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, saveCatego
             ) : hint ? (
                 <p className="mt-4 border-t border-gray-100 pt-4 text-xs text-gray-500">{hint}</p>
             ) : null}
+            </div>
         </div>
     );
 }
@@ -9529,6 +9609,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     onFineAnalyzingChange={setFineAnalyzing}
                                     onFineErrorChange={setFineAnalyzeError}
                                     bankFines={bankFines}
+                                    bankChoice={bankChoice}
                                     dpaCompositions={dpaCompositions}
                                 />
                                 {effectivePermissions.canSendToBanks && (
@@ -9565,6 +9646,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     logs={proposal?.whatsappLogs || []}
                                     meta={proposal?.whatsappMeta || null}
                                     proposalId={proposal?.id}
+                                    userId={auth?.user?.id}
                                     saveCategoryOptions={whatsappSaveCategoryOptions(docCategoryOptions, identityCategoryId)}
                                     holderOptions={docHolderOptions}
                                 />

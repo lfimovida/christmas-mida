@@ -24,7 +24,9 @@ class RegisteredUserController extends Controller
     {
         $this->authorizeRegistrar();
 
-        return Inertia::render('Auth/Register', ['roles' => Role::all()]);
+        // LF-100495 — só o que o select usa: os atributos do papel (visibility_scope…)
+        // não vão para o browser.
+        return Inertia::render('Auth/Register', ['roles' => Role::all(['id', 'name', 'display_name'])]);
     }
 
     /**

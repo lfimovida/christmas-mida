@@ -107,6 +107,9 @@ class HandleInertiaRequests extends Middleware
                 // Finance is a separate read-only surface; it must not imply
                 // access to the operational meetings panel.
                 'midaMeetingFinance' => $user && app(\App\Policies\MidaMeetingFinancePolicy::class)->viewAny($user)->allowed(),
+                // LF-1161 — «O Meu Contrato»: o formando, ou quem foi convertido
+                // e lê o seu contrato (a mesma guarda do controller).
+                'myContract' => \App\Support\ConsultantContractAccess::allows($user),
             ]),
             // Card audiences narrower than their routes. Mida navigation reads
             // these same decisions; they are not authorization for the routes.

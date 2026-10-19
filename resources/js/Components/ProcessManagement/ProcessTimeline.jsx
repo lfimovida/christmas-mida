@@ -19,14 +19,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
-    FaChevronDown, FaEnvelope, FaFileSignature, FaPaperclip, FaPaperPlane, FaReply, FaSearch, FaStickyNote, FaSpinner, FaWhatsapp,
+    FaChevronDown, FaEnvelope, FaVideo, FaFileSignature, FaPaperclip, FaPaperPlane, FaReply, FaSearch, FaStickyNote, FaSpinner, FaWhatsapp,
 } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
 import { useCollapseMemory } from "@/lib/collapseMemory";
 import WhatsAppMedia from "@/Components/ProcessManagement/WhatsAppMedia";
 import { AttachmentChip, Composer, EmailBody, SaveDocumentModal } from "@/Components/ProcessManagement/ProcessEmailCard";
 import { ClientEmailLinks, ComposeModal, ReplyDocument, useClientEmailState } from "@/Components/ProcessManagement/ClientEmailPanel";
-import { groupByDay, dayLabel } from "@/lib/processEmail";
+import { dayLabel } from "@/lib/processEmail";
+import { groupRuns, groupBlocksByDay, loadCollapsed, markSeen, saveCollapsed, seenMessageKeys, unseenRunInbound } from "@/lib/whatsappPanel";
 import {
     DEFAULT_FILTERS, activeFilterCount, appendPage, anchorFilters, buildParams, channelsLabel, hashAnchor, loadFilters, mergeFresh, noteAudience, noteClientLabel, replySubject, saveFilters, visibleChips,
 } from "@/lib/processTimeline";
@@ -91,6 +92,44 @@ function Body({ item, expanded }) {
     const text = expanded ? item.body : item.preview;
     if (!text) return source === "whatsapp" && meta.media ? null : <p className="text-sm italic text-gray-500">Sem texto.</p>;
     return <p className={`whitespace-pre-wrap break-words text-sm text-gray-800 ${expanded ? "" : "line-clamp-2"}`}>{text}</p>;
+}
+
+// LF-1477: mensagens de WhatsApp consecutivas num bloco recolhível («Conversa
+// WhatsApp · N mensagens»). Recolhido mostra só a mais recente. A preferência é
+// a mesma do cartão antigo (uma por utilizador, todos os processos). Uma
+// mensagem recebida nova com o bloco fechado só acende o selo; nunca o abre.
+// Exceção: se o endereço aponta a uma mensagem do bloco (#tl-…), abre-se sem gravar.
+function WhatsAppRun({ items, userId, highlight, renderEntry }) {
+    const storage = typeof window !== "undefined" ? window.localStorage : null;
+    const [collapsed, setCollapsed] = useState(() => loadCollapsed(storage, userId, items.length));
+    // «Aberto nesta visita»: o sino / #tl-… destaca uma mensagem do bloco e o bloco
+    // abre-se UMA vez, sem gravar a preferência e sem depender do destaque (que
+    // desaparece ao fim de 4 s). Um clique na seta volta a mandar na preferência.
+    const [visitOpen, setVisitOpen] = useState(false);
+    useEffect(() => { if (highlight && items.some((i) => i.key === highlight)) setVisitOpen(true); }, [highlight]);
+    const shut = collapsed && !visitOpen;
+    // As «vistas» são por mensagem e valem para a página toda (whatsappPanel.js):
+    // juntar dois blocos (filtro «WhatsApp») ou remontar não volta a contar lidas.
+    useState(() => markSeen(items)); // o que existe ao montar já foi visto
+    useEffect(() => { if (!shut) markSeen(items); }, [shut, items]);
+    const unseen = shut ? unseenRunInbound(items, seenMessageKeys) : 0;
+    const toggle = () => { const next = !shut; setVisitOpen(false); setCollapsed(next); saveCollapsed(storage, userId, next); };
+    const last = items[0];
+    return (
+        <li className="relative pb-4 last:pb-0" data-testid="timeline-whatsapp-run">
+            <div className="mb-2 flex items-center justify-between gap-2 rounded-xl bg-emerald-50 px-3 py-2">
+                <p className="text-sm font-bold text-emerald-800">
+                    Conversa WhatsApp · {items.length} mensagens
+                    {shut && last.at_formatted && <span className="ml-2 text-xs font-normal text-emerald-700">{last.at_formatted}</span>}
+                    {unseen > 0 && <span className="ml-2 rounded-full bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white" data-testid="whatsapp-unseen">{unseen} {unseen === 1 ? "nova" : "novas"}</span>}
+                </p>
+                <button type="button" onClick={toggle} className="text-accent p-1" title={shut ? "Expandir" : "Recolher"} aria-expanded={!shut}>
+                    <FaChevronDown className={`transition-transform ${shut ? "-rotate-90" : ""}`} />
+                </button>
+            </div>
+            <ol>{(shut ? [last] : items).map(renderEntry)}</ol>
+        </li>
+    );
 }
 
 function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canReply, onReply, canReplyClient = false, onReplyClient = null, clientActions = null, onSaveAttachment, saveCategoryOptions, holderOptions, footer = null }) {
@@ -241,7 +280,7 @@ function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canR
  * «Enviar WhatsApp» e «Enviar email». O email é o modal do email ao cliente
  * (titulares, cópia ao consultor, anexos, resposta sem login).
  */
-export function ComposerButtons({ canWrite, canEmailClient, active = null, whatsappOk = false, whatsappHint = null, emailBlocked = null, pendingSigned = 0, onNote, onWhatsApp, onEmail }) {
+export function ComposerButtons({ canWrite, canEmailClient, active = null, whatsappOk = false, whatsappHint = null, emailBlocked = null, pendingSigned = 0, onNote, onWhatsApp, onEmail, onZoomCall, onZoomReport, zoomAsk = null, zoomBusy = false, onZoomConfirm, onZoomCancel }) {
     if (!canWrite && !canEmailClient) return null;
     return (
         <div className="mb-4 flex flex-wrap items-center gap-2" role="group" aria-label="Escrever" data-testid="tl-composer-buttons">
@@ -276,10 +315,35 @@ export function ComposerButtons({ canWrite, canEmailClient, active = null, whats
                     {pendingSigned} {pendingSigned === 1 ? "documento assinado por validar" : "documentos assinados por validar"}
                 </span>
             )}
+            {canEmailClient && (
+                <>
+                    <ZoomButton label="Chamada Zoom" onClick={onZoomCall} />
+                    <ZoomButton label="Relatório Zoom" onClick={onZoomReport} />
+                </>
+            )}
+            {canEmailClient && zoomAsk && (
+                <div className="basis-full rounded-xl border border-gray-200 bg-gray-50 p-3 text-sm" role="alertdialog" aria-label="Zoom" data-testid="tl-zoom-confirm">
+                    <p className="mb-2 text-gray-700">Funcionalidade em preparação. Registar o pedido na timeline?</p>
+                    <div className="flex gap-2">
+                        <button type="button" onClick={onZoomConfirm} disabled={zoomBusy} className="min-h-[36px] rounded-full bg-primary px-4 py-1.5 text-sm font-bold text-white disabled:opacity-50">Registar</button>
+                        <button type="button" onClick={onZoomCancel} disabled={zoomBusy} className="min-h-[36px] rounded-full border border-gray-300 px-4 py-1.5 text-sm font-bold text-gray-600 hover:bg-gray-100">Cancelar</button>
+                    </div>
+                </div>
+            )}
             {/* LF-1469 — a explicação de porque o WhatsApp está indisponível deixa
                 de ocupar uma linha ao lado dos botões: passa para o tooltip do
                 próprio botão «Enviar WhatsApp» (title={whatsappHint}, acima). */}
         </div>
+    );
+}
+
+/** LF-1478 (fase 1): botão Zoom com a etiqueta «em breve». */
+function ZoomButton({ label, onClick }) {
+    return (
+        <button type="button" onClick={onClick} className="inline-flex items-center gap-2 min-h-[36px] rounded-full px-4 py-1.5 text-sm font-bold bg-indigo-50 text-indigo-700 hover:bg-indigo-100">
+            <FaVideo aria-hidden="true" /> {label}
+            <span className="rounded-full bg-indigo-200 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-indigo-900">em breve</span>
+        </button>
     );
 }
 
@@ -489,7 +553,7 @@ export default function ProcessTimeline({
 
     const chips = visibleChips(data.chips, data.sources, data.counts);
     const total = Object.values(data.counts).reduce((a, b) => a + b, 0);
-    const groups = groupByDay(data.items);
+    const groups = groupBlocksByDay(groupRuns(data.items));
     const filtered = activeFilterCount(filters) > 0 || filters.source !== "all";
     const emailCtx = data.email;
     const canEmail = !!emailCtx && !data.withdrawn;
@@ -504,6 +568,23 @@ export default function ProcessTimeline({
     const allOpen = data.items.length > 0 && data.items.every((i) => open.has(i.key));
 
     const closeComposer = () => setComposer(null);
+
+    // LF-1478 (fase 1): «Chamada Zoom» / «Relatório Zoom» só registam o pedido na timeline.
+    const [zoomAsk, setZoomAsk] = useState(null);
+    const [zoomBusy, setZoomBusy] = useState(false);
+    const confirmZoom = async () => {
+        setZoomBusy(true);
+        try {
+            await axios.post(route("process.zoom-request", { id: proposalId }), { kind: zoomAsk });
+            handleToast({ message: "Pedido registado na timeline.", type: "success" });
+            setZoomAsk(null);
+            reload();
+        } catch (e) {
+            handleToast({ message: errorText(e, "Não foi possível registar o pedido."), type: "error" });
+        } finally {
+            setZoomBusy(false);
+        }
+    };
 
     return (
         <div id="timeline-do-processo" className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
@@ -534,6 +615,12 @@ export default function ProcessTimeline({
                         onNote={() => setComposer("note")}
                         onWhatsApp={() => setComposer("whatsapp")}
                         onEmail={() => openClientModal(null)}
+                        onZoomCall={() => setZoomAsk("call")}
+                        onZoomReport={() => setZoomAsk("report")}
+                        zoomAsk={zoomAsk}
+                        zoomBusy={zoomBusy}
+                        onZoomConfirm={confirmZoom}
+                        onZoomCancel={() => setZoomAsk(null)}
                     />
                     {(composer === "note" || composer === "whatsapp") && canWrite && (
                         <div className="mb-5 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4">
@@ -616,24 +703,29 @@ export default function ProcessTimeline({
                                 <section key={g.day} aria-label={dayLabel(g.day)} className="mb-2">
                                     <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-gray-400">{dayLabel(g.day)}</p>
                                     <ol>
-                                        {g.items.map((item) => (
-                                            <Entry
-                                                key={item.key}
-                                                item={item}
-                                                highlighted={highlight === item.key}
-                                                expanded={open.has(item.key)}
-                                                onToggle={() => toggle(item.key)}
-                                                proposalId={proposalId}
-                                                canReply={canEmail && !!emailCtx.send?.allowed}
-                                                onReply={(it) => setComposer({ reply: { id: it.id, direction: it.direction, from_email: it.meta.from_email, to: it.recipients, cc: it.meta.cc, subject: it.title } })}
-                                                canReplyClient={clientReady && !clientState?.refusal}
-                                                onReplyClient={(it) => openClientModal(replySubject(it.meta.subject || it.title))}
-                                                clientActions={clientEmail}
-                                                onSaveAttachment={(a) => setSaving(a)}
-                                                saveCategoryOptions={saveCategoryOptions}
-                                                holderOptions={holderOptions}
-                                            />
-                                        ))}
+                                        {g.blocks.map((block) => {
+                                            const renderEntry = (item) => (
+                                                <Entry
+                                                    key={item.key}
+                                                    item={item}
+                                                    highlighted={highlight === item.key}
+                                                    expanded={open.has(item.key)}
+                                                    onToggle={() => toggle(item.key)}
+                                                    proposalId={proposalId}
+                                                    canReply={canEmail && !!emailCtx.send?.allowed}
+                                                    onReply={(it) => setComposer({ reply: { id: it.id, direction: it.direction, from_email: it.meta.from_email, to: it.recipients, cc: it.meta.cc, subject: it.title } })}
+                                                    canReplyClient={clientReady && !clientState?.refusal}
+                                                    onReplyClient={(it) => openClientModal(replySubject(it.meta.subject || it.title))}
+                                                    clientActions={clientEmail}
+                                                    onSaveAttachment={(a) => setSaving(a)}
+                                                    saveCategoryOptions={saveCategoryOptions}
+                                                    holderOptions={holderOptions}
+                                                />
+                                            );
+                                            return block.kind === "run"
+                                                ? <WhatsAppRun key={block.key} items={block.items} userId={userId} highlight={highlight} renderEntry={renderEntry} />
+                                                : renderEntry(block.item);
+                                        })}
                                     </ol>
                                 </section>
                             ))}

@@ -783,6 +783,15 @@ Route::middleware('auth')->group(function () {
             ->middleware('throttle:process-notes')
             ->name('process.add-note');
 
+        // LF-1478 (fase 1) — «Chamada Zoom» / «Relatório Zoom»: regista o pedido
+        // como nota interna de texto fixo. Mesma autorização e mesmo limite de
+        // «Criar nota».
+        Route::post('/{id}/zoom-pedido', [\App\Http\Controllers\ProcessManagementController::class, 'requestZoom'])
+            ->whereNumber('id')
+            ->middleware('authz:canEditProposal')
+            ->middleware('throttle:process-notes')
+            ->name('process.zoom-request');
+
         // LF-1459 — «Enviar email ao cliente» (cartão das notas): o estado do
         // compositor e o envio, com anexos. Autorização no controlador
         // (canWriteToClient + a regra dos documentos para os anexos).

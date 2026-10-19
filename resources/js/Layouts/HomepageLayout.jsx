@@ -7,8 +7,9 @@ import Modal from "@/Components/Modal";
 import BirthdayPopup from "@/Components/Homepage/BirthdayPopup";
 import AtRiskPopup from "@/Components/Homepage/AtRiskPopup";
 import DevPopupSimulator from "@/Components/Homepage/DevPopupSimulator";
+import { MyContractSection } from "@/Components/Homepage/ResponsibilityCards/MyContract";
 
-export default function Homepage({ auth, children }) {
+export default function Homepage({ auth, children, showMyContract = true }) {
     const { homepageWelcomeSection, homepageNewsSection } = usePage().props;
     const [showPdfPreview, setShowPdfPreview] = useState(false);
 
@@ -27,11 +28,11 @@ export default function Homepage({ auth, children }) {
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Homepage
+                    Página inicial
                 </h2>
             }
         >
-            <Head title="Homepage" />
+            <Head title="Página inicial" />
             <BirthdayPopup />
             <AtRiskPopup />
             {/* Cartão DEV para testar os dois pop-ups acima (404 em produção). */}
@@ -71,7 +72,7 @@ export default function Homepage({ auth, children }) {
                                 <img
                                     src={getImageUrl(homepageWelcomeSection.image)}
                                     className="w-auto max-w-full sm:max-w-sm md:max-w-md lg:max-w-lg max-h-64 lg:max-h-[340px] xl:max-h-[420px] object-contain"
-                                    alt={homepageWelcomeSection.title || 'Homepage Banner'}
+                                    alt={homepageWelcomeSection.title || 'Banner da página inicial'}
                                 />
                             )}
                         </div>
@@ -79,6 +80,11 @@ export default function Homepage({ auth, children }) {
                 )}
 
                 {children}
+
+                {/* LF-1161 — «O Meu Contrato» em qualquer homepage quando
+                    routeAccess.myContract é true (o convertido, qualquer que
+                    seja o cargo de hoje). O formando tem-no na sua grelha. */}
+                {showMyContract && <MyContractSection />}
 
                 {homepageNewsSection && (
                     <section className="mt-10 px-6 lg:px-10 py-10 flex flex-col lg:flex-row lg:items-center lg:space-x-4 space-y-6 lg:space-y-0 bg-white rounded-3xl w-full">
