@@ -40,6 +40,7 @@ import IconLFAdvogada from "../IconLF/IconLFAdvogada";
 import IconLFSeguros from "../IconLF/IconLFSeguros";
 import IconLFDiversos from "../IconLF/IconLFDiversos";
 import InfoTip from "@/Components/InfoTip";
+import { formatMoneyPt, formatPercentPt } from "@/lib/formatPt";
 
 /**
  * LF-1376 — o que cada número deste separador conta, lido em
@@ -153,7 +154,7 @@ export default function ExpensesDashboard({ resultados }) {
                                     </p>
                                     <p className="text-xs pt-2 break-words">{item.text}</p>
                                     <p className="font-black text-lg sm:text-xl md:text-2xl pb-2 text-primary break-words">
-                                        {item.value}€
+                                        {formatMoneyPt(item.value)}
                                     </p>
                                 </div>
                             </div>
@@ -164,22 +165,22 @@ export default function ExpensesDashboard({ resultados }) {
                 <div className={"w-full xl:w-1/2 p-4 sm:p-6 bg-white rounded-2xl"}>
                     <NumberCard title="Total de Gastos deste Mês" hint={HINTS.totalGastos}>
                         <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
-                            {totalGastos.toLocaleString("de-DE")}€
+                            {formatMoneyPt(totalGastos)}
                         </p>
                         {variacaoGastos !== 0 && (
                             <p className={`${variacaoGastos > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs pl-4 relative`}>
-                                <IoCaretUpOutline className="absolute left-0" /> {Math.abs(variacaoGastos)}%
+                                <IoCaretUpOutline className="absolute left-0" /> {formatPercentPt(Math.abs(variacaoGastos))}
                                 vs mês passado
                             </p>
                         )}
                     </NumberCard>
                     <NumberCard title="Total de Entradas deste Mês" hint={HINTS.totalEntradas}>
                         <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
-                            {totalEntradas.toLocaleString("de-DE")}€
+                            {formatMoneyPt(totalEntradas)}
                         </p>
                         {variacaoEntradas !== 0 && (
                             <p className={`${variacaoEntradas > 0 ? 'text-green-600' : 'text-red-600'} pb-2 text-xs pl-4 relative`}>
-                                <IoCaretUpOutline className="absolute left-0" /> {Math.abs(variacaoEntradas)}%
+                                <IoCaretUpOutline className="absolute left-0" /> {formatPercentPt(Math.abs(variacaoEntradas))}
                                 vs mês passado
                             </p>
                         )}
@@ -200,7 +201,7 @@ export default function ExpensesDashboard({ resultados }) {
                                                 {item.text}
                                             </p>
                                             <p className="font-black text-base sm:text-lg pb-2 break-words">
-                                                {item.value}€
+                                                {formatMoneyPt(item.value)}
                                             </p>
                                         </div>
                                     </div>

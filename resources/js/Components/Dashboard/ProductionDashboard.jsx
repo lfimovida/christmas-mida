@@ -4,6 +4,7 @@ import ProductionChart from "@/Components/Dashboard/ProductionChart";
 import MonthlyProductionChart from "@/Components/Dashboard/MonthlyProductionChard";
 import CardSingle from "@/Components/Dashboard/CardSingle";
 import { IoCaretUpOutline } from "react-icons/io5";
+import { formatMoneyPt, formatNumberPt } from "@/lib/formatPt";
 
 // The ⓘ texts of this tab, in one place so docs/dashboards/administrativa.md
 // and the screen cannot drift apart (LF-1390 method). Each says WHAT is
@@ -25,7 +26,7 @@ export const HINTS = {
 };
 
 const sum = (values) => (values || []).reduce((total, value) => total + (Number(value) || 0), 0);
-const pt = (value, unit) => `${value.toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${unit}`;
+const pt = (value, unit) => (unit === "€" ? formatMoneyPt(value) : `${formatNumberPt(value, { min: 2, max: 2 })} ${unit}`);
 
 /**
  * The company-wide production tab (CEO, Financeira and, since LF-1375, the

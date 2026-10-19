@@ -137,18 +137,22 @@ class ImapClient implements MailboxSession
     private ?array $capabilityCache = null;
 
     /**
-     * Um NO ao login é uma palavra-passe recusada SÓ quando o servidor o diz
+     * Um NO ao login é uma palavra-passe recusada quando o servidor o diz
      * ([AUTHENTICATIONFAILED]/[AUTHORIZATIONFAILED]/[EXPIRED], RFC 5530) ou não
-     * diz nada. [UNAVAILABLE] («Temporary authentication failure» do Dovecot
-     * com o backend de autenticação em baixo), [SERVERBUG], [INUSE], [LIMIT]
-     * são falhas do servidor: contá-las como palavra-passe errada desligava
-     * TODAS as caixas ao fim de três tentativas e mandava a cada gestora um
-     * aviso falso.
+     * diz nada. [SERVERBUG], [INUSE], [LIMIT] são falhas do servidor: contá-las
+     * como palavra-passe errada desligava TODAS as caixas e mandava a cada
+     * gestora um aviso falso.
+     *
+     * LF-100519: [UNAVAILABLE] (Dovecot's «Temporary authentication failure»)
+     * counts as a refused login. That is the answer the poller kept retrying
+     * in October 2026 until the mail host banned the IP: to the server's
+     * fail2ban it is a failed login like any other, and treating it as a
+     * connection failure (never giving up) is what must not happen again.
      */
     public static function loginFailureKind(string $status): string
     {
         if (preg_match('/^(NO|BAD)\s+\[([A-Z-]+)/i', $status, $m)) {
-            return in_array(strtoupper($m[2]), ['AUTHENTICATIONFAILED', 'AUTHORIZATIONFAILED', 'EXPIRED'], true)
+            return in_array(strtoupper($m[2]), ['AUTHENTICATIONFAILED', 'AUTHORIZATIONFAILED', 'EXPIRED', 'UNAVAILABLE'], true)
                 ? MailboxException::AUTH
                 : MailboxException::CONNECTION;
         }

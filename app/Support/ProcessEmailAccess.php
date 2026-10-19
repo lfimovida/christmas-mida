@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\GeneralSetting;
 use App\Models\Proposal;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -26,6 +27,20 @@ use Illuminate\Database\Eloquent\Builder;
  * Um token de assunto que aponte para um processo que a dona da caixa não
  * gere NÃO entra: é assim que um assunto forjado («[LF-5001]» escrito à mão
  * por quem quer que seja) não mete um email no processo de outra gestora.
+ *
+ * LF-100454 (deploy 11) — por cima disto, uma definição de negócio:
+ * `process_email_access_roles` (Admin → Definições, «Quem vê a caixa de
+ * email»), por omissão só o CEO. Um cargo fora da lista não vê a página Email,
+ * o item do menu, o separador/as entradas de email na timeline, nem envia pela
+ * caixa dele no «Enviar email» (sai pela plataforma, como antes da caixa).
+ * A lista só pode ter cargos de self::ROLES: é um E com a regra de cima, nunca
+ * uma porta nova. O SuperAdmin fica de fora (não entra em /processos —
+ * ProcessManagementAccess — e não é mapeado para CEO aqui).
+ *
+ * A lista NÃO conta para eligible(): tirar um cargo da lista esconde a caixa,
+ * não apaga as caixas ligadas nem as credenciais (MailboxRetention::sweep);
+ * voltar a pô-lo devolve tudo como estava. O poller não lê essas caixas
+ * enquanto o cargo estiver fora (MailboxPoller::pollMailbox).
  */
 final class ProcessEmailAccess
 {
@@ -33,6 +48,15 @@ final class ProcessEmailAccess
 
     /** Cargos que gerem todos os processos (isenção do assertBankManagerProcessScope). */
     public const GLOBAL_ROLES = ['CreditManager', 'CEO'];
+
+    /** Definição «Quem vê a caixa de email» (GeneralSetting, lista de cargos). */
+    public const SETTING_KEY = 'process_email_access_roles';
+
+    /** Quem a vê quando a definição ainda não foi gravada. */
+    public const DEFAULT_ROLES = ['CEO'];
+
+    /** Cache da lista no pedido HTTP (atributo do Request). */
+    private const REQUEST_CACHE = 'process_email.visible_roles';
 
     public static function enabled(): bool
     {
@@ -42,7 +66,46 @@ final class ProcessEmailAccess
     /** Pode ligar uma caixa e abrir a caixa de email da plataforma. */
     public static function canUseMailbox(?User $user): bool
     {
-        return self::enabled() && self::eligible($user);
+        return self::enabled() && self::eligible($user) && self::roleVisible($user);
+    }
+
+    /**
+     * Os cargos que veem a caixa (a definição). Sem linha gravada, ou com um
+     * valor ilegível = DEFAULT_ROLES; uma lista vazia gravada = ninguém. Só
+     * cargos de self::ROLES contam: um nome a mais na linha não abre nada.
+     *
+     * Lida uma vez por pedido HTTP; fora de um pedido (poller, comandos,
+     * filas) lê sempre da BD — um worker de longa duração não pode ficar com
+     * uma lista antiga.
+     *
+     * @return string[]
+     */
+    public static function visibleRoles(): array
+    {
+        $request = app()->runningInConsole() || ! app()->bound('request') ? null : request();
+        if ($request && $request->attributes->has(self::REQUEST_CACHE)) {
+            return $request->attributes->get(self::REQUEST_CACHE);
+        }
+
+        $value = GeneralSetting::getValue(self::SETTING_KEY);
+        if (is_string($value)) {
+            $value = json_decode($value, true);
+        }
+        $roles = is_array($value)
+            ? array_values(array_intersect(self::ROLES, array_map('strval', $value)))
+            : self::DEFAULT_ROLES;
+
+        $request?->attributes->set(self::REQUEST_CACHE, $roles);
+
+        return $roles;
+    }
+
+    /** O cargo deste utilizador está na lista «Quem vê a caixa de email». */
+    public static function roleVisible(?User $user): bool
+    {
+        $roles = self::visibleRoles();
+
+        return $user !== null && $roles !== [] && $user->hasAnyRole($roles);
     }
 
     /**

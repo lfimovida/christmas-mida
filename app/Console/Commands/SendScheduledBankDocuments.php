@@ -151,7 +151,7 @@ class SendScheduledBankDocuments extends Command
         }
 
         if ($postponed !== []) {
-            Log::warning('Envios agendados aos bancos adiados para a próxima corrida: ' . \App\Support\MailCircuitBreaker::REASON . '.', [
+            Log::warning('Envios agendados aos bancos adiados para a próxima corrida: ' . \App\Support\MailCircuitBreaker::reason() . '.', [
                 'scheduled_ids' => $postponed,
             ]);
         }

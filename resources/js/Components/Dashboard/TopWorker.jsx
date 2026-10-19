@@ -1,3 +1,4 @@
+import { formatMoneyPt, formatNumberPt } from "@/lib/formatPt";
 // No default name or value: the mock ones ("Nome Apelido", 45789) were being
 // rendered whenever a ranking came back empty, so an empty podium read as three
 // real people with a real number.
@@ -14,7 +15,7 @@ export default function TopWorker({
     position = null,
     Avatar,
 }) {
-    const outputValue = value.toLocaleString('fr-FR')
+    const outputValue = formatNumberPt(value)
     return (
         <div>
             <div className="flex flex-col items-center">
@@ -23,7 +24,7 @@ export default function TopWorker({
                 <span className="text-accent text-xs text-center">
                     {hideValue
                         ? (position ? `${position}.º lugar` : "")
-                        : `${outputValue} ${unit}`}
+                        : (unit === "€" ? formatMoneyPt(value) : `${outputValue} ${unit}`)}
                 </span>
             </div>
         </div>

@@ -68,6 +68,39 @@ class LinkDevMailboxesTest extends TestCase
         $this->assertFalse(UserMailbox::where('user_id', $team['consultant']->id)->exists());
     }
 
+    /**
+     * LF-100519 — the server refused this password: the hourly run (and the
+     * container start) must not put the rows back to `active` with the counter
+     * at zero, nor link the same account to anyone else. A NEW password does.
+     */
+    public function test_does_not_revive_a_refused_mailbox_with_the_same_password(): void
+    {
+        $team = $this->team();
+        $this->artisan('process-email:dev-autolink')->assertSuccessful();
+        UserMailbox::query()->update(['status' => UserMailbox::STATUS_AUTH_FAILED, 'consecutive_failures' => 2, 'last_error_code' => 'auth', 'last_error_at' => now(), 'next_poll_at' => null]);
+        // Someone new to the role, without a row yet.
+        $newcomer = $this->staff('CreditTeamManager', 'nova@lfimovida.pt');
+        $before = DB::table('user_mailboxes')->orderBy('id')->get()->map(fn ($r) => (array) $r)->all();
+
+        $this->artisan('process-email:dev-autolink')
+            ->expectsOutputToContain('recusou esta palavra-passe')
+            ->assertSuccessful();
+
+        $this->assertSame($before, DB::table('user_mailboxes')->orderBy('id')->get()->map(fn ($r) => (array) $r)->all(), 'nothing touched');
+        $this->assertFalse(UserMailbox::where('user_id', $newcomer->id)->exists(), 'the same refused account is not linked to anyone else either');
+
+        config(['mail.mailers.smtp.password' => 'Pass-nova-2']);
+        $this->artisan('process-email:dev-autolink')->assertSuccessful();
+
+        $this->assertSame(4, UserMailbox::count());
+        foreach (UserMailbox::all() as $mailbox) {
+            $this->assertSame(UserMailbox::STATUS_ACTIVE, $mailbox->status);
+            $this->assertSame('Pass-nova-2', $mailbox->password);
+            $this->assertSame(0, $mailbox->consecutive_failures);
+        }
+        $this->assertTrue(UserMailbox::where('user_id', $newcomer->id)->exists());
+    }
+
     public function test_is_idempotent_and_leaves_someone_elses_mailbox_alone(): void
     {
         $team = $this->team();

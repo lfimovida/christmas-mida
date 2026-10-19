@@ -6,6 +6,7 @@ use App\Models\Commission;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionSetting;
 use App\Models\Policy;
+use App\Models\PolicyStatusHistory;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
@@ -205,15 +206,21 @@ abstract class BaseCommissionCalculator implements CommissionInterface
      * Reactivation compensation (LF-150): the net first-year devolution still
      * owed back to a commission owner for each reactivated policy.
      *
-     * For a (policy_number, commission owner) pair the net uncompensated
-     * devolution is:
-     *   SUM(total_commission of 'C' rows) - SUM(total_commission of 'R' rows)
-     * over the owner's commissions in months STRICTLY BEFORE the generation
-     * month. Rows of the generation month itself are ignored because the
-     * converter deletes-and-recreates the current month on every (re)generation,
-     * so a deterministic recompute against prior months alone is idempotent:
-     * once an 'R' has been emitted in an earlier month it cancels the prior 'C'
-     * and the net drops to zero, so no later month double-credits.
+     * LF-100262: the net owed is every prior 'C' minus every prior 'R', except
+     *   - nothing when the latest status row (timeline order: effective_date,
+     *     id) is 'active' — that is the import lifting a FALSE cancellation,
+     *     which is not a recovery, even when an older real reactivation exists;
+     *   - a 'C' clawed for a FALSE cancellation never counts: one dated (its
+     *     cancel_date, else the commission month) inside a [cancelled, active]
+     *     window of the timeline. Only those windows bound the sum: a C of an
+     *     older REAL cycle whose 'R' was never emitted (no run fell inside the
+     *     short active window) is still owed (review E of #540, MED-1);
+     *   - a 'C' dated after the month of the latest 'reactivated' row belongs
+     *     to a cycle not yet closed.
+     * Net of all R, so the order of same-day reactivations does not matter.
+     * Only months STRICTLY BEFORE the generation month are read: the converter
+     * deletes-and-recreates the current month on every (re)generation, so the
+     * recompute is idempotent — once an 'R' is emitted the net drops to zero.
      *
      * Returns [['policy' => Policy, 'net' => float], ...] for policies whose
      * net is > 0.
@@ -225,17 +232,66 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         $results = [];
 
         foreach ($reactivatedPolicies as $policy) {
-            $priorC = (float) CommissionPolicy::where('user_id', $commissionOwner->id)
-                ->where('policy_number', $policy->number)
-                ->where('status', 'C')
-                ->whereHas('commission', fn ($q) => self::scopePriorCommissionMonths($q, $month, $year))
-                ->sum('total_commission');
+            $timeline = PolicyStatusHistory::where('policy_id', $policy->id)
+                ->orderBy('effective_date')
+                ->orderBy('id')
+                ->get()
+                ->values();
 
-            $priorR = (float) CommissionPolicy::where('user_id', $commissionOwner->id)
+            if ($timeline->isEmpty() || $timeline->last()->status === 'active') {
+                continue;
+            }
+
+            $latestIndex = $timeline->keys()->filter(fn ($i) => $timeline[$i]->status === 'reactivated')->last();
+            if ($latestIndex === null) {
+                continue;
+            }
+            $upTo = $timeline[$latestIndex]->effective_date->copy()->endOfMonth();
+
+            // [cancelled, active] windows: cancellations the import lifted as false.
+            $falseWindows = [];
+            $openCancel = null;
+            foreach ($timeline as $row) {
+                if ($row->status === 'cancelled') {
+                    $openCancel = $row->effective_date->copy()->startOfDay();
+                } elseif ($row->status === 'active') {
+                    if ($openCancel !== null) {
+                        $falseWindows[] = [$openCancel, $row->effective_date->copy()->endOfDay()];
+                    }
+                    $openCancel = null;
+                } else {
+                    $openCancel = null;
+                }
+            }
+
+            $rows = fn (string $status) => CommissionPolicy::where('user_id', $commissionOwner->id)
                 ->where('policy_number', $policy->number)
-                ->where('status', 'R')
+                ->where('status', $status)
                 ->whereHas('commission', fn ($q) => self::scopePriorCommissionMonths($q, $month, $year))
-                ->sum('total_commission');
+                ->with('commission:id,month,year')
+                ->get();
+
+            $owedC = $rows('C')->filter(function ($row) use ($falseWindows, $upTo) {
+                $date = $row->cancel_date
+                    ? Carbon::parse($row->cancel_date)->startOfDay()
+                    : Carbon::create((int) $row->commission->year, (int) $row->commission->month, 1);
+                if ($date->gt($upTo)) {
+                    return false;
+                }
+                foreach ($falseWindows as [$from, $to]) {
+                    if ($date->betweenIncluded($from, $to)) {
+                        return false;
+                    }
+                }
+
+                return true;
+            });
+            if ($owedC->isEmpty()) {
+                continue;
+            }
+
+            $priorC = (float) $owedC->sum('total_commission');
+            $priorR = (float) $rows('R')->sum('total_commission');
 
             $net = round($priorC - $priorR, 2);
             if ($net > 0) {

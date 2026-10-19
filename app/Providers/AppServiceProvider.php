@@ -10,6 +10,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\Event;
+use App\Support\Capabilities\CapabilityCatalogue;
 use App\Support\MarketingTagsGuard;
 use App\Support\QueueWorkerGuard;
 use Illuminate\Foundation\Console\AboutCommand;
@@ -52,9 +53,10 @@ class AppServiceProvider extends ServiceProvider
 
         // LF-100372 — as caixas de email das gestoras lêem-se por IMAP; os
         // testes do poller trocam o conector por um falso.
+        // LF-100519: inside the global cap on failed logins per mail host.
         $this->app->bind(
             \App\Services\ProcessEmail\MailboxConnector::class,
-            \App\Services\ProcessEmail\ImapConnector::class
+            fn ($app) => new \App\Services\ProcessEmail\GuardedMailboxConnector($app->make(\App\Services\ProcessEmail\ImapConnector::class))
         );
 
         // LF-1165 — a extração da FINE partilha o provider da Mida mas NÃO o
@@ -332,9 +334,20 @@ class AppServiceProvider extends ServiceProvider
                 ->by($request->user()?->id ?: $request->ip()));
         }
 
-        // Implicitly grant "Super Admin" role all permissions
-        // This works in the app by using gate-related functions like auth()->user->can() and @can()
+        // O SuperAdmin passa em todas as habilidades FORA do catálogo de
+        // capacidades (policies: AcademyCandidatePolicy, HousePolicy;
+        // «manage mida visual assets»), como sempre passou.
+        //
+        // LF-100495 (decisão do André, 07/10): nas capacidades do catálogo
+        // responde pela sua matriz, como qualquer outro papel. O CapabilitiesSeeder
+        // dá-lhe o que as rotas lhe dão hoje; sem esta exceção, trocar um
+        // `role:CEO|FinancialDirector` por `can:` abria-lhe comissões,
+        // processos, o painel da equipa…
         Gate::before(function ($user, $ability) {
+            if (CapabilityCatalogue::describe((string) $ability) !== null) {
+                return null;
+            }
+
             return $user->hasRole('SuperAdmin') ? true : null;
         });
 
