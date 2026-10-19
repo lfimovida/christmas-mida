@@ -41,7 +41,28 @@ class FinancingType
         // test_the_php_and_js_financing_type_lists_agree fails if they drift.
         'Crédito Pessoal'      => 'Crédito Pessoal (Novo Banco)',
         'Crédito ao Consumo'   => 'Crédito ao Consumo (Empresarial)',
+        // LF-1494: company credit secured by a mortgage. A different product
+        // from «Crédito ao Consumo (Empresarial)», which is unsecured.
+        'Crédito Empresarial'  => 'Crédito Empresarial (Hipotecário)',
     ];
+
+    /**
+     * Types whose client is a company (LF-1494): the process carries the
+     * company's name, NIF and email, and its account holders are the managing
+     * partners (sócios-gerentes), as many as the company has. Each partner
+     * signs their own RGPD consent, which names the company.
+     */
+    public const COMPANY = ['Crédito Empresarial'];
+
+    /**
+     * Types offered only on the back office, and only to the credit-management
+     * roles (LF-1494: there is no agent proposal for it yet). Not on the public
+     * financing form, the emission wizard or Mida, which keep their own lists.
+     */
+    public const BACK_OFFICE_ONLY = ['Crédito Empresarial'];
+
+    /** The roles that may pick a BACK_OFFICE_ONLY type: GC, SGC and CEO. */
+    public const BACK_OFFICE_ROLES = ['CreditManager', 'CreditTeamManager', 'CEO'];
 
     /**
      * How to write a stored financing type on screen.
@@ -91,5 +112,21 @@ class FinancingType
     public static function involvesProperty(?string $value): bool
     {
         return ! in_array(trim((string) $value), self::WITHOUT_PROPERTY, true);
+    }
+
+    /** Is this a company financing type (company data + managing partners)? */
+    public static function isCompany(?string $value): bool
+    {
+        return in_array(trim((string) $value), self::COMPANY, true);
+    }
+
+    /** May a user with this role pick this type? */
+    public static function offeredToRole(?string $value, ?string $role): bool
+    {
+        if (! in_array(trim((string) $value), self::BACK_OFFICE_ONLY, true)) {
+            return true;
+        }
+
+        return in_array($role, self::BACK_OFFICE_ROLES, true);
     }
 }

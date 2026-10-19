@@ -183,7 +183,7 @@ class EmailNotificationService
             }
 
             if ($skippedDown > 0) {
-                Log::warning("Email notification '{$typeKey}' not attempted: " . \App\Support\MailCircuitBreaker::REASON, [
+                Log::warning("Email notification '{$typeKey}' not attempted: " . \App\Support\MailCircuitBreaker::reason(), [
                     'related_type' => $relatedModel ? class_basename($relatedModel) : null,
                     'related_id' => $relatedModel?->getKey(),
                     'recipients' => $skippedDown,

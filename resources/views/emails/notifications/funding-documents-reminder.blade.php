@@ -18,7 +18,7 @@
 
 @section('content')
     @php
-        $financingType = !empty($data['financing_type']) ? $data['financing_type'] : 'Análise de Crédito';
+        $financingType = \App\Support\FinancingType::labelOrGeneric($data['financing_type'] ?? null, 'Análise de Crédito');
         $uploadUrl     = $data['upload_url'] ?? '#';
         $daysLeft      = $data['days_left'] ?? null;
         $reminderDay   = (int) ($data['reminder_day'] ?? 0);

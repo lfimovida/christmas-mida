@@ -53,14 +53,20 @@ final class ProcessClientEmailService
      * existir) e o consultor responsável — o mesmo «consultor» das notas
      * (atribuído, ou o criador sem ninguém atribuído).
      *
+     * LF-1494: a company process offers every managing partner, as holder1,
+     * holder2, holder3… («Sócio-gerente N»), in the order the process page
+     * numbers them. A private-person process keeps holder1/holder2.
+     *
      * @return array{holder1: ?array, holder2: ?array, consultant: ?array}
      */
     public static function recipientOptions(Proposal $proposal): array
     {
         $proposal->loadProposalDetails();
-        $holders = collect($proposal->proposalDetails?->accountHolders ?? []);
-        $first = $holders->firstWhere('first_holder', true) ?? $holders->first();
-        $second = $holders->first(fn ($h) => ! $first || (int) $h->id !== (int) $first->id);
+        $holders = collect($proposal->proposalDetails?->accountHolders ?? [])
+            ->sortBy([['first_holder', 'desc'], ['id', 'asc']])->values();
+        $isCompany = \App\Support\FinancingType::isCompany($proposal->proposalDetails?->financing_type);
+        $first = $holders->first();
+        $second = $holders->get(1);
 
         $holderRow = fn (?AccountHolder $h, string $label) => $h ? [
             'id' => $h->id,
@@ -72,9 +78,17 @@ final class ProcessClientEmailService
         $proposal->loadMissing('creator', 'assignee');
         $consultant = $proposal->assignee ?? $proposal->creator;
 
-        return [
-            'holder1' => $holderRow($first, '1.º titular'),
-            'holder2' => $holderRow($second, '2.º titular'),
+        $options = [
+            'holder1' => $holderRow($first, $isCompany ? 'Sócio-gerente 1' : '1.º titular'),
+            'holder2' => $holderRow($second, $isCompany ? 'Sócio-gerente 2' : '2.º titular'),
+        ];
+        if ($isCompany) {
+            foreach ($holders->slice(2)->values() as $i => $holder) {
+                $options['holder' . ($i + 3)] = $holderRow($holder, 'Sócio-gerente ' . ($i + 3));
+            }
+        }
+
+        return $options + [
             'consultant' => $consultant ? [
                 'id' => $consultant->id,
                 'label' => 'Consultor responsável',
@@ -88,8 +102,8 @@ final class ProcessClientEmailService
     public static function holderLabels(array $recipientOptions): array
     {
         $labels = [];
-        foreach (['holder1', 'holder2'] as $key) {
-            if (! empty($recipientOptions[$key]['id'])) {
+        foreach (array_keys($recipientOptions) as $key) {
+            if (preg_match('/^holder\d+$/', $key) && ! empty($recipientOptions[$key]['id'])) {
                 $labels[(int) $recipientOptions[$key]['id']] = $recipientOptions[$key]['label'];
             }
         }

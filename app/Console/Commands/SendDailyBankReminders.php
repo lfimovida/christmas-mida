@@ -192,7 +192,7 @@ class SendDailyBankReminders extends Command
         }
 
         if ($postponed !== []) {
-            Log::warning('Lembretes diários aos bancos adiados para a próxima corrida: ' . \App\Support\MailCircuitBreaker::REASON . '.', [
+            Log::warning('Lembretes diários aos bancos adiados para a próxima corrida: ' . \App\Support\MailCircuitBreaker::reason() . '.', [
                 'proposal_ids' => $postponed,
             ]);
         }

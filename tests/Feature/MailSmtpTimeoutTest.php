@@ -21,9 +21,10 @@ class MailSmtpTimeoutTest extends TestCase
 
     private function streamTimeout(object $transport): float
     {
-        // Em main o mailer smtp vem embrulhado pelo disjuntor (LF-100506); o
-        // socket vive no transporte interior.
-        while ($transport instanceof \App\Mail\Transport\CircuitBreakerTransport) {
+        // Em main o mailer smtp vem embrulhado pelo disjuntor (LF-100506) e
+        // pela guarda de logins (LF-100519); o socket vive no transporte interior.
+        while ($transport instanceof \App\Mail\Transport\CircuitBreakerTransport
+            || $transport instanceof \App\Mail\Transport\LoginGuardTransport) {
             $transport = $transport->inner();
         }
         $stream = $transport->getStream();
