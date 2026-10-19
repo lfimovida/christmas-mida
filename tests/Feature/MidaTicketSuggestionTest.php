@@ -418,23 +418,18 @@ class MidaTicketSuggestionTest extends TestCase
     public function test_manual_authored_answer_cannot_be_reused_by_automatic_publication(): void
     {
         $ticket = $this->ticket();
-        config(['mida_ticket_support.enabled' => true, 'mida_ticket_support.rules' => [[
-            'id' => 'guardar-v1', 'language' => 'pt-PT', 'categories' => ['duvida'],
-            'questions' => [$ticket->title.' '.$ticket->description], 'article_slug' => $this->article->slug,
-            'article_sha256' => hash('sha256', $this->article->body),
-        ]]]);
+        config(['mida_ticket_support.enabled' => true]);
         $manual = $this->generate($ticket);
-        $this->provider->reply = ['content' => json_encode(['classification' => 'how_to', 'sufficient_information' => true,
-            'requires_action' => false, 'cross_user_data' => false, 'outdated_or_conflicting' => false,
-            'confidence' => 'high', 'source_id' => $this->article->id]), 'tool_calls' => [], 'finish_reason' => 'stop'];
+        $this->provider->reply = $this->answer('Clique em Guardar para concluir.', $this->article->body);
 
         $automatic = app(MidaTicketSuggestionService::class)->generateAutomatically($ticket->fresh());
 
         $this->assertSame(2, $this->provider->calls);
         $this->assertSame('automatic', $automatic['mode']);
         $this->assertNotSame($manual['body'], $automatic['body']);
-        $this->assertStringStartsWith('Orientação do manual:', $automatic['body']);
-        $this->assertStringContainsString($this->article->body, $automatic['body']);
+        $this->assertSame('Clique em Guardar para concluir.', $automatic['body']);
+        $this->assertSame($this->article->body, $automatic['evidence_quote']);
+        $this->assertFalse($automatic['requires_human_review']);
         $this->assertDatabaseCount('support_ticket_comments', 0);
         Notification::assertNothingSent();
     }

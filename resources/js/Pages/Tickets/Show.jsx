@@ -5,12 +5,49 @@ import TicketStatusBadge from "@/Components/Tickets/TicketStatusBadge";
 import MidaTicketSuggestion from "@/Components/Tickets/MidaTicketSuggestion";
 import { toastFlash } from "@/Components/toast";
 import { formatTicketDate, formatTicketFileSize } from "@/lib/tickets";
-import { Head, Link, useForm } from "@inertiajs/react";
+import { Head, Link, router, useForm } from "@inertiajs/react";
+import { useEffect, useRef } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+const markdownComponents = {
+    a: ({ href, children }) => {
+        const safe = typeof href === "string" && !/[\u0000-\u0020\u007f\\]/.test(href)
+            && /^(?:https?:\/\/|\/(?!\/)|#)/i.test(href);
+        if (!safe) return <span>{children}</span>;
+        const external = /^https?:\/\//i.test(href);
+        return <a href={href} className="text-accent underline underline-offset-2" {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}>{children}</a>;
+    },
+    img: () => null,
+    p: ({ children }) => <p className="my-2 first:mt-0 last:mb-0 whitespace-pre-wrap leading-relaxed">{children}</p>,
+    ul: ({ children }) => <ul className="list-disc pl-5 my-2 space-y-1">{children}</ul>,
+    ol: ({ children }) => <ol className="list-decimal pl-5 my-2 space-y-1">{children}</ol>,
+};
 
 // LF-100391 — um ticket: a descrição, a conversa e, para quem gere os
 // tickets, o estado, a atribuição e o contexto recolhido na abertura.
-export default function TicketShow({ auth, ticket, comments = [], canManage = false, statuses = {}, managers = [], midaDraftsEnabled = false, midaSuggestion = null, midaAutomation = null }) {
+export default function TicketShow({ auth, ticket, comments = [], canManage = false, statuses = {}, managers = [], midaDraftsEnabled = false, midaSuggestion = null, midaAutomation = null, midaPending = false }) {
     const reply = useForm({ body: "" });
+    const feedback = useForm({});
+    const feedbackPending = useRef(false);
+    useEffect(() => {
+        if (!midaPending) return;
+        const interval = setInterval(() => router.reload({
+            only: ["ticket", "comments", "midaAutomation", "midaPending"],
+        }), 5000);
+        return () => clearInterval(interval);
+    }, [ticket.id, auth.user.id, midaPending]);
+
+    const submitFeedback = (commentId, value) => {
+        if (feedbackPending.current) return;
+        feedbackPending.current = true;
+        feedback.transform(() => ({ comment_id: commentId, feedback: value }));
+        feedback.post(route("tickets.mida-feedback", ticket.id), {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Feedback registado."),
+            onFinish: () => { feedbackPending.current = false; },
+        });
+    };
     const manage = useForm({
         status: ticket.status,
         assigned_to: ticket.assigned_to ?? "",
@@ -91,6 +128,8 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
 
                                 <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Conversa">
                                     <h2 className="text-sm font-bold uppercase text-gray-500 mb-4">Conversa</h2>
+                                    {midaPending && <p className="mb-3 text-sm text-gray-500" role="status">A MIDA está a analisar o pedido…</p>}
+                                    <InputError message={feedback.errors.feedback || feedback.errors.comment_id} />
                                     {comments.length === 0 ? (
                                         <p className="text-sm text-gray-500">Ainda sem respostas.</p>
                                     ) : (
@@ -107,8 +146,18 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                                             Estado alterado{c.status_from ? ` de ${c.status_from}` : ""} para {c.status_to}.
                                                         </p>
                                                     )}
-                                                    {c.body && <p className="whitespace-pre-wrap break-words text-gray-900">{c.body}</p>}
+                                                    {c.body && <div className="break-words text-gray-900">
+                                                        <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>{c.body}</ReactMarkdown>
+                                                    </div>}
                                                     {c.sources?.length > 0 && <p className="mt-2 text-sm text-gray-600">Fontes consultadas: {c.sources.map((source, index) => <span key={`${source.url}-${index}`}>{index > 0 && ", "}<Link href={source.url} className="font-semibold text-accent hover:underline">Manual — {source.title}</Link></span>)}</p>}
+                                                    {c.can_feedback && <div className="mt-3 space-y-2">
+                                                        <p className="text-sm font-semibold text-gray-700">Esta resposta resolveu o problema?</p>
+                                                        <div className="flex flex-wrap gap-2">
+                                                            <PrimaryButton type="button" disabled={feedback.processing} onClick={() => submitFeedback(c.id, "resolved")}>Resolveu</PrimaryButton>
+                                                            <PrimaryButton type="button" disabled={feedback.processing} onClick={() => submitFeedback(c.id, "unresolved")}>Não resolveu</PrimaryButton>
+                                                        </div>
+                                                    </div>}
+                                                    {c.feedback && <p className="mt-2 text-sm text-gray-600" role="status">{c.feedback === "resolved" ? "Indicou que esta resposta resolveu o problema." : "Indicou que não resolveu. A equipa de suporte vai continuar a análise."}</p>}
                                                 </li>
                                             ))}
                                         </ol>

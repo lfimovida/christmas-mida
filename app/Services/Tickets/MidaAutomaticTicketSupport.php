@@ -31,7 +31,7 @@ class MidaAutomaticTicketSupport
 
     public function schedule(SupportTicket $ticket): void
     {
-        if (! self::enabled()) {
+        if (! self::enabled() || $ticket->category !== 'duvida') {
             return;
         }
         $fingerprint = self::fingerprint($ticket);
@@ -65,40 +65,6 @@ class MidaAutomaticTicketSupport
                 Log::warning('MIDA ticket fallback failed', ['ticket_id' => $ticket->id, 'type' => get_class($failure)]);
             }
         }
-    }
-
-    /** Same complete request + approved live source version; confidence alone never qualifies. */
-    public static function matchingRule(SupportTicket $ticket, ?array $draft = null): ?array
-    {
-        $question = self::normalize($ticket->title.' '.$ticket->description);
-        foreach ((array) config('mida_ticket_support.rules', []) as $rule) {
-            if (! is_array($rule) || ($rule['language'] ?? null) !== 'pt-PT' || empty($rule['id'])
-                || ! in_array($ticket->category, $rule['categories'] ?? [], true)
-                || ! in_array($ticket->category, ['duvida', 'tecnico', 'problema_plataforma'], true)
-                || ! in_array($question, array_map([self::class, 'normalize'], $rule['questions'] ?? []), true)
-                || ! preg_match('/^[a-f0-9]{64}$/', $rule['article_sha256'] ?? '')) {
-                continue;
-            }
-            if ($draft !== null) {
-                if (($draft['status'] ?? '') !== 'suggested' || ($draft['classification'] ?? '') !== 'how_to') {
-                    continue;
-                }
-                $source = collect($draft['sources'])->firstWhere('id', $draft['selected_source_id']);
-                if (! $source || $source['slug'] !== ($rule['article_slug'] ?? null)
-                    || ! hash_equals($rule['article_sha256'], hash('sha256', $source['content']))) {
-                    continue;
-                }
-            }
-
-            return $rule;
-        }
-
-        return null;
-    }
-
-    private static function normalize(string $text): string
-    {
-        return mb_strtolower(trim(preg_replace('/\s+/u', ' ', $text)), 'UTF-8');
     }
 
     /** Returns busy for retry. Every terminal result is durable and idempotent. */
@@ -144,11 +110,7 @@ class MidaAutomaticTicketSupport
             if (! $lock->isOwnedByCurrentProcess()) {
                 return 'busy';
             }
-            $rule = $draft['status'] === 'suggested' ? self::matchingRule($ticket, $draft) : null;
-            if ($draft['status'] === 'suggested' && ! $rule) {
-                $draft = $this->failure('automatic_ineligible');
-            }
-            DB::transaction(function () use ($id, $fingerprint, $draft, $rule, $lock) {
+            DB::transaction(function () use ($id, $fingerprint, $draft, $lock) {
                 $ticket = SupportTicket::whereKey($id)->lockForUpdate()->first();
                 if (! $ticket || ! self::enabled() || ! $lock->isOwnedByCurrentProcess()) {
                     return;
@@ -158,8 +120,7 @@ class MidaAutomaticTicketSupport
                     return;
                 }
                 // Revalidate source authorization/version immediately before any publication.
-                if ($draft['status'] === 'suggested' && ($this->suggestions->current($ticket) !== $draft
-                    || ! self::matchingRule($ticket, $draft))) {
+                if ($draft['status'] === 'suggested' && $this->suggestions->current($ticket) !== $draft) {
                     return;
                 }
                 $key = hash('sha256', 'mida-ticket:'.$id.':'.$fingerprint);
@@ -169,7 +130,7 @@ class MidaAutomaticTicketSupport
                     $ticket->status = SupportTicket::STATUS_IN_REVIEW;
                 }
                 $provenance = ['kind' => $answer ? 'answer' : 'escalation', 'fingerprint' => $fingerprint,
-                    'rule_id' => $rule['id'] ?? null, 'classification' => $draft['classification'],
+                    'rule_id' => null, 'classification' => $draft['classification'],
                     'status_from' => $from, 'status_to' => $ticket->status,
                     'requires_human_review' => ! $answer,
                     'body_sha256' => $answer ? hash('sha256', $draft['body']) : null,
@@ -185,7 +146,7 @@ class MidaAutomaticTicketSupport
                 }
                 $ticket->forceFill(['mida_automation' => ['state' => $answer ? 'answered' : 'escalated',
                     'fingerprint' => $fingerprint, 'reason' => $draft['reason'], 'explanation' => $answer
-                        ? 'A MIDA publicou uma orientação fundamentada numa fonte autorizada e numa regra revista.' : $draft['explanation'],
+                        ? 'A MIDA publicou uma orientação fundamentada no manual autorizado e atual.' : $draft['explanation'],
                     'provenance' => $provenance, 'completed_at' => now()->toISOString(), 'notified' => false,
                     'author_informed' => $answer || (bool) config('mida_ticket_support.inform_escalation')]])->save();
             });

@@ -1394,6 +1394,8 @@ Route::middleware('auth')->group(function () {
             ->middleware(['authz:findVisible', 'throttle:tickets-comment'])
             ->name('tickets.comment');
         Route::get('/tickets/{ticket}/anexo', [\App\Http\Controllers\SupportTicketController::class, 'attachment'])->whereNumber('ticket')->name('tickets.attachment');
+        Route::post('/tickets/{ticket}/mida-feedback', [\App\Http\Controllers\SupportTicketController::class, 'feedback'])
+            ->whereNumber('ticket')->middleware(['authz:findVisible', 'throttle:tickets-comment'])->name('tickets.mida-feedback');
     });
     Route::group(['prefix' => 'admin/tickets', 'middleware' => ['verified', 'role:SuperAdmin|CEO']], function () {
         Route::get('/', [\App\Http\Controllers\SupportTicketController::class, 'manage'])->name('admin.tickets.index');

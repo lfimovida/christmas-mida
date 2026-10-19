@@ -51,6 +51,18 @@ class MidaTicketJsonProviderTest extends TestCase
 
         $request = Http::recorded()[0][0];
         $this->assertSame(['type' => 'json_object'], $request->data()['response_format']);
+        $this->assertSame(700, $request->data()['max_tokens']);
+        Http::assertSentCount(1);
+    }
+
+    public function test_ticket_provider_respects_a_lower_configured_token_budget(): void
+    {
+        config(['services.mida.max_tokens' => 500]);
+        Http::fake([self::URL => Http::response($this->ok())]);
+
+        $this->ticketProvider()->chat([['role' => 'user', 'content' => 'devolve JSON']]);
+
+        $this->assertSame(500, Http::recorded()[0][0]->data()['max_tokens']);
         Http::assertSentCount(1);
     }
 

@@ -27,8 +27,7 @@ class MidaManualService
     public function __construct(
         private readonly MidaEmbedder $embedder,
         private readonly MidaDocumentChunker $chunker,
-    ) {
-    }
+    ) {}
 
     /**
      * (Re)build the retrieval chunks for a single article.
@@ -147,6 +146,29 @@ class MidaManualService
 
         $topK = $topK ?? (int) config('services.mida.manual.top_k', 4);
         $minScore = $minScore ?? (float) config('services.mida.manual.min_score', 0.25);
+        $roleNames = array_values(array_filter($userRoleNames));
+        $chunks = ManualArticleChunk::with('article.roles')
+            ->whereNotNull('embedding')
+            // Defence in depth: never surface a chunk whose article has since
+            // been unpublished or excluded (stale rows from before Mida off).
+            ->whereHas('article', fn ($q) => $q
+                ->where('status', 'published')
+                ->where('include_in_mida', true))
+            ->get()
+            ->filter(function (ManualArticleChunk $chunk) use ($roleNames) {
+                $article = $chunk->article;
+                if (! $article) {
+                    return false;
+                }
+                if ($article->is_general || array_intersect(ManualArticle::PRIVILEGED_ROLES, $roleNames) !== []) {
+                    return true;
+                }
+
+                return array_intersect($article->roles->pluck('name')->all(), $roleNames) !== [];
+            });
+        if ($chunks->isEmpty()) {
+            return [];
+        }
 
         try {
             $queryVector = $this->embedder->embedOne($query);
@@ -166,27 +188,7 @@ class MidaManualService
             return [];
         }
 
-        $roleNames = array_values(array_filter($userRoleNames));
-
-        return ManualArticleChunk::with('article.roles')
-            ->whereNotNull('embedding')
-            // Defence in depth: never surface a chunk whose article has since
-            // been unpublished or excluded (stale rows from before Mida off).
-            ->whereHas('article', fn ($q) => $q
-                ->where('status', 'published')
-                ->where('include_in_mida', true))
-            ->get()
-            ->filter(function (ManualArticleChunk $chunk) use ($roleNames) {
-                $article = $chunk->article;
-                if (! $article) {
-                    return false;
-                }
-                if ($article->is_general) {
-                    return true;
-                }
-
-                return array_intersect($article->roles->pluck('name')->all(), $roleNames) !== [];
-            })
+        return $chunks
             ->map(function (ManualArticleChunk $chunk) use ($queryVector, $queryNorm) {
                 $article = $chunk->article;
                 $score = $this->cosine($queryVector, $queryNorm, $chunk->embedding ?? []);
@@ -196,7 +198,7 @@ class MidaManualService
                     'slug' => $article->slug,
                     'content' => $chunk->content,
                     'score' => $score,
-                    'citation' => 'Manual: ' . $article->title,
+                    'citation' => 'Manual: '.$article->title,
                 ];
             })
             ->filter(fn (array $r) => $r['score'] >= $minScore)
@@ -222,7 +224,7 @@ class MidaManualService
         $summary = trim((string) ($article->summary ?? ''));
         $body = trim((string) ($article->body ?? ''));
 
-        $context = trim($title . ($summary !== '' ? "\n" . $summary : ''));
+        $context = trim($title.($summary !== '' ? "\n".$summary : ''));
 
         // No body: index the title + summary as a single chunk.
         if ($body === '') {
@@ -248,9 +250,9 @@ class MidaManualService
         return array_map(function (array $c) use ($context) {
             $heading = $c['heading'] ?? null;
             $embed = trim(
-                $context . "\n"
-                . ($heading ? $heading . "\n" : '')
-                . $c['content']
+                $context."\n"
+                .($heading ? $heading."\n" : '')
+                .$c['content']
             );
 
             return [

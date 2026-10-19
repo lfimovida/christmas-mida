@@ -182,10 +182,14 @@ class SupportTicketController extends Controller
                 'is_mida' => $c->mida_key !== null,
                 'provenance' => $canManage ? $c->mida_provenance : null,
                 'sources' => $this->midaSourceLinks($c, $user),
+                'can_feedback' => (int) $ticket->user_id === (int) $user->id && $this->acceptsMidaFeedback($ticket, $c),
+                'feedback' => ($ticket->mida_automation['feedback']['comment_id'] ?? null) === $c->id
+                    ? $ticket->mida_automation['feedback']['value'] : null,
                 'is_author' => (int) $c->user_id === (int) $ticket->user_id,
                 'created_at' => $c->created_at?->toIso8601String(),
             ])->values(),
             'canManage' => $canManage,
+            'midaPending' => ($ticket->mida_automation['state'] ?? null) === 'queued' && MidaAutomaticTicketSupport::enabled(),
             'statuses' => SupportTicket::STATUSES,
             'midaDraftsEnabled' => MidaTicketSuggestionService::available($user, $request),
             'midaSuggestion' => MidaTicketSuggestionService::available($user, $request)
@@ -216,6 +220,68 @@ class SupportTicketController extends Controller
 
             return ['title' => $article->title, 'url' => route('manual.show', $article->slug)];
         })->filter()->values()->all();
+    }
+
+    private function acceptsMidaFeedback(SupportTicket $ticket, SupportTicketComment $comment): bool
+    {
+        return ($ticket->mida_automation['state'] ?? null) === 'answered'
+            && empty($ticket->mida_automation['feedback'])
+            && in_array($ticket->status, [SupportTicket::STATUS_OPEN, SupportTicket::STATUS_IN_REVIEW], true)
+            && $comment->mida_key !== null && ($comment->mida_provenance['kind'] ?? null) === 'answer'
+            && ($comment->mida_provenance['fingerprint'] ?? null) === ($ticket->mida_automation['fingerprint'] ?? null)
+            && ! $ticket->comments()->where('id', '>', $comment->id)->exists();
+    }
+
+    public function feedback(Request $request, int $ticket): RedirectResponse
+    {
+        $user = $request->user();
+        $ticket = $this->findVisible($ticket, $user);
+        abort_unless((int) $ticket->user_id === (int) $user->id, 403);
+        $validated = $request->validate([
+            'comment_id' => ['required', 'integer'],
+            'feedback' => ['required', Rule::in(['resolved', 'unresolved'])],
+        ]);
+
+        $changed = DB::transaction(function () use ($ticket, $user, $validated) {
+            $ticket = SupportTicket::whereKey($ticket->id)->lockForUpdate()->firstOrFail();
+            abort_unless((int) $ticket->user_id === (int) $user->id, 404);
+            $audit = $ticket->mida_automation;
+            $previous = $audit['feedback'] ?? null;
+            if ($previous && $previous['comment_id'] === (int) $validated['comment_id']
+                && $previous['value'] === $validated['feedback']) {
+                return false;
+            }
+            $comment = $ticket->comments()->whereKey($validated['comment_id'])->first();
+            if (! $comment || ! $this->acceptsMidaFeedback($ticket, $comment)) {
+                throw ValidationException::withMessages(['feedback' => 'Esta resposta já não aceita feedback.']);
+            }
+            $resolved = $validated['feedback'] === 'resolved';
+            $from = $ticket->status;
+            $ticket->status = $resolved ? SupportTicket::STATUS_RESOLVED : SupportTicket::STATUS_IN_REVIEW;
+            $ticket->resolved_at = $resolved ? now() : null;
+            $audit['feedback'] = ['value' => $validated['feedback'], 'comment_id' => $comment->id,
+                'user_id' => $user->id, 'created_at' => now()->toISOString()];
+            if (! $resolved) {
+                $audit['state'] = 'escalated';
+                $audit['reason'] = 'author_unresolved';
+                $audit['explanation'] = 'O autor indicou que a resposta da MIDA não resolveu. A equipa humana deve continuar.';
+            }
+            $ticket->forceFill(['mida_automation' => $audit])->save();
+            $ticket->comments()->create(['user_id' => $user->id,
+                'body' => $resolved ? 'A resposta da MIDA resolveu o problema.' : 'A resposta da MIDA não resolveu o problema. Solicito apoio humano.',
+                'status_from' => $from !== $ticket->status ? $from : null,
+                'status_to' => $from !== $ticket->status ? $ticket->status : null]);
+            if (! $resolved) {
+                SupportTicketReplyNotifier::notifySupport($ticket, $audit['fingerprint'].':feedback');
+            }
+
+            return true;
+        });
+        if ($changed) {
+            self::syncAfterResponse($ticket->fresh());
+        }
+
+        return redirect()->back()->with('success', 'Feedback registado.');
     }
 
     /** An internal suggestion; no comment, notification, assignment or ProjectsTasks sync. */

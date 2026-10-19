@@ -5,12 +5,15 @@ namespace Tests\Feature;
 use App\Jobs\AnalyzeSupportTicket;
 use App\Models\GeneralSetting;
 use App\Models\ManualArticle;
+use App\Models\ManualArticleChunk;
 use App\Models\Proposal;
 use App\Models\Role;
 use App\Models\SupportTicket;
 use App\Models\User;
 use App\Notifications\SupportTicketSiteAlertNotification;
 use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaDocumentChunker;
+use App\Services\Mida\MidaEmbedder;
 use App\Services\Mida\MidaManualService;
 use App\Services\RgpdConsentWithdrawalService;
 use App\Services\Tickets\MidaAutomaticTicketSupport;
@@ -87,7 +90,7 @@ class MidaAutomaticTicketSupportTest extends TestCase
                     throw $this->reply;
                 }
 
-                return $this->reply ?? ['content' => json_encode(['classification' => 'how_to', 'sufficient_information' => true, 'requires_action' => false, 'cross_user_data' => false, 'outdated_or_conflicting' => false, 'confidence' => 'high', 'source_id' => $this->sourceId]), 'tool_calls' => [], 'finish_reason' => 'stop'];
+                return $this->reply ?? ['content' => json_encode(['classification' => 'how_to', 'sufficient_information' => true, 'requires_action' => false, 'cross_user_data' => false, 'outdated_or_conflicting' => false, 'confidence' => 'high', 'source_id' => $this->sourceId, 'answer' => 'Clique em Guardar para concluir.', 'evidence_quote' => 'Clique em Guardar para concluir.']), 'tool_calls' => [], 'finish_reason' => 'stop'];
             }
 
             public function name(): string
@@ -100,7 +103,6 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $this->article = ManualArticle::create(['slug' => 'guardar', 'title' => 'Guardar', 'category' => 'Geral', 'body' => 'Clique em Guardar para concluir.', 'status' => 'published', 'include_in_mida' => true, 'is_general' => false]);
         $this->article->roles()->attach(Role::where('name', 'Consultant')->first());
         $this->provider->sourceId = $this->article->id;
-        config(['mida_ticket_support.rules' => [['id' => 'guardar-v1', 'categories' => ['duvida'], 'questions' => ['Como guardar? Como guardo uma alteração?'], 'article_slug' => 'guardar', 'article_sha256' => hash('sha256', trim($this->article->body)), 'language' => 'pt-PT']]]);
     }
 
     private function ticket(array $extra = []): SupportTicket
@@ -148,7 +150,8 @@ class MidaAutomaticTicketSupportTest extends TestCase
 
     public function test_store_and_job_complete_the_human_escalation_path_without_a_manager_click(): void
     {
-        $this->actingAs($this->author)->post(route('tickets.store'), ['category' => 'problema_plataforma',
+        $this->manual->shouldReceive('search')->andReturn([]);
+        $this->actingAs($this->author)->post(route('tickets.store'), ['category' => 'duvida',
             'title' => 'Erro inesperado', 'description' => 'A plataforma apresenta um erro.'])->assertRedirect();
         $ticket = SupportTicket::latest('id')->firstOrFail();
         $this->assertSame(0, $this->provider->calls);
@@ -161,7 +164,8 @@ class MidaAutomaticTicketSupportTest extends TestCase
 
     public function test_unassigned_escalation_is_visible_in_manager_queue_and_keeps_reason(): void
     {
-        $ticket = $this->ticket(['category' => 'problema_plataforma']);
+        $this->manual->shouldReceive('search')->andReturn([]);
+        $ticket = $this->ticket();
         $this->runAutomatic($ticket);
         $this->assertNull($ticket->fresh()->assigned_to);
         Notification::assertSentTo($this->manager, SupportTicketSiteAlertNotification::class,
@@ -170,7 +174,7 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $this->actingAs($this->manager)->get(route('admin.tickets.index'))->assertInertia(fn (Assert $page) => $page
             ->where('tickets.data.0.id', $ticket->id)
             ->where('tickets.data.0.mida_state', 'escalated')
-            ->where('tickets.data.0.mida_explanation', MidaTicketSuggestionService::REASONS['technical_investigation']));
+            ->where('tickets.data.0.mida_explanation', MidaTicketSuggestionService::REASONS['missing_information']));
     }
 
     public function test_eligible_ticket_publishes_verified_manual_answer_and_is_idempotent(): void
@@ -214,7 +218,7 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $ticket = $this->ticket();
         $this->runAutomatic($ticket);
         $body = $ticket->comments()->first()->body;
-        $this->assertStringStartsWith("Orientação do manual:\n\n", $body);
+        $this->assertSame('Clique em Guardar para concluir.', $body);
         $this->actingAs($this->author)->get(route('tickets.show', $ticket))->assertInertia(fn (Assert $page) => $page
             ->where('comments.0.sources.0.url', route('manual.show', $this->article->slug))
             ->where('comments.0.provenance', null));
@@ -285,20 +289,27 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $this->assertSame('escalated', $ticket->fresh()->mida_automation['state']);
     }
 
-    public function test_technical_ticket_requires_an_explicit_matching_rule(): void
+    public function test_non_question_categories_never_enqueue_or_consult_the_model(): void
     {
-        $technical = $this->ticket(['category' => 'problema_plataforma', 'title' => 'Falha técnica', 'description' => 'A plataforma falha.']);
-        $support = app(MidaAutomaticTicketSupport::class);
-        $support->schedule($technical);
-        $support->process($technical->id, $technical->fresh()->mida_automation['fingerprint']);
-        $this->assertSame('escalated', $technical->fresh()->mida_automation['state']);
+        $this->manual->shouldNotReceive('search');
+        foreach (array_diff(array_keys(SupportTicket::CATEGORIES), ['duvida']) as $category) {
+            $this->actingAs($this->author)->post(route('tickets.store'), ['category' => $category,
+                'title' => 'Como guardar?', 'description' => 'Como guardo uma alteração?'])->assertRedirect();
+            $ticket = SupportTicket::latest('id')->firstOrFail();
+            $this->assertNull($ticket->mida_automation);
+            $this->assertSame(SupportTicket::STATUS_OPEN, $ticket->status);
+            $this->assertSame(0, $ticket->comments()->count());
+        }
+        Queue::assertNothingPushed();
         $this->assertSame(0, $this->provider->calls);
+        Notification::assertSentTo($this->manager, SupportTicketSiteAlertNotification::class,
+            fn ($n) => $n->event === SupportTicketSiteAlertNotification::CREATED);
     }
 
     public function test_model_vetoes_and_invalid_sources_never_publish(): void
     {
         foreach ([['confidence' => 'low'], ['requires_action' => true], ['cross_user_data' => true], ['outdated_or_conflicting' => true]] as $veto) {
-            $this->provider->reply = ['content' => json_encode(array_merge(['classification' => 'how_to', 'sufficient_information' => true, 'requires_action' => false, 'cross_user_data' => false, 'outdated_or_conflicting' => false, 'confidence' => 'high', 'source_id' => $this->article->id], $veto)), 'tool_calls' => [], 'finish_reason' => 'stop'];
+            $this->provider->reply = ['content' => json_encode(array_merge(['classification' => 'how_to', 'sufficient_information' => true, 'requires_action' => false, 'cross_user_data' => false, 'outdated_or_conflicting' => false, 'confidence' => 'high', 'source_id' => $this->article->id, 'answer' => 'Clique em Guardar para concluir.', 'evidence_quote' => $this->article->body], $veto)), 'tool_calls' => [], 'finish_reason' => 'stop'];
             $ticket = $this->ticket();
             $support = app(MidaAutomaticTicketSupport::class);
             $support->schedule($ticket);
@@ -357,20 +368,19 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $support = app(MidaAutomaticTicketSupport::class);
         $support->schedule($ticket);
 
-        return $support->process($ticket->id, $ticket->fresh()->mida_automation['fingerprint']);
+        $fp = $ticket->fresh()->mida_automation['fingerprint'] ?? null;
+
+        return $fp ? $support->process($ticket->id, $fp) : 'done';
     }
 
-    public function test_approved_simple_technical_instructions_can_answer_without_fixing_a_bug(): void
+    public function test_source_approval_cannot_enable_a_technical_category(): void
     {
-        $rules = config('mida_ticket_support.rules');
-        $rules[0]['categories'] = ['tecnico'];
-        config(['mida_ticket_support.rules' => $rules]);
         $ticket = $this->ticket(['category' => 'tecnico']);
         $this->runAutomatic($ticket);
-        $this->assertSame('answered', $ticket->fresh()->mida_automation['state']);
+        $this->assertNull($ticket->fresh()->mida_automation);
         $this->assertSame(SupportTicket::STATUS_OPEN, $ticket->fresh()->status);
-        $this->assertSame([], $this->provider->lastTools);
-        $this->assertStringNotContainsString('corrigido', $ticket->comments()->first()->body);
+        $this->assertSame(0, $this->provider->calls);
+        $this->assertSame(0, $ticket->comments()->count());
     }
 
     public function test_human_reply_or_close_during_model_call_discards_the_result(): void
@@ -425,19 +435,24 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $this->assertStringNotContainsString($this->article->body, $ticket->comments()->first()->body);
     }
 
-    public function test_unapproved_complete_question_never_qualifies_even_with_high_confidence(): void
+    public function test_free_question_requiring_an_action_is_vetoed_even_with_high_confidence(): void
     {
+        $this->provider->reply = ['content' => json_encode(['classification' => 'how_to', 'sufficient_information' => true,
+            'requires_action' => true, 'cross_user_data' => false, 'outdated_or_conflicting' => false, 'confidence' => 'high',
+            'source_id' => $this->article->id, 'answer' => $this->article->body, 'evidence_quote' => $this->article->body]),
+            'tool_calls' => [], 'finish_reason' => 'stop'];
         $ticket = $this->ticket(['description' => 'Como guardo uma alteração? E pode apagar todas as contas?']);
         $this->runAutomatic($ticket);
-        $this->assertSame('automatic_ineligible', $ticket->fresh()->mida_automation['reason']);
-        $this->assertSame(0, $this->provider->calls);
+        $this->assertSame('unauthorized_action', $ticket->fresh()->mida_automation['reason']);
+        $this->assertSame(1, $this->provider->calls);
         $this->assertStringNotContainsString($this->article->body, $ticket->comments()->first()->body);
     }
 
     public function test_escalation_preserves_responsibility_and_is_visible_without_mida_widget(): void
     {
         config(['mida_ticket_support.inform_escalation' => false]);
-        $ticket = $this->ticket(['category' => 'problema_plataforma', 'assigned_to' => $this->manager->id]);
+        $this->manual->shouldReceive('search')->andReturn([]);
+        $ticket = $this->ticket(['assigned_to' => $this->manager->id]);
         $this->runAutomatic($ticket);
         $this->assertSame($this->manager->id, (int) $ticket->fresh()->assigned_to);
         $this->assertSame(0, $ticket->comments()->count());
@@ -446,7 +461,7 @@ class MidaAutomaticTicketSupportTest extends TestCase
         Notification::assertNotSentTo($this->author, SupportTicketSiteAlertNotification::class);
         GeneralSetting::setValue('mida_visible_roles', []);
         $this->actingAs($this->manager)->get(route('admin.tickets.index'))->assertOk()->assertInertia(fn (Assert $page) => $page
-            ->where('tickets.data.0.mida_state', 'escalated')->where('tickets.data.0.mida_explanation', MidaTicketSuggestionService::REASONS['technical_investigation']));
+            ->where('tickets.data.0.mida_state', 'escalated')->where('tickets.data.0.mida_explanation', MidaTicketSuggestionService::REASONS['missing_information']));
         $this->actingAs($this->manager)->get(route('tickets.show', $ticket))->assertOk()->assertInertia(fn (Assert $page) => $page
             ->where('midaDraftsEnabled', false)->where('midaAutomation.state', 'escalated'));
     }
@@ -457,7 +472,8 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $admin->assignRole('SuperAdmin');
         // Synthetic in-app database channel only; no email/external notification channel.
         Notification::swap(new \Illuminate\Notifications\ChannelManager($this->app));
-        $ticket = $this->ticket(['category' => 'problema_plataforma']);
+        $this->manual->shouldReceive('search')->andReturn([]);
+        $ticket = $this->ticket();
         $this->runAutomatic($ticket);
         $this->assertSame(1, $this->manager->notifications()->count());
         $this->assertSame(1, $admin->notifications()->count());
@@ -619,5 +635,350 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $this->assertSame($audit, $ticket->fresh()->mida_automation);
         Queue::assertPushed(AnalyzeSupportTicket::class, 1);
         $this->assertSame(1, $ticket->comments()->count());
+    }
+
+    public function test_author_sees_answer_and_feedback_without_internal_analysis(): void
+    {
+        $ticket = $this->ticket();
+        app(MidaAutomaticTicketSupport::class)->schedule($ticket);
+        $this->actingAs($this->author)->get(route('tickets.show', $ticket))->assertInertia(fn (Assert $page) => $page
+            ->where('midaPending', true)->where('midaAutomation', null));
+        Queue::pushed(AnalyzeSupportTicket::class)->first()->handle(app(MidaAutomaticTicketSupport::class));
+        $this->get(route('tickets.show', $ticket))->assertInertia(fn (Assert $page) => $page
+            ->where('midaPending', false)->where('comments.0.body', 'Clique em Guardar para concluir.')
+            ->where('comments.0.is_mida', true)->where('comments.0.can_feedback', true)
+            ->where('comments.0.feedback', null)->where('comments.0.provenance', null));
+        $this->actingAs($this->manager)->get(route('tickets.show', $ticket))->assertInertia(fn (Assert $page) => $page
+            ->where('comments.0.can_feedback', false));
+    }
+
+    public function test_resolved_feedback_marks_resolved_without_closing_and_is_idempotent(): void
+    {
+        $ticket = $this->ticket();
+        $this->runAutomatic($ticket);
+        $payload = ['comment_id' => $ticket->comments()->first()->id, 'feedback' => 'resolved'];
+        $this->actingAs($this->author)->post(route('tickets.mida-feedback', $ticket), $payload)->assertRedirect();
+        $ticket->refresh();
+        $audit = $ticket->mida_automation;
+        $this->assertSame(SupportTicket::STATUS_RESOLVED, $ticket->status);
+        $this->assertNotNull($ticket->resolved_at);
+        $this->assertNull($ticket->closed_at);
+        $this->assertSame('resolved', $audit['feedback']['value']);
+        $this->assertSame($this->author->id, $audit['feedback']['user_id']);
+        $this->post(route('tickets.mida-feedback', $ticket), $payload)->assertRedirect();
+        $this->assertSame($audit, $ticket->fresh()->mida_automation);
+        $this->assertSame(2, $ticket->comments()->count());
+        $this->get(route('tickets.show', $ticket))->assertInertia(fn (Assert $page) => $page
+            ->where('comments.0.can_feedback', false)->where('comments.0.feedback', 'resolved'));
+    }
+
+    public function test_unresolved_feedback_hands_off_once_and_manager_can_continue(): void
+    {
+        Notification::swap(new \Illuminate\Notifications\ChannelManager($this->app));
+        $ticket = $this->ticket();
+        $this->runAutomatic($ticket);
+        $original = $ticket->comments()->first();
+        $payload = ['comment_id' => $original->id, 'feedback' => 'unresolved'];
+        $this->actingAs($this->author)->post(route('tickets.mida-feedback', $ticket), $payload)->assertRedirect();
+        $ticket->refresh();
+        $this->assertSame(SupportTicket::STATUS_IN_REVIEW, $ticket->status);
+        $this->assertSame('escalated', $ticket->mida_automation['state']);
+        $this->assertSame('author_unresolved', $ticket->mida_automation['reason']);
+        $this->assertSame(1, $this->manager->notifications()->count());
+        $this->post(route('tickets.mida-feedback', $ticket), $payload)->assertRedirect();
+        $this->assertSame(1, $this->manager->notifications()->count());
+        $support = app(MidaAutomaticTicketSupport::class);
+        $support->schedule($ticket->fresh());
+        $support->process($ticket->id, $ticket->mida_automation['fingerprint']);
+        $this->assertSame(1, $this->provider->calls);
+        $this->assertSame(2, $ticket->comments()->count());
+        $this->assertSame($original->body, $original->fresh()->body);
+        $this->assertSame($original->mida_provenance, $original->fresh()->mida_provenance);
+        $this->actingAs($this->manager)->get(route('tickets.show', $ticket))->assertInertia(fn (Assert $page) => $page
+            ->where('midaAutomation.state', 'escalated')->where('comments.0.feedback', 'unresolved'));
+        $this->post(route('tickets.comment', $ticket), ['body' => 'Vou analisar a situação.'])->assertRedirect();
+        $this->actingAs($this->author)->get(route('tickets.show', $ticket))->assertInertia(fn (Assert $page) => $page
+            ->where('comments.2.is_mida', false)->where('comments.2.body', 'Vou analisar a situação.'));
+    }
+
+    public function test_feedback_is_author_only_and_bound_to_the_original_answer(): void
+    {
+        $ticket = $this->ticket();
+        $this->runAutomatic($ticket);
+        $payload = ['comment_id' => $ticket->comments()->first()->id, 'feedback' => 'resolved'];
+        $other = User::factory()->create(['email_verified_at' => now()]);
+        $other->assignRole('Consultant');
+        $this->actingAs($other)->post(route('tickets.mida-feedback', $ticket), $payload)->assertNotFound();
+        $this->actingAs($this->manager)->post(route('tickets.mida-feedback', $ticket), $payload)->assertForbidden();
+        $this->actingAs($this->author)->post(route('tickets.mida-feedback', $ticket), [...$payload, 'comment_id' => 999999])->assertSessionHasErrors('feedback');
+        $this->post(route('tickets.mida-feedback', $ticket), [...$payload, 'feedback' => 'other'])->assertSessionHasErrors('feedback');
+        $this->assertSame(1, $ticket->comments()->count());
+        $this->assertArrayNotHasKey('feedback', $ticket->fresh()->mida_automation);
+    }
+
+    public function test_feedback_cannot_reverse_a_previous_choice_or_human_intervention(): void
+    {
+        foreach (['reply', 'close', 'resolve', 'escalation', 'feedback'] as $case) {
+            $this->provider->reply = $case === 'escalation' ? new \RuntimeException('Synthetic failure') : null;
+            $ticket = $this->ticket();
+            $this->runAutomatic($ticket);
+            $payload = ['comment_id' => $ticket->comments()->first()->id, 'feedback' => 'unresolved'];
+            if ($case === 'reply') {
+                $this->actingAs($this->manager)->post(route('tickets.comment', $ticket), ['body' => 'Análise humana.'])->assertRedirect();
+            } elseif (in_array($case, ['close', 'resolve'], true)) {
+                $ticket->update(['status' => $case === 'close' ? SupportTicket::STATUS_CLOSED : SupportTicket::STATUS_RESOLVED]);
+            } elseif ($case === 'feedback') {
+                $this->actingAs($this->author)->post(route('tickets.mida-feedback', $ticket), [...$payload, 'feedback' => 'resolved'])->assertRedirect();
+            }
+            $this->actingAs($this->author)->post(route('tickets.mida-feedback', $ticket), $payload)->assertSessionHasErrors('feedback');
+        }
+    }
+
+    public function test_kill_switch_stops_publication_during_analysis_but_preserves_feedback(): void
+    {
+        $ticket = $this->ticket();
+        $this->provider->callback = fn () => config(['mida_ticket_support.enabled' => false]);
+        $this->runAutomatic($ticket);
+        $this->assertSame(0, $ticket->comments()->count());
+        config(['mida_ticket_support.enabled' => true]);
+        $this->provider->callback = null;
+        $this->runAutomatic($ticket);
+        config(['mida_ticket_support.enabled' => false]);
+        $this->actingAs($this->author)->post(route('tickets.mida-feedback', $ticket), [
+            'comment_id' => $ticket->comments()->first()->id, 'feedback' => 'unresolved',
+        ])->assertRedirect();
+        $this->assertSame('escalated', $ticket->fresh()->mida_automation['state']);
+    }
+
+    public function test_automatic_answer_requires_verified_quote_and_full_coverage(): void
+    {
+        foreach ([['evidence_quote' => 'Uma instrução inventada.'], ['sufficient_information' => false], ['answer' => "Informação\x00inválida."], ['answer' => '<script>inseguro</script>']] as $veto) {
+            $this->provider->reply = ['content' => json_encode(array_merge(['classification' => 'how_to', 'sufficient_information' => true,
+                'requires_action' => false, 'cross_user_data' => false, 'outdated_or_conflicting' => false, 'confidence' => 'high',
+                'source_id' => $this->article->id, 'answer' => 'Clique em Guardar para concluir.', 'evidence_quote' => $this->article->body], $veto)),
+                'tool_calls' => [], 'finish_reason' => 'stop'];
+            $ticket = $this->ticket();
+            $this->runAutomatic($ticket);
+            $this->assertSame('escalated', $ticket->fresh()->mida_automation['state']);
+            $this->assertSame('escalation', $ticket->comments()->first()->mida_provenance['kind']);
+        }
+        $this->assertStringContainsString('Require FULL coverage', $this->provider->lastMessages[0]['content']);
+    }
+
+    public function test_azure_timeout_and_retry_escalate_without_repeating_the_model_call(): void
+    {
+        $this->provider->reply = new \Illuminate\Http\Client\ConnectionException('Synthetic timeout');
+        $ticket = $this->ticket();
+        $this->runAutomatic($ticket);
+        $fp = $ticket->fresh()->mida_automation['fingerprint'];
+        (new AnalyzeSupportTicket($ticket->id, $fp))->handle(app(MidaAutomaticTicketSupport::class));
+        $this->assertSame('service_failure', $ticket->fresh()->mida_automation['reason']);
+        $this->assertSame(1, $this->provider->calls);
+        $this->assertSame(1, $ticket->comments()->count());
+    }
+
+    private function decision(array $changes = []): array
+    {
+        return ['content' => json_encode(array_merge(['classification' => 'how_to', 'sufficient_information' => true,
+            'requires_action' => false, 'cross_user_data' => false, 'outdated_or_conflicting' => false, 'confidence' => 'high',
+            'source_id' => $this->article->id, 'answer' => $this->article->body, 'evidence_quote' => $this->article->body], $changes)),
+            'tool_calls' => [], 'finish_reason' => 'stop'];
+    }
+
+    private function realManualArticle(string $file, string $slug): ManualArticle
+    {
+        $body = trim((string) file_get_contents(database_path('seeders/manual/'.$file)));
+        $article = ManualArticle::create(['slug' => $slug, 'title' => $slug, 'category' => 'Geral',
+            'body' => $body, 'status' => 'published', 'include_in_mida' => true, 'is_general' => false]);
+        $article->roles()->attach(Role::where('name', 'Consultant')->first());
+
+        return $article;
+    }
+
+    private function realManualLine(string $body, string $needle): string
+    {
+        foreach (preg_split('/\R/', $body) as $line) {
+            if (str_contains($line, $needle)) {
+                return trim($line);
+            }
+        }
+        self::fail('Expected manual excerpt was not found.');
+    }
+
+    public function test_real_manual_articles_from_different_areas_can_answer_free_form_questions(): void
+    {
+        foreach ([
+            ['documentos.md', 'documentos', 'Como descarrego um ficheiro na area Documentos?'],
+            ['comissoes.md', 'comissoes', 'Onde consulto o resumo mensal das minhas comissoes?'],
+        ] as [$file, $slug, $question]) {
+            $article = $this->realManualArticle($file, $slug);
+            $excerpt = $slug === 'documentos'
+                ? $this->realManualLine($article->body, 'Clique em **Descarregar**')
+                : $this->realManualLine($article->body, 'Resumo Mensal');
+            $this->manual->shouldReceive('search')->once()->andReturn([['slug' => $slug, 'content' => $excerpt]]);
+            $this->provider->sourceId = $article->id;
+            $this->provider->reply = $this->decision(['source_id' => $article->id, 'answer' => $excerpt, 'evidence_quote' => $excerpt]);
+            $ticket = $this->ticket(['title' => $question, 'description' => $question]);
+            $this->runAutomatic($ticket);
+            $this->assertSame('answered', $ticket->fresh()->mida_automation['state']);
+            $this->assertSame($excerpt, $ticket->comments()->first()->body);
+            $payload = json_decode($this->provider->lastMessages[1]['content'], true, flags: JSON_THROW_ON_ERROR);
+            $this->assertSame(['Consultant'], $payload['authorized_role_names']);
+        }
+    }
+
+    public function test_real_long_manual_article_uses_current_verbatim_passages_only(): void
+    {
+        $body = trim((string) file_get_contents(database_path('seeders/manual/processos-de-credito.md')));
+        $this->assertGreaterThan(6000, mb_strlen($body));
+        $article = ManualArticle::create(['slug' => 'processos-de-credito', 'title' => 'Processos de Crédito',
+            'category' => 'Geral', 'body' => $body, 'status' => 'published', 'include_in_mida' => true, 'is_general' => false]);
+        $article->roles()->attach(Role::where('name', 'Consultant')->first());
+        $current = $this->realManualLine($body, 'O painel concentra');
+        $stale = 'Trecho que já não existe na versão publicada.';
+        $this->manual->shouldReceive('search')->andReturn([['slug' => $article->slug, 'content' => $stale], ['slug' => $article->slug, 'content' => $current]]);
+        $this->provider->sourceId = $article->id;
+        $this->provider->reply = $this->decision(['source_id' => $article->id, 'answer' => $current, 'evidence_quote' => $current]);
+        $ticket = $this->ticket(['title' => 'Como acompanho um processo de crédito?', 'description' => 'Onde consulto o percurso de um pedido?']);
+        $this->runAutomatic($ticket);
+        $this->assertSame('answered', $ticket->fresh()->mida_automation['state']);
+        $this->assertSame($current, $ticket->comments()->first()->body);
+        $this->assertStringNotContainsString($stale, $this->provider->lastMessages[1]['content']);
+    }
+
+    public function test_real_manual_article_is_revalidated_when_role_is_revoked_during_generation(): void
+    {
+        $article = $this->realManualArticle('documentos.md', 'documentos-revocation');
+        $excerpt = $this->realManualLine($article->body, 'Clique em **Descarregar**');
+        $this->manual->shouldReceive('search')->andReturn([['slug' => $article->slug, 'content' => $excerpt]]);
+        $this->provider->sourceId = $article->id;
+        $this->provider->reply = $this->decision(['source_id' => $article->id, 'answer' => $excerpt, 'evidence_quote' => $excerpt]);
+        $this->provider->callback = fn () => $article->roles()->detach();
+        $ticket = $this->ticket(['title' => 'Onde estão os documentos?', 'description' => 'Como acedo aos meus documentos?']);
+        $this->runAutomatic($ticket);
+        $this->assertNotSame('answered', $ticket->fresh()->mida_automation['state']);
+        $this->assertSame(0, $ticket->comments()->whereNotNull('mida_key')->count());
+    }
+
+    public function test_real_manual_article_visibility_matches_privileged_role_access(): void
+    {
+        $article = ManualArticle::create(['slug' => 'documentos-privado', 'title' => 'Documentos internos',
+            'category' => 'Geral', 'body' => trim((string) file_get_contents(database_path('seeders/manual/documentos.md'))),
+            'status' => 'published', 'include_in_mida' => true, 'is_general' => false]);
+        $article->roles()->attach(Role::where('name', 'Consultant')->first());
+        $this->author->syncRoles(['CEO']);
+        $excerpt = $this->realManualLine($article->body, 'Clique em **Descarregar**');
+        $this->manual->shouldReceive('search')->andReturn([['slug' => $article->slug, 'content' => $excerpt]]);
+        $this->provider->sourceId = $article->id;
+        $this->provider->reply = $this->decision(['source_id' => $article->id, 'answer' => $excerpt, 'evidence_quote' => $excerpt]);
+        $ticket = $this->ticket(['title' => 'Onde estão os documentos?', 'description' => 'Como acedo aos documentos?']);
+        $this->runAutomatic($ticket);
+        $this->assertSame('answered', $ticket->fresh()->mida_automation['state']);
+        $this->assertSame(1, $this->provider->calls);
+    }
+
+    public function test_free_form_wordings_use_any_authorized_published_article_without_question_exceptions(): void
+    {
+        $this->article->update(['title' => 'Acompanhar tickets',
+            'body' => 'Abra «Os meus tickets» e selecione o ticket para consultar o estado e a conversa com as respostas do suporte. Pode escrever na caixa «Responder» e selecionar «Enviar resposta» para acrescentar informação.']);
+        $this->provider->reply = $this->decision();
+        foreach ([['Como acompanhar um ticket?', 'Onde posso consultar os meus tickets e as respostas do suporte?'],
+            ['Como acrescentar informações a um ticket já criado?', 'Já abri um ticket de suporte, mas esqueci-me de mencionar alguns detalhes importantes. É possível acrescentar mais informações ao mesmo ticket sem ter de criar outro?']] as [$title, $description]) {
+            $ticket = $this->ticket(compact('title', 'description'));
+            $this->runAutomatic($ticket);
+            $this->assertSame('answered', $ticket->fresh()->mida_automation['state']);
+            $comment = $ticket->comments()->firstOrFail();
+            $this->assertSame($this->article->body, $comment->body);
+            $this->assertNull($comment->mida_provenance['rule_id']);
+            $this->assertSame($this->article->id, $comment->mida_provenance['sources'][0]['id']);
+            app(MidaAutomaticTicketSupport::class)->process($ticket->id, $ticket->fresh()->mida_automation['fingerprint']);
+            $this->assertSame(1, $ticket->comments()->count());
+        }
+        $this->assertSame(2, $this->provider->calls);
+        $this->assertStringContainsString('informações', $this->provider->lastMessages[1]['content']);
+        $this->assertStringContainsString('«Responder»', $this->provider->lastMessages[1]['content']);
+        $this->assertStringNotContainsString('\\u00', $this->provider->lastMessages[1]['content']);
+    }
+
+    public function test_unapproved_articles_cannot_enter_the_model_even_if_retrieval_returns_them(): void
+    {
+        ManualArticle::create(['slug' => 'unapproved', 'title' => 'Outro artigo', 'category' => 'Geral',
+            'body' => 'Conteúdo publicado mas não aprovado para este fluxo.', 'status' => 'published', 'include_in_mida' => false, 'is_general' => true]);
+        $this->manual->shouldReceive('search')->andReturn([['slug' => 'unapproved']]);
+        $ticket = $this->ticket();
+        $this->runAutomatic($ticket);
+        $this->assertSame('missing_information', $ticket->fresh()->mida_automation['reason']);
+        $this->assertSame([], $ticket->fresh()->mida_suggestion['sources']);
+        $this->assertSame(0, $this->provider->calls);
+    }
+
+    public function test_published_manual_search_keeps_only_authorized_articles(): void
+    {
+        $other = ManualArticle::create(['slug' => 'unapproved', 'title' => 'Outro artigo', 'category' => 'Geral',
+            'body' => 'Outro conteúdo mais próximo mas não autorizado para consultores.', 'status' => 'published', 'include_in_mida' => true, 'is_general' => false]);
+        $other->roles()->attach(Role::where('name', 'CEO')->first());
+        foreach ([[$this->article, [0.8, 0.6]], [$other, [1, 0]]] as [$article, $embedding]) {
+            ManualArticleChunk::create(['article_id' => $article->id, 'chunk_index' => 0, 'content' => $article->body,
+                'token_estimate' => 10, 'embedding' => $embedding]);
+        }
+        $embedder = Mockery::mock(MidaEmbedder::class);
+        $embedder->shouldReceive('embedOne')->twice()->andReturn([1, 0]);
+        $manual = new MidaManualService($embedder, new MidaDocumentChunker);
+        $hits = $manual->search('pergunta livre', ['Consultant'], 1, 0.5);
+        $this->assertSame(['guardar'], array_column($hits, 'slug'));
+        $this->assertSame(['unapproved'], array_column($manual->search('pergunta livre', ['CEO'], 1, 0.5), 'slug'));
+    }
+
+    public function test_empty_private_unpublished_or_unapproved_versions_skip_embeddings(): void
+    {
+        ManualArticleChunk::create(['article_id' => $this->article->id, 'chunk_index' => 0, 'content' => $this->article->body,
+            'token_estimate' => 10, 'embedding' => [1, 0]]);
+        $embedder = Mockery::mock(MidaEmbedder::class);
+        $embedder->shouldNotReceive('embedOne');
+        $manual = new MidaManualService($embedder, new MidaDocumentChunker);
+        $this->article->roles()->sync([Role::where('name', 'CEO')->first()->id]);
+        $this->assertSame([], $manual->search('pergunta livre', ['Consultant']));
+        $this->article->update(['is_general' => true, 'status' => 'draft']);
+        $this->assertSame([], $manual->search('pergunta livre', ['Consultant']));
+        $this->article->update(['status' => 'published', 'include_in_mida' => false]);
+        $this->assertSame([], $manual->search('pergunta livre', ['Consultant']));
+    }
+
+    public function test_zeta731_semantic_hit_is_not_evidence_of_a_solution(): void
+    {
+        $this->provider->reply = $this->decision(['classification' => 'unknown', 'sufficient_information' => false,
+            'confidence' => 'low', 'source_id' => null, 'answer' => '', 'evidence_quote' => '']);
+        $ticket = $this->ticket(['title' => 'Qual é o significado do código ZETA-731?',
+            'description' => 'O simulador de laboratório apresenta o código ZETA-731. Preciso de investigação humana.']);
+        $this->runAutomatic($ticket);
+        $this->assertSame('escalated', $ticket->fresh()->mida_automation['state']);
+        $this->assertSame('missing_information', $ticket->fresh()->mida_automation['reason']);
+        $this->assertSame(1, $this->provider->calls);
+        $this->assertSame('escalation', $ticket->comments()->first()->mida_provenance['kind']);
+        $this->assertStringNotContainsString('Guardar', $ticket->comments()->first()->body);
+    }
+
+    public function test_partial_and_contradictory_guidance_is_never_published_as_a_solution(): void
+    {
+        foreach ([['sufficient_information' => false], ['outdated_or_conflicting' => true]] as $veto) {
+            $this->provider->reply = $this->decision($veto);
+            $ticket = $this->ticket(['description' => 'Como guardo? E qual é o significado do código ZETA-731?']);
+            $this->runAutomatic($ticket);
+            $this->assertSame('escalated', $ticket->fresh()->mida_automation['state']);
+            $this->assertSame('escalation', $ticket->comments()->first()->mida_provenance['kind']);
+            $this->assertStringNotContainsString($this->article->body, $ticket->comments()->first()->body);
+        }
+        $this->assertStringContainsString('Require FULL coverage', $this->provider->lastMessages[0]['content']);
+        $this->assertStringNotContainsString('For partly documented questions, answer only', $this->provider->lastMessages[0]['content']);
+    }
+
+    public function test_no_approved_articles_never_queries_the_manual_or_model(): void
+    {
+        $this->article->roles()->sync([Role::where('name', 'CEO')->first()->id]);
+        $this->manual->shouldReceive('search')->andReturn([]);
+        $ticket = $this->ticket();
+        $this->runAutomatic($ticket);
+        $this->assertSame('missing_information', $ticket->fresh()->mida_automation['reason']);
+        $this->assertSame(0, $this->provider->calls);
     }
 }
