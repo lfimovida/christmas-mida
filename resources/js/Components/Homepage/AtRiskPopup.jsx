@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { usePage } from '@inertiajs/react';
 import PopupClientDetails, { ProcessLink } from './PopupClientDetails';
 import Modal from '@/Components/Modal';
+import { formatMoneyPt, pluralise } from "@/lib/formatPt";
 
 // Pop-up de prioridade alta: apólices em risco de cancelamento por atraso de
 // pagamento. Cinco níveis de gravidade, cada um com o seu design/mensagem:
@@ -27,11 +28,7 @@ import Modal from '@/Components/Modal';
 
 const eur = (v) => {
     if (v === null || v === undefined || v === '') return '—';
-    try {
-        return new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(Number(v));
-    } catch {
-        return `${v} €`;
-    }
+    return formatMoneyPt(v);
 };
 
 // Configuração visual + textual por nível.
@@ -234,7 +231,7 @@ export default function AtRiskPopup() {
                     className="flex min-h-0 flex-1 flex-col px-5 sm:px-10 py-8 sm:py-10 text-center text-neutral-900"
                     style={{ background: LIST_BACKGROUND }}
                 >
-                    <p className="text-base sm:text-lg font-semibold text-neutral-600">{pending.length} apólices</p>
+                    <p className="text-base sm:text-lg font-semibold text-neutral-600">{pluralise(pending.length, "apólice", "apólices")}</p>
                     <h2 id="at-risk-popup-title" ref={titleRef} tabIndex={-1} className="mt-1 text-3xl sm:text-4xl font-black leading-tight outline-none">Clientes em risco</h2>
                     <p className="mt-2 text-sm text-neutral-700 max-w-md mx-auto">
                         Apólices da sua carteira com atraso de pagamento, em anulação ou canceladas.

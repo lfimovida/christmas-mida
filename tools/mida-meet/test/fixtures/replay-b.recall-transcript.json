@@ -1,0 +1,190 @@
+[
+ {
+  "participant": {
+   "id": 1,
+   "name": "Carla Beta"
+  },
+  "words": [
+   {
+    "text": "Boa",
+    "start_timestamp": {
+     "relative": 0.1
+    }
+   },
+   {
+    "text": "tarde,",
+    "start_timestamp": {
+     "relative": 0.12000000000000001
+    }
+   },
+   {
+    "text": "reunião",
+    "start_timestamp": {
+     "relative": 0.14
+    }
+   },
+   {
+    "text": "Beta",
+    "start_timestamp": {
+     "relative": 0.16
+    }
+   },
+   {
+    "text": "sobre",
+    "start_timestamp": {
+     "relative": 0.18
+    }
+   },
+   {
+    "text": "crédito",
+    "start_timestamp": {
+     "relative": 0.2
+    }
+   },
+   {
+    "text": "habitação.",
+    "start_timestamp": {
+     "relative": 0.22
+    }
+   }
+  ]
+ },
+ {
+  "participant": {
+   "id": 2,
+   "name": "Duarte Beta"
+  },
+  "words": [
+   {
+    "text": "Mida,",
+    "start_timestamp": {
+     "relative": 0.8018750000000004
+    }
+   },
+   {
+    "text": "silêncio.",
+    "start_timestamp": {
+     "relative": 0.8218750000000005
+    }
+   }
+  ]
+ },
+ {
+  "participant": {
+   "id": 1,
+   "name": "Carla Beta"
+  },
+  "words": [
+   {
+    "text": "Ficou",
+    "start_timestamp": {
+     "relative": 1.502625000000001
+    }
+   },
+   {
+    "text": "decidido",
+    "start_timestamp": {
+     "relative": 1.522625000000001
+    }
+   },
+   {
+    "text": "que",
+    "start_timestamp": {
+     "relative": 1.542625000000001
+    }
+   },
+   {
+    "text": "o",
+    "start_timestamp": {
+     "relative": 1.562625000000001
+    }
+   },
+   {
+    "text": "processo",
+    "start_timestamp": {
+     "relative": 1.582625000000001
+    }
+   },
+   {
+    "text": "Beta",
+    "start_timestamp": {
+     "relative": 1.602625000000001
+    }
+   },
+   {
+    "text": "fecha",
+    "start_timestamp": {
+     "relative": 1.622625000000001
+    }
+   },
+   {
+    "text": "em",
+    "start_timestamp": {
+     "relative": 1.6426250000000011
+    }
+   },
+   {
+    "text": "novembro.",
+    "start_timestamp": {
+     "relative": 1.662625000000001
+    }
+   }
+  ]
+ },
+ {
+  "participant": {
+   "id": 2,
+   "name": "Duarte Beta"
+  },
+  "words": [
+   {
+    "text": "Mida,",
+    "start_timestamp": {
+     "relative": 2.2045625000000015
+    }
+   },
+   {
+    "text": "qual",
+    "start_timestamp": {
+     "relative": 2.2245625000000016
+    }
+   },
+   {
+    "text": "é",
+    "start_timestamp": {
+     "relative": 2.2445625000000016
+    }
+   },
+   {
+    "text": "o",
+    "start_timestamp": {
+     "relative": 2.2645625000000016
+    }
+   },
+   {
+    "text": "prazo",
+    "start_timestamp": {
+     "relative": 2.2845625000000016
+    }
+   },
+   {
+    "text": "do",
+    "start_timestamp": {
+     "relative": 2.3045625000000016
+    }
+   },
+   {
+    "text": "processo",
+    "start_timestamp": {
+     "relative": 2.3245625000000016
+    }
+   },
+   {
+    "text": "Beta?",
+    "start_timestamp": {
+     "relative": 2.3445625000000017
+    }
+   }
+  ]
+ }
+]

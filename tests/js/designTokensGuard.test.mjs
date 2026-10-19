@@ -147,7 +147,22 @@ test('resources/js segue a paleta e as formas da proposta, e não tem overlays f
         for (const v of violations(readFileSync(f, 'utf8'), rel)) all.push(`${rel}:${v.line} [${v.rule}] ${v.text}`);
     }
     const why = RULES.map((r) => `  ${r.id}: ${r.why}`).join('\n');
-    assert.deepEqual(all, [], `\n${all.join('\n')}\n\nRegras (LF-100369, DESIGN-proposta):\n${why}`);
+    // Código do main posterior a 07/10 que este PR não re-estiliza (ver o
+    // _comment do ficheiro): sai da conta por ficheiro+regra+texto, sem a
+    // linha (que muda a cada edição). Multiconjunto: duas ocorrências iguais
+    // precisam de duas entradas.
+    const baseline = JSON.parse(readFileSync(join(here, 'fixtures', 'designTokensGuard.main-baseline.json'), 'utf8')).entries;
+    const left = new Map();
+    for (const b of baseline) left.set(b, (left.get(b) || 0) + 1);
+    const fresh = [];
+    for (const a of all) {
+        const key = a.replace(/^([^:]+):\d+ /, '$1 ');
+        if (left.get(key) > 0) left.set(key, left.get(key) - 1);
+        else fresh.push(a);
+    }
+    const stale = [...left].filter(([, n]) => n > 0).map(([k]) => k);
+    assert.deepEqual(fresh, [], `\n${fresh.join('\n')}\n\nRegras (LF-100369, DESIGN-proposta):\n${why}`);
+    assert.deepEqual(stale, [], `Já não existem: apaga-as de tests/js/fixtures/designTokensGuard.main-baseline.json\n${stale.join('\n')}`);
 });
 
 // ── Variantes do Button que existem (revisão rev-a do PR 2) ─────────────────

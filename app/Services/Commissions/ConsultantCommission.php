@@ -894,6 +894,21 @@ class ConsultantCommission implements CommissionInterface
     }
 
 
+    /**
+     * Só a produção própria do mês (P): apólices novas, estornos e reposições,
+     * às taxas de consultor. Sem verificar/gravar o desbloqueio de carteira nem
+     * calcular a carteira — para quem é pago «como agente» noutro papel
+     * (Coordenador Nacional, LF-1470).
+     */
+    public function personalProductionSummary(): InsuranceCommissionDetail
+    {
+        $this->calculateTotalToReceiveInMonth();
+        $this->calculateTotalCancelledInMonth();
+        $this->calculateReversalsForReactivatedInMonth();
+
+        return $this->commissionsSummary->getPersonal();
+    }
+
     public function calculate()
     {
         $walletUnlockVerifier = new ConsultantWalletUnlock(

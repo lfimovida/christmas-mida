@@ -792,6 +792,15 @@ Route::middleware('auth')->group(function () {
             ->middleware('throttle:process-notes')
             ->name('process.add-note');
 
+        // LF-1478 (fase 1) — «Chamada Zoom» / «Relatório Zoom»: regista o pedido
+        // como nota interna de texto fixo. Mesma autorização e mesmo limite de
+        // «Criar nota».
+        Route::post('/{id}/zoom-pedido', [\App\Http\Controllers\ProcessManagementController::class, 'requestZoom'])
+            ->whereNumber('id')
+            ->middleware('authz:canEditProposal')
+            ->middleware('throttle:process-notes')
+            ->name('process.zoom-request');
+
         // LF-1459 — «Enviar email ao cliente» (cartão das notas): o estado do
         // compositor e o envio, com anexos. Autorização no controlador
         // (canWriteToClient + a regra dos documentos para os anexos).
@@ -812,8 +821,31 @@ Route::middleware('auth')->group(function () {
         // caixa @lfimovida.pt; os emails de um processo aparecem no detalhe e
         // na caixa inteligente. Autorização no controlador (ProcessEmailAccess:
         // a regra dos Bancos Mutuantes), declarada aqui por nome.
-        Route::get('/email', [\App\Http\Controllers\ProcessEmailController::class, 'inbox'])
+        // LF-100454 — a página Email é a caixa de email de cada gestora: todos
+        // os emails da caixa ligada (MailboxController; só os DELA).
+        Route::get('/email', [\App\Http\Controllers\MailboxController::class, 'index'])
             ->name('process-email.inbox');
+        Route::post('/email/enviar', [\App\Http\Controllers\MailboxController::class, 'send'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:process-email-send'])
+            ->name('process-email.send');
+        Route::post('/email/{emailId}/processo', [\App\Http\Controllers\MailboxController::class, 'link'])
+            ->whereNumber('emailId')
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.link');
+        Route::post('/email/{emailId}/desligar-processo', [\App\Http\Controllers\MailboxController::class, 'unlink'])
+            ->whereNumber('emailId')
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.unlink');
+        // Anexo de um email do índice: lido do servidor de email, não guardado.
+        Route::get('/email/{emailId}/anexos-servidor/{index}', [\App\Http\Controllers\MailboxController::class, 'liveAttachment'])
+            ->whereNumber('emailId')
+            ->whereNumber('index')
+            ->name('process-email.live-attachment');
+        Route::get('/email/processos', [\App\Http\Controllers\MailboxController::class, 'processSearch'])
+            ->name('process-email.processes');
+        Route::get('/email/anexos/{attachmentId}', [\App\Http\Controllers\MailboxController::class, 'attachment'])
+            ->whereNumber('attachmentId')
+            ->name('process-email.attachment');
         // Testa a palavra-passe no servidor de email: limitado, para a rota não
         // servir de banco de ensaio de palavras-passe.
         Route::post('/email/caixa', [\App\Http\Controllers\ProcessEmailController::class, 'connect'])
@@ -1386,6 +1418,41 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{ticket}', [\App\Http\Controllers\SupportTicketController::class, 'update'])->whereNumber('ticket')->name('admin.tickets.update');
     });
 
+    // LF-100513 — leitura financeira independente; policy direta, sem Gate::before.
+    Route::middleware('verified')->prefix('mida/financeiro')->group(function () {
+        Route::get('/', [\App\Http\Controllers\MidaMeetingController::class, 'finance'])->name('mida-meetings.finance');
+        Route::get('/estado', [\App\Http\Controllers\MidaMeetingController::class, 'financeState'])->name('mida-meetings.finance-state');
+    });
+
+    // LF-100512 — «Reuniões da Mida». Quem entra decide a MidaMeetingPolicy
+    // (Definições Gerais → mida_meetings_access_roles, por omissão só o CEO),
+    // chamada em cada método por authorizeMeeting().
+    Route::middleware('verified')->prefix('mida/reunioes')->group(function () {
+        Route::get('/', [\App\Http\Controllers\MidaMeetingController::class, 'index'])
+            ->middleware('authz:authorizeMeeting')
+            ->name('mida-meetings.index');
+        Route::post('/', [\App\Http\Controllers\MidaMeetingController::class, 'store'])
+            ->middleware(['authz:authorizeMeeting', 'throttle:mida-meetings-store'])
+            ->name('mida-meetings.store');
+        Route::get('/{uuid}', [\App\Http\Controllers\MidaMeetingController::class, 'show'])
+            ->whereUuid('uuid')
+            ->middleware('authz:authorizeMeeting')
+            ->name('mida-meetings.show');
+        Route::get('/{uuid}/estado', [\App\Http\Controllers\MidaMeetingController::class, 'state'])
+            ->whereUuid('uuid')
+            ->middleware('authz:authorizeMeeting')
+            ->name('mida-meetings.state');
+        Route::post('/{uuid}/acoes', [\App\Http\Controllers\MidaMeetingController::class, 'action'])
+            ->whereUuid('uuid')
+            ->middleware(['authz:authorizeMeeting', 'throttle:mida-meetings-action'])
+            ->name('mida-meetings.action');
+        Route::get('/{uuid}/artefactos/{kind}', [\App\Http\Controllers\MidaMeetingController::class, 'artifact'])
+            ->whereUuid('uuid')
+            ->whereIn('kind', \App\Models\MidaMeeting::ARTIFACTS)
+            ->middleware('authz:authorizeMeeting')
+            ->name('mida-meetings.artifact');
+    });
+
     // LF-264 — simulador de crédito interno: todos os perfis autenticados
     // (como o manual), sem captura de lead.
     Route::middleware('verified')->group(function () {
@@ -1489,6 +1556,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/confirmar', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'confirm'])->name('admin.required-documents.confirm');
         // LF-1460 — pedido automático dos documentos do imóvel na escolha do banco.
         Route::post('/imovel-automatico', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'updatePropertyAutoRequest'])->name('admin.required-documents.property-auto');
+        // O modo do pedido de documentos de cada tipo de financiamento (lista própria / Crédito Pessoal / em pausa).
+        Route::post('/modo-financiamento', [\App\Http\Controllers\Admin\RequiredDocumentsController::class, 'updateFundingMode'])->name('admin.required-documents.funding-mode');
     });
 
     // Homepage content routes (CEO and MarketingDirector)

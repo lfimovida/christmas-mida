@@ -65,7 +65,7 @@ function NewsCard({ news, index = 0 }) {
             >
                 <CiClock1 className="w-3 h-3 sm:w-4 sm:h-4" />
                 <span className={`font-medium text-xs opacity-80`}>
-                    há {news.time_elapsed}
+                    {news.time_elapsed === "agora" ? "agora" : `há ${news.time_elapsed}`}
                 </span>
             </div>
             <span

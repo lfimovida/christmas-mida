@@ -20,7 +20,8 @@ export default function CCDocumentDisplay({
     titularId = null,
     canDelete = false,
     canUpload = false,
-    proposalId = null
+    proposalId = null,
+    identityDocumentType = null, // Type chosen for the titular, used when no document carries one
 }) {
     const [isDeleting, setIsDeleting] = useState({});
     const [isUploading, setIsUploading] = useState({});
@@ -34,7 +35,9 @@ export default function CCDocumentDisplay({
     // layout: Cartão de Cidadão has two sides (frente/verso); every other type
     // (passaporte, título de residência, outro) is a single document. Legacy docs
     // predate identity_document_type → treat null as CC.
-    const idType = documents.find(d => d.identity_document_type)?.identity_document_type || 'cc';
+    const idType = documents.find(d => d.identity_document_type)?.identity_document_type
+        || identityDocumentType
+        || 'cc';
     const typeLabel = IDENTITY_TYPE_LABELS[idType] || 'Documento de Identificação';
     const isTwoSided = idType === 'cc';
 

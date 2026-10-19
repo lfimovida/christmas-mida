@@ -89,6 +89,9 @@ if [ "$SHOULD_MIGRATE" = true ]; then
     php artisan db:seed --class=AcompanhamentoQuestionSetSeeder --force --no-interaction || true
     # Re-index the published manual into Mida's knowledge base (no-op if Mida off).
     php artisan mida:ingest-manual --no-interaction || true
+    # LF-1469 — DEV only: link the shared test mailbox to every credit manager
+    # (no-op unless PROCESS_EMAIL_DEV_AUTOLINK=true; refuses on production).
+    php artisan process-email:dev-autolink --no-interaction || true
 else
     echo "[entrypoint] RUN_MIGRATIONS=false — a migrar é o contentor da app; este arranca sem migrar."
     # Don't start work against a half-migrated schema: wait (bounded) until the

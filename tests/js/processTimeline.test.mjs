@@ -17,7 +17,9 @@ test('sem filtros o pedido não leva nada', () => {
 
 test('cada filtro vira o seu parâmetro; só a fonte escolhida vai como lista', () => {
     const p = buildParams({ ...DEFAULT_FILTERS, source: 'email', direction: 'in', person: '7', q: '  IBAN ' }, NOW);
-    assert.deepStrictEqual(p, { sources: ['email'], direction: 'in', person: '7', q: 'IBAN' });
+    // LF-1469: «Emails» junta a caixa, os emails ao cliente e as respostas pelo link.
+    assert.deepStrictEqual(p, { sources: ['email', 'client_email', 'client_reply'], direction: 'in', person: '7', q: 'IBAN' });
+    assert.deepStrictEqual(buildParams({ ...DEFAULT_FILTERS, source: 'platform' }, NOW), { sources: ['platform'] });
     assert.deepStrictEqual(buildParams({ ...DEFAULT_FILTERS, source: 'lixo' }, NOW), {});
 });
 
@@ -111,7 +113,8 @@ test('a página da timeline trata mesmo esses hashes (e o sino e o email ainda o
     assert.ok(jsx.includes('timeline-do-processo'), 'sem linhas, desce ao cartão');
     const bell = readFileSync(new URL('../../resources/js/Pages/Notifications/Index.jsx', import.meta.url), 'utf8');
     assert.ok(bell.includes("'#conversa-whatsapp'"));
-    const ctrl = readFileSync(new URL('../../app/Http/Controllers/ProcessEmailController.php', import.meta.url), 'utf8');
+    // LF-100454: o link «abrir o processo» de um email vive agora na página Email (MailboxController).
+    const ctrl = readFileSync(new URL('../../app/Http/Controllers/MailboxController.php', import.meta.url), 'utf8');
     assert.ok(ctrl.includes('#email-do-processo'));
 });
 

@@ -5,6 +5,8 @@ import { Bar } from "react-chartjs-2";
 import RankingTeam from "./RankingTeam";
 import CampanhaSelect from "./CampanhaSelect";
 import InfoTip from "@/Components/InfoTip";
+import "@/lib/chartPt";
+import { formatPercentPt } from "@/lib/formatPt";
 
 /**
  * LF-1376 — o separador «Contratos» da Financeira. Dois dos três blocos não
@@ -127,7 +129,7 @@ export default function ContractsDirectorFinancal({ resultados }) {
                         <p className="text-accent-ink pt-2 pb-2 font-bold text-3xl sm:text-4xl md:text-5xl break-words"><b>{contratosAssinados}</b></p>
                         {variacaoContratos !== 0 && (
                             <p className={`${variacaoContratos > 0 ? 'text-green-600' : 'text-red-600'} text-xs flex justify-center items-center gap-1`}>
-                                <IoCaretUpOutline className="inline" /> {Math.abs(variacaoContratos)}% vs mês passado
+                                <IoCaretUpOutline className="inline" /> {formatPercentPt(Math.abs(variacaoContratos))} vs mês passado
                             </p>
                         )}
                     </div>

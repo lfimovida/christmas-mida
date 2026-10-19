@@ -1126,8 +1126,7 @@ class Proposal extends Model
         }
 
         $financingType = $details->financing_type;
-        $ccReq = FundingRequiredDocument::forType($financingType ?? '')->ccSlot()->first()
-            ?? FundingRequiredDocument::forType('Crédito Pessoal')->ccSlot()->first();
+        $ccReq = \App\Support\FundingDocumentsMode::rowsQuery($financingType)->ccSlot()->first();
         if (!$ccReq) {
             return true; // financing type doesn't request a CC — nothing to enforce
         }
@@ -1197,10 +1196,7 @@ class Proposal extends Model
         if (!($details instanceof FundingProposal)) {
             return ['checklist' => [], 'other_documents_count' => 0];
         }
-        $requirements = FundingRequiredDocument::forType((string) $details->financing_type)->get();
-        if ($requirements->isEmpty()) {
-            $requirements = FundingRequiredDocument::forType('Crédito Pessoal')->get();
-        }
+        $requirements = \App\Support\FundingDocumentsMode::rows($details->financing_type);
         $holders = $details->accountHolders()->orderByDesc('first_holder')->orderBy('id')->get();
         $holderIds = $holders->pluck('id');
         // One batch also covers legacy holder-bound attachments/identification.
@@ -1323,19 +1319,12 @@ class Proposal extends Model
 
         $financingType = $details->financing_type;
 
-        $requiredDocs = !empty($financingType)
-            ? FundingRequiredDocument::where('financing_type', $financingType)
-                ->where('is_required', true)
-                ->get()
-            : collect();
-        // Same fallback as the controller/service — keep the count in sync so
-        // the submit button enables exactly when the page shows slots filled,
-        // regardless of financing_type state.
-        if ($requiredDocs->isEmpty()) {
-            $requiredDocs = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
-                ->where('is_required', true)
-                ->get();
-        }
+        // The same list as the controller/service (Documentos Exigidos mode) —
+        // keep the count in sync so the submit button enables exactly when the
+        // page shows slots filled.
+        $requiredDocs = \App\Support\FundingDocumentsMode::rowsQuery($financingType)
+            ->where('is_required', true)
+            ->get();
         if ($requiredDocs->isEmpty()) {
             return [];
         }
@@ -1442,8 +1431,15 @@ class Proposal extends Model
      */
     private function fundingHolderLabels($holders): array
     {
+        // «Sócio-gerente N» on a company process (LF-1494), «Nº Titular» otherwise.
+        $ordinals = \App\Support\HolderLabel::forHolders(
+            collect($holders),
+            \App\Support\FinancingType::isCompany($this->proposalDetails?->financing_type),
+            'title'
+        );
+
         return $holders->values()->mapWithKeys(fn ($holder, $idx) => [
-            $holder->id => trim((string) $holder->name) ?: (($idx + 1) . 'º Titular'),
+            $holder->id => trim((string) $holder->name) ?: ($ordinals[$holder->id] ?? (($idx + 1) . 'º Titular')),
         ])->all();
     }
 
@@ -1485,10 +1481,7 @@ class Proposal extends Model
             return $empty;
         }
 
-        $requiredDocs = FundingRequiredDocument::forType((string) $details->financing_type)->get();
-        if ($requiredDocs->isEmpty()) {
-            $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
-        }
+        $requiredDocs = \App\Support\FundingDocumentsMode::rows($details->financing_type);
         if ($requiredDocs->isEmpty()) {
             return $empty;
         }

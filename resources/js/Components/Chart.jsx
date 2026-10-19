@@ -8,6 +8,8 @@ import {
     LinearScale,
     Tooltip,
 } from "chart.js";
+import { formatNumberPt } from "@/lib/formatPt";
+import "@/lib/chartPt";
 
 // Register the required chart components
 ChartJS.register(
@@ -63,7 +65,7 @@ export default function Chart({ dataLabels, inputData = [], unit = "API" }) {
                 callbacks: {
                     label: function (tooltipItem) {
                         const value = tooltipItem.raw * 1000;
-                        return `${value.toLocaleString("de-DE")} ${unit}`;
+                        return `${formatNumberPt(value)} ${unit}`;
                     },
                     title: function () {
                         // Return an empty string to remove the x-axis label (e.g., month)

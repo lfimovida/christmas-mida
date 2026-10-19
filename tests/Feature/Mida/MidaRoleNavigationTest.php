@@ -37,6 +37,31 @@ class MidaRoleNavigationTest extends TestCase
         $this->assertNull($this->url('processes', $this->user('MarketingDirector')));
     }
 
+    /**
+     * LF-100512 — «Reuniões da Mida»: a Mida só oferece o painel a quem o menu
+     * o oferece (MidaMeetingAccess; por omissão só o CEO — nem o SuperAdmin).
+     * O alargamento pela definição está em MidaMeetingsTest.
+     */
+    public function test_mida_meetings_follow_the_access_setting(): void
+    {
+        $this->assertSame('/mida/reunioes', $this->url('mida_meetings', $this->user('CEO')));
+        foreach (['SuperAdmin', 'Consultant', 'CreditManager', 'MarketingDirector'] as $role) {
+            $this->assertNull($this->url('mida_meetings', $this->user($role)), $role);
+        }
+        $this->assertSame(['destination' => 'mida_meetings'],
+            app(MidaNavigation::class)->explicitCommand('Abre as reuniões da Mida'));
+    }
+
+    public function test_mida_finance_is_independent_and_limited_to_finance_roles(): void
+    {
+        foreach (['CEO', 'SuperAdmin'] as $role) {
+            $this->assertSame('/mida/financeiro', $this->url('mida_finance', $this->user($role)), $role);
+        }
+        foreach (['Consultant', 'CreditManager', 'MarketingDirector'] as $role) {
+            $this->assertNull($this->url('mida_finance', $this->user($role)), $role);
+        }
+    }
+
     public function test_leads_use_the_effective_homepage_role(): void
     {
         foreach (['CEO', 'SuperAdmin', 'Consultant', 'NationalCoordinator'] as $role) {
@@ -82,7 +107,8 @@ class MidaRoleNavigationTest extends TestCase
             $this->assertSame('/comissoes/financeira?start_date=2026-09-01&end_date=2026-09-30',
                 $this->url('monthly_receipts', $this->user($role), ['month' => 9, 'year' => 2026]), $role);
         }
-        foreach (['Consultant', 'CreditTeamManager', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee'] as $role) {
+        // LF-1472: Coordenador, Coordenador Nacional e Diretor de Operações ganharam o cartão.
+        foreach (['Consultant', 'Coordinator', 'CreditTeamManager', 'JuniorDistrictDirector', 'NationalCoordinator', 'OperationsDirector', 'TeamDirector', 'Trainee'] as $role) {
             $this->assertSame('/comissoes', $this->url('commissions', $this->user($role)), $role);
         }
         $this->assertSame('/comissoes?month=9&year=2026',

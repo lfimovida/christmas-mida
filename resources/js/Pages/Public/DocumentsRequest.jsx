@@ -25,7 +25,7 @@ const DOC_INSTRUCTIONS = {
         steps: [
             "Abre o formulário do Mapa de Responsabilidades no site do Banco de Portugal (ligação abaixo).",
             "Entra com as tuas credenciais do Portal das Finanças (NIF + senha de acesso).",
-            "Descarrega o mapa em PDF e carrega-o aqui no campo do titular.",
+            "Descarrega o mapa em PDF e carrega-o aqui no campo de quem o entrega.",
         ],
     },
     "Declaração de IRS + Nota de Liquidação": {
@@ -41,7 +41,7 @@ const DOC_INSTRUCTIONS = {
         steps: [
             "Entra no Portal das Finanças e autentica-te (NIF + senha de acesso ou Chave Móvel Digital).",
             "Procura por «Obter Certidões» e pede a certidão de inexistência de prédios (certidão negativa).",
-            "Descarrega o PDF e carrega-o aqui no campo do titular.",
+            "Descarrega o PDF e carrega-o aqui no campo de quem o entrega.",
         ],
     },
     "Certidão de Não Dívida – AT e Segurança Social": {
@@ -60,7 +60,7 @@ const DOC_INSTRUCTIONS = {
         steps: [
             "Entra no Portal das Finanças e autentica-te (NIF + senha de acesso ou Chave Móvel Digital).",
             "Procura por «Comprovativo de Morada Fiscal» / domicílio fiscal e gera o comprovativo.",
-            "Descarrega o PDF e carrega-o aqui no campo do titular.",
+            "Descarrega o PDF e carrega-o aqui no campo de quem o entrega.",
         ],
     },
 };
@@ -436,6 +436,8 @@ export default function DocumentsRequest({
     rejectedAtFormatted,
     firstHolder,
     hasSecondHolder,
+    holderCount = 1,
+    holderNouns = { one: 'titular', many: 'titulares' },
     requiredDocuments,
     propertyRequest = null,
 }) {
@@ -594,7 +596,7 @@ export default function DocumentsRequest({
                             {awaitingNames ? (
                                 <>Estamos à espera que <strong>{awaitingNames}</strong> assine a autorização de tratamento de dados (RGPD), enviada por email.</>
                             ) : (
-                                <>Estamos à espera que todos os titulares assinem a autorização de tratamento de dados (RGPD), enviada por email.</>
+                                <>Estamos à espera que todos os {holderNouns.many} assinem a autorização de tratamento de dados (RGPD), enviada por email.</>
                             )}
                             {' '}Só depois disso podemos receber e tratar os documentos.
                         </p>
@@ -742,7 +744,9 @@ export default function DocumentsRequest({
                                                     </div>
                                                 </details>
                                             )}
-                                            <div className="grid sm:grid-cols-2 gap-3 mt-4">
+                                            {/* One column per holder; three or more (a company's
+                                                managing partners) get a third column on wide screens. */}
+                                            <div className={`grid gap-3 mt-4 ${req.slots.length > 2 ? 'sm:grid-cols-2 lg:grid-cols-3' : 'sm:grid-cols-2'}`}>
                                                 {req.slots.map((slot, idx) => (
                                                     req.is_cc ? (
                                                         req.slots.length > 1 ? (
@@ -847,7 +851,7 @@ export default function DocumentsRequest({
                             )}
                             {ccMissing && (
                                 <p className="text-sm text-red-600 max-w-md text-center font-semibold">
-                                    Tens de carregar a <strong>Frente</strong> e o <strong>Verso do Cartão de Cidadão</strong>{hasSecondHolder ? ' de cada titular' : ''} para poderes submeter.
+                                    Tens de carregar a <strong>Frente</strong> e o <strong>Verso do Cartão de Cidadão</strong>{hasSecondHolder ? ` de cada ${holderNouns.one}` : ''} para poderes submeter.
                                 </p>
                             )}
                             {!ccMissing && !canSubmit && filledSlots === 0 && (
@@ -986,7 +990,7 @@ export default function DocumentsRequest({
                                 <div className="flex items-start gap-2">
                                     <span className="leading-none" aria-hidden="true">⚠️</span>
                                     <p>
-                                        Esta proposta tem <strong>2 titulares</strong> — cada documento tem um espaço para o 1º e outro para o 2º titular. Carrega o de cada um.
+                                        Esta proposta tem <strong>{holderCount} {holderNouns.many}</strong> — cada documento tem um espaço para cada {holderNouns.one}. Carrega o de cada um.
                                     </p>
                                 </div>
                             )}

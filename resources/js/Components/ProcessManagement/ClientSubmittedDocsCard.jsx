@@ -13,7 +13,7 @@
 // + OtherDocumentsCard: "Outros Documentos" — upload livre com escolha de
 //   categoria e titular + zona drag-drop.
 import React, { useId, useMemo, useState, useRef } from 'react';
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { FaChevronDown, FaEye, FaExclamationTriangle, FaEnvelope, FaSpinner, FaPlus } from 'react-icons/fa';
 import { ExternalLink, Trash2 } from 'lucide-react';
 import axios from 'axios';
@@ -28,6 +28,14 @@ import Modal from '@/Components/Modal';
 import { Button } from '@/Components/ui/button';
 import { fieldClass } from '@/lib/fieldStyles';
 import { cn } from '@/lib/utils';
+import { useHolderNouns } from "@/lib/holderNouns";
+
+// On a type whose documents are paused (Documentos Exigidos) no documents
+// request goes out, so the client has no documents page: nothing the team
+// uploads reaches him. The server says so per process.
+function useDocumentsPaused() {
+    return !!usePage().props?.proposal?.fundingProposal?.documents_paused;
+}
 
 // Cores da marca: accent (#EAB849, dourado), primary (#333, escuro).
 const STATUS = {
@@ -445,6 +453,8 @@ export default function ClientSubmittedDocsCard({
     // null = not on offer; { blocker: null } = ready; { blocker: '…' } = why not yet.
     staffAdvance = null,
 }) {
+    const holderNouns = useHolderNouns();
+    const documentsPaused = useDocumentsPaused();
     const isReturned = !!returnedAt && !showSubmissionChrome;
     // Everything that shows a document's verdict — statuses, dots, column header.
     // Present both while validating and while the documentation sits with the
@@ -1012,8 +1022,9 @@ export default function ClientSubmittedDocsCard({
                         <p className="text-sm text-neutral-600 mt-1 max-w-xl">
                             Identificação recolhida no registo do processo e documentos carregados
                             pela equipa — em «Outros Documentos» ou guardados a partir da conversa
-                            WhatsApp. A checklist de validação aparece quando o cliente submeter a
-                            documentação.
+                            WhatsApp. {documentsPaused
+                                ? 'Neste tipo de financiamento ainda não há pedido de documentos ao cliente.'
+                                : 'A checklist de validação aparece quando o cliente submeter a documentação.'}
                         </p>
                     )}
                 </div>
@@ -1835,7 +1846,7 @@ export default function ClientSubmittedDocsCard({
                             «Submeter documentos».
                         </p>
                         <ul className="text-sm text-neutral-700 mb-4 list-disc pl-5 space-y-1">
-                            <li>O <strong>Cartão de Cidadão</strong> de cada titular fica validado por ti.</li>
+                            <li>O <strong>Cartão de Cidadão</strong> de cada {holderNouns.one} fica validado por ti.</li>
                             <li>O cliente recebe o aviso de documentação validada e deixa de poder submeter documentos pelo link.</li>
                             <li>Fica registado no histórico que foste tu a avançar.</li>
                         </ul>
@@ -1950,7 +1961,7 @@ export default function ClientSubmittedDocsCard({
                         <p className="text-sm text-neutral-700 mb-3">
                             {selectedIds.length === 1
                                 ? 'O ficheiro é transferido com o nome com que aparece no painel.'
-                                : 'Os ficheiros são agrupados num ficheiro .zip, numa pasta por titular.'}
+                                : `Os ficheiros são agrupados num ficheiro .zip, numa pasta por ${holderNouns.one}.`}
                         </p>
                         <div className="max-h-52 overflow-y-auto rounded-lg border border-neutral-200 bg-neutral-50 p-3 mb-3 space-y-2">
                             {selectedForDownload.map((block, i) => (
@@ -1985,7 +1996,7 @@ export default function ClientSubmittedDocsCard({
                     <div className="p-6">
                         <h2 id={`${dialogIds}-reminder`} className="text-lg font-black text-primary mb-3">Enviar lembrete ao cliente?</h2>
                         <p className="text-sm text-neutral-700 mb-3">
-                            {clientName ? <><strong>{clientName}</strong></> : 'O 1º titular'}
+                            {clientName ? <><strong>{clientName}</strong></> : `O ${holderNouns.first}`}
                             {clientEmail ? <> ({clientEmail})</> : ''} recebe um email com a lista dos{' '}
                             <strong>{missingDocuments.length}</strong> documento{missingDocuments.length === 1 ? '' : 's'} em
                             falta e o link para os enviar. O processo não é alterado.
@@ -2050,6 +2061,8 @@ export function OtherDocumentsCard({
     rgpdWithdrawn = false,
     rgpdRejectionKind = null,
 }) {
+    const holderNouns = useHolderNouns();
+    const documentsPaused = useDocumentsPaused();
     // A caixa arranca aberta; o que se guarda é o estado recolhido (LF-1086).
     const [collapsed, setCollapsed] = useCollapseMemory('other-documents');
     const open = !collapsed;
@@ -2086,7 +2099,16 @@ export function OtherDocumentsCard({
     // $ccIdentityByHolder) — but only those whose identity_document_type is cc,
     // and deleteUpload lets him remove exactly those until approval. A passport
     // or título de residência is filtered out of both, so it stays internal.
-    const identityVisibility = identityTwoSided
+    const identityVisibility = identityTwoSided && documentsPaused
+        ? {
+            tone: 'border-gray-200 bg-gray-50 text-gray-600',
+            node: (
+                <><strong>Documento interno, por agora.</strong> Neste tipo de financiamento ainda não há pedido
+                de documentos ao cliente, por isso ele não o vê. Fica guardado cifrado, e carregar de novo
+                substitui o lado (frente/verso) que escolheres.</>
+            ),
+        }
+        : identityTwoSided
         ? (docsApproved
             ? {
                 // After approval the client's page is locked to the banner —
@@ -2280,11 +2302,11 @@ export function OtherDocumentsCard({
                                 className="w-full text-left rounded-full border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             >
                                 <span className="min-w-0">
-                                    <span className="block text-sm font-semibold text-neutral-800">Titular do documento</span>
+                                    <span className="block text-sm font-semibold text-neutral-800">{holderNouns.one === 'sócio-gerente' ? 'De que sócio-gerente é o documento' : 'Titular do documento'}</span>
                                     <span className="block text-xs text-neutral-600 truncate">
                                         {categoryIsShared
                                             ? 'Não se aplica — documento comum ao processo'
-                                            : (holderOptions.find((h) => h.id === holderId)?.label || 'Sem titulares')}
+                                            : (holderOptions.find((h) => h.id === holderId)?.label || `Sem ${holderNouns.many}`)}
                                     </span>
                                 </span>
                                 <FaChevronDown className={`text-accent-ink shrink-0 transition-transform ${holderOpen ? '' : '-rotate-90'}`} />
@@ -2292,7 +2314,7 @@ export function OtherDocumentsCard({
                             {holderOpen && (
                                 <div className={`mt-2 rounded-2xl border border-neutral-100 divide-y divide-neutral-50 ${categoryIsShared ? 'opacity-50 pointer-events-none' : ''}`}>
                                     {holderOptions.length === 0 && (
-                                        <p className="px-3 py-2 text-xs text-neutral-600 italic">Sem titulares.</p>
+                                        <p className="px-3 py-2 text-xs text-neutral-600 italic">Sem {holderNouns.many}.</p>
                                     )}
                                     {holderOptions.map((h) => (
                                         <label key={h.id} className="flex items-center gap-2 px-3 py-2 text-sm text-neutral-700 cursor-pointer hover:bg-neutral-50">
@@ -2315,7 +2337,7 @@ export function OtherDocumentsCard({
                     {/* Onde o ficheiro vai parar. É a diferença que importa e não
                         estava dita em lado nenhum antes de o upload arrancar. */}
                     {canUpload && (
-                    <div className={`mt-4 rounded-2xl border p-3 text-sm leading-snug ${!categoryId ? 'border-neutral-100 bg-neutral-50 text-neutral-700' : (isIdentity ? identityVisibility.tone : 'border-amber-300 bg-amber-50 text-amber-900')}`}>
+                    <div className={`mt-4 rounded-2xl border p-3 text-sm leading-snug ${!categoryId || (documentsPaused && !isIdentity) ? 'border-neutral-100 bg-neutral-50 text-neutral-700' : (isIdentity ? identityVisibility.tone : 'border-amber-300 bg-amber-50 text-amber-900')}`}>
                         {!categoryId && (
                             <><strong>Documento interno.</strong> Sem categoria, o ficheiro fica só nesta página — o cliente não o vê nem é notificado.</>
                         )}
@@ -2323,13 +2345,16 @@ export function OtherDocumentsCard({
                         {/* A staff upload never enters validation (the client emailed
                             it to the GC — implicitly validated), and after approval
                             the client's page is closed, so he no longer sees it. */}
-                        {categoryId && !isIdentity && !docsSubmitted && !docsApproved && (
+                        {categoryId && !isIdentity && documentsPaused && (
+                            <><strong>Documento interno, por agora.</strong> Fica em <strong>{categoryTitle}</strong> como carregado pela equipa; neste tipo de financiamento ainda não há pedido de documentos ao cliente, por isso ele não o vê.</>
+                        )}
+                        {categoryId && !isIdentity && !documentsPaused && !docsSubmitted && !docsApproved && (
                             <><strong>O cliente vai ver este documento.</strong> Fica em <strong>{categoryTitle}</strong>, na lista onde ele submete a documentação — deixa de lhe ser pedido e fica registado como carregado pela equipa, sem precisar de validação.</>
                         )}
-                        {categoryId && !isIdentity && docsSubmitted && !docsApproved && (
+                        {categoryId && !isIdentity && !documentsPaused && docsSubmitted && !docsApproved && (
                             <><strong>O cliente vai ver este documento.</strong> Fica em <strong>{categoryTitle}</strong>, na mesma lista onde ele submete a documentação, como carregado pela equipa — não entra na validação.</>
                         )}
-                        {categoryId && !isIdentity && docsApproved && (
+                        {categoryId && !isIdentity && !documentsPaused && docsApproved && (
                             <><strong>A página do cliente já está fechada</strong> — ele não volta a ver este documento. Fica em <strong>{categoryTitle}</strong> como carregado pela equipa; a validação já está concluída e não é reaberta.</>
                         )}
                     </div>
@@ -2442,6 +2467,16 @@ export function OtherDocumentsCard({
                         {shownPending.kind === 'identity' ? (
                             <div className={`mb-4 rounded-lg border p-3 ${identityVisibility.tone}`}>
                                 <p className="text-sm leading-snug">{identityVisibility.node}</p>
+                            </div>
+                        ) : documentsPaused ? (
+                            // LF-1494: no documents request for this type, so no link.
+                            <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                                <p className="text-sm text-gray-600 leading-snug">
+                                    <strong>Documento interno, por agora.</strong> Fica
+                                    {categoryTitle ? <> em <strong>{categoryTitle}</strong></> : null}
+                                    {' '}como carregado pela equipa; neste tipo de financiamento ainda não há pedido de
+                                    documentos ao cliente, por isso ele não o vê.
+                                </p>
                             </div>
                         ) : docsApproved ? (
                             // After the approval the client's page is locked to the

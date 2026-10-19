@@ -585,6 +585,18 @@ class ProposalsController extends Controller
                 return in_array($proposal->id, $proposalIdsWithPolicies);
             })->values();
 
+            // LF-1415 — com pesquisa, as apólices também são procuradas em todos
+            // os meses e por consultor/cliente, por isso a regra acima retira
+            // TODAS as propostas da pesquisa que já são apólice. A regra fica (uma
+            // proposta convertida vive no separador Apólices), mas a página diz
+            // quantas foram para lá: sem isto, pesquisar um consultor cujas
+            // propostas já são todas apólices dava zero linhas sem explicação.
+            // Conta só propostas que a pesquisa encontrou, pelas cláusulas que
+            // este papel pode usar — não abre nenhum oráculo novo (LF-1374).
+            $searchProposalsInPoliciesCount = $hasSearch
+                ? $proposals->count() - $filteredProposals->count()
+                : 0;
+
             // Build old pending proposal groups for the alert banner — only on the
             // default date range and never while a search is active (search spans
             // all months, so the "previous months" grouping would be misleading).
@@ -782,6 +794,7 @@ class ProposalsController extends Controller
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
             'view' => $request->view,
             'hiddenPoliciesCount' => $hiddenPoliciesCount ?? 0,
+            'searchProposalsInPoliciesCount' => $searchProposalsInPoliciesCount ?? 0,
             'oldPendingProposalsGroups' => $oldPendingProposalsGroups ?? [],
             'isDefaultDateRange' => $isDefaultDateRange ?? true,
             'isCurrentMonthRange' => $isCurrentMonthRange ?? true,
@@ -1868,22 +1881,32 @@ class ProposalsController extends Controller
                     })
                     ->where('is_sensitive', true)
                     ->get()
+                    // Same shape as the insurance review: CCDocumentDisplay lays the
+                    // section out from identity_document_type and document_side, so
+                    // without them a passport rendered as an empty CC (LF-1495).
                     ->map(function ($doc) {
                         return [
                             'id' => $doc->id,
                             'name' => $doc->name,
                             'size' => $doc->size,
-                            'cc_side' => $doc->cc_side,
+                            'cc_side' => $doc->document_side ?? $doc->cc_side,
+                            'document_side' => $doc->document_side ?? $doc->cc_side,
+                            'identity_document_type' => $doc->identity_document_type ?? 'cc',
+                            'view_url' => route('documents.cc.view', $doc->id),
+                            'download_url' => route('documents.cc.download', $doc->id),
                         ];
                     });
 
-                if ($holderCCs->isNotEmpty()) {
-                    $ccDocuments[] = [
-                        'titular_name' => $holder->name,
-                        'titular_type' => 'account_holder',
-                        'documents' => $holderCCs,
-                    ];
-                }
+                // Every holder is listed, even without documents: after the last
+                // one is deleted the section must still offer the upload slot,
+                // typed by what was chosen for the holder (LF-1495).
+                $ccDocuments[] = [
+                    'titular_id' => $holder->id,
+                    'titular_name' => $holder->name,
+                    'titular_type' => 'account_holder',
+                    'identity_document_type' => $holder->identity_document_type ?? 'cc',
+                    'documents' => $holderCCs,
+                ];
             }
         }
 

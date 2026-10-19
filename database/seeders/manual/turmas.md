@@ -22,5 +22,7 @@ Na Página Inicial, na área **Academia**, abra o cartão "Turmas" (`/academia/t
 
 ## Dicas
 
+- Uma turma **Agendada** passa sozinha a **Em Curso** no dia de início (dia de Lisboa); a plataforma verifica de hora a hora. Só então os formandos podem fazer os testes. Uma turma agendada cuja data de fim já passou não arranca sozinha.
+- A passagem de **Em Curso** a **Concluída** continua a ser feita à mão, no fecho da turma.
 - Use os filtros de estado para separar rapidamente as turmas em curso das já concluídas.
 - O tipo da turma determina quais os formandos e módulos que lhe podem ser associados.

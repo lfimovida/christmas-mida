@@ -6,6 +6,15 @@ import Modal from "@/Components/Modal";
 import SelectInput from "@/Components/SelectInput";
 import TextInput from "@/Components/TextInput";
 import { useState, useEffect } from "react";
+import {
+    initialExpandedFor,
+    openType,
+    toggleCategory as toggleCategoryState,
+    toggleType as toggleTypeState,
+    isFiltering,
+    isCategoryOpen,
+    isTypeOpen,
+} from "@/lib/emailSettingsExpanded";
 import { handleToast } from "@/Components/toast";
 import { reachesFormEmail, keepClientRecipient, keepClientRecipients } from "@/lib/emailSettingsClientFacing";
 import { Button } from "@/Components/ui/button";
@@ -30,7 +39,15 @@ const TEST_VARIANTS = {
 
 export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp }) {
     const { flash } = usePage().props;
-    const [expandedCategories, setExpandedCategories] = useState({});
+    const [expanded, setExpanded] = useState(() =>
+        initialExpandedFor(
+            notificationTypes,
+            (t) =>
+                t.is_client_facing &&
+                (t.setting?.is_enabled ?? false) &&
+                !reachesFormEmail(t.setting?.recipient_type ?? "roles", t.setting?.user_related_field ?? null)
+        )
+    );
     const [searchTerm, setSearchTerm] = useState("");
     const [selectedCategory, setSelectedCategory] = useState("all");
     const [settings, setSettings] = useState({});
@@ -126,21 +143,10 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         }
     }, [flash]);
 
-    // Expand all categories by default
-    useEffect(() => {
-        const expanded = {};
-        categories.forEach((cat) => {
-            expanded[cat] = true;
-        });
-        setExpandedCategories(expanded);
-    }, [categories]);
-
-    const toggleCategory = (category) => {
-        setExpandedCategories((prev) => ({
-            ...prev,
-            [category]: !prev[category],
-        }));
-    };
+    // LF-1406: categorias e tipos abrem colapsados; cada caixa abre/fecha por si.
+    const toggleCategory = (category) => setExpanded((prev) => toggleCategoryState(prev, category));
+    const toggleTypeBox = (typeId) => setExpanded((prev) => toggleTypeState(prev, typeId));
+    const filtering = isFiltering(searchTerm, selectedCategory);
 
     const updateSetting = (typeId, field, value) => {
         setSettings((prev) => ({
@@ -185,7 +191,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         if (!hasChanges) return;
         
         setSaving(true);
-        const settingsToSave = Object.keys(settings).map((typeId) => ({
+        const settingsToSave = Object.keys(settings)
+            .filter((typeId) => notificationTypes.find((type) => type.id === Number(typeId))?.key !== "mida_finance_alert")
+            .map((typeId) => ({
             id: parseInt(typeId),
             is_enabled: settings[typeId].is_enabled,
             channel: settings[typeId].channel,
@@ -534,16 +542,18 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                         <div className="space-y-4">
                             {Object.keys(groupedTypes).map((category) => (
                                 <div key={category} className="bg-white rounded-lg shadow-sm overflow-hidden">
-                                    <Button variant="dark" size="lg" className="w-full text-left flex justify-between"
+                                    <Button variant="dark" size="lg" className="w-full text-left flex justify-between disabled:cursor-default disabled:opacity-100"
                                         onClick={() => toggleCategory(category)}
+                                        disabled={filtering}
                                     >
                                         <span>{getCategoryLabel(category)}</span>
-                                        <span>{expandedCategories[category] ? "−" : "+"}</span>
+                                        {!filtering && <span>{isCategoryOpen(expanded, category, filtering) ? "−" : "+"}</span>}
                                     </Button>
 
-                                    {expandedCategories[category] && (
+                                    {isCategoryOpen(expanded, category, filtering) && (
                                         <div className="p-6 space-y-6">
                                             {groupedTypes[category].map((type) => {
+                                                const financeAlert = type.key === "mida_finance_alert";
                                                 const setting = settings[type.id] || {};
                                                 return (
                                                     <div
@@ -564,45 +574,59 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                             Enviada ao cliente
                                                                         </span>
                                                                     )}
-                                                                    <label className="relative inline-flex items-center cursor-pointer">
+                                                                    <label className={`relative inline-flex items-center ${financeAlert ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
                                                                         <input
                                                                             type="checkbox"
-                                                                            checked={setting.is_enabled || false}
+                                                                            disabled={financeAlert}
+                                                                            checked={!financeAlert && (setting.is_enabled || false)}
                                                                             onChange={(e) => {
                                                                                 updateSetting(
                                                                                     type.id,
                                                                                     "is_enabled",
                                                                                     e.target.checked
                                                                                 );
+                                                                                if (e.target.checked) {
+                                                                                    setExpanded((prev) => openType(prev, type.id));
+                                                                                }
                                                                             }}
                                                                             className="sr-only peer"
                                                                         />
                                                                         <div className="w-11 h-6 bg-neutral-100 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-neutral-200 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
                                                                         <span className="ml-3 text-sm font-medium text-neutral-800">
-                                                                            {setting.is_enabled ? "Ativo" : "Inativo"}
+                                                                            {!financeAlert && setting.is_enabled ? "Ativo" : "Inativo"}
                                                                         </span>
                                                                     </label>
                                                                 </div>
                                                                 <p className="text-neutral-700 text-sm">{type.description}</p>
                                                             </div>
                                                             <div className="flex gap-2 ml-4">
-                                                                <SecondaryButton
+                                                                {!financeAlert && setting.is_enabled && !filtering && (
+                                                                    <SecondaryButton
+                                                                        onClick={() => toggleTypeBox(type.id)}
+                                                                        aria-expanded={isTypeOpen(expanded, type.id, filtering)}
+                                                                        className="text-xs"
+                                                                    >
+                                                                        {isTypeOpen(expanded, type.id, filtering) ? "Esconder destinatários" : "Destinatários"}
+                                                                    </SecondaryButton>
+                                                                )}
+                                                                {!financeAlert && <SecondaryButton
                                                                     onClick={() => sendTestEmail(type.id)}
                                                                     disabled={sendingTest[type.id]}
                                                                 >
                                                                     {sendingTest[type.id] ? "A enviar..." : "Testar Email"}
-                                                                </SecondaryButton>
-                                                                <SecondaryButton
+                                                                </SecondaryButton>}
+                                                                {!financeAlert && <SecondaryButton
                                                                     onClick={() => openTestModal(type)}
                                                                     disabled={sendingTest[type.id]}
                                                                     className="text-xs"
                                                                 >
                                                                     {sendingTest[type.id] ? "A enviar..." : "Testar Email (customizado)"}
-                                                                </SecondaryButton>
+                                                                </SecondaryButton>}
+                                                                {financeAlert && <span className="px-3 py-2 text-xs text-amber-700">A aguardar aprovação operacional</span>}
                                                             </div>
                                                         </div>
 
-                                                        {setting.is_enabled && (
+                                                        {!financeAlert && setting.is_enabled && isTypeOpen(expanded, type.id, filtering) && (
                                                             <div className="mt-4 space-y-4 border-t pt-4">
                                                                 {/* LF-100152: linha gravada sem o cliente (antes desta correcção) */}
                                                                 {type.is_client_facing &&
@@ -872,7 +896,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                                                                 {/* LF-1462 — o email da mensagem de WhatsApp do cliente pode
                                                                     ser desligado, ficando só o sino. Só este tipo lê o campo. */}
-                                                                {type.key === "whatsapp_client_replied" && (
+                                                                {(type.key === "whatsapp_client_replied" || type.key === "mailbox_new_email") && (
                                                                     <div className="border-t pt-4">
                                                                         <label className="flex items-start gap-3 cursor-pointer">
                                                                             <input
@@ -888,7 +912,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                     Enviar também por email
                                                                                 </span>
                                                                                 <span className="block text-xs text-neutral-600">
-                                                                                    Desligado, o aviso só aparece no sino (sem o texto do cliente). Com o tipo desligado não sai nada, nem sino nem email. Só utilizadores com acesso ao processo recebem este aviso: emails específicos sem utilizador com acesso são ignorados.
+                                                                                    {type.key === "mailbox_new_email"
+                                                                                        ? "Desligado (por omissão), o aviso de email novo só aparece no sino da própria gestora (remetente e assunto, nunca o texto). Ligado, recebe também um email com o resumo de cada leitura da caixa. Com o tipo desligado não sai nada."
+                                                                                        : "Desligado, o aviso só aparece no sino (sem o texto do cliente). Com o tipo desligado não sai nada, nem sino nem email. Só utilizadores com acesso ao processo recebem este aviso: emails específicos sem utilizador com acesso são ignorados."}
                                                                                 </span>
                                                                             </span>
                                                                         </label>
@@ -920,7 +946,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 </div>
 
                                                                 {/* LF-100473 — Gestora de Crédito atribuída ao processo (só financiamentos) */}
-                                                                {type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_connection_failed$/.test(type.key) && setting.user_related_field !== "form_email" && (
+                                                                {type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_/.test(type.key) && setting.user_related_field !== "form_email" && (
                                                                     <div className="border-t pt-4">
                                                                         <label className="flex items-start gap-3 cursor-pointer">
                                                                             <input

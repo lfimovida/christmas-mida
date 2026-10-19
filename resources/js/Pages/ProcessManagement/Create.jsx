@@ -7,13 +7,13 @@ import DateInput from "@/Components/DateInput";
 import InputError from "@/Components/InputError";
 import { useState, useMemo } from "react";
 import { matchesPersonQuery } from "@/lib/personSearch";
-import { FINANCING_TYPES } from "@/lib/financingTypes";
+import { financingTypesFor, isCompanyFinancingType } from "@/lib/financingTypes";
 // LF-1374 — a navegação da área de crédito leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 
-export default function Create({ auth, users = [], canCreateProcesso = false }) {
+export default function Create({ auth, users = [], canCreateProcesso = false, pausedFinancingTypes = [] }) {
     const [searchQuery, setSearchQuery] = useState("");
     const [hasSecondHolder, setHasSecondHolder] = useState(false);
     const { data, setData, post, processing, errors } = useForm({
@@ -33,7 +33,65 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
         second_holder_birth_date: "",
         second_holder_email: "",
         second_holder_phone: "",
+        // LF-1494 — company credit: the company and the managing partners after
+        // the first (the first one uses the client_* fields).
+        company_name: "",
+        company_nif: "",
+        company_email: "",
+        partners: [],
     });
+
+    // The company type is only offered to the credit-management roles (the
+    // server refuses it to everyone else). A company process has no «2º
+    // Titular»: it has its managing partners, as many as the company has.
+    const userRole = (auth?.user?.roles || []).map((r) => (typeof r === "string" ? r : r?.name))[0] ?? null;
+    const typeOptions = financingTypesFor({ role: userRole });
+    const isCompany = isCompanyFinancingType(data.financing_type);
+    const emptyPartner = { name: "", birth_date: "", email: "", phone: "" };
+    const setPartner = (index, field, value) =>
+        setData("partners", data.partners.map((p, i) => (i === index ? { ...p, [field]: value } : p)));
+    const addPartner = () => setData("partners", [...data.partners, { ...emptyPartner }]);
+    const removePartner = (index) => setData("partners", data.partners.filter((_, i) => i !== index));
+
+    // Switching between a private and a company type never drops a person: the
+    // 2º titular becomes managing partner 2, and back again. Partner 1 already
+    // shares the client_* fields.
+    const changeFinancingType = (value) => {
+        const toCompany = isCompanyFinancingType(value);
+        if (toCompany === isCompany) {
+            setData("financing_type", value);
+            return;
+        }
+        if (toCompany) {
+            const second = { name: data.second_holder_name, birth_date: data.second_holder_birth_date, email: data.second_holder_email, phone: data.second_holder_phone };
+            const hasSecond = hasSecondHolder && Object.values(second).some((v) => v);
+            setHasSecondHolder(false);
+            setData((d) => ({
+                ...d,
+                financing_type: value,
+                has_second_holder: false,
+                second_holder_name: "", second_holder_birth_date: "", second_holder_email: "", second_holder_phone: "",
+                partners: hasSecond ? [second, ...d.partners] : d.partners,
+            }));
+            return;
+        }
+        const [first, ...rest] = data.partners;
+        if (first && !hasSecondHolder) {
+            setHasSecondHolder(true);
+            setData((d) => ({
+                ...d,
+                financing_type: value,
+                has_second_holder: true,
+                second_holder_name: first.name, second_holder_birth_date: first.birth_date,
+                second_holder_email: first.email, second_holder_phone: first.phone,
+                // The others stay in the form state (not sent for a private type)
+                // and come back if the company type is chosen again.
+                partners: rest,
+            }));
+            return;
+        }
+        setData("financing_type", value);
+    };
 
     // Filter users based on search query
     const filteredUsers = useMemo(() => {
@@ -54,6 +112,124 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
             },
         });
     };
+
+    // Sub-blocks as JSX values (not inline components), so the inputs keep
+    // their focus on every keystroke.
+    const partnerBlock = (index, values, onChange, errorKey, onRemove) => (
+        <div key={index} className="rounded-xl border border-gray-200 p-4 sm:p-5 space-y-4">
+            <div className="flex items-center justify-between gap-4">
+                <h4 className="font-bold text-gray-800">Sócio-gerente {index + 1}</h4>
+                {onRemove && (
+                    <button
+                        type="button"
+                        onClick={onRemove}
+                        className="text-sm font-semibold text-red-600 hover:text-red-700 underline"
+                    >
+                        Remover
+                    </button>
+                )}
+            </div>
+            <div>
+                <label htmlFor={`partner-${index}-name`} className="block text-sm font-bold text-gray-700 mb-2">Nome *</label>
+                <TextInput id={`partner-${index}-name`} type="text" value={values.name} onChange={(e) => onChange("name", e.target.value)} className="w-full" required />
+                <InputError message={errorKey("name")} />
+            </div>
+            <div>
+                <label htmlFor={`partner-${index}-birth_date`} className="block text-sm font-bold text-gray-700 mb-2">Data de Nascimento *</label>
+                <DateInput
+                    id={`partner-${index}-birth_date`}
+                    name={`partner_${index}_birth_date`}
+                    value={values.birth_date}
+                    onChange={(e) => onChange("birth_date", e.target.value)}
+                    max={new Date().toISOString().split("T")[0]}
+                    className="w-full"
+                    required
+                />
+                <InputError message={errorKey("birth_date")} />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                    <label htmlFor={`partner-${index}-phone`} className="block text-sm font-bold text-gray-700 mb-2">Telefone *</label>
+                    <TextInput id={`partner-${index}-phone`} type="text" value={values.phone} onChange={(e) => onChange("phone", e.target.value)} className="w-full" required />
+                    <InputError message={errorKey("phone")} />
+                </div>
+                <div>
+                    <label htmlFor={`partner-${index}-email`} className="block text-sm font-bold text-gray-700 mb-2">Email * <span className="font-normal text-gray-500">(recebe o pedido de RGPD)</span></label>
+                    <TextInput id={`partner-${index}-email`} type="email" value={values.email} onChange={(e) => onChange("email", e.target.value)} className="w-full" required />
+                    <InputError message={errorKey("email")} />
+                </div>
+            </div>
+        </div>
+    );
+
+    const companySections = (
+        <>
+            <div>
+                <h3 className="text-primary font-bold text-lg mb-4">Empresa</h3>
+                <div className="space-y-4">
+                    <div>
+                        <label htmlFor="company_name" className="block text-sm font-bold text-gray-700 mb-2">Nome da Empresa *</label>
+                        <TextInput id="company_name" type="text" value={data.company_name} onChange={(e) => setData("company_name", e.target.value)} className="w-full" required />
+                        <InputError message={errors.company_name} />
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label htmlFor="company_nif" className="block text-sm font-bold text-gray-700 mb-2">NIF da Empresa *</label>
+                            <TextInput
+                                id="company_nif"
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={9}
+                                value={data.company_nif}
+                                onChange={(e) => setData("company_nif", e.target.value.replace(/\D/g, "").slice(0, 9))}
+                                className="w-full"
+                                required
+                            />
+                            <InputError message={errors.company_nif} />
+                        </div>
+                        <div>
+                            <label htmlFor="company_email" className="block text-sm font-bold text-gray-700 mb-2">Email da Empresa *</label>
+                            <TextInput id="company_email" type="email" value={data.company_email} onChange={(e) => setData("company_email", e.target.value)} className="w-full" required />
+                            <InputError message={errors.company_email} />
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div>
+                <h3 className="text-primary font-bold text-lg mb-1">Sócios-gerentes</h3>
+                <p className="text-sm text-gray-600 mb-4">
+                    Quem assina o RGPD em nome da empresa. Cada sócio-gerente recebe o pedido no seu email, com os
+                    dados da empresa; o RGPD do processo fica completo quando todos assinarem.
+                </p>
+                <div className="space-y-4">
+                    {partnerBlock(
+                        0,
+                        { name: data.client_name, birth_date: data.client_birth_date, email: data.client_email, phone: data.client_phone },
+                        (field, value) => setData(field === "birth_date" ? "client_birth_date" : `client_${field}`, value),
+                        (field) => errors[field === "birth_date" ? "client_birth_date" : `client_${field}`],
+                        null,
+                    )}
+                    {data.partners.map((partner, i) =>
+                        partnerBlock(
+                            i + 1,
+                            partner,
+                            (field, value) => setPartner(i, field, value),
+                            (field) => errors[`partners.${i}.${field}`],
+                            () => removePartner(i),
+                        ),
+                    )}
+                    <button
+                        type="button"
+                        onClick={addPartner}
+                        className="w-full sm:w-auto rounded-full border-2 border-dashed border-accent px-5 py-2 text-sm font-bold text-accent hover:bg-accent/10 transition-colors"
+                    >
+                        + Adicionar sócio-gerente
+                    </button>
+                </div>
+            </div>
+        </>
+    );
 
     return (
         <AuthenticatedLayout
@@ -176,7 +352,42 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                             </div>
                         )}
 
-                        {/* Client Information */}
+                        {/* Financing type first: it decides which people the form asks
+                            for (client + 2º titular, or company + managing partners). */}
+                        <div>
+                            <h3 className="text-primary font-bold text-lg mb-4">Tipo de Financiamento</h3>
+                            <select
+                                id="financing_type"
+                                aria-label="Tipo de Financiamento"
+                                value={data.financing_type}
+                                onChange={(e) => changeFinancingType(e.target.value)}
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
+                            >
+                                <option value="">— Selecionar —</option>
+                                {typeOptions.map((t) => (
+                                    <option key={t.value} value={t.value}>{t.label}</option>
+                                ))}
+                            </select>
+                            <InputError message={errors.financing_type} />
+                            {isCompany && (
+                                <p className="mt-2 text-xs text-gray-600">
+                                    Crédito a empresa: preenche abaixo os dados da empresa e os sócios-gerentes.
+                                    Cada sócio-gerente recebe o seu pedido de RGPD.
+                                </p>
+                            )}
+                            {data.financing_type && pausedFinancingTypes.includes(data.financing_type) && (
+                                <p className="mt-2 text-xs text-amber-700">
+                                    O pedido de documentos deste tipo está em pausa (Administração → Documentos Exigidos):
+                                    nada é pedido ao cliente até a lista ser publicada.
+                                </p>
+                            )}
+                        </div>
+
+                        {isCompany && companySections}
+
+                        {/* Client Information — on a company process the client is the
+                            company and these fields become managing partner 1, above. */}
+                        {!isCompany && (
                         <div>
                             <h3 className="text-primary font-bold text-lg mb-4">Informações do Cliente</h3>
                             <div className="space-y-4">
@@ -238,6 +449,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 </div>
                             </div>
                         </div>
+                        )}
 
                         {/* Funding Information */}
                         <div>
@@ -273,23 +485,6 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                         <option value="baixa">Baixa</option>
                                     </select>
                                     <InputError message={errors.priority} />
-                                </div>
-
-                                <div>
-                                    <label className="block text-sm font-bold text-neutral-800 mb-2">
-                                        Tipo de Financiamento
-                                    </label>
-                                    <select
-                                        value={data.financing_type}
-                                        onChange={(e) => setData('financing_type', e.target.value)}
-                                        className={cn(fieldClass(), "pr-10 w-full")}
-                                    >
-                                        <option value="">— Selecionar —</option>
-                                        {FINANCING_TYPES.map((t) => (
-                                            <option key={t.value} value={t.value}>{t.label}</option>
-                                        ))}
-                                    </select>
-                                    <InputError message={errors.financing_type} />
                                 </div>
 
                                 <div>
@@ -358,6 +553,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                         </div>
 
                         {/* 2nd Titular Section */}
+                        {!isCompany && (
                         <div>
                             <h3 className="text-primary font-bold text-lg mb-4">2º Titular</h3>
                             <div className="space-y-4">
@@ -449,6 +645,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 )}
                             </div>
                         </div>
+                        )}
 
                         {/* Action Buttons */}
                         <div className="flex gap-4 pt-4">

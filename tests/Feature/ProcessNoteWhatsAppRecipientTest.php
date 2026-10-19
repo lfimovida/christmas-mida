@@ -188,6 +188,23 @@ class ProcessNoteWhatsAppRecipientTest extends TestCase
         Http::assertNothingSent();
     }
 
+    /** LF-1473: a linha «não enviado (testes)» não conta como envio para o dedupe da nota. */
+    public function test_a_note_resubmitted_after_a_test_environment_block_is_still_not_labelled_whatsapp(): void
+    {
+        config(['services.whatsapp.dev_guard' => true, 'services.whatsapp.dev_allowed_recipients' => null]);
+        [$p, $one, $two] = $this->couple();
+        $this->inbound($p, $one, now()->subMinutes(5));
+
+        $this->note($p, ['note' => 'Igual'])->assertSessionHas('warning');
+        $this->note($p, ['note' => 'Igual'])->assertSessionHas('warning');
+
+        $this->assertSame(2, WhatsAppMessage::where('direction', 'outbound')->where('status', 'not_sent_test')->count());
+        foreach (\App\Models\ProcessNote::where('note', 'Igual')->get() as $note) {
+            $this->assertNotContains('whatsapp', $note->delivery_channels ?? []);
+        }
+        Http::assertNothingSent();
+    }
+
     public function test_a_refused_whatsapp_copy_is_not_labelled_as_sent_by_whatsapp(): void
     {
         [$p, $one, $two] = $this->couple('913 456 789');
@@ -250,6 +267,24 @@ class ProcessNoteWhatsAppRecipientTest extends TestCase
 
         $this->assertSame('ok', $meta['reply_state']);
         $this->assertSame('ok', $meta['recipients'][0]['reply_state']);
+    }
+
+    public function test_a_company_process_labels_the_shared_number_as_managing_partners(): void
+    {
+        [$p, $one, $two] = $this->couple();
+        // LF-1494: the same couple, as the managing partners of a company.
+        \App\Models\FundingProposal::where('proposal_id', $p->id)->update(['financing_type' => 'Crédito Empresarial']);
+        $this->inbound($p, $two, now()->subMinutes(5));
+
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        $this->flushHeaders();
+        $props = $this->actingAs($this->user('CEO'))
+            ->get(route('process.detail', ['processId' => $p->id]))
+            ->assertOk()
+            ->viewData('page')['props']['proposal'];
+
+        $inbound = collect($props['whatsappLogs'])->firstWhere('direction', 'inbound');
+        $this->assertSame('Sócios-gerentes (número partilhado)', $inbound['holder_label']);
     }
 
     public function test_the_detail_page_offers_both_holders_and_labels_the_shared_number(): void

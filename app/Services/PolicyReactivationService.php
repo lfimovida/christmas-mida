@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\CommissionPolicy;
 use App\Models\Policy;
+use App\Models\PolicyPayment;
 use App\Models\PolicyStatus;
 use App\Models\PolicyStatusHistory;
 use App\Models\ProposalStatusHistory;
@@ -25,8 +26,14 @@ class PolicyReactivationService
      * @param  Policy     $policy      the (currently cancelled) policy to reactivate
      * @param  User|null  $actor       who triggered it; null for CLI/system contexts
      * @param  string     $originNote  status-history note describing the origin
+     * @param  Carbon|null $effectiveDate  BUSINESS date: the day the policy became active
+     *                                    again. The anuladas list sync passes
+     *                                    businessDateOfReturn(); null means "today", the
+     *                                    business date of the manual action. The moment of
+     *                                    registration is never this field — it is the
+     *                                    row's created_at (LF-100262).
      */
-    public function reactivate(Policy $policy, ?User $actor, string $originNote): void
+    public function reactivate(Policy $policy, ?User $actor, string $originNote, ?Carbon $effectiveDate = null): void
     {
         // Was the policy previously included in commissions as an active row?
         // Keeps the legacy is_reactivated flag meaningful for the wallet catch-up.
@@ -44,7 +51,7 @@ class PolicyReactivationService
         PolicyStatusHistory::create([
             'policy_id' => $policy->id,
             'status' => 'reactivated',
-            'effective_date' => Carbon::now()->toDateString(),
+            'effective_date' => ($effectiveDate ?? Carbon::now())->toDateString(),
             'changed_by' => $changedBy,
             'notes' => $originNote !== ''
                 ? $originNote
@@ -93,6 +100,54 @@ class PolicyReactivationService
         } catch (\Throwable $e) {
             Log::warning('Failed to send policy status changed (reactivate) notification: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * LF-100262 — the day a REALLY cancelled policy became active again, per
+     * the receipts, and never before its own cancellation (review E of #540,
+     * MED-2: a return dated before the 'cancelled' row would read as
+     * cancelled forever in statusAt(), open no wallet catch-up and count the
+     * recovery in the wrong month).
+     *
+     * A PAID receipt proves the return when it covers a period that starts
+     * on/after the cancellation, or when it is for the cancel month and was
+     * paid AFTER the cancellation (a list-sync cancellation is dated the sync
+     * day, mid-month; that month's receipt paid later means it came back that
+     * month — dated the cancel day). A receipt already paid before the
+     * cancellation proves nothing. Paid only: in_collection/overdue receipts
+     * linger on genuinely cancelled policies. No such receipt → $fallback
+     * (the sync day: the first day we know it is back). Never later than
+     * $fallback — a future period paid in advance does not postpone a return
+     * we already observed.
+     *
+     * Must be read BEFORE reactivate() clears cancel_date.
+     */
+    public static function businessDateOfReturn(Policy $policy, Carbon $fallback): Carbon
+    {
+        $fallback = $fallback->copy()->startOfDay();
+        if ($policy->cancel_date === null) {
+            return $fallback;
+        }
+        $cancel = Carbon::parse($policy->cancel_date)->startOfDay();
+
+        $firstPeriod = PolicyPayment::where('policy_id', $policy->id)
+            ->where('payment_status', 'paid')
+            ->whereDate('period_from', '>=', $cancel->toDateString())
+            ->min('period_from');
+        $paidAfterInCancelMonth = PolicyPayment::where('policy_id', $policy->id)
+            ->where('payment_status', 'paid')
+            ->whereDate('period_from', '>=', $cancel->copy()->startOfMonth()->toDateString())
+            ->whereDate('period_from', '<', $cancel->toDateString())
+            ->whereDate('payment_date', '>', $cancel->toDateString())
+            ->exists();
+
+        $date = $paidAfterInCancelMonth
+            ? $cancel
+            : ($firstPeriod !== null ? Carbon::parse($firstPeriod)->startOfDay() : $fallback);
+
+        $date = $date->lt($fallback) ? $date : $fallback;
+
+        return $date->lt($cancel) ? $cancel : $date;
     }
 
     /**

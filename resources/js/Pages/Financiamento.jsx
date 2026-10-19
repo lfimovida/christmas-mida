@@ -7,7 +7,7 @@ import SeoHead from "@/Components/SeoHead";
 import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 import { googleAdsSendTo } from "@/lib/tracking";
-import { FINANCING_TYPES } from "@/lib/financingTypes";
+import { financingTypesFor } from "@/lib/financingTypes";
 import { FaSpinner } from "react-icons/fa";
 import { useEffect, useState } from "react";
 import LoginIconLink from "@/Components/Guest/LoginIconLink";
@@ -222,7 +222,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                             className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
                                         >
                                             <option value="" disabled>Selecione o tipo de financiamento</option>
-                                            {FINANCING_TYPES.map((t) => (
+                                            {financingTypesFor().map((t) => (
                                                 <option key={t.value} value={t.value}>{t.label}</option>
                                             ))}
                                         </select>

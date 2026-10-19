@@ -596,6 +596,62 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame('Novo', $proposal->fresh()->stage);
     }
 
+    public function test_mida_saves_the_notes_of_a_company_process_without_offering_its_type_elsewhere(): void
+    {
+        $this->seedCreditProcessLookups();
+        $proposal = $this->fundingProposalFor($this->creditManager);
+        FundingProposal::where('proposal_id', $proposal->id)->update([
+            'financing_type' => 'Crédito Empresarial',
+            'company_name' => 'Construções Ribeiro, Lda', 'company_nif' => '509876543', 'company_email' => 'geral@ribeiro.pt',
+        ]);
+
+        // LF-1494: the stored type is resent on every save and must be accepted.
+        // A real write goes through the controller, which reads the session user.
+        $this->actingAs($this->creditManager);
+        [$ok, $data] = $this->runTool(
+            'update_process_funding_details',
+            ['process_id' => $proposal->id, 'notes' => 'Banco pediu IES de 2025.', 'dry_run' => false],
+            $this->creditManager
+        );
+        $this->assertTrue($ok, json_encode($data, JSON_UNESCAPED_UNICODE));
+        $details = FundingProposal::where('proposal_id', $proposal->id)->first();
+        $this->assertSame('Banco pediu IES de 2025.', $details->notes);
+        $this->assertSame('Construções Ribeiro, Lda', $details->company_name);
+
+        // A private process still cannot be switched into the back-office type.
+        $private = $this->fundingProposalFor($this->creditManager);
+        FundingProposal::where('proposal_id', $private->id)->update(['financing_type' => 'Nova Aquisição']);
+        [, $data] = $this->runTool(
+            'update_process_funding_details',
+            ['process_id' => $private->id, 'financing_type' => 'Crédito Empresarial', 'dry_run' => true],
+            $this->creditManager
+        );
+        $this->assertNotSame(true, $data['dry_run'] ?? null);
+        $this->assertSame('Nova Aquisição', FundingProposal::where('proposal_id', $private->id)->value('financing_type'));
+    }
+
+    public function test_mida_adds_a_managing_partner_not_a_second_holder_on_a_company_process(): void
+    {
+        $this->seedCreditProcessLookups();
+        $proposal = $this->fundingProposalFor($this->creditManager);
+        FundingProposal::where('proposal_id', $proposal->id)->update(['financing_type' => 'Crédito Empresarial']);
+
+        [$ok, $data] = $this->runTool('add_process_account_holder', ['process_id' => $proposal->id, 'dry_run' => true], $this->creditManager);
+        $this->assertTrue($ok);
+        $labels = implode(' | ', array_column($data['missing_fields'], 'label'));
+        $this->assertStringContainsString('sócio-gerente', $labels);
+        $this->assertStringNotContainsString('2.º titular', $labels);
+
+        [$ok, $data] = $this->runTool('add_process_account_holder', [
+            'process_id' => $proposal->id, 'dry_run' => true,
+            'name' => 'Dora Quintela', 'email' => 'dora@ribeiro.pt', 'phone' => '913333333', 'birth_date' => '1985-02-02',
+        ], $this->creditManager);
+        $this->assertTrue($ok);
+        $preview = json_encode($data['preview'], JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('sócio-gerente', $preview);
+        $this->assertStringNotContainsString('titular', $preview);
+    }
+
     private function fundingProposalFor(User $creator): Proposal
     {
         $status = \App\Models\ProposalStatus::where('business_sector_id', $this->fundingSectorId())

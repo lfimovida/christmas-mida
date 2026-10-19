@@ -757,7 +757,7 @@ export default function ReviewInsuranceProposal({
                         {!isCoordinator && (
                             <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-2xl">
                                 <h2 className="text-xl font-bold text-primary mb-6 uppercase">
-                                    Cartões de Cidadão
+                                    Documentos de Identificação
                                 </h2>
 
                                 {/* Show upload interface when user can edit - it will display existing files with view/download buttons */}

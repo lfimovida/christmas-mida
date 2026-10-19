@@ -2,6 +2,7 @@ import React from "react";
 import { router } from "@inertiajs/react";
 import MonthSelect from "@/Components/Dashboard/MonthSelect";
 import CardSingle from "./CardSingle";
+import { unpadCount } from "@/lib/formatPt";
 
 const MONTHS = { JAN: 1, FEV: 2, MAR: 3, ABR: 4, MAI: 5, JUN: 6, JUL: 7, AGO: 8, SET: 9, OUT: 10, NOV: 11, DEZ: 12 };
 
@@ -101,7 +102,7 @@ export default function ContractsDashboard({ resultados }) {
                     )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 flex-1">
                         {emissoes.map((item, index) => (
-                            <CardSingle key={index} title={item.label} value={item.value} />
+                            <CardSingle key={index} title={item.label} value={unpadCount(item.value)} />
                         ))}
                     </div>
                 </div>

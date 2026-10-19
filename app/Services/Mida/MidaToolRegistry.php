@@ -177,9 +177,10 @@ class MidaToolRegistry
     private const PROCESS_CLOSING_STAGES = ['Cancelado', 'Descontinuado'];
 
     /**
-     * Financing types accepted by ProcessManagementController::updateFundingDetails().
-     * store() only validates `string`, but offering anything else here would
-     * create a process whose funding card cannot be saved afterwards.
+     * Financing types Mida may create a process with or switch one to. They are
+     * all accepted by ProcessManagementController::updateFundingDetails(); a
+     * back-office-only type (LF-1494, FinancingType::BACK_OFFICE_ONLY) is left
+     * out, and is only re-accepted on the process that already carries it.
      */
     private const FINANCING_TYPES = [
         'Financiamento a 100%', 'Nova Aquisição', 'Transferência',
@@ -2419,7 +2420,10 @@ class MidaToolRegistry
         $args['financing_type'] = $args['financing_type'] ?? ($details->financing_type ?? null);
 
         if ($form = $this->collectFields('update_process_funding_details', [
-            'financing_type' => ['label' => 'Tipo de financiamento', 'required' => true, 'type' => 'enum', 'allowed' => self::FINANCING_TYPES],
+            // LF-1494: a company process keeps its own type, which Mida never offers.
+            'financing_type' => ['label' => 'Tipo de financiamento', 'required' => true, 'type' => 'enum', 'allowed' => array_values(array_unique(array_filter(
+                [...self::FINANCING_TYPES, $details->financing_type ?? null]
+            )))],
             'down_payment' => ['label' => 'Valor de entrada (€)', 'type' => 'number'],
             'loan_capital' => ['label' => 'Capital de empréstimo (€)', 'type' => 'number'],
             'acquisition_value' => ['label' => 'Valor de aquisição (€)', 'type' => 'number'],
@@ -2508,12 +2512,17 @@ class MidaToolRegistry
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
 
+        // LF-1494: on a company process the person added is a managing partner.
+        $proposal->loadProposalDetails();
+        $isCompany = \App\Support\FinancingType::isCompany($proposal->proposalDetails?->financing_type);
+        $who = $isCompany ? 'sócio-gerente' : '2.º titular';
+
         if ($form = $this->collectFields('add_process_account_holder', [
-            'name' => ['label' => 'Nome completo do 2.º titular', 'required' => true],
-            'email' => ['label' => 'Email do 2.º titular', 'required' => true, 'hint' => 'É para aqui que segue o pedido de RGPD.'],
-            'phone' => ['label' => 'Telefone do 2.º titular', 'required' => true],
-            'birth_date' => ['label' => 'Data de nascimento do 2.º titular', 'required' => true, 'type' => 'date'],
-            'nif' => ['label' => 'NIF do 2.º titular', 'type' => 'string', 'hint' => '9 dígitos, opcional.'],
+            'name' => ['label' => "Nome completo do {$who}", 'required' => true],
+            'email' => ['label' => "Email do {$who}", 'required' => true, 'hint' => 'É para aqui que segue o pedido de RGPD.'],
+            'phone' => ['label' => "Telefone do {$who}", 'required' => true],
+            'birth_date' => ['label' => "Data de nascimento do {$who}", 'required' => true, 'type' => 'date'],
+            'nif' => ['label' => "NIF do {$who}", 'type' => 'string', 'hint' => '9 dígitos, opcional.'],
         ], $args)) {
             return $form;
         }
@@ -2528,14 +2537,14 @@ class MidaToolRegistry
 
         if ($this->isDryRun($args)) {
             return $this->preview('add_process_account_holder', [
-                'ação' => 'ACRESCENTAR um 2.º titular a um processo já a decorrer',
+                'ação' => "ACRESCENTAR um {$who} a um processo já a decorrer",
                 'process' => $proposal->number ?? $proposal->id,
                 'etapa_atual' => $proposal->stage,
-                'titular' => $payload['name'],
+                $isCompany ? 'sócio-gerente' : 'titular' => $payload['name'],
                 'email' => $payload['email'],
                 'atenção' => 'Ao confirmar é enviado de imediato um pedido de consentimento RGPD por email a '
-                    .$payload['name'].', e o processo PODE RECUAR para «RGPD enviado» à espera dessa assinatura '
-                    .'(a documentação já validada do 1.º titular mantém-se). O email não pode ser desfeito.',
+                    .$payload['name'].', e o processo PODE RECUAR para «RGPD enviado» à espera dessa assinatura'
+                    .($isCompany ? '.' : ' (a documentação já validada do 1.º titular mantém-se).').' O email não pode ser desfeito.',
             ]);
         }
 
@@ -3677,7 +3686,7 @@ class MidaToolRegistry
                 'roles' => self::PROCESS_EDIT_ROLES,
                 'def' => [
                     'name' => 'add_process_account_holder',
-                    'description' => 'Acrescenta um 2.º titular a um processo de crédito já a decorrer. AÇÃO COM EFEITOS FORTES: envia de imediato um pedido de consentimento RGPD por email ao novo titular e o processo pode RECUAR para «RGPD enviado». '
+                    'description' => 'Acrescenta um 2.º titular (ou, num «Crédito Empresarial», mais um sócio-gerente) a um processo de crédito já a decorrer. AÇÃO COM EFEITOS FORTES: envia de imediato um pedido de consentimento RGPD por email ao novo titular e o processo pode RECUAR para «RGPD enviado». '
                         .'Só a gestão de crédito o pode fazer. Se faltarem dados devolve missing_fields — pergunte-os ao utilizador, nunca os invente. '
                         .'ESCRITA: dry_run=true primeiro, dry_run=false após confirmação explícita.',
                     'parameters' => [

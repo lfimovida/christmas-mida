@@ -44,22 +44,32 @@ export function attachmentProblems(files, documents, limits) {
     return problems;
 }
 
+/**
+ * The holder recipient keys the server offers, in order: holder1, holder2, …
+ * (LF-1494: a company process has one per managing partner, with no limit).
+ */
+export function holderKeys(recipients) {
+    return Object.keys(recipients || {})
+        .filter((k) => /^holder\d+$/.test(k) && recipients[k])
+        .sort((a, b) => Number(a.slice(6)) - Number(b.slice(6)));
+}
+
 /** Destinatários por omissão: o 1.º titular (se tiver email); o resto opcional. */
 export function defaultRecipients(recipients) {
-    return {
-        holder1: !!recipients?.holder1?.email,
-        holder2: false,
-        consultant: false,
-    };
+    const chosen = { holder1: !!recipients?.holder1?.email, holder2: false, consultant: false };
+    for (const key of holderKeys(recipients)) {
+        if (key !== 'holder1') chosen[key] = false;
+    }
+    return chosen;
 }
 
 /** O corpo do pedido (sem os ficheiros), como o servidor o espera. */
 export function sendPayload({ chosen, subject, body, documentIds }) {
-    const to = [];
-    if (chosen?.holder1) to.push('holder1');
-    if (chosen?.holder2) to.push('holder2');
+    const to = holderKeys(chosen).filter((key) => chosen[key] === true);
     return {
         to,
+        // LF-1469 (ronda 4): os bancos do processo escolhidos (ids de bank_contacts).
+        banks: [...(chosen?.banks || [])],
         cc_consultant: !!chosen?.consultant,
         subject: String(subject || '').trim(),
         body: String(body || ''),

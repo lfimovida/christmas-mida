@@ -96,6 +96,11 @@ class PropertyDocumentRequestService
         if (! FinancingType::involvesProperty($type)) {
             return 'Este tipo de financiamento (' . FinancingType::label($type) . ') não tem imóvel a avaliar.';
         }
+        // Has a property, but nothing is asked of the client while the type's
+        // documents are paused on Documentos Exigidos.
+        if (\App\Support\FundingDocumentsMode::paused($type)) {
+            return 'O pedido de documentos do «' . FinancingType::label($type) . '» está em pausa (Administração → Documentos Exigidos).';
+        }
         if (! FundingRequiredDocument::query()->propertySlots()->exists()) {
             return 'A lista dos documentos do imóvel está vazia (Administração → Documentos Exigidos).';
         }

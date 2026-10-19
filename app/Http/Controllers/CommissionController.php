@@ -301,22 +301,9 @@ class CommissionController extends Controller
                 $creditProducerIds,
                 $creditManagerIds
             )));
-            $currentIds = $affectedUserIds;
-            for ($depth = 0; $depth < 5; $depth++) {
-                $supervisorIds = User::whereIn('id', $currentIds)
-                    ->whereNotNull('supervisor_id')
-                    ->pluck('supervisor_id')
-                    ->toArray();
-                $newIds = array_values(array_diff($supervisorIds, $affectedUserIds));
-                if (empty($newIds)) break;
-                $affectedUserIds = array_merge($affectedUserIds, $newIds);
-                $currentIds = $newIds;
-            }
-
-            $users = User::whereIn('id', $affectedUserIds)
-                ->whereHas('roles', function($query) use ($commissionRoles) {
-                    $query->whereIn('name', $commissionRoles);
-                })->get();
+            // Supervisores (até 5 níveis) e, LF-1470, sempre os Coordenadores
+            // Nacionais: a base deles é a produção da empresa inteira.
+            $users = CommissionGenerator::usersAffectedByFiles($affectedUserIds, $commissionRoles);
 
             Log::info("RVS import matched " . count($matchedPolicyUserIds) . " policy owner(s), "
                 . count($creditProducerIds) . " credit producer(s), " . count($creditManagerIds)
@@ -832,7 +819,7 @@ class CommissionController extends Controller
                             'policy_number' => $policyModel->number ?? '',
                             'start_date' => $policyModel->start_date ?? null,
                             'cancel_date' => null,
-                            'nif' => $policyModel->taxpayer_number ?? '',
+                            'nif' => array_key_exists('nif', $policyData) ? $policyData['nif'] : ($policyModel->taxpayer_number ?? ''),
                             'insurance_type' => $policyModel->insuranceType->acronym ?? ($policyModel->insuranceType->name ?? ''),
                             'payment_splitting' => $policyModel->paymentSplitting->name ?? 'N/A',
                             'total_api' => (float) ($policyData['total_api'] ?? 0),
@@ -860,7 +847,7 @@ class CommissionController extends Controller
                             'policy_number' => $policyModel->number ?? '',
                             'start_date' => $policyModel->start_date ?? null,
                             'cancel_date' => $policyModel->cancel_date ?? null,
-                            'nif' => $policyModel->taxpayer_number ?? '',
+                            'nif' => array_key_exists('nif', $policyData) ? $policyData['nif'] : ($policyModel->taxpayer_number ?? ''),
                             'insurance_type' => $policyModel->insuranceType->acronym ?? ($policyModel->insuranceType->name ?? ''),
                             'payment_splitting' => $policyModel->paymentSplitting->name ?? 'N/A',
                             'total_api' => (float) ($policyData['total_api'] ?? 0),

@@ -7,7 +7,7 @@
 // X". A confirmação regista a escolha e o processo avança para "Banco
 // Selecionado". Depois de confirmada, a página fica em modo leitura — mudanças
 // passam pela Gestora de Crédito.
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { router, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import ApplicationLogo from "@/Components/ApplicationLogo";
@@ -29,9 +29,175 @@ const DISPLAY = {
 };
 const displayBank = (name) => DISPLAY[String(name || "").toUpperCase()] || name;
 
-// As MESMAS quatro vistas do mapa de simulações interno (1º Mês / Mensal /
-// Anual / Até fim do empréstimo), com as mesmas fórmulas — o cliente vê
-// exatamente o que a GC vê no detalhe do processo.
+// LF-1143 — num telemóvel (< 640 px, o `sm` do Tailwind) a grelha de bancos
+// dá lugar a UM banco de cada vez. Lê-se no cliente (matchMedia); no servidor
+// e nos testes de renderização estática fica `false`, ou seja, a grelha de
+// sempre — `compact` (prop) força um ou outro.
+const COMPACT_QUERY = "(max-width: 639px)";
+const mediaOf = (win) => (win && typeof win.matchMedia === "function" ? win.matchMedia(COMPACT_QUERY) : null);
+
+// Valor à partida lido do ecrã (não `false` e corrigido depois), para o
+// telemóvel não pintar a tabela primeiro.
+export function initialCompact(win) {
+    return !!mediaOf(win)?.matches;
+}
+
+// Segue as mudanças do ecrã; devolve a função que desliga a escuta.
+export function subscribeCompact(win, onChange) {
+    const mq = mediaOf(win);
+    if (!mq) return () => {};
+    const update = () => onChange(!!mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+}
+
+export function useCompactLayout(forced) {
+    const win = typeof window === "undefined" ? undefined : window;
+    const [narrow, setNarrow] = useState(() => initialCompact(win));
+    useEffect(() => subscribeCompact(win, setNarrow), []);
+    return forced === null || forced === undefined ? narrow : !!forced;
+}
+
+// Separador aberto à partida: o banco escolhido; senão o primeiro que se pode
+// escolher (a coluna «Atual» e os bancos sem FINE não são opções); senão o 1.º.
+export function compactDefaultIndex(banks, selectedBankName, selectable) {
+    const chosen = banks.findIndex((b) => selectedBankName && b === selectedBankName);
+    if (chosen >= 0) return chosen;
+    const first = banks.findIndex((b) => selectable(b));
+    return first >= 0 ? first : 0;
+}
+
+// Traz o separador ativo para a parte visível do tablist (a seta para a
+// direita num separador meio escondido não fazia scroll). Mexe SÓ no scroll
+// horizontal do tablist — scrollIntoView puxava também a página quando a lista
+// está abaixo da dobra. Ref de callback: corre quando o separador passa a ser o
+// ativo. O tablist é `relative`, logo offsetLeft é medido a partir dele.
+export const TAB_SCROLL_MARGIN = 4; // = px-1 do tablist: o anel de foco não é cortado
+export function scrollTabIntoView(el) {
+    const list = el && el.parentElement;
+    if (!list) return;
+    const left = el.offsetLeft;
+    const right = left + el.offsetWidth;
+    if (left - TAB_SCROLL_MARGIN < list.scrollLeft) {
+        list.scrollLeft = Math.max(0, left - TAB_SCROLL_MARGIN);
+    } else if (right + TAB_SCROLL_MARGIN > list.scrollLeft + list.clientWidth) {
+        list.scrollLeft = right + TAB_SCROLL_MARGIN - list.clientWidth;
+    }
+}
+
+// Navegação por setas entre separadores (WAI-ARIA tabs).
+export function nextTabIndex(key, current, count) {
+    if (key === "ArrowRight") return (current + 1) % count;
+    if (key === "ArrowLeft") return (current - 1 + count) % count;
+    if (key === "Home") return 0;
+    if (key === "End") return count - 1;
+    return null;
+}
+
+// Tecla num separador: muda o ativo e passa-lhe o foco (o foco já traz o
+// separador à vista; o ref faz o mesmo quando a mudança vem de um clique).
+export function handleTabKey(e, current, count, select, focusTab) {
+    const n = nextTabIndex(e.key, current, count);
+    if (n === null) return false;
+    e.preventDefault();
+    select(n);
+    focusTab(n);
+    return true;
+}
+
+// A fila de separadores (um por banco). Sem hooks: recebe tudo por props.
+export function CompactTabs({ banks, active, selectedBankName, highlighted, onSelect, focusTab }) {
+    const tabId = (n) => `bc-tab-${n}`;
+    const focus = focusTab || ((n) => {
+        if (typeof document !== "undefined") document.getElementById(tabId(n))?.focus();
+    });
+    return (
+        <div
+            role="tablist"
+            aria-label="Bancos"
+            onKeyDown={(e) => handleTabKey(e, active, banks.length, onSelect, focus)}
+            className="relative flex gap-2 overflow-x-auto pt-1 px-1 pb-2"
+        >
+            {banks.map((b, bi) => (
+                <button
+                    key={bi}
+                    id={tabId(bi)}
+                    ref={bi === active ? scrollTabIntoView : undefined}
+                    type="button"
+                    role="tab"
+                    aria-selected={bi === active}
+                    aria-controls="bc-panel"
+                    tabIndex={bi === active ? 0 : -1}
+                    onClick={() => onSelect(bi)}
+                    className={`shrink-0 min-h-[44px] rounded-full px-4 text-sm font-black ${
+                        b === selectedBankName
+                            ? "bg-green-600 text-white"
+                            : bi === active
+                                ? "bg-black text-white"
+                                : highlighted === b
+                                    ? "bg-[#E2A90C] text-black"
+                                    : "bg-gray-100 text-gray-700"
+                    } ${bi === active ? "ring-2 ring-black ring-offset-2" : ""}`}
+                >
+                    {displayBank(b)}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+// O cartão de UM banco (telemóvel). Sem hooks: recebe tudo por props.
+export function CompactBankCard({ bank, index, rows, fineHref, isPseudo, locked, canPick, picked, highlighted, selectedBankName, onPick, panelId, tabId }) {
+    return (
+        <div
+            id={panelId}
+            role="tabpanel"
+            aria-labelledby={tabId}
+            className={`rounded-2xl p-4 ${highlighted === bank ? (selectedBankName ? "bg-green-100" : "bg-[#E2A90C]/25") : "bg-gray-50"}`}
+        >
+            <p className="text-base font-black text-black mb-2">{displayBank(bank)}</p>
+            <dl>
+                {rows.map((row, i) => {
+                    const val = row.values[index];
+                    return (
+                        <div key={`${row.kind}${i}`} className="flex items-baseline justify-between gap-3 py-1.5 border-b border-gray-200 last:border-0">
+                            <dt className={`text-sm ${row.highlight ? "font-black text-black" : "text-gray-700"}`}>{row.label}</dt>
+                            <dd className={`text-sm text-right ${row.highlight ? "font-black text-black" : "text-gray-800"}`}>
+                                {val || (row.kind === "t" ? "— (total incompleto)" : "—")}
+                            </dd>
+                        </div>
+                    );
+                })}
+            </dl>
+            <div className="mt-4 flex flex-col gap-2">
+                {fineHref ? (
+                    <a
+                        href={fineHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="min-h-[44px] inline-flex items-center justify-center rounded-full border-2 border-[#7A5B00] text-[#7A5B00] text-sm font-black"
+                    >
+                        Ver FINE
+                    </a>
+                ) : !isPseudo ? (
+                    <span className="text-xs text-gray-500 text-center">Sem FINE</span>
+                ) : null}
+                {!locked && canPick && (
+                    <button
+                        type="button"
+                        onClick={() => onPick(bank)}
+                        aria-label={`Selecionar ${displayBank(bank)}`}
+                        aria-pressed={picked === bank}
+                        className={`min-h-[44px] rounded-full text-sm font-black ${picked === bank ? "bg-[#E2A90C] text-black" : "bg-black text-white"}`}
+                    >
+                        {picked === bank ? "Escolhido" : "Escolher"}
+                    </button>
+                )}
+            </div>
+        </div>
+    );
+}
 
 export default function BankChoice({
     token,
@@ -69,7 +235,12 @@ export default function BankChoice({
     // sempre; explícita para que a página possa ser renderizada e verificada em
     // qualquer das vistas.
     defaultView = "primeiroMes",
+    // LF-1143: força a vista de um banco de cada vez (true) ou a grelha (false);
+    // `null` = decide o ecrã (< 640 px).
+    compact = null,
 }) {
+    const isCompact = useCompactLayout(compact);
+    const [mobileBankIdx, setMobileBankIdx] = useState(null);
     const { errors } = usePage().props;
     const [view, setView] = useState(defaultView);
     const [picked, setPicked] = useState(null); // bank_name da coluna selecionada
@@ -344,6 +515,48 @@ export default function BankChoice({
                             {/* Largura mínima como no mapa interno: com muitos bancos a
                                 tabela ganha scroll horizontal em vez de espremer as
                                 colunas até partir (LF-1092). */}
+                            {isCompact && banks.length > 0 && (() => {
+                                // LF-1143: um banco de cada vez. Separadores com os
+                                // bancos e, por baixo, o cartão do banco ativo.
+                                const mi = Math.min(
+                                    mobileBankIdx ?? compactDefaultIndex(banks, selectedBankName, selectable),
+                                    banks.length - 1
+                                );
+                                const bank = banks[mi];
+                                const rowsOf = [
+                                    ...table.expenseRows.map((r) => ({ ...r, kind: "e" })),
+                                    ...table.totalRows.map((r) => ({ ...r, kind: "t" })),
+                                    ...table.rateRows.map((r) => ({ ...r, kind: "r" })),
+                                ];
+                                const tabId = (n) => `bc-tab-${n}`;
+                                return (
+                                    <div className="mt-3" data-testid="bank-choice-compact">
+                                        <CompactTabs
+                                            banks={banks}
+                                            active={mi}
+                                            selectedBankName={selectedBankName}
+                                            highlighted={highlighted}
+                                            onSelect={setMobileBankIdx}
+                                        />
+                                        <CompactBankCard
+                                            bank={bank}
+                                            index={mi}
+                                            rows={rowsOf}
+                                            fineHref={activeFines?.[bank] ? route("public.bank-choice.fine", { token, fineId: activeFines[bank] }) : null}
+                                            isPseudo={isPseudoBank(bank)}
+                                            locked={locked}
+                                            canPick={selectable(bank)}
+                                            picked={picked}
+                                            highlighted={highlighted}
+                                            selectedBankName={selectedBankName}
+                                            onPick={setPicked}
+                                            panelId="bc-panel"
+                                            tabId={`bc-tab-${mi}`}
+                                        />
+                                    </div>
+                                );
+                            })()}
+                            {!isCompact && (
                             <div className="mt-3 overflow-x-auto">
                                 <table className="w-full border-separate min-w-[640px]" style={{ borderSpacing: "6px 6px" }}>
                                     <thead>
@@ -471,6 +684,7 @@ export default function BankChoice({
                                     </tbody>
                                 </table>
                             </div>
+                            )}
 
                             {/* Ressalva da vista "Até fim do empréstimo": o total é
                                 calculado mantendo a mensalidade do período inicial

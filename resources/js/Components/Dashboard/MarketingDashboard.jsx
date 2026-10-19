@@ -14,6 +14,7 @@ import IconLFCalendario from "../IconLF/IconLFCalendario";
 import NavigatePerObjective from "./NavigatePerObjective";
 import Calendar from "../CalendarBox";
 import { router } from "@inertiajs/react";
+import "@/lib/chartPt";
 
 export default function MarketingDashboard({ role, reference, resultados }) {
     const urlParams = new URLSearchParams(window.location.search);

@@ -16,8 +16,9 @@ const toastErrors = (errors, fallback) =>
  * pedidos — no imobiliário ou no crédito — obrigava a uma migração e a um
  * deploy. Agora é a L&F que manda nas duas listas.
  */
-export default function RequiredDocuments({ auth, property, funding, fundingProperty = null }) {
-    const [tab, setTab] = useState("property");
+export default function RequiredDocuments({ auth, property, funding, fundingProperty = null, tabs = ["property", "funding", "funding_property"] }) {
+    // LF-1494: the credit manager only gets the credit financing lists.
+    const [tab, setTab] = useState(tabs[0]);
     const { flash } = usePage().props;
     // O aviso não pode contar só com o toast: ele desaparece sozinho e isto é
     // uma consequência sobre processos a decorrer. Fica na página até quem o
@@ -75,7 +76,7 @@ export default function RequiredDocuments({ auth, property, funding, fundingProp
                             { id: "funding", label: "Crédito — Documentos de Financiamento" },
                             // LF-1460 — o pedido do imóvel na escolha do banco.
                             ...(fundingProperty ? [{ id: "funding_property", label: "Crédito — Imóvel para a Avaliação Bancária" }] : []),
-                        ].map((t) => (
+                        ].filter((t) => tabs.includes(t.id)).map((t) => (
                             <button
                                 key={t.id}
                                 type="button"
@@ -147,12 +148,14 @@ export default function RequiredDocuments({ auth, property, funding, fundingProp
                     ) : (
                         <>
                             <div className="rounded-2xl bg-white shadow-sm px-5 py-4 text-sm text-neutral-800">
-                                Um tipo de financiamento sem lista própria usa a lista de
-                                «{funding.fallbackType}». Cada documento pode ser pedido <strong>por titular</strong> (um
-                                ficheiro por pessoa) ou uma vez só para o processo.
+                                Em cada tipo, o <strong>«Pedido de documentos»</strong> diz o que os processos desse tipo pedem ao
+                                cliente: a <strong>lista própria</strong> (publicada), a lista do
+                                <strong> «{funding.fallbackLabel || funding.fallbackType}»</strong>, ou <strong>nada, em pausa</strong> — enquanto
+                                a lista se prepara, ou até o banco a confirmar. Cada documento pode ser pedido <strong>por
+                                titular</strong> (um ficheiro por pessoa) ou uma vez só para o processo.
                             </div>
                             {funding.groups.map((group) => (
-                                <ListEditor key={group.type} list="funding" group={group} withPerHolder />
+                                <ListEditor key={group.type} list="funding" group={group} withPerHolder fallbackLabel={funding.fallbackLabel || funding.fallbackType} />
                             ))}
                         </>
                     )}
@@ -162,7 +165,87 @@ export default function RequiredDocuments({ auth, property, funding, fundingProp
     );
 }
 
-function ListEditor({ list, group, withPerHolder = false, genericType = null, genericTypeLabel = null }) {
+// What the processes of a financing type ask the client for: the type's own
+// list (published), the fallback list, or nothing while paused. Changing it
+// takes effect at once on the next documents request; publishing quotes how many
+// processes are waiting for one, since nothing is sent by itself.
+function FundingModeControl({ group, fallbackLabel, savedCount }) {
+    const [saving, setSaving] = useState(false);
+    const [error, setError] = useState(null);
+    const isFallbackType = group.label === fallbackLabel;
+    const mode = group.mode || "own";
+
+    const options = [
+        { id: "own", label: "Lista própria — pedida aos clientes", disabled: savedCount === 0, hint: savedCount === 0 ? "guarda pelo menos um documento" : null },
+        ...(isFallbackType ? [] : [{ id: "fallback", label: `Lista do «${fallbackLabel}»` }]),
+        { id: "paused", label: "Em pausa — nada é pedido ao cliente", disabled: mode !== "paused" && (group.in_documents_phase || 0) > 0, hint: mode !== "paused" && (group.in_documents_phase || 0) > 0 ? `${group.in_documents_phase} processo(s) a meio dos documentos` : null },
+    ];
+
+    const change = (next) => {
+        if (next === mode) return;
+        // A list switch (own ↔ Crédito Pessoal) with clients mid-documents:
+        // their page shows the new list at once, and what they already
+        // uploaded stays linked to the old one («Reenviar e devolver»).
+        const open = group.in_documents_phase || 0;
+        if (mode !== "paused" && next !== "paused" && open > 0) {
+            if (!window.confirm(`${open} processo(s) de «${group.label}» estão a meio dos documentos.\n\nO cliente passa a ver a lista nova de imediato; os ficheiros que já carregou ficam presos à lista antiga — nesses processos usa «Reenviar e devolver» no detalhe.\n\nContinuar?`)) return;
+        }
+        if (next === "own") {
+            const waiting = group.waiting || 0;
+            const text = `Publicar a lista do «${group.label}»?\n\nA partir de agora os processos deste tipo pedem estes documentos ao cliente assim que todos assinarem o RGPD.`
+                + (waiting > 0 ? `\n\n${waiting} processo(s) já com o RGPD completo estão à espera do pedido: envia-o em cada um, no cartão da etapa do processo («Enviar pedido de documentos»).` : "");
+            if (!window.confirm(text)) return;
+        }
+        setSaving(true);
+        setError(null);
+        router.post(
+            route("admin.required-documents.funding-mode"),
+            { type: group.type, mode: next },
+            {
+                preserveScroll: true,
+                onSuccess: (page) => toastFlash(page, "Pedido de documentos atualizado."),
+                onError: (e) => { setError(Object.values(e || {})[0]); toastErrors(e, "Não foi possível alterar o pedido de documentos."); },
+                onFinish: () => setSaving(false),
+            }
+        );
+    };
+
+    const pill = mode === "own"
+        ? { tone: "bg-green-50 text-green-800 border-green-200", text: "Publicada" }
+        : mode === "fallback"
+            ? { tone: "bg-gray-100 text-gray-700 border-gray-200", text: `Usa a lista do «${fallbackLabel}»` }
+            : { tone: "bg-amber-50 text-amber-800 border-amber-200", text: "Em pausa" };
+
+    return (
+        <div className="mb-4 rounded-xl border border-gray-200 bg-gray-50 px-4 py-3">
+            <div className="flex flex-wrap items-center gap-3">
+                <label htmlFor={`mode-${group.type}`} className="text-sm font-bold text-gray-700">Pedido de documentos</label>
+                <select
+                    id={`mode-${group.type}`}
+                    value={mode}
+                    disabled={saving}
+                    onChange={(e) => change(e.target.value)}
+                    className="rounded-lg border-gray-300 text-sm focus:ring-accent focus:border-accent disabled:opacity-60"
+                >
+                    {options.map((o) => (
+                        <option key={o.id} value={o.id} disabled={o.disabled}>{o.label}{o.hint ? ` (${o.hint})` : ""}</option>
+                    ))}
+                </select>
+                <span className={`rounded-full border px-3 py-1 text-xs font-bold ${pill.tone}`}>{pill.text}</span>
+            </div>
+            <p className="mt-2 text-xs text-gray-600">
+                {mode === "own" && "Os processos deste tipo pedem esta lista ao cliente; as alterações guardadas aqui valem no próximo pedido."}
+                {mode === "fallback" && `Os processos deste tipo pedem a lista do «${fallbackLabel}». A lista abaixo fica guardada e só é pedida depois de a publicares.`}
+                {mode === "paused" && "Nada é pedido ao cliente. Com o RGPD completo, o processo fica em «RGPD enviado» e a gestora passa-o diretamente para «Simulação banco». A lista abaixo fica guardada até a publicares."}
+            </p>
+            {error && (
+                <p className="mt-2 text-sm text-red-600 flex items-start gap-2"><FaExclamationTriangle className="w-3.5 h-3.5 mt-0.5 flex-shrink-0" />{error}</p>
+            )}
+        </div>
+    );
+}
+
+function ListEditor({ list, group, withPerHolder = false, genericType = null, genericTypeLabel = null, fallbackLabel = null }) {
     const [items, setItems] = useState(group.items);
     const [saving, setSaving] = useState(false);
     const [errors, setErrors] = useState({});
@@ -192,7 +275,8 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
     };
 
     const addItem = () =>
-        setItems([...items, { id: null, title: "", subtitle: "", is_required: true, is_per_holder: true, uploads: 0 }]);
+        // LF-1494: on a company list most documents are the company's (one per process).
+        setItems([...items, { id: null, title: "", subtitle: "", is_required: true, is_per_holder: !group.company, uploads: 0 }]);
 
     const save = () => {
         setSaving(true);
@@ -239,6 +323,10 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
                         sozinhos para o «Marketing do Imóvel» — a etapa passa a ter de ser mudada à mão.
                     </span>
                 </p>
+            )}
+
+            {list === "funding" && (
+                <FundingModeControl group={group} fallbackLabel={fallbackLabel} savedCount={group.items.length} />
             )}
 
             <ul className="space-y-3">
@@ -290,7 +378,7 @@ function ListEditor({ list, group, withPerHolder = false, genericType = null, ge
                             {withPerHolder && (
                                 <label className="flex items-center gap-2 text-sm cursor-pointer">
                                     <input type="checkbox" checked={!!item.is_per_holder} onChange={(e) => update(index, { is_per_holder: e.target.checked })} />
-                                    Um por titular
+                                    {group.company ? "Um por sócio-gerente" : "Um por titular"}
                                 </label>
                             )}
                             {item.uploads > 0 && (

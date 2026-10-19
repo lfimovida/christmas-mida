@@ -6,7 +6,11 @@ import { cn } from "@/lib/utils";
 
 export default function SimulationsIndex({ auth, simulations, activeTab = 'my', canAssign = false, users = [] }) {
     const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
-    const [currentTab, setCurrentTab] = useState(activeTab);
+    // LF-1156 — o separador vem SEMPRE do servidor. Antes era estado local, que
+    // mudava no clique enquanto `simulations` ainda eram as do separador anterior:
+    // o cartão «público» chamava route(..., undefined) (sem token), o Ziggy lançava
+    // e a página ficava em branco até recarregar.
+    const currentTab = activeTab;
     const [assigningId, setAssigningId] = useState(null);
 
     const formatDate = (dateString) => {
@@ -45,7 +49,7 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
     };
 
     const handleTabChange = (tab) => {
-        setCurrentTab(tab);
+        if (tab === currentTab) return;
         router.get(route("simulations.index"), { tab }, {
             preserveState: true,
             preserveScroll: true,
@@ -138,15 +142,17 @@ export default function SimulationsIndex({ auth, simulations, activeTab = 'my', 
                         </>
                     )}
                 </div>
-                <Link
-                    href={currentTab === 'public' 
-                        ? route("simulation.view.public", simulation.public_token)
-                        : route("simulation.view", simulation.id)
-                    }
-                    className="bg-primary hover:bg-primary-hover text-white px-6 py-2 rounded-full font-bold transition-colors text-center whitespace-nowrap"
-                >
-                    VER DETALHES
-                </Link>
+                {(currentTab !== 'public' || simulation.public_token) && (
+                    <Link
+                        href={currentTab === 'public'
+                            ? route("simulation.view.public", simulation.public_token)
+                            : route("simulation.view", simulation.id)
+                        }
+                        className="bg-primary hover:bg-primary-hover text-white px-6 py-2 rounded-full font-bold transition-colors text-center whitespace-nowrap"
+                    >
+                        VER DETALHES
+                    </Link>
+                )}
             </div>
         </div>
     );

@@ -77,6 +77,7 @@ export default function ReviewProposals({
     view,
     policyUsers = [],
     hiddenPoliciesCount = 0,
+    searchProposalsInPoliciesCount = 0,
     oldPendingProposalsGroups = [],
     isDefaultDateRange = true,
     isCurrentMonthRange = true,
@@ -277,6 +278,23 @@ export default function ReviewProposals({
         });
     };
 
+    // LF-1415 — the notice's shortcut. Carries policy_status_id too: the
+    // count was computed against the policies that filter selected, so the
+    // tab it opens must list those same policies, or notice and tab disagree.
+    const handleOpenPoliciesForSearch = () => {
+        const params = buildFilterParams({
+            user_id: selectedUserId,
+            policy_status_id: selectedPolicyStatusId,
+            ...currentDateParams,
+            search: searchQuery || null,
+            view: 'policies',
+        });
+        router.get(route("proposal.review"), params, {
+            preserveState: false,
+            preserveScroll: true,
+        });
+    };
+
     // Dropping the dates normally IS going back to the current month. On
     // "Pendentes" it is the opposite: no dates is what makes the list span
     // every month, so the current month has to be spelled out or the button
@@ -360,26 +378,37 @@ export default function ReviewProposals({
         })),
     ];
 
-    // Filter items based on search query
+    // Filter items based on search query.
+    // LF-1415 — once the server has run this search (`search` prop equals the
+    // box), its rows ARE the answer: the database match is accent-insensitive
+    // («joao» finds «João») and a second, stricter pass here emptied the list
+    // the notice had just pointed to. The local pass still runs, with the same
+    // folding, on the Formando's mock rows (the server never searches those)
+    // and on the old rows while the debounced request is in flight.
+    const fold = (value) =>
+        (value ?? "").toString().normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const searchAppliedByServer = (searchQuery || "").trim() === (search || "");
     const filteredProposals = proposals.filter((item) => {
-        if (!searchQuery) return true;
-        const query = searchQuery.toLowerCase();
+        if (!searchQuery || (searchAppliedByServer && !item.is_mock)) return true;
+        const query = fold(searchQuery.trim());
         return (
-            item.id?.toString().includes(query) ||
-            item.creator?.name?.toLowerCase().includes(query) ||
-            item.status?.name?.toLowerCase().includes(query) ||
-            item.client_name?.toLowerCase().includes(query)
+            fold(item.id).includes(query) ||
+            fold(item.creator?.name).includes(query) ||
+            fold(item.status?.name).includes(query) ||
+            fold(item.client_name).includes(query)
         );
     });
 
     const filteredPolicies = policies.filter((item) => {
-        if (!searchQuery) return true;
-        const query = searchQuery.toLowerCase();
+        if (!searchQuery || (searchAppliedByServer && !item.is_mock)) return true;
+        const query = fold(searchQuery.trim());
         return (
-            item.number?.toLowerCase().includes(query) ||
-            item.user?.name?.toLowerCase().includes(query) ||
-            item.policyStatus?.name?.toLowerCase().includes(query) ||
-            item.client_name?.toLowerCase().includes(query)
+            fold(item.number).includes(query) ||
+            fold(item.user?.name).includes(query) ||
+            // Serialised as `policy_status` (snake_case) — `policyStatus` was
+            // always undefined here, so a status search emptied the tab.
+            fold((item.policyStatus || item.policy_status)?.name).includes(query) ||
+            fold(item.client_name).includes(query)
         );
     });
 
@@ -667,6 +696,27 @@ export default function ReviewProposals({
                                 {" "}estão incluídas automaticamente por ainda se encontrarem abertas.
                             </p>
                         </div>
+                    </div>
+                )}
+
+                {/* LF-1415 — a search also finds the policies, and a proposal that
+                    already became a policy is listed only there. Without this the
+                    Propostas tab read zero for a consultant whose proposals were
+                    all converted, with nothing saying where they went. */}
+                {viewMode === "proposals" && search && searchProposalsInPoliciesCount > 0 && (
+                    <div className="mt-6 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-center justify-between">
+                        <p className="text-sm text-blue-800">
+                            <span className="font-semibold">{searchProposalsInPoliciesCount}</span>{" "}
+                            {searchProposalsInPoliciesCount === 1
+                                ? "proposta desta pesquisa já é apólice."
+                                : "propostas desta pesquisa já são apólices."}
+                        </p>
+                        <button
+                            onClick={handleOpenPoliciesForSearch}
+                            className="ml-4 px-4 py-2 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap"
+                        >
+                            Ver no separador Apólices
+                        </button>
                     </div>
                 )}
 

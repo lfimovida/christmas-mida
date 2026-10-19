@@ -14,12 +14,12 @@ Na **Página Inicial**, dentro da **Área Comercial**, abra o cartão **Centro d
 
 1. Escolha o separador de origem ou veja **Todas as Leads**; use **Quadro** ou **Lista** e os filtros por interesse, ou **Procurar** por nome, email ou telefone.
 2. Abra um cartão para ver **Detalhes** (contactos, origem, responsável, proposta ligada), **Simulações** quando existirem, **Consentimentos** e a cronologia.
-3. Sem responsável, use **Apanhar** para assumir a lead; com responsável, as ações de distribuir/atribuir ficam com a direção.
+3. Sem responsável, use **Apanhar** para assumir a lead. Distribuir uma lead do centro por outra pessoa (**Distribuir do centro**) é para o CEO, a Coordenadora Administrativa, o(a) Coordenador(a) e o(a) Coordenador(a) Nacional (os Coordenadores Norte e Sul não distribuem), o(a) Diretor(a) de Operações, a Diretora Financeira, o(a) Diretor(a) de Marketing e a Super Gestor(a) de Crédito. Basta ter um destes cargos: quem acumula, por exemplo, Consultor com um deles também pode distribuir.
 4. Quando a oportunidade amadurece, use **Converter em proposta** — só nesse momento nasce o processo de crédito (antes disso, a lead não é um processo).
-5. Para remover dados pessoais, use **Apagar lead** (a remoção é definitiva e auditada).
+5. Para remover dados pessoais, use **Apagar lead** (a remoção é definitiva e auditada). Só o CEO e a Super Gestor(a) de Crédito podem apagar leads.
 
 ## Dicas
 
 - Uma pessoa é uma lead: pedidos repetidos do mesmo contacto juntam-se à lead aberta em vez de criar cartões novos.
 - Leads do formulário de financiamento e dos simuladores entram sem dono (visíveis à direção) até serem distribuídas.
-- O **Relatório** e o **Exportar CSV** servem para análise; a exportação respeita o âmbito de cada perfil.
+- O **Relatório** serve para análise. O **Exportar CSV** (a base de contactos) está reservado ao CEO e à Super Gestor(a) de Crédito; para os outros perfis o botão não aparece.

@@ -5,6 +5,8 @@ import RankingTeam from "./RankingTeam";
 import { IoCaretUpOutline } from "react-icons/io5";
 import UserAvatar from "../UserAvatar";
 import InfoTip from "@/Components/InfoTip";
+import { formatMoneyPt, formatNumberPt, pluralise, formatPercentPt } from "@/lib/formatPt";
+import "@/lib/chartPt";
 
 /**
  * LF-1376 — definições dos números do separador «Carteiras»
@@ -134,7 +136,7 @@ export default function WalletsDashboard({ resultados }) {
                                 className="text-primary font-bold text-lg sm:text-xl mb-2"
                             />
                             <p className="text-accent font-black text-2xl sm:text-3xl md:text-4xl break-words">
-                                {(selectedUser.wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                {formatMoneyPt((selectedUser.wallet_value ?? 0))}
                             </p>
                             {/* LF-100407 — a linha «N/A» das apólices sem dono tem id vazio:
                                 um user_id vazio não filtra e abriria a lista de toda a gente. */}
@@ -198,10 +200,10 @@ export default function WalletsDashboard({ resultados }) {
                                                 ></div>
                                             </div>
                                             <p className="text-sm text-neutral-700">
-                                                {selectedUser.current_api.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} API / {selectedUser.required_api.toLocaleString("de-DE")} API
+                                                {formatNumberPt(selectedUser.current_api, { min: 2, max: 2 })} API / {formatNumberPt(selectedUser.required_api)} API
                                             </p>
                                             <p className="text-xs text-neutral-600 mt-1">
-                                                {selectedUser.api_percentage.toFixed(1)}% concluído
+                                                {formatPercentPt(selectedUser.api_percentage)} concluído
                                             </p>
                                         </div>
                                     )}
@@ -227,10 +229,10 @@ export default function WalletsDashboard({ resultados }) {
                                 className="text-primary font-bold text-lg sm:text-xl mb-2"
                             />
                             <p className="text-accent font-black text-2xl sm:text-3xl md:text-4xl break-words">
-                                {(selectedUser.total_expected ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                {formatMoneyPt((selectedUser.total_expected ?? 0))}
                             </p>
                             <p className="text-sm text-neutral-700 mt-2">
-                                Este mês: {(selectedUser.current_month_expected ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                Este mês: {formatMoneyPt((selectedUser.current_month_expected ?? 0))}
                             </p>
                         </div>
                     </div>
@@ -246,7 +248,7 @@ export default function WalletsDashboard({ resultados }) {
                                     className="text-red-700 font-bold text-lg sm:text-xl"
                                 />
                                 <span className="text-sm font-semibold text-red-600">
-                                    {cancelledWalletByUser[selectedUser.id].count} apólices · {(cancelledWalletByUser[selectedUser.id].total_wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€ retirados da carteira
+                                    {pluralise(cancelledWalletByUser[selectedUser.id].count, "apólice", "apólices")} · {formatMoneyPt((cancelledWalletByUser[selectedUser.id].total_wallet_value ?? 0))} retirados da carteira
                                 </span>
                             </div>
                             {/* LF-100403 — anonimizado, o servidor não manda as apólices. */}
@@ -270,7 +272,7 @@ export default function WalletsDashboard({ resultados }) {
                                                 <td className="py-2 pr-3">{p.start_date ? new Date(p.start_date).toLocaleDateString('pt-PT') : '—'}</td>
                                                 <td className="py-2 pr-3">{p.cancel_date ? new Date(p.cancel_date).toLocaleDateString('pt-PT') : '—'}</td>
                                                 <td className="py-2 pr-3 text-right font-semibold">
-                                                    {(p.wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                                    {formatMoneyPt((p.wallet_value ?? 0))}
                                                 </td>
                                             </tr>
                                         ))}
@@ -332,6 +334,8 @@ export default function WalletsDashboard({ resultados }) {
                                             beginAtZero: true,
                                             ticks: {
                                                 display: true,
+                                                // pt-PT: «1.400», não o «1,400» do en-US do browser.
+                                                callback: (value) => formatNumberPt(value),
                                             },
                                             border: {
                                                 display: false,
@@ -357,7 +361,7 @@ export default function WalletsDashboard({ resultados }) {
                                 className="font-black text-lg sm:text-xl pb-1 text-primary"
                             />
                             <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-1 text-accent break-words">
-                                {globalPortfolioValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                {formatMoneyPt(globalPortfolioValue)}
                             </p>
                             <p className="text-xs text-neutral-600 pb-3">
                                 Soma do prémio anual de todas as apólices ativas
@@ -370,7 +374,7 @@ export default function WalletsDashboard({ resultados }) {
                                 className="font-bold text-sm sm:text-base pb-1 text-primary"
                             />
                             <p className="font-bold text-lg sm:text-xl pb-1 text-accent break-words">
-                                {globalPaidValue.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                {formatMoneyPt(globalPaidValue)}
                             </p>
                             <p className="text-xs text-neutral-600">
                                 Apenas apólices com todos os pagamentos em dia
@@ -385,7 +389,7 @@ export default function WalletsDashboard({ resultados }) {
                                 className="font-black text-lg sm:text-xl pb-2 text-primary"
                             />
                             <p className="font-black text-2xl sm:text-3xl md:text-4xl pb-2 text-accent break-words">
-                                {totalExpectedPayments.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                {formatMoneyPt(totalExpectedPayments)}
                             </p>
                         </div>
                     </div>
@@ -423,13 +427,13 @@ export default function WalletsDashboard({ resultados }) {
                                 <div>
                                     <p className="text-sm text-neutral-700">Valor em Carteira</p>
                                     <p className="font-black text-lg sm:text-xl text-accent-ink">
-                                        {(user.wallet_value ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                        {formatMoneyPt((user.wallet_value ?? 0))}
                                     </p>
                                 </div>
                                 <div>
                                     <p className="text-sm text-neutral-700">Pagamentos Esperados</p>
                                     <p className="font-black text-lg sm:text-xl text-accent-ink">
-                                        {(user.total_expected ?? 0).toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}€
+                                        {formatMoneyPt((user.total_expected ?? 0))}
                                     </p>
                                 </div>
                                 <p className="text-xs text-neutral-600 mt-2">

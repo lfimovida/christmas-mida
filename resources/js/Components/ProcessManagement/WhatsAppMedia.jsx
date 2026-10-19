@@ -11,6 +11,7 @@ import React, { useState } from 'react';
 import { router } from '@inertiajs/react';
 import { FaPaperclip, FaSpinner } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
+import { useHolderNouns } from "@/lib/holderNouns";
 
 export const WHATSAPP_MEDIA_KIND_LABELS = {
     image: 'Imagem',
@@ -55,6 +56,7 @@ export function whatsappSaveCategoryOptions(categoryOptions = [], identityCatego
 }
 
 function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions }) {
+    const holderNouns = useHolderNouns();
     const [open, setOpen] = useState(false);
     const [categoryId, setCategoryId] = useState('');
     const [holderId, setHolderId] = useState(holderOptions[0]?.id ?? '');
@@ -123,7 +125,7 @@ function SaveAsDocument({ proposalId, messageId, categoryOptions, holderOptions 
             </label>
             {needsHolder && holderOptions.length > 0 && (
                 <label className="block font-bold text-neutral-700">
-                    Titular
+                    {holderNouns.One}
                     <select
                         value={holderId}
                         onChange={(e) => setHolderId(e.target.value)}

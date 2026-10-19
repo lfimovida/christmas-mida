@@ -12,6 +12,7 @@ import {
     groupByDay,
     dayLabel,
 } from "@/lib/processEmail";
+import { useHolderNouns } from "@/lib/holderNouns";
 
 // LF-100372 + LF-100393 — o email do processo, nos dois sentidos.
 //
@@ -243,6 +244,7 @@ export function Composer({ data, replyTo, initialTo = "", onCancel, onSent, prop
 }
 
 export function SaveDocumentModal({ attachment, data, proposalId, onClose, onSaved }) {
+    const holderNouns = useHolderNouns();
     const categories = data?.document_categories || [];
     const holders = data?.holders || [];
     const [categoryId, setCategoryId] = useState("");
@@ -253,7 +255,7 @@ export function SaveDocumentModal({ attachment, data, proposalId, onClose, onSav
 
     const save = async () => {
         if (!category) return setError("Escolhe a categoria do documento.");
-        if (category.is_per_holder && !holderId) return setError("Escolhe o titular a quem pertence este documento.");
+        if (category.is_per_holder && !holderId) return setError(`Escolhe o ${holderNouns.one} a quem pertence este documento.`);
         setSaving(true);
         setError(null);
         try {
@@ -286,7 +288,7 @@ export function SaveDocumentModal({ attachment, data, proposalId, onClose, onSav
                 </label>
                 {category?.is_per_holder && (
                     <label className="mt-3 block text-xs font-bold text-neutral-700">
-                        Titular
+                        {holderNouns.One}
                         <select value={holderId} onChange={(e) => setHolderId(e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-200 text-sm">
                             <option value="">Escolher…</option>
                             {holders.map((h) => (

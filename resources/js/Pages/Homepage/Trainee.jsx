@@ -4,7 +4,8 @@ import MockConsultantResponsibilities from "@/Components/Homepage/Responsibiliti
 
 export default function TraineeHomepage({ auth }) {
     return (
-        <HomepageLayout auth={auth}>
+        // O formando já tem «O Meu Contrato» na grelha da Academia (LF-1161).
+        <HomepageLayout auth={auth} showMyContract={false}>
             {/* Section 1: Academy Features (XD: "NAVEGA AQUI") */}
             <section className="mt-10 py-10 flex flex-col items-center rounded-lg">
                 <span className="text-xs font-normal text-accent-ink">

@@ -8,7 +8,7 @@ import MonetaryInput from "@/Components/MonetaryInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
-import { FINANCING_TYPES } from "@/lib/financingTypes";
+import { financingTypesFor } from "@/lib/financingTypes";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 
@@ -82,7 +82,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                             className={cn(fieldClass(), "pr-10 mt-1 w-full")}
                         >
                             <option value="">— Selecionar —</option>
-                            {FINANCING_TYPES.map((t) => (
+                            {financingTypesFor().map((t) => (
                                 <option key={t.value} value={t.value}>{t.label}</option>
                             ))}
                         </select>

@@ -64,6 +64,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'process_note_added': 'Nova Nota no Processo',
             'whatsapp_client_replied': 'Mensagem de WhatsApp',
             'mailbox_connection_failed': 'Caixa de Email Desligada',
+            'mailbox_new_email': 'Email Novo',
             'policy_created': 'Apólice Criada',
             'policy_status_changed': 'Estado da Apólice Alterado',
             'funding_created': 'Financiamento Escriturado',
@@ -81,7 +82,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'rgpd_consent_expired': 'Consentimento RGPD Expirado',
             'rgpd_consent_confirmed': 'Consentimento RGPD Aceite',
             'rgpd_consent_rejected': 'Consentimento RGPD Recusado',
-            'funding_rgpd_signed': 'RGPD Assinado por Todos os Titulares',
+            'funding_rgpd_signed': 'RGPD Assinado por Todos',
             'funding_documents_request': 'Pedido de Documentos',
             'funding_documents_reminder': 'Lembrete de Documentos',
             'funding_documents_submitted': 'Documentos em validação',
@@ -159,8 +160,15 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'process_note_added': {
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
                 const author = data.author_name ? ` por ${data.author_name}` : '';
-                const forClient = data.client_name ? ` — ${data.client_name}` : '';
-                return `Nova nota no processo ${processRef}${author}${forClient}`;
+                // LF-100516: nunca o nome do cliente (as linhas antigas ainda o têm no data).
+                return `Nova nota no processo ${processRef}${author}`;
+            }
+            case 'mailbox_new_email': {
+                // LF-100454 — remetente e assunto (dados da caixa dela), nunca
+                // o texto do email. Vários do mesmo remetente/assunto = UMA
+                // entrada (count).
+                const many = Number(data.count) > 1 ? ` (${data.count} emails)` : '';
+                return `Novo email de ${data.from || 'remetente desconhecido'}${data.subject ? ` — ${data.subject}` : ''}${many}`;
             }
             case 'mailbox_connection_failed':
                 // LF-100372 — a caixa ligada deixou de aceitar a palavra-passe.
@@ -552,6 +560,11 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
             case 'mailbox_connection_failed':
                 router.visit(route('process-email.inbox'));
+                break;
+
+            case 'mailbox_new_email':
+                // O email mais recente do grupo (caminho relativo do servidor).
+                router.visit(data.url || route('process-email.inbox'));
                 break;
 
             case 'policy_payment_at_risk':
