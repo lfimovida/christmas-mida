@@ -25,6 +25,7 @@ use App\Http\Middleware\NewsManagementAccess;
 use App\Http\Middleware\RequiredDocumentsSettingsAccess;
 use App\Http\Middleware\RoleMiddleware;
 use App\Http\Middleware\StaffManagementAccess;
+use App\Models\GeneralSetting;
 use App\Models\Lead;
 use App\Models\RealEstateProcess;
 use App\Models\Role;
@@ -37,7 +38,9 @@ use App\Support\Capabilities\CapabilityCatalogue;
 use App\Support\Capabilities\RouteCapabilities;
 use App\Support\HomepageNavigationAccess;
 use App\Support\IdentityDocumentAccess;
+use App\Policies\MidaMeetingFinancePolicy;
 use App\Support\MidaAccess;
+use App\Support\MidaMeetingAccess;
 use App\Support\ProcessEmailAccess;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
@@ -118,6 +121,14 @@ class CapabilityParityTest extends TestCase
         'paymentsInternal' => 'pagamentos.internos',
         'paymentsConsultant' => 'pagamentos.consultores',
         'processEmail' => 'email_processos.usar',
+        'midaMeetings' => 'mida.reunioes',
+        'midaMeetingFinance' => 'mida.reunioes_financeiro',
+        // Por papel, «O Meu Contrato» é do formando. O convertido (LF-1161) também
+        // o abre, mas por uma coluna do utilizador (users.academy_contract_id),
+        // não pelo cargo: nenhum papel o dá e os utilizadores deste teste não a
+        // têm. Um PR de área que troque ConsultantContractAccess por `can:` tem
+        // de manter esse ramo.
+        'myContract' => 'academia.formando',
     ];
 
     /** permissions.js => capacidade (isCEO é identidade do papel, não capacidade). */
@@ -200,22 +211,44 @@ class CapabilityParityTest extends TestCase
     public function test_the_literals_that_run_overrides_equal_the_code_defaults(): void
     {
         $this->assertEqualsCanonicalizing(MidaAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['mida.usar']);
+        $this->assertEqualsCanonicalizing(ProcessEmailAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['email_processos.usar']);
+        $this->assertEqualsCanonicalizing(MidaMeetingAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['mida.reunioes']);
 
         foreach (CapabilitiesSeeder::ATTRIBUTES as $role => $attributes) {
             $this->assertSame(VisibilityScope::DEFAULTS[$role] ?? null, $attributes['visibility_scope'], "{$role}.visibility_scope");
         }
     }
 
+    /** Uma definição gravada chega à matriz quando o seeder corre (e não só o literal). */
+    public function test_the_seeder_copies_the_saved_role_settings_into_the_matrix(): void
+    {
+        foreach ([ProcessEmailAccess::SETTING_KEY => ['CEO', 'CreditManager'], MidaMeetingAccess::SETTING_KEY => ['CEO', 'SuperAdmin']] as $key => $roles) {
+            GeneralSetting::updateOrCreate(['key' => $key], ['value' => json_encode($roles), 'type' => 'json']);
+        }
+
+        $this->seed(CapabilitiesSeeder::class);
+
+        foreach ($this->users as $role => $user) {
+            $user = $user->fresh();
+            $this->assertSame(ProcessEmailAccess::canUseMailbox($user), $user->can('email_processos.usar'), "{$role} × email_processos.usar");
+            $this->assertSame(MidaMeetingAccess::allows($user), $user->can('mida.reunioes'), "{$role} × mida.reunioes");
+        }
+        $this->assertTrue($this->users['CreditManager']->fresh()->can('email_processos.usar'));
+        $this->assertTrue($this->users['SuperAdmin']->fresh()->can('mida.reunioes'));
+    }
+
     /**
-     * mida.usar e roles.visibility_scope são cópias de duas definições que
-     * continuam editáveis em Definições Gerais (mida_visible_roles,
-     * visibility_scope_by_role). Até a fase 2 substituir as definições, a
-     * fonte de verdade é a página e ninguém pode ler as cópias.
+     * mida.usar, email_processos.usar, mida.reunioes e roles.visibility_scope
+     * são cópias de definições que continuam editáveis em Definições Gerais
+     * (mida_visible_roles, process_email_access_roles,
+     * mida_meetings_access_roles, visibility_scope_by_role). Até a fase 2
+     * substituir as definições, a fonte de verdade é a página e ninguém pode
+     * ler as cópias.
      */
     public function test_nothing_reads_the_setting_backed_copies_before_phase_2(): void
     {
         $patterns = [
-            '/[\'"]mida\.usar[\'"]/',
+            '/[\'"](mida\.usar|email_processos\.usar|mida\.reunioes)[\'"]/',
             '/->visibility_scope\b/',
             '/roles\.visibility_scope/',
             '/(pluck|value|where|whereIn|select|orderBy|get|getAttribute|getRawOriginal|only)\(\s*[\'"]visibility_scope[\'"]/',
@@ -735,6 +768,8 @@ class CapabilityParityTest extends TestCase
             'academia.formador' => $any(AcademyTraineeFormacaoController::REPLY_ROLES),
             'mida.usar' => fn (User $u) => MidaAccess::allowsUser($u),
             'mida.modo_deus' => $any(MidaAccess::GOD_MODE_ROLES),
+            'mida.reunioes' => fn (User $u) => MidaMeetingAccess::allows($u),
+            'mida.reunioes_financeiro' => fn (User $u) => app(MidaMeetingFinancePolicy::class)->viewAny($u)->allowed(),
         ];
     }
 

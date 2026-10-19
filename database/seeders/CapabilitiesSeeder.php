@@ -5,6 +5,8 @@ namespace Database\Seeders;
 use App\Models\Role;
 use App\Support\Capabilities\CapabilityCatalogue;
 use App\Support\MidaAccess;
+use App\Support\MidaMeetingAccess;
+use App\Support\ProcessEmailAccess;
 use App\Support\VisibilityScope;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Permission;
@@ -74,7 +76,8 @@ class CapabilitiesSeeder extends Seeder
         'admin.definicoes_gerais' => ['CEO', 'SuperAdmin'],
         'admin.definicoes_comissoes' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
         'admin.simulador_credito' => ['CEO', 'SuperAdmin'],
-        'admin.documentos_exigidos' => ['CEO', 'SuperAdmin'],
+        // RequiredDocumentsSettingsAccess (LF-1494: a gestão de crédito também)
+        'admin.documentos_exigidos' => ['CEO', 'SuperAdmin', 'CreditManager'],
         'admin.documentos' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator'],
         // = permissions.js hasDocumentsManagementAccess
         'admin.vales' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'FinancialDirector'],
@@ -103,8 +106,8 @@ class CapabilitiesSeeder extends Seeder
         'comissoes.diagnostico' => self::FINANCE,
         // ComissoesController::FINANCIAL_ROLES
         'comissoes.ver_financeiro' => self::FINANCE,
-        // HomepageNavigationAccess::personalCommissions
-        'comissoes.ver_proprias' => ['Consultant', 'CreditTeamManager', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee'],
+        // HomepageNavigationAccess::PERSONAL_COMMISSIONS_ROLES (LF-1472)
+        'comissoes.ver_proprias' => ['Consultant', 'Coordinator', 'CreditTeamManager', 'JuniorDistrictDirector', 'NationalCoordinator', 'OperationsDirector', 'TeamDirector', 'Trainee'],
         'salarios.gerir' => self::FINANCE,
         'divida_cancelados.gerir' => self::FINANCE,
         'financeira.escriturados' => self::FINANCE,
@@ -128,8 +131,13 @@ class CapabilitiesSeeder extends Seeder
         'propostas.rever' => ['CEO', 'Coordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee'],
         'propostas.atribuir' => ['CreditManager', 'CEO', 'JuniorDistrictDirector', 'TeamDirector'],
         'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO'],
-        // ProcessEmailAccess::ROLES / GLOBAL_ROLES (mais a flag process_email.enabled)
-        'email_processos.usar' => ['CreditTeamManager', 'CreditManager', 'CEO'],
+        // = ProcessEmailAccess::DEFAULT_ROLES (o teste confirma), dentro de
+        // ProcessEmailAccess::ROLES, mais a flag process_email.enabled. LF-100454:
+        // run() grava a definição `process_email_access_roles` quando existe;
+        // até à fase 2 a fonte de verdade é Definições Gerais e nada pode ler
+        // esta capacidade.
+        'email_processos.usar' => ['CEO'],
+        // ProcessEmailAccess::GLOBAL_ROLES
         'email_processos.ver_todos' => ['CreditManager', 'CEO'],
         // IdentityDocumentAccess::TRANSVERSAL_ROLES
         'documentos_identificacao.ver_todos' => ['SuperAdmin', 'CEO', 'CreditManager', 'FinancialDirector', 'AdministrativeCoordinator'],
@@ -179,6 +187,11 @@ class CapabilitiesSeeder extends Seeder
         // verdade é Definições Gerais e nada pode ler esta capacidade.
         'mida.usar' => ['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer'],
         'mida.modo_deus' => ['CEO', 'SuperAdmin'],
+        // = MidaMeetingAccess::DEFAULT_ROLES (LF-100512; o teste confirma). Como
+        // mida.usar: run() grava `mida_meetings_access_roles` e nada a lê antes da fase 2.
+        'mida.reunioes' => ['CEO'],
+        // MidaMeetingFinancePolicy::viewAny (LF-100513)
+        'mida.reunioes_financeiro' => ['CEO', 'SuperAdmin'],
     ];
 
     /**
@@ -233,6 +246,8 @@ class CapabilitiesSeeder extends Seeder
 
         $grants = self::GRANTS;
         $grants['mida.usar'] = MidaAccess::visibleRoles();
+        $grants['email_processos.usar'] = ProcessEmailAccess::visibleRoles();
+        $grants['mida.reunioes'] = MidaMeetingAccess::roles();
 
         $visibility = VisibilityScope::settings();
 

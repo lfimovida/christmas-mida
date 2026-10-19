@@ -132,6 +132,8 @@ final class CapabilityCatalogue
         // ---------------------------------------------------------------- Mida
         'mida.usar' => 'Falar com a Mida',
         'mida.modo_deus' => 'Modo deus da Mida',
+        'mida.reunioes' => 'Reuniões da Mida: pedir o bot, ver e gerir as reuniões',
+        'mida.reunioes_financeiro' => 'Custos das reuniões da Mida (só leitura)',
     ];
 
     /** @return list<string> */
