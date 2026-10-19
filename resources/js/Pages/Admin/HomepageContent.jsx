@@ -236,7 +236,7 @@ export default function HomepageContent({ auth, settings }) {
 
     return (
         <>
-            <Head title="Conteúdo da Homepage" />
+            <Head title="Conteúdo da página inicial" />
             <AuthenticatedLayout
                 user={auth.user}
                 news={true}
@@ -244,7 +244,7 @@ export default function HomepageContent({ auth, settings }) {
                 <div className="py-6 sm:py-12">
                     <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                         <div className="bg-white rounded-lg shadow-sm p-6">
-                            <h2 className="text-2xl font-bold text-primary mb-6">Conteúdo da Homepage</h2>
+                            <h2 className="text-2xl font-bold text-primary mb-6">Conteúdo da página inicial</h2>
 
                             <form onSubmit={submit} className="space-y-6">
                                 {/* Welcome Section */}
