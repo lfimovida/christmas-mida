@@ -7,8 +7,9 @@ import Modal from "@/Components/Modal";
 import BirthdayPopup from "@/Components/Homepage/BirthdayPopup";
 import AtRiskPopup from "@/Components/Homepage/AtRiskPopup";
 import DevPopupSimulator from "@/Components/Homepage/DevPopupSimulator";
+import { MyContractSection } from "@/Components/Homepage/ResponsibilityCards/MyContract";
 
-export default function Homepage({ auth, children }) {
+export default function Homepage({ auth, children, showMyContract = true }) {
     const { homepageWelcomeSection, homepageNewsSection } = usePage().props;
     const [showPdfPreview, setShowPdfPreview] = useState(false);
 
@@ -79,6 +80,11 @@ export default function Homepage({ auth, children }) {
                 )}
 
                 {children}
+
+                {/* LF-1161 — «O Meu Contrato» em qualquer homepage quando
+                    routeAccess.myContract é true (o convertido, qualquer que
+                    seja o cargo de hoje). O formando tem-no na sua grelha. */}
+                {showMyContract && <MyContractSection />}
 
                 {homepageNewsSection && (
                     <section className="mt-10 px-6 lg:px-10 py-10 flex flex-col lg:flex-row lg:items-center lg:space-x-4 space-y-6 lg:space-y-0 bg-white rounded-3xl w-full">

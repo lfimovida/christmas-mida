@@ -450,8 +450,12 @@ class AcademyConsultantContractTest extends TestCase
 
         Notification::assertSentOnDemand(AcademyContractValidatedNotification::class);
 
-        // Já não é formando: a área do formando fecha-se-lhe.
-        $this->actingAs($user)->get(route('academy.trainee.contract'))->assertRedirect(route('homepage'));
+        // Já não é formando: a área do formando fecha-se-lhe, menos o próprio
+        // contrato, que continua a ler (LF-1161) — e só a ler: entregar é do formando.
+        $this->actingAs($user)->get(route('academy.trainee.contract'))->assertOk()
+            ->assertInertia(fn ($page) => $page->where('readOnly', true));
+        $this->actingAs($user)->get(route('academy.trainee.schedule'))->assertRedirect(route('homepage'));
+        $this->actingAs($user)->post(route('academy.trainee.contract.submit'))->assertRedirect(route('homepage'));
     }
 
     public function test_rejection_records_the_reason_and_does_not_convert(): void

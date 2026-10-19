@@ -87,6 +87,31 @@ class AcademyConsultantContract extends Model
         static::deleting(function (self $contract) {
             $contract->deleteStoredFiles();
         });
+
+        // LF-1161 — `users.academy_contract_id` segue a devolução assinada: a
+        // entrega (submit), o recomeço depois da purga (reset), a purga dos 180
+        // dias (purgeContractFiles) e apagar o contrato passam todos por aqui.
+        // A purga da cópia do BI/CC não mexe no assinado e não muda nada.
+        static::saved(function (self $contract) {
+            if ($contract->wasRecentlyCreated || $contract->wasChanged(['signed_contract_path', 'trainee_id'])) {
+                $contract->refreshHolderAccess();
+                if ($contract->wasChanged('trainee_id')) {
+                    \App\Support\ConsultantContractAccess::refresh(
+                        AcademyTrainee::whereKey($contract->getOriginal('trainee_id'))->value('user_id')
+                    );
+                }
+            }
+        });
+        static::deleted(function (self $contract) {
+            $contract->refreshHolderAccess();
+        });
+    }
+
+    private function refreshHolderAccess(): void
+    {
+        \App\Support\ConsultantContractAccess::refresh(
+            AcademyTrainee::whereKey($this->trainee_id)->value('user_id')
+        );
     }
 
     /** Apaga do disco privado os três ficheiros do contrato (os que existirem). */

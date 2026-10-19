@@ -310,6 +310,9 @@ class User extends Authenticatable
         // modelo inteiro. IBAN e NIF ficam de fora de propósito: a ficha e a
         // listagem da equipa usam-nos, e o IBAN já é filtrado por papel (PR #387).
         'api_token',
+        // LF-1161 — cópia desnormalizada de ConsultantContractAccess (o cartão
+        // «O Meu Contrato»); a página lê `routeAccess.myContract`, não isto.
+        'academy_contract_id',
     ];
 
     /**

@@ -251,6 +251,18 @@ Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin'])->pref
     Route::post('/formador/perguntas/{questionId}/responder', [AcademyTraineeFormacaoController::class, 'storeReply'])->where('questionId', '[0-9]+')->name('academy.trainer.questions.reply');
 });
 
+// LF-100170 / LF-1161 — o meu contrato de consultor (página + ficheiros). Sem
+// middleware de papel: o formando vê-o como sempre e quem foi formando e já foi
+// convertido continua a vê-lo, só em leitura — é aí que lê que a cópia do BI/CC
+// foi eliminada. Quem nunca foi formando volta à homepage, como com role:Trainee.
+// A regra está em AcademyConsultantContractController::contractAccess().
+Route::middleware(['auth'])->prefix('academia')->group(function () {
+    Route::get('/contrato', [AcademyConsultantContractController::class, 'show'])->name('academy.trainee.contract');
+    Route::get('/contrato/ficheiro/{kind}', [AcademyConsultantContractController::class, 'file'])
+        ->where('kind', 'minuta|assinado|identificacao')
+        ->name('academy.trainee.contract.file');
+});
+
 // Trainee routes (Trainee role)
 Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function () {
     Route::get('/meu-calendario', [AcademyScheduleController::class, 'traineeSchedule'])->name('academy.trainee.schedule');
@@ -263,11 +275,8 @@ Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function 
     Route::get('/meu-progresso', [AcademyTraineesController::class, 'myProgress'])->name('academy.trainee.progress');
     Route::get('/meus-quizzes', [AcademyQuizzesController::class, 'traineeQuizzes'])->name('academy.trainee.quizzes');
 
-    // LF-100170 — o meu contrato de consultor: minuta, devolução assinada + BI/CC
-    Route::get('/contrato', [AcademyConsultantContractController::class, 'show'])->name('academy.trainee.contract');
-    Route::get('/contrato/ficheiro/{kind}', [AcademyConsultantContractController::class, 'file'])
-        ->where('kind', 'minuta|assinado|identificacao')
-        ->name('academy.trainee.contract.file');
+    // LF-100170 — o meu contrato de consultor: devolução assinada + BI/CC. Ver
+    // a página e os ficheiros está no grupo abaixo (LF-1161); entregar é só do formando.
     Route::post('/contrato/submeter', [AcademyConsultantContractController::class, 'submit'])->name('academy.trainee.contract.submit');
 
     // Área do Formando — "A Minha Formação" (XD): player sem avanço + sidebar
