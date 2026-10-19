@@ -30,23 +30,43 @@ use Illuminate\Support\Str;
  *      2 failed logins an hour, shared by all managers.
  *    A manager's wrong password therefore never stops the platform mail
  *    (client emails, reminders), however many mailboxes are stale.
- *  - per ACCOUNT (host + username, both pools, SMTP and IMAP together,
- *    case-insensitive): 2 an hour. A manager who types a wrong password
- *    twice stops retrying HER account; the other managers keep their share.
+ *  - per ACCOUNT: 1 an hour. One stale mailbox takes one of the managers' two
+ *    slots and the other managers keep working. A manager's account is
+ *    host + username + the VERSION of her stored credentials (a random token
+ *    in this cache, renewed by credentialsChanged() when she links the
+ *    mailbox again; never derived from the password): a new password starts
+ *    a new count, while the old one stays capped. SMTP and IMAP share it.
+ *    «ligar caixa» tests a password that is not stored yet: each test is its
+ *    own version (withNewCredentials()), so it is never blocked by the
+ *    refusal of the password it replaces; the managers' pool still bounds it.
+ *    The platform's account is host + username (its password is config).
  *
  * Reserve before login: under the per-host lock, a login takes a slot in its
  * pool and its account BEFORE it talks to the server; success gives the slot
  * back, a refusal keeps it as the failure. Logins in flight thus count against
  * the caps, and N parallel Apache workers (QUEUE_CONNECTION=sync) cannot all
- * pass the check and all fail. A login that finds the caps full only because
- * of logins still in flight waits for them (up to WAIT_SECONDS) instead of
- * failing at once; a slot in flight for longer than IN_FLIGHT_SECONDS (a
- * process that died mid-login) counts as a failure.
+ * pass the check and all fail. Without the lock no login is tried (fail
+ * closed). A login that finds a cap full only because of logins still in
+ * flight waits for them (up to WAIT_SECONDS, wall clock), then gives up with
+ * REASON_BUSY, logged as an error. The platform pool holds one login at a
+ * time: at about 1 s per login (TLS + EHLO + AUTH on 465), about 10
+ * platform logins fit in one wait; a reused connection needs no login.
+ *
+ * A slot still in flight after IN_FLIGHT_SECONDS is a process that died
+ * mid-login (a deploy restart, a killed worker):
+ *  - in the managers' pool it counts as a failure for the rest of the hour;
+ *  - in the platform pool it is released, so one dead process never stops
+ *    the platform mail for an hour; it still counts against the host as a
+ *    whole (MAX_FAILURES_PER_HOST_PER_HOUR), which the managers' pool checks.
+ *    Residual risk: the server counted a refusal we did not, only when the
+ *    kill landed during a refused login (dovecot answers in about 2 s).
  *
  * Worst case in an hour from this app: 1 (platform) + 2 (mailboxes) = 3
- * failed logins, in flight included. mida-meet (tools/mida-meet) keeps its
- * own count from the same IP and stops at its first refusal: 3 + 1 = 4,
- * one below the ban.
+ * failed logins, in flight included. With k stale platform slots the
+ * managers get 3 - 1 - k: still 3 for k <= 2 (k = 3 would need three kills,
+ * each during a refused platform login, in one hour). mida-meet
+ * (tools/mida-meet) keeps its own count from the same IP and stops at its
+ * first refusal: 3 + 1 = 4, one below the ban.
  *
  * Before LF-100521 there was a single count per host with a cap of 2 and the
  * check came after the login: since MAIL_HOST is the managers' host
@@ -56,8 +76,7 @@ use Illuminate\Support\Str;
  * Known limits: host and username are compared as trimmed lowercase strings
  * (a bare local part and the full address are two accounts; two spellings of
  * one host are two hosts). The cache keys and the log tag carry an unsalted
- * sha256 of the username: pseudonymous, not anonymous. Without a working
- * cache lock the reservation still happens, but is no longer atomic.
+ * sha256 of the username: pseudonymous, not anonymous.
  */
 final class MailLoginGuard
 {
@@ -71,25 +90,44 @@ final class MailLoginGuard
         self::POOL_MAILBOXES => 2,
     ];
 
-    public const MAX_FAILURES_PER_ACCOUNT_PER_HOUR = 2;
+    /** Per account (and, for a manager, per version of her credentials). */
+    public const MAX_FAILURES_PER_ACCOUNT_PER_HOUR = 1;
 
     /** The sum of the pools: what this app can cost the host in an hour. */
     public const MAX_FAILURES_PER_HOST_PER_HOUR = 3;
 
     public const WINDOW_SECONDS = 3600;
 
-    /** How long a login waits for the logins in flight before giving up. */
+    /** How long (wall clock) a login waits for the logins in flight before giving up. */
     public const WAIT_SECONDS = 10;
 
-    /** A slot still in flight after this long is a login that never came back: a failure. */
+    /** A slot still in flight after this long is a login that never came back. */
     public const IN_FLIGHT_SECONDS = 120;
 
     private const WAIT_STEP_MS = 250;
 
+    private const MAX_TRIES = 40; // WAIT_SECONDS / WAIT_STEP_MS, for a clock that does not move (tests)
+
+    /** How long one reservation try waits for the per-host lock. */
+    private const LOCK_WAIT_SECONDS = 1;
+
+    private const NO_LOCK = "\0no-lock";
+
     /** The reason recorded on a send or a read that was not attempted. */
     public const REASON = 'limite de logins falhados no servidor de email atingido';
 
+    /** Not attempted: other logins stayed in flight (or the lock stayed taken) for WAIT_SECONDS. */
+    public const REASON_BUSY = 'servidor de email ocupado com outros logins; tente de novo dentro de instantes';
+
     public const KEY_PREFIX = 'mail:login-failures:';
+
+    /** @var array<string, list<string>> slot id => the cache keys it was written to */
+    private static array $slots = [];
+
+    /** @var array<string, string> username => the version of a password being tested, not stored yet */
+    private static array $pending = [];
+
+    private static bool $lastDenialBusy = false;
 
     /** The pool a login path belongs to: the managers' SMTP and IMAP, or the platform. */
     public static function poolFor(string $path): string
@@ -98,22 +136,62 @@ final class MailLoginGuard
     }
 
     /**
+     * The manager linked her mailbox with a (new) password: her account
+     * starts a new count. The old version's refusals stay with the old version.
+     */
+    public static function credentialsChanged(string $username): void
+    {
+        if (($username = self::normalise($username)) === '') {
+            return;
+        }
+        try {
+            Cache::forever(self::versionKey($username), (string) Str::uuid());
+        } catch (\Throwable) {
+        }
+    }
+
+    /**
+     * Runs $work (the «ligar caixa» test) with a password that is not stored
+     * yet: its logins count under a version of their own, so the refusal of
+     * the password it replaces does not block it.
+     */
+    public static function withNewCredentials(string $username, \Closure $work): mixed
+    {
+        $username = self::normalise($username);
+        $previous = self::$pending[$username] ?? null;
+        self::$pending[$username] = 'new:' . Str::uuid();
+        try {
+            return $work();
+        } finally {
+            if ($previous === null) {
+                unset(self::$pending[$username]);
+            } else {
+                self::$pending[$username] = $previous;
+            }
+        }
+    }
+
+    /**
      * Takes a slot for a login BEFORE it is attempted. Returns the slot's id,
      * to hand to released() or refused(), or null when the login must not be
-     * tried (a cap is full of failures, or stayed full of logins in flight for
-     * WAIT_SECONDS). '' when there is no host (array/log): nothing to count.
+     * tried: a cap is full of failures (REASON), or it stayed full of logins in
+     * flight, or the lock stayed taken, for WAIT_SECONDS (REASON_BUSY, see
+     * lastDenialWasBusy()). '' when there is no host (array/log): nothing to count.
      */
     public static function reserve(string $host, string $path, ?string $username = null): ?string
     {
+        self::$lastDenialBusy = false;
         if (($host = self::normalise($host)) === '') {
             return '';
         }
         $pool = self::poolFor($path);
         $keys = self::keysFor($host, $pool, $username);
         $id = (string) Str::uuid();
+        $deadline = now()->addSeconds(self::WAIT_SECONDS);
+        $verdict = self::NO_LOCK;
 
-        for ($try = 0, $tries = (int) (self::WAIT_SECONDS * 1000 / self::WAIT_STEP_MS); ; $try++) {
-            $verdict = self::withLock($host, function () use ($host, $pool, $username, $keys, $id): string {
+        for ($try = 1; ; $try++) {
+            $verdict = self::withLock($host, self::LOCK_WAIT_SECONDS, function () use ($host, $pool, $username, $keys, $id): string {
                 if (self::blockedUntil($host, $username, $pool, settledOnly: true) !== null) {
                     return 'full';
                 }
@@ -121,20 +199,49 @@ final class MailLoginGuard
                     return 'wait';
                 }
                 foreach ($keys as $key) {
-                    self::put($key, [...self::entries($key), ['at' => now()->toIso8601String(), 'id' => $id, 'flight' => true]]);
+                    self::put($key, [...self::entries($key), ['at' => now()->toIso8601String(), 'id' => $id, 'flight' => true, 'pool' => $pool]]);
                 }
 
                 return 'ok';
             });
 
             if ($verdict === 'ok') {
+                self::$slots[$id] = $keys;
+
                 return $id;
             }
-            if ($verdict === 'full' || $try >= $tries) {
+            if ($verdict === 'full') {
                 return null;
+            }
+            if ($try > self::MAX_TRIES || ! now()->lessThan($deadline)) {
+                break;
             }
             Sleep::usleep(self::WAIT_STEP_MS * 1000);
         }
+
+        self::$lastDenialBusy = true;
+        Log::error('Email: login não tentado; o servidor de email continuou ocupado durante ' . self::WAIT_SECONDS . ' s.', [
+            'host' => $host,
+            'pool' => $pool,
+            'account' => self::accountTag($username),
+            'cause' => $verdict === self::NO_LOCK ? 'lock' : 'in_flight',
+            'in_flight' => count(array_filter(self::poolEntries($host, $pool), fn (array $e) => self::isFreshInFlight($e))),
+            'max_per_pool' => self::MAX_FAILURES_PER_POOL_PER_HOUR[$pool],
+        ]);
+
+        return null;
+    }
+
+    /** Whether the last reserve() that returned null gave up waiting (REASON_BUSY) rather than finding a cap full. */
+    public static function lastDenialWasBusy(): bool
+    {
+        return self::$lastDenialBusy;
+    }
+
+    /** The reason for the last reserve() that returned null. */
+    public static function lastDenialReason(): string
+    {
+        return self::$lastDenialBusy ? self::REASON_BUSY : self::REASON;
     }
 
     /** The login went through (or failed without a refusal): the slot is given back. */
@@ -143,12 +250,20 @@ final class MailLoginGuard
         if (($host = self::normalise($host)) === '' || ! $id) {
             return;
         }
-        $keys = self::keysFor($host, self::poolFor($path), $username);
-        self::withLock($host, function () use ($keys, $id): void {
+        $keys = self::$slots[$id] ?? self::keysFor($host, self::poolFor($path), $username);
+        unset(self::$slots[$id]);
+        $done = self::withLock($host, 3, function () use ($keys, $id): bool {
             foreach ($keys as $key) {
                 self::put($key, array_values(array_filter(self::entries($key), fn (array $e) => $e['id'] !== $id)));
             }
+
+            return true;
         });
+        if ($done === self::NO_LOCK) {
+            // Never written without the lock (a lost update could drop someone
+            // else's slot): this one stays in flight and expires as described above.
+            Log::warning('Email: slot de login não devolvido (lock indisponível); expira sozinho.', ['host' => $host, 'path' => $path]);
+        }
     }
 
     /**
@@ -165,18 +280,25 @@ final class MailLoginGuard
         if (! $id) {
             return self::recordFailure($host, $path, $context, $username);
         }
-        $keys = self::keysFor($host, self::poolFor($path), $username);
-        self::withLock($host, function () use ($keys, $id): void {
+        $keys = self::$slots[$id] ?? self::keysFor($host, self::poolFor($path), $username);
+        unset(self::$slots[$id]);
+        $done = self::withLock($host, 3, function () use ($keys, $id): bool {
             foreach ($keys as $key) {
                 self::put($key, array_map(fn (array $e) => $e['id'] === $id ? ['flight' => false] + $e : $e, self::entries($key)));
             }
+
+            return true;
         });
+        if ($done === self::NO_LOCK) {
+            Log::error('Email: login recusado registado só como em curso (lock indisponível).', ['host' => $host, 'path' => $path]);
+        }
 
         return self::logRefusal($host, $path, $context, $username);
     }
 
     /**
-     * A refused login that had no slot (e.g. a reconnect inside a send).
+     * A refused login that had no slot. LoginGuardTransport logs in only
+     * through reserve() (reconnects included), so this is a backstop.
      *
      * @return int failures and logins in flight against the host in the last hour
      */
@@ -185,12 +307,18 @@ final class MailLoginGuard
         if (($host = self::normalise($host)) === '') {
             return 0;
         }
-        $keys = self::keysFor($host, self::poolFor($path), $username);
-        self::withLock($host, function () use ($keys): void {
+        $pool = self::poolFor($path);
+        $keys = self::keysFor($host, $pool, $username);
+        $done = self::withLock($host, 3, function () use ($keys, $pool): bool {
             foreach ($keys as $key) {
-                self::put($key, [...self::entries($key), ['at' => now()->toIso8601String(), 'id' => null, 'flight' => false]]);
+                self::put($key, [...self::entries($key), ['at' => now()->toIso8601String(), 'id' => null, 'flight' => false, 'pool' => $pool]]);
             }
+
+            return true;
         });
+        if ($done === self::NO_LOCK) {
+            Log::error('Email: login recusado NÃO contado (lock indisponível).', ['host' => $host, 'path' => $path]);
+        }
 
         return self::logRefusal($host, $path, $context, $username);
     }
@@ -198,11 +326,12 @@ final class MailLoginGuard
     /**
      * May a login be attempted right now? With a pool, checks that pool (and
      * the account, when given); without one, whether the host as a whole
-     * still has budget (MAX_FAILURES_PER_HOST_PER_HOUR).
+     * still has budget (MAX_FAILURES_PER_HOST_PER_HOUR). Logins in flight do
+     * not make it false: the login waits for them in reserve().
      */
     public static function allows(string $host, ?string $username = null, ?string $pool = null): bool
     {
-        return self::nextAttemptAt($host, $username, $pool) === null;
+        return self::blockedUntil(self::normalise($host), $username, $pool, settledOnly: true) === null;
     }
 
     /** Logs that a login was NOT attempted because a cap is reached. */
@@ -214,13 +343,15 @@ final class MailLoginGuard
             'path' => $path,
             'pool' => $pool,
             'account' => self::accountTag($username),
+            'busy' => self::$lastDenialBusy,
             'next_attempt_at' => self::nextAttemptAt($host, $username, $pool)?->toIso8601String(),
         ]);
     }
 
     /**
      * When a login may be tried again (the latest of the caps that apply), or
-     * null when nothing blocks. Logins in flight count.
+     * null when nothing blocks. A login in flight blocks until it returns, at
+     * most IN_FLIGHT_SECONDS: a short wait, never the hour.
      */
     public static function nextAttemptAt(string $host, ?string $username = null, ?string $pool = null): ?Carbon
     {
@@ -230,13 +361,15 @@ final class MailLoginGuard
     /**
      * @return list<string> ISO 8601 times of the failures (and logins in
      *                      flight) still inside the window: the account's when a
-     *                      username is given, else the pool's, else the host's
+     *                      username is given (a manager's, current version,
+     *                      unless $pool is the platform's), else the pool's,
+     *                      else the host's
      */
     public static function failuresWithin(string $host, ?string $username = null, ?string $pool = null): array
     {
         $host = self::normalise($host);
         if ($username !== null) {
-            $key = self::accountKey($host, $username);
+            $key = self::accountKey($host, $username, $pool ?? self::POOL_MAILBOXES);
             $entries = $key === null ? [] : self::entries($key);
         } else {
             $entries = self::poolEntries($host, $pool);
@@ -245,16 +378,16 @@ final class MailLoginGuard
         return array_column($entries, 'at');
     }
 
-    /** Forgets the host's counts, and that account's when given. */
+    /** Forgets the host's counts, and that account's (both pools, current version) when given. */
     public static function reset(string $host, ?string $username = null): void
     {
         $host = self::normalise($host);
         try {
             foreach (array_keys(self::MAX_FAILURES_PER_POOL_PER_HOUR) as $pool) {
                 Cache::forget(self::poolKey($host, $pool));
-            }
-            if (($account = self::accountKey($host, $username)) !== null) {
-                Cache::forget($account);
+                if (($account = self::accountKey($host, $username, $pool)) !== null) {
+                    Cache::forget($account);
+                }
             }
         } catch (\Throwable) {
         }
@@ -299,7 +432,7 @@ final class MailLoginGuard
                 'max_per_hour' => self::MAX_FAILURES_PER_HOST_PER_HOUR,
                 'pool_failures_last_hour' => count(self::poolEntries($host, $pool)),
                 'max_per_pool' => self::MAX_FAILURES_PER_POOL_PER_HOUR[$pool],
-                'account_failures_last_hour' => $username ? count(self::failuresWithin($host, $username)) : null,
+                'account_failures_last_hour' => $username ? count(self::failuresWithin($host, $username, $pool)) : null,
                 'max_per_account' => self::MAX_FAILURES_PER_ACCOUNT_PER_HOUR,
                 'next_attempt_at' => $next?->toIso8601String(),
             ]
@@ -308,57 +441,73 @@ final class MailLoginGuard
         return $hostCount;
     }
 
-    /** The latest time a cap that applies stays full, or null. $settledOnly ignores fresh logins in flight. */
+    /**
+     * The latest time a cap that applies stays full, or null. Each entry
+     * frees its place when it expires: a failure after the hour, a login in
+     * flight when it returns (at most IN_FLIGHT_SECONDS). $settledOnly ignores
+     * fresh logins in flight.
+     */
     private static function blockedUntil(string $host, ?string $username, ?string $pool, bool $settledOnly = false): ?Carbon
     {
         if ($host === '') {
             return null;
         }
+        $live = fn (array $entries) => array_values(array_filter($entries, fn (array $e) => ! self::isStalePlatform($e)));
         $limits = [];
-        if ($pool === null) {
-            $limits[] = [self::poolEntries($host, null), self::MAX_FAILURES_PER_HOST_PER_HOUR];
+        if ($pool === self::POOL_PLATFORM) {
+            // A dead platform login is released here (it stays in the host's count below).
+            $limits[] = [$live(self::poolEntries($host, $pool)), self::MAX_FAILURES_PER_POOL_PER_HOUR[$pool]];
         } else {
-            $limits[] = [self::poolEntries($host, $pool), self::MAX_FAILURES_PER_POOL_PER_HOUR[$pool]];
+            if ($pool !== null) {
+                $limits[] = [self::poolEntries($host, $pool), self::MAX_FAILURES_PER_POOL_PER_HOUR[$pool]];
+            }
+            $limits[] = [self::poolEntries($host, null), self::MAX_FAILURES_PER_HOST_PER_HOUR];
         }
-        if (($account = self::accountKey($host, $username)) !== null) {
-            $limits[] = [self::entries($account), self::MAX_FAILURES_PER_ACCOUNT_PER_HOUR];
+        if (($account = self::accountKey($host, $username, $pool ?? self::POOL_MAILBOXES)) !== null) {
+            $limits[] = [$live(self::entries($account)), self::MAX_FAILURES_PER_ACCOUNT_PER_HOUR];
         }
 
         $until = null;
         foreach ($limits as [$entries, $max]) {
             if ($settledOnly) {
-                $entries = array_filter($entries, fn (array $e) => ! self::inFlight($e));
+                $entries = array_filter($entries, fn (array $e) => ! self::isFreshInFlight($e));
             }
             if (count($entries) < $max) {
                 continue;
             }
-            $times = array_column($entries, 'at');
-            sort($times);
-            // The (count - max + 1)-th oldest entry must leave the window first.
-            $at = Carbon::parse($times[count($times) - $max])->addSeconds(self::WINDOW_SECONDS);
+            $expiries = array_map(fn (array $e) => Carbon::parse($e['at'])->addSeconds(self::isFreshInFlight($e) ? self::IN_FLIGHT_SECONDS : self::WINDOW_SECONDS), array_values($entries));
+            usort($expiries, fn (Carbon $a, Carbon $b) => $a <=> $b);
+            // The cap opens when count - max + 1 entries have expired.
+            $at = $expiries[count($expiries) - $max];
             $until = $until === null || $at->greaterThan($until) ? $at : $until;
         }
 
         return $until;
     }
 
-    private static function inFlight(array $entry): bool
+    private static function isFreshInFlight(array $entry): bool
     {
         return $entry['flight'] && Carbon::parse($entry['at'])->greaterThan(now()->subSeconds(self::IN_FLIGHT_SECONDS));
+    }
+
+    /** A platform login that never came back (process killed mid-login). */
+    private static function isStalePlatform(array $entry): bool
+    {
+        return $entry['flight'] && $entry['pool'] === self::POOL_PLATFORM && ! self::isFreshInFlight($entry);
     }
 
     /** @return list<string> the cache keys a login on this pool/account touches */
     private static function keysFor(string $host, string $pool, ?string $username): array
     {
-        return array_values(array_filter([self::poolKey($host, $pool), self::accountKey($host, $username)]));
+        return array_values(array_filter([self::poolKey($host, $pool), self::accountKey($host, $username, $pool)]));
     }
 
-    /** @return list<array{at: string, id: ?string, flight: bool}> one pool, or both (null) */
+    /** @return list<array{at: string, id: ?string, flight: bool, pool: string}> one pool, or both (null) */
     private static function poolEntries(string $host, ?string $pool): array
     {
         $pools = $pool === null ? array_keys(self::MAX_FAILURES_PER_POOL_PER_HOUR) : [$pool];
 
-        return array_merge(...array_map(fn (string $p) => self::entries(self::poolKey($host, $p)), $pools));
+        return array_merge(...array_map(fn (string $p) => self::entries(self::poolKey($host, $p), $p), $pools));
     }
 
     private static function poolKey(string $host, string $pool): string
@@ -366,15 +515,36 @@ final class MailLoginGuard
         return self::KEY_PREFIX . $host . ':' . $pool;
     }
 
-    /** Null without a username: the login is the pool's only. */
-    private static function accountKey(string $host, ?string $username): ?string
+    /**
+     * Null without a username: the login is the pool's only. A manager's
+     * account carries the version of her credentials; the platform's does not.
+     */
+    private static function accountKey(string $host, ?string $username, string $pool): ?string
     {
         $username = self::normalise((string) $username);
         if ($host === '' || $username === '') {
             return null;
         }
+        $key = self::KEY_PREFIX . $host . ':account:' . hash('sha256', $username);
 
-        return self::KEY_PREFIX . $host . ':account:' . hash('sha256', $username);
+        return $pool === self::POOL_PLATFORM ? $key : $key . ':v:' . self::credentialVersion($username);
+    }
+
+    private static function credentialVersion(string $username): string
+    {
+        if (isset(self::$pending[$username])) {
+            return self::$pending[$username];
+        }
+        try {
+            return (string) (Cache::get(self::versionKey($username)) ?? '0');
+        } catch (\Throwable) {
+            return '0';
+        }
+    }
+
+    private static function versionKey(string $username): string
+    {
+        return self::KEY_PREFIX . 'credentials:' . hash('sha256', $username);
     }
 
     /** A short, stable tag of the account for the logs (never the address). */
@@ -385,8 +555,8 @@ final class MailLoginGuard
         return $username === '' ? null : substr(hash('sha256', $username), 0, 12);
     }
 
-    /** @return list<array{at: string, id: ?string, flight: bool}> the entries still inside the window */
-    private static function entries(string $key): array
+    /** @return list<array{at: string, id: ?string, flight: bool, pool: string}> the entries still inside the window */
+    private static function entries(string $key, string $pool = self::POOL_MAILBOXES): array
     {
         try {
             $stored = Cache::get($key, []);
@@ -400,10 +570,15 @@ final class MailLoginGuard
         $entries = [];
         foreach ($stored as $entry) {
             // A plain timestamp is a failure (the format before LF-100521).
-            $entry = is_string($entry) ? ['at' => $entry, 'id' => null, 'flight' => false] : $entry;
+            $entry = is_string($entry) ? ['at' => $entry] : $entry;
             try {
                 if (is_array($entry) && is_string($entry['at'] ?? null) && Carbon::parse($entry['at'])->greaterThan($floor)) {
-                    $entries[] = ['at' => $entry['at'], 'id' => $entry['id'] ?? null, 'flight' => (bool) ($entry['flight'] ?? false)];
+                    $entries[] = [
+                        'at' => $entry['at'],
+                        'id' => $entry['id'] ?? null,
+                        'flight' => (bool) ($entry['flight'] ?? false),
+                        'pool' => (string) ($entry['pool'] ?? $pool),
+                    ];
                 }
             } catch (\Throwable) {
             }
@@ -421,15 +596,21 @@ final class MailLoginGuard
         }
     }
 
-    /** Serialises the read-modify-write; without a working lock it still runs. */
-    private static function withLock(string $host, \Closure $work): mixed
+    /**
+     * Serialises the read-modify-write. Without the lock (timeout, or a cache
+     * that throws) $work does NOT run and NO_LOCK comes back: reserve() then
+     * keeps waiting and, past WAIT_SECONDS, no login is tried (fail closed).
+     */
+    private static function withLock(string $host, int $seconds, \Closure $work): mixed
     {
         try {
-            return Cache::lock(self::KEY_PREFIX . $host . ':lock', 5)->block(3, $work);
+            return Cache::lock(self::KEY_PREFIX . $host . ':lock', 5)->block($seconds, $work);
         } catch (LockTimeoutException) {
-            return $work();
-        } catch (\Throwable) {
-            return $work();
+            return self::NO_LOCK;
+        } catch (\Throwable $e) {
+            Log::error('Email: lock dos logins indisponível.', ['exception' => get_class($e)]);
+
+            return self::NO_LOCK;
         }
     }
 }

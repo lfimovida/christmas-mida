@@ -122,8 +122,12 @@ class ProcessEmailController extends Controller
         }
 
         try {
-            $connector->open($email, $data['password'])->logout();
-            $smtp->verify($email, $data['password']);
+            // LF-100521: a password not stored yet counts under a version of
+            // its own: the old password's refusal never blocks the new one.
+            \App\Support\MailLoginGuard::withNewCredentials($email, function () use ($connector, $smtp, $email, $data): void {
+                $connector->open($email, $data['password'])->logout();
+                $smtp->verify($email, $data['password']);
+            });
         } catch (MailboxException $e) {
             Log::info('Ligação de caixa de email recusada no teste', ['user_id' => $user->id, 'kind' => $e->kind]);
 
@@ -150,6 +154,8 @@ class ProcessEmailController extends Controller
             'next_poll_at'         => now(),
         ]);
 
+        // LF-100521: the stored password changed, so the account starts a new count.
+        \App\Support\MailLoginGuard::credentialsChanged($email);
         Log::info('Caixa de email ligada', ['user_id' => $user->id]);
 
         return redirect()->back()->with('success', 'Caixa de email ligada. Os emails dos teus processos começam a aparecer dentro de um minuto.');

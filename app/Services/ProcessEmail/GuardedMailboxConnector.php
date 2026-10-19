@@ -12,7 +12,8 @@ use App\Support\MailLoginGuard;
  * the window and the on-demand read into «tenta de novo»), and every
  * refused login is counted against the host and the address, shared with
  * the SMTP paths. LF-100521: the login takes its slot (pool «mailboxes»)
- * before it runs and gives it back on success.
+ * before it runs and gives it back on success. The account is the address
+ * plus the version of her stored credentials (MailLoginGuard::credentialsChanged).
  */
 class GuardedMailboxConnector implements MailboxConnector
 {
@@ -26,12 +27,13 @@ class GuardedMailboxConnector implements MailboxConnector
 
         $slot = MailLoginGuard::reserve($host, 'imap', $email);
         if ($slot === null) {
+            $reason = MailLoginGuard::lastDenialReason();
             MailLoginGuard::denied($host, 'imap', username: $email);
             $until = MailLoginGuard::nextAttemptAt($host, $email, MailLoginGuard::POOL_MAILBOXES);
 
             throw new MailboxException(
                 MailboxException::THROTTLED,
-                MailLoginGuard::REASON . ($until ? '; próxima tentativa às ' . $until->timezone(config('app.timezone') ?: 'Europe/Lisbon')->format('H:i') : '') . '.'
+                $reason . ($until ? '; próxima tentativa às ' . $until->timezone(config('app.timezone') ?: 'Europe/Lisbon')->format('H:i') : '') . '.'
             );
         }
 

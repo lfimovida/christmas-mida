@@ -21,8 +21,9 @@ use Tests\TestCase;
 /**
  * LF-100519 — the cap on failed logins per mail host, counted across every
  * path (platform SMTP, the managers' SMTP, the «ligar caixa» test, IMAP), in
- * the shared cache. LF-100521: 2 per account (host + username), 1 for the
- * platform's pool and 2 for the managers' pool on each host;
+ * the shared cache. LF-100521: 1 per account (host + username, and the
+ * version of a manager's stored credentials), 1 for the platform's pool and
+ * 2 for the managers' pool on each host;
  * MailLoginGuardPerAccountTest covers the accounts sharing the host.
  */
 class MailLoginGuardTest extends TestCase
@@ -62,28 +63,26 @@ class MailLoginGuardTest extends TestCase
         return $mailer;
     }
 
-    public function test_two_failures_an_hour_close_the_account_until_the_oldest_one_expires(): void
+    public function test_one_failure_an_hour_closes_the_account_until_it_expires(): void
     {
         $account = 'testes@example.invalid';
         $this->assertTrue(MailLoginGuard::allows(self::HOST, $account));
         $this->assertTrue(MailLoginGuard::allows(''), 'array/log mailers have no host and are never capped');
 
-        $this->assertSame(1, MailLoginGuard::recordFailure(self::HOST, 'smtp:default', [], $account));
-        $this->assertTrue(MailLoginGuard::allows(self::HOST, $account));
-        $this->assertNull(MailLoginGuard::nextAttemptAt(self::HOST, $account));
-
-        $this->travel(10)->minutes();
-        $this->assertSame(2, MailLoginGuard::recordFailure('MAIL.example.invalid', 'imap', [], 'Testes@Example.invalid'), 'host and username are case-insensitive and shared across paths');
-        $this->assertFalse(MailLoginGuard::allows(self::HOST, $account));
+        // LF-100521: 1 an hour per account (it was 2).
+        $this->assertSame(1, MailLoginGuard::recordFailure('MAIL.example.invalid', 'imap', [], 'Testes@Example.invalid'));
+        $this->assertFalse(MailLoginGuard::allows(self::HOST, $account), 'host and username are case-insensitive');
+        $this->assertFalse(MailLoginGuard::allows(self::HOST, $account, MailLoginGuard::POOL_MAILBOXES), 'her SMTP is the same account as her IMAP');
+        $this->assertTrue(MailLoginGuard::allows(self::HOST, $account, MailLoginGuard::POOL_PLATFORM), 'the platform\'s account with that username counts apart');
         $this->assertTrue(MailLoginGuard::allows('other.example.invalid', $account), 'per host');
-        $this->assertEqualsWithDelta(now()->addMinutes(50)->timestamp, MailLoginGuard::nextAttemptAt(self::HOST, $account)->timestamp, 2, 'the oldest failure leaves the window first');
+        $this->assertEqualsWithDelta(now()->addMinutes(60)->timestamp, MailLoginGuard::nextAttemptAt(self::HOST, $account)->timestamp, 2, 'the failure leaves the window after the hour');
 
-        $this->travel(49)->minutes();
+        $this->travel(59)->minutes();
         $this->assertFalse(MailLoginGuard::allows(self::HOST, $account));
         $this->travel(2)->minutes();
-        $this->assertTrue(MailLoginGuard::allows(self::HOST, $account), 'one failure left in the window');
-        $this->assertCount(1, MailLoginGuard::failuresWithin(self::HOST, $account));
-        $this->assertCount(1, MailLoginGuard::failuresWithin(self::HOST));
+        $this->assertTrue(MailLoginGuard::allows(self::HOST, $account));
+        $this->assertCount(0, MailLoginGuard::failuresWithin(self::HOST, $account));
+        $this->assertCount(0, MailLoginGuard::failuresWithin(self::HOST));
     }
 
     public function test_each_pool_has_its_own_budget_on_the_host(): void
@@ -113,15 +112,13 @@ class MailLoginGuardTest extends TestCase
     {
         $server = new FakeSmtpStream(advertisedAuth: 'PLAIN LOGIN', acceptAuth: false);
 
-        foreach ([1, 2] as $attempt) {
-            try {
-                $this->refusingMailboxMailer($server)->raw('x', fn ($m) => $m->to('a@example.invalid')->from('gestora@example.invalid'));
-                $this->fail('refused');
-            } catch (TransportException $e) {
-                $this->assertSame(535, $e->getCode());
-            }
-            $this->assertSame($attempt, $server->authAttempts());
+        try {
+            $this->refusingMailboxMailer($server)->raw('x', fn ($m) => $m->to('a@example.invalid')->from('gestora@example.invalid'));
+            $this->fail('refused');
+        } catch (TransportException $e) {
+            $this->assertSame(535, $e->getCode());
         }
+        $this->assertSame(1, $server->authAttempts());
         $this->assertFalse(MailLoginGuard::allows(self::HOST, 'gestora@example.invalid'));
 
         $commands = count($server->commands);
@@ -133,7 +130,7 @@ class MailLoginGuardTest extends TestCase
             $this->assertNotNull($e->nextAttemptAt);
         }
         $this->assertSame($commands, count($server->commands), 'not even a greeting');
-        $this->assertSame(2, $server->authAttempts());
+        $this->assertSame(1, $server->authAttempts(), 'LF-100521: one refusal an hour per account');
     }
 
     /**
@@ -143,9 +140,9 @@ class MailLoginGuardTest extends TestCase
     public function test_the_connect_test_is_not_attempted_once_the_account_or_the_host_is_capped(): void
     {
         MailLoginGuard::recordFailure(self::HOST, 'imap', [], 'gestora@example.invalid');
-        MailLoginGuard::recordFailure(self::HOST, 'imap', [], 'gestora@example.invalid');
-        $this->assertConnectTestThrottled('gestora@example.invalid');
-        $this->assertConnectTestThrottled('terceira@example.invalid', 'her two refusals also fill the managers\' pool');
+        $this->assertConnectTestThrottled('gestora@example.invalid', 'her stored credentials are capped (the HTTP «ligar caixa» tests a NEW version: MailLoginGuardCredentialVersionTest)');
+        MailLoginGuard::recordFailure(self::HOST, 'imap', [], 'outra@example.invalid');
+        $this->assertConnectTestThrottled('terceira@example.invalid', 'two refusals fill the managers\' pool');
         $this->assertTrue(MailLoginGuard::allows(self::HOST, self::PLATFORM_ACCOUNT, MailLoginGuard::POOL_PLATFORM), 'never the platform\'s');
     }
 
@@ -167,15 +164,13 @@ class MailLoginGuardTest extends TestCase
         $fake->account('gc@lfimovida.pt', 'certa');
         $guarded = new GuardedMailboxConnector($fake);
 
-        foreach ([1, 2] as $attempt) {
-            try {
-                $guarded->open('gc@lfimovida.pt', 'errada');
-                $this->fail('refused');
-            } catch (MailboxException $e) {
-                $this->assertSame(MailboxException::AUTH, $e->kind);
-            }
-            $this->assertSame($attempt, $fake->opens);
+        try {
+            $guarded->open('gc@lfimovida.pt', 'errada');
+            $this->fail('refused');
+        } catch (MailboxException $e) {
+            $this->assertSame(MailboxException::AUTH, $e->kind);
         }
+        $this->assertSame(1, $fake->opens);
 
         try {
             $guarded->open('gc@lfimovida.pt', 'certa');
@@ -186,15 +181,10 @@ class MailLoginGuardTest extends TestCase
             $this->assertStringContainsString(MailLoginGuard::REASON, $e->getMessage());
             $this->assertMatchesRegularExpression('/próxima tentativa às \d\d:\d\d/', $e->getMessage());
         }
-        $this->assertSame(2, $fake->opens, 'the right password is not even tried while the account is capped');
-        // LF-100521: her two refusals are also the managers' pool for the hour; the platform's is untouched.
+        $this->assertSame(1, $fake->opens, 'the same stored credentials are not tried again within the hour');
+        // LF-100521: her one refusal is one of the managers' two slots: another manager still logs in.
         $fake->account('outra@lfimovida.pt', 'certa');
-        try {
-            $guarded->open('outra@lfimovida.pt', 'certa');
-            $this->fail('the managers\' pool is full');
-        } catch (MailboxException $e) {
-            $this->assertSame(MailboxException::THROTTLED, $e->kind);
-        }
+        $guarded->open('outra@lfimovida.pt', 'certa')->logout();
         $this->assertSame(2, $fake->opens);
         $this->assertTrue(MailLoginGuard::allows(self::HOST, self::PLATFORM_ACCOUNT, MailLoginGuard::POOL_PLATFORM));
 
