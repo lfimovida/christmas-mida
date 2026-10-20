@@ -334,6 +334,31 @@ class MailLoginGuardPerAccountTest extends TestCase
     }
 
     /**
+     * André 20/10 («não pode acontecer»): dead platform logins count for the
+     * host, and the platform respects the host total too. Three logins killed
+     * mid-login (each may have been a real refusal at the server) fill the
+     * host: a fourth platform login is not tried until the first expires.
+     */
+    public function test_dead_platform_logins_never_let_the_host_pass_three_in_the_hour(): void
+    {
+        foreach (range(1, 3) as $i) {
+            Sleep::fake();
+            $this->assertNotNull(MailLoginGuard::reserve(self::HOST, 'smtp:default', self::PLATFORM), "dead login {$i}");
+            $this->travel(MailLoginGuard::IN_FLIGHT_SECONDS + 1)->seconds();
+        }
+
+        Sleep::fake();
+        $this->assertNull(MailLoginGuard::reserve(self::HOST, 'smtp:default', self::PLATFORM), 'a 4th login would be the 4th refusal in the hour');
+        $this->assertNull(MailLoginGuard::reserve(self::HOST, 'imap', 'a@example.invalid'), 'the managers wait too');
+        $this->assertFalse(MailLoginGuard::lastDenialWasBusy(), 'full, not busy');
+
+        // When the first dead login leaves the hour, one slot opens again.
+        $this->travel(MailLoginGuard::WINDOW_SECONDS - 3 * (MailLoginGuard::IN_FLIGHT_SECONDS + 1) + 5)->seconds();
+        Sleep::fake();
+        $this->assertNotNull(MailLoginGuard::reserve(self::HOST, 'smtp:default', self::PLATFORM));
+    }
+
+    /**
      * Review round 2, MED-2: the platform holds one login at a time. A burst
      * waits (10 s, wall clock), then fails with its own reason, logged as an
      * error; nothing reaches the server.

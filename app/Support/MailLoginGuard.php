@@ -467,6 +467,12 @@ final class MailLoginGuard
         if ($pool === self::POOL_PLATFORM) {
             // A dead platform login is released here (it stays in the host's count below).
             $limits[] = [$live(self::poolEntries($host, $pool)), self::MAX_FAILURES_PER_POOL_PER_HOUR[$pool]];
+            // ...and the host total holds for the platform too, dead logins
+            // included (André 20/10: the ban «can't happen»). The managers take
+            // at most 2, so this only bites when dead platform logins already
+            // filled the host: without it, 3 killed logins that were really
+            // refused + 1 more = 4 in the hour (5 on DEV with mida-meet).
+            $limits[] = [self::poolEntries($host, null), self::MAX_FAILURES_PER_HOST_PER_HOUR];
         } else {
             if ($pool !== null) {
                 $limits[] = [self::poolEntries($host, $pool), self::MAX_FAILURES_PER_POOL_PER_HOUR[$pool]];
