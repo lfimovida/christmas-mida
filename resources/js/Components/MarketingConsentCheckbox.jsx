@@ -27,8 +27,8 @@ export default function MarketingConsentCheckbox({
                 name={id}
                 checked={checked === true}
                 onChange={(e) => onChange(e.target.checked)}
-                className={`mt-1 h-4 w-4 flex-shrink-0 cursor-pointer rounded text-accent focus:ring-accent ${
-                    isDark ? "border-white/30 bg-transparent" : "border-gray-300"
+                className={`mt-1 h-4 w-4 flex-shrink-0 cursor-pointer rounded-none text-accent-ink focus:ring-accent ${
+                    isDark ? "border-white/30 bg-transparent" : "border-neutral-200"
                 }`}
             />
             <label
@@ -40,7 +40,7 @@ export default function MarketingConsentCheckbox({
                 Dou o meu consentimento para receber comunicações de marketing e ofertas comerciais através do email fornecido.
                 <span
                     className={`mt-1 block text-xs ${
-                        isDark ? "text-white/50" : "text-neutral-500"
+                        isDark ? "text-white/50" : "text-neutral-600"
                     }`}
                 >
                     Opcional. Pode retirar o seu consentimento a qualquer momento.

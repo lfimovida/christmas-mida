@@ -1,6 +1,8 @@
-import { forwardRef, useEffect, useRef } from "react";
+import { forwardRef, useId, useEffect, useRef } from "react";
 import InputError from "./InputError";
 import TitleWithErrorInput from "./TitleWithErrorInput";
+import { cn } from "@/lib/utils";
+import { fieldClass } from "@/lib/fieldStyles";
 
 export default forwardRef(function SelectInput(
     {
@@ -21,6 +23,11 @@ export default forwardRef(function SelectInput(
     ref
 ) {
     const input = ref ? ref : useRef();
+    // LF-100369 C1 — o título sai como <label htmlFor> e o erro fica ligado ao
+    // campo (aria-describedby): sem isto o input não tinha nome acessível.
+    const autoId = useId();
+    const fieldId = props.id ?? autoId;
+    const errorId = `${fieldId}-error`;
 
     useEffect(() => {
         if (isFocused) {
@@ -47,16 +54,21 @@ export default forwardRef(function SelectInput(
     const hasChildren = children !== undefined && children !== null;
 
     return (
-        <div className={`flex flex-col ${disabled ? 'opacity-60' : ''}`}>
-            <TitleWithErrorInput title={title} optional={optional} errorMessage={errorMessage} noUppercase={noUppercase} />
+        <div className={`flex flex-col ${disabled ? 'opacity-50' : ''}`}>
+            <TitleWithErrorInput
+                htmlFor={fieldId}
+                errorId={errorId} title={title} optional={optional} errorMessage={errorMessage} noUppercase={noUppercase} />
 
             <select
                 {...props}
+                id={fieldId}
+                aria-invalid={errorMessage ? true : props["aria-invalid"]}
+                aria-describedby={errorMessage ? errorId : props["aria-describedby"]}
                 ref={input}
                 value={value || ""}
                 onChange={handleChange}
                 disabled={disabled}
-                className={`${errorMessage ? 'border border-red-500 focus:border-red-500' : 'border-none focus:border-none'} focus:ring-0 rounded-3xl h-full block w-full bg-primary-light text-black ${disabled ? 'cursor-not-allowed' : ''} ${className}`}
+                className={cn(fieldClass({ invalid: !!errorMessage }), "pr-10", className)}
             >
                 {/* If children are provided, render them directly */}
                 {hasChildren ? (

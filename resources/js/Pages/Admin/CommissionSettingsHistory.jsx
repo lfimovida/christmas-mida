@@ -2,6 +2,8 @@ import { Head, Link, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { useEffect, useRef, useState } from "react";
 import { ROLE_LABELS } from "@/Utils/roleLabels";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // -------------------------------------------------------
 // Label maps
@@ -145,7 +147,7 @@ export default function CommissionSettingsHistory({ auth, audits, filters }) {
                                 <h2 className="text-2xl font-black text-primary">
                                     Histórico de Configurações
                                 </h2>
-                                <p className="text-sm text-gray-500 mt-1">
+                                <p className="text-sm text-neutral-600 mt-1">
                                     Registo de todas as alterações às configurações de comissões.
                                 </p>
                             </div>
@@ -160,11 +162,11 @@ export default function CommissionSettingsHistory({ auth, audits, filters }) {
                         {/* Filters */}
                         <div className="bg-white rounded-2xl p-4 flex flex-wrap items-end gap-3">
                             <div className="flex flex-col gap-1">
-                                <label className="text-xs text-gray-500 font-medium">Categoria</label>
+                                <label className="text-xs text-neutral-600 font-medium">Categoria</label>
                                 <select
                                     value={category}
                                     onChange={(e) => setCategory(e.target.value)}
-                                    className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:ring-primary focus:border-primary"
+                                    className={cn(fieldClass(), "pr-10")}
                                 >
                                     <option value="">Todas</option>
                                     {Object.entries(CATEGORY_LABELS).map(([k, v]) => (
@@ -173,11 +175,11 @@ export default function CommissionSettingsHistory({ auth, audits, filters }) {
                                 </select>
                             </div>
                             <div className="flex flex-col gap-1">
-                                <label className="text-xs text-gray-500 font-medium">Cargo</label>
+                                <label className="text-xs text-neutral-600 font-medium">Cargo</label>
                                 <select
                                     value={role}
                                     onChange={(e) => setRole(e.target.value)}
-                                    className="border border-gray-300 rounded-lg px-3 py-1.5 text-sm focus:ring-primary focus:border-primary"
+                                    className={cn(fieldClass(), "pr-10")}
                                 >
                                     <option value="">Todos</option>
                                     {Object.entries(ROLE_LABELS).map(([k, v]) => (
@@ -188,7 +190,7 @@ export default function CommissionSettingsHistory({ auth, audits, filters }) {
                             {(category || role) && (
                                 <button
                                     onClick={clearFilters}
-                                    className="text-sm text-gray-500 underline hover:text-gray-700"
+                                    className="text-sm text-neutral-600 underline hover:text-neutral-800"
                                 >
                                     Limpar
                                 </button>
@@ -199,7 +201,7 @@ export default function CommissionSettingsHistory({ auth, audits, filters }) {
                         <div className="bg-white rounded-2xl overflow-hidden">
                             <div className="overflow-x-auto">
                                 <table className="w-full text-sm">
-                                    <thead className="text-xs text-gray-500 uppercase bg-gray-50 border-b border-gray-200">
+                                    <thead className="text-xs text-neutral-600 uppercase bg-neutral-50 border-b border-neutral-100">
                                         <tr>
                                             <th className="px-4 py-3 text-left">Data</th>
                                             <th className="px-4 py-3 text-left">Utilizador</th>
@@ -209,23 +211,23 @@ export default function CommissionSettingsHistory({ auth, audits, filters }) {
                                             <th className="px-4 py-3 text-left">Razão</th>
                                         </tr>
                                     </thead>
-                                    <tbody className="divide-y divide-gray-100">
+                                    <tbody className="divide-y divide-neutral-50">
                                         {audits.data.length === 0 ? (
                                             <tr>
-                                                <td colSpan={6} className="px-4 py-8 text-center text-gray-400">
+                                                <td colSpan={6} className="px-4 py-8 text-center text-neutral-600">
                                                     Nenhuma alteração registada.
                                                 </td>
                                             </tr>
                                         ) : (
                                             audits.data.map((audit) => (
-                                                <tr key={audit.id} className="hover:bg-gray-50">
-                                                    <td className="px-4 py-3 whitespace-nowrap text-gray-600">
+                                                <tr key={audit.id} className="hover:bg-neutral-50">
+                                                    <td className="px-4 py-3 whitespace-nowrap text-neutral-700">
                                                         {formatDate(audit.created_at)}
                                                     </td>
-                                                    <td className="px-4 py-3 font-medium text-gray-800">
+                                                    <td className="px-4 py-3 font-medium text-neutral-900">
                                                         {audit.user_name}
                                                     </td>
-                                                    <td className="px-4 py-3 text-gray-700">
+                                                    <td className="px-4 py-3 text-neutral-800">
                                                         {settingLabel(audit)}
                                                     </td>
                                                     <td className="px-4 py-3 text-red-600 font-mono text-xs">
@@ -234,7 +236,7 @@ export default function CommissionSettingsHistory({ auth, audits, filters }) {
                                                     <td className="px-4 py-3 text-green-700 font-mono text-xs">
                                                         {formatValue(audit.setting_key, audit.new_value)}
                                                     </td>
-                                                    <td className="px-4 py-3 text-gray-500 italic">
+                                                    <td className="px-4 py-3 text-neutral-600 italic">
                                                         {audit.change_reason || "—"}
                                                     </td>
                                                 </tr>
@@ -246,15 +248,15 @@ export default function CommissionSettingsHistory({ auth, audits, filters }) {
 
                             {/* Pagination */}
                             {audits.links && audits.links.length > 3 && (
-                                <div className="px-4 py-3 border-t border-gray-100 flex justify-center flex-wrap gap-1">
+                                <div className="px-4 py-3 border-t border-neutral-50 flex justify-center flex-wrap gap-1">
                                     {audits.links.map((link, index) => (
                                         <Link
                                             key={index}
                                             href={link.url || "#"}
-                                            className={`px-3 py-1.5 rounded text-sm ${
+                                            className={`px-3 py-1.5 rounded-full text-sm ${
                                                 link.active
                                                     ? "bg-primary text-white"
-                                                    : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                                                    : "bg-neutral-50 text-neutral-800 hover:bg-neutral-100"
                                             } ${!link.url && "opacity-50 cursor-not-allowed pointer-events-none"}`}
                                             dangerouslySetInnerHTML={{ __html: link.label }}
                                         />

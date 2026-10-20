@@ -7,11 +7,11 @@ export const TICKET_STATUS_STYLES = {
     aberto: "bg-blue-100 text-blue-800",
     em_analise: "bg-amber-100 text-amber-800",
     resolvido: "bg-green-100 text-green-800",
-    fechado: "bg-gray-200 text-gray-700",
+    fechado: "bg-neutral-100 text-neutral-800",
 };
 
 export function ticketStatusClass(status) {
-    return TICKET_STATUS_STYLES[status] || "bg-gray-100 text-gray-700";
+    return TICKET_STATUS_STYLES[status] || "bg-neutral-50 text-neutral-800";
 }
 
 export function formatTicketDate(value) {

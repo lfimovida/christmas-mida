@@ -11,6 +11,7 @@ import { useMidaVoice } from "./useMidaVoice";
 import { useMidaAzureVoice } from "./useMidaAzureVoice";
 import MidaAvatar from "./Avatar/MidaAvatar";
 import MidaProactive from "./MidaProactive";
+import { Button } from "@/Components/ui/button";
 
 /**
  * Mida — floating AI-agent widget. Mounted once at the app root so it appears
@@ -819,7 +820,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 <div
                     ref={stageRef}
                     tabIndex={-1}
-                    className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col print:hidden bg-gradient-to-b from-[#f8e6b0] via-[#f3c552] to-[#e2a90c] focus:outline-none"
+                    className="pointer-events-auto fixed inset-0 z-[9999] flex flex-col print:hidden bg-gradient-to-b from-accent-light via-accent to-accent focus:outline-none"
                 >
                     <div className="flex items-center justify-between px-5 py-3 shrink-0">
                         <span className="text-neutral-900 font-semibold">Mida</span>
@@ -902,7 +903,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                 tinha onde aparecer, que é metade do bug. Aqui aparece onde a pessoa
                                 está mesmo a olhar. */}
                             {voiceTier.error && (
-                                <p role="status" className="text-[11px] text-red-900/90 bg-red-50/90 border-b border-red-200 px-3 py-1.5">
+                                <p role="status" className="text-xs text-red-900/90 bg-red-50/90 border-b border-red-200 px-3 py-1.5">
                                     {voiceTier.error}
                                 </p>
                             )}
@@ -1023,7 +1024,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
 
                             <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full" lipSync={speech} static={!avatar} assetUrls={currentVisualAssets} />
                             {voiceTier.error && (
-                                <p role="status" className="relative z-10 text-[11px] text-red-900/80 bg-white/60 rounded px-2 py-0.5 w-fit">
+                                <p role="status" className="relative z-10 text-xs text-red-900/80 bg-white/60 rounded-lg px-2 py-0.5 w-fit">
                                     {voiceTier.error}
                                 </p>
                             )}
@@ -1049,9 +1050,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         {historyOpen && (
                             <aside aria-label="Histórico de conversas" className="absolute inset-y-0 left-0 z-10 w-64 sm:static sm:w-56 shrink-0 flex flex-col border-r bg-white shadow-lg sm:shadow-none lf-drawer-above-cookies">
                                 <div className="p-3 border-b">
-                                    <button type="button" onClick={newConversation} disabled={loading || historyBusy} className="w-full rounded-lg bg-neutral-900 px-3 py-2 text-left text-sm text-white hover:bg-primary disabled:opacity-40">
+                                    <Button variant="dark" className="w-full text-left" type="button" onClick={newConversation} disabled={loading || historyBusy}>
                                         + Nova conversa
-                                    </button>
+                                    </Button>
                                 </div>
                                 {historyError && <p role="alert" className="px-3 py-2 text-xs text-red-700">{historyError}</p>}
                                 <p className="px-4 pt-3 text-xs font-semibold text-neutral-500">Conversas recentes</p>
@@ -1101,7 +1102,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
 
                         {loading && !toolStatus && (
                             <div className="flex justify-start">
-                                <div className="bg-white border border-neutral-200 rounded-2xl rounded-bl-sm px-3 py-2 shadow-sm">
+                                <div className="bg-white border border-neutral-200 rounded-2xl rounded-bl-lg px-3 py-2 shadow-sm">
                                     <span className="flex gap-1">
                                         <span className="h-2 w-2 bg-neutral-400 rounded-full animate-bounce [animation-delay:-0.3s]" />
                                         <span className="h-2 w-2 bg-neutral-400 rounded-full animate-bounce [animation-delay:-0.15s]" />

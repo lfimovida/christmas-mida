@@ -4,6 +4,8 @@ import { Head, Link, useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import InputError from '@/Components/InputError';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Assign({ auth, quiz, classes, trainees }) {
     // Detect if we're in the trainer context based on URL
@@ -13,10 +15,10 @@ export default function Assign({ auth, quiz, classes, trainees }) {
     // Determine creator display text
     const getCreatorDisplay = () => {
         if (quiz.is_created_by_current_user) {
-            return <span className="text-gray-700 font-medium">Eu</span>;
+            return <span className="text-neutral-800 font-medium">Eu</span>;
         }
         if (quiz.is_academy_director_quiz) {
-            return <span className="text-accent font-semibold">Diretor da Academia</span>;
+            return <span className="text-accent-ink font-semibold">Diretor da Academia</span>;
         }
         return quiz.trainer?.user?.name || '-';
     };
@@ -53,18 +55,16 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <div>
                             <div className="flex items-center gap-3">
-                                <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Atribuir Teste de Avaliação</h2>
+                                <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">Atribuir Teste de Avaliação</h2>
                                 {quiz.is_academy_director_quiz && !quiz.is_created_by_current_user && (
-                                    <span className="inline-block px-3 py-1 rounded-full text-sm font-semibold bg-accent-light text-accent">
+                                    <span className="inline-block px-3 py-1 rounded-full text-sm font-semibold bg-accent-light text-accent-ink">
                                         Diretor Academia
                                     </span>
                                 )}
                             </div>
-                            <p className="text-gray-600 mt-1">{quiz.titulo}</p>
+                            <p className="text-neutral-700 mt-1">{quiz.titulo}</p>
                         </div>
-                        <Link href={route(`${routePrefix}.show`, quiz.id)}>
-                            <SecondaryButton>Voltar ao Teste de Avaliação</SecondaryButton>
-                        </Link>
+                        <SecondaryButton href={route(`${routePrefix}.show`, quiz.id)}>Voltar ao Teste de Avaliação</SecondaryButton>
                     </div>
 
                     {/* Automatic Assignment Warning */}
@@ -95,30 +95,30 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                         <h3 className="text-lg font-semibold mb-4">Informações do Teste de Avaliação</h3>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4">
                             <div>
-                                <p className="text-sm text-gray-500">Módulo</p>
+                                <p className="text-sm text-neutral-600">Módulo</p>
                                 <p className="font-medium">{quiz.module?.nome || '-'}</p>
                             </div>
                             <div>
-                                <p className="text-sm text-gray-500">Criado por</p>
+                                <p className="text-sm text-neutral-600">Criado por</p>
                                 <p className="font-medium">
                                     {getCreatorDisplay()}
                                 </p>
                             </div>
                             <div>
-                                <p className="text-sm text-gray-500">Pontuação Máxima</p>
+                                <p className="text-sm text-neutral-600">Pontuação Máxima</p>
                                 <p className="font-medium">{quiz.pontuacao_maxima || 0} pontos</p>
                             </div>
                         </div>
 
                         {/* Sections and Questions Info */}
                         {quiz.sections && quiz.sections.length > 0 ? (
-                            <div className="mt-6 pt-6 border-t border-gray-200">
+                            <div className="mt-6 pt-6 border-t border-neutral-100">
                                 <div className="flex items-center gap-2 mb-4">
-                                    <h4 className="text-md font-semibold text-gray-800">Estrutura do Teste de Avaliação</h4>
-                                    <span className="px-2 py-1 bg-blue-100 text-blue-800 rounded text-xs font-medium">
+                                    <h4 className="text-md font-semibold text-neutral-900">Estrutura do Teste de Avaliação</h4>
+                                    <span className="px-2 py-1 bg-blue-100 text-blue-800 rounded-lg text-xs font-medium">
                                         {quiz.sections.length} {quiz.sections.length === 1 ? 'secção' : 'secções'}
                                     </span>
-                                    <span className="px-2 py-1 bg-gray-100 text-gray-800 rounded text-xs font-medium">
+                                    <span className="px-2 py-1 bg-neutral-50 text-neutral-900 rounded-lg text-xs font-medium">
                                         {quiz.questions?.length || 0} {quiz.questions?.length === 1 ? 'pergunta' : 'perguntas'}
                                     </span>
                                 </div>
@@ -140,7 +140,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                                                 {sectionQuestions.length} {sectionQuestions.length === 1 ? 'pergunta' : 'perguntas'}
                                                             </span>
                                                             {sectionQuestions.length > 0 && (
-                                                                <span className="text-xs text-gray-500">
+                                                                <span className="text-xs text-neutral-600">
                                                                     • {sectionQuestions.reduce((sum, q) => sum + (parseFloat(q.pontuacao) || 0), 0)} pontos
                                                                 </span>
                                                             )}
@@ -153,8 +153,8 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                 </div>
                             </div>
                         ) : (
-                            <div className="mt-4 pt-4 border-t border-gray-200">
-                                <p className="text-sm text-gray-600">
+                            <div className="mt-4 pt-4 border-t border-neutral-100">
+                                <p className="text-sm text-neutral-700">
                                     <strong>Questões:</strong> {quiz.questions?.length || 0} {quiz.questions?.length === 1 ? 'pergunta' : 'perguntas'} total
                                 </p>
                             </div>
@@ -167,7 +167,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                             <h3 className="text-lg font-semibold mb-4">Atribuições Existentes</h3>
                             <div className="space-y-2">
                                 {quiz.assignments.map((assignment) => (
-                                    <div key={assignment.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                                    <div key={assignment.id} className="flex items-center justify-between p-3 bg-neutral-50 rounded-lg">
                                         <div>
                                             {assignment.academy_class ? (
                                                 <span className="font-medium">Turma: {assignment.academy_class.nome}</span>
@@ -175,7 +175,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                                 <span className="font-medium">Formando: {getTraineeName(assignment.trainee)}</span>
                                             ) : '-'}
                                         </div>
-                                        <div className="text-sm text-gray-500">
+                                        <div className="text-sm text-neutral-600">
                                             {assignment.available_from && `De: ${new Date(assignment.available_from).toLocaleDateString('pt-PT')}`}
                                             {assignment.available_until && ` - Até: ${new Date(assignment.available_until).toLocaleDateString('pt-PT')}`}
                                         </div>
@@ -192,7 +192,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                         <form onSubmit={handleSubmit} className="space-y-6">
                             {/* Assignment Type */}
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Tipo de Atribuição
                                 </label>
                                 <div className="flex gap-4">
@@ -228,14 +228,14 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                             {/* Class Selection */}
                             {assignmentType === 'class' && (
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                         Selecionar Turma *
                                     </label>
                                     <select
                                         value={data.class_id}
                                         onChange={(e) => setData('class_id', e.target.value)}
                                         required
-                                        className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        className={cn(fieldClass(), "pr-10 w-full")}
                                     >
                                         <option value="">Selecione uma turma</option>
                                         {classes?.map((classItem) => (
@@ -251,7 +251,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                             {/* Trainees Selection */}
                             {assignmentType === 'trainees' && (
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                         Selecionar Formandos *
                                     </label>
 
@@ -281,7 +281,8 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                                     setData('trainee_ids', uniqueSelected);
                                                 }}
                                                 required
-                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500 min-h-[150px]"
+                                                // lista de escolha múltipla: caixa alta (16 px de raio), não pílula
+                                                className={cn(fieldClass({ multiline: true }), "w-full min-h-[150px] py-2")}
                                             >
                                                 {trainees.map((trainee) => {
                                             // Check if trainee is already assigned
@@ -301,7 +302,7 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                                             );
                                         })}
                                             </select>
-                                            <p className="text-xs text-gray-500 mt-1">Segure Ctrl (Cmd no Mac) para selecionar múltiplos. Formandos já atribuídos aparecem a cinzento.</p>
+                                            <p className="text-xs text-neutral-600 mt-1">Segure Ctrl (Cmd no Mac) para selecionar múltiplos. Formandos já atribuídos aparecem a cinzento.</p>
                                             <InputError message={errors.trainee_ids} />
                                         </>
                                     )}
@@ -311,28 +312,28 @@ export default function Assign({ auth, quiz, classes, trainees }) {
                             {/* Dates */}
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                         Disponível a partir de
                                     </label>
                                     <input
                                         type="date"
                                         value={data.available_from}
                                         onChange={(e) => setData('available_from', e.target.value)}
-                                        className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        className={cn(fieldClass(), "w-full")}
                                     />
-                                    <p className="text-xs text-gray-500 mt-1">Deixe vazio para disponibilizar imediatamente</p>
+                                    <p className="text-xs text-neutral-600 mt-1">Deixe vazio para disponibilizar imediatamente</p>
                                     <InputError message={errors.available_from} />
                                 </div>
 
                                 <div>
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                         Prazo (opcional)
                                     </label>
                                     <input
                                         type="date"
                                         value={data.available_until}
                                         onChange={(e) => setData('available_until', e.target.value)}
-                                        className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        className={cn(fieldClass(), "w-full")}
                                     />
                                     <InputError message={errors.available_until} />
                                 </div>

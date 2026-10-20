@@ -6,7 +6,7 @@ function Field({ value }) {
     const display = value && String(value).trim().length > 0 ? value : FALLBACK;
     const isFallback = display === FALLBACK;
     return (
-        <span className={isFallback ? "italic text-neutral-400" : "text-neutral-900"}>
+        <span className={isFallback ? "italic text-neutral-600" : "text-neutral-900"}>
             {display}
         </span>
     );
@@ -77,7 +77,7 @@ export default function CreditIntermediationDisclosure({
                     <div>
                         <dt className="inline font-bold">4- Contacto telefónico: </dt>
                         <dd className="inline">
-                            <a href="tel:+351913651115" className="text-accent hover:underline">
+                            <a href="tel:+351913651115" className="text-accent-ink hover:underline">
                                 913 651 115
                             </a>
                         </dd>
@@ -87,7 +87,7 @@ export default function CreditIntermediationDisclosure({
                         <dd className="inline">
                             <a
                                 href="mailto:financiamento@lfimovida.pt"
-                                className="text-accent hover:underline"
+                                className="text-accent-ink hover:underline"
                             >
                                 financiamento@lfimovida.pt
                             </a>
@@ -157,7 +157,7 @@ export default function CreditIntermediationDisclosure({
                         href="https://clientebancario.bportugal.pt/"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-accent hover:underline font-medium"
+                        className="text-accent-ink hover:underline font-medium break-all"
                     >
                         https://clientebancario.bportugal.pt/
                     </a>

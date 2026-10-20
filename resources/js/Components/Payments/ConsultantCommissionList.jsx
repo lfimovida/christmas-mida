@@ -8,6 +8,9 @@ import { formatarCurrency } from '@/lib/format-currency';
 import { Calendar, Download, X } from 'lucide-react';
 import { handleToast } from '@/Components/toast';
 import { apiUrl } from '@/Utils/apiUrl';
+import { COMMISSION_STATUS_TONE, statusSurface } from "@/lib/statusStyles";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const getMonthName = (month) => {
     const months = [
@@ -26,18 +29,7 @@ const translateStatus = (status) => {
     }
 };
 
-const getStatusColor = (status) => {
-    switch (status) {
-        case 'pending-receipt':
-            return 'bg-red-50 border-red-200'; // Red for pending receipt
-        case 'pending-payment':
-            return 'bg-yellow-50 border-yellow-200'; // Yellow for pending payment
-        case 'paid':
-            return 'bg-green-50 border-green-200'; // Green for paid
-        default:
-            return 'bg-gray-50 border-gray-200';
-    }
-};
+const getStatusColor = (status) => statusSurface(COMMISSION_STATUS_TONE, status);
 
 export default function ConsultantCommissionList({ userId, userName }) {
     const [commissions, setCommissions] = useState([]);
@@ -120,11 +112,9 @@ export default function ConsultantCommissionList({ userId, userName }) {
         <div className="space-y-6">
             <div className="flex items-center justify-between">
                 <h2 className="text-2xl font-bold text-primary">Comissões de {userName}</h2>
-                <Button
+                <Button variant="secondary" className="flex"
                     onClick={handleExportReceipts}
                     disabled={isExporting}
-                    variant="outline"
-                    className="flex items-center gap-2"
                 >
                     <Download size={16} />
                     {isExporting ? 'A exportar...' : 'Exportar Recibos'}
@@ -145,7 +135,7 @@ export default function ConsultantCommissionList({ userId, userName }) {
                             <select
                                 value={filters.receipt_status}
                                 onChange={(e) => setFilters({ ...filters, receipt_status: e.target.value })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), "pr-10 w-full")}
                             >
                                 <option value="">Todos</option>
                                 <option value="with_receipt">Com Recibo</option>
@@ -160,14 +150,14 @@ export default function ConsultantCommissionList({ userId, userName }) {
             {loading ? (
                 <Card>
                     <CardContent className="p-12 text-center">
-                        <p className="text-slate-600">A carregar...</p>
+                        <p className="text-neutral-700">A carregar...</p>
                     </CardContent>
                 </Card>
             ) : filteredCommissions.length === 0 ? (
                 <Card>
                     <CardContent className="p-12 text-center">
-                        <Calendar size={64} className="text-slate-400 mx-auto mb-4" />
-                        <p className="text-slate-600">Nenhuma comissão encontrada</p>
+                        <Calendar size={64} className="text-neutral-600 mx-auto mb-4" />
+                        <p className="text-neutral-700">Nenhuma comissão encontrada</p>
                     </CardContent>
                 </Card>
             ) : (
@@ -183,13 +173,13 @@ export default function ConsultantCommissionList({ userId, userName }) {
                                         <h3 className="text-lg font-bold">
                                             {getMonthName(commission.month)} / {commission.year}
                                         </h3>
-                                        <p className="text-sm text-gray-600">
+                                        <p className="text-sm text-neutral-700">
                                             {translateStatus(commission.status)}
                                         </p>
                                     </div>
                                     <div className="text-right">
-                                        <p className="text-sm text-gray-600">Valor Líquido</p>
-                                        <p className="text-lg font-bold text-green-600">
+                                        <p className="text-sm text-neutral-700">Valor Líquido</p>
+                                        <p className="text-lg font-bold text-green-700">
                                             {formatarCurrency(commission.net_amount)}
                                         </p>
                                     </div>
@@ -197,15 +187,15 @@ export default function ConsultantCommissionList({ userId, userName }) {
 
                                 <div className="grid grid-cols-3 gap-4 mb-4">
                                     <div>
-                                        <p className="text-xs text-gray-600">Total API</p>
+                                        <p className="text-xs text-neutral-700">Total API</p>
                                         <p className="font-medium">{formatarCurrency(commission.total_api)}</p>
                                     </div>
                                     <div>
-                                        <p className="text-xs text-gray-600">Comissão Bruta</p>
+                                        <p className="text-xs text-neutral-700">Comissão Bruta</p>
                                         <p className="font-medium">{formatarCurrency(commission.gross_commission)}</p>
                                     </div>
                                     <div>
-                                        <p className="text-xs text-gray-600">Fundo Retenção</p>
+                                        <p className="text-xs text-neutral-700">Fundo Retenção</p>
                                         <p className="font-medium">{formatarCurrency(commission.retention_fund)}</p>
                                     </div>
                                 </div>

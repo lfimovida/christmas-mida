@@ -7,7 +7,6 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import SeoHead from "@/Components/SeoHead";
-import { FaUser } from "react-icons/fa";
 import { BsFillHouseFill } from "react-icons/bs";
 import { FaCloudRain } from "react-icons/fa";
 import { GiHealthNormal } from "react-icons/gi";
@@ -15,6 +14,7 @@ import { FaPersonFalling } from "react-icons/fa6";
 import { FaEuroSign } from "react-icons/fa";
 import { useEffect } from "react";
 import { googleAdsSendTo } from "@/lib/tracking";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 export default function Simulate({ title, type, creditSimulatorEnabled = false, canAccessInsurance = true, realVidaPortalUrl = null, ...props }) {
     const { auth } = usePage().props;
@@ -39,10 +39,9 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
             return (
                 <>
                     <SeoHead
-                        title="Simuladores de Seguros"
+                        title="Simuladores"
                         description="Simule o seu seguro personalizado. Escolha entre Seguro de Vida Habitação, Vida Pleno, Seguro de Saúde ou Acidentes Pessoais. Obtenha uma cotação rápida e sem compromisso."
                         canonical="/simular"
-                        ogImage="/img/logo.png"
                     />
                     <div className="relative min-h-screen flex flex-col bg-white">
                         {/* Header */}
@@ -60,13 +59,11 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                                     />
                                 </Link>
                                 <div className="inline-flex items-center space-x-4 sm:space-x-6">
-                                    <Link href={route("login")}>
-                                        <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
-                                    </Link>
+                                    <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                                 </div>
                             </div>
                             <div className="flex-1 flex items-center justify-center">
-                                <h1 className="uppercase text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black text-white text-center px-4">
+                                <h1 className="uppercase text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black text-white text-center px-4 break-words hyphens-auto" lang="pt-PT">
                                     Faz a tua simulação gratuita
                                 </h1>
                             </div>
@@ -164,7 +161,7 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                 <AuthenticatedLayout
                     user={auth?.user}
                     header={
-                        <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                        <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                             Simuladores
                         </h2>
                     }
@@ -254,7 +251,7 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                                 own simulators have problems. The homepage «Simular»
                                 button used to redirect straight to it. */}
                             {realVidaPortalUrl && (
-                                <div className="mt-12 sm:mt-16 pt-6 border-t border-gray-200 text-center text-sm sm:text-base text-neutral-600">
+                                <div className="mt-12 sm:mt-16 pt-6 border-t border-neutral-100 text-center text-sm sm:text-base text-neutral-600">
                                     <p>Problemas com os simuladores?</p>
                                     <a
                                         href={realVidaPortalUrl}
@@ -319,7 +316,7 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
             default:
                 return {
                     title: title ?? 'Simular Seguro',
-                    description: 'Simule o seu seguro personalizado com a LF Seguros. Obtenha uma cotação rápida e sem compromisso.',
+                    description: 'Simule o seu seguro personalizado com a Grupo L&F. Obtenha uma cotação rápida e sem compromisso.',
                     canonical: typeof window !== 'undefined' ? window.location.pathname : '/simular',
                 };
         }
@@ -356,7 +353,6 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                     title={seoData.title}
                     description={seoData.description}
                     canonical={seoData.canonical}
-                    ogImage="/img/logo.png"
                 />
                 <div className="relative min-h-screen flex flex-col">
                     {/* LF-100313 — veio do microsite de um consultor: a
@@ -369,7 +365,7 @@ export default function Simulate({ title, type, creditSimulatorEnabled = false, 
                             {" · "}
                             <a
                                 href={route("microsite.show", props.consultor.slug)}
-                                className="underline hover:text-accent"
+                                className="underline hover:text-accent-ink"
                             >
                                 Voltar à página do consultor
                             </a>

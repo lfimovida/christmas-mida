@@ -88,7 +88,7 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
                     <div className="mb-6">
                         <Link
                             href={route('post-training-followup.index')}
-                            className="inline-flex items-center text-sm text-gray-500 hover:text-gray-700 mb-4"
+                            className="inline-flex items-center text-sm text-neutral-600 hover:text-neutral-800 mb-4"
                         >
                             ← Voltar
                         </Link>
@@ -101,7 +101,7 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
                     <form onSubmit={submit}>
                         {/* Step 1 — quem / atendeu / observações (XD screen 08) */}
                         {step === 1 && (
-                            <div className="bg-white shadow-sm sm:rounded-3xl p-6 space-y-6">
+                            <div className="bg-white shadow-sm sm:rounded-2xl p-6 space-y-6">
                                 <div>
                                     <InputLabel htmlFor="user_id" value="Nome do consultor ou diretor de equipa? *" />
                                     <select
@@ -112,7 +112,7 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
                                             const u = users.find((x) => String(x.id) === String(id));
                                             setData((prev) => ({ ...prev, user_id: id, consultor_nome: u?.name || '' }));
                                         }}
-                                        className="mt-1 block w-full border-none bg-primary-light rounded-3xl focus:ring-0 text-black"
+                                        className="mt-1 block w-full border-none bg-primary-light rounded-full focus:ring-0 text-black"
                                         required
                                     >
                                         <option value="">Selecionar...</option>
@@ -128,7 +128,7 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
                                 <div>
                                     <InputLabel value="Atendeu? *" />
                                     <div className="mt-2 space-y-2">
-                                        <label className="flex items-center gap-3 bg-primary-light rounded-3xl px-4 py-2 cursor-pointer">
+                                        <label className="flex items-center gap-3 bg-primary-light rounded-2xl px-4 py-2 cursor-pointer">
                                             <input
                                                 type="radio"
                                                 name="atendeu"
@@ -137,9 +137,9 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
                                                 onChange={(e) => setData('atendeu', Number(e.target.value))}
                                                 className="text-primary focus:ring-primary"
                                             />
-                                            <span className="text-sm text-gray-800">Sim</span>
+                                            <span className="text-sm text-neutral-900">Sim</span>
                                         </label>
-                                        <label className="flex items-center gap-3 bg-primary-light rounded-3xl px-4 py-2 cursor-pointer">
+                                        <label className="flex items-center gap-3 bg-primary-light rounded-2xl px-4 py-2 cursor-pointer">
                                             <input
                                                 type="radio"
                                                 name="atendeu"
@@ -148,7 +148,7 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
                                                 onChange={(e) => setData('atendeu', Number(e.target.value))}
                                                 className="text-primary focus:ring-primary"
                                             />
-                                            <span className="text-sm text-gray-800">Não</span>
+                                            <span className="text-sm text-neutral-900">Não</span>
                                         </label>
                                     </div>
                                     <InputError message={errors.atendeu} className="mt-2" />
@@ -174,7 +174,7 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
 
                         {/* Step 2 SIM — questionário (XD screen 05) */}
                         {step === 2 && data.atendeu === 1 && (
-                            <div className="bg-white shadow-sm sm:rounded-3xl overflow-hidden">
+                            <div className="bg-white shadow-sm sm:rounded-2xl overflow-hidden">
                                 <div className="bg-primary px-6 py-4">
                                     <h3 className="text-white font-bold uppercase tracking-wide">Questionário</h3>
                                 </div>
@@ -207,9 +207,9 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
 
                         {/* Step 2 NÃO — confirmar (XD screen 09) */}
                         {step === 2 && data.atendeu === 0 && (
-                            <div className="bg-white shadow-sm sm:rounded-3xl p-6">
+                            <div className="bg-white shadow-sm sm:rounded-2xl p-6">
                                 <StepTwoErrors errors={errors} />
-                                <p className="text-gray-700 mb-4">Clique em Enviar para terminar.</p>
+                                <p className="text-neutral-800 mb-4">Clique em Enviar para terminar.</p>
                                 <div className="flex flex-col sm:flex-row gap-3">
                                     <SecondaryButton type="button" onClick={() => setStep(1)} disabled={processing}>
                                         Voltar

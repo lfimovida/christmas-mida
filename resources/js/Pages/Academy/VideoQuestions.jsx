@@ -3,6 +3,9 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, router } from '@inertiajs/react';
 import { handleToast } from '@/Components/toast';
 import { FaQuestionCircle, FaReply } from 'react-icons/fa';
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 /**
  * Academia (formador / Diretor da Academia) — perguntas dos formandos nos
@@ -37,15 +40,14 @@ function ReplyForm({ questionId }) {
                 rows={2}
                 maxLength={2000}
                 placeholder="Escreve a resposta…"
-                className="flex-1 rounded-xl border border-neutral-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                className={cn(fieldClass({ multiline: true }), "flex-1")}
             />
-            <button
+            <Button variant="primary"
                 type="submit"
                 disabled={!body.trim() || busy}
-                className="inline-flex items-center gap-2 rounded-full bg-accent hover:bg-accent-hover text-white px-4 py-2 text-sm font-bold disabled:opacity-40 transition-colors"
             >
                 <FaReply /> Responder
-            </button>
+            </Button>
         </form>
     );
 }
@@ -60,13 +62,13 @@ export default function VideoQuestions({ auth, questions = [] }) {
     const QuestionCard = ({ q }) => (
         <div className="bg-white rounded-2xl shadow-sm p-5">
             <div className="flex items-center justify-between gap-2 mb-1">
-                <p className="text-sm font-bold text-gray-800">{q.author}</p>
-                <span className="text-xs text-gray-400">{formatDate(q.created_at)}</span>
+                <p className="text-sm font-bold text-neutral-900">{q.author}</p>
+                <span className="text-xs text-neutral-600">{formatDate(q.created_at)}</span>
             </div>
-            <p className="text-xs text-gray-500 mb-2">
+            <p className="text-xs text-neutral-600 mb-2">
                 {q.module ? `${q.module} · ` : ''}Vídeo: <span className="font-semibold">{q.video || '-'}</span>
             </p>
-            <p className="text-sm text-gray-700 whitespace-pre-wrap">{q.body}</p>
+            <p className="text-sm text-neutral-800 whitespace-pre-wrap">{q.body}</p>
 
             {q.replies.length > 0 && (
                 <div className="mt-3 space-y-2 border-l-2 border-accent pl-3">
@@ -74,9 +76,9 @@ export default function VideoQuestions({ auth, questions = [] }) {
                         <div key={r.id}>
                             <div className="flex items-center justify-between gap-2">
                                 <p className="text-xs font-bold text-primary">{r.author}</p>
-                                <span className="text-xs text-gray-400">{formatDate(r.created_at)}</span>
+                                <span className="text-xs text-neutral-600">{formatDate(r.created_at)}</span>
                             </div>
-                            <p className="text-sm text-gray-700 whitespace-pre-wrap">{r.body}</p>
+                            <p className="text-sm text-neutral-800 whitespace-pre-wrap">{r.body}</p>
                         </div>
                     ))}
                 </div>
@@ -93,11 +95,11 @@ export default function VideoQuestions({ auth, questions = [] }) {
             <div className="py-6 sm:py-10">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
                     <h1 className="font-black text-2xl sm:text-3xl text-primary mb-6 flex items-center gap-3">
-                        <FaQuestionCircle className="text-accent" /> Perguntas dos Formandos
+                        <FaQuestionCircle className="text-accent-ink" /> Perguntas dos Formandos
                     </h1>
 
                     {questions.length === 0 ? (
-                        <div className="bg-white rounded-2xl shadow-sm p-10 text-center text-gray-500">
+                        <div className="bg-white rounded-2xl shadow-sm p-10 text-center text-neutral-600">
                             Ainda não há perguntas de formandos nos vídeos da formação.
                         </div>
                     ) : (

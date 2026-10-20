@@ -66,7 +66,7 @@ export default function ManualIndex({ auth, articles = [], categories = [] }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Gerir Manual
                     </h2>
                 }
@@ -78,9 +78,7 @@ export default function ManualIndex({ auth, articles = [], categories = [] }) {
                                 <BookOpen className="w-7 h-7" />
                                 Manual do Utilizador
                             </h1>
-                            <Link href={route("admin.manual.create")}>
-                                <PrimaryButton>Novo artigo</PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={route("admin.manual.create")}>Novo artigo</PrimaryButton>
                         </div>
 
                         {/* Filters */}
@@ -114,7 +112,7 @@ export default function ManualIndex({ auth, articles = [], categories = [] }) {
                                     <div className="overflow-x-auto">
                                         <table className="w-full text-sm">
                                             <thead>
-                                                <tr className="text-left text-gray-500 border-b border-gray-200">
+                                                <tr className="text-left text-neutral-600 border-b border-neutral-100">
                                                     <th className="py-3 pr-4 font-semibold">Título</th>
                                                     <th className="py-3 pr-4 font-semibold">Categoria</th>
                                                     <th className="py-3 pr-4 font-semibold">Estado</th>
@@ -128,28 +126,28 @@ export default function ManualIndex({ auth, articles = [], categories = [] }) {
                                                 {filteredArticles.map((article) => (
                                                     <tr
                                                         key={article.id}
-                                                        className="border-b border-gray-100 hover:bg-gray-50"
+                                                        className="border-b border-neutral-50 hover:bg-neutral-50"
                                                     >
                                                         <td className="py-3 pr-4">
                                                             <Link
                                                                 href={route("admin.manual.edit", article.id)}
-                                                                className="font-semibold text-primary hover:text-accent"
+                                                                className="font-semibold text-primary hover:text-accent-ink"
                                                             >
                                                                 {article.title}
                                                             </Link>
-                                                            <div className="text-xs text-gray-400">/{article.slug}</div>
+                                                            <div className="text-xs text-neutral-600">/{article.slug}</div>
                                                         </td>
                                                         <td className="py-3 pr-4">
-                                                            <span className="px-2 py-1 rounded text-xs font-semibold bg-blue-100 text-blue-800">
+                                                            <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-blue-100 text-blue-800">
                                                                 {article.category}
                                                             </span>
                                                         </td>
                                                         <td className="py-3 pr-4">
                                                             <span
-                                                                className={`px-2 py-1 rounded text-xs font-semibold ${
+                                                                className={`px-2 py-1 rounded-lg text-xs font-semibold ${
                                                                     article.status === "published"
                                                                         ? "bg-green-100 text-green-800"
-                                                                        : "bg-gray-100 text-gray-700"
+                                                                        : "bg-neutral-50 text-neutral-800"
                                                                 }`}
                                                             >
                                                                 {article.status === "published" ? "Publicado" : "Rascunho"}
@@ -157,24 +155,24 @@ export default function ManualIndex({ auth, articles = [], categories = [] }) {
                                                         </td>
                                                         <td className="py-3 pr-4">
                                                             {article.is_general ? (
-                                                                <span className="text-xs text-gray-600">Todos</span>
+                                                                <span className="text-xs text-neutral-700">Todos</span>
                                                             ) : article.roles && article.roles.length > 0 ? (
                                                                 <div className="flex flex-wrap gap-1">
                                                                     {article.roles.map((role) => (
                                                                         <span
                                                                             key={role.id}
-                                                                            className="px-2 py-0.5 rounded text-xs bg-gray-100 text-gray-700"
+                                                                            className="px-2 py-0.5 rounded-lg text-xs bg-neutral-50 text-neutral-800"
                                                                         >
                                                                             {role.display_name}
                                                                         </span>
                                                                     ))}
                                                                 </div>
                                                             ) : (
-                                                                <span className="text-xs text-gray-400">—</span>
+                                                                <span className="text-xs text-neutral-600">—</span>
                                                             )}
                                                         </td>
-                                                        <td className="py-3 pr-4 text-gray-600">{article.order}</td>
-                                                        <td className="py-3 pr-4 text-gray-500 text-xs">
+                                                        <td className="py-3 pr-4 text-neutral-700">{article.order}</td>
+                                                        <td className="py-3 pr-4 text-neutral-600 text-xs">
                                                             {formatDate(article.updated_at)}
                                                         </td>
                                                         <td className="py-3 pr-4">
@@ -201,7 +199,7 @@ export default function ManualIndex({ auth, articles = [], categories = [] }) {
                                                                 <Link
                                                                     href={route("admin.manual.edit", article.id)}
                                                                     title="Editar"
-                                                                    className="p-2 rounded-full bg-accent hover:bg-accent-dark text-white transition-colors"
+                                                                    className="p-2 rounded-full bg-accent hover:bg-accent-dark text-accent-foreground transition-colors"
                                                                 >
                                                                     <Pencil className="w-4 h-4" />
                                                                 </Link>
@@ -221,7 +219,7 @@ export default function ManualIndex({ auth, articles = [], categories = [] }) {
                                     </div>
                                 ) : (
                                     <div className="text-center py-12">
-                                        <p className="text-gray-500 text-lg">
+                                        <p className="text-neutral-600 text-lg">
                                             Não há artigos com os filtros selecionados.
                                         </p>
                                         {(searchTerm || filterCategory || filterStatus) && (

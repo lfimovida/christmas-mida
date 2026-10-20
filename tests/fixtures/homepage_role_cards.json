@@ -1,5 +1,5 @@
 {
-    "_comment": "LF-100326 — cartões da página inicial dos papéis que a ganharam neste card. Lido pelos DOIS lados: tests/js/homepageRoleCards.test.mjs (o componente desenha EXATAMENTE estas rotas com este routeAccess) e tests/Feature/HomepagePerRoleTest.php (o servidor dá este routeAccess a este papel e cada rota abre-lhe com 2xx). Mudar um cartão obriga a mudar isto, e as duas pontas voltam a ser verificadas.",
+    "_comment": "LF-100326 — cartões da página inicial dos papéis que a ganharam neste card. Lido pelos DOIS lados: tests/js/homepageRoleCards.test.mjs (o componente desenha EXATAMENTE estas rotas com este routeAccess) e tests/Feature/HomepagePerRoleTest.php (o servidor dá este routeAccess a este papel e cada rota abre-lhe com 2xx). Mudar um cartão obriga a mudar isto, e as duas pontas voltam a ser verificadas. LF-100369 G7: o cartão «Calendário» saiu das páginas iniciais (a página só diz «em breve»), por isso já não está nas rotas desenhadas.",
     "roles": {
         "RealEstateManager": {
             "page": "Homepage/RealEstateManager",
@@ -14,7 +14,6 @@
                 "real-estate-agent.statistics",
                 "simulate",
                 "documents",
-                "calendar",
                 "ranking.index"
             ]
         },
@@ -28,7 +27,6 @@
                 "simulate",
                 "processes",
                 "documents",
-                "calendar",
                 "academy.candidates.index",
                 "organograma.index",
                 "performance.analysis.personal",
@@ -46,7 +44,6 @@
                 "simulate",
                 "processes",
                 "documents",
-                "calendar",
                 "academy.candidates.index",
                 "organograma.index",
                 "performance.analysis.personal",

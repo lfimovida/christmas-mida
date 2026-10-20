@@ -31,7 +31,7 @@ const Chart2 = ({ title, labels, data, labelColors = { barColor: '#00A4DF', }, t
                     {hint && (
                         <InfoTip
                             label={`O que conta em "${title}"`}
-                            className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+                            className="text-neutral-600 hover:text-accent-ink transition-colors flex-shrink-0"
                             contentClassName="text-left font-normal"
                         >
                             {hint}
@@ -43,7 +43,7 @@ const Chart2 = ({ title, labels, data, labelColors = { barColor: '#00A4DF', }, t
             {/* An empty chart that is empty for a REASON says the reason;
                 otherwise a row of zeros reads as a measured result. */}
             {note && (
-                <p className="-mt-2 mb-3 text-xs leading-relaxed text-neutral-500">{note}</p>
+                <p className="-mt-2 mb-3 text-xs leading-relaxed text-neutral-600">{note}</p>
             )}
             {type === 'bar' && (
                 <>

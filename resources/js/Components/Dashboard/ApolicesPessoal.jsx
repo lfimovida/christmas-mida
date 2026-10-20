@@ -17,7 +17,7 @@ export default function PoliciesStatusCounter({ resultados }) {
                 status="Negadas"
                 numberOfPolicies={resultados?.proposals_insurance?.negadas ?? 0}
                 plusHyperLinkRoute={route("policies")}
-                Icon={<MdCancel size="20" color="#FF0000" />}
+                Icon={<MdCancel size="20" color="#B91C1C" />}
             />
             <PolicyStatusCounter
                 status="Pendentes"
@@ -29,7 +29,7 @@ export default function PoliciesStatusCounter({ resultados }) {
                 status="Canceladas"
                 numberOfPolicies={resultados?.policies?.canceladas ?? 0}
                 plusHyperLinkRoute={route("policies")}
-                Icon={<MdCancel size="20" color="#FF0000" />}
+                Icon={<MdCancel size="20" color="#B91C1C" />}
             />
         </div>
     );

@@ -15,6 +15,9 @@ import { formatarCurrency } from "@/lib/format-currency";
 import { formatDatePt } from "@/lib/formatPtDate";
 import { createCommissionGroup } from "@/services/comissions-group/create-comission-group";
 import { handleToast } from "../toast";
+import { filterMonthlySummaries } from "@/lib/commissionSummarySearch";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 
 
@@ -108,7 +111,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
     const handleSaveGroup = async () => {
         if (!nameComissionGroup.trim()) {
 
-            handleToast({ message: "Por favor, informe um nome para o agrupamento", type: 'info' });
+            handleToast({ message: "Indique um nome para o agrupamento", type: 'info' });
             return;
         }
 
@@ -128,10 +131,16 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
             setIsGroupDialogOpen(false);
 
             // Mostrar alguma notificação de sucesso aqui
-            handleToast({ message: 'Agrupamento criado com sucesso!', type: 'success', description: 'Acesse a guia Meus Grupos para ver o agrupamento.' });
+            handleToast({ message: 'Agrupamento criado com sucesso!', type: 'success', description: 'Aceda ao separador Meus Grupos para ver o agrupamento.' });
         } catch (error) {
             console.error("Erro ao criar agrupamento:", error?.message, error?.response?.status);
-            // Mostrar notificação de erro
+            // LF-100369 D8 — antes só ia para a consola e o diálogo fechava o
+            // spinner sem dizer que nada tinha sido criado.
+            handleToast({
+                type: 'error',
+                message: 'Não foi possível criar o agrupamento',
+                description: error?.response?.data?.message || 'Tente de novo dentro de momentos.',
+            });
         } finally {
             setIsLoadingComission(false);
         }
@@ -145,13 +154,12 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                 <div className="w-full p-4 rounded-lg mb-4 flex justify-between items-center">
                     <div>
                         <span className="font-medium">{selectedCommissionIds.length} comissões selecionadas</span>
-                        <span className="ml-4 text-sm text-gray-500">
+                        <span className="ml-4 text-sm text-neutral-600">
                             Total: <span className="font-medium">{formatarCurrency(calculateTotal())}</span>
                         </span>
                     </div>
-                    <Button
+                    <Button variant="primary"
                         onClick={() => setIsGroupDialogOpen(true)}
-                        className="bg-accent hover:bg-accent-hover text-white"
                     >
                         <FolderPlus size={16} className="mr-2" /> Agrupar Comissões
                     </Button>
@@ -182,13 +190,16 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
     };
 
     // Sort monthly summaries from most recent to oldest
-    const sortedMonthlySummaries = Array.isArray(monthlySummaries)
+    const allMonthlySummaries = Array.isArray(monthlySummaries)
         ? [...monthlySummaries].sort((a, b) => {
             const byYear = (b?.year || 0) - (a?.year || 0);
             if (byYear !== 0) return byYear;
             return (b?.month || 0) - (a?.month || 0);
         })
         : [];
+    // LF-100369 D3 — a pesquisa filtra o que se desenha (os resumos mensais).
+    const sortedMonthlySummaries = filterMonthlySummaries(allMonthlySummaries, searchPolicy);
+    const searchHasNoResults = searchPolicy.trim() !== "" && allMonthlySummaries.length > 0 && sortedMonthlySummaries.length === 0;
 
     return (
         <>
@@ -201,36 +212,37 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                         </CardContent>
                     </Card>
                 )}
-                <Card className="border-slate-200 bg-slate-50">
+                <Card className="border-neutral-100 bg-neutral-50">
                     <CardContent className="py-3 px-4 flex justify-between items-center">
-                        <span className="text-sm font-medium text-slate-700">Fundo de retenção de cancelados</span>
-                        <span className="text-base font-bold text-slate-700">{formatarCurrency(retentionFundTotal)}</span>
+                        <span className="text-sm font-medium text-neutral-800">Fundo de retenção de cancelados</span>
+                        <span className="text-base font-bold text-neutral-800">{formatarCurrency(retentionFundTotal)}</span>
                     </CardContent>
                 </Card>
             </div>
             <section className="w-full">
                 <div className="relative w-full">
                     <input
-                        type="text"
-                        className="w-full h-[3.625rem] rounded-full p-4 px-6 border-none text-sm "
-                        placeholder="Procura um título de recibo..."
+                        type="search"
+                        aria-label="Procurar comissões por mês, ano ou estado"
+                        className={cn(fieldClass({ size: "lg" }), "w-full")}
+                        placeholder="Procura por mês, ano ou estado (ex.: março 2026, pago)"
                         value={searchPolicy}
                         onChange={(e) => setSearchPolicy(e.target.value)}
                     />
                     <div className="px-8 bg-white rounded-full overflow-hidden  absolute h-full z-10 right-0 top-0 flex items-center">
-                        <FaSearch className=" text-accent" size={24} />
+                        <FaSearch className=" text-accent-ink" size={24} />
                     </div>
                 </div>
                 <div className="mt-7 flex flex-col gap-2">
                     <div className="flex items-end gap-2 ">
                         <div className="flex flex-col">
-                            <span className="text-xs uppercase text-accent">Comissões</span>
+                            <span className="text-xs uppercase text-accent-ink">Comissões</span>
                         </div>
                     </div>
 
                     {false && (
-                        <div className="mt-2 flex items-center gap-2 text-slate-500 text-sm">
-                            <AlertCircle size={16} className="text-accent" />
+                        <div className="mt-2 flex items-center gap-2 text-neutral-600 text-sm">
+                            <AlertCircle size={16} className="text-accent-ink" />
                             <span>Estão a ser mostradas apenas comissões do mês atual.</span>
                         </div>
                     )}
@@ -238,10 +250,16 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                 </div>
 
                 <div className="mt-14 w-full ">
-                    {/* Keep Tabs context (no visible tabs) so content renders correctly */}
-                    <Tabs defaultValue="my-receipt" className="w-full border-0">
-                        <TabContentMonthlySummaries tabValue='my-receipt' monthlySummaries={sortedMonthlySummaries} />
-                    </Tabs>
+                    {searchHasNoResults ? (
+                        <p role="status" className="rounded-2xl bg-white px-6 py-10 text-center text-neutral-700">
+                            Nenhum resultado para «{searchPolicy.trim()}».
+                        </p>
+                    ) : (
+                        /* Keep Tabs context (no visible tabs) so content renders correctly */
+                        <Tabs defaultValue="my-receipt" className="w-full border-0">
+                            <TabContentMonthlySummaries tabValue='my-receipt' monthlySummaries={sortedMonthlySummaries} />
+                        </Tabs>
+                    )}
                 </div>
             </section>
 
@@ -263,7 +281,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                                 value={nameComissionGroup}
                                 onChange={(e) => setNameComissionGroup(e.target.value)}
                                 placeholder="Ex: Comissões de Maio 2025"
-                                className="mt-1 rounded-md w-full"
+                                className={cn(fieldClass(), "mt-1 w-full")}
                                 autoFocus
                             />
                         </div>
@@ -280,7 +298,7 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                                     >
                                         <div>
                                             <p className="font-medium">{commission.policy_number}</p>
-                                            <p className="text-sm text-gray-500">
+                                            <p className="text-sm text-neutral-600">
                                                 {formatDatePt(new Date(commission.created_at))}
                                             </p>
                                         </div>
@@ -303,16 +321,14 @@ export default function ComissaoMonth({ commissionPolicies = [], pendingReceipt 
                     </div>
 
                     <DialogFooter>
-                        <Button
+                        <Button variant="secondary"
                             type="button"
-                            variant="outline"
                             onClick={() => setIsGroupDialogOpen(false)}
                         >
                             Cancelar
                         </Button>
-                        <Button
+                        <Button variant="primary"
                             type="button"
-                            className="bg-accent hover:bg-accent-hover text-white"
                             onClick={handleSaveGroup}
                             disabled={isLoadingComission || selectedCommissionIds.length === 0}
                         >

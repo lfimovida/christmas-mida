@@ -1,6 +1,8 @@
-import { forwardRef, useEffect, useRef } from "react";
+import { forwardRef, useId, useEffect, useRef } from "react";
 import InputError from "./InputError";
 import TitleWithErrorInput from "./TitleWithErrorInput";
+import { cn } from "@/lib/utils";
+import { fieldClass } from "@/lib/fieldStyles";
 
 export default forwardRef(function DateInput(
     {
@@ -21,6 +23,11 @@ export default forwardRef(function DateInput(
     ref
 ) {
     const input = ref ? ref : useRef();
+    // LF-100369 C1 — o título sai como <label htmlFor> e o erro fica ligado ao
+    // campo (aria-describedby): sem isto o input não tinha nome acessível.
+    const autoId = useId();
+    const fieldId = props.id ?? autoId;
+    const errorId = `${fieldId}-error`;
 
     useEffect(() => {
         if (isFocused) {
@@ -34,6 +41,8 @@ export default forwardRef(function DateInput(
     return (
         <div className="flex flex-col">
             <TitleWithErrorInput
+                htmlFor={fieldId}
+                errorId={errorId}
                 title={title}
                 errorMessage={errorMessage}
                 optional={optional}
@@ -44,22 +53,18 @@ export default forwardRef(function DateInput(
             />
             <input
                 {...props}
+                id={fieldId}
+                aria-invalid={errorMessage ? true : props["aria-invalid"]}
+                aria-describedby={errorMessage ? errorId : props["aria-describedby"]}
                 type="date"
                 max={maxDateValue || props.max}
-                className={
-                    "focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-primary-light text-black " +
-                    (errorMessage
-                        ? "border border-red-500 focus:border-red-500 focus:ring-0 " // Keep red border on focus
-                        : "border-none focus:border-none focus:ring-0 ") +
-                    " " +
-                    className + (disabled ? ' text-opacity-50 cursor-not-allowed' : '')
-                }
+                className={cn(fieldClass({ size: "md", invalid: !!errorMessage }), "mt-1", className)}
                 ref={input}
                 placeholder={errorMessage || props.placeholder}
                 disabled={disabled}
 
             />
-            {errorPositionBottom && <InputError message={errorMessage} />}
+            {errorPositionBottom && <InputError id={errorId} message={errorMessage} />}
         </div>
     );
 });

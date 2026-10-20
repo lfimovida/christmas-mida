@@ -19,8 +19,8 @@ import { forwardRef, useState } from 'react';
 export const MESSAGE_ROWS = 8;
 
 const VARIANTS = {
-    filled: 'bg-gray-100 rounded-xl text-gray-700 placeholder-gray-400 p-4 border-0 focus:outline-none focus:ring-2 focus:ring-accent',
-    outlined: 'bg-white rounded-lg border border-gray-300 text-gray-800 placeholder-gray-400 p-3 focus:outline-none focus:ring-2 focus:ring-accent',
+    filled: 'bg-neutral-50 rounded-2xl text-neutral-800 placeholder-neutral-400 p-4 border-0 focus:outline-none focus:ring-2 focus:ring-accent',
+    outlined: 'bg-white rounded-lg border border-neutral-200 text-neutral-900 placeholder-neutral-400 p-3 focus:outline-none focus:ring-2 focus:ring-accent',
 };
 
 // `min-h-[12rem]` ≈ 8 linhas de text-sm com leading-relaxed mais o padding:
@@ -84,7 +84,7 @@ export function MessagePreview({ text, className = '', clampClass = 'line-clamp-
                 <button
                     type="button"
                     onClick={() => setOpen((v) => !v)}
-                    className="mt-0.5 text-[11px] font-bold text-accent hover:underline"
+                    className="mt-0.5 text-xs font-bold text-accent hover:underline"
                 >
                     {open ? 'Ver menos' : 'Ver tudo'}
                 </button>

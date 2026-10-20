@@ -24,7 +24,7 @@ class EnvironmentBoundary extends Component {
 
     render() {
         return this.state.failed
-            ? <Html center><p role="alert" className="rounded bg-white/90 p-2 text-xs text-red-700">Escritório 3D indisponível.</p></Html>
+            ? <Html center><p role="alert" className="rounded-lg bg-white/90 p-2 text-xs text-red-700">Escritório 3D indisponível.</p></Html>
             : this.props.children;
     }
 }
@@ -114,11 +114,11 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
             {/* Cool rim light, behind-left. */}
             <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.45 * light} color="#bcd8ff" />
             {office && <EnvironmentBoundary key={office} onError={() => setFailedOffice(office)}>
-                <Suspense fallback={<Html center><p role="status" className="rounded bg-white/90 p-2 text-xs">A carregar escritório 3D…</p></Html>}>
+                <Suspense fallback={<Html center><p role="status" className="rounded-lg bg-white/90 p-2 text-xs">A carregar escritório 3D…</p></Html>}>
                     <MidaEnvironment url={office} config={sceneConfig} />
                 </Suspense>
             </EnvironmentBoundary>}
-            {requestedOffice && !office && <Html center><p role="alert" className="rounded bg-white/90 p-2 text-xs text-red-700">Escritório 3D indisponível.</p></Html>}
+            {requestedOffice && !office && <Html center><p role="alert" className="rounded-lg bg-white/90 p-2 text-xs text-red-700">Escritório 3D indisponível.</p></Html>}
             <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} lipSync={lipSync} variant={variant} assetUrls={assetUrls} sceneConfig={variant === "full" ? sceneConfig : null} />
             {/* Full body only: without a contact shadow she reads as pasted onto the gradient
                 rather than standing on anything. The bust has no feet, so it needs none. */}

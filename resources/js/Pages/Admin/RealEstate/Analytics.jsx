@@ -35,7 +35,7 @@ export default function RealEstateAnalytics({ auth, leadsPerAgent, leadsPerPrope
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     Estatísticas Imobiliário
                 </h2>
             }
@@ -45,17 +45,17 @@ export default function RealEstateAnalytics({ auth, leadsPerAgent, leadsPerPrope
             <div className="py-12">
                 <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
-                        <div className="p-6 text-gray-900">
+                        <div className="p-6 text-neutral-900">
                             {/* Date Range Picker */}
                             <div className="mb-6 flex items-center gap-4">
-                                <label className="text-sm font-medium text-gray-700">Período:</label>
+                                <label className="text-sm font-medium text-neutral-800">Período:</label>
                                 <DateRangePicker
                                     onRangeSelect={handleDateRangeChange}
                                     initialStartDate={startDate}
                                     initialEndDate={endDate}
                                 />
                                 {isLoading && (
-                                    <span className="text-sm text-gray-500">A carregar...</span>
+                                    <span className="text-sm text-neutral-600">A carregar...</span>
                                 )}
                             </div>
 
@@ -66,7 +66,7 @@ export default function RealEstateAnalytics({ auth, leadsPerAgent, leadsPerPrope
 
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
                                 {/* Leads per Agent */}
-                                <div className="bg-gray-50 p-6 rounded-lg">
+                                <div className="bg-neutral-50 p-6 rounded-lg">
                                     <h4 className="text-xl font-bold text-primary mb-4">Leads por Agente</h4>
                                     {leadsPerAgent.length > 0 ? (
                                         <div className="space-y-3">
@@ -75,7 +75,7 @@ export default function RealEstateAnalytics({ auth, leadsPerAgent, leadsPerPrope
                                                     <div>
                                                         <p className="font-semibold">{item.agent_name}</p>
                                                         {item.agent_email && (
-                                                            <p className="text-sm text-gray-600">{item.agent_email}</p>
+                                                            <p className="text-sm text-neutral-700">{item.agent_email}</p>
                                                         )}
                                                     </div>
                                                     <span className="text-lg font-bold text-primary">{item.total_leads}</span>
@@ -83,12 +83,12 @@ export default function RealEstateAnalytics({ auth, leadsPerAgent, leadsPerPrope
                                             ))}
                                         </div>
                                     ) : (
-                                        <p className="text-gray-600">Ainda não há leads registados.</p>
+                                        <p className="text-neutral-700">Ainda não há leads registados.</p>
                                     )}
                                 </div>
 
                                 {/* Leads by Source */}
-                                <div className="bg-gray-50 p-6 rounded-lg">
+                                <div className="bg-neutral-50 p-6 rounded-lg">
                                     <h4 className="text-xl font-bold text-primary mb-4">Leads por Origem</h4>
                                     {leadsBySource.length > 0 ? (
                                         <div className="space-y-3">
@@ -100,13 +100,13 @@ export default function RealEstateAnalytics({ auth, leadsPerAgent, leadsPerPrope
                                             ))}
                                         </div>
                                     ) : (
-                                        <p className="text-gray-600">Ainda não há leads registados.</p>
+                                        <p className="text-neutral-700">Ainda não há leads registados.</p>
                                     )}
                                 </div>
                             </div>
 
                             {/* Leads per Property */}
-                            <div className="bg-gray-50 p-6 rounded-lg mb-8">
+                            <div className="bg-neutral-50 p-6 rounded-lg mb-8">
                                 <h4 className="text-xl font-bold text-primary mb-4">Top 10 Propriedades com Mais Leads</h4>
                                 {leadsPerProperty.length > 0 ? (
                                     <div className="space-y-3">
@@ -120,12 +120,12 @@ export default function RealEstateAnalytics({ auth, leadsPerAgent, leadsPerPrope
                                         ))}
                                     </div>
                                 ) : (
-                                    <p className="text-gray-600">Ainda não há leads registados.</p>
+                                    <p className="text-neutral-700">Ainda não há leads registados.</p>
                                 )}
                             </div>
 
                             {/* Leads Over Time */}
-                            <div className="bg-gray-50 p-6 rounded-lg">
+                            <div className="bg-neutral-50 p-6 rounded-lg">
                                 <h4 className="text-xl font-bold text-primary mb-4">Leads por Dia ({formatDateRange()})</h4>
                                 {leadsOverTime.length > 0 ? (
                                     <div className="space-y-2">
@@ -137,7 +137,7 @@ export default function RealEstateAnalytics({ auth, leadsPerAgent, leadsPerPrope
                                         ))}
                                     </div>
                                 ) : (
-                                    <p className="text-gray-600">Ainda não há leads registados no período selecionado.</p>
+                                    <p className="text-neutral-700">Ainda não há leads registados no período selecionado.</p>
                                 )}
                             </div>
                         </div>

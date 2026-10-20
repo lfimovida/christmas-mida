@@ -146,7 +146,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                         <h2 className="text-primary uppercase font-bold text-lg mb-2">
                             Carregar Documentos de Identificação
                         </h2>
-                        <p className="text-sm text-gray-600">
+                        <p className="text-sm text-neutral-700">
                             Por favor, carregue o documento de identificação para cada titular (CC, Passaporte, Título de Residência, etc.).
                             {ccUploadMandatory ? (
                                 <span className="text-red-600 font-medium"> Este passo é obrigatório.</span>
@@ -157,7 +157,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                     </div>
 
                     {titulars.length === 0 ? (
-                        <div className="text-center py-8 text-gray-500">
+                        <div className="text-center py-8 text-neutral-600">
                             <p>Nenhum titular encontrado. Por favor, volte e complete os dados dos titulares.</p>
                         </div>
                     ) : (

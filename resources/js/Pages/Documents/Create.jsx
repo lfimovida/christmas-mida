@@ -191,7 +191,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Criar Novo Documento
                     </h2>
                 }
@@ -207,7 +207,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                                     type="file"
                                     name="file"
                                     onChange={handleFileChange}
-                                    className={`rounded-3xl mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0 ${(fileError || errors.file) ? 'border-red-500' : ''}`}
+                                    className={`rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0 ${(fileError || errors.file) ? 'border-red-500' : ''}`}
                                     required
                                 />
                                 <InputError
@@ -216,7 +216,7 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                                 />
                                 {data.file && (
                                     <div className="mt-2">
-                                        <p className="text-sm text-gray-600">
+                                        <p className="text-sm text-neutral-700">
                                             Ficheiro selecionado: {data.file.name}
                                         </p>
                                         {/* File Preview */}
@@ -224,16 +224,16 @@ export default function DocumentsCreate({ auth, users, roles = [] }) {
                                             <img
                                                 src={filePreview}
                                                 alt="Preview"
-                                                className="mt-2 max-w-xs h-32 object-contain rounded border border-gray-200"
+                                                className="mt-2 max-w-xs h-32 object-contain rounded-lg border border-neutral-100"
                                             />
                                         )}
                                         {isPdf && (
-                                            <div className="mt-2 w-32 h-32 flex items-center justify-center bg-gray-100 rounded border border-gray-200">
+                                            <div className="mt-2 w-32 h-32 flex items-center justify-center bg-neutral-50 rounded-lg border border-neutral-100">
                                                 <div className="text-center">
                                                     <svg className="mx-auto h-10 w-10 text-red-500" fill="currentColor" viewBox="0 0 24 24">
                                                         <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 2l5 5h-5V4zm-1 7v6h-2v-6h2zm4 0v6h-2v-6h2z"/>
                                                     </svg>
-                                                    <p className="text-xs text-gray-600 mt-1">PDF</p>
+                                                    <p className="text-xs text-neutral-700 mt-1">PDF</p>
                                                 </div>
                                             </div>
                                         )}

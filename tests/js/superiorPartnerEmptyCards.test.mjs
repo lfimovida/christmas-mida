@@ -22,8 +22,11 @@ const src = readFileSync(join(root, 'resources/js/Pages/ProcessManagement/Detail
 
 test('todos os cartões «Superior Hierárquico» ficam atrás do hasSuperior', () => {
     const sites = [...src.matchAll(/title="Superior Hierárquico"/g)].map((m) => m.index);
-    // Âncora positiva: os quatro sítios existem (se um sair, o teste tem de ser revisto).
-    assert.equal(sites.length, 4, `esperava 4 cartões do superior, há ${sites.length}`);
+    // Âncora positiva: os dois sítios existem (se um sair, o teste tem de ser revisto).
+    // LF-100369 F6: os cartões das pessoas passaram do cabeçalho (uma cópia para o
+    // móvel e outra para o ecrã largo) para uma só grelha no separador «Resumo»:
+    // ficam dois — submissão pelo site e submissão por um consultor.
+    assert.equal(sites.length, 2, `esperava 2 cartões do superior, há ${sites.length}`);
     for (const at of sites) {
         // O `{hasSuperior && (` imediatamente antes do <ContactCard …> deste título.
         const before = src.slice(Math.max(0, at - 250), at);
