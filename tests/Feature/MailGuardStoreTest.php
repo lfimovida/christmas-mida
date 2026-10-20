@@ -86,4 +86,17 @@ class MailGuardStoreTest extends TestCase
         $this->artisan('mail-guard:prune')->assertSuccessful();
         $this->assertSame(0, DB::table('mail_guard_state')->count());
     }
+
+    /** Review round 6: a store that cannot be read stops the logins (fail closed). */
+    public function test_an_unreadable_store_counts_as_full(): void
+    {
+        $this->assertTrue(MailLoginGuard::allows(self::HOST, 'a@example.invalid', MailLoginGuard::POOL_MAILBOXES), 'anchor: a working store allows');
+
+        config(['cache.stores.mail_guard.table' => 'mail_guard_state_missing']);
+        app('cache')->forgetDriver(['mail_guard']);
+
+        $this->assertFalse(MailLoginGuard::allows(self::HOST, 'a@example.invalid', MailLoginGuard::POOL_MAILBOXES));
+        $this->assertFalse(MailLoginGuard::allows(self::HOST, 'noreply@example.invalid', MailLoginGuard::POOL_PLATFORM));
+        $this->assertNull(MailLoginGuard::reserve(self::HOST, 'imap', 'a@example.invalid'));
+    }
 }

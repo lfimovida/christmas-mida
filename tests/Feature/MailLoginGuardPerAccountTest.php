@@ -359,6 +359,37 @@ class MailLoginGuardPerAccountTest extends TestCase
     }
 
     /**
+     * Review round 6, MED: the server counts its hour from the refusal. Three
+     * slow refusals (12 s each) and three fast ones right after the guard's
+     * hour must never sit inside the same server hour.
+     */
+    public function test_the_hour_starts_at_the_refusal_not_at_the_reservation(): void
+    {
+        $logins = [['smtp:default', self::PLATFORM], ['imap', 'a@example.invalid'], ['imap', 'b@example.invalid']];
+        $slots = [];
+        foreach ($logins as [$path, $user]) {
+            Sleep::fake();
+            $slots[] = [MailLoginGuard::reserve(self::HOST, $path, $user), $path, $user];
+        }
+        $this->travel(12)->seconds();
+        foreach ($slots as [$id, $path, $user]) {
+            $this->assertNotNull($id);
+            MailLoginGuard::refused(self::HOST, $id, $path, username: $user);
+        }
+
+        // One hour after the reservations, but 12 s before the hour of the refusals ends.
+        $this->travel(MailLoginGuard::WINDOW_SECONDS - 12 + 1)->seconds();
+        foreach ([['smtp:default', self::PLATFORM], ['imap', 'c@example.invalid']] as [$path, $user]) {
+            Sleep::fake();
+            $this->assertNull(MailLoginGuard::reserve(self::HOST, $path, $user), "{$path}: the server still counts the 3 refusals");
+        }
+
+        $this->travel(12)->seconds();
+        Sleep::fake();
+        $this->assertNotNull(MailLoginGuard::reserve(self::HOST, 'imap', 'c@example.invalid'), 'the hour of the refusals is over');
+    }
+
+    /**
      * Review round 2, MED-2: the platform holds one login at a time. A burst
      * waits (10 s, wall clock), then fails with its own reason, logged as an
      * error; nothing reaches the server.

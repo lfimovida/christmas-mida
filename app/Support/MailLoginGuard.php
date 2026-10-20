@@ -114,6 +114,13 @@ final class MailLoginGuard
     /** How long one reservation try waits for the per-host lock. */
     private const LOCK_WAIT_SECONDS = 1;
 
+    /**
+     * How long a held lock lasts. Review round 6: at 5 s a database stall
+     * inside the read-modify-write let a second process in, and the host could
+     * reach 4. A holder that dies keeps the others waiting (busy) up to this.
+     */
+    private const LOCK_TTL_SECONDS = 60;
+
     private const NO_LOCK = "\0no-lock";
 
     /** How long a credential version is kept (renewed at every link); mail-guard:prune deletes it after. */
@@ -294,7 +301,11 @@ final class MailLoginGuard
         unset(self::$slots[$id]);
         $done = self::withLock($host, 3, function () use ($keys, $id): bool {
             foreach ($keys as $key) {
-                self::put($key, array_map(fn (array $e) => $e['id'] === $id ? ['flight' => false] + $e : $e, self::entries($key)));
+                // The hour starts at the refusal, as the server counts it, not
+                // at reserve(): a slow refusal (up to the 15/30 s timeouts)
+                // stamped at reserve() would leave the guard's hour early and
+                // let 3 more in while the server still sees the first 3.
+                self::put($key, array_map(fn (array $e) => $e['id'] === $id ? ['flight' => false, 'at' => now()->toIso8601String()] + $e : $e, self::entries($key)));
             }
 
             return true;
@@ -578,8 +589,13 @@ final class MailLoginGuard
     {
         try {
             $stored = MailGuardStore::cache()->get($key, []);
-        } catch (\Throwable) {
-            return [];
+        } catch (\Throwable $e) {
+            // Review round 6: fail closed. A store that cannot be read counts
+            // as full for the hour (nothing is written), as a lock that cannot
+            // be taken already does: no count, no login.
+            Log::error('Email: estado dos logins ilegível; logins suspensos.', ['exception' => get_class($e)]);
+
+            return array_fill(0, self::MAX_FAILURES_PER_HOST_PER_HOUR, ['at' => now()->toIso8601String(), 'id' => null, 'flight' => false, 'pool' => $pool]);
         }
         if (! is_array($stored)) {
             return [];
@@ -622,7 +638,7 @@ final class MailLoginGuard
     private static function withLock(string $host, int $seconds, \Closure $work): mixed
     {
         try {
-            return MailGuardStore::cache()->lock(self::KEY_PREFIX . $host . ':lock', 5)->block($seconds, $work);
+            return MailGuardStore::cache()->lock(self::KEY_PREFIX . $host . ':lock', self::LOCK_TTL_SECONDS)->block($seconds, $work);
         } catch (LockTimeoutException) {
             return self::NO_LOCK;
         } catch (\Throwable $e) {
