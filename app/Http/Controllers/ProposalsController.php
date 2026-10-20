@@ -539,7 +539,7 @@ class ProposalsController extends Controller
             if ($hasSearch) {
                 // Search bar: match across all months by policy number, consultant,
                 // status or client/policyholder name. No date filter, no hidden count.
-                $policiesQuery->where(function ($q) use ($search, $anonymise) {
+                $policiesQuery->where(function ($q) use ($search, $anonymise, $user) {
                     $q->where('number', 'like', "%{$search}%")
                       ->orWhereHas('user', fn ($uq) => $uq->where('name', 'like', "%{$search}%"))
                       ->orWhereHas('policyStatus', fn ($sq) => $sq->where('name', 'like', "%{$search}%"));
@@ -549,6 +549,12 @@ class ProposalsController extends Controller
                     // oracle for the very names the rows hide.
                     if (! $anonymise) {
                         $q->orWhereHas('proposal.insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+                    } else {
+                        // LF-100353 — except in their own book: those rows
+                        // carry the name, so it may also find them.
+                        $q->orWhere(fn ($own) => $own
+                            ->where('user_id', $user->id)
+                            ->whereHas('proposal.insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%")));
                     }
                 });
 
@@ -731,7 +737,15 @@ class ProposalsController extends Controller
             };
 
             $allProposals = array_map($anonymiseRow, $allProposals);
-            $allPolicies = array_map($anonymiseRow, $allPolicies);
+            // LF-100353 — a coordinator's OWN policies (policies.user_id, the
+            // same owner the at-risk list and its bell decide by) keep the
+            // client: André, 20/10 — a coordinator may have a book and sees
+            // their own clients. Proposal rows are not touched: who "owns" a
+            // proposal (creator or assignee) is not decided yet.
+            $allPolicies = array_map(
+                fn (array $row) => ClientContactVisibility::ownsClient($user, $row['user_id'] ?? null) ? $row : $anonymiseRow($row),
+                $allPolicies,
+            );
         }
 
         return Inertia::render('Proposal/ReviewProposals', [
@@ -2672,7 +2686,10 @@ class ProposalsController extends Controller
         // in the network. Strip them from the array that is sent.
         $isCoordinator = self::anonymisesClientData($user_role);
         $policyPayload = $policy->toArray();
-        if ($isCoordinator) {
+        // LF-100353 — the coordinator who OWNS the policy keeps their client
+        // (the same owner rule as the at-risk list and its bell); the contact
+        // below still follows ClientContactVisibility::allows(), unchanged.
+        if ($isCoordinator && ! ClientContactVisibility::ownsClient($user, $policy->user_id)) {
             $policyPayload = self::withoutClientIdentity($policyPayload);
         }
 

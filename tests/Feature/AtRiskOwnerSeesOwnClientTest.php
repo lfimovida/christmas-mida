@@ -1,0 +1,265 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\EmailNotificationSetting;
+use App\Models\EmailNotificationType;
+use App\Models\User;
+use App\Notifications\PolicyPaymentAtRiskNotification;
+use App\Services\Mida\MidaToolRegistry;
+use App\Services\Reminders\AtRiskAlertService;
+use App\Services\Reminders\AtRiskPolicyService;
+use App\Services\Reminders\ClientContactVisibility;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Notification;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100353 — decisão do André (20/10, opção a): um Coordenador pode ter
+ * carteira própria e vê o nome dos SEUS clientes. NEVER_ROLES continua a
+ * esconder o cliente das apólices dos outros.
+ *
+ * O defeito medido: o sino de «Apólice em risco» dava ao dono o nome que a
+ * lista lhe escondia (o Coordenador Nacional de produção tinha 212 recibos e
+ * 2 avisos com nome). Aqui, por papel, para uma apólice PRÓPRIA e uma ALHEIA:
+ *  - a lista diz o que diz a regra (própria: nome; alheia: nome só fora de
+ *    NEVER_ROLES);
+ *  - o sino diz exatamente o mesmo que a lista — na base de dados (o que o
+ *    sino guarda) e no email.
+ *
+ * A apólice alheia chega ao papel como cópia (Admin → Definições de Email,
+ * recipient_roles), que é o único caminho por onde o aviso da carteira de
+ * outro lhe chega.
+ */
+class AtRiskOwnerSeesOwnClientTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const OWN_NUMBER = 'OWN100353';
+    private const OWN_HOLDER = 'TOMADORA PROPRIA ZARAGOLHA';
+    private const OWN_NIF = '271828182';
+    private const OTHER_NUMBER = 'ALH100353';
+    private const OTHER_HOLDER = 'TOMADOR ALHEIO VIGARELHO';
+    private const OTHER_NIF = '231415926';
+
+    /** Papéis que podem ter carteira — incluindo os quatro de NEVER_ROLES e a Administrativa. */
+    private const OWNER_ROLES = [
+        'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'AdministrativeCoordinator',
+        'CEO', 'FinancialDirector',
+    ];
+
+    private User $other;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach ([...self::OWNER_ROLES, ...ClientContactVisibility::NEVER_ROLES] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+
+        $this->other = $this->user('Consultant', 'Consultor Alheio');
+
+        // firstOrCreate: as migrações podem já semear o tipo; a notificação lê
+        // o tipo ativo com esta chave e a configuração dele.
+        $emailType = EmailNotificationType::firstOrCreate(
+            ['key' => PolicyPaymentAtRiskNotification::TYPE_KEY],
+            ['name' => 'Apólice em Risco de Cancelamento', 'category' => 'reminders', 'is_active' => true],
+        );
+        $emailType->update(['is_active' => true]);
+        EmailNotificationSetting::updateOrCreate(['email_notification_type_id' => $emailType->id], [
+            'is_enabled' => true,
+            'recipient_type' => 'user_related',
+            'recipient_roles' => [],
+            'recipient_emails' => [],
+            'user_related_field' => 'user_id',
+        ]);
+    }
+
+    /** Lida das constantes: um papel novo em NEVER_ROLES ganha aqui o seu caso. */
+    public static function ownerRoles(): array
+    {
+        $cases = [];
+        foreach ([...ClientContactVisibility::NEVER_ROLES, ...self::OWNER_ROLES] as $role) {
+            $cases[$role] = [$role];
+        }
+
+        return $cases;
+    }
+
+    private function user(string $role, ?string $name = null): User
+    {
+        $user = User::factory()->create(array_filter([
+            'name' => $name,
+            'email_verified_at' => now(),
+            'can_access_insurance' => true,
+        ]));
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function receipt(string $number, string $holder, string $nif, User $owner): void
+    {
+        DB::table('rvs_snapshot_receipts')->insert([
+            'report' => 'overdue',
+            'policy_number' => $number,
+            'owner_user_id' => $owner->id,
+            'holder_name' => $holder,
+            'taxpayer_number' => $nif,
+            'premium_total' => 321.5,
+            'days_overdue' => 40,
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+    }
+
+    /** O viewer recebe a cópia da carteira dos outros (como um papel do Admin). */
+    private function viewerGetsCopies(string $role): void
+    {
+        // A configuração que a notificação lê (a do tipo ativo com esta chave).
+        EmailNotificationType::where('key', PolicyPaymentAtRiskNotification::TYPE_KEY)
+            ->where('is_active', true)->firstOrFail()->setting->update([
+            'recipient_type' => 'mixed',
+            'recipient_roles' => [$role],
+        ]);
+    }
+
+    /** A lista «Apólices em Risco» como o viewer a recebe, linha da apólice. */
+    private function listRow(User $viewer, string $number): array
+    {
+        $row = app(AtRiskPolicyService::class)->forViewer($viewer)
+            ->list([$viewer->id, $this->other->id], 'overdue')
+            ->firstWhere('policy_number', $number);
+        $this->assertIsArray($row, "âncora: {$number} tem de estar na lista");
+
+        return $row;
+    }
+
+    /** @return array{0: array, 1: string} [dados que o sino guarda, email renderizado] */
+    private function bell(User $viewer, User $owner): array
+    {
+        $sent = Notification::sent($viewer, PolicyPaymentAtRiskNotification::class)
+            ->first(fn ($n) => (int) $n->toArray($viewer)['data']['owner_user_id'] === (int) $owner->id);
+        $this->assertNotNull($sent, 'âncora: o aviso da carteira de '.$owner->name.' chegou a '.$viewer->getRoleNames()->first());
+
+        return [$sent->toArray($viewer)['data'], (string) $sent->toMail($viewer)->render()];
+    }
+
+    /** @dataProvider ownerRoles */
+    public function test_sino_e_lista_decidem_o_nome_pela_mesma_funcao(string $role): void
+    {
+        $viewer = $this->user($role, 'Dono '.$role);
+        $this->receipt(self::OWN_NUMBER, self::OWN_HOLDER, self::OWN_NIF, $viewer);
+        $this->receipt(self::OTHER_NUMBER, self::OTHER_HOLDER, self::OTHER_NIF, $this->other);
+        $this->viewerGetsCopies($role);
+
+        Notification::fake();
+        app(AtRiskAlertService::class)->notifyNewlyAtRisk();
+
+        $seesOthers = ! in_array($role, ClientContactVisibility::NEVER_ROLES, true);
+
+        // --- A apólice PRÓPRIA: todos os papéis veem o seu cliente.
+        $own = $this->listRow($viewer, self::OWN_NUMBER);
+        $this->assertSame(self::OWN_HOLDER, $own['holder_name'], "{$role}: a lista dá o nome do seu cliente");
+        $this->assertSame(self::OWN_NIF, $own['nif']);
+        $this->assertFalse($own['client_identity_hidden']);
+
+        [$ownBell, $ownMail] = $this->bell($viewer, $viewer);
+        $this->assertSame($own['holder_name'], $ownBell['policies'][0]['holder_name'], "{$role}: sino == lista (própria)");
+        $this->assertSame($own['holder_name'], $ownBell['holder_name']);
+        $this->assertStringContainsString(self::OWN_HOLDER, $ownMail, "{$role}: o email do dono == lista");
+
+        // --- A apólice ALHEIA: só quem está fora de NEVER_ROLES vê o cliente.
+        $other = $this->listRow($viewer, self::OTHER_NUMBER);
+        $this->assertSame($seesOthers ? self::OTHER_HOLDER : null, $other['holder_name'], "{$role}: a lista e a apólice alheia");
+        $this->assertSame($seesOthers ? self::OTHER_NIF : null, $other['nif']);
+        $this->assertSame(! $seesOthers, $other['client_identity_hidden']);
+
+        [$otherBell, $otherMail] = $this->bell($viewer, $this->other);
+        $this->assertSame($other['holder_name'], $otherBell['policies'][0]['holder_name'], "{$role}: cópia == lista (alheia)");
+        $this->assertSame($other['holder_name'], $otherBell['holder_name']);
+        $this->assertStringContainsString(self::OTHER_NUMBER, $otherMail, 'âncora: a cópia leva a apólice');
+        $seesOthers
+            ? $this->assertStringContainsString(self::OTHER_HOLDER, $otherMail)
+            : $this->assertStringNotContainsString(self::OTHER_HOLDER, $otherMail, "{$role}: a cópia não dá o nome que a lista esconde");
+
+        // O contacto do cliente não muda com esta regra: quem não o via continua sem ele.
+        if (! $seesOthers) {
+            $this->assertNull($own['client_phone']);
+            $this->assertTrue($own['client_contact_withheld']);
+        }
+    }
+
+    /** O predicado partilhado, sozinho: dono vê; NEVER_ROLES não vê o dos outros nem o sem dono. */
+    public function test_a_funcao_partilhada_decide_pelo_dono(): void
+    {
+        foreach (ClientContactVisibility::NEVER_ROLES as $role) {
+            $viewer = $this->user($role);
+            $this->assertFalse(ClientContactVisibility::hidesClientIdentityOf($viewer, $viewer->id), $role);
+            $this->assertFalse(ClientContactVisibility::hidesClientIdentityOf($viewer, (string) $viewer->id), $role);
+            $this->assertTrue(ClientContactVisibility::hidesClientIdentityOf($viewer, $this->other->id), $role);
+            $this->assertTrue(ClientContactVisibility::hidesClientIdentityOf($viewer, null), $role);
+        }
+        foreach (self::OWNER_ROLES as $role) {
+            $this->assertFalse(ClientContactVisibility::hidesClientIdentityOf($this->user($role), $this->other->id), $role);
+        }
+        $this->assertFalse(ClientContactVisibility::hidesClientIdentityOf(null, $this->other->id));
+    }
+
+    /**
+     * A página (NorthCoordinator só vê a própria carteira) e a pesquisa: o dono
+     * acha o seu cliente pelo nome/NIF; o nome de um alheio não devolve nada.
+     */
+    public function test_a_pagina_e_a_pesquisa_do_coordenador_dono(): void
+    {
+        $north = $this->user('NorthCoordinator');
+        $this->receipt(self::OWN_NUMBER, self::OWN_HOLDER, self::OWN_NIF, $north);
+
+        $props = $this->actingAs($north)->get(route('reminders.at-risk', ['card' => 'overdue']))
+            ->assertOk()->viewData('page')['props'];
+        $row = collect($props['policies']['data'])->firstWhere('policy_number', self::OWN_NUMBER);
+        $this->assertSame(self::OWN_HOLDER, $row['holder_name']);
+        $this->assertFalse($row['client_identity_hidden']);
+        $this->assertNull($row['client_phone']);
+        $this->assertTrue($props['clientDataHidden'], 'o cargo continua a não ver o cliente dos outros');
+
+        foreach (['ZARAGOLHA', self::OWN_NIF] as $term) {
+            $rows = $this->actingAs($north)->get(route('reminders.at-risk', ['search' => $term]))
+                ->assertOk()->viewData('page')['props']['policies']['data'];
+            $this->assertCount(1, $rows, "o dono acha o seu cliente por «{$term}»");
+        }
+
+        // Um Coordenador com equipa não acha o cliente da equipa pelo nome.
+        $coord = $this->user('Coordinator');
+        $this->other->forceFill(['supervisor_id' => $coord->id])->save();
+        $this->receipt(self::OTHER_NUMBER, self::OTHER_HOLDER, self::OTHER_NIF, $this->other);
+        foreach (['VIGARELHO', self::OTHER_NIF] as $term) {
+            $rows = $this->actingAs($coord)->get(route('reminders.at-risk', ['search' => $term]))
+                ->assertOk()->viewData('page')['props']['policies']['data'];
+            $this->assertCount(0, $rows, "«{$term}» não pode casar com um cliente da equipa");
+        }
+        // Âncora: a apólice da equipa está-lhe no âmbito, pelo número.
+        $rows = $this->actingAs($coord)->get(route('reminders.at-risk', ['search' => self::OTHER_NUMBER]))
+            ->assertOk()->viewData('page')['props']['policies']['data'];
+        $this->assertCount(1, $rows);
+        $this->assertNull($rows[0]['holder_name']);
+    }
+
+    /** A Mida segue a página: o dono recebe o titular do seu cliente. */
+    public function test_a_mida_da_ao_coordenador_dono_o_seu_cliente(): void
+    {
+        $north = $this->user('NorthCoordinator');
+        $this->receipt(self::OWN_NUMBER, self::OWN_HOLDER, self::OWN_NIF, $north);
+
+        $raw = app(MidaToolRegistry::class)->execute('list_at_risk_policies', ['card' => 'overdue'], $north);
+        $this->assertTrue($raw['ok'], $raw['content'] ?? '');
+        $row = collect(json_decode($raw['content'], true)['policies'])->firstWhere('policy_number', self::OWN_NUMBER);
+        $this->assertSame(self::OWN_HOLDER, $row['holder']);
+
+        $raw = app(MidaToolRegistry::class)->execute('search_policy_holder', ['query' => 'ZARAGOLHA'], $north);
+        $this->assertTrue($raw['ok'], $raw['content'] ?? '');
+        $this->assertSame(1, json_decode($raw['content'], true)['total_matching']);
+    }
+}

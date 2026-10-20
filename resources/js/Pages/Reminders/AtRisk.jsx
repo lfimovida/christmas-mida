@@ -27,6 +27,19 @@ export const ROLE_HIDES_CLIENT = "O seu cargo não vê dados do cliente";
 const ROLE_HIDES_CLIENT_TITLE =
     "O seu cargo acompanha a produção da rede, mas não tem acesso ao nome, NIF nem contacto do cliente.";
 
+// LF-100353 — um Coordenador dono da apólice vê o nome do SEU cliente, mas o
+// contacto continua fora do cargo. Frase própria para essa linha: a de cima
+// diria que o nome também lhe está vedado.
+export const ROLE_HIDES_CONTACT = "O seu cargo não vê o contacto do cliente";
+const ROLE_HIDES_CONTACT_TITLE =
+    "Vê o nome dos clientes da sua própria carteira, mas o seu cargo não tem acesso ao contacto do cliente.";
+
+// LF-100353 — o servidor decide linha a linha (pelo dono da apólice) e diz-o em
+// client_identity_hidden; sem o campo, vale o do cargo.
+export function rowHidesClient(row, clientDataHidden) {
+    return typeof row?.client_identity_hidden === "boolean" ? row.client_identity_hidden : Boolean(clientDataHidden);
+}
+
 // O servidor só pesquisa pelo que o cargo pode ver: sem cliente/NIF para quem
 // não vê o cliente, sem consultor para quem só vê a própria carteira.
 export function searchPlaceholder(showOwner, clientDataHidden) {
@@ -613,7 +626,7 @@ export default function AtRisk({
                                         <td className="p-2 border">
                                             {/* Do not invent a name: "Cliente (NIF …)"
                                                 in italics passed for a real one. */}
-                                            {clientDataHidden ? (
+                                            {rowHidesClient(p, clientDataHidden) ? (
                                                 // LF-100324 — o nome nem chega ao browser; dizer
                                                 // «não disponível» sugeria que faltava na Real Vida.
                                                 <span className="text-neutral-600 italic">{ANONYMOUS_CLIENT}</span>
@@ -635,9 +648,9 @@ export default function AtRisk({
                                                 // numa linha em atraso não fazia sentido.
                                                 <span
                                                     className="text-neutral-600 italic font-sans"
-                                                    title={ROLE_HIDES_CLIENT_TITLE}
+                                                    title={rowHidesClient(p, clientDataHidden) ? ROLE_HIDES_CLIENT_TITLE : ROLE_HIDES_CONTACT_TITLE}
                                                 >
-                                                    {ROLE_HIDES_CLIENT}
+                                                    {rowHidesClient(p, clientDataHidden) ? ROLE_HIDES_CLIENT : ROLE_HIDES_CONTACT}
                                                 </span>
                                             ) : p.client_contact_withheld ? (
                                                 // LF-100307 — escondido pela regra: só há contacto
