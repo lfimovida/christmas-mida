@@ -34,8 +34,13 @@ use Illuminate\Database\Eloquent\Builder;
  * o item do menu, o separador/as entradas de email na timeline, nem envia pela
  * caixa dele no «Enviar email» (sai pela plataforma, como antes da caixa).
  * A lista só pode ter cargos de self::ROLES: é um E com a regra de cima, nunca
- * uma porta nova. O SuperAdmin fica de fora (não entra em /processos —
- * ProcessManagementAccess — e não é mapeado para CEO aqui).
+ * uma porta nova.
+ *
+ * LF-100539 (André, 20/10) — o SuperAdmin entra na lista e, por omissão, vê a
+ * caixa com o CEO. Só a CAIXA dele (/email, ligar a caixa, ler, responder):
+ * não entra em /processos (ProcessManagementAccess), por isso nunca vê nem
+ * mete emails num processo — allows() e scopeProposals() pedem a regra de
+ * processo (processEligible), que ele não tem.
  *
  * A lista NÃO conta para eligible(): tirar um cargo da lista esconde a caixa,
  * não apaga as caixas ligadas nem as credenciais (MailboxRetention::sweep);
@@ -44,7 +49,14 @@ use Illuminate\Database\Eloquent\Builder;
  */
 final class ProcessEmailAccess
 {
-    public const ROLES = ['CreditTeamManager', 'CreditManager', 'CEO'];
+    /** Cargos que usam o email nos processos (a regra dos Bancos Mutuantes). */
+    public const PROCESS_ROLES = ['CreditTeamManager', 'CreditManager', 'CEO'];
+
+    /** Cargos que só usam a caixa, sem processos (LF-100539). */
+    public const MAILBOX_ONLY_ROLES = ['SuperAdmin'];
+
+    /** Todos os cargos que a definição «Quem vê a caixa de email» admite. */
+    public const ROLES = [...self::PROCESS_ROLES, ...self::MAILBOX_ONLY_ROLES];
 
     /** Cargos que gerem todos os processos (isenção do assertBankManagerProcessScope). */
     public const GLOBAL_ROLES = ['CreditManager', 'CEO'];
@@ -53,7 +65,7 @@ final class ProcessEmailAccess
     public const SETTING_KEY = 'process_email_access_roles';
 
     /** Quem a vê quando a definição ainda não foi gravada. */
-    public const DEFAULT_ROLES = ['CEO'];
+    public const DEFAULT_ROLES = ['CEO', 'SuperAdmin'];
 
     /** Cache da lista no pedido HTTP (atributo do Request). */
     private const REQUEST_CACHE = 'process_email.visible_roles';
@@ -116,18 +128,25 @@ final class ProcessEmailAccess
      */
     public static function eligible(?User $user): bool
     {
+        return self::processEligible($user)
+            || ($user !== null && $user->hasAnyRole(self::MAILBOX_ONLY_ROLES));
+    }
+
+    /** A regra de processo: entra em /processos e tem um cargo da gestão de crédito. */
+    public static function processEligible(?User $user): bool
+    {
         return $user !== null
             // No can_access_insurance here: /processos is not behind
             // insurance.access, and that flag is exactly what marks the
             // credit-only accounts (the Gestoras de Crédito) this is for.
             && ProcessManagementAccess::allows($user)
-            && $user->hasAnyRole(self::ROLES);
+            && $user->hasAnyRole(self::PROCESS_ROLES);
     }
 
     /** Vê o fio de emails deste processo e pode responder nele. */
     public static function allows(?User $user, ?Proposal $proposal): bool
     {
-        if (! $proposal || ! self::canUseMailbox($user) || (int) $proposal->business_sector_id !== 2) {
+        if (! $proposal || ! self::canUseMailbox($user) || ! self::processEligible($user) || (int) $proposal->business_sector_id !== 2) {
             return false;
         }
 
@@ -145,7 +164,7 @@ final class ProcessEmailAccess
     {
         $query->where('business_sector_id', 2);
 
-        if (! self::canUseMailbox($user)) {
+        if (! self::canUseMailbox($user) || ! self::processEligible($user)) {
             return $query->whereRaw('1 = 0');
         }
 

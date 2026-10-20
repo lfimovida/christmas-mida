@@ -21,7 +21,9 @@ return new class extends Migration
         GeneralSetting::firstOrCreate(
             ['key' => ProcessEmailAccess::SETTING_KEY],
             [
-                'value' => json_encode(ProcessEmailAccess::DEFAULT_ROLES),
+                // O valor de deploy 11, fixo: DEFAULT_ROLES mudou depois
+                // (LF-100539, 2026_10_20_120000 junta o SuperAdmin).
+                'value' => json_encode(['CEO']),
                 'type' => 'json',
                 'description' => 'Cargos que veem a caixa de email. Sem cargos escolhidos, ninguém a vê.',
             ]
