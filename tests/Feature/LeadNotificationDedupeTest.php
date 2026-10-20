@@ -123,6 +123,27 @@ class LeadNotificationDedupeTest extends TestCase
         Notification::assertNotSentTo($marketing, NewLeadCreatedNotification::class);
     }
 
+    public function test_a_contact_request_merged_into_an_unassigned_lead_still_announces_it_to_those_not_otherwise_told(): void
+    {
+        // M2 (André): lead aberta sem consultor → «Nova Lead» sai outra vez;
+        // o Marketing já recebe «Quer ser contactado», por isso não duplica.
+        $this->notificationType('new_lead_created', ['CEO', 'MarketingDirector']);
+        $this->notificationType('lead_wants_contact', ['MarketingDirector']);
+        $ceo = $this->user('CEO');
+        $marketing = $this->user('MarketingDirector');
+
+        $this->askForContact($this->simulate(), 'primeiro@invalid.example');
+        $second = $this->simulate();
+
+        Notification::fake();
+        $this->askForContact($second, 'segundo@invalid.example');
+
+        $this->assertSame(1, Lead::count(), 'âncora: fundiu-se na mesma lead');
+        Notification::assertSentToTimes($ceo, NewLeadCreatedNotification::class, 1);
+        Notification::assertSentToTimes($marketing, LeadWantsContactNotification::class, 1);
+        Notification::assertNotSentTo($marketing, NewLeadCreatedNotification::class);
+    }
+
     public function test_who_gets_each_type_does_not_change(): void
     {
         // «Nova Lead» vai ao CEO e ao Marketing; «Quer ser contactado» só ao
@@ -143,7 +164,7 @@ class LeadNotificationDedupeTest extends TestCase
         Notification::assertNotSentTo($marketing, NewLeadCreatedNotification::class);
     }
 
-    public function test_a_quote_with_contact_announces_a_new_lead_but_not_a_merge(): void
+    public function test_a_quote_with_contact_announces_a_new_lead(): void
     {
         $this->notificationType('new_lead_created', ['MarketingDirector']);
         $marketing = $this->user('MarketingDirector');
@@ -151,10 +172,36 @@ class LeadNotificationDedupeTest extends TestCase
         Notification::fake();
         $this->simulate(['email' => 'quarto@invalid.example', 'phone' => self::PHONE]);
         Notification::assertSentToTimes($marketing, NewLeadCreatedNotification::class, 1);
+    }
+
+    public function test_a_quote_merged_into_an_unassigned_open_lead_announces_a_new_lead_again(): void
+    {
+        // M2 (André): sem consultor, o aviso geral continua a sair, como na main.
+        $this->notificationType('new_lead_created', ['MarketingDirector']);
+        $marketing = $this->user('MarketingDirector');
+
+        $this->simulate(['email' => 'quarto@invalid.example', 'phone' => self::PHONE]);
+
+        Notification::fake();
+        $this->simulate(['email' => 'quinto@invalid.example', 'phone' => self::PHONE]);
+        $this->assertSame(1, Lead::count(), 'âncora: fundiu-se na lead do primeiro pedido');
+        $this->assertNull(Lead::first()->assigned_consultant_id, 'âncora: sem consultor');
+        Notification::assertSentToTimes($marketing, NewLeadCreatedNotification::class, 1);
+    }
+
+    public function test_a_quote_merged_into_an_assigned_open_lead_only_tells_the_assignee(): void
+    {
+        $this->notificationType('new_lead_created', ['MarketingDirector', 'Consultant']);
+        $marketing = $this->user('MarketingDirector');
+        $consultant = $this->user('Consultant');
+
+        $this->simulate(['email' => 'quarto@invalid.example', 'phone' => self::PHONE]);
+        Lead::first()->forceFill(['assigned_consultant_id' => $consultant->id])->save();
 
         Notification::fake();
         $this->simulate(['email' => 'quinto@invalid.example', 'phone' => self::PHONE]);
         $this->assertSame(1, Lead::count(), 'âncora: fundiu-se na lead do primeiro pedido');
         Notification::assertNotSentTo($marketing, NewLeadCreatedNotification::class);
+        Notification::assertSentToTimes($consultant, NewLeadCreatedNotification::class, 1);
     }
 }

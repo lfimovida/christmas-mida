@@ -2036,7 +2036,9 @@ class SimulateController extends Controller
                     // para uma lead que nasceu agora (ou sem lead, se a captura
                     // falhou): fundida numa lead já aberta não é nova. O
                     // consultor que já trabalha essa lead continua a saber.
-                    if (! $lead || $lead->wasRecentlyCreated) {
+                    // M2 (André): fundida numa lead aberta SEM consultor, o aviso
+                    // geral sai outra vez (como na main): ninguém mais o recebe.
+                    if (! $lead || $lead->wasRecentlyCreated || ! $assignee) {
                         \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
                     }
                     $this->notifyLeadAssignee($assignee, new \App\Notifications\NewLeadCreatedNotification($alert, $simulation), 'new_lead_created');
@@ -2700,7 +2702,8 @@ class SimulateController extends Controller
                         $skip[] = 'user:' . $wantsAssigneeId;
                     }
                 }
-                if ($lead->wasRecentlyCreated) {
+                // M2 (André): lead aberta sem consultor também leva o aviso geral.
+                if ($lead->wasRecentlyCreated || ! $assignee) {
                     \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id, $skip);
                 }
                 try {
