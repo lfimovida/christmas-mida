@@ -132,9 +132,12 @@ class ProcessEmailController extends Controller
             Log::info('Ligação de caixa de email recusada no teste', ['user_id' => $user->id, 'kind' => $e->kind]);
 
             throw ValidationException::withMessages([
-                'password' => $e->isAuth()
-                    ? 'O servidor de email recusou a palavra-passe de ' . $email . '.'
-                    : 'Não foi possível ligar ao servidor de email (' . config('process_email.imap.host') . '). Tenta de novo dentro de instantes.',
+                'password' => match (true) {
+                    $e->isAuth() => 'O servidor de email recusou a palavra-passe de ' . $email . '.',
+                    // LF-100521: the guard did not even try (1 refused test an hour, or the managers' limit).
+                    $e->kind === MailboxException::THROTTLED => 'A palavra-passe não foi testada: ' . preg_replace('/^SMTP: /', '', $e->getMessage()),
+                    default => 'Não foi possível ligar ao servidor de email (' . config('process_email.imap.host') . '). Tenta de novo dentro de instantes.',
+                },
             ]);
         }
 

@@ -17,9 +17,10 @@ use Tests\TestCase;
 /**
  * LF-100521 (review round 2, MED-1) — a manager's account in MailLoginGuard is
  * her address plus the VERSION of her stored credentials: 1 refusal an hour
- * per version. The poller gives up at that one refusal; «ligar caixa» with a
- * new password is a new version, so the old password's refusal never blocks
- * the fix, and once she has linked the mailbox again the poller reads at once.
+ * per version. The poller gives up at that one refusal; «ligar caixa» tests
+ * under the link version of the stored one, so the stored password's refusal
+ * never blocks the fix, and once she has linked the mailbox again the poller
+ * reads at once. The link version has the cap of 1 too (round 3, NEW-2).
  */
 class MailLoginGuardCredentialVersionTest extends TestCase
 {
@@ -66,24 +67,40 @@ class MailLoginGuardCredentialVersionTest extends TestCase
         $this->assertSame(3, $this->imap->opens);
     }
 
-    public function test_a_refused_link_test_is_one_of_the_managers_two_slots(): void
+    /**
+     * Review round 3, NEW-2: «ligar caixa» has the account cap too (1 an hour
+     * per stored version). Retyping the same wrong password costs the
+     * managers' pool one slot, not two; the other managers keep the other.
+     */
+    public function test_retyping_a_wrong_password_in_ligar_caixa_costs_one_slot_not_two(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         $other = $this->staff('CreditManager', 'gc.outra@lfimovida.pt');
         $this->imap->account($gc->email, 'certa');
+        $this->imap->account($other->email, 'certa');
         $this->app->make(SmtpMailerFactory::class)->passwords = [$gc->email => 'certa', $other->email => 'certa'];
 
         $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'errada'])
             ->assertSessionHasErrors(['password' => 'O servidor de email recusou a palavra-passe de gc.teste@lfimovida.pt.']);
-        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'certa'])->assertSessionHasNoErrors();
-        $this->assertSame(2, $this->imap->opens, 'her typo does not lock her out of the fix');
+        $this->assertSame(1, $this->imap->opens);
 
-        // Her refused test still counts: one more refusal fills the managers' pool (2 an hour).
-        $this->imap->account($other->email, 'certa');
-        $this->actingAs($other)->post(route('process-email.connect'), ['password' => 'errada'])->assertSessionHasErrors('password');
+        // The same wrong password again: not tried, and she is told why.
+        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'errada'])->assertSessionHasErrors('password');
+        $this->assertStringContainsString('A palavra-passe não foi testada', (string) session('errors')->first('password'));
+        $this->assertStringContainsString('próxima tentativa às', (string) session('errors')->first('password'));
+        $this->assertSame(1, $this->imap->opens, 'twice the same wrong password = 1 refusal');
+        $this->assertCount(1, MailLoginGuard::failuresWithin(self::HOST, null, 'mailboxes'));
+
+        // The managers' second slot is still there: another manager links.
+        $this->actingAs($other)->post(route('process-email.connect'), ['password' => 'certa'])->assertSessionHasNoErrors();
+        $this->assertSame(2, $this->imap->opens);
+
+        // The trade-off: her right password waits for the hour too; then it links.
+        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'certa'])->assertSessionHasErrors('password');
+        $this->assertSame(2, $this->imap->opens);
+        $this->travel(61)->minutes();
+        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'certa'])->assertSessionHasNoErrors();
         $this->assertSame(3, $this->imap->opens);
-        $this->assertFalse(MailLoginGuard::allows(self::HOST, null, 'mailboxes'));
-        $this->actingAs($other)->post(route('process-email.connect'), ['password' => 'certa'])->assertSessionHasErrors('password');
-        $this->assertSame(3, $this->imap->opens, 'the pool is full: not tried');
+        $this->assertSame('certa', UserMailbox::where('user_id', $gc->id)->sole()->password);
     }
 }

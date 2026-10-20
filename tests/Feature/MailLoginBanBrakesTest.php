@@ -145,7 +145,7 @@ class MailLoginBanBrakesTest extends TestCase
         $this->assertFalse(MailLoginGuard::allows(self::HOST), 'host budget spent: nobody logs in for the rest of the hour');
         $this->withoutMiddleware($csrfOff)
             ->actingAs($b)->post(route('process-email.connect'), ['password' => 'errada'])->assertSessionHasErrors('password');
-        $this->assertStringContainsString('Não foi possível ligar', (string) session('errors')->first('password'));
+        $this->assertStringContainsString('A palavra-passe não foi testada', (string) session('errors')->first('password'));
         $this->assertSame(3, $this->failedLogins(), 'the managers\' pool is full: not even tried');
 
         // 6. The hourly autolink does not revive the rows with the refused password.

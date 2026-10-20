@@ -4,7 +4,6 @@ namespace App\Support;
 
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Sleep;
 use Illuminate\Support\Str;
@@ -36,9 +35,10 @@ use Illuminate\Support\Str;
  *    in this cache, renewed by credentialsChanged() when she links the
  *    mailbox again; never derived from the password): a new password starts
  *    a new count, while the old one stays capped. SMTP and IMAP share it.
- *    «ligar caixa» tests a password that is not stored yet: each test is its
- *    own version (withNewCredentials()), so it is never blocked by the
- *    refusal of the password it replaces; the managers' pool still bounds it.
+ *    «ligar caixa» tests a password that is not stored yet under the LINK
+ *    version of the stored one (withNewCredentials()): never blocked by the
+ *    stored password's refusal, and capped at 1 an hour itself, so retyping
+ *    a wrong password costs the managers' pool one slot, never two.
  *    The platform's account is host + username (its password is config).
  *
  * Reserve before login: under the per-host lock, a login takes a slot in its
@@ -72,6 +72,9 @@ use Illuminate\Support\Str;
  * check came after the login: since MAIL_HOST is the managers' host
  * (mail.lfimovida.pt), one manager's wrong password held back all platform
  * mail for up to an hour.
+ *
+ * State: in MailGuardStore (a store and tables of its own), which the
+ * `cache:clear` at container start does not touch (review round 3, NEW-1).
  *
  * Known limits: host and username are compared as trimmed lowercase strings
  * (a bare local part and the full address are two accounts; two spellings of
@@ -113,6 +116,9 @@ final class MailLoginGuard
 
     private const NO_LOCK = "\0no-lock";
 
+    /** How long a credential version is kept (renewed at every link); mail-guard:prune deletes it after. */
+    private const VERSION_DAYS = 400;
+
     /** The reason recorded on a send or a read that was not attempted. */
     public const REASON = 'limite de logins falhados no servidor de email atingido';
 
@@ -145,21 +151,25 @@ final class MailLoginGuard
             return;
         }
         try {
-            Cache::forever(self::versionKey($username), (string) Str::uuid());
+            MailGuardStore::cache()->put(self::versionKey($username), (string) Str::uuid(), now()->addDays(self::VERSION_DAYS));
         } catch (\Throwable) {
         }
     }
 
     /**
      * Runs $work (the «ligar caixa» test) with a password that is not stored
-     * yet: its logins count under a version of their own, so the refusal of
-     * the password it replaces does not block it.
+     * yet: its logins count under the LINK version of the stored one
+     * ('link:' + version), so the refusal of the stored password does not
+     * block it. Review round 3, NEW-2: that link version has the same cap of
+     * 1 an hour, so a manager retyping a wrong password spends at most one of
+     * the managers' two slots per stored version; the next test waits for
+     * the hour (or for a successful link, which renews the version).
      */
     public static function withNewCredentials(string $username, \Closure $work): mixed
     {
         $username = self::normalise($username);
         $previous = self::$pending[$username] ?? null;
-        self::$pending[$username] = 'new:' . Str::uuid();
+        self::$pending[$username] = 'link:' . self::storedVersion($username);
         try {
             return $work();
         } finally {
@@ -384,9 +394,9 @@ final class MailLoginGuard
         $host = self::normalise($host);
         try {
             foreach (array_keys(self::MAX_FAILURES_PER_POOL_PER_HOUR) as $pool) {
-                Cache::forget(self::poolKey($host, $pool));
+                MailGuardStore::cache()->forget(self::poolKey($host, $pool));
                 if (($account = self::accountKey($host, $username, $pool)) !== null) {
-                    Cache::forget($account);
+                    MailGuardStore::cache()->forget($account);
                 }
             }
         } catch (\Throwable) {
@@ -532,11 +542,13 @@ final class MailLoginGuard
 
     private static function credentialVersion(string $username): string
     {
-        if (isset(self::$pending[$username])) {
-            return self::$pending[$username];
-        }
+        return self::$pending[$username] ?? self::storedVersion($username);
+    }
+
+    private static function storedVersion(string $username): string
+    {
         try {
-            return (string) (Cache::get(self::versionKey($username)) ?? '0');
+            return (string) (MailGuardStore::cache()->get(self::versionKey($username)) ?? '0');
         } catch (\Throwable) {
             return '0';
         }
@@ -559,7 +571,7 @@ final class MailLoginGuard
     private static function entries(string $key, string $pool = self::POOL_MAILBOXES): array
     {
         try {
-            $stored = Cache::get($key, []);
+            $stored = MailGuardStore::cache()->get($key, []);
         } catch (\Throwable) {
             return [];
         }
@@ -590,7 +602,7 @@ final class MailLoginGuard
     private static function put(string $key, array $entries): void
     {
         try {
-            Cache::put($key, $entries, self::WINDOW_SECONDS);
+            MailGuardStore::cache()->put($key, $entries, self::WINDOW_SECONDS);
         } catch (\Throwable) {
             // a cache that is down cannot stop the email
         }
@@ -604,7 +616,7 @@ final class MailLoginGuard
     private static function withLock(string $host, int $seconds, \Closure $work): mixed
     {
         try {
-            return Cache::lock(self::KEY_PREFIX . $host . ':lock', 5)->block($seconds, $work);
+            return MailGuardStore::cache()->lock(self::KEY_PREFIX . $host . ':lock', 5)->block($seconds, $work);
         } catch (LockTimeoutException) {
             return self::NO_LOCK;
         } catch (\Throwable $e) {

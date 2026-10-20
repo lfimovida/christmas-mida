@@ -364,7 +364,7 @@ class MailLoginGuardPerAccountTest extends TestCase
         $imap = new FakeMailboxConnector();
         $imap->account('a@example.invalid', 'certa');
         $guardedImap = new GuardedMailboxConnector($imap);
-        $held = Cache::lock('mail:login-failures:mail.example.invalid:lock', 600);
+        $held = \App\Support\MailGuardStore::cache()->lock('mail:login-failures:mail.example.invalid:lock', 600);
         $this->assertTrue($held->get(), 'another process holds the lock');
 
         try {

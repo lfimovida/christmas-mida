@@ -502,8 +502,16 @@ class RgpdRetentionInventoryTest extends TestCase
      */
     private const MIDA_REUNIOES = 'reuniões da Mida (LF-100512): retenção própria pelo mida-meetings:purge diário — gravação 30 d, transcrição/eventos/participantes/link 90 d; a ata é o registo de negócio da reunião e fica enquanto a reunião existir (apagada só à mão)';
 
+    private const MAIL_GUARD = 'travão de logins de email (LF-100521): só o host e hashes sha256 dos utilizadores, horas e ids aleatórios; expira (1 h / 400 dias) e o mail-guard:prune diário apaga';
+
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
+        // LF-100521 — o travão de logins de email e o disjuntor (MailGuardStore):
+        // chaves com o host e sha256 dos utilizadores, valores com horas, ids
+        // aleatórios e nomes de pool; nenhum endereço. Linhas expiradas saem
+        // pelo mail-guard:prune diário (contagens 1 h, versões 400 dias).
+        'mail_guard_state'                    => self::MAIL_GUARD,
+        'mail_guard_locks'                    => self::MAIL_GUARD,
         // LF-1437 — releases dos modelos 3D da Mida: metadados dos ficheiros GLB,
         // configuração da cena e notas/motivos da equipa sobre a versão.
         'mida_visual_releases'                => self::MIDA_VISUAL,
