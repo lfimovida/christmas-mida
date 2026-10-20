@@ -131,4 +131,51 @@ class ProcessEmailSuperAdminMailboxTest extends TestCase
         $migration->up();
         $this->assertNull(GeneralSetting::where('key', ProcessEmailAccess::SETTING_KEY)->first());
     }
+
+    private function storedEmail(User $owner, ?Proposal $proposal, string $subject): ProcessEmail
+    {
+        $messageId = uniqid('s', true) . '@banco.test';
+
+        return ProcessEmail::create([
+            'proposal_id' => $proposal?->id, 'user_id' => $owner->id, 'direction' => 'in', 'folder' => 'INBOX',
+            'message_id' => $messageId, 'message_id_hash' => ProcessEmail::hashMessageId($messageId),
+            'from_email' => 'gestor@bpi.test', 'subject' => $subject, 'body_text' => 'texto', 'matched_by' => $proposal ? 'token' : null,
+            'sent_at' => now(),
+        ]);
+    }
+
+    /** Revisão de #649 (LOW): quem passa de gestor a SuperAdmin deixa de ver os emails já ligados a processos. */
+    public function test_a_manager_who_becomes_superadmin_no_longer_sees_his_process_emails(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '5002');
+        $this->connectMailbox($this->gc);
+        $linked = $this->storedEmail($this->gc, $proposal, '[LF-5002] FINE');
+        $own = $this->storedEmail($this->gc, null, 'Pessoal');
+        $this->processEmailRoles(['CEO', 'CreditTeamManager', 'SuperAdmin']);
+        $this->assertSame(2, ProcessEmailAccess::ownEmails($this->gc)->count(), 'âncora: a gestora vê os dois');
+
+        $this->gc->syncRoles(['SuperAdmin']);
+        $this->gc->unsetRelation('roles');
+
+        $this->assertSame([$own->id], ProcessEmailAccess::ownEmails($this->gc)->pluck('id')->all());
+        $this->assertSame(1, \App\Http\Controllers\ProcessEmailController::unreadCount($this->gc), 'o número do envelope bate com a lista');
+        $this->actingAs($this->gc)->get(route('process-email.inbox', ['email' => $linked->id]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('selected', null));
+    }
+
+    /** Revisão de #649 (LOW): o SuperAdmin na lista não abre os processos a um segundo cargo que lá não está. */
+    public function test_a_second_role_outside_the_list_gets_no_process_email(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '5003');
+        $this->gc->assignRole('SuperAdmin');
+        $this->gc->unsetRelation('roles');
+
+        $this->assertTrue(ProcessEmailAccess::canUseMailbox($this->gc), 'a caixa dele, pelo SuperAdmin');
+        $this->assertFalse(ProcessEmailAccess::allows($this->gc, $proposal), 'a Gestora não está na lista por omissão');
+        $this->assertSame(0, ProcessEmailAccess::scopeProposals(Proposal::query(), $this->gc)->count());
+
+        $this->processEmailRoles(['CEO', 'CreditTeamManager', 'SuperAdmin']);
+        $this->assertTrue(ProcessEmailAccess::allows($this->gc, $proposal), 'âncora: com a Gestora na lista, volta');
+    }
 }

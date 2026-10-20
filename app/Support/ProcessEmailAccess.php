@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\GeneralSetting;
+use App\Models\ProcessEmail;
 use App\Models\Proposal;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -143,10 +144,34 @@ final class ProcessEmailAccess
             && $user->hasAnyRole(self::PROCESS_ROLES);
     }
 
+    /**
+     * O lado do processo, com a definição: a regra de processo E um cargo de
+     * crédito que esteja na lista. Revisão de #649: com [CreditTeamManager,
+     * SuperAdmin] e a lista por omissão (CEO + SuperAdmin), roleVisible() dava
+     * true pelo SuperAdmin e abria os processos à Gestora, que não está na lista.
+     */
+    public static function processVisible(?User $user): bool
+    {
+        return self::processEligible($user)
+            && $user->hasAnyRole(array_values(array_intersect(self::visibleRoles(), self::PROCESS_ROLES)));
+    }
+
+    /**
+     * Os emails da caixa DELE na página Email. Quem não tem o lado do processo
+     * (o SuperAdmin, ou quem passou de gestor a SuperAdmin) não vê os que já
+     * estão ligados a um processo — nem abre, descarrega ou reencaminha.
+     */
+    public static function ownEmails(User $user): Builder
+    {
+        $query = ProcessEmail::where('user_id', $user->id)->whereNull('purged_at');
+
+        return self::processVisible($user) ? $query : $query->whereNull('proposal_id');
+    }
+
     /** Vê o fio de emails deste processo e pode responder nele. */
     public static function allows(?User $user, ?Proposal $proposal): bool
     {
-        if (! $proposal || ! self::canUseMailbox($user) || ! self::processEligible($user) || (int) $proposal->business_sector_id !== 2) {
+        if (! $proposal || ! self::canUseMailbox($user) || ! self::processVisible($user) || (int) $proposal->business_sector_id !== 2) {
             return false;
         }
 
@@ -164,7 +189,7 @@ final class ProcessEmailAccess
     {
         $query->where('business_sector_id', 2);
 
-        if (! self::canUseMailbox($user) || ! self::processEligible($user)) {
+        if (! self::canUseMailbox($user) || ! self::processVisible($user)) {
             return $query->whereRaw('1 = 0');
         }
 

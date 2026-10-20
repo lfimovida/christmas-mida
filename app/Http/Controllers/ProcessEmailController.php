@@ -560,10 +560,9 @@ class ProcessEmailController extends Controller
      */
     public static function unreadCount(User $user): int
     {
-        return ProcessEmail::where('user_id', $user->id)
+        return ProcessEmailAccess::ownEmails($user)
             ->where('direction', ProcessEmail::DIRECTION_IN)
             ->whereNull('read_at')
-            ->whereNull('purged_at')
             ->count();
     }
 
