@@ -105,9 +105,10 @@ export default function WelcomePage() {
                         </div>
                         <div className="flex flex-col items-center gap-y-3 sm:gap-y-4 md:gap-y-5 lg:gap-y-6 px-4 sm:px-6 md:px-0 pb-4 sm:pb-6 md:pb-8 lg:pb-10 xl:pb-12">
                             {/* LF-100369 G1 — a página inicial não dizia o que a L&F
-                                faz (logótipo, assinatura e um botão; nenhum h1). */}
+                                faz (logótipo, assinatura e um botão; nenhum h1).
+                                Hotfix 12.1 (André, 20/10): a frase longa passou a curta. */}
                             <h1 className="max-w-3xl text-center text-white font-bold text-lg sm:text-2xl md:text-3xl leading-snug text-balance">
-                                Seguros de vida, saúde e acidentes pessoais, crédito habitação e imobiliário: simula, compara e fala com um consultor L&F.
+                                Seguros, crédito habitação e imobiliário.
                             </h1>
                             <div className="flex flex-wrap items-center justify-center gap-x-1.5 sm:gap-x-2 md:gap-x-3 lg:gap-x-4 text-white text-xs sm:text-sm md:text-base lg:text-lg font-medium uppercase">
                                 <span className="whitespace-nowrap">FELICIDADE</span>

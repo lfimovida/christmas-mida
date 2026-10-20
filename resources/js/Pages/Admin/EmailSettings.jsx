@@ -14,6 +14,7 @@ import {
     isFiltering,
     isCategoryOpen,
     isTypeOpen,
+    categoryOf,
 } from "@/lib/emailSettingsExpanded";
 import { handleToast } from "@/Components/toast";
 import { reachesFormEmail, keepClientRecipient, keepClientRecipients } from "@/lib/emailSettingsClientFacing";
@@ -458,15 +459,16 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         const matchesSearch =
             type.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
             type.description?.toLowerCase().includes(searchTerm.toLowerCase());
-        const matchesCategory = selectedCategory === "all" || type.category === selectedCategory;
+        const matchesCategory = selectedCategory === "all" || categoryOf(type.category) === selectedCategory;
         return matchesSearch && matchesCategory;
     });
 
     const groupedTypes = filteredTypes.reduce((acc, type) => {
-        if (!acc[type.category]) {
-            acc[type.category] = [];
+        const category = categoryOf(type.category);
+        if (!acc[category]) {
+            acc[category] = [];
         }
-        acc[type.category].push(type);
+        acc[category].push(type);
         return acc;
     }, {});
 
@@ -478,6 +480,8 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             real_estate: "Imobiliário",
             policies: "Apólices",
             commissions: "Comissões",
+            academy: "Academia",
+            reminders: "Lembretes",
             system: "Sistema",
             general: "Geral",
         };
@@ -526,10 +530,10 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                 <select
                                     value={selectedCategory}
                                     onChange={(e) => setSelectedCategory(e.target.value)}
-                                    className={cn(fieldClass(), "pr-10")}
+                                    className={cn(fieldClass(), "pr-10 md:w-64")}
                                 >
                                     <option value="all">Todas as Categorias</option>
-                                    {categories.map((cat) => (
+                                    {[...new Set(categories.map(categoryOf))].map((cat) => (
                                         <option key={cat} value={cat}>
                                             {getCategoryLabel(cat)}
                                         </option>
@@ -542,7 +546,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                         <div className="space-y-4">
                             {Object.keys(groupedTypes).map((category) => (
                                 <div key={category} className="bg-white rounded-lg shadow-sm overflow-hidden">
-                                    <Button variant="dark" size="lg" className="w-full text-left flex justify-between disabled:cursor-default disabled:opacity-100"
+                                    <Button variant="dark" size="lg" className="w-full rounded-none text-left flex justify-between disabled:cursor-default disabled:opacity-100"
                                         onClick={() => toggleCategory(category)}
                                         disabled={filtering}
                                     >

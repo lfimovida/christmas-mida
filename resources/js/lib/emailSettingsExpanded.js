@@ -4,6 +4,14 @@
 // Enquanto se pesquisa ou se filtra por categoria, o que corresponde aparece
 // expandido (como antes); ao limpar volta ao estado colapsado.
 
+// Hotfix 12.1 — uma migração antiga (2026_02_24) gravou «policy» num tipo,
+// as outras usam «policies»: a página mostrava duas caixas de Apólices.
+// Junta-as aqui, sem mexer nos dados.
+const CATEGORY_ALIASES = { policy: "policies" };
+
+/** A categoria com que o tipo é agrupado e filtrado na página. */
+export const categoryOf = (category) => CATEGORY_ALIASES[category] ?? category;
+
 /** Estado inicial: nenhuma categoria nem tipo expandidos. */
 export const initialExpanded = () => ({ categories: {}, types: {} });
 
@@ -40,7 +48,7 @@ export const isTypeOpen = (state, typeId, filtering) =>
 export const initialExpandedFor = (types, needsAttention) =>
     types.filter(needsAttention).reduce(
         (state, t) => ({
-            categories: { ...state.categories, [t.category]: true },
+            categories: { ...state.categories, [categoryOf(t.category)]: true },
             types: { ...state.types, [t.id]: true },
         }),
         initialExpanded()
