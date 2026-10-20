@@ -659,6 +659,29 @@ class RgpdRetentionInventoryTest extends TestCase
     }
 
     /**
+     * LF-100522: a classificação de uma coluna dada como «expurgada (método)» é
+     * verificada contra o serviço — o método existe e escreve mesmo essa coluna.
+     * Sem isto, voltar o texto a «mantida» (ou deixar o texto a mentir) passava.
+     */
+    public function test_a_column_classified_as_purged_by_a_method_is_written_by_that_method(): void
+    {
+        $source = file_get_contents(app_path('Services/RgpdConsentWithdrawalService.php'));
+        $checked = 0;
+
+        foreach (['proposals.bank_choice_scenario_fingerprint', 'proposals.bank_selected_scenario_fingerprint'] as $entry) {
+            $text = self::FREE_TEXT_COLUMNS[$entry] ?? '';
+            $this->assertMatchesRegularExpression('/^expurgada \((\w+)/', $text, "`{$entry}` tem de estar classificada como expurgada.");
+            preg_match('/^expurgada \((\w+)/', $text, $m);
+            $this->assertSame(1, preg_match('/function ' . $m[1] . '\(.*?\n    }\n/s', $source, $body), "O método {$m[1]} não existe.");
+            [, $column] = explode('.', $entry, 2);
+            $this->assertStringContainsString("'{$column}'", $body[0], "{$m[1]} não escreve `{$column}`.");
+            $checked++;
+        }
+
+        $this->assertSame(2, $checked);
+    }
+
+    /**
      * A classificação por coluna não pode ficar a mentir: uma coluna dada como
      * expurgada tem de pertencer a uma tabela que o serviço alcança, e uma
      * coluna/tabela que já não existe sai da lista.

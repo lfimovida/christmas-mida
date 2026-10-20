@@ -11,6 +11,7 @@ use App\Models\ProposalStatus;
 use App\Models\User;
 use App\Services\SimulationMapService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -591,6 +592,27 @@ class BankChoiceScenariosTest extends TestCase
         $this->assertSame($expected, $fresh->bank_choice_scenario_fingerprint);
         $this->assertSame($expected, $fresh->bank_selected_scenario_fingerprint);
         $this->assertSame('type:fixa', $typed->fresh()->bank_choice_scenario_fingerprint);
+    }
+
+    public function test_the_migration_rewrites_every_row_across_several_pages(): void
+    {
+        $now = now();
+        $status = new ProposalStatus();
+        $status->forceFill(['slug' => 'mig-test', 'name' => 'Mig', 'business_sector_id' => 2])->save();
+        for ($i = 1; $i <= 11; $i++) {
+            DB::table('proposals')->insert([
+                'business_sector_id' => 2, 'proposal_status_id' => $status->id, 'stage' => 'x', 'priority' => 'media', 'number' => 'MIG-' . $i,
+                'bank_choice_scenario_fingerprint' => 'name:Cliente ' . $i,
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+        }
+
+        $migration = require base_path('database/migrations/2026_10_20_120000_hash_name_scenario_fingerprints_on_proposals.php');
+        $migration->chunk = 3;
+        $migration->up();
+
+        $this->assertSame(0, DB::table('proposals')->where('number', 'like', 'MIG-%')->where('bank_choice_scenario_fingerprint', 'like', 'name:%')->count());
+        $this->assertSame(11, DB::table('proposals')->where('number', 'like', 'MIG-%')->where('bank_choice_scenario_fingerprint', 'like', 'name#%')->count());
     }
 
     public function test_the_sent_scenario_still_there_is_shown_normally(): void

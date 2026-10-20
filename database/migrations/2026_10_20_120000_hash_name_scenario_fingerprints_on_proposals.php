@@ -15,17 +15,23 @@ use Illuminate\Support\Facades\DB;
  */
 return new class extends Migration
 {
+    /** Rows per page; a property so a test can force several pages cheaply. */
+    public int $chunk = 1000;
+
     public function up(): void
     {
         foreach (['bank_choice_scenario_fingerprint', 'bank_selected_scenario_fingerprint'] as $column) {
             DB::table('proposals')
                 ->where($column, 'like', 'name:%')
                 ->select(['id', $column])
-                ->orderBy('id')
-                ->each(function ($row) use ($column) {
-                    DB::table('proposals')->where('id', $row->id)->update([
-                        $column => 'name#' . hash('sha256', trim(substr((string) $row->{$column}, 5))),
-                    ]);
+                // By id, not by offset: each page rewrites the column the query
+                // filters on, so offset paging (each()) would skip every other page.
+                ->chunkById($this->chunk, function ($rows) use ($column) {
+                    foreach ($rows as $row) {
+                        DB::table('proposals')->where('id', $row->id)->update([
+                            $column => 'name#' . hash('sha256', trim(substr((string) $row->{$column}, 5))),
+                        ]);
+                    }
                 });
         }
     }
