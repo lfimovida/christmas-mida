@@ -26,16 +26,13 @@ class MailGuardStoreTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        // As in production: the default cache and the guard's store are both database stores.
+        // As in production: the default cache and the guard's store as config/cache.php
+        // defines them (tests/TestCase.php swaps the guard's store for an array one).
+        $stores = (require base_path('config/cache.php'))['stores'];
         config([
             'cache.default' => 'database',
-            'cache.stores.mail_guard' => [
-                'driver' => 'database',
-                'connection' => null,
-                'table' => 'mail_guard_state',
-                'lock_connection' => null,
-                'lock_table' => 'mail_guard_locks',
-            ],
+            'cache.stores.database' => $stores['database'],
+            'cache.stores.mail_guard' => $stores['mail_guard'],
             'mail.default' => 'smtp',
             'mail.mailers.smtp.host' => self::HOST,
             'mail.mailers.smtp.username' => 'noreply@example.invalid',
@@ -67,6 +64,7 @@ class MailGuardStoreTest extends TestCase
         $this->assertCount(3, MailLoginGuard::failuresWithin(self::HOST));
         $this->assertSame(0, DB::table('cache')->count(), 'cache:clear did run on the default store');
         $this->assertGreaterThan(0, DB::table('mail_guard_state')->count());
+        $this->assertSame('mail_guard_state', config('cache.stores.mail_guard.table'), 'the real config, not a copy');
     }
 
     public function test_a_credential_version_survives_cache_clear_and_old_rows_are_pruned(): void
