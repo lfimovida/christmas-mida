@@ -32,9 +32,14 @@ export default function LoginInput({
                     {label}
                 </label>
             )}
+            {/* Hotfix 12.1 — o anel de foco do campo partilhado (fieldClass)
+                desenhava uma pílula dentro da caixa branca. O anel passa para a
+                caixa inteira (ícone incluído) e o campo de dentro fica sem anel;
+                o botão do olho mantém o seu, por isso `has-[input:focus]` e não
+                `focus-within`. */}
             <div
                 className={
-                    "w-full inline-flex items-center bg-white rounded-2xl " +
+                    "w-full inline-flex items-center bg-white rounded-2xl has-[input:focus]:ring-2 has-[input:focus]:ring-accent " +
                     errorClasses
                 }
             >
@@ -51,7 +56,7 @@ export default function LoginInput({
                     type={inputType}
                     name={name}
                     value={value}
-                    className={"w-full border-none bg-white"}
+                    className={"w-full border-none bg-white focus:ring-0"}
                     autoComplete={autoComplete}
                     onChange={onChangeCallback}
                     aria-invalid={hasErrorMessage ? true : undefined}

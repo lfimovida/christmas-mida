@@ -157,3 +157,22 @@ test("helpers: estado independente por categoria e por tipo", () => {
     assert.equal(isFiltering("x", "all"), true);
     assert.equal(isFiltering("", "leads"), true);
 });
+
+// Hotfix 12.1 — «policy» (migração antiga) e «policies» eram duas caixas, e
+// academy/reminders apareciam com a chave crua.
+test("policy e policies são uma só caixa «Apólices»; academy e reminders têm nome", () => {
+    const root = render(
+        React.createElement(Page, {
+            ...props,
+            notificationTypes: [type(11, "policy", "P1"), type(12, "policies", "P2"), type(13, "academy", "A1"), type(14, "reminders", "R1")],
+            categories: ["academy", "policies", "policy", "reminders"],
+        })
+    );
+    assert.equal(button(root, "Apólices").length, 1, "uma só categoria de apólices");
+    assert.equal(all(root, (n) => n.type === "option" && text(n) === "Apólices").length, 1, "uma só opção no filtro");
+    assert.equal(button(root, "Academia").length, 1);
+    assert.equal(button(root, "Lembretes").length, 1);
+    assert.equal(button(root, "academy").length, 0, "sem a chave crua");
+    click(button(root, "Apólices")[0]);
+    assert.equal(button(root, "Destinatários").length, 2, "os dois tipos dentro da mesma caixa");
+});
