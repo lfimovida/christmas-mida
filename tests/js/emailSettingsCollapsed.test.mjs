@@ -170,6 +170,7 @@ test("policy e policies são uma só caixa «Apólices»; academy e reminders t�
     );
     assert.equal(button(root, "Apólices").length, 1, "uma só categoria de apólices");
     assert.equal(all(root, (n) => n.type === "option" && text(n) === "Apólices").length, 1, "uma só opção no filtro");
+    assert.equal(all(root, (n) => n.type === "option" && n.props?.value === "policy").length, 0, "sem a opção crua «policy» (vazia ao escolher)");
     assert.equal(button(root, "Academia").length, 1);
     assert.equal(button(root, "Lembretes").length, 1);
     assert.equal(button(root, "academy").length, 0, "sem a chave crua");
