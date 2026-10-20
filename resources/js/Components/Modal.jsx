@@ -8,10 +8,32 @@ import { cn } from '@/lib/utils';
 // `fixed inset-0` feitos à mão fora dos primitivos.
 //
 // • `labelledBy`: id do título, para o diálogo ter nome (aria-labelledby);
-// • `onEscape`: o que o Esc (ou o clique fora) faz num modal não fechável;
+// • `onEscape`: o que o Esc faz num modal não fechável. Um clique fora não faz
+//   nada nesse modal: o Headless UI chama o mesmo `onClose` para os dois, e um
+//   toque por engano no fundo escuro (comum no telemóvel) não pode valer como
+//   resposta — no ContactPreferenceModal gravava «não quero ser contactado».;
 // • `initialFocus`: ref do elemento que recebe o foco ao abrir;
 // • `panelClassName`: largura/padding/altura do painel, se o conteúdo precisar.
 // Com `prefers-reduced-motion` não há animação (motion-reduce:).
+/**
+ * O Headless UI chama `onClose` tanto no Esc como no clique fora. Num modal
+ * fechável os dois fecham. Num modal NÃO fechável o clique fora é ignorado e
+ * só o Esc corre `onEscape` (pelo teclado, onde se distinguem).
+ */
+export function modalCloseHandlers({ closeable, onClose, onEscape }) {
+    return {
+        onDialogClose: () => {
+            if (closeable) onClose();
+        },
+        onKeyDown: (e) => {
+            if (!closeable && onEscape && e.key === 'Escape') {
+                e.preventDefault();
+                onEscape();
+            }
+        },
+    };
+}
+
 export default function Modal({
     children,
     show = false,
@@ -35,13 +57,7 @@ export default function Modal({
         if (describedBy) el.setAttribute('aria-describedby', describedBy);
     };
 
-    const close = () => {
-        if (closeable) {
-            onClose();
-        } else if (onEscape) {
-            onEscape();
-        }
-    };
+    const { onDialogClose: close, onKeyDown } = modalCloseHandlers({ closeable, onClose, onEscape });
 
     const maxWidthClass = {
         sm: 'sm:max-w-sm',
@@ -65,6 +81,7 @@ export default function Modal({
                 initialFocus={initialFocus}
                 className={cn('fixed inset-0 flex overflow-y-auto px-4 py-6 sm:px-0', zIndex)}
                 onClose={close}
+                onKeyDown={onKeyDown}
             >
                 <TransitionChild
                     enter="ease-out duration-300 motion-reduce:duration-0"
