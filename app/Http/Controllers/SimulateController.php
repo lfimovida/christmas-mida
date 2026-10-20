@@ -2049,7 +2049,16 @@ class SimulateController extends Controller
 
             return $simulation;
         } catch (\Exception $e) {
-            Log::error("Error saving simulation: " . $e->getMessage());
+            // LF-100153 — a mensagem de uma QueryException traz o SQL com os
+            // bindings lá dentro: o email, o telefone e o form_data inteiro
+            // (NIF, data de nascimento, respostas de saúde). A exceção vai no
+            // contexto e o RedactClientData (em todos os canais) escreve dela
+            // a classe, o SQLSTATE e o SQL com `?`, sem os valores.
+            Log::error('Error saving simulation', [
+                'simulation_type' => $simulationType,
+                'is_public' => (bool) $isPublic,
+                'exception' => $e,
+            ]);
             // Don't throw - simulation should still work even if saving fails
             return null;
         }

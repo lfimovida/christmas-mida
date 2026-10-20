@@ -36,6 +36,22 @@ class AppServiceProvider extends ServiceProvider
             \App\Notifications\Channels\GcFallbackMailChannel::class,
         );
 
+        // LF-100153 — tudo o que vai para o log passa pelo RedactClientData,
+        // em todos os canais (o NIF, o email e os valores do SQL de uma
+        // QueryException não chegam ao laravel.log nem ao canal `sentry`).
+        // `extend`, como o mail.manager abaixo: vale também se o `log` já tiver
+        // sido resolvido antes deste provider — e nesse caso a fachada Log
+        // guardou o antigo, por isso esquece-o (medido: sem isto, Log::error()
+        // continuava a escrever pelo LogManager sem o processador).
+        $this->app->extend('log', function ($manager, $app) {
+            if ($manager instanceof \App\Logging\RedactingLogManager) {
+                return $manager;
+            }
+            \Illuminate\Support\Facades\Log::clearResolvedInstance('log');
+
+            return \App\Logging\RedactingLogManager::replacing($manager, $app);
+        });
+
         // LF-100506 — disjuntor do servidor de email: o MailManager passa a
         // envolver o transporte de cada mailer configurado (BreakerMailManager).
         // `extend` e não `singleton`: o MailServiceProvider é diferido e, ao
