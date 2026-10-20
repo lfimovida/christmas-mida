@@ -262,4 +262,67 @@ class AtRiskOwnerSeesOwnClientTest extends TestCase
         $this->assertTrue($raw['ok'], $raw['content'] ?? '');
         $this->assertSame(1, json_decode($raw['content'], true)['total_matching']);
     }
+
+    /** Uma apólice da plataforma com o cliente nas colunas que o payload serializa. */
+    private function platformPolicy(User $owner, string $number, string $holder, string $nif): \App\Models\Policy
+    {
+        \App\Models\BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
+        $type = \App\Models\InsuranceType::firstWhere('slug', 'vida-353')
+            ?? \App\Models\InsuranceType::forceCreate([
+                'business_sector_id' => 1, 'name' => 'Vida 353', 'slug' => 'vida-353', 'rv_code' => 'V3',
+            ]);
+        $active = \App\Models\PolicyStatus::firstWhere('slug', 'active')
+            ?? \App\Models\PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
+
+        return \App\Models\Policy::create([
+            'number' => $number,
+            'start_date' => now()->subMonth()->toDateString(),
+            'is_reactivated' => false,
+            'base_api' => 100,
+            'complementary_api' => 0,
+            'holder_name' => $holder,
+            'taxpayer_number' => $nif,
+            'insurance_type_id' => $type->id,
+            'policy_status_id' => $active->id,
+            'user_id' => $owner->id,
+        ]);
+    }
+
+    /**
+     * O mesmo dono decide o detalhe da apólice e a lista «Rever Propostas →
+     * Apólices»: o Coordenador recebe o cliente da sua apólice, não o da
+     * apólice da equipa. O contacto do detalhe continua fora do cargo.
+     */
+    public function test_detalhe_e_lista_de_apolices_seguem_o_mesmo_dono(): void
+    {
+        $coord = $this->user('Coordinator');
+        $this->other->forceFill(['supervisor_id' => $coord->id])->save();
+        $own = $this->platformPolicy($coord, '07/353001', self::OWN_HOLDER, self::OWN_NIF);
+        $team = $this->platformPolicy($this->other, '07/353002', self::OTHER_HOLDER, self::OTHER_NIF);
+
+        $detail = fn (\App\Models\Policy $p) => $this->actingAs($coord)
+            ->get(route('proposal.review-policy', ['id' => $p->id]))
+            ->assertOk()->viewData('page')['props'];
+
+        $ownProps = $detail($own);
+        $this->assertSame(self::OWN_HOLDER, $ownProps['policy']['holder_name'], 'o dono recebe o seu cliente');
+        $this->assertSame(self::OWN_NIF, $ownProps['policy']['taxpayer_number']);
+        $this->assertNull($ownProps['clientContact'], 'o contacto continua fora do cargo');
+
+        $teamProps = $detail($team);
+        $this->assertSame($team->id, $teamProps['policy']['id'], 'âncora: a apólice da equipa abre');
+        $this->assertNull($teamProps['policy']['holder_name']);
+        $this->assertNull($teamProps['policy']['taxpayer_number']);
+
+        $rows = collect($this->actingAs($coord)
+            ->get(route('proposal.review', ['view' => 'policies', 'search' => '07/353']))
+            ->assertOk()->viewData('page')['props']['policies']);
+        $ownRow = $rows->firstWhere('number', '07/353001');
+        $teamRow = $rows->firstWhere('number', '07/353002');
+        $this->assertIsArray($ownRow, 'âncora: a apólice própria está na lista');
+        $this->assertIsArray($teamRow, 'âncora: a apólice da equipa está na lista');
+        $this->assertSame(self::OWN_HOLDER, $ownRow['holder_name']);
+        $this->assertNull($teamRow['holder_name']);
+        $this->assertNull($teamRow['taxpayer_number']);
+    }
 }
