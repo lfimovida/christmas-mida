@@ -287,6 +287,47 @@ class OrganogramaReadAccessTest extends TestCase
         }
     }
 
+    /** @return array<string, array{string, string, string}> */
+    public static function secondRoleCases(): array
+    {
+        return [
+            // Um segundo papel que NÃO lê o organograma não alarga nada.
+            'Consultor + Super Gestor de Crédito' => ['Consultant', 'CreditManager', VisibilityScope::OWN_STRUCTURE],
+            'Super Gestor de Crédito + Consultor' => ['CreditManager', 'Consultant', VisibilityScope::OWN_STRUCTURE],
+            'Formando + Formador' => ['Trainee', 'Trainer', VisibilityScope::OWN_STRUCTURE],
+            // Um que lê com a rede inteira alarga (união de papéis).
+            'Consultor + Coordenador' => ['Consultant', 'Coordinator', VisibilityScope::WHOLE_NETWORK],
+        ];
+    }
+
+    /**
+     * LF-100195 (revisão) — o âmbito só é alargado por papéis que leem o
+     * organograma (OrganogramaAccess::roles() como $wideningRoles).
+     *
+     * @dataProvider secondRoleCases
+     */
+    public function test_only_a_second_role_that_reads_widens_the_scope(string $first, string $second, string $scope): void
+    {
+        $de = $this->userWithRole('TeamDirector');
+        $viewer = $this->userWithRole($first);
+        $viewer->assignRole($second);
+        $viewer->forceFill(['supervisor_id' => $de->id])->save();
+        $other = $this->userWithRole('TeamDirector');
+
+        $this->visit(User::find($viewer->id))->assertOk()->assertInertia(function (Assert $page) use ($scope, $other) {
+            $props = $page->toArray()['props'];
+            $this->assertSame($scope, $props['scope']);
+            $ids = collect($props['tree'])->pluck('id')->merge(collect($props['unlinked'])->pluck('id'));
+            if ($scope === VisibilityScope::OWN_STRUCTURE) {
+                $this->assertSame([], $props['unlinked']);
+                $this->assertNotContains($other->id, $ids->all());
+            } else {
+                $this->assertContains($this->unlinked->id, collect($props['unlinked'])->pluck('id')->all());
+                $this->assertContains($other->id, $ids->all());
+            }
+        });
+    }
+
     /** A definição manda: o Consultor em `rede_inteira` vê a rede toda. */
     public function test_switching_the_consultant_setting_to_whole_network_gives_the_whole_tree(): void
     {
