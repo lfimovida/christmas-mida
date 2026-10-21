@@ -215,8 +215,29 @@ final class MailLoginGuard
                 if (self::blockedUntil($host, $username, $pool) !== null) {
                     return 'wait';
                 }
+                // Review round 8: a slot that is not stored is not a slot. Every
+                // key is read first (an unreadable one refuses, fail closed) and
+                // a write that fails takes back the ones already written: a
+                // login that goes ahead without its slot would be refused
+                // without being counted.
+                $read = [];
                 foreach ($keys as $key) {
-                    self::put($key, [...self::entries($key), ['at' => now()->toIso8601String(), 'id' => $id, 'flight' => true, 'pool' => $pool]]);
+                    $read[$key] = self::entries($key);
+                    if (self::isUnread($read[$key])) {
+                        return 'full';
+                    }
+                }
+                $written = [];
+                foreach ($keys as $key) {
+                    if (! self::put($key, [...$read[$key], ['at' => now()->toIso8601String(), 'id' => $id, 'flight' => true, 'pool' => $pool]])) {
+                        foreach ($written as $done) {
+                            self::put($done, $read[$done]);
+                        }
+                        Log::error('Email: login não tentado; o estado dos logins não ficou gravado.', ['host' => $host, 'pool' => $pool]);
+
+                        return 'full';
+                    }
+                    $written[] = $key;
                 }
 
                 return 'ok';
@@ -623,18 +644,31 @@ final class MailLoginGuard
         return $entries;
     }
 
-    private static function put(string $key, array $entries): void
+    /** Whether these entries are the fail-closed stand-in for a key that could not be read. */
+    private static function isUnread(array $entries): bool
     {
         foreach ($entries as $entry) {
             if (! empty($entry['unread'])) {
-                // The read of this key failed: what we hold is not its state.
-                return;
+                return true;
             }
         }
+
+        return false;
+    }
+
+    /** False when nothing was written: the key was unreadable, or the write failed. */
+    private static function put(string $key, array $entries): bool
+    {
+        if (self::isUnread($entries)) {
+            // The read of this key failed: what we hold is not its state.
+            return false;
+        }
         try {
-            MailGuardStore::cache()->put($key, $entries, self::WINDOW_SECONDS);
-        } catch (\Throwable) {
-            // a cache that is down cannot stop the email
+            return MailGuardStore::cache()->put($key, $entries, self::WINDOW_SECONDS) !== false;
+        } catch (\Throwable $e) {
+            Log::error('Email: estado dos logins não gravado.', ['exception' => get_class($e)]);
+
+            return false;
         }
     }
 
