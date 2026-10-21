@@ -13,12 +13,14 @@ class AcademyQuizAttemptAnswer extends Model
         'attempt_id',
         'question_id',
         'selected_option_id',
+        'selected_option_ids',
         'text_answer',
         'is_correct',
         'pontuacao_obtida',
     ];
 
     protected $casts = [
+        'selected_option_ids' => 'array',
         'is_correct' => 'boolean',
         'pontuacao_obtida' => 'decimal:2',
     ];
