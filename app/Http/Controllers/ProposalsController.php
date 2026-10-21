@@ -1273,7 +1273,9 @@ class ProposalsController extends Controller
         // with a company-wide list of every eligible user's id, name and EMAIL
         // in the props. The rule is enforced in ProcessAssignmentService (the
         // POST goes through it too); this line only mirrors it.
-        $canReassign = ProcessAssignmentService::canReassign($user);
+        // LF-100264 — and only on a proposal inside his EDIT team: a DE now
+        // opens second-level proposals (VIEW) but does not move them.
+        $canReassign = ProcessAssignmentService::canReassignProposal($user, $proposal);
 
         // Get list of assignable users (only if user can reassign)
         $assignableUsers = [];
@@ -2473,6 +2475,12 @@ class ProposalsController extends Controller
 
         // Only insurance proposals (business_sector_id = 1)
         $proposal = Proposal::where('business_sector_id', 1)->findOrFail($id);
+
+        // LF-100264 — reassigning is an EDIT: the proposal itself has to be in
+        // the editor's team (getTeamMembers), not just the new assignee.
+        if (!ProcessAssignmentService::canReassignProposal($user, $proposal)) {
+            abort(403, 'You cannot reassign this proposal');
+        }
 
         // Check if already assigned to the same user (only if already assigned)
         $currentAssignedId = $proposal->assigned_id;

@@ -128,6 +128,24 @@ class RealEstateProcessVisibilityTest extends TestCase
             ->assertOk();
     }
 
+    /**
+     * LF-100264 — RealEstateProcessController::assignableUsers: criar um
+     * processo em nome de alguém é EDITAR — só os diretos, nunca o 2.º nível.
+     */
+    public function test_a_team_director_creates_on_behalf_of_his_directs_only(): void
+    {
+        $deep = $this->userWithRole('Consultant', $this->c1);
+
+        $this->actingAs($this->de1)->get(route('real-estate.process.create'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where(
+                'users',
+                fn ($users) => collect($users)->pluck('id')->sort()->values()->all()
+                    === collect([$this->c1->id, $this->c2->id])->sort()->values()->all()
+            ));
+        $this->assertNotNull($deep->id);
+    }
+
     /** LF-100264 — RealEstateProcessController::canBrowseConsultant: navegar é ver. */
     public function test_a_team_director_can_browse_his_second_level_consultant(): void
     {

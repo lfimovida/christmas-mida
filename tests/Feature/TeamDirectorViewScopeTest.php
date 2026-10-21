@@ -14,6 +14,8 @@ use App\Services\MidaDigest\MidaDigestService;
 use App\Services\Reminders\AtRiskPolicyService;
 use App\Support\ProcessManagementAccess;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
@@ -362,6 +364,25 @@ class TeamDirectorViewScopeTest extends TestCase
         $this->assertSame([$this->c1->name], $team['names']);
     }
 
+    /**
+     * activeListFilters — nenhum dos consultant_ids pedidos está no âmbito: a
+     * lista vem vazia mas o estreitamento continua aplicado, por isso o chip
+     * (e o seu ✕) tem de aparecer.
+     */
+    public function test_the_credit_chip_stays_when_no_requested_consultant_is_in_scope(): void
+    {
+        $this->creditProcess($this->c1);
+
+        $props = $this->props($this->de, 'process.stage', [
+            'stage' => self::OPEN_STAGE,
+            'consultant_ids' => (string) $this->stranger->id,
+            'team_roots' => (string) $this->stranger->id,
+        ]);
+
+        $this->assertSame([], $props['proposals'] ?? []);
+        $this->assertSame('0 consultores', $props['activeFilters']['team']['label'] ?? null);
+    }
+
     /** User::canViewUserPerformance — a análise de performance de alguém (:689). */
     public function test_the_performance_analysis_of_the_second_level_opens(): void
     {
@@ -425,6 +446,63 @@ class TeamDirectorViewScopeTest extends TestCase
     public function test_the_staff_record_of_the_second_level_still_does_not_open(): void
     {
         $this->actingAs($this->de)->get(route('staff.edit', $this->c2->id))->assertForbidden();
+    }
+
+    /**
+     * ProposalsController::updateAssignment + o botão do detalhe
+     * (ProcessAssignmentService::canReassignProposal). Reatribuir é EDITAR:
+     * o DE abre a proposta do C2 (ver) mas não a move. Antes a PATCH só
+     * verificava o cargo e o destinatário, para qualquer proposta.
+     */
+    public function test_a_second_level_proposal_cannot_be_reassigned(): void
+    {
+        Mail::fake();
+        Notification::fake();
+
+        $fromC1 = $this->insuranceProposal($this->c1, true);
+        $fromC2 = $this->insuranceProposal($this->c2, true);
+
+        // O botão: escondido no 2.º nível, presente no direto.
+        $this->actingAs($this->de)->get(route('proposal.review-insurance-specific', ['id' => $fromC2->id]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('canReassign', false)->etc());
+        $this->actingAs($this->de)->get(route('proposal.review-insurance-specific', ['id' => $fromC1->id]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('canReassign', true)->etc());
+
+        // A escrita: o mesmo destinatário válido (o direto), recusado no 2.º nível.
+        $this->actingAs($this->de)
+            ->patchJson(route('proposals.update-assignment', $fromC2->id), ['assigned_id' => $this->c1->id])
+            ->assertForbidden();
+        $this->assertNull($fromC2->fresh()->assigned_id);
+
+        // E um alheio, que antes passava.
+        $fromStranger = $this->insuranceProposal($this->stranger);
+        $this->actingAs($this->de)
+            ->patchJson(route('proposals.update-assignment', $fromStranger->id), ['assigned_id' => $this->c1->id])
+            ->assertForbidden();
+
+        // Âncora: a proposta do direto continua a mudar de mãos.
+        $this->actingAs($this->de)
+            ->patchJson(route('proposals.update-assignment', $fromC1->id), ['assigned_id' => $this->de->id])
+            ->assertOk();
+        $this->assertSame($this->de->id, (int) $fromC1->fresh()->assigned_id);
+    }
+
+    /**
+     * StaffController::canEditRoleOf (o canEditRole da ficha, :1071 no main).
+     * A ficha de um 2.º nível nem abre (:169), por isso a regra fixa-se no
+     * método: só os diretos.
+     */
+    public function test_the_role_switch_of_the_staff_record_is_for_the_directs_only(): void
+    {
+        $this->actingAs($this->de);
+        $method = new \ReflectionMethod(\App\Http\Controllers\StaffController::class, 'canEditRoleOf');
+        $method->setAccessible(true);
+        $controller = app(\App\Http\Controllers\StaffController::class);
+
+        $this->assertTrue($method->invoke($controller, $this->de, $this->c1));
+        $this->assertFalse($method->invoke($controller, $this->de, $this->c2));
     }
 
     /** ProcessManagementController::canEditProposal (:416) — mexer num processo. */

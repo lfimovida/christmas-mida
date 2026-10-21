@@ -171,6 +171,25 @@ class StaffController extends Controller
         }
     }
 
+    /**
+     * O interruptor de cargo da ficha (fora do CEO/SuperAdmin). Mudar o cargo
+     * é EDITAR: o DE/DDJ só nos da sua equipa de edição (getTeamMembers — os
+     * diretos de um DE), nunca na equipa de ver (LF-100264). Extraído para o
+     * teste o poder fixar: a ficha de um 2.º nível nem abre (:169), por isso
+     * pela página a regra não se vê.
+     */
+    private function canEditRoleOf(User $authUser, User $target): bool
+    {
+        if ($authUser->hasRole('AdministrativeCoordinator')) {
+            return $this->targetIsBelowCurrentUserRank($target);
+        }
+        if ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])) {
+            return $authUser->getTeamMembers()->contains('id', $target->id);
+        }
+
+        return false;
+    }
+
     /** DE/DDJ sem CEO/SuperAdmin acumulado (união de papéis, hasAnyRole). */
     private function isTeamRestricted(User $authUser): bool
     {
@@ -1063,14 +1082,7 @@ class StaffController extends Controller
         // DDJ/TD can change the role of their own subordinates; AdministrativeCoordinator
         // can change the role of anyone ranked below them. In both cases the new role
         // is further filtered by hierarchy on submit.
-        $canEditRole = $hasFullEdit;
-        if (!$canEditRole) {
-            if ($authUser->hasRole('AdministrativeCoordinator')) {
-                $canEditRole = $this->targetIsBelowCurrentUserRank($user);
-            } elseif ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])) {
-                $canEditRole = $authUser->getTeamMembers()->contains('id', $user->id);
-            }
-        }
+        $canEditRole = $hasFullEdit || $this->canEditRoleOf($authUser, $user);
 
         // Load supervision history
         $supervisionHistory = Supervision::where('user_id', $user->id)

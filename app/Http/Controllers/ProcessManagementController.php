@@ -3418,8 +3418,20 @@ class ProcessManagementController extends Controller
         // Antes passava os pedidos, e um Diretor de Equipa lia «Inclui as
         // respetivas equipas» sobre uma lista que as tinha excluído.
         $scopeIds = ProcessManagementAccess::scopePersonIds(Auth::user());
+        $outOfScopeTeam = null;
         if ($scopeIds !== null && !empty($teamIds)) {
             $teamIds = array_values(array_intersect($teamIds, $scopeIds));
+
+            // Nenhum dos pedidos está no âmbito (link velho ou escrito à mão):
+            // a lista vem vazia, mas o estreitamento continua aplicado — o chip
+            // tem de aparecer, ou não há ✕ para o limpar.
+            if (empty($teamIds)) {
+                $outOfScopeTeam = [
+                    'label' => '0 consultores',
+                    'names' => [],
+                    'note' => 'Nenhum dos consultores pedidos está na tua estrutura.',
+                ];
+            }
         }
 
         return [
@@ -3427,6 +3439,7 @@ class ProcessManagementController extends Controller
             // The roots decide the wording: which people the set grew from, and
             // whether their teams came along.
             'team' => $networkTeam
+                ?? $outOfScopeTeam
                 ?? \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
         ];
     }
