@@ -85,24 +85,46 @@ try {
     await until(async () => { try { return (await fetch('http://127.0.0.1:8432/healthz')).ok; } catch { return false; } }, 'worker startup');
     browser = await chromium.launch({ executablePath: browserPath, headless: true, args: ['--disable-background-networking', '--disable-component-update', '--disable-sync', '--no-first-run', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--autoplay-policy=no-user-gesture-required', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
     const ceo = await login('ceo');
-    async function create(title, number, variant) {
+    async function create(title, number, variant, invitees = '') {
         const page = await ceo.context.newPage();
         await page.goto(base + '/mida/reunioes');
         await page.getByLabel(/Título/).fill(title);
         await page.getByLabel(/Link/).fill('https://zoom.us/j/' + number);
         await page.getByLabel('Variante').selectOption(variant);
+        if (invitees) await page.getByLabel(/^Emails dos convidados/).fill(invitees);
+        await page.getByRole('checkbox', { name: /^Confirmo que informei previamente/ }).check();
+        assert.equal(await page.getByRole('checkbox', { name: /^Confirmo que informei previamente/ }).isChecked(), true);
+        const invalid = await page.locator('form').evaluate(form => [...form.elements]
+            .filter(field => field.willValidate && !field.checkValidity())
+            .map(field => ({ type: field.type, message: field.validationMessage })));
+        assert.deepEqual(invalid, [], 'invitation must pass native form validation before submit');
         await page.getByRole('button', { name: 'Enviar a Mida' }).click();
-        await page.waitForURL(/\/mida\/reunioes\/[a-f0-9-]{36}$/);
+        await page.waitForURL(/\/mida\/reunioes\/[a-f0-9-]{36}$/, { waitUntil: 'domcontentloaded', timeout: 60000 });
         const uuid = new URL(page.url()).pathname.split('/').at(-1);
         return { page, uuid };
     }
-    const a = await create('Ensaio Alfa sintético', '100001', 'web_gpu');
+    const a = await create('Ensaio Alfa sintético', '100001', 'web_gpu', 'consultant@synthetic.test');
     const b = await create('Ensaio Beta sintético', '100002', 'web_4_core');
     const state = async meeting => (await (await ceo.context.request.get(base + '/mida/reunioes/' + meeting.uuid + '/estado')).json());
     await until(async () => (await control('/snapshot')).meetings.length === 2, 'two created worker bots');
     pass('Laravel browser creation -> database queue -> actual worker HTTP: two bots');
+    assert.equal((await state(a)).meeting.information.ready, true);
+    assert.equal((await state(a)).meeting.information.sent_count, 2);
+    assert.equal((await state(b)).meeting.information.sent_count, 1);
+    assert.equal((await state(a)).meeting.information.capture_authorized, false);
+    pass('versioned organizer declarations and database notices are ready before explicit capture');
     await Promise.all([control('/live', { uuid: a.uuid }), control('/live', { uuid: b.uuid })]);
     await until(async () => (await state(a)).meeting.status === 'live' && (await state(b)).meeting.status === 'live', 'real state callbacks');
+    const beforeCapture = await control('/snapshot');
+    assert.equal(beforeCapture.starts.length, 0);
+    assert.ok(beforeCapture.creates.every(bot => bot.recording_config === null));
+    assert.ok(beforeCapture.meetings.every(m => m.capture.state === 'awaiting_authorization' && m.usage.stt_seconds === 0));
+    await a.page.getByRole('button', { name: 'Pedir verificação', exact: true }).click();
+    await until(async () => (await state(a)).meeting.capture.state === 'capturing', 'Alfa confirmed capture');
+    assert.equal((await state(b)).meeting.capture.state, 'awaiting_authorization');
+    await b.page.getByRole('button', { name: 'Pedir verificação', exact: true }).click();
+    await until(async () => (await state(b)).meeting.capture.state === 'capturing', 'Beta confirmed capture');
+    pass('unrecorded entry -> server verification -> explicit start -> provider-confirmed capture, isolated between meetings');
     await a.page.getByRole('button', { name: 'Silenciar', exact: true }).click();
     await until(async () => (await state(a)).meeting.muted, 'mute Alfa');
     assert.equal((await state(b)).meeting.muted, false);
@@ -114,21 +136,41 @@ try {
         const snapshot = await control('/snapshot');
         const avatarUrl = snapshot.meetings.find(m => m.uuid === meeting.uuid).avatar_url;
         const avatar = await ceo.context.newPage();
-        avatar.on('console', message => { if (message.type() === 'error') console.log('AVATAR ERROR ' + message.text()); });
+        avatar.on('console', message => { if (message.type() === 'error' || message.text().startsWith('[mida]')) console.log(`AVATAR ${mode} ${message.text()}`); });
         const messages = [];
-        avatar.on('websocket', socket => socket.on('framereceived', frame => { try { messages.push(JSON.parse(frame.payload)); } catch {} }));
+        const acknowledgements = [];
+        avatar.on('websocket', socket => {
+            socket.on('framereceived', frame => { try { messages.push(JSON.parse(frame.payload)); } catch {} });
+            socket.on('framesent', frame => { try {
+                const message = JSON.parse(frame.payload);
+                acknowledgements.push(message);
+                if (message.type === 'ended') console.log(`AVATAR ${mode} ended #${message.id}: ${message.outcome}`);
+            } catch {} });
+        });
         await avatar.goto(avatarUrl + (mode === '2d' && !avatarUrl.includes('mode=2d') ? '&mode=2d' : ''));
         await avatar.waitForFunction(expected => window.__mida?.mode === expected, mode);
-        avatars.push({ page: avatar, messages, mode });
+        avatars.push({ page: avatar, messages, acknowledgements, mode });
     }
     assert.equal(await avatars[0].page.evaluate(() => window.__mida.visemes), 2);
-    await avatars[0].page.bringToFront();
-    const mouthMoves = avatars[0].page.waitForFunction(() => window.__mida.mouth() > .1, null, { timeout: 10000 });
-    await Promise.all([control('/feed', { uuid: a.uuid, speaker: 'Ana Alfa', text: 'Mida, ficou decidido rever o documento Alfa.' }), control('/feed', { uuid: b.uuid, speaker: 'Bruno Beta', text: 'Mida, ficou decidido rever o documento Beta.' }), mouthMoves]);
+    // Each Recall renderer owns a foreground page. A single Edge process otherwise defers
+    // background-tab audio.play(), producing an artificial playback timeout in the second bot.
+    for (const [index, meeting] of [a, b].entries()) {
+        const avatar = avatars[index];
+        await avatar.page.bringToFront();
+        const mouthMoves = avatar.mode === '3d'
+            ? avatar.page.waitForFunction(() => window.__mida.mouth() > .1, null, { timeout: 10000 }) : Promise.resolve();
+        await Promise.all([control('/feed', { uuid: meeting.uuid, speaker: index ? 'Bruno Beta' : 'Ana Alfa',
+            text: `Mida, ficou decidido rever o documento ${index ? 'Beta' : 'Alfa'}.` }), mouthMoves]);
+        await until(() => {
+            const response = avatar.messages.find(m => m.type === 'speak' && /documento/.test(m.text));
+            const outcome = response && avatar.acknowledgements.find(m => m.type === 'ended' && m.id === response.id);
+            if (outcome && outcome.outcome !== 'completed') throw Error(`${avatar.mode} playback ${outcome.outcome}`);
+            return outcome?.outcome === 'completed';
+        }, `${avatar.mode} actual MP3 completion`);
+    }
     await until(async () => (await state(a)).events.some(e => /documento Alfa/.test(e.text)) && (await state(b)).events.some(e => /documento Beta/.test(e.text)), 'both transcript callbacks');
     await until(() => avatars.every(avatar => avatar.messages.some(m => m.type === 'speak' && /documento/.test(m.text))), 'spoken synthetic responses');
     assert.ok(!avatars[0].messages.some(m => /Beta/.test(m.text || '')) && !avatars[1].messages.some(m => /Alfa/.test(m.text || '')));
-    await until(() => Promise.all(avatars.map(avatar => avatar.page.locator('body').getAttribute('class'))).then(classes => classes.every(c => !c?.includes('speaking'))), 'MP3 completed');
     pass('signed Recall streams -> synthetic STT -> responses/TTS -> actual 2D/3D avatar browser');
     assert.ok((await state(a)).meeting.participants.includes('Ana Alfa'));
     assert.ok((await state(b)).meeting.participants.includes('Bruno Beta'));
@@ -141,23 +183,24 @@ try {
     await until(async () => (await state(a)).meeting.suggestions_enabled, 'suggestions on');
     await a.page.getByPlaceholder('Texto que a Mida diz na reunião').fill('Comando Dizer Alfa sintético.');
     await a.page.getByRole('button', { name: 'Dizer', exact: true }).click();
+    await avatars[0].page.bringToFront();
+    await until(async () => (await state(a)).events.some(e => e.kind === 'mida_said' && e.text === 'Comando Dizer Alfa sintético.'), 'say completed through UI');
     await b.page.getByPlaceholder('Pergunta simulada (como se alguém falasse)').fill('Mida, validar comandos Beta.');
     await b.page.getByRole('button', { name: 'Simular', exact: true }).click();
-    await until(async () => (await state(a)).events.some(e => e.kind === 'mida_said' && e.text === 'Comando Dizer Alfa sintético.') && (await state(b)).events.some(e => e.kind === 'transcript' && e.text === 'Mida, validar comandos Beta.'), 'say and simulate through UI');
+    await avatars[1].page.bringToFront();
+    await until(async () => (await state(b)).events.some(e => e.kind === 'transcript' && e.text === 'Mida, validar comandos Beta.'), 'simulate through UI');
+    pass('updated browser UX: identified speakers, separated diagnostics, suggestions, say and simulate');
+    await control('/feed', { uuid: a.uuid, speaker: 'Ana Alfa', text: 'Recuperação Alfa persistente.' });
+    for (const meeting of [a, b]) {
+        await meeting.page.getByRole('button', { name: 'Parar captação', exact: true }).click();
+        await until(async () => (await state(meeting)).meeting.capture.state === 'stopped', 'confirmed provider stop');
+    }
     a.page.once('dialog', dialog => dialog.accept());
     await a.page.getByRole('button', { name: 'Tirar da reunião', exact: true }).click();
-    await until(async () => (await state(a)).events.some(e => e.kind === 'decision' && e.text.startsWith('[leave]')), 'leave command');
-    assert.ok(!(await state(b)).events.some(e => e.kind === 'decision' && e.text.startsWith('[leave]')));
-    pass('updated browser UX: identified speakers, separated diagnostics, suggestions, say, simulate and leave');
-    await stop(callbackServer);
-    await control('/feed', { uuid: a.uuid, speaker: 'Ana Alfa', text: 'Recuperação Alfa persistente.' });
+    await until(async () => (await state(a)).events.some(e => e.kind === 'decision' && e.text.startsWith('[leave]')), 'leave after capture stop');
     await Promise.all([control('/end', { uuid: a.uuid }), control('/end', { uuid: b.uuid })]);
-    await until(async () => (await control('/snapshot')).meetings.find(m => m.uuid === a.uuid).outbox > 0, 'durable pending callback');
-    await stop(worker); worker = startWorker();
-    await until(async () => { try { return (await control('/snapshot')).creates.length === 2; } catch { return false; } }, 'worker restart without additional bots');
-    callbackServer = startCallbacks();
-    await until(async () => { try { return (await state(a)).events.filter(e => e.text === 'Recuperação Alfa persistente.').length === 1; } catch { return false; } }, 'outbox recovered exactly once');
-    pass('real worker process restart: persisted state/outbox, no duplicate bot/event');
+    assert.equal((await control('/snapshot')).starts.length, 2);
+    pass('explicit provider stop precedes leave/end; no automatic restart of capture');
     for (const meeting of [a, b]) { await control('/media', { uuid: meeting.uuid }); await control('/poll', { uuid: meeting.uuid }); }
     await until(async () => (await state(a)).meeting.has_minutes && (await state(b)).meeting.has_minutes, 'both generated minutes');
     await php('artisan', 'mida-meetings:sync', '--copies');
@@ -170,6 +213,8 @@ try {
     }, 'artifact hashes/ACK/release');
     for (const meeting of receipts) {
         for (const kind of ['recording', 'transcript', 'minutes']) assert.equal(meeting.artifact_receipts[kind].status, 'ready');
+        assert.equal(meeting.artifact_receipts.recording.content_type, 'audio/mpeg');
+        assert.match(meeting.recording_path, /\.mp3$/);
     }
     const alfa = await state(a), beta = await state(b);
     assert.match(alfa.meeting.minutes, /Alfa/); assert.doesNotMatch(alfa.meeting.minutes, /Beta/);
@@ -187,7 +232,11 @@ try {
             assert.equal(response.status(), 200);
             const bytes = await response.body();
             assert.equal(receipt.copied_sha256[kind], receipt.artifact_receipts[kind].sha256);
-            if (kind === 'recording') assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'), receipt.artifact_receipts[kind].sha256);
+            if (kind === 'recording') {
+                assert.equal(response.headers()['content-type'], 'audio/mpeg');
+                assert.match(response.headers()['content-disposition'], /\.mp3/);
+                assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'), receipt.artifact_receipts[kind].sha256);
+            }
             else {
                 assert.equal(new URL(link).searchParams.get('pdf'), '1');
                 assert.equal(response.headers()['content-type'], 'application/pdf');
@@ -243,17 +292,43 @@ try {
         if (role === 'superadmin') assert.ok(!(await response.text()).includes(a.uuid));
         if (role === 'superadmin') {
             await user.page.goto(base + '/mida/financeiro');
-            assert.equal(await user.page.locator('a[href$="/mida/reunioes"]').count(), 0);
+            assert.ok(await user.page.locator('a[href$="/mida/reunioes"]').count() > 0);
             await user.page.screenshot({ path: path.join(run, 'finance-superadmin.png'), fullPage: true });
+        }
+        if (role === 'consultant') {
+            await user.page.goto(base + '/notificacoes');
+            await user.page.getByText('Informação sobre reunião com a MIDA', { exact: true }).waitFor();
+            await user.page.getByText(/O áudio será processado para criar uma transcrição e uma ata/).waitFor();
         }
         await user.context.close();
     }
-    pass('default CEO meeting access; provisional SuperAdmin finance only; other roles blocked');
+    pass('CEO/SuperAdmin operational panel, meeting ownership preserved and other roles blocked');
+    const resumed = await create('Ensaio Retoma sintético', '100003', 'web_4_core');
+    await until(async () => (await control('/snapshot')).meetings.some(m => m.uuid === resumed.uuid && m.bot_id), 'restart fixture queued creation');
+    await control('/live', { uuid: resumed.uuid });
+    await resumed.page.getByRole('button', { name: 'Pedir verificação', exact: true }).click();
+    await until(async () => (await state(resumed)).meeting.capture.state === 'capturing', 'restart fixture capture');
+    await stop(callbackServer);
+    await control('/feed', { uuid: resumed.uuid, speaker: 'Synthetic', text: 'Conteúdo retido após reinício.' });
+    await until(async () => (await control('/snapshot')).meetings.some(m => m.uuid === resumed.uuid && m.outbox > 0), 'durable pending private callback');
+    await stop(worker); worker = startWorker();
+    await until(async () => { try { return (await control('/snapshot')).meetings.some(m => m.uuid === resumed.uuid && m.capture.state === 'blocked'); } catch { return false; } }, 'restart fails closed');
+    callbackServer = startCallbacks();
+    await until(async () => (await state(resumed)).meeting.capture.state === 'blocked', 'safe restart state bypasses held content');
+    const recovered = await control('/snapshot');
+    assert.equal(recovered.creates.length, 3);
+    assert.equal(recovered.starts.length, 3);
+    assert.ok(recovered.stops.some(stop => stop.id === recovered.meetings.find(m => m.uuid === resumed.uuid).bot_id));
+    assert.ok(!(await state(resumed)).events.some(e => e.text === 'Conteúdo retido após reinício.'));
+    pass('restart: no duplicate creation/start, provider safety stop, private outbox held and safe control callback delivered');
     fs.writeFileSync(path.join(run, 'result.json'), JSON.stringify({ checks, uuids: [a.uuid, b.uuid], offline: true }, null, 2));
+} catch (error) {
+    console.error('FAIL ' + error.message);
+    throw error;
 } finally {
     for (const context of browser?.contexts() || []) for (const [i, page] of context.pages().entries()) {
         fs.writeFileSync(path.join(run, `last-page-${i}.html`), await page.content().catch(() => 'closed'));
-        await page.screenshot({ path: path.join(run, `last-page-${i}.png`) }).catch(() => {});
+        await page.screenshot({ path: path.join(run, `last-page-${i}.png`), timeout: 5000 }).catch(() => {});
     }
     await browser?.close(); await stop(queue); await stop(server); await stop(callbackServer); await stop(worker);
 }

@@ -37,10 +37,10 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
             ? settings.mida_visible_roles.value
             : ['CEO', 'SuperAdmin', 'MarketingDirector'],
         // LF-100512 — quem abre «Reuniões da Mida». Vazia = ninguém; o default
-        // do servidor (MidaMeetingAccess::DEFAULT_ROLES) é só o CEO.
+        // do servidor (MidaMeetingAccess::DEFAULT_ROLES) são CEO e SuperAdmin.
         mida_meetings_access_roles: Array.isArray(midaMeetingsAccess?.current)
             ? midaMeetingsAccess.current
-            : (Array.isArray(settings?.mida_meetings_access_roles?.value) ? settings.mida_meetings_access_roles.value : ['CEO']),
+            : (Array.isArray(settings?.mida_meetings_access_roles?.value) ? settings.mida_meetings_access_roles.value : ['CEO', 'SuperAdmin']),
         // LF-100309 — âmbito de visibilidade por cargo (papel => valor). O
         // servidor manda o que está em vigor, já com os valores por omissão.
         visibility_scope: { ...(visibilityScope?.current ?? {}) },

@@ -42,6 +42,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
     const getNotificationTitle = (notification) => {
         const type = notification.data?.type || '';
         const titles = {
+            'mida_meeting_information': 'Informação sobre reunião com a MIDA',
             'new_lead_created': 'Nova Lead Criada',
             'lead_wants_contact': 'Lead Quer Ser Contactado',
             'real_estate_campaign_lead': 'Nova Lead de Campanha',
@@ -379,6 +380,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             }
             case 'trainee_registered':
                 return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
+            case 'mida_meeting_information':
+                return notification.data?.message;
             default: {
                 // Fallback: compose a description from the common payload
                 // fields instead of the generic "Nova notificação".
@@ -573,6 +576,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 router.visit(data.url || route('reminders.at-risk'));
                 break;
 
+            case 'mida_meeting_information':
+                window.location.assign(route('privacy-policy'));
+                break;
             case 'new_user_registered':
                 // Stay on notifications or go to homepage
                 router.visit(route('homepage'));
