@@ -55,9 +55,9 @@ class MailGuardStoreTest extends TestCase
 
     private static function guardDb(): \Illuminate\Database\Connection
     {
-        MailGuardStore::defineConnection();
+        MailGuardStore::cache(); // defines the store's connection
 
-        return DB::connection(MailGuardStore::CONNECTION);
+        return DB::connection(config('cache.stores.mail_guard.connection'));
     }
 
     private static function clearGuardTables(): void
