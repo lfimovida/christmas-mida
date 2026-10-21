@@ -128,8 +128,9 @@ class CapabilitiesSeeder extends Seeder
         'propostas.rever' => ['CEO', 'Coordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee'],
         'propostas.atribuir' => ['CreditManager', 'CEO', 'JuniorDistrictDirector', 'TeamDirector'],
         'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO'],
-        // ProcessEmailAccess::ROLES / GLOBAL_ROLES (mais a flag process_email.enabled)
-        'email_processos.usar' => ['CreditTeamManager', 'CreditManager', 'CEO'],
+        // ProcessEmailAccess::ROLES / GLOBAL_ROLES (mais a flag process_email.enabled);
+        // o SuperAdmin só a caixa dele (LF-100539)
+        'email_processos.usar' => ['CreditTeamManager', 'CreditManager', 'CEO', 'SuperAdmin'],
         'email_processos.ver_todos' => ['CreditManager', 'CEO'],
         // IdentityDocumentAccess::TRANSVERSAL_ROLES
         'documentos_identificacao.ver_todos' => ['SuperAdmin', 'CEO', 'CreditManager', 'FinancialDirector', 'AdministrativeCoordinator'],
