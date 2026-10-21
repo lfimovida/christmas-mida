@@ -264,6 +264,31 @@ class AtRiskOwnerSeesOwnClientTest extends TestCase
     }
 
     /** Uma apólice da plataforma com o cliente nas colunas que o payload serializa. */
+    /** A pesquisa por nome procura o tomador da proposta por trás da apólice. */
+    private function holderBehind(\App\Models\Policy $policy, User $creator, string $name, string $nif): void
+    {
+        $proposal = \App\Models\Proposal::factory()->insurance()->create(['creator_id' => $creator->id]);
+        $splitting = \App\Models\PaymentSplitting::firstWhere('name', 'Anual')
+            ?? \App\Models\PaymentSplitting::forceCreate(['name' => 'Anual', 'order' => 1]);
+        $gender = \App\Models\Gender::firstWhere('name', 'Feminino')
+            ?? \App\Models\Gender::forceCreate(['name' => 'Feminino']);
+        $insurance = \App\Models\InsuranceProposal::forceCreate([
+            'proposal_id' => $proposal->id,
+            'insurance_type_id' => $policy->insurance_type_id,
+            'policyholder_first_insured' => false,
+            'iban' => 'PT50000000000000000000000',
+            'payment_splitting_id' => $splitting->id,
+        ]);
+        \App\Models\Policyholder::forceCreate([
+            'name' => $name, 'taxpayer_number' => $nif, 'citizen_card' => '12345678', 'citizen_card_expiration' => '2030-01-01',
+            'birth_date' => '1980-05-04', 'citizenship' => 'Portuguesa', 'gender_id' => $gender->id,
+            'email' => 'tomador'.$policy->id.'@cliente.test', 'phone_number' => '912345678', 'address' => 'Rua 1',
+            'zip_code' => '1000-001', 'marital_status' => 'Casado', 'profession' => 'Engenheira', 'weight' => '70',
+            'height' => '170', 'health_issues' => 'nenhum', 'insurance_proposal_id' => $insurance->id,
+        ]);
+        $policy->forceFill(['proposal_id' => $proposal->id])->save();
+    }
+
     private function platformPolicy(User $owner, string $number, string $holder, string $nif): \App\Models\Policy
     {
         \App\Models\BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
@@ -324,5 +349,45 @@ class AtRiskOwnerSeesOwnClientTest extends TestCase
         $this->assertSame(self::OWN_HOLDER, $ownRow['holder_name']);
         $this->assertNull($teamRow['holder_name']);
         $this->assertNull($teamRow['taxpayer_number']);
+
+        // Revisão de #651 (MED): a pesquisa POR NOME nas apólices de Rever
+        // Propostas acha o cliente próprio e nunca o da equipa (senão a caixa
+        // confirmava a quem pertence um nome que a linha esconde).
+        $this->holderBehind($own, $coord, self::OWN_HOLDER, self::OWN_NIF);
+        $this->holderBehind($team, $this->other, self::OTHER_HOLDER, self::OTHER_NIF);
+        $search = fn (string $term) => collect($this->actingAs($coord)
+            ->get(route('proposal.review', ['view' => 'policies', 'search' => $term]))
+            ->assertOk()->viewData('page')['props']['policies'])->pluck('number')->all();
+        $this->assertSame(['07/353001'], $search('ZARAGOLHA'), 'o dono acha o seu cliente pelo nome');
+        $this->assertSame([], $search('VIGARELHO'), 'o nome do cliente da equipa não casa');
+    }
+
+    /**
+     * Revisão de #651 (LOW): uma cópia para um ENDEREÇO do Admin que é de um
+     * Coordenador decide pelo cargo dele — leva a apólice, nunca o tomador.
+     */
+    public function test_a_copia_para_um_endereco_de_coordenador_nao_leva_o_nome(): void
+    {
+        $coord = $this->user('Coordinator', 'Coordenador Endereço');
+        $this->receipt(self::OTHER_NUMBER, self::OTHER_HOLDER, self::OTHER_NIF, $this->other);
+        EmailNotificationType::where('key', PolicyPaymentAtRiskNotification::TYPE_KEY)
+            ->where('is_active', true)->firstOrFail()->setting->update([
+            'recipient_type' => 'mixed',
+            'recipient_roles' => [],
+            'recipient_emails' => [mb_strtoupper($coord->email)],
+        ]);
+
+        Notification::fake();
+        app(AtRiskAlertService::class)->notifyNewlyAtRisk();
+
+        $mails = [];
+        Notification::assertSentOnDemand(PolicyPaymentAtRiskNotification::class, function ($n, $channels, $notifiable) use (&$mails) {
+            $mails[] = (string) $n->toMail($notifiable)->render();
+
+            return true;
+        });
+        $copy = collect($mails)->first(fn ($m) => str_contains($m, self::OTHER_NUMBER));
+        $this->assertNotNull($copy, 'âncora: a cópia chegou ao endereço');
+        $this->assertStringNotContainsString(self::OTHER_HOLDER, $copy);
     }
 }
