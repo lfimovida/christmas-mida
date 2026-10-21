@@ -709,7 +709,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
 }
 
 // Contact Card Component
-function ContactCard({ title, name, phone, email, emissionDate }) {
+function ContactCard({ title, name, phone, email, emissionDate, extraPeople = [] }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
             <h3 className="text-base font-bold text-neutral-900 mb-4">{title}</h3>
@@ -728,6 +728,14 @@ function ContactCard({ title, name, phone, email, emissionDate }) {
                     )}
                 </div>
             </div>
+            {extraPeople.map((person) => (
+                <div key={person.label} className="mt-4 pt-3 border-t border-neutral-200" data-testid={`contact-extra-${person.label}`}>
+                    <p className="text-neutral-600 text-xs font-semibold uppercase">{person.label}</p>
+                    <p className="text-neutral-900 font-medium text-sm">{person.name}</p>
+                    {person.phone && <p className="text-neutral-700 text-xs sm:text-sm">{person.phone}</p>}
+                    {person.email && <p className="text-neutral-700 text-xs sm:text-sm">{person.email}</p>}
+                </div>
+            ))}
         </div>
     );
 }
@@ -8044,6 +8052,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // cadeia). Usado para mostrar o cartão também em processos vindos do site,
     // depois de terem um responsável atribuído.
     const hasSuperior = !!proposal?.supervisor?.name;
+    // LF-289: DE e DDJ da cadeia do responsável, sob o cartão do superior.
+    const superiorExtraPeople = [
+        proposal?.supervisor?.team_director && { label: 'DE', ...proposal.supervisor.team_director },
+        proposal?.supervisor?.district_director && { label: 'DDJ', ...proposal.supervisor.district_director },
+    ].filter(Boolean);
 
     // Gestor(a) de Crédito ASSIGNED to this process (LF-148) — rendered as its
     // own card so she never masquerades as "Superior Hierárquico" (issue 290).
@@ -9143,6 +9156,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                             name={superiorData.name}
                                                             phone={superiorData.phone}
                                                             email={superiorData.email}
+                                                            extraPeople={superiorExtraPeople}
                                                         />
                                                     )}
                                                     {(businessPartnerData || effectivePermissions.canAssignPartner) && (
@@ -9195,6 +9209,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                             name={superiorData.name}
                                                             phone={superiorData.phone}
                                                             email={superiorData.email}
+                                                            extraPeople={superiorExtraPeople}
                                                         />
                                                     )}
                                             </>
