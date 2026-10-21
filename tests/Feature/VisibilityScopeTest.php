@@ -279,44 +279,59 @@ class VisibilityScopeTest extends TestCase
     }
 
     // ------------------------------------------------------------------
-    // Organograma — Consultor e Formando (LF-100323 → LF-100195)
+    // Organograma — Consultor e Formando (LF-100323)
     // ------------------------------------------------------------------
 
-    /**
-     * LF-100195 (André, 20/10): o organograma passou a ser só de quem gere a
-     * equipa (OrganogramaAccess). O Consultor e o Formando, que pelo LF-100323
-     * viam o superior e eles próprios, são recusados — seja qual for a sua
-     * entrada na definição. A mecânica do organograma restrito (superior
-     * ativo, ciclos de inativos, payload sem terceiros) continua coberta
-     * abaixo, vista por um DE.
-     */
-    public function test_org_chart_consultant_and_trainee_are_refused_whatever_their_setting(): void
+    public function test_org_chart_consultant_sees_its_direct_superior_and_itself_only(): void
+    {
+        $props = $this->orgChart($this->siblingConsultant);
+
+        // Âncora: o DE dele no topo e ele por baixo — dois nós, nenhum par.
+        $this->assertSame($this->siblingDe->id, $props['tree'][0]['id']);
+        $this->assertSame($this->siblingConsultant->id, $props['tree'][0]['children'][0]['id']);
+        $this->assertSame($this->ids($this->siblingDe, $this->siblingConsultant), $this->treeIds($props['tree']));
+        $this->assertSame([], $props['unlinked']);
+        $this->assertSame('propria_estrutura', $props['scope']);
+    }
+
+    public function test_org_chart_consultant_with_whole_network_sees_everyone(): void
+    {
+        $this->setScope('Consultant', VisibilityScope::WHOLE_NETWORK);
+
+        $props = $this->orgChart($this->siblingConsultant);
+
+        $this->assertSame($this->ids(
+            $this->ceo, $this->ddj, $this->de, $this->direct, $this->grandchild,
+            $this->siblingDe, $this->siblingConsultant, $this->ddjSouth, $this->deSouth, $this->consultantSouth
+        ), $this->treeIds($props['tree']));
+        $this->assertSame([$this->loose->id], array_column($props['unlinked'], 'id'));
+        $this->assertSame('rede_inteira', $props['scope']);
+    }
+
+    public function test_org_chart_consultant_without_supervisor_sees_only_itself(): void
+    {
+        $props = $this->orgChart($this->loose);
+
+        $this->assertSame([$this->loose->id], $this->treeIds($props['tree']));
+        $this->assertSame([], $props['unlinked']);
+    }
+
+    public function test_org_chart_trainee_follows_its_own_setting(): void
     {
         $trainee = $this->person('Formando Sul', 'Trainee', $this->deSouth);
 
-        // Âncora: o DE da mesma estrutura abre.
-        $this->orgChart($this->deSouth);
+        $props = $this->orgChart($trainee);
 
-        foreach ([VisibilityScope::OWN_STRUCTURE, VisibilityScope::WHOLE_NETWORK] as $scope) {
-            $this->setScope('Consultant', $scope);
-            $this->setScope('Trainee', $scope);
+        // Âncora: o superior e o próprio; o Consultor Sul (par) não aparece.
+        $this->assertSame($this->deSouth->id, $props['tree'][0]['id']);
+        $this->assertSame($this->ids($this->deSouth, $trainee), $this->treeIds($props['tree']));
 
-            foreach ([$this->siblingConsultant, $this->loose, $trainee] as $viewer) {
-                $this->actingAs($viewer)->get(route('organograma.index'))->assertNotFound();
-            }
-        }
-    }
+        // O Consultor na rede inteira não abre nada ao Formando.
+        $this->setScope('Consultant', VisibilityScope::WHOLE_NETWORK);
+        $this->assertSame($this->ids($this->deSouth, $trainee), $this->treeIds($this->orgChart($trainee)['tree']));
 
-    public function test_org_chart_restricted_viewer_without_supervisor_sees_only_its_own_structure(): void
-    {
-        $looseDe = $this->person('DE Solto', 'TeamDirector');
-        $own = $this->person('Consultor do DE Solto', 'Consultant', $looseDe);
-
-        $props = $this->orgChart($looseDe);
-
-        $this->assertSame($looseDe->id, $props['tree'][0]['id']);
-        $this->assertSame($this->ids($looseDe, $own), $this->treeIds($props['tree']));
-        $this->assertSame([], $props['unlinked']);
+        $this->setScope('Trainee', VisibilityScope::WHOLE_NETWORK);
+        $this->assertContains($this->ceo->id, $this->treeIds($this->orgChart($trainee)['tree']));
     }
 
     public function test_org_chart_restricted_keeps_an_active_user_whose_supervisor_is_inactive(): void
@@ -335,26 +350,26 @@ class VisibilityScopeTest extends TestCase
 
     public function test_org_chart_restricted_climbs_over_an_inactive_direct_superior(): void
     {
-        // O DDJ Norte sai: o superior ativo do DE Irmão passa a ser o CEO.
-        $this->ddj->syncRoles(['Inactive']);
+        // O DE Irmão sai: o superior ativo do Consultor Irmão passa a ser o DDJ Norte.
+        $this->siblingDe->syncRoles(['Inactive']);
 
-        $props = $this->orgChart($this->siblingDe);
+        $props = $this->orgChart($this->siblingConsultant);
 
-        $this->assertSame($this->ceo->id, $props['tree'][0]['id']);
-        $this->assertSame($this->ids($this->ceo, $this->siblingDe, $this->siblingConsultant), $this->treeIds($props['tree']));
+        $this->assertSame($this->ddj->id, $props['tree'][0]['id']);
+        $this->assertSame($this->ids($this->ddj, $this->siblingConsultant), $this->treeIds($props['tree']));
     }
 
     public function test_org_chart_restricted_survives_a_cycle_of_inactive_supervisors(): void
     {
-        // Dois inativos que se supervisionam um ao outro por cima do DE Sul.
+        // Dois inativos que se supervisionam um ao outro por cima do Consultor Sul.
         $a = $this->person('Inativo A', 'Inactive');
         $b = $this->person('Inativo B', 'Inactive', $a);
         $a->forceFill(['supervisor_id' => $b->id])->save();
-        $this->deSouth->forceFill(['supervisor_id' => $a->id])->save();
+        $this->consultantSouth->forceFill(['supervisor_id' => $a->id])->save();
 
-        $props = $this->orgChart($this->deSouth);
+        $props = $this->orgChart($this->consultantSouth);
 
-        $this->assertSame($this->ids($this->deSouth, $this->consultantSouth), $this->treeIds($props['tree']));
+        $this->assertSame([$this->consultantSouth->id], $this->treeIds($props['tree']));
     }
 
     public function test_a_consultant_setting_does_not_widen_a_screen_the_consultant_cannot_read(): void
@@ -440,33 +455,28 @@ class VisibilityScopeTest extends TestCase
         return $strings;
     }
 
-    // LF-100195 — os dois testes de revisão do LF-100323 eram vistos por um
-    // Consultor, que já não abre o organograma. A mesma garantia (nenhum dado
-    // de terceiros no JSON do organograma restrito) vista pelo DE Irmão.
-    public function test_review_restricted_de_payload_carries_no_third_party_name_email_or_phone(): void
+    public function test_review_restricted_consultant_payload_carries_no_third_party_name_email_or_phone(): void
     {
-        // Um par (outro DE do mesmo DDJ) — sem ele um organograma que
-        // mostrasse os colegas não tinha quem mostrar a mais.
-        $peer = $this->person('DE Par', 'TeamDirector', $this->ddj);
+        // Um par (mesmo DE) — sem ele um organograma que mostrasse os colegas
+        // continuava com dois nós e nenhum teste o via.
+        $peer = $this->person('Consultor Par', 'Consultant', $this->siblingDe);
 
         $everyone = User::all();
         foreach ($everyone as $u) {
             $u->forceFill(['phone_number' => '91'.str_pad((string) $u->id, 7, '0', STR_PAD_LEFT)])->save();
         }
 
-        $own = [$this->ddj->id, $this->siblingDe->id, $this->siblingConsultant->id];
-        $props = $this->orgChart($this->siblingDe);
-        $this->assertSame($this->ids($this->ddj, $this->siblingDe, $this->siblingConsultant), $this->treeIds($props['tree']));
+        $props = $this->orgChart($this->siblingConsultant);
+        $this->assertSame($this->ids($this->siblingDe, $this->siblingConsultant), $this->treeIds($props['tree']));
 
-        $strings = $this->orgChartStrings($this->siblingDe);
+        $strings = $this->orgChartStrings($this->siblingConsultant);
 
-        // Âncora: o superior, o próprio e o subordinado estão no JSON pelo nome.
-        $this->assertContains('DDJ Norte', $strings);
+        // Âncora: o superior e o próprio estão no JSON pelo nome.
         $this->assertContains('DE Irmão', $strings);
         $this->assertContains('Consultor Irmão', $strings);
 
         foreach ($everyone as $u) {
-            if (in_array($u->id, $own, true)) {
+            if (in_array($u->id, [$this->siblingDe->id, $this->siblingConsultant->id], true)) {
                 continue;
             }
             $u->refresh();
@@ -477,27 +487,26 @@ class VisibilityScopeTest extends TestCase
         $this->assertNotContains($peer->name, $strings);
     }
 
-    public function test_review_restricted_de_with_inactive_superior_sees_the_next_active_one_and_no_peers(): void
+    public function test_review_restricted_consultant_with_inactive_superior_sees_the_next_active_one_and_no_peers(): void
     {
-        // O DDJ Norte sai; o DE Par (ativo) fica, como o viewer, pendurado no
-        // CEO — que também tem o DDJ Sul por baixo. Nenhum deles pode aparecer
-        // ao DE Irmão, nem o nome do inativo.
-        $peer = $this->person('DE Par', 'TeamDirector', $this->ddj);
-        $this->ddj->syncRoles(['Inactive']);
+        // O DE Irmão sai; o Consultor Par (ativo) fica, como o viewer, pendurado
+        // no DDJ Norte — que também tem o DE Alvo por baixo. Nenhum dos dois
+        // pode aparecer ao Consultor Irmão, nem o nome do inativo.
+        $peer = $this->person('Consultor Par', 'Consultant', $this->siblingDe);
+        $this->siblingDe->syncRoles(['Inactive']);
 
-        $props = $this->orgChart($this->siblingDe);
+        $props = $this->orgChart($this->siblingConsultant);
 
         // Âncora: o primeiro superior ativo no topo e o próprio por baixo.
-        $this->assertSame($this->ceo->id, $props['tree'][0]['id']);
-        $this->assertSame([$this->siblingDe->id], array_column($props['tree'][0]['children'], 'id'));
-        $this->assertSame($this->ids($this->ceo, $this->siblingDe, $this->siblingConsultant), $this->treeIds($props['tree']));
+        $this->assertSame($this->ddj->id, $props['tree'][0]['id']);
+        $this->assertSame([$this->siblingConsultant->id], array_column($props['tree'][0]['children'], 'id'));
+        $this->assertSame($this->ids($this->ddj, $this->siblingConsultant), $this->treeIds($props['tree']));
 
-        $strings = $this->orgChartStrings($this->siblingDe);
-        $this->assertContains('CEO Teste', $strings);
-        $this->assertNotContains('DE Par', $strings);
+        $strings = $this->orgChartStrings($this->siblingConsultant);
+        $this->assertContains('DDJ Norte', $strings);
+        $this->assertNotContains('Consultor Par', $strings);
         $this->assertNotContains('DE Alvo', $strings);
-        $this->assertNotContains('DDJ Norte', $strings);
-        $this->assertNotContains('DDJ Sul', $strings);
+        $this->assertNotContains('DE Irmão', $strings);
         $this->assertNotContains($peer->email, $strings);
     }
 

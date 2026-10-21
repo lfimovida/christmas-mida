@@ -3,11 +3,12 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\OrganogramaController;
-use App\Http\Middleware\StaffManagementAccess;
 use App\Models\BusinessSector;
 use App\Models\User;
 use App\Services\Mida\MidaSystemPrompt;
 use App\Support\OrganogramaAccess;
+use App\Support\VisibilityScope;
+use App\Models\GeneralSetting;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
@@ -16,16 +17,15 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * LF-100195 — só os papéis que gerem a equipa leem o organograma (decisão do
- * André, 20/10/2026). Antes, qualquer utilizador autenticado abria
- * /organograma; o Consultor e o Formando recebiam o superior e eles próprios,
- * e quem estava fora da definição de âmbito (Coordenador, Marketing, Academia,
- * Crédito, Imobiliário…) recebia a rede inteira e a lista «sem supervisor».
+ * LF-100195 — a leitura do organograma deixou de estar aberta a qualquer
+ * utilizador autenticado (André, 20/10 e 21/10). Lê quem gere a equipa
+ * (OrganogramaAccess::STAFF_ROLES) e quem a definição «âmbito de visibilidade
+ * por cargo» governa (VisibilityScope::ROLES), com o âmbito que ela lhe dá.
+ * Recusados: a Academia, o Crédito e o Imobiliário.
  *
- * A lista é OrganogramaAccess::ROLES (ver lá porque é a interseção do cartão
- * com a gestão da equipa). Três pontas leem-na e têm de concordar papel a
- * papel: o OrganogramaController (404), o cartão (routeAccess.organograma) e o
- * mapa da Mida.
+ * Quatro pontas leem OrganogramaAccess e têm de concordar papel a papel: o
+ * OrganogramaController (404), o cartão (routeAccess.organograma), o mapa da
+ * Mida e o artigo do manual (ManualOrganogramaRolesTest).
  */
 class OrganogramaReadAccessTest extends TestCase
 {
@@ -40,27 +40,27 @@ class OrganogramaReadAccessTest extends TestCase
      * fechada: um papel novo no seeder faz o teste parar até ser decidido aqui.
      */
     private const EXPECTED = [
+        // Gerem a equipa (André, 21/10).
         'CEO' => self::ALLOWED,
+        'SuperAdmin' => self::ALLOWED,
         'OperationsDirector' => self::ALLOWED,
         'NationalCoordinator' => self::ALLOWED,
+        'Coordinator' => self::ALLOWED,
+        'NorthCoordinator' => self::ALLOWED,
+        'SouthCoordinator' => self::ALLOWED,
+        'AdministrativeCoordinator' => self::ALLOWED,
+        'FinancialDirector' => self::ALLOWED,
+        'MarketingDirector' => self::ALLOWED,
         'TeamDirector' => self::ALLOWED,
         'JuniorDistrictDirector' => self::ALLOWED,
-        // Tinham o cartão mas não gerem a equipa (/equipa recusa-os).
-        'SuperAdmin' => self::NOT_FOUND,
-        'Coordinator' => self::NOT_FOUND,
-        'NorthCoordinator' => self::NOT_FOUND,
-        'SouthCoordinator' => self::NOT_FOUND,
-        'MarketingDirector' => self::NOT_FOUND,
-        // Gerem a equipa mas nunca tiveram o cartão.
-        'AdministrativeCoordinator' => self::NOT_FOUND,
-        'FinancialDirector' => self::NOT_FOUND,
-        'CreditTeamManager' => self::NOT_FOUND,
-        // Nem cartão nem equipa.
-        'Consultant' => self::NOT_FOUND,
-        'Trainee' => self::NOT_FOUND,
+        // Governados pela definição de âmbito: «segue-se a definição».
+        'Consultant' => self::ALLOWED,
+        'Trainee' => self::ALLOWED,
+        // Nem gerem a equipa nem estão na definição.
         'AcademyDirector' => self::NOT_FOUND,
         'Trainer' => self::NOT_FOUND,
         'CreditManager' => self::NOT_FOUND,
+        'CreditTeamManager' => self::NOT_FOUND,
         'RealEstateManager' => self::NOT_FOUND,
         'RealEstateAgent' => self::NOT_FOUND,
         // RestrictVisualDesigner recusa-o antes de qualquer guarda da rota.
@@ -69,16 +69,28 @@ class OrganogramaReadAccessTest extends TestCase
         'Inactive' => 'login',
     ];
 
+    private const COMMERCIAL = 'Components/Homepage/Responsibilities/TopLevel/CommercialResponsibilities.jsx';
+
     /**
-     * Onde o cartão é desenhado para cada papel que o tem: o papel tem de
-     * receber de facto a entrada, não só a permissão.
+     * Onde o cartão é desenhado para cada papel que lê: o papel tem de receber
+     * de facto a entrada, não só a permissão (oferta = rota).
      */
     private const CARD_DRAWN_IN = [
-        'CEO' => 'Components/Homepage/Responsibilities/TopLevel/CommercialResponsibilities.jsx',
-        'OperationsDirector' => 'Components/Homepage/Responsibilities/TopLevel/CommercialResponsibilities.jsx',
-        'NationalCoordinator' => 'Components/Homepage/Responsibilities/TopLevel/CommercialResponsibilities.jsx',
+        // Página do CEO / Coordenador / Diretor de Operações → «Área Comercial».
+        'CEO' => self::COMMERCIAL,
+        'SuperAdmin' => self::COMMERCIAL,
+        'OperationsDirector' => self::COMMERCIAL,
+        'NationalCoordinator' => self::COMMERCIAL,
+        'Coordinator' => self::COMMERCIAL,
+        'NorthCoordinator' => 'Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx',
+        'SouthCoordinator' => 'Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx',
+        'AdministrativeCoordinator' => 'Components/Homepage/Responsibilities/AdministrativeCoordinatorResponsibilities.jsx',
+        'FinancialDirector' => 'Components/Homepage/Responsibilities/FinancialDirectorResponsibilities.jsx',
+        'MarketingDirector' => 'Components/Homepage/Responsibilities/MarketingDirectorResponsibilities.jsx',
         'TeamDirector' => 'Components/Homepage/Responsibilities/TeamDirectorResponsibilities.jsx',
         'JuniorDistrictDirector' => 'Components/Homepage/Responsibilities/JuniorDistrictDirectorResponsibilities.jsx',
+        'Consultant' => 'Components/Homepage/Responsibilities/ConsultantResponsibilities.jsx',
+        'Trainee' => 'Components/Homepage/Responsibilities/TraineeResponsibilities.jsx',
     ];
 
     private User $unlinked;
@@ -158,7 +170,16 @@ class OrganogramaReadAccessTest extends TestCase
     {
         $allowed = array_keys(array_filter(self::EXPECTED, fn ($e) => $e === self::ALLOWED));
 
-        $this->assertEqualsCanonicalizing($allowed, OrganogramaAccess::ROLES);
+        $this->assertEqualsCanonicalizing($allowed, OrganogramaAccess::roles());
+        // A lista é a soma das duas partes, e a definição entra inteira: um
+        // papel acrescentado a VisibilityScope::ROLES fica coberto sozinho.
+        $this->assertEqualsCanonicalizing(
+            array_values(array_unique([...OrganogramaAccess::STAFF_ROLES, ...array_keys(VisibilityScope::ROLES)])),
+            OrganogramaAccess::roles(),
+        );
+        foreach (array_keys(VisibilityScope::ROLES) as $governed) {
+            $this->assertTrue(OrganogramaAccess::allows($this->userWithRole($governed)), "{$governed} está na definição de âmbito e não lê");
+        }
     }
 
     /**
@@ -206,14 +227,12 @@ class OrganogramaReadAccessTest extends TestCase
         $this->assertGreaterThan(0, $withheld, 'nenhum papel foi recusado');
     }
 
-    /** Quem lê gere a equipa, e tem mesmo o cartão desenhado na sua página. */
-    public function test_every_reader_manages_staff_and_has_the_card_on_its_homepage(): void
+    /** Cada papel que lê tem o cartão desenhado na sua página. */
+    public function test_every_reader_has_the_card_on_its_homepage(): void
     {
-        $this->assertEqualsCanonicalizing(OrganogramaAccess::ROLES, array_keys(self::CARD_DRAWN_IN));
+        $this->assertEqualsCanonicalizing(OrganogramaAccess::roles(), array_keys(self::CARD_DRAWN_IN));
 
-        foreach (OrganogramaAccess::ROLES as $role) {
-            $this->assertContains($role, StaffManagementAccess::ROLES, "{$role} lê o organograma sem gerir a equipa");
-
+        foreach (OrganogramaAccess::roles() as $role) {
             $source = file_get_contents(resource_path('js/'.self::CARD_DRAWN_IN[$role]));
             $this->assertStringContainsString('<OrganizationalChartCard', $source, "{$role}: o cartão saiu de ".self::CARD_DRAWN_IN[$role]);
         }
@@ -225,27 +244,75 @@ class OrganogramaReadAccessTest extends TestCase
 
     public function test_a_second_role_that_reads_opens_it_and_one_that_does_not_never_closes_it(): void
     {
-        // Âncora: o Consultor sozinho é recusado.
-        $consultant = $this->userWithRole('Consultant');
-        $this->visit($consultant)->assertNotFound();
+        // Âncora: a Super Gestora de Crédito sozinha é recusada.
+        $user = $this->userWithRole('CreditManager');
+        $this->visit($user)->assertNotFound();
 
-        $consultant->assignRole('TeamDirector');
-        $this->visit(User::find($consultant->id))->assertOk();
+        $user->assignRole('TeamDirector');
+        $this->visit(User::find($user->id))->assertOk();
     }
 
     /**
-     * A escrita (updateSupervisor) já tem a lista própria (EDIT_ROLES, que o
-     * `role:` da rota espelha). Fica fixada aqui a diferença para a leitura,
-     * para que mudar uma das duas obrigue a olhar para a outra: a Coordenadora
-     * Administrativa e a Diretora Financeira podem mudar um superior mas não
-     * abrem o organograma; o DE e o DDJ leem a sua estrutura e não a mudam.
+     * A escrita (updateSupervisor) tem a lista própria (EDIT_ROLES, que o
+     * `role:` da rota espelha). Quem escreve tem de ler: ninguém muda um
+     * superior num ecrã que não abre.
      */
-    public function test_the_write_list_differs_from_the_read_list_only_where_recorded(): void
+    public function test_everyone_who_can_change_a_supervisor_can_read_the_organogram(): void
     {
         $edit = (new \ReflectionClassConstant(OrganogramaController::class, 'EDIT_ROLES'))->getValue();
 
-        $this->assertEqualsCanonicalizing(['AdministrativeCoordinator', 'FinancialDirector'], array_values(array_diff($edit, OrganogramaAccess::ROLES)));
-        $this->assertEqualsCanonicalizing(['TeamDirector', 'JuniorDistrictDirector'], array_values(array_diff(OrganogramaAccess::ROLES, $edit)));
+        $this->assertNotEmpty($edit);
+        $this->assertSame([], array_values(array_diff($edit, OrganogramaAccess::roles())));
+    }
+
+    /**
+     * Consultor e Formando com `propria_estrutura` (o valor por omissão): o
+     * superior direto e eles próprios, sem a lista «sem supervisor».
+     */
+    public function test_consultant_and_trainee_read_their_own_structure_by_default(): void
+    {
+        $de = $this->userWithRole('TeamDirector');
+        $peer = $this->userWithRole('Consultant');
+        $peer->forceFill(['supervisor_id' => $de->id])->save();
+
+        foreach (['Consultant', 'Trainee'] as $role) {
+            $viewer = $this->userWithRole($role);
+            $viewer->forceFill(['supervisor_id' => $de->id])->save();
+
+            $this->visit($viewer)->assertOk()->assertInertia(fn (Assert $page) => $page
+                ->where('scope', VisibilityScope::OWN_STRUCTURE)
+                ->where('unlinked', [])
+                ->where('tree.0.id', $de->id)
+                ->where('tree.0.children', fn ($children) => collect($children)->pluck('id')->all() === [$viewer->id]));
+        }
+    }
+
+    /** A definição manda: o Consultor em `rede_inteira` vê a rede toda. */
+    public function test_switching_the_consultant_setting_to_whole_network_gives_the_whole_tree(): void
+    {
+        $de = $this->userWithRole('TeamDirector');
+        $viewer = $this->userWithRole('Consultant');
+        $viewer->forceFill(['supervisor_id' => $de->id])->save();
+        $other = $this->userWithRole('TeamDirector');
+        $otherChild = $this->userWithRole('Consultant');
+        $otherChild->forceFill(['supervisor_id' => $other->id])->save();
+
+        // Âncora: por omissão o outro ramo e a lista não vêm.
+        $this->visit($viewer)->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('scope', VisibilityScope::OWN_STRUCTURE)
+            ->where('unlinked', []));
+
+        $settings = VisibilityScope::settings();
+        $settings['Consultant'] = VisibilityScope::WHOLE_NETWORK;
+        GeneralSetting::updateOrCreate(
+            ['key' => VisibilityScope::SETTING_KEY],
+            ['value' => json_encode($settings), 'type' => 'json']
+        );
+
+        $this->visit($viewer)->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('scope', VisibilityScope::WHOLE_NETWORK)
+            ->where('tree', fn ($tree) => collect($tree)->pluck('id')->contains($other->id))
+            ->where('unlinked', fn ($unlinked) => collect($unlinked)->pluck('id')->contains($this->unlinked->id)));
     }
 
     public function test_a_reader_with_the_whole_network_still_gets_the_unlinked_list(): void

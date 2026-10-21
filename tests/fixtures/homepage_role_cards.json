@@ -20,7 +20,7 @@
         "NorthCoordinator": {
             "page": "Homepage/NorthCoordinator",
             "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": false, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false, "midaMeetings": false, "myContract": false },
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false, "midaMeetings": false, "myContract": false },
             "routes": [
                 "dashboard",
                 "ranking.index",
@@ -28,6 +28,7 @@
                 "processes",
                 "documents",
                 "academy.candidates.index",
+                "organograma.index",
                 "performance.analysis.personal",
                 "academy.candidates.index",
                 "post-training-followup.index"
@@ -36,7 +37,7 @@
         "SouthCoordinator": {
             "page": "Homepage/SouthCoordinator",
             "cards": "Components/Homepage/Responsibilities/RegionalCoordinatorResponsibilities.jsx",
-            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": false, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false, "midaMeetings": false, "myContract": false },
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "organograma": true, "realEstateProcesses": false, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false, "midaMeetings": false, "myContract": false },
             "routes": [
                 "dashboard",
                 "ranking.index",
@@ -44,6 +45,7 @@
                 "processes",
                 "documents",
                 "academy.candidates.index",
+                "organograma.index",
                 "performance.analysis.personal",
                 "academy.candidates.index",
                 "post-training-followup.index"

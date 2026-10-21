@@ -396,8 +396,6 @@ class HomepageCardRouteCoherenceTest extends TestCase
     /** Os sete cartões que o SuperAdmin via (página do CEO) e a rota recusava. */
     private const SUPERADMIN_REFUSED = [
         'processes' => 404,
-        // LF-100195 — o SuperAdmin não gere a equipa: perde o cartão e a rota.
-        'organograma' => 404,
         'commissionsFinancial' => 403,
         'dashboardTeam' => 'dashboard',
         'pdeadsEligible' => 'homepage',
