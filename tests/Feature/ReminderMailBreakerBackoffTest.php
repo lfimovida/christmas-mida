@@ -38,7 +38,7 @@ class ReminderMailBreakerBackoffTest extends TestCase
             'mail.default' => 'lf_breaker_test',
         ]);
         Mail::forgetMailers();
-        Cache::forget(MailCircuitBreaker::DOWN_KEY);
+        \App\Support\MailGuardStore::cache()->forget(MailCircuitBreaker::DOWN_KEY);
     }
 
     public function test_mail_down_postpones_the_remaining_reminders_to_the_next_run(): void
@@ -85,8 +85,8 @@ class ReminderMailBreakerBackoffTest extends TestCase
         $this->sendPendingRgpd($a);
         Carbon::setTestNow(Carbon::parse('2026-09-09 15:00', 'Europe/Lisbon')->utc());
 
-        Cache::put(MailCircuitBreaker::RECOVERING_KEY, true, now()->addDay());
-        Cache::put(MailCircuitBreaker::PROBE_KEY, true, 60);
+        \App\Support\MailGuardStore::cache()->put(MailCircuitBreaker::RECOVERING_KEY, true, now()->addDay());
+        \App\Support\MailGuardStore::cache()->put(MailCircuitBreaker::PROBE_KEY, true, 60);
 
         $this->assertSame(0, Artisan::call('reminders:real-estate-owner'));
         $this->assertSame(0, $this->transport->calls);

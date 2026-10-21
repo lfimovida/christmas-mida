@@ -36,6 +36,12 @@ abstract class TestCase extends BaseTestCase
         // não deixaria sair nada. Desliga-se aqui; WhatsAppSandboxGuardTest liga-a.
         $app['config']->set('services.whatsapp.dev_guard', false);
 
+        // LF-100521: the mail guard's own store (MailGuardStore) is a database
+        // store in the app; in the suite it lives in memory, fresh for every
+        // test, like the default array cache. MailGuardStoreTest puts it back
+        // on its tables.
+        $app['config']->set('cache.stores.mail_guard', ['driver' => 'array', 'serialize' => false]);
+
         return $app;
     }
 

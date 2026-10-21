@@ -712,7 +712,14 @@ class ProcessEmailPollerTest extends TestCase
         $this->assertSame([], Storage::disk('private')->allFiles(AttachmentStore::DIRECTORY));
     }
 
-    public function test_auth_failures_back_off_then_stop_and_alert_her_once(): void
+    /**
+     * LF-100521 (acceptance of LF-100519, changed on purpose): ONE refused
+     * login stops the mailbox. MailLoginGuard allows each account 1 refusal
+     * an hour, so the old second try (after 30 minutes) would have waited the
+     * hour anyway; she is warned at once and reading resumes when she links
+     * the mailbox again.
+     */
+    public function test_one_auth_failure_stops_and_alerts_her_once(): void
     {
         Notification::fake();
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
@@ -721,35 +728,23 @@ class ProcessEmailPollerTest extends TestCase
 
         $this->poller()->pollMailbox($mailbox->id);
         $mailbox->refresh();
-        $this->assertSame(UserMailbox::STATUS_ACTIVE, $mailbox->status);
+        $this->assertSame(1, $this->imap->opens);
+        $this->assertSame(UserMailbox::STATUS_AUTH_FAILED, $mailbox->status, 'one refused login: stop');
         $this->assertSame(1, $mailbox->consecutive_failures);
-        // LF-100519: half an hour, and the second refusal is the last.
-        $this->assertTrue($mailbox->next_poll_at->between(now()->addMinutes(29), now()->addMinutes(31)));
-        Notification::assertNothingSent();
-
-        // Antes da hora marcada, não tenta de novo.
-        $opens = $this->imap->opens;
-        $this->assertNull($this->poller()->pollMailbox($mailbox->id));
-        $this->assertSame($opens, $this->imap->opens);
-
-        $this->due($mailbox);
-        $this->poller()->pollMailbox($mailbox->id);
-        $mailbox->refresh();
-        $this->assertSame(UserMailbox::STATUS_AUTH_FAILED, $mailbox->status);
-        $this->assertSame(2, $mailbox->consecutive_failures, 'two refused logins in an hour: stop');
         $this->assertNull($mailbox->next_poll_at);
         Notification::assertSentToTimes($gc, MailboxConnectionFailedNotification::class, 1);
 
         // Parada: o cron já não lhe toca.
-        $opens = $this->imap->opens;
+        $this->travel(2)->hours();
         $this->poller()->pollDue();
-        $this->assertSame($opens, $this->imap->opens);
+        $this->assertSame(1, $this->imap->opens);
+        Notification::assertSentToTimes($gc, MailboxConnectionFailedNotification::class, 1);
     }
 
     /**
      * LF-100519 — the same address linked to several people (DEV's test
      * mailbox) is ONE account on the server: a refusal counts for every row,
-     * the backoff is shared, and they stop (and are warned) together.
+     * and they stop (and are warned) together; LF-100521: at that first refusal.
      */
     public function test_mailboxes_on_the_same_address_share_the_refusal_count(): void
     {
@@ -763,32 +758,23 @@ class ProcessEmailPollerTest extends TestCase
         }
         $own = $this->connectMailbox($c);
 
-        // One login for the address; the sibling backs off without being tried.
+        // One login for the address; LF-100521: that one refusal stops both rows, both owners warned once.
         $this->assertSame(['mailboxes' => 2, 'stored' => 0, 'failed' => 1], $this->poller()->pollDue());
         $this->assertSame(2, $this->imap->opens, 'one for the shared address, one for her own mailbox');
         $shared = UserMailbox::where('user_id', '!=', $c->id)->get();
         $this->assertSame([1, 1], $shared->pluck('consecutive_failures')->all());
         $this->assertSame([MailboxException::AUTH, MailboxException::AUTH], $shared->pluck('last_error_code')->all());
-        foreach ($shared as $row) {
-            $this->assertTrue($row->next_poll_at->between(now()->addMinutes(29), now()->addMinutes(31)));
-        }
-        $this->assertSame(0, $own->fresh()->consecutive_failures, 'another address is another account');
-        Notification::assertNothingSent();
-
-        // Second refusal, through the OTHER row: both stop, both owners warned once.
-        DB::table('user_mailboxes')->where('user_id', $b->id)->update(['next_poll_at' => now()->subMinute()]);
-        $this->poller()->pollDue();
-        $this->assertSame(3, $this->imap->opens);
-        $shared = UserMailbox::where('user_id', '!=', $c->id)->get();
         $this->assertSame([UserMailbox::STATUS_AUTH_FAILED, UserMailbox::STATUS_AUTH_FAILED], $shared->pluck('status')->all());
         $this->assertSame([null, null], $shared->pluck('next_poll_at')->all());
+        $this->assertSame(0, $own->fresh()->consecutive_failures, 'another address is another account');
         Notification::assertSentToTimes($a, MailboxConnectionFailedNotification::class, 1);
         Notification::assertSentToTimes($b, MailboxConnectionFailedNotification::class, 1);
         Notification::assertNotSentTo($c, MailboxConnectionFailedNotification::class);
 
         // Stopped: the cron no longer touches either row.
+        DB::table('user_mailboxes')->where('user_id', $c->id)->update(['next_poll_at' => now()->addHour()]);
         $this->poller()->pollDue();
-        $this->assertSame(3, $this->imap->opens);
+        $this->assertSame(2, $this->imap->opens);
     }
 
     public function test_the_alert_obeys_the_email_settings_switch(): void

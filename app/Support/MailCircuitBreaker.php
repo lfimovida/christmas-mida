@@ -2,7 +2,6 @@
 
 namespace App\Support;
 
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Mailer\Exception\HttpTransportException;
 use Symfony\Component\Mailer\Exception\TransportException;
@@ -66,7 +65,7 @@ final class MailCircuitBreaker
      */
     public const RECOVERING_KEY = 'mail:recovering';
 
-    /** O cadeado da tentativa de prova (Cache::add: só um ganha). */
+    /** O cadeado da tentativa de prova (MailGuardStore::cache()->add: só um ganha). */
     public const PROBE_KEY = 'mail:probing';
 
     /** The reason recorded on every send the breaker blocked (connection failure). */
@@ -85,7 +84,7 @@ final class MailCircuitBreaker
     public static function downUntil(): ?string
     {
         try {
-            $until = Cache::get(self::DOWN_KEY);
+            $until = MailGuardStore::cache()->get(self::DOWN_KEY);
         } catch (\Throwable) {
             return null; // uma cache em baixo não pode parar o email
         }
@@ -114,10 +113,10 @@ final class MailCircuitBreaker
         $until = now()->addSeconds($seconds);
 
         try {
-            Cache::put(self::DOWN_KEY, $until->toIso8601String(), $until);
-            Cache::put(self::CAUSE_KEY, $why, $until);
+            MailGuardStore::cache()->put(self::DOWN_KEY, $until->toIso8601String(), $until);
+            MailGuardStore::cache()->put(self::CAUSE_KEY, $why, $until);
             // Fica até um envio passar (recovered()); o dia é só um tecto.
-            Cache::put(self::RECOVERING_KEY, true, now()->addDay());
+            MailGuardStore::cache()->put(self::RECOVERING_KEY, true, now()->addDay());
         } catch (\Throwable) {
             // sem cache não há disjuntor; o envio continua a falhar como antes
         }
@@ -143,7 +142,7 @@ final class MailCircuitBreaker
     public static function cause(): ?string
     {
         try {
-            $cause = Cache::get(self::CAUSE_KEY);
+            $cause = MailGuardStore::cache()->get(self::CAUSE_KEY);
         } catch (\Throwable) {
             return null;
         }
@@ -157,7 +156,7 @@ final class MailCircuitBreaker
         return match (true) {
             self::cause() === self::CAUSE_AUTH => self::REASON_AUTH,
             self::cause() === self::CAUSE_CONNECTION => self::REASON,
-            ! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost()) => MailLoginGuard::REASON,
+            ! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost(), MailLoginGuard::defaultSmtpUsername(), MailLoginGuard::POOL_PLATFORM) => MailLoginGuard::REASON,
             default => self::REASON,
         };
     }
@@ -173,13 +172,14 @@ final class MailCircuitBreaker
         if (self::isDown()) {
             return true;
         }
-        // LF-100519: the hourly cap on failed logins for the platform's mail host.
-        if (! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost())) {
+        // LF-100519: the hourly cap on failed logins for the platform's mail host;
+        // LF-100521: the platform's own pool and account on it (never a manager's).
+        if (! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost(), MailLoginGuard::defaultSmtpUsername(), MailLoginGuard::POOL_PLATFORM)) {
             return true;
         }
 
         try {
-            return self::recovering() && Cache::has(self::PROBE_KEY);
+            return self::recovering() && MailGuardStore::cache()->has(self::PROBE_KEY);
         } catch (\Throwable) {
             return false;
         }
@@ -189,7 +189,7 @@ final class MailCircuitBreaker
     public static function recovering(): bool
     {
         try {
-            return (bool) Cache::get(self::RECOVERING_KEY, false);
+            return (bool) MailGuardStore::cache()->get(self::RECOVERING_KEY, false);
         } catch (\Throwable) {
             return false;
         }
@@ -203,7 +203,7 @@ final class MailCircuitBreaker
     public static function claimProbe(string $mailer = 'smtp'): bool
     {
         try {
-            return Cache::add(self::PROBE_KEY, true, self::probeSeconds($mailer));
+            return MailGuardStore::cache()->add(self::PROBE_KEY, true, self::probeSeconds($mailer));
         } catch (\Throwable) {
             return true; // sem cache não há cadeado: tenta, como antes
         }
@@ -213,7 +213,7 @@ final class MailCircuitBreaker
     public static function releaseProbe(): void
     {
         try {
-            Cache::forget(self::PROBE_KEY);
+            MailGuardStore::cache()->forget(self::PROBE_KEY);
         } catch (\Throwable) {
         }
     }
@@ -222,9 +222,9 @@ final class MailCircuitBreaker
     public static function recovered(): void
     {
         try {
-            Cache::forget(self::RECOVERING_KEY);
-            Cache::forget(self::DOWN_KEY);
-            Cache::forget(self::CAUSE_KEY);
+            MailGuardStore::cache()->forget(self::RECOVERING_KEY);
+            MailGuardStore::cache()->forget(self::DOWN_KEY);
+            MailGuardStore::cache()->forget(self::CAUSE_KEY);
         } catch (\Throwable) {
         }
     }
