@@ -591,11 +591,13 @@ final class MailLoginGuard
             $stored = MailGuardStore::cache()->get($key, []);
         } catch (\Throwable $e) {
             // Review round 6: fail closed. A store that cannot be read counts
-            // as full for the hour (nothing is written), as a lock that cannot
-            // be taken already does: no count, no login.
+            // as full, as a lock that cannot be taken already does: no count,
+            // no login. The entries are marked `unread`: put() never writes a
+            // key read this way (round 7 review: writing them back erased the
+            // real logins in flight, and a refusal 5 s later went uncounted).
             Log::error('Email: estado dos logins ilegível; logins suspensos.', ['exception' => get_class($e)]);
 
-            return array_fill(0, self::MAX_FAILURES_PER_HOST_PER_HOUR, ['at' => now()->toIso8601String(), 'id' => null, 'flight' => false, 'pool' => $pool]);
+            return array_fill(0, self::MAX_FAILURES_PER_HOST_PER_HOUR, ['at' => now()->toIso8601String(), 'id' => null, 'flight' => false, 'pool' => $pool, 'unread' => true]);
         }
         if (! is_array($stored)) {
             return [];
@@ -623,6 +625,12 @@ final class MailLoginGuard
 
     private static function put(string $key, array $entries): void
     {
+        foreach ($entries as $entry) {
+            if (! empty($entry['unread'])) {
+                // The read of this key failed: what we hold is not its state.
+                return;
+            }
+        }
         try {
             MailGuardStore::cache()->put($key, $entries, self::WINDOW_SECONDS);
         } catch (\Throwable) {
