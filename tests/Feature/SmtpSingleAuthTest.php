@@ -45,9 +45,9 @@ class SmtpSingleAuthTest extends TestCase
             ],
         ]);
         Mail::forgetMailers();
-        Cache::forget(MailCircuitBreaker::DOWN_KEY);
-        Cache::forget(MailCircuitBreaker::CAUSE_KEY);
-        Cache::forget(MailCircuitBreaker::RECOVERING_KEY);
+        \App\Support\MailGuardStore::cache()->forget(MailCircuitBreaker::DOWN_KEY);
+        \App\Support\MailGuardStore::cache()->forget(MailCircuitBreaker::CAUSE_KEY);
+        \App\Support\MailGuardStore::cache()->forget(MailCircuitBreaker::RECOVERING_KEY);
         MailLoginGuard::reset('fake.example.invalid');
     }
 

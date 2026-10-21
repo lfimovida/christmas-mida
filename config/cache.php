@@ -47,6 +47,17 @@ return [
             'lock_table' => env('DB_CACHE_LOCK_TABLE'),
         ],
 
+        // LF-100521: the mail login guard and the mail breaker
+        // (App\Support\MailGuardStore). Never the default store: `cache:clear`
+        // (run by docker/entrypoint.sh at every start) must not reset them.
+        'mail_guard' => [
+            'driver' => 'database',
+            'connection' => env('DB_CACHE_CONNECTION'),
+            'table' => 'mail_guard_state',
+            'lock_connection' => env('DB_CACHE_LOCK_CONNECTION'),
+            'lock_table' => 'mail_guard_locks',
+        ],
+
         'file' => [
             'driver' => 'file',
             'path' => storage_path('framework/cache/data'),

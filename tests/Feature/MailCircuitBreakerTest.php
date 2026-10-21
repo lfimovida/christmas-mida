@@ -62,9 +62,9 @@ class MailCircuitBreakerTest extends TestCase
             'mail.default' => 'lf_breaker_test',
         ]);
         Mail::forgetMailers();
-        Cache::forget(MailCircuitBreaker::DOWN_KEY);
-        Cache::forget(MailCircuitBreaker::CAUSE_KEY);
-        Cache::forget(MailCircuitBreaker::RECOVERING_KEY);
+        \App\Support\MailGuardStore::cache()->forget(MailCircuitBreaker::DOWN_KEY);
+        \App\Support\MailGuardStore::cache()->forget(MailCircuitBreaker::CAUSE_KEY);
+        \App\Support\MailGuardStore::cache()->forget(MailCircuitBreaker::RECOVERING_KEY);
     }
 
     protected function tearDown(): void
@@ -186,7 +186,7 @@ class MailCircuitBreakerTest extends TestCase
     public function test_a_timeout_and_a_421_also_arm_it(): void
     {
         foreach (['timeout', 'greeting_421', 'empty_response'] as $mode) {
-            Cache::forget(MailCircuitBreaker::DOWN_KEY);
+            \App\Support\MailGuardStore::cache()->forget(MailCircuitBreaker::DOWN_KEY);
             $this->transport->mode = $mode;
             try {
                 Mail::raw('x', fn ($m) => $m->to('a@example.invalid'));
@@ -272,7 +272,7 @@ class MailCircuitBreakerTest extends TestCase
         }
         $this->assertSame(2, $this->transport->calls, 'uma prova, e só uma');
         $this->assertTrue(MailCircuitBreaker::isDown());
-        $this->assertNull(Cache::get(MailCircuitBreaker::PROBE_KEY));
+        $this->assertNull(\App\Support\MailGuardStore::cache()->get(MailCircuitBreaker::PROBE_KEY));
 
         $this->travel(59)->minutes();
         $this->assertTrue(MailCircuitBreaker::isDown(), 'rearmado por uma hora, não por um minuto');
@@ -446,7 +446,7 @@ class MailCircuitBreakerTest extends TestCase
         $this->assertSame(1, $this->transport->calls, 'só a prova tentou ligar');
         $this->assertSame(MailCircuitBreaker::REASON, $second);
         $this->assertFalse(MailCircuitBreaker::recovering(), 'a prova passou: sai do meio-aberto');
-        $this->assertNull(Cache::get(MailCircuitBreaker::PROBE_KEY));
+        $this->assertNull(\App\Support\MailGuardStore::cache()->get(MailCircuitBreaker::PROBE_KEY));
 
         Mail::raw('c', fn ($m) => $m->to('c@example.invalid'));
         $this->assertSame(2, $this->transport->calls);
@@ -466,7 +466,7 @@ class MailCircuitBreakerTest extends TestCase
         $this->assertSame(1, $this->transport->calls);
         $this->assertTrue(MailCircuitBreaker::isDown());
         $this->assertTrue(MailCircuitBreaker::recovering());
-        $this->assertNull(Cache::get(MailCircuitBreaker::PROBE_KEY));
+        $this->assertNull(\App\Support\MailGuardStore::cache()->get(MailCircuitBreaker::PROBE_KEY));
     }
 
     /** Sem falha recente não há cadeado: dois envios ao mesmo tempo tentam os dois. */
