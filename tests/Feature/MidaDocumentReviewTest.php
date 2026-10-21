@@ -443,24 +443,35 @@ class MidaDocumentReviewTest extends TestCase
         $director->assignRole('NorthCoordinator');
         $child = $this->user('TeamDirector', ['supervisor_id' => $director->id]);
         $this->manager->update(['supervisor_id' => $child->id]);
-        $outsideOldScope = $this->process();
+        // Two levels below the director (via $child): since LF-100264 inside a
+        // TeamDirector's READ scope (his whole structure), still outside his
+        // WRITE scope (the directs).
+        $secondLevel = $this->process();
         $insideOldScope = $this->process();
         $insideOldScope->update(['creator_id' => $child->id]);
+        // And one outside his structure altogether.
+        $outsideStructure = $this->process();
+        $outsideStructure->update(['creator_id' => $this->user('Consultant')->id]);
         $registry = app(MidaToolRegistry::class);
 
         // Documentary review follows the platform: since LF-100446 a TeamDirector
         // gets no credit documents (is_interno no longer decides); unrelated
-        // tools retain their old scope.
-        $this->assertFalse($this->toolResult($outsideOldScope->id, $director)[0]);
+        // tools keep the TeamDirector's own scope — the regional role adds nothing.
+        $this->assertFalse($this->toolResult($secondLevel->id, $director)[0]);
         $list = json_decode($registry->execute('list_processes', [], $director)['content'], true);
-        $this->assertSame([$insideOldScope->id], array_column($list['processes'], 'id'));
-        $this->assertFalse($registry->execute('get_process', ['id' => $outsideOldScope->id], $director)['ok']);
+        $listed = array_column($list['processes'], 'id');
+        sort($listed);
+        $expected = [$insideOldScope->id, $secondLevel->id];
+        sort($expected);
+        $this->assertSame($expected, $listed);
+        $this->assertFalse($registry->execute('get_process', ['id' => $outsideStructure->id], $director)['ok']);
         $pipeline = json_decode($registry->execute('get_process_pipeline_counts', [], $director)['content'], true);
-        $this->assertSame(1, $pipeline['total']);
+        $this->assertSame(2, $pipeline['total']);
+        // Writing stays on the directs (LF-100264: EDIT is not widened).
         $this->assertFalse($registry->execute('add_process_note', [
-            'process_id' => $outsideOldScope->id, 'note' => 'Não deve gravar', 'dry_run' => false,
+            'process_id' => $secondLevel->id, 'note' => 'Não deve gravar', 'dry_run' => false,
         ], $director)['ok']);
-        $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $outsideOldScope->id)->count());
+        $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $secondLevel->id)->count());
     }
 
     public function test_internal_structure_and_self_only_roles_match_platform_scope(): void
