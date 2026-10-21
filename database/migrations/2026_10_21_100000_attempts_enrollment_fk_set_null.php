@@ -31,7 +31,7 @@ return new class extends Migration
 
     private function replaceRule(string $from, string $to): void
     {
-        if (DB::getDriverName() !== 'mysql' || ! Schema::hasTable('academy_quiz_attempts')) {
+        if (! in_array(DB::getDriverName(), ['mysql', 'mariadb'], true) || ! Schema::hasTable('academy_quiz_attempts')) {
             return;
         }
 
