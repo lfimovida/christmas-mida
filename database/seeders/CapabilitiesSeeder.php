@@ -261,6 +261,11 @@ class CapabilitiesSeeder extends Seeder
             foreach ($revoke as $name) {
                 $role->revokePermissionTo($name);
             }
+            if ($revoke !== []) {
+                // revokePermissionTo larga a relação; givePermissionTo voltaria a
+                // carregá-la por lazy load (proibido fora de produção).
+                $role->load('permissions');
+            }
             $role->givePermissionTo(array_values(array_diff($wanted, $held)));
 
             if (array_key_exists($role->name, self::ATTRIBUTES)) {
