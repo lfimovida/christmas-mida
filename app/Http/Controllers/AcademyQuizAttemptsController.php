@@ -224,14 +224,24 @@ class AcademyQuizAttemptsController extends Controller
             // opções certas; a opção «Outra» continua a ir para o formador.
             if ($question->tipo === 'multiple_choice' && $question->allowsMultipleAnswers()) {
                 $validIds = $question->options->pluck('id')->map(fn ($id) => (int) $id)->all();
-                $selectedOptionIds = collect($answerData['selected_option_ids'] ?? [])
+                // Um separador antigo (aberto antes desta mudança) envia só
+                // `selected_option_id`: vale como conjunto de um elemento.
+                $rawIds = $answerData['selected_option_ids'] ?? [];
+                if (! $rawIds && $selectedOptionId) {
+                    $rawIds = [$selectedOptionId];
+                }
+                $selectedOptionIds = collect($rawIds)
                     ->map(fn ($id) => (int) $id)
                     ->unique()
                     ->filter(fn ($id) => in_array($id, $validIds, true))
                     ->sort()
                     ->values()
                     ->all();
-                $selectedOptionId = $selectedOptionIds[0] ?? null;
+                // `selected_option_id` guarda a opção «Outra» quando está marcada:
+                // é por ela que o ecrã do formador e o grade() reconhecem uma
+                // resposta que precisa de correção manual.
+                $otherId = $question->options->whereIn('id', $selectedOptionIds)->firstWhere('is_other_option', true)?->id;
+                $selectedOptionId = $otherId ?? ($selectedOptionIds[0] ?? null);
 
                 if ($selectedOptionIds) {
                     $selectedOptions = $question->options->whereIn('id', $selectedOptionIds);

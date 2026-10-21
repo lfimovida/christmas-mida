@@ -139,4 +139,63 @@ class AcademyQuizMultiAnswerTest extends TestCase
         $this->assertTrue($questions[0]['allows_multiple']);
         $this->assertArrayNotHasKey('is_correct', $questions[0]['options'][0]);
     }
+
+    public function test_other_ticked_with_a_regular_option_goes_to_the_trainer_who_can_grade_it(): void
+    {
+        [$q, $o] = $this->multi();
+        // «Outra» criada por último: tem o id MAIS ALTO do conjunto escolhido.
+        $other = AcademyQuizQuestionOption::create(['question_id' => $q->id, 'opcao' => 'Outra', 'is_correct' => false, 'is_other_option' => true, 'ordem' => 9]);
+        $attempt = $this->attempt();
+
+        $this->submit($attempt, [['question_id' => $q->id, 'selected_option_ids' => [$o['a']->id, $other->id], 'text_answer' => 'Depende.']]);
+
+        $attempt->refresh();
+        $this->assertSame('completed', $attempt->status);
+        $answer = $attempt->answers()->firstOrFail();
+        $this->assertNull($answer->is_correct);
+        // É a «Outra» que o ecrã do formador e o grade() procuram.
+        $this->assertSame($other->id, (int) $answer->selected_option_id);
+        $this->assertTrue($answer->selectedOption->is_other_option);
+
+        Role::findOrCreate('AcademyDirector', 'web');
+        $director = User::factory()->create();
+        $director->assignRole('AcademyDirector');
+        $this->actingAs($director)
+            ->post(route('academy.trainer.quiz-attempts.grade', $attempt->id), [
+                'answers' => [['answer_id' => $answer->id, 'pontuacao_obtida' => 6]],
+                'final_score' => 6,
+            ])
+            ->assertSessionDoesntHaveErrors();
+
+        $this->assertSame('graded', $attempt->fresh()->status);
+        $this->assertEquals(6, (float) $answer->fresh()->pontuacao_obtida);
+    }
+
+    public function test_a_stale_tab_sending_one_option_keeps_it_as_a_one_element_set(): void
+    {
+        [$q, $o] = $this->multi();
+        $attempt = $this->attempt();
+
+        $this->submit($attempt, [['question_id' => $q->id, 'selected_option_id' => $o['a']->id]]);
+
+        $answer = $attempt->answers()->firstOrFail();
+        $this->assertSame([$o['a']->id], $answer->selected_option_ids);
+        $this->assertSame($o['a']->id, (int) $answer->selected_option_id);
+        $this->assertFalse((bool) $answer->is_correct);
+    }
+
+    public function test_the_review_command_lists_old_single_answers_and_changes_nothing(): void
+    {
+        [$q, $o] = $this->multi();
+        $old = $this->attempt();
+        $old->answers()->create(['question_id' => $q->id, 'selected_option_id' => $o['a']->id, 'is_correct' => false, 'pontuacao_obtida' => 0]);
+        $old->update(['status' => 'graded', 'score' => 0]);
+
+        $this->artisan('academia:tentativas-multirresposta')
+            ->expectsOutputToContain('1 resposta(s) para rever')
+            ->assertExitCode(0);
+
+        $this->assertSame('graded', $old->fresh()->status);
+        $this->assertEquals(0, (float) $old->fresh()->score);
+    }
 }
