@@ -20,7 +20,7 @@ export default function TicketsIndex({ auth, tickets, canManage = false }) {
                         <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-6">
                             <div>
                                 <h1 className="text-3xl font-bold text-primary mb-1">Os meus tickets</h1>
-                                <p className="text-gray-600">
+                                <p className="text-neutral-700">
                                     Problemas, dúvidas e pedidos que enviou à equipa, com o estado e as respostas.
                                 </p>
                             </div>
@@ -40,21 +40,21 @@ export default function TicketsIndex({ auth, tickets, canManage = false }) {
                         </div>
 
                         {items.length === 0 ? (
-                            <div className="bg-white rounded-lg shadow-sm p-8 text-center text-gray-600">
+                            <div className="bg-white rounded-lg shadow-sm p-8 text-center text-neutral-700">
                                 Ainda não abriu nenhum ticket.
                             </div>
                         ) : (
-                            <ul className="bg-white rounded-lg shadow-sm divide-y divide-gray-100" aria-label="Os meus tickets">
+                            <ul className="bg-white rounded-lg shadow-sm divide-y divide-neutral-50" aria-label="Os meus tickets">
                                 {items.map((t) => (
                                     <li key={t.id}>
                                         <Link
                                             href={route("tickets.show", t.id)}
-                                            className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 px-4 py-4 hover:bg-gray-50"
+                                            className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 px-4 py-4 hover:bg-neutral-50"
                                         >
-                                            <span className="text-xs font-mono text-gray-500 sm:w-20 shrink-0">{t.reference}</span>
+                                            <span className="text-xs font-mono text-neutral-600 sm:w-20 shrink-0">{t.reference}</span>
                                             <span className="flex-1 min-w-0">
-                                                <span className="block font-semibold text-gray-900 truncate">{t.title}</span>
-                                                <span className="block text-xs text-gray-500">
+                                                <span className="block font-semibold text-neutral-900 truncate">{t.title}</span>
+                                                <span className="block text-xs text-neutral-600">
                                                     {t.category_label} · atualizado {formatTicketDate(t.updated_at)}
                                                 </span>
                                             </span>
@@ -72,7 +72,7 @@ export default function TicketsIndex({ auth, tickets, canManage = false }) {
                                         key={i}
                                         href={link.url || "#"}
                                         preserveScroll
-                                        className={`px-3 py-1 rounded text-sm ${link.active ? "bg-accent text-white" : "bg-white text-gray-700"} ${!link.url ? "opacity-50 pointer-events-none" : ""}`}
+                                        className={`px-3 py-1 rounded-lg text-sm ${link.active ? "bg-accent text-white" : "bg-white text-neutral-800"} ${!link.url ? "opacity-50 pointer-events-none" : ""}`}
                                         dangerouslySetInnerHTML={{ __html: link.label }}
                                     />
                                 ))}

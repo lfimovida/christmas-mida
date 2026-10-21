@@ -8,6 +8,9 @@ use Symfony\Component\Mailer\Transport\Smtp\Stream\AbstractStream;
  * LF-100519 — a scripted SMTP server for the tests: answers EHLO with the
  * AUTH methods it advertises, refuses (or accepts) every authentication,
  * and records every command written so the tests can count the AUTH attempts.
+ * LF-100521: the message body after DATA gets one reply (at the final dot),
+ * so a connection can be reused; $failNoop makes a NOOP fail like a dropped
+ * connection.
  */
 class FakeSmtpStream extends AbstractStream
 {
@@ -19,6 +22,10 @@ class FakeSmtpStream extends AbstractStream
 
     private bool $expectingLoginUsername = false;
     private bool $expectingLoginPassword = false;
+
+    private bool $inData = false;
+
+    public bool $failNoop = false;
 
     public function __construct(
         public string $advertisedAuth = 'PLAIN LOGIN',
@@ -40,6 +47,14 @@ class FakeSmtpStream extends AbstractStream
     {
         $this->commands[] = $bytes;
 
+        if ($this->inData) {
+            if ($bytes === "\r\n.\r\n") {
+                $this->inData = false;
+                $this->responses[] = "250 2.0.0 queued\r\n";
+            }
+
+            return;
+        }
         if ($this->expectingLoginUsername) {
             $this->expectingLoginUsername = false;
             $this->expectingLoginPassword = true;
@@ -58,10 +73,18 @@ class FakeSmtpStream extends AbstractStream
             str_starts_with($bytes, 'EHLO') => "250-fake.example.invalid\r\n250-AUTH {$this->advertisedAuth}\r\n250 OK\r\n",
             str_starts_with($bytes, 'AUTH LOGIN') => $this->beginLogin(),
             str_starts_with($bytes, 'AUTH ') => $this->authOutcome(),
-            str_starts_with($bytes, 'DATA') => "354 go ahead\r\n",
+            str_starts_with($bytes, 'DATA') => $this->beginData(),
+            str_starts_with($bytes, 'NOOP') && $this->failNoop => "421 4.4.2 connection dropped\r\n",
             str_starts_with($bytes, 'QUIT') => "221 bye\r\n",
             default => "250 OK\r\n",
         };
+    }
+
+    private function beginData(): string
+    {
+        $this->inData = true;
+
+        return "354 go ahead\r\n";
     }
 
     private function beginLogin(): string
@@ -83,6 +106,7 @@ class FakeSmtpStream extends AbstractStream
     public function terminate(): void
     {
         $this->responses = [];
+        $this->inData = false;
     }
 
     public function readLine(): string

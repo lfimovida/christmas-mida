@@ -25,6 +25,8 @@ export default function SimulatorResultSkeleton({
     wrapperClassName,
     headingClassName,
     error = null,
+    // LF-100369 D4 — { href, label }: saída do painel de erro para o contacto.
+    contact = null,
 }) {
     const c = resultSkeletonClasses({ variant, align, wrapperClassName, headingClassName, error: Boolean(error) });
     const shapes = Array.from({ length: cards });
@@ -34,9 +36,23 @@ export default function SimulatorResultSkeleton({
     // of its own: the slot keeps exactly the skeleton's footprint.
     const errorPanel = error ? (
         <div role="alert" className="absolute inset-0 flex items-center justify-center p-4">
-            <div className="w-full max-w-2xl bg-white rounded-3xl p-8 md:p-12 text-center shadow-lg border border-gray-200">
+            <div className="w-full max-w-2xl bg-white rounded-2xl p-8 md:p-12 text-center shadow-lg border border-neutral-100">
                 <p className="text-primary text-xl md:text-2xl font-bold mb-4">Dados não disponíveis</p>
-                <p className="text-gray-600 text-base md:text-lg">{error}</p>
+                <p className="text-neutral-700 text-base md:text-lg">{error}</p>
+                {contact && (
+                    <div className="mt-6 border-t border-neutral-100 pt-6">
+                        <p className="text-primary font-bold mb-3">Falamos consigo?</p>
+                        <p className="text-neutral-700 text-sm md:text-base mb-4">
+                            Deixe o seu contacto e um consultor L&amp;F faz a simulação consigo.
+                        </p>
+                        <a
+                            href={contact.href}
+                            className="inline-flex items-center justify-center rounded-full bg-accent px-6 py-3 font-bold text-accent-foreground hover:bg-accent-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2"
+                        >
+                            {contact.label}
+                        </a>
+                    </div>
+                )}
             </div>
         </div>
     ) : null;
@@ -46,31 +62,31 @@ export default function SimulatorResultSkeleton({
     if (c.variant === "card") {
         return (
             <section {...live} className={c.wrapper}>
-                <div className="p-4 md:p-8 bg-white rounded-3xl">
+                <div className="p-4 md:p-8 bg-white rounded-2xl">
                     <h2 className="text-xl md:text-2xl font-bold text-primary mb-6">{title}</h2>
                     <div className="mb-6 p-4 bg-blue-50 border-l-4 border-blue-500 rounded-r-lg">
                         <p className="text-primary text-sm md:text-base leading-relaxed">{statusText}</p>
                     </div>
                     <div className="space-y-6">
-                        <div className="h-7 w-48 bg-gray-200 rounded mb-4" />
+                        <div className="h-7 w-48 bg-neutral-100 rounded-lg mb-4" />
                         <div className="relative">
                             <div className={c.grid}>
                                 {shapes.map((_, i) => (
-                                    <div key={i} className="border-2 border-gray-200 rounded-lg p-4">
+                                    <div key={i} className="border-2 border-neutral-100 rounded-lg p-4">
                                         <div className="text-center mb-4">
-                                            <div className="h-9 w-12 bg-gray-200 rounded mx-auto mb-2" />
-                                            <div className="h-10 w-3/4 bg-gray-200 rounded mx-auto mb-2" />
-                                            <div className="h-4 w-1/3 bg-gray-100 rounded mx-auto" />
+                                            <div className="h-9 w-12 bg-neutral-100 rounded-lg mx-auto mb-2" />
+                                            <div className="h-10 w-3/4 bg-neutral-100 rounded-lg mx-auto mb-2" />
+                                            <div className="h-4 w-1/3 bg-neutral-50 rounded-lg mx-auto" />
                                         </div>
-                                        <div className="mt-4 pt-4 border-t border-gray-200 space-y-4">
-                                            <div className="h-4 w-2/3 bg-gray-200 rounded" />
+                                        <div className="mt-4 pt-4 border-t border-neutral-100 space-y-4">
+                                            <div className="h-4 w-2/3 bg-neutral-100 rounded-lg" />
                                             {[0, 1, 2, 3].map((j) => (
                                                 <div key={j} className="space-y-2">
-                                                    <div className="h-5 w-full bg-gray-200 rounded" />
-                                                    <div className="ml-2 pl-2 border-l-2 border-gray-300 space-y-1.5">
-                                                        <div className="h-3 w-5/6 bg-gray-100 rounded" />
-                                                        <div className="h-3 w-4/5 bg-gray-100 rounded" />
-                                                        <div className="h-3 w-3/4 bg-gray-100 rounded" />
+                                                    <div className="h-5 w-full bg-neutral-100 rounded-lg" />
+                                                    <div className="ml-2 pl-2 border-l-2 border-neutral-200 space-y-1.5">
+                                                        <div className="h-3 w-5/6 bg-neutral-50 rounded-lg" />
+                                                        <div className="h-3 w-4/5 bg-neutral-50 rounded-lg" />
+                                                        <div className="h-3 w-3/4 bg-neutral-50 rounded-lg" />
                                                     </div>
                                                 </div>
                                             ))}
@@ -95,20 +111,20 @@ export default function SimulatorResultSkeleton({
                     </span>
                 </div>
             </section>
-            <section className={`mb-8 mt-2 ${c.status} text-accent text-lg md:text-xl`}>
+            <section className={`mb-8 mt-2 ${c.status} text-accent-ink text-lg md:text-xl`}>
                 {statusText}
             </section>
             <section className="relative p-2 md:p-4 mt-4 w-full">
                 <div className={c.grid}>
                     {shapes.map((_, i) => (
                         <div key={i} className="p-2">
-                            <div className="bg-accent/60 rounded-3xl">
+                            <div className="bg-accent/60 rounded-2xl">
                                 <div className="p-4 pl-6 h-24" />
-                                <div className="bg-white/80 p-6 rounded-3xl space-y-3">
-                                    <div className="h-4 bg-gray-200 rounded w-3/4" />
-                                    <div className="h-4 bg-gray-200 rounded w-2/3" />
-                                    <div className="h-4 bg-gray-200 rounded w-1/2" />
-                                    <div className="h-40 bg-gray-100 rounded-3xl mt-6" />
+                                <div className="bg-white/80 p-6 rounded-2xl space-y-3">
+                                    <div className="h-4 bg-neutral-100 rounded-lg w-3/4" />
+                                    <div className="h-4 bg-neutral-100 rounded-lg w-2/3" />
+                                    <div className="h-4 bg-neutral-100 rounded-lg w-1/2" />
+                                    <div className="h-40 bg-neutral-50 rounded-2xl mt-6" />
                                 </div>
                             </div>
                         </div>

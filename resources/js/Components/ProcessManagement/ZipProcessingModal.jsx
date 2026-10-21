@@ -1,6 +1,7 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/Components/ui/dialog";
 import { FaCheck, FaFile, FaSpinner } from "react-icons/fa";
 import { AlertTriangle, XCircle } from "lucide-react";
+import { Button } from "@/Components/ui/button";
 
 function formatSize(bytes) {
     if (!bytes) return "0 B";
@@ -28,7 +29,7 @@ function FileStatusIcon({ status }) {
         case 'upload_failed':
             return <AlertTriangle className="w-3.5 h-3.5 text-orange-500 flex-shrink-0" />;
         default:
-            return <div className="w-3.5 h-3.5 rounded-full border-2 border-gray-300 flex-shrink-0" />;
+            return <div className="w-3.5 h-3.5 rounded-full border-2 border-neutral-200 flex-shrink-0" />;
     }
 }
 
@@ -113,7 +114,7 @@ export default function ZipProcessingModal({ isOpen, onClose, processingState })
                 </DialogHeader>
 
                 {/* Progress bar */}
-                <div className="w-full bg-gray-200 rounded-full h-2.5 overflow-hidden">
+                <div className="w-full bg-neutral-100 rounded-full h-2.5 overflow-hidden">
                     <div
                         className={`h-2.5 rounded-full transition-all duration-300 ${hasError ? 'bg-red-500' : 'bg-primary'}`}
                         style={{ width: `${progress}%` }}
@@ -159,7 +160,7 @@ export default function ZipProcessingModal({ isOpen, onClose, processingState })
                         {files.map((f, i) => (
                             <div key={i} className="flex items-center gap-2">
                                 <FileStatusIcon status={f.status} />
-                                <span className="truncate flex-1 text-gray-700" title={f.name}>
+                                <span className="truncate flex-1 text-neutral-800" title={f.name}>
                                     {f.name.split('/').pop()}
                                 </span>
                                 {f.status === 'compressed' && f.originalSize > 0 && (
@@ -207,7 +208,7 @@ export default function ZipProcessingModal({ isOpen, onClose, processingState })
 
                 {/* Size summary — only show when there was actual reduction */}
                 {showSummary && reduction > 0 && (
-                    <p className="text-sm text-gray-600 text-center">
+                    <p className="text-sm text-neutral-700 text-center">
                         Original: <strong>{formatSize(totalOriginal)}</strong> &rarr; Otimizado: <strong>{formatSize(totalCompressed)}</strong>
                         {' '}<span className="font-medium text-green-600">(-{reduction}%)</span>
                     </p>
@@ -218,18 +219,17 @@ export default function ZipProcessingModal({ isOpen, onClose, processingState })
                     {!isFinished && (
                         <button
                             onClick={onClose}
-                            className="px-4 py-2 text-sm rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 transition-colors"
+                            className="px-4 py-2 text-sm rounded-lg border border-neutral-200 text-neutral-800 hover:bg-neutral-50 transition-colors"
                         >
                             Cancelar
                         </button>
                     )}
                     {isFinished && (
-                        <button
+                        <Button variant="dark"
                             onClick={onClose}
-                            className="px-4 py-2 text-sm rounded-lg bg-primary text-white hover:bg-primary/90 transition-colors"
                         >
                             Fechar
-                        </button>
+                        </Button>
                     )}
                 </div>
             </DialogContent>

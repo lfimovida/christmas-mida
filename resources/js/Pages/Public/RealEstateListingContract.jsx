@@ -2,6 +2,7 @@ import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import FileInput from "@/Components/FileInput";
 import { formatPercent } from "@/lib/realEstateProcess";
+import { Button } from "@/Components/ui/button";
 
 const TYPE_LABELS = { exclusivo: "Exclusivo", aberto: "Aberto" };
 
@@ -47,7 +48,7 @@ export default function RealEstateListingContract({ state, token, clientName, pr
     const downloadBlock = hasDocument ? (
         <div className="mt-8">
             <p className="font-bold text-black">1. Descarrega o contrato</p>
-            <p className="mt-1 text-sm text-neutral-500">Lê-o com calma, confirma que as condições são as de cima e assina todas as páginas onde for pedido.</p>
+            <p className="mt-1 text-sm text-neutral-600">Lê-o com calma, confirma que as condições são as de cima e assina todas as páginas onde for pedido.</p>
             <a href={route("public.real-estate-listing-contract.document", { token })} target="_blank" rel="noopener noreferrer" className="mt-3 inline-flex items-center gap-2 rounded-full bg-black px-6 py-2.5 text-sm font-bold text-white hover:bg-neutral-800">
                 Descarregar o contrato
             </a>
@@ -55,11 +56,11 @@ export default function RealEstateListingContract({ state, token, clientName, pr
     ) : null;
 
     return (
-        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
-            <SeoHead title="Contrato de Angariação — Imobiliário" />
+        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-neutral-100 px-4 py-10 font-sans">
+            <SeoHead title="Contrato de angariação — Imobiliário" noindex />
             <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
 
-            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-[20px] bg-white px-6 py-12 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
+            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-2xl bg-white px-6 py-12 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
                 {state === "pending" && (
                     <>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">O teu contrato de angariação</h1>
@@ -71,15 +72,15 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                         {termRows.length > 0 && (
                             <>
                                 <p className="mt-8 font-bold text-black">Condições registadas:</p>
-                                <div className="mt-3 overflow-hidden rounded-xl">
+                                <div className="mt-3 overflow-hidden rounded-2xl">
                                     {termRows.map(({ label, value }) => (
-                                        <div key={label} className="flex items-center justify-between gap-4 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0">
+                                        <div key={label} className="flex items-center justify-between gap-4 border-b border-white bg-neutral-100 px-5 py-3 last:border-0">
                                             <span className="text-sm font-bold text-black">{label}</span>
                                             <span className="text-sm text-neutral-600">{value}</span>
                                         </div>
                                     ))}
                                 </div>
-                                <p className="mt-2 text-sm text-neutral-500">Se alguma destas condições não corresponder ao que combinaste, fala com o teu consultor antes de enviares o documento.</p>
+                                <p className="mt-2 text-sm text-neutral-600">Se alguma destas condições não corresponder ao que combinaste, fala com o teu consultor antes de enviares o documento.</p>
                             </>
                         )}
 
@@ -87,27 +88,27 @@ export default function RealEstateListingContract({ state, token, clientName, pr
 
                         <form onSubmit={submit} noValidate>
                             <p className="mt-8 font-bold text-black">{hasDocument ? "2. Envia-nos o contrato assinado" : "O contrato assinado:"}</p>
-                            <p className="mt-1 text-sm text-neutral-500">Podes enviar o PDF ou uma fotografia legível de todas as páginas assinadas.</p>
+                            <p className="mt-1 text-sm text-neutral-600">Podes enviar o PDF ou uma fotografia legível de todas as páginas assinadas.</p>
                             <FileInput
                                 id="file"
                                 accept={accepted}
                                 file={data.file}
                                 onChange={(e) => setData("file", e.target.files?.[0] || null)}
                                 className="mt-3"
-                                buttonClassName="py-2.5 bg-[#E2A90C] text-black hover:bg-[#c9970b]"
+                                buttonClassName="py-2.5 bg-accent text-black hover:bg-accent-hover"
                             />
                             {errors.file && <p className="mt-2 text-xs text-red-600">{errors.file}</p>}
 
                             {progress && (
-                                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[#E6E6E6]">
-                                    <div className="h-full bg-[#E2A90C] transition-all" style={{ width: `${progress.percentage}%` }} />
+                                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-neutral-100">
+                                    <div className="h-full bg-accent transition-all" style={{ width: `${progress.percentage}%` }} />
                                 </div>
                             )}
 
                             <div className="mt-8 flex flex-wrap gap-3">
-                                <button type="submit" disabled={processing} className="rounded-full bg-[#E2A90C] px-8 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:opacity-50">
+                                <Button variant="primary" size="lg" type="submit" disabled={processing}>
                                     {processing ? "A enviar…" : "Enviar contrato assinado"}
-                                </button>
+                                </Button>
                             </div>
                         </form>
                     </>
@@ -119,7 +120,7 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                         <p className="mt-5 leading-relaxed text-neutral-700">
                             Obrigado{clientName ? `, ${clientName}` : ""}. Recebemos o documento{uploadedName ? <> <span className="font-bold text-black">{uploadedName}</span></> : ""}{uploadedAt ? ` em ${formatDate(uploadedAt)}` : ""}. O teu consultor vai confirmá-lo e damos seguimento ao processo.
                         </p>
-                        <p className="mt-4 text-sm text-neutral-500">Enviaste o ficheiro errado? Podes substituí-lo aqui enquanto o teu consultor não o confirmar.</p>
+                        <p className="mt-4 text-sm text-neutral-600">Enviaste o ficheiro errado? Podes substituí-lo aqui enquanto o teu consultor não o confirmar.</p>
                         {downloadBlock}
 
                         <form onSubmit={submit} noValidate>
@@ -129,10 +130,10 @@ export default function RealEstateListingContract({ state, token, clientName, pr
                                 file={data.file}
                                 onChange={(e) => setData("file", e.target.files?.[0] || null)}
                                 className="mt-4"
-                                buttonClassName="py-2.5 bg-[#E6E6E6] text-black hover:bg-[#d9d9d9]"
+                                buttonClassName="py-2.5 bg-neutral-100 text-black hover:bg-neutral-200"
                             />
                             {errors.file && <p className="mt-2 text-xs text-red-600">{errors.file}</p>}
-                            <button type="submit" disabled={processing} className="mt-4 rounded-full bg-[#E6E6E6] px-6 py-2.5 text-sm font-bold text-black hover:bg-[#d9d9d9] disabled:opacity-50">
+                            <button type="submit" disabled={processing} className="mt-4 rounded-full bg-neutral-100 px-6 py-2.5 text-sm font-bold text-black hover:bg-neutral-200 disabled:opacity-50">
                                 {processing ? "A enviar…" : "Substituir o documento"}
                             </button>
                         </form>

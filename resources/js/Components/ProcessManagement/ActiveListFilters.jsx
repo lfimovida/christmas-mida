@@ -1,6 +1,7 @@
 import { router } from "@inertiajs/react";
 import { IoClose } from "react-icons/io5";
 import { CREDIT_SCOPE_KEYS } from "@/lib/creditListScope";
+import { Button } from "@/Components/ui/button";
 
 /**
  * Shows the narrowing a link arrived with, and lets it be undone.
@@ -69,25 +70,24 @@ export default function ActiveListFilters({ filters = {} }) {
 
     return (
         <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs text-gray-500">A mostrar apenas</span>
+            <span className="text-xs text-neutral-600">A mostrar apenas</span>
 
             {chips.map((chip) => (
-                <button
+                <Button variant="primary" size="sm" className="whitespace-nowrap gap-1"
                     key={String(chip.key)}
                     type="button"
                     onClick={() => clear(chip.key)}
                     title={chip.title ? `${chip.title} — clique para remover` : "Remover este filtro"}
-                    className="inline-flex items-center gap-1 rounded-full bg-accent text-primary text-[11px] font-bold px-3 py-1 hover:bg-accent-hover transition-colors whitespace-nowrap"
                 >
                     {chip.label}
                     <IoClose className="size-3" aria-hidden="true" />
                     <span className="sr-only">Remover o filtro {chip.label}</span>
-                </button>
+                </Button>
             ))}
 
             {/* Naming directors invites the reader to assume their teams came
                 along. They did not. */}
-            {team?.note && <span className="text-xs text-gray-500">{team.note}</span>}
+            {team?.note && <span className="text-xs text-neutral-600">{team.note}</span>}
         </div>
     );
 }

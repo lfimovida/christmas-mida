@@ -113,7 +113,8 @@ const flat = (n, out = []) => { if (n.text !== undefined) out.push(n.text); else
 const text = (c) => flat(c).join('|');
 const buttons = (n, out = []) => { if (n.type === 'button') out.push(n); (n.children ?? []).forEach((c) => buttons(c, out)); return out; };
 const tabBtn = (c, label) => buttons(c).find((b) => flat(b).join('') === label);
-const active = (c, label) => tabBtn(c, label).props.className.includes('border-lf-blue');
+// LF-100369 (merge 19/10): o separador ativo passou do token lf-blue para primary (a mesma cor da marca).
+const active = (c, label) => /(?:^|\s)border-(?:lf-blue|primary)(?:\s|$)/.test(tabBtn(c, label).props.className);
 const el = (props) => React.createElement(Page, props);
 
 check('transição: «As minhas» -> props públicas na mesma instância: sem excepção, destaque e campos públicos só depois', () => {

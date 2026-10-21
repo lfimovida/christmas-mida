@@ -3,6 +3,7 @@ import { handleToast } from "@/Components/toast";
 import { formatarCurrency } from "@/lib/format-currency";
 import { Eye, CheckCircle2, Lock } from "lucide-react";
 import { ViewMoreCommission } from "./viewMoreCommission";
+import { Button } from "@/Components/ui/button";
 
 const MONTH_NAMES = [
   "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
@@ -53,26 +54,26 @@ export default function GeneratedCommissionsSection() {
 
   if (loading) {
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-6">
-        <p className="text-slate-500">A carregar comissões geradas...</p>
+      <div className="rounded-2xl border border-neutral-100 bg-white p-6">
+        <p className="text-neutral-600">A carregar comissões geradas...</p>
       </div>
     );
   }
 
   if (!months.length) {
     return (
-      <div className="rounded-2xl border border-slate-200 bg-white p-6">
+      <div className="rounded-2xl border border-neutral-100 bg-white p-6">
         <h2 className="text-lg font-semibold text-primary mb-2">Comissões Geradas</h2>
-        <p className="text-sm text-slate-500">Ainda não foram geradas comissões.</p>
+        <p className="text-sm text-neutral-600">Ainda não foram geradas comissões.</p>
       </div>
     );
   }
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-6">
+    <div className="rounded-2xl border border-neutral-100 bg-white p-6">
       <div className="flex items-center justify-between mb-4">
         <h2 className="text-lg font-semibold text-primary">Comissões Geradas</h2>
-        <p className="text-xs text-slate-500">Carrega num mês para validar e publicar para a equipa.</p>
+        <p className="text-xs text-neutral-600">Carrega num mês para validar e publicar para a equipa.</p>
       </div>
 
       <div className="space-y-3">
@@ -80,8 +81,8 @@ export default function GeneratedCommissionsSection() {
           const key = `${m.year}-${m.month}`;
           const isExpanded = expandedKey === key;
           return (
-            <div key={key} className="border border-slate-200 rounded-xl overflow-hidden">
-              <div className="flex items-center justify-between bg-slate-50 px-4 py-3">
+            <div key={key} className="border border-neutral-100 rounded-2xl overflow-hidden">
+              <div className="flex items-center justify-between bg-neutral-50 px-4 py-3">
                 <button
                   onClick={() => toggleExpanded(m.year, m.month)}
                   className="flex items-center gap-3 text-left flex-1"
@@ -89,26 +90,26 @@ export default function GeneratedCommissionsSection() {
                   <span className="font-bold text-primary">
                     {MONTH_NAMES[m.month - 1]} / {m.year}
                   </span>
-                  <span className="text-xs px-2 py-0.5 rounded bg-blue-100 text-blue-700">
+                  <span className="text-xs px-2 py-0.5 rounded-lg bg-blue-100 text-blue-700">
                     {m.total} comissões
                   </span>
-                  <span className="text-xs text-slate-500">
+                  <span className="text-xs text-neutral-600">
                     Total líquido: {formatarCurrency(m.net_total)}
                   </span>
                 </button>
                 <div className="flex items-center gap-2">
                   {m.published ? (
-                    <span className="flex items-center gap-1 text-xs px-2 py-1 rounded bg-green-100 text-green-700">
+                    <span className="flex items-center gap-1 text-xs px-2 py-1 rounded-lg bg-green-100 text-green-700">
                       <CheckCircle2 size={14} /> Publicada
                     </span>
                   ) : (
-                    <span className="flex items-center gap-1 text-xs px-2 py-1 rounded bg-amber-100 text-amber-700">
+                    <span className="flex items-center gap-1 text-xs px-2 py-1 rounded-lg bg-amber-100 text-amber-700">
                       <Lock size={14} /> Por publicar
                     </span>
                   )}
                   <button
                     onClick={() => togglePublish(m.year, m.month)}
-                    className={`text-xs px-3 py-1 rounded font-medium ${
+                    className={`text-xs px-3 py-1 rounded-full font-medium ${
                       m.published
                         ? 'bg-amber-600 hover:bg-amber-700 text-white'
                         : 'bg-green-600 hover:bg-green-700 text-white'
@@ -159,29 +160,29 @@ function CommissionsListForMonth({ year, month }) {
     return <p className="text-sm text-red-500">Erro a carregar comissões: {error}</p>;
   }
   if (!items) {
-    return <p className="text-sm text-slate-500">A carregar...</p>;
+    return <p className="text-sm text-neutral-600">A carregar...</p>;
   }
   if (items.length === 0) {
-    return <p className="text-sm text-slate-500">Nenhuma comissão neste mês.</p>;
+    return <p className="text-sm text-neutral-600">Nenhuma comissão neste mês.</p>;
   }
 
   return (
-    <div className="divide-y divide-slate-100">
+    <div className="divide-y divide-neutral-50">
       {items.map((c) => (
         <div key={c.id} className="flex items-center justify-between py-2">
           <div className="flex flex-col">
-            <span className="font-medium text-sm text-slate-800">{c.user_name}</span>
-            <span className="text-xs text-slate-500">{c.user_role}</span>
+            <span className="font-medium text-sm text-neutral-900">{c.user_name}</span>
+            <span className="text-xs text-neutral-600">{c.user_role}</span>
           </div>
           <div className="flex items-center gap-4">
             <div className="text-right">
-              <div className="text-xs text-slate-500">Líquido</div>
+              <div className="text-xs text-neutral-600">Líquido</div>
               <div className="text-sm font-semibold text-primary">{formatarCurrency(c.net_amount)}</div>
             </div>
             <ViewMoreCommission commissionId={c.id} month={month} year={year}>
-              <button className="flex items-center gap-1 text-xs px-3 py-1 rounded bg-primary text-white hover:bg-primary/90">
+              <Button variant="dark" size="sm" className="flex gap-1">
                 <Eye size={14} /> Ver
-              </button>
+              </Button>
             </ViewMoreCommission>
           </div>
         </div>

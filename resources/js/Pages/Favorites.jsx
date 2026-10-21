@@ -6,8 +6,11 @@ import GuestFooter from "@/Components/Guest/GuestFooter";
 import PrimaryButton from "@/Components/PrimaryButton";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import { areaLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
+import { Button } from "@/Components/ui/button";
 
 export default function Favorites({ houses: initialHouses }) {
+    const [loadFailed, setLoadFailed] = useState(false);
+    const [reloadKey, setReloadKey] = useState(0);
     const [favorites, setFavorites] = useState(initialHouses || []);
     const [currentImageIndex, setCurrentImageIndex] = useState({});
     const [loading, setLoading] = useState(false);
@@ -32,10 +35,12 @@ export default function Favorites({ houses: initialHouses }) {
                     setLoading(false);
                 })
                 .catch(() => {
+                    // LF-100369 D8 — falhar não é «sem favoritos».
+                    setLoadFailed(true);
                     setLoading(false);
                 });
         }
-    }, [initialHouses]);
+    }, [initialHouses, reloadKey]);
 
     const toggleFavorite = (propertyId) => {
         const savedFavorites = localStorage.getItem('realEstateFavorites');
@@ -96,8 +101,8 @@ export default function Favorites({ houses: initialHouses }) {
                             className="w-auto h-12 sm:h-16 lg:h-20"
                         />
                     </Link>
-                    <Link href={route("login")}>
-                        <FaHeart className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-accent fill-accent hover:text-primary transition-colors" />
+                    <Link href={route("login")} aria-label="Iniciar sessão para ver os favoritos" className="inline-flex p-2.5 -m-2.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent">
+                        <FaHeart className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-accent-ink fill-accent hover:text-primary transition-colors" />
                     </Link>
                 </header>
 
@@ -122,26 +127,33 @@ export default function Favorites({ houses: initialHouses }) {
                     <div className="max-w-7xl mx-auto">
                         <div className="mb-8">
                             <Link href={route("real-estate")}>
-                                <button className="bg-primary hover:bg-neutral-700 text-white px-6 py-2.5 rounded-lg font-medium transition-colors mb-4">
+                                <Button variant="dark" className="mb-4">
                                     ← Voltar
-                                </button>
+                                </Button>
                             </Link>
                             <h1 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-neutral-900">
                                 Favoritos
                             </h1>
                         </div>
 
-                        {favorites.length === 0 ? (
+                        {loadFailed ? (
+                            <div role="alert" className="text-center py-16">
+                                <p className="text-neutral-700 text-lg mb-4">
+                                    Não foi possível carregar os seus favoritos.
+                                </p>
+                                <PrimaryButton type="button" onClick={() => { setLoadFailed(false); setReloadKey((k) => k + 1); }}>
+                                    Tentar de novo
+                                </PrimaryButton>
+                            </div>
+                        ) : favorites.length === 0 ? (
                             <div className="text-center py-16">
                                 <FaHeart className="w-16 h-16 text-neutral-300 mx-auto mb-4" />
                                 <p className="text-neutral-600 text-lg mb-4">
                                     Ainda não tem propriedades favoritas.
                                 </p>
-                                <Link href={route("real-estate")}>
-                                    <PrimaryButton>
-                                        Explorar Propriedades
-                                    </PrimaryButton>
-                                </Link>
+                                <PrimaryButton href={route("real-estate")}>
+                                    Explorar Propriedades
+                                </PrimaryButton>
                             </div>
                         ) : (
                             <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-3 gap-6 sm:gap-8">
@@ -149,7 +161,7 @@ export default function Favorites({ houses: initialHouses }) {
                                     <div
                                         key={property.id}
                                         onClick={() => router.visit(route('property-details', property.id))}
-                                        className="bg-white rounded-2xl overflow-hidden shadow-below flex flex-col cursor-pointer"
+                                        className="bg-white rounded-2xl overflow-hidden shadow-sm flex flex-col cursor-pointer"
                                     >
                                         {/* Wrapper for Image and Details */}
                                         <div className="relative lg:overflow-visible">
@@ -168,7 +180,7 @@ export default function Favorites({ houses: initialHouses }) {
                                                     }}
                                                     className="absolute top-3 right-3 bg-white rounded-full p-2 hover:bg-primary-light transition-colors z-10"
                                                 >
-                                                    <FaHeart className="w-4 h-4 sm:w-5 sm:h-5 text-accent fill-accent" />
+                                                    <FaHeart className="w-4 h-4 sm:w-5 sm:h-5 text-accent-ink fill-accent" />
                                                 </button>
                                                 {/* Navigation Arrows */}
                                                 {property.images && property.images.length > 1 && (
@@ -232,31 +244,31 @@ export default function Favorites({ houses: initialHouses }) {
                                         {/* Colored Section */}
                                         <div className={`p-4 sm:p-6 flex-1 flex flex-col ${
                                             property.is_highlighted ? "justify-between" : "justify-start gap-4"
-                                        } ${property.is_highlighted ? "bg-accent" : "bg-primary"}`}>
+                                        } ${property.is_highlighted ? "bg-accent text-accent-foreground" : "bg-primary text-white"}`}>
                                             <div className="flex items-center justify-between">
-                                                <p className="text-white font-bold text-base sm:text-lg">
+                                                <p className="text-inherit font-bold text-base sm:text-lg">
                                                     {property.property_type || property.type}
                                                 </p>
 
                                                 {property.is_highlighted && (
-                                                    <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
+                                                    <div className="flex items-center gap-4 sm:gap-6 text-inherit text-sm sm:text-base">
                                                         {/* Sem área preenchida a estatística desaparece — LF-100295. */}
                                                         {areaLabel(property) && (
                                                             <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                                 <span>{areaLabel(property)}</span>
                                                             </div>
                                                         )}
                                                         {/* Sem quartos preenchidos a estatística desaparece — LF-100301. */}
                                                         {roomCountLabel(property.bedrooms) && (
                                                             <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                                 <span>{roomCountLabel(property.bedrooms)}</span>
                                                             </div>
                                                         )}
                                                         {roomCountLabel(property.bathrooms) && (
                                                             <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                <ShowerIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                                 <span>{roomCountLabel(property.bathrooms)}</span>
                                                             </div>
                                                         )}
@@ -266,7 +278,7 @@ export default function Favorites({ houses: initialHouses }) {
 
                                             {property.is_highlighted ? (
                                                 <div className="mt-3">
-                                                    <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded bg-white text-neutral-900">
+                                                    <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded-lg bg-white text-neutral-900">
                                                         {property.highlight_message || "Destaque"}
                                                     </span>
                                                 </div>

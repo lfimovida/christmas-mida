@@ -24,9 +24,10 @@ test('CEO gets one standard dark square administrative card opening meetings', (
     const html = render('CEO', { midaMeetings: true, midaMeetingFinance: true });
     assert.equal((html.match(/>Reuniões MIDA<\/span>/g) || []).length, 1);
     assert.deepEqual(urls(html), ['mida-meetings.index']);
-    assert.match(html, /aspect-square rounded-xl[^\"]*bg-primary/);
+    // LF-100369 (merge 19/10): o PR da auditoria visual passou os cartões a rounded-2xl; a forma escura e quadrada é a mesma.
+    assert.match(html, /aspect-square rounded-(?:xl|2xl)[^\"]*bg-primary/);
     assert.match(html, /w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-white/);
-    assert.doesNotMatch(html, /w-full rounded-xl bg-accent/);
+    assert.doesNotMatch(html, /w-full rounded-(?:xl|2xl) bg-accent/);
 });
 
 test('SuperAdmin sees finance only even though its homepage uses the CEO administrative area', () => {

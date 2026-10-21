@@ -50,7 +50,7 @@ import { healthPlanBasePremium } from "@/lib/healthPlanPremium";
 // Geometria: o contentor da linha (label ou fieldset) tem as MESMAS classes
 // (`p-2 pl-8 pr-2 relative`) e os <p> do texto as mesmas de sempre; as caixas
 // são `absolute`, fora do fluxo, por isso o ritmo vertical do texto não mexe.
-const CHECKBOX_CLASSES = "absolute bg-gray-100 p-3 checked:bg-lf-orange text-accent focus:ring-lf-orange";
+const CHECKBOX_CLASSES = "absolute bg-neutral-50 p-3 checked:bg-primary text-accent-ink focus:ring-accent";
 
 const CoverageLineText = ({ linha, i }) => (
     <>
@@ -133,7 +133,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
 
     return (
         <div className="p-2">
-            <div className={`bg-accent rounded-3xl ${melhorOpcao ? 'ring-4 ring-lf-orange ring-offset-2' : ''}`}>
+            <div className={`bg-accent rounded-2xl ${melhorOpcao ? 'ring-4 ring-accent ring-offset-2' : ''}`}>
                 {/* LF-100328 — a 320 px o cabeçalho tem ~250 px: o nome do plano,
                     o «Recomendado» e um prémio de 7 dígitos («1.028.806,58 €») não
                     cabem lado a lado. Com `flex-wrap` o prémio desce para a linha
@@ -147,7 +147,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                                     <b>{name}</b>
                                 </p>
                                 {melhorOpcao && (
-                                    <span className="bg-lf-orange text-white text-xs px-2 py-1 rounded-full font-bold">
+                                    <span className="bg-accent text-accent-foreground text-xs px-2 py-1 rounded-full font-bold">
                                         Recomendado
                                     </span>
                                 )}
@@ -176,7 +176,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                     e `p-2` na linha, cada linha ficava com 224 px úteis e não cabiam
                     «Hospitalização» + «100.000 €» nem o «Sem limite» ao lado do nome
                     (as quantias partiam-se e os valores entravam no padding). */}
-                <div className="bg-white p-3 sm:p-6 text-primary rounded-3xl">
+                <div className="bg-white p-3 sm:p-6 text-primary rounded-2xl">
                     {mandatory.map((item, i) => {
                         return (
                             <div
@@ -207,14 +207,14 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
                     {(optional.length > 0 || optional2.length > 0) && (
                         <>
                             <div className="w-full pb-4 mt-4">
-                                <div className="bg-lf-blue text-white p-3 md:p-4 text-xs md:text-sm font-bold rounded-full w-full md:w-1/4 text-center">
+                                <div className="bg-primary text-white p-3 md:p-4 text-xs md:text-sm font-bold rounded-full w-full md:w-1/4 text-center">
                                     Opcionais
                                 </div>
                             </div>
-                            <div className="bg-primary p-4 text-primary rounded-3xl">
+                            <div className="bg-primary p-4 text-primary rounded-2xl">
                                 {optional.length > 0 && (
                                     <>
-                                        <div className="text-accent">
+                                        <div className="text-accent-ink">
                                             <span>Ambulatório</span>
                                         </div>
                                         <div className="w-full text-white ">
@@ -232,7 +232,7 @@ const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, plan
 
                                 {optional2.length > 0 && (
                                     <>
-                                        <div className="text-accent">
+                                        <div className="text-accent-ink">
                                             <span>Estomatologia / Rede Dentária</span>
                                         </div>
                                         <div className="w-full text-white ">
@@ -436,7 +436,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
     // If no valid data from API, show error message instead of dummy data
     if (!hasValidData || !hasAnyPlan) {
         return (
-            <section className="pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br from-lf-blue to-lf-light-blue">
+            <section className="pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br">
                 <section className="flex justify-center">
                     <div className="w-full text-center mb-8">
                         <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
@@ -444,11 +444,11 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                         </span>
                     </div>
                 </section>
-                <div className="bg-white rounded-3xl p-8 md:p-12 text-center max-w-2xl mx-auto">
+                <div className="bg-white rounded-2xl p-8 md:p-12 text-center max-w-2xl mx-auto">
                     <p className="text-primary text-xl md:text-2xl font-bold mb-4">
                         Dados não disponíveis
                     </p>
-                    <p className="text-gray-600 text-base md:text-lg">
+                    <p className="text-neutral-700 text-base md:text-lg">
                         Não foi possível obter os dados da simulação. Por favor, tente novamente.
                     </p>
                 </div>
@@ -458,7 +458,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
 
     return (
         <>
-            <section className="pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br from-lf-blue to-lf-light-blue">
+            <section className="pt-8 md:pt-16 lg:pt-32 pb-8 md:pb-12 px-4 md:px-8 lg:px-20 bg-gradient-to-br">
                 <section className="flex justify-center mb-8">
                     <div className="w-full text-center">
                         <span className="uppercase font-black text-2xl md:text-4xl lg:text-5xl text-primary">
@@ -466,7 +466,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                         </span>
                     </div>
                 </section>
-                <section className="mb-8 md:mb-18 mt-2 text-center text-accent text-lg md:text-xl lg:text-1xl">
+                <section className="mb-8 md:mb-18 mt-2 text-center text-accent-ink text-lg md:text-xl lg:text-1xl">
                     Seguro de saúde para <b>{data?.numberOfPeople || 1} {data?.numberOfPeople === 1 ? 'pessoa' : 'pessoas'}</b>
                 </section>
                 <section className="text-white p-2 md:p-4 mt-4 w-full">
@@ -538,10 +538,10 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                                 DESCONTOS DISPONÍVEIS
                             </span>
                         </div>
-                        <div className="bg-white rounded-3xl p-4 md:p-8">
+                        <div className="bg-white rounded-2xl p-4 md:p-8">
                             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-center">
                                 {data.descontos.map((desconto, index) => (
-                                    <div key={index} className="bg-accent rounded-2xl p-4 text-white">
+                                    <div key={index} className="bg-accent rounded-2xl p-4 text-accent-foreground">
                                         <div className="text-2xl md:text-3xl font-bold mb-2">
                                             {(desconto.value * 100).toFixed(1)}%
                                         </div>
@@ -576,7 +576,7 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
                             }
                             window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
-                        className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                        className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                     >
                         Nova Simulação
                     </Button>

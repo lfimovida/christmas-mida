@@ -6,20 +6,21 @@ export default forwardRef(function CheckboxInput(
 ) {
     const input = ref ? ref : useRef();
 
+    // LF-100369 C2 — o texto era um <span onClick>: a caixa não tinha nome
+    // acessível. Um <label> à volta dá nome e o clique no texto de graça.
     return (
-        <div className="inline-flex items-center gap-2">
+        <label className="inline-flex items-center gap-2 min-h-11">
             <input
                 {...props}
                 type="checkbox"
-                className={`rounded border-gray-300 text-primary shadow-sm focus:ring-primary bg-gray-100 p-3 checked:bg-primary ${!props.disabled && 'cursor-pointer'} ${props.disabled ? 'opacity-60 cursor-not-allowed' : ''} ${className}`}
+                className={`rounded-none border-neutral-200 text-primary shadow-sm focus:ring-primary bg-neutral-50 p-3 checked:bg-primary ${!props.disabled && 'cursor-pointer'} ${props.disabled ? 'opacity-50 cursor-not-allowed' : ''} ${className}`}
                 ref={input}
             />
             <span
-                className={`${labelTextColor || "text-black"} text-normal ${props.disabled ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer select-none'}`}
-                onClick={() => { if (!props.disabled) input.current?.click(); }}
+                className={`${labelTextColor || "text-black"} text-normal ${props.disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer select-none'}`}
             >
                 {labelName ?? name}
             </span>
-        </div>
+        </label>
     );
 });

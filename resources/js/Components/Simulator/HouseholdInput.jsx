@@ -35,18 +35,18 @@ export default function HouseholdInput({
     }, [age, familyRelationship]);
 
     return (
-        <div className="w-full flex bg-white rounded-3xl mb-5">
-            <div className="pl-8 w-1/4 relative rounded-3xl">
+        <div className="w-full flex bg-white rounded-2xl mb-5">
+            <div className="pl-8 w-1/4 relative rounded-2xl">
                 <NumberInput
                     value={age}
                     onChange={(e) => setAge(e.target.value)}
-                    className={`text-center font-semibold bg-gray-100 text-primary p-4 uppercase placeholder:text-primary placeholder:font-light`}
+                    className={`text-center font-semibold bg-neutral-50 text-primary p-4 uppercase placeholder:text-primary placeholder:font-light`}
                     placeholder={"IDADE"}
                     errorPositionBottom
                 ></NumberInput>
                 {errors?.age && <InputError message={errors.age} />}
             </div>
-            <div className="pl-8 w-1/4 relative rounded-3xl">
+            <div className="pl-8 w-1/4 relative rounded-2xl">
                 <FamilyRelationshipSelector
                     familyRelationships={filteredRelationships}
                     onChange={(data) => setFamilyRelationship(data)}

@@ -19,7 +19,7 @@ import { simDpaPartsToText } from "@/lib/simulationMap";
 // crédito. O que se configura é mostrá-la ou não, o exemplo representativo, e
 // que encargos entram no cálculo.
 
-const INPUT = "w-full rounded-lg border-gray-300 text-sm focus:border-primary focus:ring-primary";
+const INPUT = "w-full rounded-lg border-neutral-200 text-sm focus:border-primary focus:ring-primary";
 
 const TAEG_CHARGES = [
     {
@@ -343,11 +343,11 @@ export default function CreditSimulatorSettings({
                                     Ver Histórico
                                 </Link>
                             </div>
-                            <p className="text-sm text-gray-600 mb-2">
+                            <p className="text-sm text-neutral-700 mb-2">
                                 Os valores usados pelo simulador público e pelo simulador interno. Alterar aqui muda o
                                 que os clientes veem imediatamente, sem deploy.
                             </p>
-                            <p className="text-sm text-gray-500 mb-6">
+                            <p className="text-sm text-neutral-600 mb-6">
                                 {meta?.updated_at ? (
                                     <>
                                         Última atualização: <span className="font-semibold">{meta.updated_at}</span>
@@ -386,11 +386,11 @@ export default function CreditSimulatorSettings({
 
                             <form onSubmit={submit} className="space-y-8">
                                 {/* ------------------------------------------------ IMT */}
-                                <section className="border-b border-gray-200 pb-8">
+                                <section className="border-b border-neutral-100 pb-8">
                                     <h3 className="text-lg font-semibold text-primary mb-1">
                                         IMT — habitação própria e permanente (Continente)
                                     </h3>
-                                    <p className="text-sm text-gray-600 mb-4">
+                                    <p className="text-sm text-neutral-700 mb-4">
                                         Um escalão por linha, com limites crescentes. O último escalão fica{" "}
                                         <strong>sem limite</strong> (aplica-se a tudo acima do anterior). Deixe a
                                         parcela a abater vazia nos escalões de taxa única.
@@ -474,11 +474,11 @@ export default function CreditSimulatorSettings({
                                     </div>
 
                                     {/* ------------------------------------ M-B: antes/depois */}
-                                    <div className="mt-6 border border-gray-200 rounded-lg p-4">
+                                    <div className="mt-6 border border-neutral-100 rounded-lg p-4">
                                         <p className="text-xs uppercase font-bold text-primary mb-1">
                                             Impacto da tabela proposta
                                         </p>
-                                        <p className="text-sm text-gray-600 mb-3">
+                                        <p className="text-sm text-neutral-700 mb-3">
                                             O IMT que estes escalões produziriam, ao lado do que a tabela em vigor
                                             produz hoje. É a forma de ver se a tabela está certa sem ter de a ler
                                             escalão a escalão — confira estes números contra a tabela oficial antes de
@@ -487,13 +487,13 @@ export default function CreditSimulatorSettings({
                                         </p>
 
                                         {preview.state === "idle" && (
-                                            <p className="text-sm text-gray-500">
+                                            <p className="text-sm text-neutral-600">
                                                 Ainda não alterou a tabela nem as taxas de Selo — não há nada a
                                                 comparar.
                                             </p>
                                         )}
                                         {preview.state === "loading" && (
-                                            <p className="text-sm text-gray-500">A calcular…</p>
+                                            <p className="text-sm text-neutral-600">A calcular…</p>
                                         )}
                                         {preview.state === "invalid" && (
                                             <p className="text-sm text-red-700">{preview.message}</p>
@@ -509,21 +509,21 @@ export default function CreditSimulatorSettings({
                                                             <th className="pb-2">Diferença</th>
                                                         </tr>
                                                     </thead>
-                                                    <tbody className="divide-y divide-gray-100">
+                                                    <tbody className="divide-y divide-neutral-50">
                                                         {preview.rows.map((row) => (
                                                             <tr key={row.acquisition_value}>
-                                                                <td className="py-2 pr-3 font-medium text-gray-800">
+                                                                <td className="py-2 pr-3 font-medium text-neutral-900">
                                                                     {eur(row.acquisition_value)}
                                                                     {row.label && (
-                                                                        <span className="block font-normal text-xs text-gray-500">
+                                                                        <span className="block font-normal text-xs text-neutral-600">
                                                                             {row.label}
                                                                         </span>
                                                                     )}
                                                                 </td>
-                                                                <td className="py-2 pr-3 text-gray-600 font-mono text-xs">
+                                                                <td className="py-2 pr-3 text-neutral-700 font-mono text-xs">
                                                                     {eur(row.before)}
                                                                 </td>
-                                                                <td className="py-2 pr-3 text-gray-900 font-mono text-xs font-bold">
+                                                                <td className="py-2 pr-3 text-neutral-900 font-mono text-xs font-bold">
                                                                     {eur(row.after)}
                                                                 </td>
                                                                 <td
@@ -532,7 +532,7 @@ export default function CreditSimulatorSettings({
                                                                             ? "text-red-600"
                                                                             : row.delta < 0
                                                                               ? "text-green-700"
-                                                                              : "text-gray-400"
+                                                                              : "text-neutral-600"
                                                                     }`}
                                                                 >
                                                                     {row.delta === 0
@@ -547,7 +547,7 @@ export default function CreditSimulatorSettings({
                                                     uma alteração que não mexe no IMT (as taxas de Selo, por
                                                     exemplo) como um engano de quem edita. Diz-se qual é. */}
                                                 {preview.rows.every((row) => row.delta === 0) && (
-                                                    <p className="text-sm text-gray-600 mt-3 leading-relaxed">
+                                                    <p className="text-sm text-neutral-700 mt-3 leading-relaxed">
                                                         Nenhum destes valores de aquisição muda de IMT. Se alterou
                                                         apenas as taxas de Imposto do Selo é o esperado — esta tabela
                                                         compara só o IMT. Se alterou escalões, reveja-os: uma alteração
@@ -575,7 +575,7 @@ export default function CreditSimulatorSettings({
                                             checked={data.imt_confirmed}
                                             onChange={(e) => setData("imt_confirmed", e.target.checked)}
                                         />
-                                        <p className="text-sm text-gray-600">
+                                        <p className="text-sm text-neutral-700">
                                             Enquanto não estiver confirmada, os resultados mostram o aviso destacado de
                                             que o IMT e o Selo são estimativas. Confirmada, esse aviso desaparece e fica
                                             só a ressalva dos regimes não contemplados.
@@ -598,9 +598,9 @@ export default function CreditSimulatorSettings({
                                 </section>
 
                                 {/* ----------------------------------------------- Selo */}
-                                <section className="border-b border-gray-200 pb-8">
+                                <section className="border-b border-neutral-100 pb-8">
                                     <h3 className="text-lg font-semibold text-primary mb-1">Imposto do Selo</h3>
-                                    <p className="text-sm text-gray-600 mb-4">
+                                    <p className="text-sm text-neutral-700 mb-4">
                                         Verba 1.1 sobre o valor de aquisição, e verba 17.1 sobre o capital mutuado nos
                                         dois regimes de prazo.
                                     </p>
@@ -631,9 +631,9 @@ export default function CreditSimulatorSettings({
                                 </section>
 
                                 {/* ----------------------------------------------- TAEG */}
-                                <section className="border-b border-gray-200 pb-8">
+                                <section className="border-b border-neutral-100 pb-8">
                                     <h3 className="text-lg font-semibold text-primary mb-1">TAEG</h3>
-                                    <p className="text-sm text-gray-600 mb-4">
+                                    <p className="text-sm text-neutral-700 mb-4">
                                         A TAEG é <strong>calculada</strong> a partir dos fluxos do crédito (taxa interna
                                         de rendibilidade) — não há aqui um campo para a escrever. Configura-se o que
                                         entra no cálculo e como é apresentada.
@@ -651,7 +651,7 @@ export default function CreditSimulatorSettings({
                                             <p className="text-xs uppercase font-bold text-primary">
                                                 Encargos incluídos no cálculo
                                             </p>
-                                            <p className="text-sm text-gray-600">
+                                            <p className="text-sm text-neutral-700">
                                                 O capital e os juros entram sempre — são o próprio crédito.
                                             </p>
                                             {TAEG_CHARGES.map((charge) => (
@@ -667,7 +667,7 @@ export default function CreditSimulatorSettings({
                                                             })
                                                         }
                                                     />
-                                                    <p className="text-xs text-gray-500 ml-6">{charge.hint}</p>
+                                                    <p className="text-xs text-neutral-600 ml-6">{charge.hint}</p>
                                                     <InputError
                                                         message={errors[`taeg_charges.${charge.key}`]}
                                                         className="mt-1"
@@ -687,7 +687,7 @@ export default function CreditSimulatorSettings({
                                                 }
                                                 errorMessage={errors.taeg_exemplo_representativo}
                                             />
-                                            <p className="text-xs text-gray-500 mt-1">
+                                            <p className="text-xs text-neutral-600 mt-1">
                                                 Texto livre mostrado junto aos resultados. Em branco, não aparece nada —
                                                 um exemplo errado é pior do que exemplo nenhum.
                                             </p>
@@ -706,14 +706,14 @@ export default function CreditSimulatorSettings({
                                         checked={data.show_total_cost_public}
                                         onChange={(e) => setData("show_total_cost_public", e.target.checked)}
                                     />
-                                    <p className="text-sm text-gray-600 mt-2">
+                                    <p className="text-sm text-neutral-700 mt-2">
                                         É a vista que traz a linha "Custo total da operação". O simulador interno
                                         mostra-a sempre — esta opção só afeta a página pública.
                                     </p>
                                 </section>
 
                                 {/* ------------------------------- interruptor público */}
-                                <section className="border-t border-gray-200 pt-8">
+                                <section className="border-t border-neutral-100 pt-8">
                                     <h3 className="text-lg font-semibold text-primary mb-1">
                                         Simulador público (/simular-credito)
                                     </h3>
@@ -723,7 +723,7 @@ export default function CreditSimulatorSettings({
                                         checked={data.simulador_publico_ativo}
                                         onChange={(e) => setData("simulador_publico_ativo", e.target.checked)}
                                     />
-                                    <p className="text-sm text-gray-600 mt-2">
+                                    <p className="text-sm text-neutral-700 mt-2">
                                         Desligue para pôr a página pública em pausa sem precisar de um deploy — por
                                         exemplo se o simulador do seguro de vida estiver a responder mal, ou se houver
                                         dúvidas sobre um valor que está a sair para clientes. Enquanto estiver
@@ -741,11 +741,11 @@ export default function CreditSimulatorSettings({
                                 </section>
 
                                 {/* -------------------------- LF-100232: composição do DPA */}
-                                <section className="border-t border-gray-200 pt-8">
+                                <section className="border-t border-neutral-100 pt-8">
                                     <h3 className="text-lg font-semibold text-primary mb-1">
                                         Composição do DPA por banco (Mapa de Simulações)
                                     </h3>
-                                    <p className="text-sm text-gray-600 mb-4">
+                                    <p className="text-sm text-neutral-700 mb-4">
                                         O que cada banco inclui na linha «DPA (Documento particular autenticado)» do
                                         Mapa de Simulações. A lista aparece por baixo da célula DPA desse banco, para a
                                         Gestora de Crédito saber o que somar. Separe as parcelas com «+». Bancos que não

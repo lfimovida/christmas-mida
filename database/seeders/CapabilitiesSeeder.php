@@ -135,8 +135,8 @@ class CapabilitiesSeeder extends Seeder
         // ProcessEmailAccess::ROLES, mais a flag process_email.enabled. LF-100454:
         // run() grava a definição `process_email_access_roles` quando existe;
         // até à fase 2 a fonte de verdade é Definições Gerais e nada pode ler
-        // esta capacidade.
-        'email_processos.usar' => ['CEO'],
+        // esta capacidade. O SuperAdmin só a caixa dele (LF-100539).
+        'email_processos.usar' => ['CEO', 'SuperAdmin'],
         // ProcessEmailAccess::GLOBAL_ROLES
         'email_processos.ver_todos' => ['CreditManager', 'CEO'],
         // IdentityDocumentAccess::TRANSVERSAL_ROLES

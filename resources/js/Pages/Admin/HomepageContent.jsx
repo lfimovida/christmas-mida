@@ -248,7 +248,7 @@ export default function HomepageContent({ auth, settings }) {
 
                             <form onSubmit={submit} className="space-y-6">
                                 {/* Welcome Section */}
-                                <div className="border-b border-gray-200 pb-6">
+                                <div className="border-b border-neutral-100 pb-6">
                                     <h3 className="text-lg font-semibold text-primary mb-4">Secção de Boas-vindas</h3>
 
                                     <div className="flex flex-col space-y-4">
@@ -259,11 +259,11 @@ export default function HomepageContent({ auth, settings }) {
                                                     title="Tags"
                                                     value={data.homepage_welcome_tags}
                                                     onChange={(e) => setData("homepage_welcome_tags", e.target.value)}
-                                                    className="bg-white text-primary p-4 border border-gray-300 focus:border-primary"
+                                                    className="bg-white text-primary p-4 border border-neutral-200 focus:border-primary"
                                                     noUppercase={true}
                                                     optional={true}
                                                 />
-                                                <p className="text-sm text-gray-600 mt-1">
+                                                <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.homepage_welcome_tags?.description ||
                                                      'Tags exibidas na secção de boas-vindas (ex: #seguros #financiamentos #imobiliaria)'}
                                                 </p>
@@ -276,10 +276,10 @@ export default function HomepageContent({ auth, settings }) {
                                                     title="Título"
                                                     value={data.homepage_welcome_title}
                                                     onChange={(e) => setData("homepage_welcome_title", e.target.value)}
-                                                    className="bg-white text-primary p-4 border border-gray-300 focus:border-primary"
+                                                    className="bg-white text-primary p-4 border border-neutral-200 focus:border-primary"
                                                     errorMessage={errors.homepage_welcome_title}
                                                 />
-                                                <p className="text-sm text-gray-600 mt-1">
+                                                <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.homepage_welcome_title?.description ||
                                                      'Título da secção de boas-vindas'}
                                                 </p>
@@ -292,11 +292,11 @@ export default function HomepageContent({ auth, settings }) {
                                                     title="Descrição"
                                                     value={data.homepage_welcome_description}
                                                     onChange={(e) => setData("homepage_welcome_description", e.target.value)}
-                                                    className="bg-white text-primary p-4 border border-gray-300 focus:border-primary"
+                                                    className="bg-white text-primary p-4 border border-neutral-200 focus:border-primary"
                                                     rows={5}
                                                     errorMessage={errors.homepage_welcome_description}
                                                 />
-                                                <p className="text-sm text-gray-600 mt-1">
+                                                <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.homepage_welcome_description?.description ||
                                                      'Texto descritivo da secção de boas-vindas'}
                                                 </p>
@@ -312,7 +312,7 @@ export default function HomepageContent({ auth, settings }) {
                                                         <img
                                                             src={welcomeImagePreview}
                                                             alt="Preview"
-                                                            className="max-w-xs h-auto rounded-lg border border-gray-300"
+                                                            className="max-w-xs h-auto rounded-lg border border-neutral-200"
                                                             onError={(e) => {
                                                                 e.target.style.display = 'none';
                                                             }}
@@ -323,12 +323,12 @@ export default function HomepageContent({ auth, settings }) {
                                                     type="file"
                                                     accept="image/jpeg,image/png,image/jpg,image/gif"
                                                     onChange={handleWelcomeImageChange}
-                                                    className={`block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary file:text-white hover:file:bg-primary/90 ${errors.homepage_welcome_image ? 'border border-red-500' : ''}`}
+                                                    className={`block w-full text-sm text-neutral-600 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary file:text-white hover:file:bg-primary/90 ${errors.homepage_welcome_image ? 'border border-red-500' : ''}`}
                                                 />
                                                 {errors.homepage_welcome_image && (
                                                     <p className="text-sm text-red-600 mt-1">{errors.homepage_welcome_image}</p>
                                                 )}
-                                                <p className="text-sm text-gray-600 mt-1">
+                                                <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.homepage_welcome_image?.description ||
                                                      'Imagem para a secção de boas-vindas (JPG, PNG, GIF). A imagem será guardada em /storage/.'}
                                                 </p>
@@ -338,7 +338,7 @@ export default function HomepageContent({ auth, settings }) {
                                 </div>
 
                                 {/* Newsletter Section */}
-                                <div className="border-b border-gray-200 pb-6">
+                                <div className="border-b border-neutral-100 pb-6">
                                     <h3 className="text-lg font-semibold text-primary mb-4">Newsletter</h3>
 
                                     <div className="flex flex-col space-y-4">
@@ -349,11 +349,11 @@ export default function HomepageContent({ auth, settings }) {
                                                     title="Tags"
                                                     value={data.homepage_news_tags}
                                                     onChange={(e) => setData("homepage_news_tags", e.target.value)}
-                                                    className="bg-white text-primary p-4 border border-gray-300 focus:border-primary"
+                                                    className="bg-white text-primary p-4 border border-neutral-200 focus:border-primary"
                                                     noUppercase={true}
                                                     optional={true}
                                                 />
-                                                <p className="text-sm text-gray-600 mt-1">
+                                                <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.homepage_news_tags?.description ||
                                                      'Tags exibidas na secção de newsletter (ex: #jornal #noticias)'}
                                                 </p>
@@ -366,10 +366,10 @@ export default function HomepageContent({ auth, settings }) {
                                                     title="Título"
                                                     value={data.homepage_news_title}
                                                     onChange={(e) => setData("homepage_news_title", e.target.value)}
-                                                    className="bg-white text-primary p-4 border border-gray-300 focus:border-primary"
+                                                    className="bg-white text-primary p-4 border border-neutral-200 focus:border-primary"
                                                     errorMessage={errors.homepage_news_title}
                                                 />
-                                                <p className="text-sm text-gray-600 mt-1">
+                                                <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.homepage_news_title?.description ||
                                                      'Título da secção de newsletter'}
                                                 </p>
@@ -382,11 +382,11 @@ export default function HomepageContent({ auth, settings }) {
                                                     title="Descrição"
                                                     value={data.homepage_news_description}
                                                     onChange={(e) => setData("homepage_news_description", e.target.value)}
-                                                    className="bg-white text-primary p-4 border border-gray-300 focus:border-primary"
+                                                    className="bg-white text-primary p-4 border border-neutral-200 focus:border-primary"
                                                     rows={5}
                                                     errorMessage={errors.homepage_news_description}
                                                 />
-                                                <p className="text-sm text-gray-600 mt-1">
+                                                <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.homepage_news_description?.description ||
                                                      'Texto descritivo da secção de newsletter'}
                                                 </p>
@@ -399,11 +399,11 @@ export default function HomepageContent({ auth, settings }) {
                                                     title="Texto do Botão"
                                                     value={data.homepage_news_button_text}
                                                     onChange={(e) => setData("homepage_news_button_text", e.target.value)}
-                                                    className="bg-white text-primary p-4 border border-gray-300 focus:border-primary"
+                                                    className="bg-white text-primary p-4 border border-neutral-200 focus:border-primary"
                                                     optional={true}
                                                     errorMessage={errors.homepage_news_button_text}
                                                 />
-                                                <p className="text-sm text-gray-600 mt-1">
+                                                <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.homepage_news_button_text?.description ||
                                                      'Texto exibido no botão'}
                                                 </p>
@@ -416,12 +416,12 @@ export default function HomepageContent({ auth, settings }) {
                                                 </label>
                                                 {newsPdfPreview && (
                                                     <div className="mb-4">
-                                                        <div className="flex items-center justify-between p-3 bg-gray-100 rounded-lg border border-gray-300">
+                                                        <div className="flex items-center justify-between p-3 bg-neutral-50 rounded-lg border border-neutral-200">
                                                             <div className="flex items-center gap-2">
                                                                 <svg className="w-6 h-6 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z" />
                                                                 </svg>
-                                                                <span className="text-sm text-gray-700 font-medium">
+                                                                <span className="text-sm text-neutral-800 font-medium">
                                                                     {pdfObjectUrl || (settings?.homepage_news_button_pdf?.value)
                                                                         ? 'PDF carregado'
                                                                         : newsPdfPreview}
@@ -441,12 +441,12 @@ export default function HomepageContent({ auth, settings }) {
                                                     type="file"
                                                     accept="application/pdf"
                                                     onChange={handleNewsPdfChange}
-                                                    className={`block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary file:text-white hover:file:bg-primary/90 ${errors.homepage_news_button_pdf ? 'border border-red-500' : ''}`}
+                                                    className={`block w-full text-sm text-neutral-600 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary file:text-white hover:file:bg-primary/90 ${errors.homepage_news_button_pdf ? 'border border-red-500' : ''}`}
                                                 />
                                                 {errors.homepage_news_button_pdf && (
                                                     <p className="text-sm text-red-600 mt-1">{errors.homepage_news_button_pdf}</p>
                                                 )}
-                                                <p className="text-sm text-gray-600 mt-1">
+                                                <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.homepage_news_button_pdf?.description ||
                                                      'PDF para download no botão' + (data.homepage_news_button_text ? ' (obrigatório quando o texto do botão é preenchido)' : '')}
                                                 </p>
@@ -462,7 +462,7 @@ export default function HomepageContent({ auth, settings }) {
                                                         <img
                                                             src={newsImagePreview}
                                                             alt="Preview"
-                                                            className="max-w-xs h-auto rounded-lg border border-gray-300"
+                                                            className="max-w-xs h-auto rounded-lg border border-neutral-200"
                                                             onError={(e) => {
                                                                 e.target.style.display = 'none';
                                                             }}
@@ -473,12 +473,12 @@ export default function HomepageContent({ auth, settings }) {
                                                     type="file"
                                                     accept="image/jpeg,image/png,image/jpg,image/gif"
                                                     onChange={handleNewsImageChange}
-                                                    className={`block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary file:text-white hover:file:bg-primary/90 ${errors.homepage_news_image ? 'border border-red-500' : ''}`}
+                                                    className={`block w-full text-sm text-neutral-600 file:mr-4 file:py-2 file:px-4 file:rounded-full file:border-0 file:text-sm file:font-semibold file:bg-primary file:text-white hover:file:bg-primary/90 ${errors.homepage_news_image ? 'border border-red-500' : ''}`}
                                                 />
                                                 {errors.homepage_news_image && (
                                                     <p className="text-sm text-red-600 mt-1">{errors.homepage_news_image}</p>
                                                 )}
-                                                <p className="text-sm text-gray-600 mt-1">
+                                                <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.homepage_news_image?.description ||
                                                      'Imagem para a secção de newsletter (JPG, PNG, GIF)'}
                                                 </p>
@@ -502,10 +502,10 @@ export default function HomepageContent({ auth, settings }) {
                 <Modal show={showPdfPreview} onClose={() => setShowPdfPreview(false)} maxWidth="2xl">
                     <div className="p-6">
                         <div className="flex justify-between items-center mb-4">
-                            <h3 className="text-lg font-semibold text-gray-900">Pré-visualização do PDF</h3>
+                            <h3 className="text-lg font-semibold text-neutral-900">Pré-visualização do PDF</h3>
                             <button
                                 onClick={() => setShowPdfPreview(false)}
-                                className="text-gray-400 hover:text-gray-600"
+                                className="text-neutral-600 hover:text-neutral-700"
                             >
                                 <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" />
@@ -516,7 +516,7 @@ export default function HomepageContent({ auth, settings }) {
                             {getPdfUrl() && (
                                 <iframe
                                     src={getPdfUrl()}
-                                    className="w-full h-[70vh] border rounded"
+                                    className="w-full h-[70vh] border rounded-lg"
                                     title="PDF Preview"
                                 />
                             )}
@@ -524,7 +524,7 @@ export default function HomepageContent({ auth, settings }) {
                         <div className="mt-4 flex justify-end gap-2">
                             <button
                                 onClick={() => setShowPdfPreview(false)}
-                                className="bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                             >
                                 Fechar
                             </button>

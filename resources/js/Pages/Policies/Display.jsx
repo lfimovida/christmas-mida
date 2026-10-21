@@ -100,7 +100,7 @@ export default function PoliciesDisplay({
             </div>
 
             <div className="mt-5">
-                <div className="py-8 lg:py-12 px-4 sm:px-8 lg:px-20 bg-white rounded-3xl rounded-tr-none">
+                <div className="py-8 lg:py-12 px-4 sm:px-8 lg:px-20 bg-white rounded-2xl rounded-tr-none">
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-x-4 gap-y-10">
                         {visiblePolicies.map((policy, i) => (
                             <div key={i}>

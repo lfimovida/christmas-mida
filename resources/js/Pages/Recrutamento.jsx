@@ -7,9 +7,10 @@ import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
 import RGPDConsentCheckbox from "@/Components/RGPDConsentCheckbox";
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
-import { FaUser } from "react-icons/fa";
 import { isValidPhoneNumber } from "libphonenumber-js";
 import PhoneInput from "@/Components/PhoneInput";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
+import { Button } from "@/Components/ui/button";
 
 export default function RecrutamentoPage() {
     const { flash } = usePage().props;
@@ -135,9 +136,8 @@ export default function RecrutamentoPage() {
         <>
             <SeoHead
                 title="Recrutamento"
-                description="Quer fazer parte da equipa LF Seguros? Candidate-se como consultor de seguros e desenvolva a sua carreira numa empresa em crescimento. Preencha o formulário de candidatura."
+                description="Quer fazer parte da equipa Grupo L&F? Candidate-se como consultor de seguros e desenvolva a sua carreira numa empresa em crescimento. Preencha o formulário de candidatura."
                 canonical="/recrutamento"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col bg-white">
@@ -156,9 +156,7 @@ export default function RecrutamentoPage() {
                             />
                         </Link>
                         <div className="inline-flex items-center space-x-4 sm:space-x-6">
-                            <Link href={route("login")}>
-                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                         </div>
                     </div>
                     <div className="flex-1 flex items-center justify-center">
@@ -191,12 +189,11 @@ export default function RecrutamentoPage() {
 
                                 {/* CTA Button */}
                                 <div className="pt-4">
-                                    <button
+                                    <Button variant="primary" size="lg"
                                         onClick={scrollToForm}
-                                        className="inline-flex items-center justify-center px-8 py-4 bg-accent hover:bg-accent-hover border border-transparent rounded-3xl font-semibold text-lg text-white focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2 transition-all duration-500 ease-in-out hover:scale-105"
                                     >
                                         Quero candidatar-me
-                                    </button>
+                                    </Button>
                                 </div>
                             </div>
 
@@ -238,7 +235,7 @@ export default function RecrutamentoPage() {
                             {/* Nome Completo */}
                             <div>
                                 <label htmlFor="nomeCompleto" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                                    Nome Completo <span className="text-red-500">*</span>
+                                    Nome Completo <span className="text-red-600">*</span>
                                 </label>
                                 <input
                                     type="text"
@@ -259,7 +256,7 @@ export default function RecrutamentoPage() {
                                 {/* Email */}
                                 <div>
                                     <label htmlFor="email" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                                        Email <span className="text-red-500">*</span>
+                                        Email <span className="text-red-600">*</span>
                                     </label>
                                     <input
                                         type="text"
@@ -278,7 +275,7 @@ export default function RecrutamentoPage() {
                                 {/* Contacto */}
                                 <div>
                                     <label htmlFor="contacto" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                                        Contacto <span className="text-red-500">*</span>
+                                        Contacto <span className="text-red-600">*</span>
                                     </label>
                                     <PhoneInput
                                         value={data.contacto}

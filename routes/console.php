@@ -14,6 +14,13 @@ Artisan::command('inspire', function () {
 // image as the app, proc_open enabled — checked on production 29/09/2026). No
 // host cron is needed; adding one would run each task twice.
 
+// LF-100521: expired rows of the mail login guard's own store (MailGuardStore).
+Schedule::command('mail-guard:prune')
+    ->dailyAt('04:20')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 Schedule::command('rgpd:check-expired')
     ->dailyAt('07:00')
     ->timezone('Europe/Lisbon')

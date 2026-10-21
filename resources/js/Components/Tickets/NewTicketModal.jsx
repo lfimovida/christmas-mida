@@ -74,22 +74,22 @@ export default function NewTicketModal({ show, onClose }) {
 
     if (!show) return null;
 
-    const fieldClass = "w-full rounded-md border-gray-300 focus:border-accent focus:ring-accent text-sm";
+    const fieldClass = "w-full rounded-lg border-neutral-200 focus:border-accent focus:ring-accent text-sm";
 
     return (
         <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto px-4 py-6">
-            <div className="fixed inset-0 bg-gray-500/75" aria-hidden="true" onClick={close} />
+            <div className="fixed inset-0 bg-neutral-500/75" aria-hidden="true" onClick={close} />
             <form
                 onSubmit={submit}
                 role="dialog"
                 aria-modal="true"
                 aria-label="Novo ticket"
-                className="relative w-full sm:max-w-lg bg-white rounded-lg shadow-xl p-6 space-y-4"
+                className="relative w-full sm:max-w-lg bg-white rounded-lg shadow-sm p-6 space-y-4"
             >
                 <div className="flex items-start justify-between gap-4">
                     <div>
                         <h2 className="text-xl font-bold text-primary">Novo ticket</h2>
-                        <p className="text-sm text-gray-600 mt-1">
+                        <p className="text-sm text-neutral-700 mt-1">
                             Um problema, uma dúvida ou um pedido — a equipa responde aqui.
                         </p>
                     </div>
@@ -103,7 +103,7 @@ export default function NewTicketModal({ show, onClose }) {
                 </div>
 
                 <div>
-                    <label htmlFor="ticket-category" className="block text-sm font-semibold text-gray-700 mb-1">Categoria</label>
+                    <label htmlFor="ticket-category" className="block text-sm font-semibold text-neutral-800 mb-1">Categoria</label>
                     <select
                         id="ticket-category"
                         className={fieldClass}
@@ -120,7 +120,7 @@ export default function NewTicketModal({ show, onClose }) {
                 </div>
 
                 <div>
-                    <label htmlFor="ticket-title" className="block text-sm font-semibold text-gray-700 mb-1">Título</label>
+                    <label htmlFor="ticket-title" className="block text-sm font-semibold text-neutral-800 mb-1">Título</label>
                     <input
                         id="ticket-title"
                         type="text"
@@ -134,7 +134,7 @@ export default function NewTicketModal({ show, onClose }) {
                 </div>
 
                 <div>
-                    <label htmlFor="ticket-description" className="block text-sm font-semibold text-gray-700 mb-1">Descrição</label>
+                    <label htmlFor="ticket-description" className="block text-sm font-semibold text-neutral-800 mb-1">Descrição</label>
                     <textarea
                         id="ticket-description"
                         rows={5}
@@ -149,8 +149,8 @@ export default function NewTicketModal({ show, onClose }) {
                 </div>
 
                 <div>
-                    <label htmlFor="ticket-process" className="block text-sm font-semibold text-gray-700 mb-1">
-                        Número do processo <span className="font-normal text-gray-500">(opcional)</span>
+                    <label htmlFor="ticket-process" className="block text-sm font-semibold text-neutral-800 mb-1">
+                        Número do processo <span className="font-normal text-neutral-600">(opcional)</span>
                     </label>
                     <input
                         id="ticket-process"
@@ -165,27 +165,27 @@ export default function NewTicketModal({ show, onClose }) {
                 </div>
 
                 <div>
-                    <label htmlFor="ticket-attachment" className="block text-sm font-semibold text-gray-700 mb-1">
-                        Anexo <span className="font-normal text-gray-500">(opcional — PDF, JPG ou PNG, até 10 MB)</span>
+                    <label htmlFor="ticket-attachment" className="block text-sm font-semibold text-neutral-800 mb-1">
+                        Anexo <span className="font-normal text-neutral-600">(opcional — PDF, JPG ou PNG, até 10 MB)</span>
                     </label>
                     <input
                         key={fileKey}
                         id="ticket-attachment"
                         type="file"
                         accept=".pdf,.jpg,.jpeg,.png"
-                        className="block w-full text-sm text-gray-700"
+                        className="block w-full text-sm text-neutral-800"
                         onChange={(e) => setData("attachment", e.target.files?.[0] ?? null)}
                     />
                     <InputError message={errors.attachment} className="mt-1" />
                 </div>
 
-                <p className="text-xs text-gray-600 bg-gray-50 rounded-md p-3">
+                <p className="text-xs text-neutral-700 bg-neutral-50 rounded-lg p-3">
                     Não escreva nomes, NIF ou outros dados de clientes: o número do processo chega para a
                     equipa o encontrar.
                 </p>
 
                 <div className="flex justify-end gap-3">
-                    <button type="button" onClick={close} className="px-4 py-2 text-sm font-semibold text-gray-700 hover:underline">
+                    <button type="button" onClick={close} className="px-4 py-2 text-sm font-semibold text-neutral-800 hover:underline">
                         Cancelar
                     </button>
                     <PrimaryButton type="submit" disabled={processing}>

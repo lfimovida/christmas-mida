@@ -15,7 +15,7 @@ export default function RGPDConsentCheckbox({
                     id="rgpd_consent"
                     checked={checked}
                     onChange={(e) => onChange(e.target.checked)}
-                    className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
+                    className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                     required
                 />
                 <label htmlFor="rgpd_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
@@ -26,7 +26,7 @@ export default function RGPDConsentCheckbox({
                         href={route("privacy-policy")}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-accent hover:underline font-medium"
+                        className="text-accent-ink hover:underline font-medium"
                     >
                         Política de Privacidade
                     </Link>.
@@ -39,7 +39,7 @@ export default function RGPDConsentCheckbox({
             )}
 
             {/* Explanatory text */}
-            <p className="text-xs text-neutral-500 leading-relaxed">
+            <p className="text-xs text-neutral-600 leading-relaxed">
                 Após o envio deste formulário, a nossa equipa entrará em contacto consigo através dos meios indicados (telefone ou email) para dar seguimento ao seu pedido.
             </p>
         </div>

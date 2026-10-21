@@ -46,13 +46,13 @@ function Step({ number, title, done, active }) {
         ? 'bg-green-600 text-white'
         : active
             ? 'bg-primary text-white'
-            : 'bg-gray-200 text-gray-600';
+            : 'bg-neutral-200 text-neutral-600';
     return (
         <div className="flex items-center gap-3">
             <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold ${ring}`}>
                 {done ? '✓' : number}
             </span>
-            <span className={`text-sm ${active || done ? 'font-semibold text-gray-900' : 'text-gray-500'}`}>{title}</span>
+            <span className={`text-sm ${active || done ? 'font-semibold text-neutral-900' : 'text-neutral-500'}`}>{title}</span>
         </div>
     );
 }
@@ -101,7 +101,7 @@ export default function Contract({ auth, trainee, contract, limits, readOnly = f
     return (
         <AuthenticatedLayout
             user={auth.user}
-            header={<h2 className="font-semibold text-xl text-gray-800 leading-tight">O Meu Contrato</h2>}
+            header={<h2 className="font-semibold text-xl text-neutral-800 leading-tight">O Meu Contrato</h2>}
         >
             <Head title="O Meu Contrato" />
 
@@ -110,7 +110,7 @@ export default function Contract({ auth, trainee, contract, limits, readOnly = f
                     {/* LF-100255 — navegação de regresso ao início do formando. */}
                     <Link
                         href={route('homepage')}
-                        className="inline-flex items-center gap-2 text-sm font-semibold text-gray-500 hover:text-primary transition-colors"
+                        className="inline-flex items-center gap-2 text-sm font-semibold text-neutral-500 hover:text-primary transition-colors"
                     >
                         <FaArrowLeft /> Voltar ao Início
                     </Link>
@@ -158,9 +158,9 @@ export default function Contract({ auth, trainee, contract, limits, readOnly = f
                                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                                     <div>
                                         <h3 className="text-lg font-semibold">Contrato de consultor</h3>
-                                        <p className="text-xs text-gray-500 mt-1">Minuta gerada em {formatDate(contract.generated_at)}</p>
+                                        <p className="text-xs text-neutral-500 mt-1">Minuta gerada em {formatDate(contract.generated_at)}</p>
                                     </div>
-                                    <span className={`px-3 py-1 rounded-full text-xs font-semibold ${statusBadge?.color || 'bg-gray-100 text-gray-800'}`}>
+                                    <span className={`px-3 py-1 rounded-full text-xs font-semibold ${statusBadge?.color || 'bg-neutral-100 text-neutral-800'}`}>
                                         {statusBadge?.label || status}
                                     </span>
                                 </div>
@@ -184,14 +184,14 @@ export default function Contract({ auth, trainee, contract, limits, readOnly = f
                                 </div>
 
                                 {showJourney && status === 'generated' && (
-                                    <p className="text-sm text-gray-700 mt-4">
+                                    <p className="text-sm text-neutral-700 mt-4">
                                         Confira os seus dados na minuta, assine-a, digitalize-a em PDF e devolva-a abaixo juntamente com uma cópia do seu BI/CC.
                                         A Academia vai conferir a assinatura contra o documento antes de lhe dar acesso à plataforma.
                                     </p>
                                 )}
 
                                 {showJourney && status === 'submitted' && (
-                                    <div className="mt-4 text-sm text-gray-700">
+                                    <div className="mt-4 text-sm text-neutral-700">
                                         {contractPurged ? (
                                             // Não há ninguém à espera de validar: os ficheiros saíram do
                                             // disco. E o botão de substituir a entrega era um beco — abria
@@ -226,14 +226,14 @@ export default function Contract({ auth, trainee, contract, limits, readOnly = f
 
                                 {/* LF-1159 — o contrato de quem não foi convertido também tem prazo. */}
                                 {contract.contract_purged_at && (
-                                    <p className="mt-4 text-sm text-gray-600">
+                                    <p className="mt-4 text-sm text-neutral-600">
                                         O contrato foi <strong>eliminado em {formatDay(contract.contract_purged_at)}</strong>: {contractPurgeNotice(contract.contract_purge_reason)}
                                     </p>
                                 )}
 
                                 {/* LF-100185 — a cópia do BI/CC não fica guardada depois de conferida. */}
                                 {contract.id_document_purged_at && (
-                                    <p className={`mt-4 text-sm ${needsNewDelivery(status, contract.id_document_purge_reason, contractPurged) ? 'text-amber-800' : 'text-gray-600'}`}>
+                                    <p className={`mt-4 text-sm ${needsNewDelivery(status, contract.id_document_purge_reason, contractPurged) ? 'text-amber-800' : 'text-neutral-600'}`}>
                                         A cópia do seu BI/CC foi <strong>eliminada em {formatDay(contract.id_document_purged_at)}</strong>: {traineePurgeNotice(contract.id_document_purge_reason, contractPurged)}
                                     </p>
                                 )}
@@ -243,14 +243,14 @@ export default function Contract({ auth, trainee, contract, limits, readOnly = f
                             {showForm && (
                                 <form onSubmit={submit} className="bg-white shadow-sm sm:rounded-lg p-4 sm:p-6" encType="multipart/form-data">
                                     <h3 className="text-lg font-semibold mb-1">Devolver o contrato assinado</h3>
-                                    <p className="text-xs text-gray-500 mb-4">
+                                    <p className="text-xs text-neutral-500 mb-4">
                                         Contrato assinado em PDF; BI/CC em PDF, JPG ou PNG. Máximo {limits?.max_mb || 16}MB por ficheiro.
                                         Uma nova entrega substitui a anterior.
                                     </p>
 
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                         <div>
-                                            <label htmlFor="signed_contract" className="block text-sm font-medium text-gray-700 mb-1">
+                                            <label htmlFor="signed_contract" className="block text-sm font-medium text-neutral-700 mb-1">
                                                 Contrato assinado (PDF) <span className="text-red-600">*</span>
                                             </label>
                                             <input
@@ -258,12 +258,12 @@ export default function Contract({ auth, trainee, contract, limits, readOnly = f
                                                 type="file"
                                                 accept="application/pdf,.pdf"
                                                 onChange={(e) => form.setData('signed_contract', e.target.files?.[0] || null)}
-                                                className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-full file:border-0 file:bg-primary file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:opacity-90"
+                                                className="block w-full text-sm text-neutral-700 file:mr-3 file:rounded-full file:border-0 file:bg-primary file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:opacity-90"
                                             />
                                             {form.errors.signed_contract && <p className="text-xs text-red-600 mt-1">{form.errors.signed_contract}</p>}
                                         </div>
                                         <div>
-                                            <label htmlFor="id_document" className="block text-sm font-medium text-gray-700 mb-1">
+                                            <label htmlFor="id_document" className="block text-sm font-medium text-neutral-700 mb-1">
                                                 Cópia do BI/CC (PDF, JPG ou PNG) <span className="text-red-600">*</span>
                                             </label>
                                             <input
@@ -271,13 +271,13 @@ export default function Contract({ auth, trainee, contract, limits, readOnly = f
                                                 type="file"
                                                 accept="application/pdf,image/jpeg,image/png,.pdf,.jpg,.jpeg,.png"
                                                 onChange={(e) => form.setData('id_document', e.target.files?.[0] || null)}
-                                                className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-full file:border-0 file:bg-primary file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:opacity-90"
+                                                className="block w-full text-sm text-neutral-700 file:mr-3 file:rounded-full file:border-0 file:bg-primary file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:opacity-90"
                                             />
                                             {form.errors.id_document && <p className="text-xs text-red-600 mt-1">{form.errors.id_document}</p>}
                                         </div>
                                     </div>
 
-                                    <p className="text-xs text-gray-500 mt-4">
+                                    <p className="text-xs text-neutral-500 mt-4">
                                         A cópia do BI/CC serve apenas para conferir a assinatura do contrato: fica em área privada da plataforma e é eliminada
                                         assim que a Academia decidir (ou ao fim do prazo de retenção, se a entrega nunca chegar a ser decidida). {signedContractFootnote(contractPurged)}
                                     </p>

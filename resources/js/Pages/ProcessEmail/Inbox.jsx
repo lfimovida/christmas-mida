@@ -62,7 +62,7 @@ function MailboxPanel({ mailbox, now }) {
     const ago = updatedAgo(mailbox.last_success_iso, now);
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-below mb-4">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm mb-4">
             <h2 className="text-primary font-extrabold text-base sm:text-lg mb-1">A tua caixa de email</h2>
             {mailbox.connected ? (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-700">
@@ -88,18 +88,18 @@ function MailboxPanel({ mailbox, now }) {
 
             {editing ? (
                 <form onSubmit={connect} className="mt-3 max-w-md">
-                    <label className="block text-xs font-bold text-gray-600">
+                    <label className="block text-xs font-bold text-neutral-700">
                         Palavra-passe do email ({mailbox.email})
                         <input
                             type="password"
                             autoComplete="off"
                             value={form.data.password}
                             onChange={(e) => form.setData("password", e.target.value)}
-                            className="mt-1 block w-full rounded-lg border-gray-300 text-sm"
+                            className="mt-1 block w-full rounded-lg border-neutral-200 text-sm"
                         />
                     </label>
                     {form.errors.password && <p className="mt-1 text-xs font-semibold text-red-700" role="alert">{form.errors.password}</p>}
-                    <p className="mt-2 text-xs text-gray-500">
+                    <p className="mt-2 text-xs text-neutral-600">
                         A ligação é testada no servidor de email ({mailbox.imap_host}) antes de ser guardada. A palavra-passe fica cifrada e nunca volta a ser mostrada;
                         ao desligar, é apagada. Os emails com o token <strong>[LF-…]</strong> de um processo teu, e as respostas aos emails dos processos, ficam ligados
                         ao processo; os outros só tu os vês aqui.
@@ -109,18 +109,18 @@ function MailboxPanel({ mailbox, now }) {
                             {form.processing ? "A testar a ligação…" : mailbox.connected ? "Guardar a palavra-passe nova" : "Ligar a caixa"}
                         </button>
                         {mailbox.connected && (
-                            <button type="button" onClick={() => setEditing(false)} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 text-sm">Cancelar</button>
+                            <button type="button" onClick={() => setEditing(false)} className="px-5 py-2 rounded-lg border border-neutral-200 text-neutral-700 font-bold hover:bg-neutral-50 text-sm">Cancelar</button>
                         )}
                     </div>
                 </form>
             ) : (
                 <div className="mt-3 flex flex-wrap gap-2">
                     {!failed && (
-                        <button type="button" onClick={sync} disabled={syncing} className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50 disabled:opacity-60">
+                        <button type="button" onClick={sync} disabled={syncing} className="text-xs font-bold text-neutral-700 border border-neutral-200 rounded-full px-3 py-1.5 hover:bg-neutral-50 disabled:opacity-60">
                             {syncing ? "A pedir…" : "Atualizar agora"}
                         </button>
                     )}
-                    <button type="button" onClick={() => setEditing(true)} className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50">
+                    <button type="button" onClick={() => setEditing(true)} className="text-xs font-bold text-neutral-700 border border-neutral-200 rounded-full px-3 py-1.5 hover:bg-neutral-50">
                         {failed ? "Voltar a ligar" : "Mudar a palavra-passe"}
                     </button>
                     <button type="button" onClick={disconnect} className="text-xs font-bold text-red-700 border border-red-200 rounded-full px-3 py-1.5 hover:bg-red-50">
@@ -513,7 +513,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
                 <div className="py-6 sm:py-8 px-4 sm:px-6 lg:px-8">
                     <div className="max-w-6xl mx-auto">
                         <h1 className="text-2xl sm:text-3xl font-bold text-primary mb-1">Email</h1>
-                        <p className="text-sm text-gray-500 mb-4">Os teus emails dentro da plataforma: recebidos e enviados, com os emails dos processos ligados a cada processo.</p>
+                        <p className="text-sm text-neutral-600 mb-4">Os teus emails dentro da plataforma: recebidos e enviados, com os emails dos processos ligados a cada processo.</p>
 
                         <ReconnectBanner mailbox={mailbox} />
                         <MailboxPanel mailbox={mailbox} now={now} />

@@ -6,6 +6,8 @@ import NumberInput from "@/Components/NumberInput";
 import TextInput from "@/Components/TextInput";
 import { handleToast } from "@/Components/toast";
 import { useEffect } from "react";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null }) {
     const { flash } = usePage().props;
@@ -119,7 +121,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
 
                             <form onSubmit={submit} className="space-y-6">
                                 {/* Proposals Section */}
-                                <div className="border-b border-gray-200 pb-6">
+                                <div className="border-b border-neutral-100 pb-6">
                                     <h3 className="text-lg font-semibold text-primary mb-4">Propostas</h3>
 
                                     <div className="flex flex-col space-y-4">
@@ -135,7 +137,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                         <span className="text-primary font-bold text-sm uppercase">
                                                             Upload de CC Obrigatório (Seguros)
                                                         </span>
-                                                        <p className="text-sm text-gray-600 mt-1">
+                                                        <p className="text-sm text-neutral-700 mt-1">
                                                             {settings?.cc_upload_mandatory?.description ||
                                                              'Define se o upload do Cartão de Cidadão é obrigatório na emissão de propostas de seguros.'}
                                                         </p>
@@ -165,7 +167,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                         <span className="text-primary font-bold text-sm uppercase">
                                                             Upload de CC Obrigatório (Financiamento)
                                                         </span>
-                                                        <p className="text-sm text-gray-600 mt-1">
+                                                        <p className="text-sm text-neutral-700 mt-1">
                                                             {settings?.cc_upload_mandatory_funding?.description ||
                                                              'Define se o upload do Cartão de Cidadão é obrigatório na emissão de propostas de financiamento.'}
                                                         </p>
@@ -186,7 +188,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                 </div>
 
                                 {/* VH Simulator Section */}
-                                <div className="border-b border-gray-200 pb-6">
+                                <div className="border-b border-neutral-100 pb-6">
                                     <h3 className="text-lg font-semibold text-primary mb-4">Simulador Vida Habitação</h3>
 
                                     <div className="flex flex-col space-y-4">
@@ -200,9 +202,9 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                     min="0"
                                                     max="5"
                                                     step="0.001"
-                                                    className="bg-white text-primary p-4 border border-gray-300"
+                                                    className="bg-white text-primary p-4 border border-neutral-200"
                                                 />
-                                                <p className="text-sm text-gray-600 mt-1">
+                                                <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.vh_default_euribor?.description ||
                                                      'Valor padrão da taxa Euribor para o simulador de Vida Habitação. Valor entre 0 e 5%.'}
                                                 </p>
@@ -212,9 +214,9 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                 </div>
 
                                 {/* LF-1145 — Seguro de vida cotado pelo Mapa de Simulações */}
-                                <div className="border-b border-gray-200 pb-6">
+                                <div className="border-b border-neutral-100 pb-6">
                                     <h3 className="text-lg font-semibold text-primary mb-1">Seguro de Vida no Mapa de Simulações</h3>
-                                    <p className="text-sm text-gray-600 mb-4">
+                                    <p className="text-sm text-neutral-700 mb-4">
                                         O que o mapa pede ao simulador da Real Vida quando calcula o nosso seguro de vida
                                         (prémio do 1.º ano, mensal). A base Morte + Invalidez Absoluta e Definitiva vai sempre;
                                         estas opções reproduzem a «Solução Recomendada com Doenças Graves» do simulador da Real
@@ -237,7 +239,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                         />
                                                         <div>
                                                             <span className="text-primary font-bold text-sm uppercase">{title}</span>
-                                                            <p className="text-sm text-gray-600 mt-1">{settings?.[key]?.description || help}</p>
+                                                            <p className="text-sm text-neutral-700 mt-1">{settings?.[key]?.description || help}</p>
                                                         </div>
                                                     </div>
                                                 </div>
@@ -248,7 +250,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
 
                                 {/* Real Vida portal — LF-100246: the homepage «Simular» button always opens
                                     the Simuladores page now; this address is offered there as a fallback. */}
-                                <div className="border-b border-gray-200 pb-6">
+                                <div className="border-b border-neutral-100 pb-6">
                                     <h3 className="text-lg font-semibold text-primary mb-4">Portal da Real Vida na Página «Simuladores»</h3>
 
                                     <div className="flex flex-col space-y-4">
@@ -259,10 +261,10 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                     title="Endereço do Portal da Real Vida"
                                                     value={data.homepage_simulate_url_normal}
                                                     onChange={(e) => setData("homepage_simulate_url_normal", e.target.value)}
-                                                    className="bg-white text-primary p-4 border border-gray-300"
+                                                    className="bg-white text-primary p-4 border border-neutral-200"
                                                     noUppercase={true}
                                                 />
-                                                <p className="text-sm text-gray-600 mt-1">
+                                                <p className="text-sm text-neutral-700 mt-1">
                                                     O botão «Simular» da página inicial abre sempre a página «Simuladores». Se este campo tiver um endereço externo (ex: "https://online.realvidaseguros.pt/AreaReservada/Login/defaultAgente.aspx"), essa página mostra no fundo a alternativa «Simular no portal da Real Vida», para usar quando os simuladores da plataforma tiverem problemas. Sem um endereço começado por http:// ou https://, a alternativa não aparece.
                                                 </p>
                                             </div>
@@ -271,11 +273,11 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                 </div>
 
                                 {/* Credit Intermediation Disclosure Section */}
-                                <div className="border-b border-gray-200 pb-6">
+                                <div className="border-b border-neutral-100 pb-6">
                                     <h3 className="text-lg font-semibold text-primary mb-2">
                                         Intermediação de Crédito — Dados de Apólice
                                     </h3>
-                                    <p className="text-sm text-gray-600 mb-4">
+                                    <p className="text-sm text-neutral-700 mb-4">
                                         Valores apresentados na secção <em>Informação ao Consumidor</em> abaixo do formulário de Financiamento. Deixar em branco mostra <em>"a indicar brevemente"</em>.
                                     </p>
 
@@ -286,11 +288,11 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                 title="Nº Apólice Responsabilidade Civil"
                                                 value={data.credit_intermediation_civil_liability_policy_number}
                                                 onChange={(e) => setData("credit_intermediation_civil_liability_policy_number", e.target.value)}
-                                                className="bg-white text-primary p-4 border border-gray-300"
+                                                className="bg-white text-primary p-4 border border-neutral-200"
                                                 noUppercase={true}
                                                 optional={true}
                                             />
-                                            <p className="text-xs text-gray-500 mt-1">
+                                            <p className="text-xs text-neutral-600 mt-1">
                                                 {settings?.credit_intermediation_civil_liability_policy_number?.description}
                                             </p>
                                         </div>
@@ -300,11 +302,11 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                 title="Validade da Apólice RC"
                                                 value={data.credit_intermediation_civil_liability_policy_valid_until}
                                                 onChange={(e) => setData("credit_intermediation_civil_liability_policy_valid_until", e.target.value)}
-                                                className="bg-white text-primary p-4 border border-gray-300"
+                                                className="bg-white text-primary p-4 border border-neutral-200"
                                                 noUppercase={true}
                                                 optional={true}
                                             />
-                                            <p className="text-xs text-gray-500 mt-1">
+                                            <p className="text-xs text-neutral-600 mt-1">
                                                 {settings?.credit_intermediation_civil_liability_policy_valid_until?.description}
                                             </p>
                                         </div>
@@ -314,11 +316,11 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                 title="Nº Contratos de Seguro (campo 12)"
                                                 value={data.credit_intermediation_insurance_contracts_number}
                                                 onChange={(e) => setData("credit_intermediation_insurance_contracts_number", e.target.value)}
-                                                className="bg-white text-primary p-4 border border-gray-300"
+                                                className="bg-white text-primary p-4 border border-neutral-200"
                                                 noUppercase={true}
                                                 optional={true}
                                             />
-                                            <p className="text-xs text-gray-500 mt-1">
+                                            <p className="text-xs text-neutral-600 mt-1">
                                                 {settings?.credit_intermediation_insurance_contracts_number?.description}
                                             </p>
                                         </div>
@@ -328,11 +330,11 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                 title="Validade dos Contratos de Seguro (campo 13)"
                                                 value={data.credit_intermediation_insurance_contracts_validity_period}
                                                 onChange={(e) => setData("credit_intermediation_insurance_contracts_validity_period", e.target.value)}
-                                                className="bg-white text-primary p-4 border border-gray-300"
+                                                className="bg-white text-primary p-4 border border-neutral-200"
                                                 noUppercase={true}
                                                 optional={true}
                                             />
-                                            <p className="text-xs text-gray-500 mt-1">
+                                            <p className="text-xs text-neutral-600 mt-1">
                                                 {settings?.credit_intermediation_insurance_contracts_validity_period?.description}
                                             </p>
                                         </div>
@@ -341,9 +343,9 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
 
                                 {/* LF-100309 — Âmbito de visibilidade por cargo */}
                                 {visibilityScope && (
-                                    <div className="border border-gray-200 rounded-lg p-4">
+                                    <div className="border border-neutral-100 rounded-lg p-4">
                                         <h3 className="text-lg font-semibold text-primary mb-1">Âmbito de visibilidade por cargo</h3>
-                                        <p className="text-xs text-gray-500 mb-4">
+                                        <p className="text-xs text-neutral-600 mb-4">
                                             O que cada cargo vê da rede no organograma, no separador Equipa do
                                             dashboard e na lista de candidatos do Recrutamento. Com
                                             <strong> equipa própria</strong>, vê apenas a sua estrutura (e, no
@@ -381,9 +383,9 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                 )}
 
                                 {/* Quem vê a Mida */}
-                                <div className="border border-gray-200 rounded-lg p-4">
+                                <div className="border border-neutral-100 rounded-lg p-4">
                                     <h3 className="text-lg font-semibold text-primary mb-1">Quem vê a Mida</h3>
-                                    <p className="text-xs text-gray-500 mb-4">
+                                    <p className="text-xs text-neutral-600 mb-4">
                                         Escolha os cargos que têm a assistente disponível. Vale para o botão
                                         flutuante e também para a API que lhe responde — quem não a vê não a
                                         consegue usar por outro caminho.
@@ -393,13 +395,13 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                         <br />
                                         Independentemente desta lista, um CEO ou SuperAdmin que abra qualquer
                                         página com
-                                        <code className="mx-1 px-1 bg-gray-100 rounded">?mode=god</code>
+                                        <code className="mx-1 px-1 bg-neutral-50 rounded-lg">?mode=god</code>
                                         continua a ter acesso à Mida, para testes — mais ninguém.
                                         <br />
                                         O avatar 3D e a voz são capacidades à parte, definidas por ambiente
-                                        (<code className="mx-1 px-1 bg-gray-100 rounded">MIDA_AVATAR_ROLES</code>
+                                        (<code className="mx-1 px-1 bg-neutral-50 rounded-lg">MIDA_AVATAR_ROLES</code>
                                         e
-                                        <code className="mx-1 px-1 bg-gray-100 rounded">MIDA_VOICE_ROLES</code>,
+                                        <code className="mx-1 px-1 bg-neutral-50 rounded-lg">MIDA_VOICE_ROLES</code>,
                                         por omissão CEO e Diretor(a) de Marketing) e só contam para quem já a vê.
                                     </p>
 
@@ -453,8 +455,9 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                         <p className="text-xs text-gray-500 mb-4">
                                             A página Email, o item no menu, os emails da caixa na comunicação do
                                             processo e o envio pela própria caixa no «Enviar email». Só os cargos
-                                            da gestão de crédito podem ter caixa; dentro deles, só os escolhidos
-                                            aqui a veem (a Gestora de Crédito continua a ver só os processos dela).
+                                            da gestão de crédito e o SuperAdmin podem ter caixa; dentro deles, só os
+                                            escolhidos aqui a veem (a Gestora de Crédito continua a ver só os
+                                            processos dela; o SuperAdmin só a sua caixa, sem emails de processos).
                                             <br />
                                             Quem não está na lista continua a enviar emails ao cliente pela
                                             plataforma, como antes. Tirar um cargo da lista esconde a caixa, não
@@ -521,9 +524,9 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                 </div>
 
                                 {/* Voz da Mida */}
-                                <div className="border border-gray-200 rounded-lg p-4">
+                                <div className="border border-neutral-100 rounded-lg p-4">
                                     <h3 className="text-lg font-semibold text-primary mb-1">Voz da Mida</h3>
-                                    <p className="text-xs text-gray-500 mb-4">
+                                    <p className="text-xs text-neutral-600 mb-4">
                                         Só vozes nativas de português europeu. As vozes de geração nova da Microsoft
                                         soam mais vivas mas falam português do Brasil, por isso ficaram de fora. As
                                         opções «ritmo e tom ajustados» são a mesma voz, um pouco mais lenta e mais
@@ -548,7 +551,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                             : '',
                                                     }));
                                                 }}
-                                                className="w-full bg-white text-primary p-4 border border-gray-300 rounded-md"
+                                                className={cn(fieldClass({ size: "lg" }), "pr-10 w-full")}
                                             >
                                                 {Object.entries(midaVoices).map(([value, meta]) => (
                                                     <option key={value} value={value}>{meta.label}</option>
@@ -567,7 +570,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                 name="mida_speech_rate"
                                                 value={data.mida_speech_rate}
                                                 onChange={(e) => setData("mida_speech_rate", e.target.value)}
-                                                className="w-full bg-white text-primary p-4 border border-gray-300 rounded-md"
+                                                className={cn(fieldClass({ size: "lg" }), "pr-10 w-full")}
                                             >
                                                 <option value="">Predefinição da voz</option>
                                                 <option value="-10%">Muito lenta</option>
@@ -577,7 +580,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                 <option value="+20%">Mais rápida</option>
                                                 <option value="+30%">Muito rápida</option>
                                             </select>
-                                            <p className="text-xs text-gray-500 mt-1">
+                                            <p className="text-xs text-neutral-600 mt-1">
                                                 Aplica-se a todas as respostas faladas.
                                             </p>
                                         </div>
@@ -591,14 +594,14 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                 value={data.mida_speech_style}
                                                 disabled={voiceStyles.length === 0}
                                                 onChange={(e) => setData("mida_speech_style", e.target.value)}
-                                                className="w-full bg-white text-primary p-4 border border-gray-300 rounded-md disabled:bg-gray-100 disabled:text-gray-400"
+                                                className={cn(fieldClass({ size: "lg" }), "pr-10 w-full")}
                                             >
                                                 <option value="">Neutra</option>
                                                 {voiceStyles.map((st) => (
                                                     <option key={st} value={st}>{st}</option>
                                                 ))}
                                             </select>
-                                            <p className="text-xs text-gray-500 mt-1">
+                                            <p className="text-xs text-neutral-600 mt-1">
                                                 {voiceStyles.length === 0
                                                     ? 'Esta voz não aceita emoções.'
                                                     : 'Aplica-se a todas as respostas faladas.'}

@@ -86,7 +86,7 @@ class ProcessEmailController extends Controller
     {
         $user = $this->assertCanUseMailbox();
 
-        ProcessEmail::where('user_id', $user->id)
+        ProcessEmailAccess::ownEmails($user)
             ->where('direction', ProcessEmail::DIRECTION_IN)
             ->whereNull('read_at')
             ->update(['read_at' => now()]);
@@ -122,15 +122,22 @@ class ProcessEmailController extends Controller
         }
 
         try {
-            $connector->open($email, $data['password'])->logout();
-            $smtp->verify($email, $data['password']);
+            // LF-100521: a password not stored yet counts under a version of
+            // its own: the old password's refusal never blocks the new one.
+            \App\Support\MailLoginGuard::withNewCredentials($email, function () use ($connector, $smtp, $email, $data): void {
+                $connector->open($email, $data['password'])->logout();
+                $smtp->verify($email, $data['password']);
+            });
         } catch (MailboxException $e) {
             Log::info('Ligação de caixa de email recusada no teste', ['user_id' => $user->id, 'kind' => $e->kind]);
 
             throw ValidationException::withMessages([
-                'password' => $e->isAuth()
-                    ? 'O servidor de email recusou a palavra-passe de ' . $email . '.'
-                    : 'Não foi possível ligar ao servidor de email (' . config('process_email.imap.host') . '). Tenta de novo dentro de instantes.',
+                'password' => match (true) {
+                    $e->isAuth() => 'O servidor de email recusou a palavra-passe de ' . $email . '.',
+                    // LF-100521: the guard did not even try (1 refused test an hour, or the managers' limit).
+                    $e->kind === MailboxException::THROTTLED => 'A palavra-passe não foi testada: ' . preg_replace('/^SMTP: /', '', $e->getMessage()),
+                    default => 'Não foi possível ligar ao servidor de email (' . config('process_email.imap.host') . '). Tenta de novo dentro de instantes.',
+                },
             ]);
         }
 
@@ -150,6 +157,8 @@ class ProcessEmailController extends Controller
             'next_poll_at'         => now(),
         ]);
 
+        // LF-100521: the stored password changed, so the account starts a new count.
+        \App\Support\MailLoginGuard::credentialsChanged($email);
         Log::info('Caixa de email ligada', ['user_id' => $user->id]);
 
         return redirect()->back()->with('success', 'Caixa de email ligada. Os emails dos teus processos começam a aparecer dentro de um minuto.');
@@ -560,10 +569,9 @@ class ProcessEmailController extends Controller
      */
     public static function unreadCount(User $user): int
     {
-        return ProcessEmail::where('user_id', $user->id)
+        return ProcessEmailAccess::ownEmails($user)
             ->where('direction', ProcessEmail::DIRECTION_IN)
             ->whereNull('read_at')
-            ->whereNull('purged_at')
             ->count();
     }
 
