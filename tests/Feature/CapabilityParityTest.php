@@ -38,6 +38,7 @@ use App\Support\Capabilities\RouteCapabilities;
 use App\Support\HomepageNavigationAccess;
 use App\Support\IdentityDocumentAccess;
 use App\Support\MidaAccess;
+use App\Support\OrganogramaAccess;
 use App\Support\ProcessEmailAccess;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
@@ -108,6 +109,7 @@ class CapabilityParityTest extends TestCase
         'dashboardLeads' => 'leads.painel',
         'housingManagement' => 'imobiliario.gerir',
         'processes' => 'processos.ver',
+        'organograma' => 'organograma.ver',
         'realEstateProcesses' => 'imobiliario.processos',
         'commissionsFinancial' => 'comissoes.ver_financeiro',
         'dashboardTeam' => 'paineis.equipa',
@@ -727,6 +729,7 @@ class CapabilityParityTest extends TestCase
             'leads.ver_todas' => $any(Lead::COMPANY_WIDE_ROLES),
             'leads.distribuir' => $any(self::constant(LeadController::class, 'DISTRIBUTOR_ROLES')),
             'leads.administrar' => $any(self::constant(LeadController::class, 'LEAD_ADMIN_ROLES')),
+            'organograma.ver' => fn (User $u) => OrganogramaAccess::allows($u),
             'organograma.mudar_supervisor' => $any(self::constant(OrganogramaController::class, 'EDIT_ROLES')),
             'staff.ver' => $any(StaffManagementAccess::ROLES),
             'staff.registar' => fn (User $u) => StaffManagementAccess::canRegister($u),

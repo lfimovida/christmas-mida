@@ -150,6 +150,8 @@ class CapabilitiesSeeder extends Seeder
         'apolices.em_risco_ver_todas' => self::FINANCE,
         // ClientContactVisibility::FULL_ACCESS_ROLES
         'clientes.contactos_completos' => ['CEO', 'FinancialDirector', 'AdministrativeCoordinator'],
+        // OrganogramaAccess::ROLES (LF-100195: quem gere a equipa e tinha o cartão)
+        'organograma.ver' => ['CEO', 'OperationsDirector', 'NationalCoordinator', 'TeamDirector', 'JuniorDistrictDirector'],
         // role: de organograma.update-supervisor = OrganogramaController::EDIT_ROLES
         'organograma.mudar_supervisor' => ['CEO', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector'],
 

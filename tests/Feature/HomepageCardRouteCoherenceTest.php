@@ -63,6 +63,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'housingManagement' => 'admin.houses.index',
         // LF-100338
         'processes' => 'processes',
+        // LF-100195 — o cartão «Organograma» (OrganogramaAccess).
+        'organograma' => 'organograma.index',
         // LF-1166 — Processos de Imobiliário.
         'realEstateProcesses' => 'real-estate.processes',
         'commissionsFinancial' => 'commissions.financial',
@@ -96,6 +98,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'dashboardLeads' => 'homepage',
         'housingManagement' => 'homepage',
         'processes' => 404,
+        'organograma' => 404,
         'realEstateProcesses' => 403,
         'commissionsFinancial' => 403,
         'dashboardTeam' => 'dashboard',
@@ -393,6 +396,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
     /** Os sete cartões que o SuperAdmin via (página do CEO) e a rota recusava. */
     private const SUPERADMIN_REFUSED = [
         'processes' => 404,
+        // LF-100195 — o SuperAdmin não gere a equipa: perde o cartão e a rota.
+        'organograma' => 404,
         'commissionsFinancial' => 403,
         'dashboardTeam' => 'dashboard',
         'pdeadsEligible' => 'homepage',

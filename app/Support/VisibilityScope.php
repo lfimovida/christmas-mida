@@ -62,6 +62,9 @@ final class VisibilityScope
         // Formando. Não têm subárvore, por isso na prática veem o superior
         // direto e eles próprios no organograma. Só o organograma os lê: o
         // separador Equipa e os candidatos já lhes estão fechados.
+        // LF-100195 (André, 20/10): o organograma passou a ser só de quem gere
+        // a equipa (OrganogramaAccess), por isso hoje nenhum ecrã lê estas
+        // duas entradas — ficam até se decidir retirá-las da definição.
         'Consultant' => 'Consultor',
         'Trainee' => 'Formando',
         // LF-1380 — o dashboard do Diretor de Operações (separadores C's / DE's /
