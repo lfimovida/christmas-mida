@@ -13,7 +13,7 @@ export default function GenericResponsibilityLayout({
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     {headerTitle}
                 </h2>
             }
@@ -22,9 +22,9 @@ export default function GenericResponsibilityLayout({
             <Head title={headerTitle} />
             <div className="pt-4 sm:pt-6 md:pt-8 lg:pt-12 px-4 sm:px-6 md:px-8 lg:px-12 xl:px-20 2xl:px-32">
                 <div className="flex flex-col gap-y-2">
-                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                    <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                         {title}
-                    </span>
+                    </h1>
                     {subtitle ? (
                         <span className="text-xs">{subtitle}</span>
                     ) : null}

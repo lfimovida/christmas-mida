@@ -37,9 +37,9 @@ export default function MicrositeLinkCard({ url, className = '' }) {
     return (
         <section className={className}>
             <header>
-                <h2 className="text-lg font-medium text-gray-900">O meu microsite</h2>
+                <h2 className="text-lg font-medium text-neutral-900">O meu microsite</h2>
 
-                <p className="mt-1 text-sm text-gray-600">
+                <p className="mt-1 text-sm text-neutral-700">
                     A sua página pública de geração de leads. Partilhe esta ligação nas
                     redes sociais — os contactos recebidos entram diretamente no seu
                     CRM de leads.

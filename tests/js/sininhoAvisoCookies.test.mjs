@@ -183,7 +183,11 @@ for (const [largura, altura] of [[1366, 681], [1366, 768], [1280, 800]]) {
             m.avisoAltura < ref.avisoAltura - 40,
             `o aviso devia estar compacto (${m.avisoAltura} px; numa janela alta ${ref.avisoAltura})`,
         );
-        assert.ok(m.heroi < ref.heroi - 100, `o herói devia encolher (${m.heroi} px; numa janela alta ${ref.heroi})`);
+        // LF-100369 F1 — fora da página inicial o herói já não leva o
+        // carrossel e fica compacto em QUALQUER janela (o /notificacoes mede
+        // ~160 px nas duas). O que importa aqui é que não passe dos 300 px dos
+        // ecrãs pequenos; o resto é o clique, medido abaixo.
+        assert.ok(m.heroi <= 300 && m.heroi <= ref.heroi, `o herói devia ser compacto (${m.heroi} px; numa janela alta ${ref.heroi})`);
 
         assert.strictEqual(m.noTitulo, 'linha', `no título da notificação está "${m.noTitulo}"`);
         assert.strictEqual(m.noCentro, 'linha', `no centro da notificação está "${m.noCentro}"`);
@@ -200,9 +204,10 @@ for (const [largura, altura] of [[1366, 681], [1366, 768], [1280, 800]]) {
 }
 
 await test('numa janela alta o aviso e o herói ficam como estavam', async () => {
-    // Âncora: a referência tem o herói de 450 px e o aviso na forma de sempre
-    // (texto por cima dos botões).
-    assert.strictEqual(Math.round(ref.heroi), 450, `herói de 450 px numa janela alta, mediu ${ref.heroi}`);
+    // Âncora: o aviso na forma de sempre (texto por cima dos botões).
+    // LF-100369 F1 — o herói de 450 px é só da página inicial (é o carrossel
+    // que o enche); no /notificacoes, sem carrossel, é compacto também aqui.
+    assert.ok(ref.heroi > 0 && ref.heroi <= 300, `herói compacto fora da página inicial, mediu ${ref.heroi}`);
     const page = await abrir(1366, 1000);
     const formaEmColuna = await page.evaluate((AVISO) => {
         const contentor = document.querySelector(AVISO).firstElementChild;
@@ -335,11 +340,14 @@ for (const [largura, altura] of [[320, 568], [360, 740]]) {
     });
 }
 
-await test('390×844: feita a escolha, o herói volta aos 300 px', async () => {
+// LF-100369 F1 — o carrossel de novidades (e com ele os 300 px de altura
+// mínima do herói) ficou só na página inicial. Nas notificações o herói tem a
+// altura do que lá está, com ou sem aviso: a regra dos 180 px só encolhe o
+// herói alto da página inicial, nunca faz crescer este.
+await test('390×844: feita a escolha, a marca sai e o herói não muda de altura', async () => {
     const page = await abrir(390, 844);
-    // Âncora: com o aviso aberto o herói está encolhido.
     const antes = await page.evaluate(() => document.querySelector('header').getBoundingClientRect().height);
-    assert.ok(antes < 300, `com o aviso aberto o herói devia estar encolhido (${antes} px)`);
+    assert.ok(antes < 180, `fora da página inicial o herói não tem os 300 px nem sobe aos 180 (${antes} px)`);
     await page.getByRole('button', { name: 'Aceitar todos' }).click();
     await page.waitForTimeout(300);
     const depois = await page.evaluate(() => ({
@@ -347,7 +355,7 @@ await test('390×844: feita a escolha, o herói volta aos 300 px', async () => {
         marca: document.documentElement.classList.contains('lf-cookie-notice-open'),
     }));
     assert.strictEqual(depois.marca, false, 'a marca do aviso saiu');
-    assert.strictEqual(Math.round(depois.heroi), 300, `sem aviso o herói volta aos 300 px (${depois.heroi})`);
+    assert.strictEqual(Math.round(depois.heroi), Math.round(antes), `o herói fica igual (${antes} → ${depois.heroi})`);
     await page.close();
 });
 

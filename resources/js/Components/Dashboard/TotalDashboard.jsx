@@ -40,7 +40,7 @@ const BlockTitle = ({ title, hint }) => (
         {title}
         <InfoTip
             label={`Como funciona "${title}"`}
-            className="ml-1 align-middle text-gray-400 hover:text-accent transition-colors"
+            className="ml-1 align-middle text-neutral-400 hover:text-accent transition-colors"
             contentClassName="text-left font-normal"
         >
             {hint}
@@ -55,7 +55,7 @@ const NumberCard = ({ title, cardName, hint, children }) => (
             {title}
             <InfoTip
                 label={`O que conta em "${cardName ?? title}"`}
-                className="ml-1 align-middle text-gray-400 hover:text-accent transition-colors"
+                className="ml-1 align-middle text-neutral-400 hover:text-accent transition-colors"
                 contentClassName="text-left font-normal"
             >
                 {hint}
@@ -80,7 +80,7 @@ export default function TotalDashboard({ resultados }) {
 
     return (
         <section className="space-y-6 sm:space-y-8 md:space-y-10">
-            <div className="bg-white rounded-3xl rounded-tr-none p-4 sm:p-6 md:p-8 lg:p-10">
+            <div className="bg-white rounded-2xl rounded-tr-none p-4 sm:p-6 md:p-8 lg:p-10">
                 <div className="flex flex-col xl:flex-row gap-6 sm:gap-8">
                     <div className="w-full xl:w-3/4 min-w-0">
                         <div className="p-2 sm:p-4">
@@ -157,7 +157,7 @@ export default function TotalDashboard({ resultados }) {
                     </div>
                 </div>
             </div>
-            <div className="bg-white rounded-3xl p-4 sm:p-6 md:p-8 lg:p-10">
+            <div className="bg-white rounded-2xl p-4 sm:p-6 md:p-8 lg:p-10">
                 <div className="flex flex-col xl:flex-row gap-6 sm:gap-8">
                     <div className="w-full xl:w-3/4 min-w-0">
                         <div className="p-2 sm:p-4">
@@ -234,7 +234,7 @@ export default function TotalDashboard({ resultados }) {
                     </div>
                 </div>
             </div>
-            <div className="bg-white rounded-3xl p-4 sm:p-6 md:p-8 lg:p-10">
+            <div className="bg-white rounded-2xl p-4 sm:p-6 md:p-8 lg:p-10">
                 <div className="flex flex-col xl:flex-row gap-6 sm:gap-8">
                     <div className="w-full xl:w-3/4 min-w-0">
                         <div className="p-2 sm:p-4">

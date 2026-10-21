@@ -10,7 +10,7 @@ export default function DefaultHomepage({ auth }) {
                 <span className="mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[42px] text-primary">
                     Bem-vindo(a)
                 </span>
-                <p className="mt-6 text-sm text-gray-600 max-w-xl">
+                <p className="mt-6 text-sm text-neutral-700 max-w-xl">
                     Ainda não há atalhos configurados para o teu cargo. Usa o menu para navegar
                     ou contacta o suporte.
                 </p>

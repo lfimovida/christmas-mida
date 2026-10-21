@@ -19,10 +19,16 @@ import {
     Search,
     Filter,
     X,
-    ChevronDown
+    ChevronDown,
+    ChevronsDownUp,
+    ChevronsUpDown
 } from 'lucide-react';
 import { handleToast } from '@/Components/toast';
 import { apiUrl } from '@/Utils/apiUrl';
+import { cn } from '@/lib/utils';
+import { fieldClass } from '@/lib/fieldStyles';
+import { autoOpenIds, isCommissionOpen, setAllOverrides, toggleOverride } from '@/lib/commissionCollapse';
+import { COMMISSION_STATUS_TONE, statusBadge, statusLeftBorder } from "@/lib/statusStyles";
 
 const getMonthName = (month) => {
     const months = [
@@ -41,31 +47,9 @@ const translateStatus = (status) => {
     }
 };
 
-const getStatusColor = (status) => {
-    switch (status) {
-        case 'pending-receipt':
-            return 'bg-red-50 border-red-200'; // Red for pending receipt
-        case 'pending-payment':
-            return 'bg-yellow-50 border-yellow-200'; // Yellow for pending payment
-        case 'paid':
-            return 'bg-green-50 border-green-200'; // Green for paid
-        default:
-            return 'bg-gray-50 border-gray-200';
-    }
-};
+const getStatusColor = (status) => statusLeftBorder(COMMISSION_STATUS_TONE, status);
 
-const getStatusBadgeColor = (status) => {
-    switch (status) {
-        case 'pending-receipt':
-            return 'bg-red-200 text-red-700';
-        case 'pending-payment':
-            return 'bg-yellow-200 text-yellow-700';
-        case 'paid':
-            return 'bg-green-200 text-green-700';
-        default:
-            return 'bg-gray-200 text-gray-700';
-    }
-};
+const getStatusBadgeColor = (status) => statusBadge(COMMISSION_STATUS_TONE, status);
 
 export default function FinancialCommissionList({ commissions = {}, users = [], initialFilters = {} }) {
     const queryClient = useQueryClient();
@@ -91,6 +75,9 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
     // Local, immediate value for the search box; debounced into a server request.
     const [searchInput, setSearchInput] = useState(initialFilters.search || '');
     const [isBulkMarking, setIsBulkMarking] = useState(false);
+    // LF-100369 F6 — cada comissão vem recolhida (uma linha de resumo). Aqui só
+    // ficam as escolhas manuais; o que abre sozinho sai de autoOpenIds.
+    const [openOverrides, setOpenOverrides] = useState({});
     const [isExporting, setIsExporting] = useState(false);
 
     // Searchable "Utilizador" dropdown
@@ -235,6 +222,12 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
         }
     };
 
+    const autoOpen = autoOpenIds(commissionsData, { search: filters.search });
+    const pageIds = commissionsData.map((c) => c.id);
+    const isOpen = (id) => isCommissionOpen(id, openOverrides, autoOpen);
+    const toggleOpen = (id) => setOpenOverrides((prev) => toggleOverride(prev, id, autoOpen));
+    const allOpen = pageIds.length > 0 && pageIds.every(isOpen);
+
     const toggleSelectAll = () => {
         if (selectedCommissionIds.length === commissionsData.length) {
             setSelectedCommissionIds([]);
@@ -256,7 +249,7 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
             {/* Quick Actions */}
             <div className="flex justify-end">
                 <a href={route('cancellation-debt.import')}>
-                    <Button variant="outline" size="sm" className="text-orange-600 border-orange-300 hover:bg-orange-50" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
+                    <Button variant="secondary" size="sm" className="text-warning border-warning/40 [&:not(:disabled)]:hover:bg-warning-light" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
                         <AlertCircle size={14} className="mr-1" />
                         Importar Dívida de Cancelados
                     </Button>
@@ -264,7 +257,7 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
             </div>
 
             {/* Filters */}
-            <Card className="border-0 shadow-xl rounded-3xl">
+            <Card className="border-0 shadow-sm rounded-2xl">
                 <CardContent className="p-6">
                     <div className="space-y-4">
                         <div className="flex items-center gap-2">
@@ -274,26 +267,29 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
 
                         {/* Search */}
                         <div className="relative">
-                            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={18} />
+                            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-neutral-600" size={18} />
                             <input
                                 type="text"
                                 placeholder="Pesquisar por nome, código de agente, email ou mês/ano..."
                                 value={searchInput}
                                 onChange={(e) => setSearchInput(e.target.value)}
-                                className="w-full pl-10 pr-4 py-2 border rounded-lg"
+                                aria-label="Pesquisar comissões"
+                                className={cn(fieldClass(), 'w-full pl-10')}
                             />
                         </div>
 
+                        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                         {/* User Filter */}
-                        <div>
+                        <div className="md:col-span-2">
                             <label className="block text-sm font-medium mb-2">Utilizador</label>
                             <div className="relative" ref={userDropdownRef}>
                                 <button
                                     type="button"
                                     onClick={() => setIsUserDropdownOpen((open) => !open)}
-                                    className="w-full border border-gray-500 rounded-lg px-3 py-2 bg-white text-left flex items-center justify-between gap-2"
+                                    aria-expanded={isUserDropdownOpen}
+                                    className={cn(fieldClass(), 'w-full text-left flex items-center justify-between gap-2')}
                                 >
-                                    <span className={selectedUser ? 'text-gray-900 truncate' : 'text-gray-400'}>
+                                    <span className={selectedUser ? 'text-neutral-900 truncate' : 'text-neutral-600 truncate'}>
                                         {selectedUser ? userLabel(selectedUser) : 'Pesquisar utilizador (nome, código de agente ou email)...'}
                                     </span>
                                     <ChevronDown
@@ -303,14 +299,15 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                 </button>
 
                                 {isUserDropdownOpen && (
-                                    <div className="absolute z-50 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg overflow-hidden">
-                                        <div className="p-2 border-b border-gray-200">
+                                    <div className="absolute z-50 w-full mt-1 bg-white border border-neutral-200 rounded-lg shadow-lg overflow-hidden">
+                                        <div className="p-2 border-b border-neutral-200">
                                             <input
                                                 type="text"
                                                 placeholder="Pesquisar por nome, código de agente ou email..."
                                                 value={userSearchTerm}
                                                 onChange={(e) => setUserSearchTerm(e.target.value)}
-                                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                                                aria-label="Pesquisar utilizador"
+                                                className={cn(fieldClass(), 'w-full')}
                                                 autoFocus
                                             />
                                         </div>
@@ -318,8 +315,8 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                             <button
                                                 type="button"
                                                 onClick={() => handleSelectUser('')}
-                                                className={`w-full text-left px-4 py-2 text-sm hover:bg-gray-100 transition-colors ${
-                                                    !filters.user_id ? 'bg-gray-100 font-semibold' : ''
+                                                className={`w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 transition-colors ${
+                                                    !filters.user_id ? 'bg-neutral-100 font-semibold' : ''
                                                 }`}
                                             >
                                                 Todos
@@ -330,15 +327,15 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                                         key={user.id}
                                                         type="button"
                                                         onClick={() => handleSelectUser(user.id)}
-                                                        className={`w-full text-left px-4 py-2 text-sm hover:bg-gray-100 transition-colors ${
-                                                            String(filters.user_id) === String(user.id) ? 'bg-gray-100 font-semibold' : ''
+                                                        className={`w-full text-left px-4 py-2 text-sm hover:bg-neutral-100 transition-colors ${
+                                                            String(filters.user_id) === String(user.id) ? 'bg-neutral-100 font-semibold' : ''
                                                         }`}
                                                     >
                                                         {userLabel(user)}
                                                     </button>
                                                 ))
                                             ) : (
-                                                <div className="px-4 py-3 text-gray-500 text-sm">
+                                                <div className="px-4 py-3 text-neutral-600 text-sm">
                                                     Nenhum utilizador encontrado
                                                 </div>
                                             )}
@@ -350,11 +347,12 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
 
                         {/* Sort */}
                         <div>
-                            <label className="block text-sm font-medium mb-2">Ordenar por</label>
+                            <label htmlFor="comissoes-ordenar" className="block text-sm font-medium mb-2">Ordenar por</label>
                             <select
+                                id="comissoes-ordenar"
                                 value={filters.sort}
                                 onChange={(e) => handleFilterChange({ sort: e.target.value })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), 'w-full')}
                             >
                                 <option value="date_desc">Mais recentes</option>
                                 <option value="name_asc">Nome (A-Z)</option>
@@ -376,11 +374,12 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
 
                         {/* Receipt Status Filter */}
                         <div>
-                            <label className="block text-sm font-medium mb-2">Estado do Recibo</label>
+                            <label htmlFor="comissoes-estado-recibo" className="block text-sm font-medium mb-2">Estado do Recibo</label>
                             <select
+                                id="comissoes-estado-recibo"
                                 value={filters.receipt_status}
                                 onChange={(e) => handleFilterChange({ receipt_status: e.target.value })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), 'w-full')}
                             >
                                 <option value="">Todos</option>
                                 <option value="with_receipt">Com Recibo</option>
@@ -390,16 +389,18 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
 
                         {/* Payment Status Filter */}
                         <div>
-                            <label className="block text-sm font-medium mb-2">Estado do Pagamento</label>
+                            <label htmlFor="comissoes-estado-pagamento" className="block text-sm font-medium mb-2">Estado do Pagamento</label>
                             <select
+                                id="comissoes-estado-pagamento"
                                 value={filters.payment_status}
                                 onChange={(e) => handleFilterChange({ payment_status: e.target.value })}
-                                className="w-full border rounded-lg px-3 py-2"
+                                className={cn(fieldClass(), 'w-full')}
                             >
                                 <option value="">Todos</option>
                                 <option value="paid">Pagas</option>
                                 <option value="unpaid">Não Pagas</option>
                             </select>
+                        </div>
                         </div>
                     </div>
                 </CardContent>
@@ -407,26 +408,23 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
 
             {/* Bulk Actions */}
             {selectedCommissionIds.length > 0 && (
-                <Card className="border-2 border-accent bg-accent/10 rounded-3xl">
+                <Card className="border-2 border-accent bg-accent-light rounded-2xl shadow-sm">
                     <CardContent className="p-4">
                         <div className="flex items-center justify-between">
                             <div className="flex items-center gap-4">
                                 <span className="font-medium">
                                     {selectedCommissionIds.length} comissões selecionadas
                                 </span>
-                                <Button
-                                    variant="outline"
-                                    size="sm"
+                                <Button variant="secondary" size="sm"
                                     onClick={toggleSelectAll}
                                 >
                                     Desmarcar Todas
                                 </Button>
                             </div>
                             <div className="flex gap-2">
-                                <Button
+                                <Button variant="primary"
                                     onClick={handleBulkMarkPaid}
                                     disabled={isBulkMarking}
-                                    className="bg-green-600 hover:bg-green-700 text-white"
                                 >
                                     {isBulkMarking ? 'A marcar...' : 'Marcar como Pagas'}
                                 </Button>
@@ -438,11 +436,9 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
 
             {/* Export Button */}
             <div className="flex justify-end">
-                <Button
+                <Button variant="secondary" className="flex"
                     onClick={handleExportReceipts}
                     disabled={isExporting}
-                    variant="outline"
-                    className="flex items-center gap-2"
                 >
                     <Download size={16} />
                     {isExporting ? 'A exportar...' : 'Exportar Recibos'}
@@ -452,18 +448,18 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
             {/* Commissions List */}
             <div className="space-y-4">
                 {commissionsData.length === 0 ? (
-                    <Card className="border-0 shadow-xl rounded-3xl">
+                    <Card className="border-0 shadow-sm rounded-2xl">
                         <CardContent className="p-12 text-center">
-                            <Calendar size={64} className="text-slate-400 mx-auto mb-4" />
-                            <p className="text-slate-600">Nenhuma comissão encontrada</p>
+                            <Calendar size={64} className="text-neutral-600 mx-auto mb-4" />
+                            <p className="text-neutral-600">Nenhuma comissão encontrada</p>
                         </CardContent>
                     </Card>
                 ) : (
                     <>
                         {/* Select All Checkbox */}
                         {commissionsData.length > 0 && (
-                            <Card className="border-0 shadow-xl rounded-3xl">
-                                <CardContent className="p-4 flex items-center justify-between gap-2">
+                            <Card className="border-0 shadow-sm rounded-2xl">
+                                <CardContent className="p-4 flex flex-wrap items-center justify-between gap-2">
                                     <div className="flex items-center gap-2">
                                         <Checkbox
                                             checked={selectedCommissionIds.length === commissionsData.length && commissionsData.length > 0}
@@ -473,73 +469,111 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                             Selecionar todas nesta página ({commissionsData.length})
                                         </label>
                                     </div>
-                                    {from && to && (
-                                        <span className="text-sm text-gray-500">
-                                            A mostrar {from}–{to} de {total}
-                                        </span>
-                                    )}
+                                    <div className="flex flex-wrap items-center gap-3">
+                                        {from && to && (
+                                            <span className="text-sm text-neutral-600">
+                                                A mostrar {from}–{to} de {total}
+                                            </span>
+                                        )}
+                                        <Button variant="ghost" size="sm"
+                                            type="button"
+                                            onClick={() => setOpenOverrides((prev) => setAllOverrides(prev, pageIds, !allOpen))}
+                                        >
+                                            {allOpen
+                                                ? <><ChevronsDownUp size={14} aria-hidden="true" /> Recolher tudo</>
+                                                : <><ChevronsUpDown size={14} aria-hidden="true" /> Expandir tudo</>}
+                                        </Button>
+                                    </div>
                                 </CardContent>
                             </Card>
                         )}
-                        {commissionsData.map((commission) => (
+                        {commissionsData.map((commission) => {
+                        const open = isOpen(commission.id);
+                        const detailId = `comissao-${commission.id}-detalhe`;
+                        const period = `${getMonthName(commission.month)} / ${commission.year}`;
+                        return (
                         <Card
                             key={commission.id}
-                            className={`border-2 shadow-xl rounded-3xl ${getStatusColor(commission.status)}`}
+                            className={cn('border-0 border-l-4 shadow-sm rounded-2xl bg-white', getStatusColor(commission.status))}
                         >
-                            <CardContent className="p-6">
-                                <div className="flex items-start gap-4">
+                            <CardContent className="p-4 sm:p-5">
+                                <div className="flex items-start gap-3 sm:gap-4">
                                     {/* Checkbox for bulk selection */}
                                     <Checkbox
                                         checked={selectedCommissionIds.includes(commission.id)}
                                         onCheckedChange={() => toggleSelectCommission(commission.id)}
-                                        className="mt-1"
+                                        aria-label={`Selecionar a comissão de ${commission.user_name}, ${period}`}
+                                        className="mt-2"
                                     />
 
                                     {/* Commission Info */}
                                     <div className="flex-1 min-w-0">
-                                        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                                            <div className="min-w-0">
-                                                <h3 className="text-lg font-bold text-primary break-words">
-                                                    {commission.user_name}
-                                                    {commission.agent_code && (
-                                                        <span className="ml-2 text-sm font-medium text-gray-500">
-                                                            Cód. {commission.agent_code}
+                                        {/* LF-100369 F6 — linha de resumo; o resto abre com o botão. */}
+                                        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                                            <h3 className="min-w-0 flex-1 basis-60">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleOpen(commission.id)}
+                                                    aria-expanded={open}
+                                                    aria-controls={detailId}
+                                                    className="flex w-full items-start gap-2 rounded-lg py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800"
+                                                >
+                                                    <ChevronDown
+                                                        size={18}
+                                                        aria-hidden="true"
+                                                        className={cn('mt-0.5 flex-shrink-0 text-neutral-700 transition-transform motion-reduce:transition-none', open ? 'rotate-180' : '')}
+                                                    />
+                                                    <span className="min-w-0">
+                                                        <span className="text-base font-bold text-primary break-words">
+                                                            {commission.user_name}
                                                         </span>
-                                                    )}
-                                                </h3>
-                                                <p className="text-sm text-gray-600">{commission.user_email}</p>
+                                                        {commission.agent_code && (
+                                                            <span className="ml-2 text-sm font-medium text-neutral-600">
+                                                                Cód. {commission.agent_code}
+                                                            </span>
+                                                        )}
+                                                        <span className="block text-sm text-neutral-700">{period}</span>
+                                                    </span>
+                                                </button>
+                                            </h3>
+                                            <div className="text-right">
+                                                <p className="text-xs text-neutral-600">Valor Líquido</p>
+                                                <p className="font-bold text-success">{formatarCurrency(commission.net_amount)}</p>
                                             </div>
-                                            <div className="flex items-center gap-2">
-                                                <span className={`text-xs font-medium px-3 py-1 rounded-full ${getStatusBadgeColor(commission.status)}`}>
-                                                    {commission.status === 'paid' && (
-                                                        <CheckCircle2 size={12} className="inline mr-1" />
-                                                    )}
-                                                    {(commission.status === 'pending-receipt' || commission.status === 'pending-payment') && (
-                                                        <AlertCircle size={12} className="inline mr-1" />
-                                                    )}
-                                                    {translateStatus(commission.status)}
-                                                </span>
-                                            </div>
+                                            <span className={`text-xs font-medium px-3 py-1 rounded-full ${getStatusBadgeColor(commission.status)}`}>
+                                                {commission.status === 'paid' && (
+                                                    <CheckCircle2 size={12} className="inline mr-1" />
+                                                )}
+                                                {(commission.status === 'pending-receipt' || commission.status === 'pending-payment') && (
+                                                    <AlertCircle size={12} className="inline mr-1" />
+                                                )}
+                                                {translateStatus(commission.status)}
+                                            </span>
                                         </div>
+
+                                        {/* Escondido, não desmontado: o ReceiptUploader guarda estado
+                                            (envio em curso, pré-visualização) que não pode perder-se ao recolher. */}
+                                        <div id={detailId} hidden={!open} className="mt-4 border-t border-neutral-200 pt-4">
+                                        <p className="mb-4 text-sm text-neutral-700 break-words">{commission.user_email}</p>
 
                                         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
                                             <div>
-                                                <p className="text-xs text-gray-600">Período</p>
+                                                <p className="text-xs text-neutral-600">Período</p>
                                                 <p className="font-bold">
                                                     {getMonthName(commission.month)} / {commission.year}
                                                 </p>
                                             </div>
                                             <div>
-                                                <p className="text-xs text-gray-600">Total API</p>
+                                                <p className="text-xs text-neutral-600">Total API</p>
                                                 <p className="font-bold">{formatarCurrency(commission.total_api)}</p>
                                             </div>
                                             <div>
-                                                <p className="text-xs text-gray-600">Comissão Bruta</p>
+                                                <p className="text-xs text-neutral-600">Comissão Bruta</p>
                                                 <p className="font-bold">{formatarCurrency(commission.gross_commission)}</p>
                                             </div>
                                             <div>
-                                                <p className="text-xs text-gray-600">Valor Líquido</p>
-                                                <p className="font-bold text-green-600">
+                                                <p className="text-xs text-neutral-600">Valor Líquido</p>
+                                                <p className="font-bold text-success">
                                                     {formatarCurrency(commission.net_amount)}
                                                 </p>
                                             </div>
@@ -577,16 +611,14 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                                 month={commission.month}
                                                 year={commission.year}
                                             >
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
+                                                <Button variant="secondary" size="sm"
                                                 >
                                                     <FileText size={14} className="mr-1" />
                                                     Resumo
                                                 </Button>
                                             </ViewMoreCommission>
                                             <a href={route('cancellation-debt.page', commission.user_id)}>
-                                                <Button variant="outline" size="sm" className="text-orange-600 border-orange-300 hover:bg-orange-50" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
+                                                <Button variant="secondary" size="sm" className="text-warning border-warning/40 [&:not(:disabled)]:hover:bg-warning-light" title="Dívida, fundo de retenção e total a receber" aria-label="Gestão de cancelados: dívida, fundo de retenção e total a receber">
                                                     <AlertCircle size={14} className="mr-1" />
                                                     Gestão de cancelados
                                                 </Button>
@@ -594,17 +626,13 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                             
                                             {commission.has_receipt && (
                                                 <>
-                                                    <Button
-                                                        variant="outline"
-                                                        size="sm"
+                                                    <Button variant="secondary" size="sm"
                                                         onClick={() => window.open(apiUrl(`/api/commissions/${commission.id}/receipt/view`), '_blank')}
                                                     >
                                                         <FileCheck size={14} className="mr-1" />
                                                         Recibo
                                                     </Button>
-                                                    <Button
-                                                        variant="outline"
-                                                        size="sm"
+                                                    <Button variant="secondary" size="sm"
                                                         onClick={() => window.open(apiUrl(`/api/commissions/${commission.id}/receipt/download`), '_blank')}
                                                     >
                                                         <Download size={14} className="mr-1" />
@@ -614,9 +642,7 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                             )}
                                             
                                             {commission.has_receipt && !commission.is_paid && (
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
+                                                <Button variant="primary" size="sm"
                                                     onClick={async () => {
                                                         if (!confirm('Tem a certeza que deseja marcar esta comissão como paga?')) {
                                                             return;
@@ -636,16 +662,13 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                                             handleToast({ message: msg, type: 'error' });
                                                         }
                                                     }}
-                                                    className="bg-green-600 hover:bg-green-700 text-white"
                                                 >
                                                     Marcar como Paga
                                                 </Button>
                                             )}
 
                                             {commission.is_paid && (
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
+                                                <Button variant="secondary" size="sm" className="text-warning border-warning/40 [&:not(:disabled)]:hover:bg-warning-light"
                                                     onClick={async () => {
                                                         if (!confirm('Tem a certeza que deseja reverter esta comissão para Pendente de Pagamento?')) {
                                                             return;
@@ -665,38 +688,44 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                                             handleToast({ message: msg, type: 'error' });
                                                         }
                                                     }}
-                                                    className="text-yellow-700 border-yellow-400 hover:bg-yellow-50"
                                                 >
                                                     Reverter para Pendente
                                                 </Button>
                                             )}
                                         </div>
+                                        </div>
                                     </div>
                                 </div>
                             </CardContent>
                         </Card>
-                        ))}
+                        );
+                        })}
 
-                        {/* Pagination */}
+                        {/* Pagination (servidor) */}
                         {paginationLinks.length > 3 && (
-                            <div className="flex flex-wrap items-center justify-center gap-1 pt-2">
-                                {paginationLinks.map((link, index) => (
-                                    <button
-                                        key={index}
-                                        type="button"
-                                        disabled={!link.url}
-                                        onClick={() => goToPage(link.url)}
-                                        className={`min-w-9 px-3 py-2 text-sm rounded-lg border transition-colors ${
-                                            link.active
-                                                ? 'bg-primary text-white border-primary'
-                                                : link.url
-                                                    ? 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
-                                                    : 'bg-gray-50 text-gray-300 border-gray-200 cursor-not-allowed'
-                                        }`}
-                                        dangerouslySetInnerHTML={{ __html: link.label }}
-                                    />
-                                ))}
-                            </div>
+                            <nav aria-label="Paginação" className="pt-2">
+                                <ul className="flex flex-wrap items-center justify-center gap-1">
+                                    {paginationLinks.map((link, index) => (
+                                        <li key={index}>
+                                            <button
+                                                type="button"
+                                                disabled={!link.url}
+                                                onClick={() => goToPage(link.url)}
+                                                aria-current={link.active ? 'page' : undefined}
+                                                className={cn(
+                                                    'min-w-9 px-3 py-1.5 text-sm font-semibold rounded-full border transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800',
+                                                    link.active
+                                                        ? 'bg-neutral-800 text-white border-transparent'
+                                                        : link.url
+                                                            ? 'bg-white text-neutral-800 border-neutral-300 hover:bg-neutral-50'
+                                                            : 'bg-neutral-100 text-neutral-600 border-neutral-200 cursor-not-allowed'
+                                                )}
+                                                dangerouslySetInnerHTML={{ __html: link.label }}
+                                            />
+                                        </li>
+                                    ))}
+                                </ul>
+                            </nav>
                         )}
                     </>
                 )}

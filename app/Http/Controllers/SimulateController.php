@@ -2032,7 +2032,15 @@ class SimulateController extends Controller
                     // A returning visitor whose lead is already being worked:
                     // the assignee hears about it directly, not twice.
                     $assignee = $this->leadAssignee($lead);
-                    \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
+                    // LF-100369 D13 — o aviso geral «Nova Lead Criada» só sai
+                    // para uma lead que nasceu agora (ou sem lead, se a captura
+                    // falhou): fundida numa lead já aberta não é nova. O
+                    // consultor que já trabalha essa lead continua a saber.
+                    // M2 (André): fundida numa lead aberta SEM consultor, o aviso
+                    // geral sai outra vez (como na main): ninguém mais o recebe.
+                    if (! $lead || $lead->wasRecentlyCreated || ! $assignee) {
+                        \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
+                    }
                     $this->notifyLeadAssignee($assignee, new \App\Notifications\NewLeadCreatedNotification($alert, $simulation), 'new_lead_created');
                 } catch (\Exception $e) {
                     Log::warning('Failed to send new lead notification: ' . $e->getMessage());
@@ -2669,6 +2677,12 @@ class SimulateController extends Controller
 
                 return $lead;
             });
+            // LF-100369 D13 — o aviso geral «Nova Lead Criada» só quando a
+            // lead NASCEU neste pedido: fundida numa lead já aberta (dedupe
+            // por email/telefone) não é uma lead nova. E quem vai receber o
+            // «Cliente quer ser contactado» deste mesmo pedido (abaixo) não
+            // recebe também o «Nova Lead»: um pedido, uma notificação por
+            // pessoa. Os destinatários de cada tipo não mudam.
             if ($lead) {
                 $alert = [
                     'simulation_type' => $simulation->simulation_type,
@@ -2679,9 +2693,23 @@ class SimulateController extends Controller
                     'detail_url' => route('leads.show', $lead->id),
                 ];
                 $assignee = $this->leadAssignee($lead);
-                \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id);
+                $wantsContactFollows = ! $oldWantsContact;
+                $skip = [];
+                if ($wantsContactFollows) {
+                    $wantsAssigneeId = $lead->assigned_consultant_id;
+                    $skip = \App\Services\EmailNotificationService::recipientKeys('lead_wants_contact', $simulation, $wantsAssigneeId);
+                    if ($wantsAssigneeId) {
+                        $skip[] = 'user:' . $wantsAssigneeId;
+                    }
+                }
+                // M2 (André): lead aberta sem consultor também leva o aviso geral.
+                if ($lead->wasRecentlyCreated || ! $assignee) {
+                    \App\Services\EmailNotificationService::send('new_lead_created', $alert, $simulation, null, $assignee?->id, $skip);
+                }
                 try {
-                    $this->notifyLeadAssignee($assignee, new \App\Notifications\NewLeadCreatedNotification($alert, $simulation), 'new_lead_created');
+                    if (! ($assignee && in_array('user:' . $assignee->id, $skip, true))) {
+                        $this->notifyLeadAssignee($assignee, new \App\Notifications\NewLeadCreatedNotification($alert, $simulation), 'new_lead_created');
+                    }
                 } catch (\Throwable $e) {
                     Log::warning('Failed to send new lead notification: ' . $e->getMessage());
                 }

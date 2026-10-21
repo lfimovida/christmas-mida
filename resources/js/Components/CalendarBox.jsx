@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import dayjs from "dayjs";
+import { Button } from "@/Components/ui/button";
 
 const Calendar = () => {
     const [currentMonth, setCurrentMonth] = useState(dayjs());
@@ -58,9 +59,9 @@ const Calendar = () => {
                 {renderDays()}
             </div>
             <div className="mt-4 flex justify-center">
-                <button className="bg-primary text-white px-4 py-2 rounded-lg hover:bg-primary-hover">
+                <Button variant="dark">
                     + Adicionar Nota ⭐
-                </button>
+                </Button>
             </div>
         </div>
     );

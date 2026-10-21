@@ -42,9 +42,9 @@ export function useAskDialog() {
 const focusRing = "focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2";
 
 export const dialogButtonClass = {
-    cancel: `px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50 disabled:opacity-50 ${focusRing}`,
-    default: `px-4 py-2 rounded-md border border-transparent bg-accent text-black text-sm font-semibold hover:bg-accent/90 disabled:opacity-50 ${focusRing}`,
-    danger: `px-4 py-2 rounded-md border border-transparent bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50 ${focusRing}`,
+    cancel: `px-4 py-2 rounded-lg border border-neutral-200 text-neutral-800 text-sm font-semibold hover:bg-neutral-50 disabled:opacity-50 ${focusRing}`,
+    default: `px-4 py-2 rounded-lg border border-transparent bg-accent text-black text-sm font-semibold hover:bg-accent/90 disabled:opacity-50 ${focusRing}`,
+    danger: `px-4 py-2 rounded-lg border border-transparent bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50 ${focusRing}`,
 };
 
 /**
@@ -60,12 +60,12 @@ export function DialogShell({ title, description, onCancel, children, footer, wi
                 <DialogPrimitive.Content
                     // Without a description the title says it all: no aria-describedby.
                     {...(description ? {} : { "aria-describedby": undefined })}
-                    className={`fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] ${wide ? "max-w-2xl" : "max-w-lg"} max-h-[calc(100dvh-2rem)] overflow-y-auto bg-white rounded-xl p-6 sm:p-8 shadow-xl focus:outline-none`}
+                    className={`fixed left-1/2 top-1/2 z-50 -translate-x-1/2 -translate-y-1/2 w-[calc(100%-2rem)] ${wide ? "max-w-2xl" : "max-w-lg"} max-h-[calc(100dvh-2rem)] overflow-y-auto bg-white rounded-2xl p-6 sm:p-8 shadow-sm focus:outline-none`}
                 >
-                    <DialogPrimitive.Title className="text-lg font-bold text-gray-900 mb-2">{title}</DialogPrimitive.Title>
+                    <DialogPrimitive.Title className="text-lg font-bold text-neutral-900 mb-2">{title}</DialogPrimitive.Title>
                     {description && (
                         <DialogPrimitive.Description asChild>
-                            <div className="text-sm text-gray-600 mb-4 whitespace-pre-line">{description}</div>
+                            <div className="text-sm text-neutral-700 mb-4 whitespace-pre-line">{description}</div>
                         </DialogPrimitive.Description>
                     )}
                     {children}
@@ -110,9 +110,9 @@ function AskDialog({ title, message, warning, confirmLabel = "Confirmar", cancel
             )}
             {input && (
                 <form onSubmit={submit}>
-                    <label className="block text-sm font-semibold text-gray-800 mb-1" htmlFor="ask-dialog-field">
+                    <label className="block text-sm font-semibold text-neutral-900 mb-1" htmlFor="ask-dialog-field">
                         {input.label}
-                        {!input.required && <span className="font-normal text-gray-500"> (opcional)</span>}
+                        {!input.required && <span className="font-normal text-neutral-600"> (opcional)</span>}
                     </label>
                     <textarea
                         id="ask-dialog-field"
@@ -122,9 +122,9 @@ function AskDialog({ title, message, warning, confirmLabel = "Confirmar", cancel
                         value={value}
                         onChange={(e) => setValue(e.target.value)}
                         placeholder={input.placeholder || ""}
-                        className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-accent focus:ring-2 focus:ring-accent"
+                        className="w-full rounded-lg border border-neutral-200 px-3 py-2 text-sm focus:border-accent focus:ring-2 focus:ring-accent"
                     />
-                    {input.hint && <p className="text-xs text-gray-500 mt-1">{input.hint}</p>}
+                    {input.hint && <p className="text-xs text-neutral-600 mt-1">{input.hint}</p>}
                 </form>
             )}
         </DialogShell>

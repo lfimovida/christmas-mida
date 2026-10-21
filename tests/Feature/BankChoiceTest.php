@@ -264,7 +264,12 @@ class BankChoiceTest extends TestCase
     public function test_the_gc_can_reopen_the_choice(): void
     {
         $proposal = $this->makeProcess();
-        $proposal->forceFill(['selected_bank_name' => 'CGD', 'bank_selected_at' => now()])->save();
+        $proposal->forceFill([
+            'selected_bank_name'                 => 'CGD',
+            'bank_selected_at'                   => now(),
+            'bank_selected_scenario_index'       => 0,
+            'bank_selected_scenario_fingerprint' => 'type:fixa',
+        ])->save();
 
         $this->actingAs($this->creditManager)
             ->post(route('process.bank-choice.reopen', ['id' => $proposal->id]))
@@ -274,6 +279,10 @@ class BankChoiceTest extends TestCase
         $fresh = $proposal->fresh();
         $this->assertNull($fresh->selected_bank_name);
         $this->assertNull($fresh->bank_selected_at);
+        // LF-1109: the scenario goes with the choice — a stale one would be read
+        // by the map highlight after the client chooses again.
+        $this->assertNull($fresh->bank_selected_scenario_index);
+        $this->assertNull($fresh->bank_selected_scenario_fingerprint);
         // Reopening never touches the stage — that is the GC's manual call.
         $this->assertSame('Simulação de Bancos Enviada', $fresh->stage);
         $this->assertDatabaseHas('proposal_status_histories', [

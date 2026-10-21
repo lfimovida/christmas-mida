@@ -87,7 +87,7 @@ export default function PhotoUpload({
                 <span className="text-primary uppercase font-bold">
                     {title}
                 </span>
-                <span className="text-accent uppercase font-bold ml-1">
+                <span className="text-accent-ink uppercase font-bold ml-1">
                     *
                 </span>
             </div>
@@ -116,7 +116,7 @@ export default function PhotoUpload({
                     {...getRootProps()}
                     className={`
                         flex flex-col items-center justify-center rounded-full w-32 h-32 p-2 cursor-pointer transition-colors
-                        ${isDragActive ? 'bg-accent' : 'bg-gray-200 hover:bg-gray-300'}
+                        ${isDragActive ? 'bg-accent' : 'bg-neutral-100 hover:bg-neutral-200'}
                         ${isUploading ? 'opacity-50' : ''}
                     `}
                 >
@@ -131,7 +131,7 @@ export default function PhotoUpload({
                 </div>
 
                 {/* Instructions */}
-                <div className="mt-2 text-center text-xs text-gray-600 max-w-xs">
+                <div className="mt-2 text-center text-xs text-neutral-700 max-w-xs">
                     <p>Arraste uma foto para aqui ou clique para selecionar</p>
                     <p className="mt-1">Formatos: JPG, PNG, GIF</p>
                 </div>

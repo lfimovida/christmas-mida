@@ -45,14 +45,23 @@ class EmailNotificationService
      * @param Model|null $relatedModel Related model (e.g., Proposal, Simulation) for user-related recipients
      * @param string|null $dynamicEmail Dynamic email address for 'form_email' recipient type
      * @param int|null $excludeUserId Optional user ID to exclude from recipients (e.g., to avoid notifying the actor)
+     * @param array<int,string> $skipRecipientKeys LF-100369 D13 — recipients (as
+     *              returned by recipientKeys()) that another notification of the
+     *              SAME request already reaches: they are left out here, so one
+     *              request never lands twice on the same person.
      * @return bool True only when the notification actually left the system:
      *              false if no recipient could be reached, and false if a
      *              $dynamicEmail (the client) was supplied and that specific
      *              recipient failed — even when the internal copies went out.
      *              Never throws exceptions.
      */
-    public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null, ?string $dynamicEmail = null, ?int $excludeUserId = null): bool
+    public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null, ?string $dynamicEmail = null, ?int $excludeUserId = null, array $skipRecipientKeys = []): bool
     {
+        // Financial alert delivery is held until policy and recipients are approved.
+        if ($typeKey === \App\Services\MidaMeet\Finance\EmailSettingsFinancialAlertDelivery::TYPE) {
+            Log::notice("Email notification '{$typeKey}' is hard-disabled pending approval");
+            return false;
+        }
         try {
             // Get notification type
             $notificationType = EmailNotificationType::where('key', $typeKey)
@@ -107,6 +116,12 @@ class EmailNotificationService
             // loadMissing para o warning de papéis em falta poder nomear o tipo (LF-100169).
             $setting->loadMissing('notificationType');
             $recipients = self::getRecipients($setting, $relatedModel, $dynamicEmail, $excludeUserId);
+            if ($skipRecipientKeys !== []) {
+                $recipients = array_values(array_filter(
+                    $recipients,
+                    fn ($recipient) => ! in_array(self::recipientKey($recipient), $skipRecipientKeys, true)
+                ));
+            }
 
             if (empty($recipients)) {
                 Log::warning("No recipients found for email notification '{$typeKey}'");
@@ -446,6 +461,45 @@ class EmailNotificationService
     }
 
     /**
+     * LF-100369 D13 — who a type WOULD reach right now, as stable keys
+     * ("user:12", "mail:a@b.pt"). Empty when the type is missing, inactive or
+     * switched off. Used to hand a second notification of the same request
+     * the people the first one already reaches (send()'s $skipRecipientKeys).
+     *
+     * @return array<int,string>
+     */
+    public static function recipientKeys(string $typeKey, ?Model $relatedModel = null, ?int $excludeUserId = null): array
+    {
+        try {
+            $notificationType = EmailNotificationType::where('key', $typeKey)
+                ->where('is_active', true)
+                ->first();
+            $setting = $notificationType?->setting;
+            if (! $setting || ! $setting->is_enabled) {
+                return [];
+            }
+
+            return array_values(array_filter(array_map(
+                fn ($recipient) => self::recipientKey($recipient),
+                self::getRecipients($setting, $relatedModel, null, $excludeUserId)
+            )));
+        } catch (\Throwable $e) {
+            Log::warning("Could not resolve recipients of '{$typeKey}': " . $e->getMessage());
+
+            return [];
+        }
+    }
+
+    private static function recipientKey(mixed $recipient): ?string
+    {
+        if ($recipient instanceof User) {
+            return 'user:' . $recipient->id;
+        }
+
+        return is_string($recipient) ? 'mail:' . mb_strtolower(trim($recipient)) : null;
+    }
+
+    /**
      * Get notification class name for a type key
      *
      * @param string $typeKey
@@ -471,6 +525,9 @@ class EmailNotificationService
      */
     public static function isEnabled(string $typeKey): bool
     {
+        if ($typeKey === \App\Services\MidaMeet\Finance\EmailSettingsFinancialAlertDelivery::TYPE) {
+            return false;
+        }
         $notificationType = EmailNotificationType::where('key', $typeKey)
             ->where('is_active', true)
             ->first();

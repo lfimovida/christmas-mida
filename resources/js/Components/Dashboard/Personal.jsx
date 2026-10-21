@@ -250,7 +250,7 @@ export default function PersonalDashboard({ resultados }) {
     const objectiveDefaults = ["leads-crm", "leads", "at-risk", "calendar"];
 
     return (
-        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-2xl rounded-tr-none flex flex-col">
             <div className="w-full h-full flex flex-col items-center" data-dashboard-card="Carteira pessoal">
                 {/* Both states are STATEMENTS, deliberately — not the question
                     this used to ask ("Quanto falta para o desbloqueio da tua
@@ -275,7 +275,7 @@ export default function PersonalDashboard({ resultados }) {
                     that is the only place it is shown. */}
                 <span className="inline-flex items-center gap-1.5">
                     {walletUnlocked ? (
-                        <span className="text-center text-xs text-green-600 font-bold">
+                        <span className="text-center text-xs text-green-700 font-bold">
                             ✓ Carteira pessoal desbloqueada aos {formatNumberPt(maxValueAPI)} API
                         </span>
                     ) : (
@@ -297,7 +297,7 @@ export default function PersonalDashboard({ resultados }) {
                             figure printed inside it came out as "8…". Below a
                             quarter it moves outside, in dark text. */}
                         {percentageAPI >= 25 && (
-                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
+                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-accent-foreground text-sm sm:text-lg md:text-xl font-bold">
                                 <span className="truncate">
                                     {formatNumberPt(currentValueAPI, { min: 2, max: 2 })} API
                                 </span>
@@ -344,11 +344,11 @@ export default function PersonalDashboard({ resultados }) {
                     exact fault the wallet caption had. */}
                 <span className="inline-flex items-center gap-1.5">
                     {fundingReached ? (
-                        <span className="text-center text-xs text-green-600 font-bold">
+                        <span className="text-center text-xs text-green-700 font-bold">
                             ✓ Meta da L&amp;F de financiamentos dos últimos 12 meses atingida — {formatMoneyPt(maxValueFunding)}
                         </span>
                     ) : (
-                        <span className="text-center text-xs">Quanto te falta para atingir a meta da L&amp;F de financiamentos dos últimos 12 meses</span>
+                        <span className="text-center text-xs">Financiamentos realizados face à meta da L&amp;F de financiamentos dos últimos 12 meses</span>
                     )}
                     <InfoTip label='O que conta em "Meta de financiamentos"' side="bottom">
                         {HINTS.fundingTarget(resultados?.funding?.from)}
@@ -362,7 +362,7 @@ export default function PersonalDashboard({ resultados }) {
                         <div className="w-full h-full bg-accent rounded-full" />
                         {/* Same reason as the wallet bar above. */}
                         {percentageFunding >= 25 && (
-                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
+                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-accent-foreground text-sm sm:text-lg md:text-xl font-bold">
                                 <span className="truncate">
                                     {formatMoneyPt(currentValueFunding)}
                                 </span>
@@ -452,7 +452,7 @@ export default function PersonalDashboard({ resultados }) {
                             hint={HINTS.cancelledPolicies}
                             numberOfPolicies={resultados?.policies?.canceladas ?? 0}
                             plusHyperLinkRoute={policiesLink(resultados?.policies?.cancelled_status_id)}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                     </div>
                     </div>
@@ -480,7 +480,7 @@ export default function PersonalDashboard({ resultados }) {
                             hint={HINTS.refusedProposals}
                             numberOfPolicies={resultados?.proposals_insurance?.negadas ?? 0}
 plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_status_id)}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
@@ -620,14 +620,14 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             hint={HINTS.discontinued}
                             numberOfPolicies={resultados?.proposals_funding?.descontinuados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "descontinuados" })}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         <PolicyStatusCounter
                             status="Cancelados"
                             hint={HINTS.cancelledProcesses}
                             numberOfPolicies={resultados?.proposals_funding?.cancelados ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" })}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         {/* "RGPD" leads deliberately. The label truncates in a
                             narrow track, and as "Recusados RGPD" the word that
@@ -641,7 +641,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             hint={HINTS.rgpdRefused}
                             numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" })}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            Icon={<MdCancel size="20" color="#B91C1C" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"

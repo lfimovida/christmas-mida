@@ -5,6 +5,7 @@ import { FaChevronLeft, FaChevronRight } from "react-icons/fa";
 function NewsContainer() {
 
     const [newsArr, setNewsArr] = useState(null);
+    const [loading, setLoading] = useState(true);
     const [centerIndex, setCenterIndex] = useState(0);
     const [leavingIndex, setLeavingIndex] = useState(null);
     const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1024);
@@ -50,7 +51,8 @@ function NewsContainer() {
                     setCenterIndex(initialCenterIndex);
                 }
             })
-            .catch((error) => console.error("Error fetching news:", error?.message, error?.response?.status));
+            .catch((error) => console.error("Error fetching news:", error?.message, error?.response?.status))
+            .finally(() => setLoading(false));
     }, []);
 
     // Responsive spacing based on screen size
@@ -80,19 +82,31 @@ function NewsContainer() {
 
     return (
         <>
+        {/* LF-100369 D8 — esqueleto enquanto as novidades chegam, em vez de
+            300 px vazios. */}
+        {loading && (
+            <div className="flex justify-center items-center gap-4 h-48 sm:h-56 md:h-64" aria-hidden="true">
+                {[0, 1, 2].map((i) => (
+                    <div key={i} className={`rounded-2xl bg-white/10 motion-safe:animate-pulse ${i === 1 ? "w-44 h-40 sm:w-56 sm:h-48" : "hidden sm:block w-44 h-40"}`} />
+                ))}
+            </div>
+        )}
         { newsArr && newsArr.length > 0 &&
         <div className="flex items-center w-full relative px-2 sm:px-0">
             {/* Left Chevron */}
-            <FaChevronLeft
-                className="absolute text-white cursor-pointer z-20 hover:opacity-80 transition-opacity"
-                size={chevronSize}
+            <button
+                type="button"
                 onClick={shiftRight}
+                aria-label="Novidade anterior"
+                className="absolute z-20 p-2.5 rounded-full text-white hover:opacity-80 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 style={{
                     left: chevronPosition,
                     top: "50%",
                     transform: "translateY(-50%)",
                 }}
-            />
+            >
+                <FaChevronLeft size={chevronSize} aria-hidden="true" />
+            </button>
 
             {/* Carousel */}
             <div
@@ -158,16 +172,19 @@ function NewsContainer() {
             </div>
 
             {/* Right Chevron */}
-            <FaChevronRight
-                className="absolute text-white cursor-pointer z-20 hover:opacity-80 transition-opacity"
-                size={chevronSize}
+            <button
+                type="button"
                 onClick={shiftLeft}
+                aria-label="Novidade seguinte"
+                className="absolute z-20 p-2.5 rounded-full text-white hover:opacity-80 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                 style={{
                     right: chevronPosition,
                     top: "50%",
                     transform: "translateY(-50%)",
                 }}
-            />
+            >
+                <FaChevronRight size={chevronSize} aria-hidden="true" />
+            </button>
         </div>
     }
     </>

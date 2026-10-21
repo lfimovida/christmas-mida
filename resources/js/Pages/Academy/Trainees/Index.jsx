@@ -3,6 +3,8 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router } from '@inertiajs/react';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function Index({ auth, trainees, classes, filters, isTrainer }) {
     const [search, setSearch] = useState(filters?.search || '');
@@ -48,7 +50,7 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
             failed: 'Reprovado',
         };
         return (
-            <span className={`px-2 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${colors[status] || 'bg-gray-100 text-gray-800'}`}>
+            <span className={`px-2 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${colors[status] || 'bg-neutral-50 text-neutral-900'}`}>
                 {labels[status] || status}
             </span>
         );
@@ -61,7 +63,7 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
             <div className="py-6 sm:py-12">
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
-                    <h2 className="font-semibold text-2xl text-gray-800 leading-tight mb-6">
+                    <h2 className="font-semibold text-2xl text-neutral-900 leading-tight mb-6">
                         Formandos
                     </h2>
 
@@ -84,7 +86,7 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
                                         setClassId('');
                                     }
                                 }}
-                                className="w-full sm:w-48 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                className={cn(fieldClass(), "pr-10 w-full sm:w-48")}
                             >
                                 <option value="">Todos os estados</option>
                                 <option value="registered">Inscrito</option>
@@ -97,7 +99,7 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
                                 onChange={(e) => setClassId(e.target.value)}
                                 disabled={status === 'registered'}
                                 title={status === 'registered' ? 'Formandos no estado Inscrito ainda não estão numa turma.' : undefined}
-                                className="w-full sm:w-56 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm disabled:bg-gray-100 disabled:text-gray-400 disabled:cursor-not-allowed"
+                                className={cn(fieldClass(), "pr-10 w-full sm:w-56")}
                             >
                                 <option value="">Todas as turmas</option>
                                 {classes?.map((turma) => (
@@ -111,8 +113,8 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
 
                     {/* Legenda de estados */}
                     <div className="bg-white shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
-                        <h3 className="text-sm font-semibold text-gray-700 mb-3">Legenda dos estados</h3>
-                        <ul className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-x-6 sm:gap-y-2 text-sm text-gray-600">
+                        <h3 className="text-sm font-semibold text-neutral-800 mb-3">Legenda dos estados</h3>
+                        <ul className="flex flex-col sm:flex-row sm:flex-wrap gap-2 sm:gap-x-6 sm:gap-y-2 text-sm text-neutral-700">
                             <li className="flex items-center gap-2">
                                 {getStatusBadge('registered')}
                                 <span>Registo concluído, pronto para ser inscrito numa turma.</span>
@@ -137,13 +139,13 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
                         {(!trainees || trainees.length === 0) ? (
                             <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
                                 <div className="p-8 sm:p-12 text-center">
-                                    <div className="mx-auto w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-4">
-                                        <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <div className="mx-auto w-16 h-16 bg-neutral-50 rounded-full flex items-center justify-center mb-4">
+                                        <svg className="w-8 h-8 text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
                                         </svg>
                                     </div>
-                                    <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhum formando encontrado</h3>
-                                    <p className="text-gray-500">
+                                    <h3 className="text-lg font-semibold text-neutral-900 mb-2">Nenhum formando encontrado</h3>
+                                    <p className="text-neutral-600">
                                         {isTrainer
                                             ? "Ainda não tem formandos inscritos nas suas turmas."
                                             : "Ainda não há formandos registados no sistema."}
@@ -154,18 +156,16 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
                             trainees.map((trainee) => (
                                 <div key={trainee.id} className="bg-white rounded-lg shadow-sm p-4">
                                     <div className="flex justify-between items-start mb-2">
-                                        <h3 className="font-semibold text-gray-900">
+                                        <h3 className="font-semibold text-neutral-900">
                                             {trainee.candidate?.nome_completo || trainee.user?.name}
                                         </h3>
                                         {getStatusBadge(trainee.status)}
                                     </div>
-                                    <div className="text-sm text-gray-600 space-y-1 mb-3">
+                                    <div className="text-sm text-neutral-700 space-y-1 mb-3">
                                         <p><span className="font-medium">Email:</span> {trainee.candidate?.email || trainee.user?.email}</p>
                                         <p><span className="font-medium">Data Registo:</span> {trainee.registration_date ? new Date(trainee.registration_date).toLocaleDateString('pt-PT') : '-'}</p>
                                     </div>
-                                    <Link href={getTraineeShowRoute(trainee.id)}>
-                                        <SecondaryButton className="w-full text-sm">Ver Detalhes</SecondaryButton>
-                                    </Link>
+                                    <SecondaryButton href={getTraineeShowRoute(trainee.id)} className="w-full text-sm">Ver Detalhes</SecondaryButton>
                                 </div>
                             ))
                         )}
@@ -174,28 +174,28 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
                     {/* Desktop Table */}
                     <div className="hidden sm:block bg-white overflow-hidden shadow-sm sm:rounded-lg">
                         <div className="p-6 overflow-x-auto">
-                            <table className="min-w-full divide-y divide-gray-200">
+                            <table className="min-w-full divide-y divide-neutral-100">
                                 <thead>
                                     <tr>
-                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nome</th>
-                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Email</th>
-                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Data Registo</th>
-                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
-                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ações</th>
+                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Nome</th>
+                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Email</th>
+                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Data Registo</th>
+                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Estado</th>
+                                        <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase">Ações</th>
                                     </tr>
                                 </thead>
-                                <tbody className="bg-white divide-y divide-gray-200">
+                                <tbody className="bg-white divide-y divide-neutral-100">
                                     {(!trainees || trainees.length === 0) ? (
                                         <tr>
                                             <td colSpan="5" className="px-6 py-12">
                                                 <div className="text-center">
-                                                    <div className="mx-auto w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-4">
-                                                        <svg className="w-8 h-8 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                    <div className="mx-auto w-16 h-16 bg-neutral-50 rounded-full flex items-center justify-center mb-4">
+                                                        <svg className="w-8 h-8 text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
                                                         </svg>
                                                     </div>
-                                                    <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhum formando encontrado</h3>
-                                                    <p className="text-gray-500">
+                                                    <h3 className="text-lg font-semibold text-neutral-900 mb-2">Nenhum formando encontrado</h3>
+                                                    <p className="text-neutral-600">
                                                         {isTrainer
                                                             ? "Ainda não tem formandos inscritos nas suas turmas."
                                                             : "Ainda não há formandos registados no sistema."}
@@ -205,7 +205,7 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
                                         </tr>
                                     ) : (
                                         trainees.map((trainee) => (
-                                            <tr key={trainee.id} className="hover:bg-gray-50">
+                                            <tr key={trainee.id} className="hover:bg-neutral-50">
                                                 <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                     {trainee.candidate?.nome_completo || trainee.user?.name}
                                                 </td>
@@ -219,9 +219,7 @@ export default function Index({ auth, trainees, classes, filters, isTrainer }) {
                                                     {getStatusBadge(trainee.status)}
                                                 </td>
                                                 <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
-                                                    <Link href={getTraineeShowRoute(trainee.id)}>
-                                                        <SecondaryButton className="text-sm">Ver Detalhes</SecondaryButton>
-                                                    </Link>
+                                                    <SecondaryButton href={getTraineeShowRoute(trainee.id)} className="text-sm">Ver Detalhes</SecondaryButton>
                                                 </td>
                                             </tr>
                                         ))

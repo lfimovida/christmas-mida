@@ -15,6 +15,14 @@ class PolicyStatusHistory extends Model
      */
     public const NOTE_RVS_LIST_SYNC = 'Anulada — sincronização lista RVS';
 
+    /**
+     * LF-100262 — note on the 'active' row RealVidaPaymentWriter writes when it
+     * lifts a FALSE cancellation (an annulled receipt reissued on a policy that
+     * never left). Deliberately not 'reactivated': André 05/10 — «Recuperados»
+     * and the LF-150 'R' credit count only real recoveries.
+     */
+    public const NOTE_FALSE_CANCELLATION_LIFTED = 'RVS import: falso cancelamento levantado — recibo em vigor para o mesmo período';
+
     protected $guarded = [];
 
     protected $casts = [
@@ -89,6 +97,10 @@ class PolicyStatusHistory extends Model
         foreach ($histories as $entry) {
             if ($entry->status === 'cancelled') {
                 $cancelDate = $entry->effective_date;
+            } elseif ($entry->status === 'active') {
+                // LF-100262: a lifted false cancellation — that cancellation
+                // never happened, so it opens no missed-months window.
+                $cancelDate = null;
             } elseif ($entry->status === 'reactivated' && $cancelDate) {
                 $reactivateDate = $entry->effective_date;
 

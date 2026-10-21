@@ -58,12 +58,12 @@ export default function ProductionDashboard({ resultados }) {
     };
 
     return (
-        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-2xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
             {selectedUser && (
                 <div className="mb-4">
                     <button
                         onClick={handleBackToAll}
-                        className="mb-4 text-primary hover:text-accent flex items-center gap-2"
+                        className="mb-4 text-primary hover:text-accent-ink flex items-center gap-2"
                     >
                         <IoCaretUpOutline className="rotate-[-90deg]" /> Voltar para Produção Global
                     </button>
@@ -71,10 +71,10 @@ export default function ProductionDashboard({ resultados }) {
                         Produção: {selectedUser.name}
                     </h2>
                     {selectedUser.email && !isAnonymized && (
-                        <p className="text-sm text-gray-600">{selectedUser.email}</p>
+                        <p className="text-sm text-neutral-700">{selectedUser.email}</p>
                     )}
                     {isAnonymized && (
-                        <p className="text-sm text-gray-500 italic">Dados anonimizados</p>
+                        <p className="text-sm text-neutral-600 italic">Dados anonimizados</p>
                     )}
                 </div>
             )}

@@ -31,7 +31,7 @@ export function PhoneLine({ phone, className = '' }) {
 // searched for that number when the platform does not know the policy. A real
 // link (not a button) so a middle click opens a tab; a plain click runs
 // `onOpen` first (the pop-up marks itself seen) and stays in the SPA.
-export function ProcessLink({ url, onOpen, className = '' }) {
+export function ProcessLink({ url, onOpen, className = '', variant = 'primary' }) {
     if (!url) return null;
 
     const open = (e) => {
@@ -42,7 +42,11 @@ export function ProcessLink({ url, onOpen, className = '' }) {
     };
 
     return (
-        <a href={url} onClick={open} className={`bg-white text-gray-900 rounded-full font-bold hover:bg-gray-100 transition-colors ${className}`}>
+        // LF-100369 F3 — é a acção útil do pop-up: botão cheio. O «Fechar» ao
+        // lado passou a contorno (era o cheio, e a acção ficava a branco).
+        <a href={url} onClick={open} className={`${variant === 'secondary'
+            ? 'border-2 border-neutral-900 text-neutral-900 hover:bg-neutral-900/10'
+            : 'bg-black text-white hover:bg-black/80'} rounded-full font-bold transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 focus-visible:ring-offset-2 ${className}`}>
             Acede ao processo
         </a>
     );

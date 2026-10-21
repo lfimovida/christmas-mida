@@ -8,7 +8,7 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import NeutralButton from "@/Components/NeutralButton";
 import SeoHead from "@/Components/SeoHead";
 import { AiOutlineMenu } from "react-icons/ai";
-import { FaUser, FaWhatsapp } from "react-icons/fa";
+import { FaWhatsapp } from "react-icons/fa";
 import { VscSearch } from "react-icons/vsc";
 import Dropdown from "@/Components/Dropdown";
 import { BsFillHouseFill } from "react-icons/bs";
@@ -17,6 +17,7 @@ import { GiHealthNormal } from "react-icons/gi";
 import { FaPills } from "react-icons/fa";
 import { FaEuroSign } from "react-icons/fa";
 import { FaPersonFalling } from "react-icons/fa6";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 function HeaderText({ children }) {
     return (
@@ -54,7 +55,6 @@ export default function WelcomePage() {
                 title="Seguros, Intermediação de crédito e Imobiliária"
                 description="Intermediação de seguros, crédito habitação e Imobiliária. Soluções personalizadas, com acompanhamento online em todo o país. Contacta-nos."
                 canonical="/inicio"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col overflow-x-hidden">
@@ -81,9 +81,7 @@ export default function WelcomePage() {
                                 </Dropdown.Content>
                             </Dropdown> */}
 
-                            <Link href={route("login")}>
-                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
 
                             {/* <Dropdown>
                                 <Dropdown.Trigger>
@@ -102,10 +100,16 @@ export default function WelcomePage() {
                         <div className="flex-1 flex items-center justify-center px-4 sm:px-6 md:px-8">
                             <ApplicationLogo
                                 src="img/logo.png"
-                                className="w-auto h-48 sm:h-56 md:h-64 lg:h-72 xl:h-80 2xl:h-96"
+                                className="w-auto h-32 sm:h-56 md:h-64 lg:h-72 xl:h-80 2xl:h-96"
                             />
                         </div>
                         <div className="flex flex-col items-center gap-y-3 sm:gap-y-4 md:gap-y-5 lg:gap-y-6 px-4 sm:px-6 md:px-0 pb-4 sm:pb-6 md:pb-8 lg:pb-10 xl:pb-12">
+                            {/* LF-100369 G1 — a página inicial não dizia o que a L&F
+                                faz (logótipo, assinatura e um botão; nenhum h1).
+                                Hotfix 12.1 (André, 20/10): a frase longa passou a curta. */}
+                            <h1 className="max-w-3xl text-center text-white font-bold text-lg sm:text-2xl md:text-3xl leading-snug text-balance">
+                                Seguros, crédito habitação e imobiliário.
+                            </h1>
                             <div className="flex flex-wrap items-center justify-center gap-x-1.5 sm:gap-x-2 md:gap-x-3 lg:gap-x-4 text-white text-xs sm:text-sm md:text-base lg:text-lg font-medium uppercase">
                                 <span className="whitespace-nowrap">FELICIDADE</span>
                                 <span className="text-white">|</span>
@@ -115,11 +119,9 @@ export default function WelcomePage() {
                                 <span className="text-white">|</span>
                                 <span className="whitespace-nowrap">DINHEIRO</span>
                             </div>
-                            <Link href={route("simulate")}>
-                                <PrimaryButton className="text-lg">
-                                    Quero simular
-                                </PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={route("simulate")} className="text-lg">
+                                Quero simular
+                            </PrimaryButton>
                         </div>
                     </div>
 
@@ -128,7 +130,7 @@ export default function WelcomePage() {
                         href="https://wa.me/351912653866"
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="fixed lf-lift-above-cookies right-6 z-50 bg-[#25D366] hover:bg-[#20BA5A] text-white rounded-full p-4 shadow-lg hover:shadow-xl transition-all duration-300 flex items-center justify-center group"
+                        className="fixed lf-lift-above-cookies right-6 z-50 bg-brand-whatsapp hover:bg-brand-whatsapp-hover text-white rounded-full p-4 shadow-lg hover:shadow-lg transition-all duration-300 flex items-center justify-center group"
                         style={{ "--lf-lift-base": "5rem" }}
                         aria-label="Contact us on WhatsApp"
                     >
@@ -152,38 +154,44 @@ export default function WelcomePage() {
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 sm:gap-4 md:gap-6 lg:gap-8 xl:gap-10 w-full">
                             {/* Primeira Linha */}
                             {/* Coluna 1: Vida Habitação */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
+                            <button
+                                type="button"
+                                aria-expanded={serviceToShow == "Vida Habitação"}
+                                className="cursor-pointer group rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (serviceToShow == "Vida Habitação")
                                         setServiceToShow("");
                                     else setServiceToShow("Vida Habitação");
                                 }}
                             >
-                                <BsFillHouseFill className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <BsFillHouseFill className="size-8 sm:size-10 text-accent-ink flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Vida<br></br>Habitação
                                 </span>
-                            </div>
+                            </button>
 
                             {/* Coluna 2: Vida Pleno */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
+                            <button
+                                type="button"
+                                aria-expanded={serviceToShow == "Vida Pleno"}
+                                className="cursor-pointer group rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (serviceToShow == "Vida Pleno")
                                         setServiceToShow("");
                                     else setServiceToShow("Vida Pleno");
                                 }}
                             >
-                                <FaCloudRain className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <FaCloudRain className="size-8 sm:size-10 text-accent-ink flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Vida<br></br>Pleno
                                 </span>
-                            </div>
+                            </button>
 
                             {/* Coluna 3: Acidentes Pessoais Global */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
+                            <button
+                                type="button"
+                                aria-expanded={serviceToShow == "Acidentes Pessoais Global"}
+                                className="cursor-pointer group rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (
                                         serviceToShow ==
@@ -196,31 +204,33 @@ export default function WelcomePage() {
                                         );
                                 }}
                             >
-                                <FaPersonFalling className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <FaPersonFalling className="size-8 sm:size-10 text-accent-ink flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Acidentes<br></br>Pessoais Global
                                 </span>
-                            </div>
+                            </button>
 
                             {/* Segunda Linha */}
                             {/* Coluna 1: Seguro Saúde */}
-                            <div
-                                className="cursor-pointer group flex flex-col items-center space-y-2 w-full"
+                            <button
+                                type="button"
+                                aria-expanded={serviceToShow == "Seguro Saúde"}
+                                className="cursor-pointer group rounded-2xl focus:outline-none focus-visible:ring-2 focus-visible:ring-accent flex flex-col items-center space-y-2 w-full"
                                 onClick={() => {
                                     if (serviceToShow == "Seguro Saúde")
                                         setServiceToShow("");
                                     else setServiceToShow("Seguro Saúde");
                                 }}
                             >
-                                <GiHealthNormal className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <GiHealthNormal className="size-8 sm:size-10 text-accent-ink flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Seguro<br></br>Saúde
                                 </span>
-                            </div>
+                            </button>
 
                             {/* Coluna 2: Imobiliário */}
                             <Link href={route("real-estate")} className="group flex flex-col items-center space-y-2 w-full">
-                                <BsFillHouseFill className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <BsFillHouseFill className="size-8 sm:size-10 text-accent-ink flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Imobiliário
                                 </span>
@@ -228,7 +238,7 @@ export default function WelcomePage() {
 
                             {/* Coluna 3: Intermediação de Crédito */}
                             <Link href={route("financiamento")} className="group flex flex-col items-center space-y-2 w-full">
-                                <FaEuroSign className="size-8 sm:size-10 text-accent flex-shrink-0" />
+                                <FaEuroSign className="size-8 sm:size-10 text-accent-ink flex-shrink-0" />
                                 <span className="uppercase text-center text-xs sm:text-sm md:text-base lg:group-hover:translate-y-5 transform transition-all duration-300 ease-in-out break-words px-1">
                                     Intermediação de<br></br>Crédito
                                 </span>
@@ -279,21 +289,15 @@ export default function WelcomePage() {
 
                         {/* Botões */}
                         <div className="mt-8 sm:mt-10 md:mt-12 flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-6 w-full px-4 sm:px-0">
-                            <Link href={route("about")}>
-                                <NeutralButton variant="light">
-                                    Conheça-nos melhor
-                                </NeutralButton>
-                            </Link>
-                            <Link href={route("recrutamento")}>
-                                <PrimaryButton>
-                                    Quero ser consultor
-                                </PrimaryButton>
-                            </Link>
-                            <Link href={`${route("about")}#contact`}>
-                                <PrimaryButton>
-                                    Contacte-nos
-                                </PrimaryButton>
-                            </Link>
+                            <NeutralButton href={route("about")} variant="light">
+                                Conheça-nos melhor
+                            </NeutralButton>
+                            <PrimaryButton href={route("recrutamento")}>
+                                Quero ser consultor
+                            </PrimaryButton>
+                            <PrimaryButton href={`${route("about")}#contact`}>
+                                Contacte-nos
+                            </PrimaryButton>
                         </div>
                     </div>
                 </section>
@@ -411,11 +415,9 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></BsFillHouseFill>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.vh.public")}>
-                                            <PrimaryButton>
-                                            Simular
-                                            </PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("simulate.vh.public")}>
+                                        Simular
+                                        </PrimaryButton>
                                     </div>
                                 </div>
                             </div>
@@ -494,11 +496,9 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></FaCloudRain>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.vp.public")}>
-                                            <PrimaryButton>
-                                            Simular
-                                            </PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("simulate.vp.public")}>
+                                        Simular
+                                        </PrimaryButton>
                                     </div>
                                 </div>
                             </div>
@@ -571,11 +571,9 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></GiHealthNormal>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.health.public")}>
-                                            <PrimaryButton>
-                                            Simular
-                                            </PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("simulate.health.public")}>
+                                        Simular
+                                        </PrimaryButton>
                                     </div>
                                 </div>
                             </div>
@@ -628,11 +626,9 @@ export default function WelcomePage() {
                                         className="size-48 sm:size-64 md:size-80 lg:size-96"
                                     ></FaPersonFalling>
                                     <div className="mt-6 sm:mt-8 md:mt-10">
-                                        <Link href={route("simulate.personal-accidents.public")}>
-                                            <PrimaryButton>
-                                            Simular
-                                            </PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("simulate.personal-accidents.public")}>
+                                        Simular
+                                        </PrimaryButton>
                                     </div>
                                 </div>
                             </div>

@@ -18,7 +18,7 @@ const markdownComponents = {
             <a
                 {...props}
                 {...(external ? { target: "_blank", rel: "noopener noreferrer" } : {})}
-                className="text-accent underline underline-offset-2"
+                className="text-accent-ink underline underline-offset-2"
             />
         );
     },
@@ -36,7 +36,7 @@ const markdownComponents = {
     ul: ({ node, ...props }) => <ul {...props} className="list-disc pl-4 space-y-0.5" />,
     ol: ({ node, ...props }) => <ol {...props} className="list-decimal pl-4 space-y-0.5" />,
     code: ({ node, ...props }) => (
-        <code {...props} className="bg-neutral-100 rounded px-1 py-0.5 text-[0.8em]" />
+        <code {...props} className="bg-neutral-100 rounded-lg px-1 py-0.5 text-[0.8em]" />
     ),
 };
 
@@ -48,8 +48,8 @@ export default function MidaMessage({ role, content }) {
             <div
                 className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm leading-relaxed shadow-sm ${
                     isUser
-                        ? "bg-neutral-900 text-white rounded-br-sm"
-                        : "bg-white text-primary border border-neutral-200 rounded-bl-sm"
+                        ? "bg-neutral-900 text-white rounded-br-lg"
+                        : "bg-white text-primary border border-neutral-200 rounded-bl-lg"
                 }`}
             >
                 {isUser ? (

@@ -3,7 +3,7 @@
 import { Info } from "lucide-react";
 import { PiSealCheck, PiWarningDiamond, PiWarningOctagon } from "react-icons/pi";
 import { toast } from "sonner"
-import { flashToastPayload } from "@/lib/flashToast"
+import { flashToastPayload, toastId } from "@/lib/flashToast"
 
 
 // `id` substitui um toast já aberto com o mesmo id em vez de empilhar outro;
@@ -14,11 +14,15 @@ export function dismissToast(id) {
   return toast.dismiss(id);
 }
 
+// LF-100369 D1 — sem `id` explícito, o id é estável (tipo + texto): o toast
+// global do flash e o `handleToast` de uma página com o mesmo texto são UM
+// toast, não dois.
 export function handleToast({ message, type, description, position, iconNew, id, action, duration, closeButton }) {
+  const toastKey = id ?? (typeof message === 'string' ? toastId({ type, message }) : undefined);
   if (type === 'success') {
     return toast.success(message, {
+      id: toastKey,
       description: description,
-      id: id,
       action: action,
       duration: duration,
       closeButton: closeButton,
@@ -28,11 +32,11 @@ export function handleToast({ message, type, description, position, iconNew, id,
         backgroundColor: '#fff',
       },
       classNames: {
-        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-md',
-        description: 'text-slate-500 w-full text-left text-xs ',
-        title: 'text-slate-600 w-full text-left text-sm ',
+        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-lg',
+        description: 'text-neutral-600 w-full text-left text-xs ',
+        title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
-        actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
+        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800'
       },
       icon: (
         !iconNew ? (
@@ -45,9 +49,9 @@ export function handleToast({ message, type, description, position, iconNew, id,
     })
   } else if (type === 'error') {
     return toast.error(message, {
+      id: toastKey,
       position: position || 'bottom-left',
       description: description,
-      id: id,
       action: action,
       duration: duration,
       closeButton: closeButton,
@@ -56,11 +60,11 @@ export function handleToast({ message, type, description, position, iconNew, id,
         backgroundColor: '#fff',
       },
       classNames: {
-        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-md',
-        description: 'text-slate-500 w-full text-left text-xs ',
-        title: 'text-slate-600 w-full text-left text-sm ',
+        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-lg',
+        description: 'text-neutral-600 w-full text-left text-xs ',
+        title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
-        actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
+        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800'
       },
       icon: (
         !iconNew ? (
@@ -75,9 +79,9 @@ export function handleToast({ message, type, description, position, iconNew, id,
     })
   } else if (type === 'info') {
     return toast.info(message, {
+      id: toastKey,
       position: position || 'bottom-left',
       description: description,
-      id: id,
       action: action,
       duration: duration,
       closeButton: closeButton,
@@ -86,11 +90,11 @@ export function handleToast({ message, type, description, position, iconNew, id,
         backgroundColor: '#fff',
       },
       classNames: {
-        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-md',
-        description: 'text-slate-500 w-full text-left text-xs ',
-        title: 'text-slate-600 w-full text-left text-sm ',
+        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-lg',
+        description: 'text-neutral-600 w-full text-left text-xs ',
+        title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
-        actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
+        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800'
       },
       icon: (
         !iconNew ? (
@@ -104,9 +108,9 @@ export function handleToast({ message, type, description, position, iconNew, id,
     })
   } else if (type === 'warning') {
     return toast.warning(message, {
+      id: toastKey,
       position: position || 'bottom-left',
       description: description,
-      id: id,
       action: action,
       duration: duration,
       closeButton: closeButton,
@@ -115,15 +119,15 @@ export function handleToast({ message, type, description, position, iconNew, id,
         backgroundColor: '#fff',
       },
       classNames: {
-        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-md',
-        description: 'text-slate-500 w-full text-left text-xs ',
-        title: 'text-slate-600 w-full text-left text-sm ',
+        toast: 'w-full max-w-[320px] grid grid-cols-toast items-center gap-3 p-6 rounded-lg',
+        description: 'text-neutral-600 w-full text-left text-xs ',
+        title: 'text-neutral-700 w-full text-left text-sm ',
         content: 'w-full min-w-full ',
-        actionButton: 'col-start-2 justify-self-start rounded-md bg-slate-800 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-700'
+        actionButton: 'col-start-2 justify-self-start rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-neutral-800'
       },
       icon: (
         !iconNew ? (
-          <PiWarningOctagon className="text-slate-600" size={30} weight="fill" />
+          <PiWarningOctagon className="text-neutral-700" size={30} weight="fill" />
         ) :
           (
             iconNew

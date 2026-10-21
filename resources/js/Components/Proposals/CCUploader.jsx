@@ -6,6 +6,8 @@ import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
 import { unfinishedVisitReason, uploadToastId } from '@/lib/networkError';
 import { runUploadDrop } from '@/lib/ccUploadDrop';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // LF-100070 — o router.post só chama onSuccess OU onError quando o servidor
 // responde com uma página Inertia. Se o pedido fica sem resposta (rede caiu a
@@ -470,7 +472,7 @@ export default function CCUploader({
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {/* Front Upload */}
                     <div className="flex flex-col gap-2">
-                        <label className="text-xs font-semibold text-gray-700 uppercase">
+                        <label className="text-xs font-semibold text-neutral-800 uppercase">
                             Frente do CC
                         </label>
                         {frontFile ? (
@@ -479,10 +481,10 @@ export default function CCUploader({
                                     <div className="flex items-center gap-2 flex-1 min-w-0">
                                         <MdCheckCircle className="text-green-600 flex-shrink-0" size={20} />
                                         <div className="flex flex-col min-w-0 flex-1">
-                                            <span className="text-xs font-medium text-gray-800 truncate">
+                                            <span className="text-xs font-medium text-neutral-900 truncate">
                                                 {frontFile.name}
                                             </span>
-                                            <span className="text-xs text-gray-500">
+                                            <span className="text-xs text-neutral-600">
                                                 {formatFileSize(frontFile.size)}
                                             </span>
                                         </div>
@@ -511,7 +513,7 @@ export default function CCUploader({
                                                     });
                                                 }
                                             }}
-                                            className="text-red-500 hover:text-red-700 flex-shrink-0 ml-2 p-1 hover:bg-red-50 rounded transition-colors"
+                                            className="text-red-500 hover:text-red-700 flex-shrink-0 ml-2 p-1 hover:bg-red-50 rounded-full transition-colors"
                                         >
                                             <MdDelete size={18} />
                                         </button>
@@ -525,7 +527,7 @@ export default function CCUploader({
                                                 href={frontFile.view_url}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition-colors cursor-pointer"
+                                                className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded-full hover:bg-primary-light transition-colors cursor-pointer"
                                             >
                                                 <MdVisibility size={14} />
                                                 Ver
@@ -535,7 +537,7 @@ export default function CCUploader({
                                             <a
                                                 href={frontFile.download_url}
                                                 download
-                                                className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition-colors cursor-pointer"
+                                                className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded-full hover:bg-primary-light transition-colors cursor-pointer"
                                             >
                                                 <MdDownload size={14} />
                                                 Descarregar
@@ -548,14 +550,14 @@ export default function CCUploader({
                                     <img
                                         src={frontFile.preview}
                                         alt="Preview"
-                                        className="mt-2 w-full h-32 object-contain rounded border border-gray-200"
+                                        className="mt-2 w-full h-32 object-contain rounded-lg border border-neutral-100"
                                     />
                                 )}
                                 {frontFile.isPdf && !frontFile.id && (
-                                    <div className="mt-2 w-full h-32 flex items-center justify-center bg-gray-100 rounded border border-gray-200">
+                                    <div className="mt-2 w-full h-32 flex items-center justify-center bg-neutral-50 rounded-lg border border-neutral-100">
                                         <div className="text-center">
-                                            <MdOutlineFileUpload size={32} className="text-gray-400 mx-auto mb-2" />
-                                            <p className="text-xs text-gray-600">PDF carregado</p>
+                                            <MdOutlineFileUpload size={32} className="text-neutral-600 mx-auto mb-2" />
+                                            <p className="text-xs text-neutral-700">PDF carregado</p>
                                         </div>
                                     </div>
                                 )}
@@ -577,21 +579,21 @@ export default function CCUploader({
                                 className={`border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors ${
                                     isDragActiveFront
                                         ? 'border-primary bg-primary-light'
-                                        : 'border-gray-300 hover:border-primary'
+                                        : 'border-neutral-200 hover:border-primary'
                                 } ${isUploadingFront ? 'opacity-50 pointer-events-none' : ''}`}
                             >
                                 <input {...getInputPropsFront()} />
                                 <div className="flex flex-col items-center justify-center gap-2">
                                     <MdOutlineFileUpload
                                         size={32}
-                                        className={isDragActiveFront ? 'text-primary' : 'text-gray-400'}
+                                        className={isDragActiveFront ? 'text-primary' : 'text-neutral-600'}
                                     />
-                                    <p className="text-xs text-center text-gray-600">
+                                    <p className="text-xs text-center text-neutral-700">
                                         {isDragActiveFront
                                             ? 'Solte o ficheiro aqui'
                                             : 'Clique ou arraste para carregar'}
                                     </p>
-                                    <p className="text-xs text-gray-400">
+                                    <p className="text-xs text-neutral-600">
                                         JPG, PNG ou PDF
                                     </p>
                                 </div>
@@ -601,7 +603,7 @@ export default function CCUploader({
 
                     {/* Back Upload */}
                     <div className="flex flex-col gap-2">
-                        <label className="text-xs font-semibold text-gray-700 uppercase">
+                        <label className="text-xs font-semibold text-neutral-800 uppercase">
                             Verso do CC
                         </label>
                         {backFile ? (
@@ -610,10 +612,10 @@ export default function CCUploader({
                                     <div className="flex items-center gap-2 flex-1 min-w-0">
                                         <MdCheckCircle className="text-green-600 flex-shrink-0" size={20} />
                                         <div className="flex flex-col min-w-0 flex-1">
-                                            <span className="text-xs font-medium text-gray-800 truncate">
+                                            <span className="text-xs font-medium text-neutral-900 truncate">
                                                 {backFile.name}
                                             </span>
-                                            <span className="text-xs text-gray-500">
+                                            <span className="text-xs text-neutral-600">
                                                 {formatFileSize(backFile.size)}
                                             </span>
                                         </div>
@@ -642,7 +644,7 @@ export default function CCUploader({
                                                     });
                                                 }
                                             }}
-                                            className="text-red-500 hover:text-red-700 flex-shrink-0 ml-2 p-1 hover:bg-red-50 rounded transition-colors"
+                                            className="text-red-500 hover:text-red-700 flex-shrink-0 ml-2 p-1 hover:bg-red-50 rounded-full transition-colors"
                                         >
                                             <MdDelete size={18} />
                                         </button>
@@ -656,7 +658,7 @@ export default function CCUploader({
                                                 href={backFile.view_url}
                                                 target="_blank"
                                                 rel="noopener noreferrer"
-                                                className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition-colors cursor-pointer"
+                                                className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded-full hover:bg-primary-light transition-colors cursor-pointer"
                                             >
                                                 <MdVisibility size={14} />
                                                 Ver
@@ -666,7 +668,7 @@ export default function CCUploader({
                                             <a
                                                 href={backFile.download_url}
                                                 download
-                                                className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition-colors cursor-pointer"
+                                                className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded-full hover:bg-primary-light transition-colors cursor-pointer"
                                             >
                                                 <MdDownload size={14} />
                                                 Descarregar
@@ -679,14 +681,14 @@ export default function CCUploader({
                                     <img
                                         src={backFile.preview}
                                         alt="Preview"
-                                        className="mt-2 w-full h-32 object-contain rounded border border-gray-200"
+                                        className="mt-2 w-full h-32 object-contain rounded-lg border border-neutral-100"
                                     />
                                 )}
                                 {backFile.isPdf && !backFile.id && (
-                                    <div className="mt-2 w-full h-32 flex items-center justify-center bg-gray-100 rounded border border-gray-200">
+                                    <div className="mt-2 w-full h-32 flex items-center justify-center bg-neutral-50 rounded-lg border border-neutral-100">
                                         <div className="text-center">
-                                            <MdOutlineFileUpload size={32} className="text-gray-400 mx-auto mb-2" />
-                                            <p className="text-xs text-gray-600">PDF carregado</p>
+                                            <MdOutlineFileUpload size={32} className="text-neutral-600 mx-auto mb-2" />
+                                            <p className="text-xs text-neutral-700">PDF carregado</p>
                                         </div>
                                     </div>
                                 )}
@@ -708,21 +710,21 @@ export default function CCUploader({
                                 className={`border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors ${
                                     isDragActiveBack
                                         ? 'border-primary bg-primary-light'
-                                        : 'border-gray-300 hover:border-primary'
+                                        : 'border-neutral-200 hover:border-primary'
                                 } ${isUploadingBack ? 'opacity-50 pointer-events-none' : ''}`}
                             >
                                 <input {...getInputPropsBack()} />
                                 <div className="flex flex-col items-center justify-center gap-2">
                                     <MdOutlineFileUpload
                                         size={32}
-                                        className={isDragActiveBack ? 'text-primary' : 'text-gray-400'}
+                                        className={isDragActiveBack ? 'text-primary' : 'text-neutral-600'}
                                     />
-                                    <p className="text-xs text-center text-gray-600">
+                                    <p className="text-xs text-center text-neutral-700">
                                         {isDragActiveBack
                                             ? 'Solte o ficheiro aqui'
                                             : 'Clique ou arraste para carregar'}
                                     </p>
-                                    <p className="text-xs text-gray-400">
+                                    <p className="text-xs text-neutral-600">
                                         JPG, PNG ou PDF
                                     </p>
                                 </div>
@@ -734,7 +736,7 @@ export default function CCUploader({
         } else {
             return (
                 <div className="flex flex-col gap-2">
-                    <label className="text-xs font-semibold text-gray-700 uppercase">
+                    <label className="text-xs font-semibold text-neutral-800 uppercase">
                         Documento
                     </label>
                     {singleFile ? (
@@ -743,10 +745,10 @@ export default function CCUploader({
                                 <div className="flex items-center gap-2 flex-1 min-w-0">
                                     <MdCheckCircle className="text-green-600 flex-shrink-0" size={20} />
                                     <div className="flex flex-col min-w-0 flex-1">
-                                        <span className="text-xs font-medium text-gray-800 truncate">
+                                        <span className="text-xs font-medium text-neutral-900 truncate">
                                             {singleFile.name}
                                         </span>
-                                        <span className="text-xs text-gray-500">
+                                        <span className="text-xs text-neutral-600">
                                             {formatFileSize(singleFile.size)}
                                         </span>
                                     </div>
@@ -783,14 +785,14 @@ export default function CCUploader({
                                 <img
                                     src={singleFile.preview}
                                     alt="Preview"
-                                    className="mt-2 w-full h-32 object-contain rounded border border-gray-200"
+                                    className="mt-2 w-full h-32 object-contain rounded-lg border border-neutral-100"
                                 />
                             )}
                             {singleFile.isPdf && !singleFile.id && (
-                                <div className="mt-2 w-full h-32 flex items-center justify-center bg-gray-100 rounded border border-gray-200">
+                                <div className="mt-2 w-full h-32 flex items-center justify-center bg-neutral-50 rounded-lg border border-neutral-100">
                                     <div className="text-center">
-                                        <MdOutlineFileUpload size={32} className="text-gray-400 mx-auto mb-2" />
-                                        <p className="text-xs text-gray-600">PDF carregado</p>
+                                        <MdOutlineFileUpload size={32} className="text-neutral-600 mx-auto mb-2" />
+                                        <p className="text-xs text-neutral-700">PDF carregado</p>
                                     </div>
                                 </div>
                             )}
@@ -812,21 +814,21 @@ export default function CCUploader({
                             className={`border-2 border-dashed rounded-lg p-6 cursor-pointer transition-colors ${
                                 isDragActiveSingle
                                     ? 'border-primary bg-primary-light'
-                                    : 'border-gray-300 hover:border-primary'
+                                    : 'border-neutral-200 hover:border-primary'
                             } ${isUploadingSingle ? 'opacity-50 pointer-events-none' : ''}`}
                         >
                             <input {...getInputPropsSingle()} />
                             <div className="flex flex-col items-center justify-center gap-2">
                                 <MdOutlineFileUpload
                                     size={32}
-                                    className={isDragActiveSingle ? 'text-primary' : 'text-gray-400'}
+                                    className={isDragActiveSingle ? 'text-primary' : 'text-neutral-600'}
                                 />
-                                <p className="text-xs text-center text-gray-600">
+                                <p className="text-xs text-center text-neutral-700">
                                     {isDragActiveSingle
                                         ? 'Solte o ficheiro aqui'
                                         : 'Clique ou arraste para carregar'}
                                 </p>
-                                <p className="text-xs text-gray-400">
+                                <p className="text-xs text-neutral-600">
                                     JPG, PNG ou PDF
                                 </p>
                             </div>
@@ -838,12 +840,12 @@ export default function CCUploader({
     };
 
     return (
-        <div className="flex flex-col gap-4 p-4 border border-gray-200 rounded-lg">
+        <div className="flex flex-col gap-4 p-4 border border-neutral-100 rounded-lg">
             <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-primary uppercase font-bold text-sm">
                     {titularName}
                 </span>
-                <span className="text-xs text-gray-500">
+                <span className="text-xs text-neutral-600">
                     (Documento de Identificação)
                 </span>
             </div>
@@ -851,7 +853,7 @@ export default function CCUploader({
             {/* Document Type Selector - Only show if documentType prop not provided */}
             {!initialDocumentType && (
                 <div className="flex flex-col gap-2">
-                    <label className="text-xs font-semibold text-gray-700 uppercase">
+                    <label className="text-xs font-semibold text-neutral-800 uppercase">
                         Tipo de Documento
                     </label>
                     <select
@@ -866,7 +868,7 @@ export default function CCUploader({
                             setBackFile(null);
                             setSingleFile(null);
                         }}
-                        className="text-sm border border-gray-300 rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary disabled:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-500"
+                        className={cn(fieldClass(), "pr-10")}
                         disabled={hasAnyUpload} // Lock while any file is uploaded — remove first to switch type
                     >
                         {documentTypes.map((type) => (
@@ -887,10 +889,10 @@ export default function CCUploader({
             {/* Show document type label when provided via prop */}
             {initialDocumentType && (
                 <div className="flex flex-col gap-1">
-                    <span className="text-xs font-semibold text-gray-700 uppercase">
+                    <span className="text-xs font-semibold text-neutral-800 uppercase">
                         Tipo de Documento
                     </span>
-                    <span className="text-sm text-gray-600">
+                    <span className="text-sm text-neutral-700">
                         {documentTypes.find(dt => dt.value === documentType)?.label || 'Cartão de Cidadão'}
                     </span>
                 </div>

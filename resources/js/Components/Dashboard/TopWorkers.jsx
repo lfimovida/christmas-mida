@@ -90,7 +90,7 @@ export default function TopWorkers({ type, resultados }) {
                             </InfoTip>
                         )}
                     </span>
-                    <span className="block text-[11px] font-medium text-gray-400">
+                    <span className="block text-xs font-medium text-neutral-600">
                         {[
                             scopeLabel,
                             basisMatters ? "produção individual" : null,
@@ -101,7 +101,7 @@ export default function TopWorkers({ type, resultados }) {
                     </span>
                 </span>
                 {rankingUrl && (
-                    <a href={rankingUrl} className="text-xs cursor-pointer hover:text-accent">{`Ver mais rankings >>`}</a>
+                    <a href={rankingUrl} className="text-xs cursor-pointer hover:text-accent-ink">{`Ver mais rankings >>`}</a>
                 )}
             </div>
             <div className="mt-5 flex flex-wrap justify-start gap-2 sm:gap-3 md:gap-4">
@@ -128,7 +128,7 @@ export default function TopWorkers({ type, resultados }) {
                     // An empty podium says so. It used to render three blank
                     // TopWorkers, which fell back to the component's mock name
                     // and value and looked like a real ranking.
-                    <div className="text-sm text-gray-400">
+                    <div className="text-sm text-neutral-600">
                         <p>
                             Ainda não há produção de {isFunding ? "financiamentos" : "seguros"} no
                             mês anterior para construir este top.

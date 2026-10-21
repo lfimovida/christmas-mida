@@ -76,7 +76,7 @@ export default function FullLifeInsuranceStep1Form({
                         </label>
                         <DateInput
                             name="start_date"
-                            className={`bg-gray-200 text-primary p-4 ${
+                            className={`bg-neutral-100 text-primary p-4 ${
                                 data.start_date !== "" && "font-semibold"
                             }`}
                             value={data.start_date}

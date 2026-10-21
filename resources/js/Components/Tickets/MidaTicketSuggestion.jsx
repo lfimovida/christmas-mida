@@ -73,10 +73,10 @@ export default function MidaTicketSuggestion({ ticket, suggestion }) {
             className="bg-white rounded-lg shadow-sm border border-blue-100 p-5 space-y-4"
             aria-label="Análise complementar MIDA"
         >
-            <h2 className="text-sm font-bold uppercase text-gray-500">
+            <h2 className="text-sm font-bold uppercase text-neutral-600">
                 Análise complementar MIDA
             </h2>
-            <p className="text-sm text-gray-600">
+            <p className="text-sm text-neutral-700">
                 Rascunho interno para revisão humana. Nenhuma resposta é enviada
                 automaticamente.
             </p>
@@ -88,12 +88,12 @@ export default function MidaTicketSuggestion({ ticket, suggestion }) {
                             : "Intervenção humana necessária"}
                     </p>
                     {suggestion.explanation && (
-                        <p className="text-sm text-gray-700">
+                        <p className="text-sm text-neutral-800">
                             {suggestion.explanation}
                         </p>
                     )}
                     {suggestion.body && (
-                        <div className="rounded-md bg-blue-50 border border-blue-100 p-4 text-gray-900 max-w-none break-words">
+                        <div className="rounded-lg bg-blue-50 border border-blue-100 p-4 text-neutral-900 max-w-none break-words">
                             <ReactMarkdown
                                 remarkPlugins={[remarkGfm]}
                                 skipHtml
@@ -105,7 +105,7 @@ export default function MidaTicketSuggestion({ ticket, suggestion }) {
                     )}
                     {sources.length > 0 && (
                         <div className="text-sm">
-                            <p className="font-semibold text-gray-700">
+                            <p className="font-semibold text-neutral-800">
                                 Fontes
                             </p>
                             <ul className="list-disc pl-5">
@@ -130,10 +130,10 @@ export default function MidaTicketSuggestion({ ticket, suggestion }) {
                     )}
                     {suggestion.evidence_quote && (
                         <details className="text-sm">
-                            <summary className="cursor-pointer font-semibold text-gray-700">
+                            <summary className="cursor-pointer font-semibold text-neutral-800">
                                 Ver excerto da fonte
                             </summary>
-                            <div className="mt-2 rounded bg-gray-50 p-3 text-gray-700 max-w-none break-words">
+                            <div className="mt-2 rounded-lg bg-neutral-50 p-3 text-neutral-800 max-w-none break-words">
                                 <ReactMarkdown
                                     remarkPlugins={[remarkGfm]}
                                     skipHtml
@@ -145,7 +145,7 @@ export default function MidaTicketSuggestion({ ticket, suggestion }) {
                         </details>
                     )}
                     {suggestion.body && (
-                        <p className="text-xs text-gray-600">
+                        <p className="text-xs text-neutral-700">
                             Confirme a relevância e atualidade da fonte. Se
                             decidir responder, use o formulário de resposta do
                             ticket.

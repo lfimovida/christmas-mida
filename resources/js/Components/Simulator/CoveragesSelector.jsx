@@ -53,7 +53,7 @@ export default function CoveragesSelector({ coverages, onChange }) {
                     <CheckboxInput
                         key={i}
                         checked={isOptionChecked(item.name)}
-                        className="bg-gray-100 p-3"
+                        className="bg-neutral-50 p-3"
                         value={item.name}
                         onChange={(e) => handleOptionsChange(e, item.mandatory)}
                         name={item.name}

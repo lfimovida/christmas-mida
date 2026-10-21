@@ -16,7 +16,7 @@ function test(name, fn) {
     console.log('  ok -', name);
 }
 
-const mod = await loadModule('Components/ProcessManagement/CancelReasonModal.jsx');
+const mod = await loadModule('Components/ProcessManagement/CancelReasonModal.jsx', { stubModal: true });
 const CancelReasonModal = mod.default;
 const { CANCEL_REASON_ROWS, CANCEL_REASON_MIN_HEIGHT_CLASS } = mod;
 const shared = await loadModule('Components/ProcessManagement/MessageTextarea.jsx');
@@ -42,7 +42,7 @@ test('quatro linhas, redimensionável, e o chão é o da frase — não o de 12r
     assert.doesNotMatch(html, /resize-none/);
     assert.ok(html.includes(CANCEL_REASON_MIN_HEIGHT_CLASS));
     assert.ok(!html.includes(shared.MESSAGE_MIN_HEIGHT_CLASS), 'não pode levar os dois min-h ao mesmo tempo');
-    assert.match(html, /rounded-lg border border-gray-300/); // variante outlined
+    assert.match(html, /rounded-lg border border-neutral-200/); // variante outlined
 });
 
 test('o modal alarga para max-w-2xl e mantém o aviso de que o texto vai ao cliente', () => {

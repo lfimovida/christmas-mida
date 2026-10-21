@@ -22,17 +22,17 @@ export default function DeleteConfirmationDialog({
             <DialogContent className="sm:max-w-[500px]">
                 <DialogHeader>
                     <div className="flex items-center gap-3">
-                        <div className="flex-shrink-0 w-10 h-10 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
-                            <AlertTriangle className="h-5 w-5 text-red-600 dark:text-red-400" />
+                        <div className="flex-shrink-0 w-10 h-10 rounded-full bg-red-100 flex items-center justify-center">
+                            <AlertTriangle className="h-5 w-5 text-red-600" />
                         </div>
-                        <DialogTitle className="text-xl font-semibold text-red-600 dark:text-red-400">
+                        <DialogTitle className="text-xl font-semibold text-red-600">
                             {title}
                         </DialogTitle>
                     </div>
                 </DialogHeader>
 
                 <div className="py-4">
-                    <DialogDescription className="text-base text-gray-700 dark:text-gray-300">
+                    <DialogDescription className="text-base text-neutral-800">
                         {description || defaultDescription}
                     </DialogDescription>
                 </div>
@@ -43,18 +43,15 @@ export default function DeleteConfirmationDialog({
                     typography and shape are overridden — the colours stay with the
                     Button variants, which is what keeps dark mode working. */}
                 <DialogFooter>
-                    <Button
+                    <Button variant="secondary"
                         type="button"
-                        variant="outline"
-                        className="h-auto px-5 py-2 rounded-lg text-base font-bold"
                         onClick={onClose}
                         disabled={loading}
                     >
                         {cancelText}
                     </Button>
-                    <Button
+                    <Button variant="danger"
                         type="button"
-                        className="h-auto px-6 py-2 rounded-lg text-base font-bold bg-red-600 hover:bg-red-700 text-white"
                         onClick={onConfirm}
                         disabled={loading}
                     >
