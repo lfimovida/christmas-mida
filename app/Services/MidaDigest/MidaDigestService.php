@@ -314,7 +314,8 @@ class MidaDigestService
                 ->orWhere('assigned_id', $user->id));
         }
 
-        $teamIds = $user->getTeamMembers()->pluck('id')->toArray();
+        // LF-100264: o resumo só lê — a equipa de ver.
+        $teamIds = $user->getTeamViewScope()->pluck('id')->toArray();
         $teamIds[] = $user->id;
 
         return $base->where(fn ($q) => $q

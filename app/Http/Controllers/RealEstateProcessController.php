@@ -191,7 +191,8 @@ class RealEstateProcessController extends Controller
             return true;
         }
 
-        return $user->getTeamMembers()->pluck('id')->push($user->id)->contains($userId);
+        // LF-100264: navegar é VER — a mesma equipa do scopeVisibleTo().
+        return $user->getTeamViewScope()->pluck('id')->push($user->id)->contains($userId);
     }
 
     private function seesOnlyOwn(): bool

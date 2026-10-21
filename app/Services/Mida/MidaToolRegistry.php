@@ -1517,10 +1517,13 @@ class MidaToolRegistry
 
     // ------------------------------------------------- READ: EQUIPA/PRODUÇÃO --
 
-    /** The caller's downline, exactly as User::getTeamMembers() defines it. */
+    /**
+     * The caller's downline as the platform SHOWS it: User::getTeamViewScope()
+     * (LF-100264 — a Diretor de Equipa's whole structure, like his Equipa tab).
+     */
     private function listTeamMembers(array $args, User $user): array
     {
-        $members = $user->getTeamMembers();
+        $members = $user->getTeamViewScope();
         $limit = min(max((int) ($args['limit'] ?? 25), 1), 60);
 
         $rows = $members->take($limit)->map(fn (User $m) => [
@@ -1562,7 +1565,8 @@ class MidaToolRegistry
 
         $ids = [$user->id];
         if ($wantsTeam) {
-            $ids = array_values(array_unique(array_merge($ids, $user->getTeamMembers()->pluck('id')->all())));
+            // LF-100264: the same people the Equipa tab counts for a DE.
+            $ids = array_values(array_unique(array_merge($ids, $user->getTeamViewScope()->pluck('id')->all())));
         }
 
         $activeStatusId = PolicyStatus::where('slug', 'active')->value('id');
@@ -2007,7 +2011,7 @@ class MidaToolRegistry
 
     private function addProcessNote(array $args, User $user): array
     {
-        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -2032,7 +2036,7 @@ class MidaToolRegistry
 
     private function updateProcessPriority(array $args, User $user): array
     {
-        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -2058,7 +2062,7 @@ class MidaToolRegistry
 
     private function updateProcessStage(array $args, User $user): array
     {
-        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -2121,7 +2125,7 @@ class MidaToolRegistry
 
     private function assignProcess(array $args, User $user): array
     {
-        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -2405,7 +2409,7 @@ class MidaToolRegistry
 
     private function updateProcessFundingDetails(array $args, User $user): array
     {
-        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -2470,7 +2474,7 @@ class MidaToolRegistry
 
     private function updateProcessPendingSide(array $args, User $user): array
     {
-        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -2507,7 +2511,7 @@ class MidaToolRegistry
 
     private function addProcessAccountHolder(array $args, User $user): array
     {
-        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -2557,7 +2561,7 @@ class MidaToolRegistry
 
     private function updateProcessCreditManager(array $args, User $user): array
     {
-        $proposal = $this->visibleProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
+        $proposal = $this->actionableProposalsQuery($user)->find((int) ($args['process_id'] ?? 0));
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -2635,8 +2639,32 @@ class MidaToolRegistry
             : $this->visibleProposalsQuery($user);
     }
 
-    /** Existing MIDA scope, preserved for tools outside documentary review. */
+    /**
+     * Existing MIDA scope, preserved for tools outside documentary review.
+     *
+     * LF-100264 — READ tools: the team the platform lets the role SEE
+     * (getTeamViewScope; a Diretor de Equipa's whole structure, like
+     * /processos). The WRITE tools look the process up through
+     * actionableProposalsQuery() instead, the team he may EDIT.
+     */
     private function visibleProposalsQuery(User $user)
+    {
+        return $this->teamProposalsQuery($user, $user->getTeamViewScope());
+    }
+
+    /**
+     * WRITE tools (note, priority, stage, assignment, …): the processes the
+     * role may act on — getTeamMembers(), the directs for a Diretor de
+     * Equipa, as ProcessManagementController::canEditProposal(). The
+     * controller re-checks anyway; this keeps a dry-run from previewing an
+     * action on a process the platform will then refuse (LF-100264).
+     */
+    private function actionableProposalsQuery(User $user)
+    {
+        return $this->teamProposalsQuery($user, $user->getTeamMembers());
+    }
+
+    private function teamProposalsQuery(User $user, $team)
     {
         $role = $user->getRoleNames()->first();
         $base = Proposal::where('business_sector_id', 2);
@@ -2652,7 +2680,7 @@ class MidaToolRegistry
         }
 
         // Team roles: own + team's processes.
-        $teamIds = $user->getTeamMembers()->pluck('id')->toArray();
+        $teamIds = $team->pluck('id')->toArray();
         $teamIds[] = $user->id;
 
         return $base->where(fn ($q) => $q

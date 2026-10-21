@@ -3009,7 +3009,8 @@ class ProcessManagementController extends Controller
         // page to processes she can see, so an issuer outside that scope just
         // yields an empty list.
         if (!in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'CreditTeamManager'])) {
-            $teamMemberIds = \App\Support\RegionalCoordinators::teamMembers($user)->pluck('id')->toArray();
+            // LF-100264: abrir a lista de um emissor é VER — a equipa de ver.
+            $teamMemberIds = \App\Support\RegionalCoordinators::teamViewScope($user)->pluck('id')->toArray();
             $teamMemberIds[] = $user->id;
 
             if (!in_array($issuerUser->id, $teamMemberIds)) {
@@ -3408,6 +3409,17 @@ class ProcessManagementController extends Controller
             } else {
                 $teamIds = $this->networkScopeIds($request) ?? [];
             }
+        }
+
+        // LF-100264 — os ids que a consulta REALMENTE usou: os pedidos menos os
+        // que o âmbito do papel corta. O âmbito vem de
+        // ProcessManagementAccess::scopePersonIds(), a mesma lista com que
+        // proposalsQuery() filtra — não se repete aqui a cascata por papel.
+        // Antes passava os pedidos, e um Diretor de Equipa lia «Inclui as
+        // respetivas equipas» sobre uma lista que as tinha excluído.
+        $scopeIds = ProcessManagementAccess::scopePersonIds(Auth::user());
+        if ($scopeIds !== null && !empty($teamIds)) {
+            $teamIds = array_values(array_intersect($teamIds, $scopeIds));
         }
 
         return [

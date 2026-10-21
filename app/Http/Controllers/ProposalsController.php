@@ -216,7 +216,7 @@ class ProposalsController extends Controller
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
             // Get team members for dropdown - include themselves
-            $teamMembers = $user->getTeamMembers();
+            $teamMembers = $user->getTeamViewScope();
             $teamMemberIds = $teamMembers->pluck('id')->toArray();
             $teamMemberIds[] = $user->id; // Include themselves
             $users = \App\Models\User::whereIn('id', $teamMemberIds)->get(['id', 'name']);
@@ -279,8 +279,9 @@ class ProposalsController extends Controller
 
             // What the query ENDED UP filtering on, which is not always what
             // the link asked for: the team branches below intersect the
-            // parameter with getTeamMembers(), and for a TeamDirector that is
-            // direct reports only. The page announces its narrowing from this,
+            // parameter with getTeamViewScope() (LF-100264: for a TeamDirector
+            // the whole structure, as on the Equipa tab; before it was direct
+            // reports only). The page announces its narrowing from this,
             // never from $requestedUserIds — otherwise the chip describes a set
             // the list does not contain (LF-1391).
             $effectiveUserIds = $requestedUserIds;
@@ -307,7 +308,7 @@ class ProposalsController extends Controller
                 }
             } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
                 // DE and DDJ see their own + team's proposals
-                $teamMembers = $user->getTeamMembers();
+                $teamMembers = $user->getTeamViewScope();
                 $teamMemberIds = $teamMembers->pluck('id')->toArray();
                 $teamMemberIds[] = $user->id; // Include themselves
 
@@ -460,7 +461,7 @@ class ProposalsController extends Controller
                 }
             } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
                 // DE and DDJ see their own + team's policies
-                $teamMembers = $user->getTeamMembers();
+                $teamMembers = $user->getTeamViewScope();
                 $teamMemberIds = $teamMembers->pluck('id')->toArray();
                 $teamMemberIds[] = $user->id; // Include themselves
 
@@ -957,9 +958,10 @@ class ProposalsController extends Controller
             abort(403, 'You can only view your own proposals');
         }
 
-        // DE and DDJ can view their own and team's proposals (created or assigned)
+        // DE and DDJ can view their own and team's proposals (created or assigned).
+        // LF-100264: VIEW scope — a DE opens what his «Mais >>» lists show.
         if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
-            $teamMembers = $user->getTeamMembers();
+            $teamMembers = $user->getTeamViewScope();
             $teamMemberIds = $teamMembers->pluck('id')->toArray();
             $teamMemberIds[] = $user->id; // Include themselves
 
@@ -2650,7 +2652,7 @@ class ProposalsController extends Controller
 
         // DE and DDJ can view their own and team's policies
         if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
-            $teamMembers = $user->getTeamMembers();
+            $teamMembers = $user->getTeamViewScope();
             $teamMemberIds = $teamMembers->pluck('id')->toArray();
             $teamMemberIds[] = $user->id;
 
