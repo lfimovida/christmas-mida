@@ -328,6 +328,50 @@ class OrganogramaReadAccessTest extends TestCase
         });
     }
 
+    /** @return array<string, array{string, bool}> */
+    public static function operationsDirectorSecondRoles(): array
+    {
+        return [
+            // Não lê o organograma: não alarga, o DO fica na sua estrutura.
+            'DO + Super Gestor de Crédito' => ['CreditManager', false],
+            // Âncora: lê com a rede inteira, alarga.
+            'DO + Coordenador Nacional' => ['NationalCoordinator', true],
+        ];
+    }
+
+    /**
+     * LF-100195 (revisão) — a mesma regra na escrita: o controlo de âmbito do
+     * updateSupervisor só deixa um segundo papel alargar se ele ler o
+     * organograma.
+     *
+     * @dataProvider operationsDirectorSecondRoles
+     */
+    public function test_update_supervisor_scope_is_widened_only_by_a_role_that_reads(string $second, bool $moves): void
+    {
+        $settings = VisibilityScope::settings();
+        $settings['OperationsDirector'] = VisibilityScope::OWN_STRUCTURE;
+        GeneralSetting::updateOrCreate(
+            ['key' => VisibilityScope::SETTING_KEY],
+            ['value' => json_encode($settings), 'type' => 'json']
+        );
+
+        $od = $this->userWithRole('OperationsDirector');
+        $od->assignRole($second);
+        $foreignDe = $this->userWithRole('TeamDirector');
+        $foreignDdj = $this->userWithRole('JuniorDistrictDirector');
+
+        $response = $this->actingAs(User::find($od->id))
+            ->patch(route('organograma.update-supervisor', $foreignDe), ['supervisor_id' => $foreignDdj->id]);
+
+        if ($moves) {
+            $response->assertStatus(302);
+            $this->assertSame($foreignDdj->id, (int) $foreignDe->fresh()->supervisor_id);
+        } else {
+            $response->assertForbidden();
+            $this->assertNull($foreignDe->fresh()->supervisor_id);
+        }
+    }
+
     /** A definição manda: o Consultor em `rede_inteira` vê a rede toda. */
     public function test_switching_the_consultant_setting_to_whole_network_gives_the_whole_tree(): void
     {
