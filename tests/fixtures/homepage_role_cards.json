@@ -95,6 +95,7 @@
                 "performance.analysis.team",
                 "staff",
                 "ranking.index",
+                "reminders.at-risk",
                 "academy.dashboard",
                 "academy.candidates.index",
                 "academy.classes.index",
@@ -169,7 +170,7 @@
             "routeAccess": { "reviewProposals": true, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": false, "processes": true, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
             "props": {
                 "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit"],
-                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": true, "leadCentre": true},
+                "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": true, "leadCentre": true},
                 "canRegisterStaff": false,
                 "postTrainingFollowupVisible": false,
                 "canManageMidaVisualAssets": false
@@ -185,6 +186,7 @@
                 "academy.candidates.index",
                 "performance.analysis.personal",
                 "ranking.index",
+                "reminders.at-risk",
                 "academy.dashboard",
                 "academy.candidates.index",
                 "academy.classes.index",
@@ -338,7 +340,7 @@
             "routeAccess": { "reviewProposals": false, "ranking": false, "documents": false, "calendar": false, "dashboardLeads": false, "housingManagement": false, "processes": true, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
             "props": {
                 "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit"],
-                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": true, "leadCentre": true},
+                "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": true, "leadCentre": true},
                 "canRegisterStaff": true,
                 "postTrainingFollowupVisible": false,
                 "canManageMidaVisualAssets": false
@@ -352,6 +354,7 @@
                 "academy.candidates.index",
                 "performance.analysis.personal",
                 "staff",
+                "reminders.at-risk",
                 "academy.dashboard",
                 "academy.candidates.index",
                 "academy.classes.index",
@@ -391,7 +394,7 @@
             "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": true, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": true, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
             "props": {
                 "deniedDashboardPanels": ["dashboard.contracts", "dashboard.team", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.wallets"],
-                "homepageNavigation": {"atRiskPolicies": false, "personalCommissions": true, "leadCentre": true},
+                "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": true, "leadCentre": true},
                 "canRegisterStaff": true,
                 "postTrainingFollowupVisible": false,
                 "canManageMidaVisualAssets": false
@@ -408,6 +411,7 @@
                 "performance.analysis.personal",
                 "staff",
                 "ranking.index",
+                "reminders.at-risk",
                 "academy.dashboard",
                 "academy.candidates.index",
                 "academy.classes.index",
@@ -523,6 +527,7 @@
                 "academy.candidates.index",
                 "performance.analysis.team",
                 "ranking.index",
+                "reminders.at-risk",
                 "academy.dashboard",
                 "academy.candidates.index",
                 "academy.classes.index",
