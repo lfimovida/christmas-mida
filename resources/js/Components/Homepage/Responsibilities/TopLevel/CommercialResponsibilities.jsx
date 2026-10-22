@@ -53,8 +53,10 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
                 «Gestão Financeira», hidden from them. Unconditional on purpose:
                 the card hides itself through homepageNavigation.atRiskPolicies
                 (HomepageNavigationAccess::AT_RISK_POLICIES_ROLES), and the
-                audience test refuses a tag behind a JSX condition. */}
-            <PoliciesAtRiskCard />
+                audience test refuses a tag behind a JSX condition. One-line
+                title like its neighbours here (the default breaks the label in
+                two, which «Gestão Financeira» shares with its other cards). */}
+            <PoliciesAtRiskCard title="Apólices em Risco" />
         </ResponsibilityContainer>
     );
 }
