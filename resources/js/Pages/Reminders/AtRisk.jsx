@@ -393,7 +393,13 @@ export default function AtRisk({
                                 // The <dl> below reads as a run of numbers to a
                                 // screen reader, so the button states its own name.
                                 aria-label={`${card.label}: ${fmtNumber(card.policies)} apólices, ${fmtNumber(card.receipts)} recibos, ${fmtMoney(card.amount)}`}
-                                className={`text-left p-4 rounded-full border transition ${
+                                // Review of #651 (F5): LF-100369's palette pass turned
+                                // rounded-xl into rounded-full here, which made the five
+                                // report cards ovals with their text and badges spilling
+                                // past the curve. Cards keep the card radius (rounded-2xl,
+                                // the page container and the dashboard cards); pills are
+                                // for inputs and badges.
+                                className={`text-left p-4 rounded-2xl border transition ${
                                     isActive ? "border-primary ring-2 ring-primary/30" : "border-neutral-100 hover:border-neutral-200"
                                 } ${style.bg} ${loadingCard === key ? "opacity-60" : ""}`}
                             >
