@@ -4274,9 +4274,13 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
     // Selo, no servidor): este editor só pede e escreve. Pré-preenche as colunas
     // com oferta cuja célula está vazia ou já era nossa, e acompanha a aquisição,
     // o empréstimo e a duração quando mudam; nunca escreve sobre um valor da GC.
+    // Só reage a MUDANÇAS feitas nesta sessão (uma FINE aplicada, uma célula
+    // editada): abrir um processo não reescreve sozinho um mapa já gravado —
+    // que pode já estar na página do cliente. Para esse há «calcular» na célula.
     const [deedTaxInfo, setDeedTaxInfo] = useState({}); // "banco|col" → resposta (pressupostos)
     const [deedTaxBusy, setDeedTaxBusy] = useState(null);
     const deedTaxAsked = useRef(new Map()); // "separador|col" → entradas já pedidas
+    const deedTaxPrimed = useRef(false); // o mapa com que a página abriu já foi visto
     const requestDeedTaxes = async (target) => {
         const { data } = await axios.post(route('process.deed-taxes', { id: proposalId }), {
             valor_aquisicao: target.valorAquisicao,
@@ -4296,6 +4300,14 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
         : '[]';
     useEffect(() => {
         const targets = canEdit && proposalId ? simDeedTaxAutoTargets(activeScenario) : [];
+        if (!deedTaxPrimed.current) {
+            // O mapa com que a página abriu fica como está, em todos os separadores;
+            // os separadores criados depois (uma FINE) são calculados.
+            deedTaxPrimed.current = true;
+            scenarios.forEach((sc, i) => simDeedTaxAutoTargets(sc)
+                .forEach(t => deedTaxAsked.current.set(`${i}|${t.col}`, t.key)));
+            return undefined;
+        }
         const pending = targets.filter(t => deedTaxAsked.current.get(`${activeIdx}|${t.col}`) !== t.key);
         if (pending.length === 0) return undefined;
         const idx = activeIdx;
