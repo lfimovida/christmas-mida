@@ -16,19 +16,27 @@ use Illuminate\Session\Middleware\StartSession;
  * por imagem. Falha fechado: sem sessão, Auth::user() é null e o que não está
  * anunciado dá 404.
  *
- * Estende StartSession para a lista de prioridade do Laravel o manter na
- * posição certa (antes de qualquer middleware que autentique). Aplicar só a
- * rotas concretas, nunca ao grupo web.
+ * COMPÕE o StartSession em vez de o estender: a rota tira o StartSession do
+ * grupo web com withoutMiddleware(), e o Router::resolveMiddleware() exclui
+ * também as SUBCLASSES da classe excluída (isSubclassOf) — uma subclasse nunca
+ * corria, e o dono com sessão recebia 404 nas fotografias por anunciar
+ * (revisão do PR #690). A posição na cadeia (antes de quem lê a sessão e do
+ * model binding) vem da lista de prioridade, em bootstrap/app.php.
+ * Aplicar só a rotas concretas, nunca ao grupo web.
  */
-class StartSessionIfCookie extends StartSession
+class StartSessionIfCookie
 {
-    public function handle($request, Closure $next)
+    public function __construct(private StartSession $startSession)
+    {
+    }
+
+    public function handle(Request $request, Closure $next)
     {
         if (! $this->hasSessionCookie($request)) {
             return $next($request);
         }
 
-        return parent::handle($request, $next);
+        return $this->startSession->handle($request, $next);
     }
 
     private function hasSessionCookie(Request $request): bool

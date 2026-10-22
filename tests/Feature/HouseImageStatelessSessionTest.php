@@ -47,13 +47,27 @@ class HouseImageStatelessSessionTest extends TestCase
         return HouseImage::storeFor($process->house->fresh(), UploadedFile::fake()->image('casa.jpg'), 0);
     }
 
-    /** Uma sessão já gravada em `sessions` com este utilizador autenticado, devolvida como id de cookie. */
+    /**
+     * Uma sessão já gravada em `sessions` com este utilizador autenticado,
+     * devolvida como id de cookie.
+     *
+     * Depois de gravar, esquece o driver e o store em memória (e os guards): o
+     * pedido seguinte só encontra o utilizador se a rota ARRANCAR a sessão a
+     * partir do cookie e a ler da tabela, como num pedido real. Sem isto o
+     * teste lia o mesmo objeto em memória e passava com o middleware a não
+     * correr (revisão do PR #690).
+     */
     private function sessionCookieFor(User $user): string
     {
         $store = app('session')->driver();
         $store->setId($id = Str::random(40));
         $store->put('login_web_'.sha1(SessionGuard::class), $user->id);
         $store->save();
+
+        app('session')->forgetDrivers();
+        $this->app->forgetInstance('session.store');
+        $this->app['auth']->forgetGuards();
+        $this->assertSame(1, DB::table('sessions')->where('id', $id)->count(), 'a sessão não ficou na tabela');
 
         return $id;
     }
@@ -95,7 +109,6 @@ class HouseImageStatelessSessionTest extends TestCase
         $process = $this->makeProcess($owner);
         $image = HouseImage::storeFor($process->house, UploadedFile::fake()->image('casa.jpg'), 0);
         $cookie = $this->sessionCookieFor($owner);
-        $this->app['auth']->forgetGuards();
 
         $this->withCookie(config('session.cookie'), $cookie)
             ->get(route('house-images.show', ['id' => $image->id]))
@@ -109,7 +122,6 @@ class HouseImageStatelessSessionTest extends TestCase
         $process = $this->makeProcess($owner);
         $image = HouseImage::storeFor($process->house, UploadedFile::fake()->image('casa.jpg'), 0);
         $cookie = $this->sessionCookieFor($other);
-        $this->app['auth']->forgetGuards();
 
         $this->withCookie(config('session.cookie'), $cookie)
             ->get(route('house-images.show', ['id' => $image->id]))
