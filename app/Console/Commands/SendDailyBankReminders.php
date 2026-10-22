@@ -288,7 +288,7 @@ class SendDailyBankReminders extends Command
                 // One Mailable per attempt — see GcSenderFallback: a sender
                 // rejection of the GC's own address is retried once from the
                 // financing mailbox.
-                $sendReminder = function (?array $from) use ($log, $processNumber, $firstHolder, $subject, $messageId, $email) {
+                $buildReminder = function (?array $from, ?string $messageId) use ($log, $processNumber, $firstHolder, $subject) {
                     $mail = new ProcessDocumentsToBanksMail(
                         bankName: $log->recipient_name,
                         noteText: self::REMINDER_TEXT,
@@ -304,7 +304,11 @@ class SendDailyBankReminders extends Command
                     if ($from) {
                         $mail->from($from['address'], $from['name'])->replyTo($from['address'], $from['name']);
                     }
-                    Mail::to($email)->send($mail);
+
+                    return $mail;
+                };
+                $sendReminder = function (?array $from) use ($buildReminder, $messageId, $email) {
+                    Mail::to($email)->send($buildReminder($from, $messageId));
                 };
                 GcSenderFallback::send(
                     $senderEmail ? ['address' => $senderEmail, 'name' => $gc->name] : null,
@@ -312,6 +316,15 @@ class SendDailyBankReminders extends Command
                     ['proposal_id' => $proposal->id, 'email' => 'bank_daily_reminder', 'bank' => $log->recipient_name],
                 );
                 $sent++;
+
+                // LF-100188: cópias internas configuradas para o lembrete.
+                ProcessManagementController::sendBankEmailCopies(
+                    $proposal,
+                    'bank_daily_reminder',
+                    $email,
+                    fn () => $buildReminder(null, null),
+                    ['bank' => $log->recipient_name]
+                );
 
                 // Shared writer: never blocks a send that already happened,
                 // never swallows the failure either — this table is what the

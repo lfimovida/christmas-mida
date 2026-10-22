@@ -559,6 +559,8 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                             {groupedTypes[category].map((type) => {
                                                 const financeAlert = type.key === "mida_finance_alert";
                                                 const setting = settings[type.id] || {};
+                                                // LF-100188: o link de definir password é pessoal — sem cópias.
+                                                const noCopies = type.allows_copies === false;
                                                 return (
                                                     <div
                                                         key={type.id}
@@ -688,6 +690,22 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                     </div>
                                                                 )}
 
+                                                                {/* LF-100188: destinatário principal escolhido pelo envio */}
+                                                                {type.fixed_primary_recipient && (
+                                                                    <div className="rounded-lg border border-neutral-100 bg-neutral-50 p-3 text-sm text-neutral-800">
+                                                                        <p>
+                                                                            <span className="font-medium">Destinatário principal (fixo):</span>{" "}
+                                                                            {type.fixed_primary_recipient}.
+                                                                        </p>
+                                                                        <p className="mt-1 text-xs text-neutral-600">
+                                                                            {noCopies
+                                                                                ? "O email leva um link pessoal para definir a password, por isso não há cópias."
+                                                                                : "Os destinatários abaixo recebem uma cópia interna, em email separado."}
+                                                                        </p>
+                                                                    </div>
+                                                                )}
+
+                                                                {!noCopies && (<>
                                                                 {/* Recipient Type */}
                                                                 <div>
                                                                     <label className="block text-sm font-medium text-neutral-800 mb-2">
@@ -896,6 +914,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         </label>
                                                                     </div>
                                                                 )}
+                                                                </>)}
 
 
                                                                 {/* LF-1462 — o email da mensagem de WhatsApp do cliente pode
@@ -950,7 +969,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 </div>
 
                                                                 {/* LF-100473 — Gestora de Crédito atribuída ao processo (só financiamentos) */}
-                                                                {type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_/.test(type.key) && setting.user_related_field !== "form_email" && (
+                                                                {!noCopies && type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_/.test(type.key) && setting.user_related_field !== "form_email" && (
                                                                     <div className="border-t pt-4">
                                                                         <label className="flex items-start gap-3 cursor-pointer">
                                                                             <input

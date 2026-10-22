@@ -8394,8 +8394,8 @@ class ProcessManagementController extends Controller
         ?string $subjectOverride = null
     ): array {
         // Bank mail obeys Admin → Definições de Email like everything else. The
-        // recipients are not configurable there (they are the banks chosen on
-        // the process), but the switch is.
+        // banks themselves are chosen on the process; the page holds the switch
+        // and who gets an internal copy (LF-100188, sendBankEmailCopies()).
         if (!\App\Services\EmailNotificationService::isEnabled('documents_sent_to_bank')) {
             // Nothing will go out, so the parked files have no future.
             self::deleteBankEmailAttachments($attachments);
@@ -8517,7 +8517,7 @@ class ProcessManagementController extends Controller
                 // more from the financing mailbox (and logs whose mailbox to
                 // fix) — a sent Mailable keeps the first attempt's recipients
                 // and Message-ID callback, so it cannot be reused.
-                $sendToBank = function (?array $from) use ($r, $note, $processNumber, $clientName, $zip, $alreadySentDocuments, $resolvedAttachments, $subject, $messageId) {
+                $buildMail = function (?array $from, ?string $messageId) use ($r, $note, $processNumber, $clientName, $zip, $alreadySentDocuments, $resolvedAttachments, $subject) {
                     $mail = new \App\Mail\ProcessDocumentsToBanksMail(
                         bankName: $r['bank_name'],
                         noteText: $note,
@@ -8534,7 +8534,11 @@ class ProcessManagementController extends Controller
                     if ($from) {
                         $mail->from($from['address'], $from['name'])->replyTo($from['address'], $from['name']);
                     }
-                    \Illuminate\Support\Facades\Mail::to($r['email'])->send($mail);
+
+                    return $mail;
+                };
+                $sendToBank = function (?array $from) use ($r, $buildMail, $messageId) {
+                    \Illuminate\Support\Facades\Mail::to($r['email'])->send($buildMail($from, $messageId));
                 };
                 \App\Support\GcSenderFallback::send(
                     $senderEmail ? ['address' => $senderEmail, 'name' => $gc->name] : null,
@@ -8542,6 +8546,16 @@ class ProcessManagementController extends Controller
                     ['proposal_id' => $proposal->id, 'email' => 'documents_sent_to_bank', 'bank' => $r['bank_name']],
                 );
                 $sent[] = $r['bank_name'];
+
+                // LF-100188: as cópias internas que Admin → Definições de Email
+                // pedir para este tipo (por omissão, nenhuma).
+                self::sendBankEmailCopies(
+                    $proposal,
+                    'documents_sent_to_bank',
+                    $r['email'],
+                    fn () => $buildMail(null, null),
+                    ['bank' => $r['bank_name']]
+                );
 
                 self::logBankEmail($proposal, [
                     'recipient_email' => $r['email'],
@@ -8739,6 +8753,37 @@ class ProcessManagementController extends Controller
         return 'O servidor de email rejeitou o remetente ' . $senderEmail
             . ' — a mailbox da Gestora não existe ou está inválida. '
             . 'Corrige o email da Gestora (ou cria a mailbox) e tenta de novo.';
+    }
+
+    /**
+     * LF-100188 — cópias internas de um email a um banco. O banco é o
+     * destinatário principal e é escolhido no processo; quem recebe cópia é o
+     * que Admin → Definições de Email configura para o tipo ($typeKey), lido
+     * por EmailNotificationService::copyRecipients(). Cada cópia é um email
+     * próprio, sem o Message-ID de correlação (é o do banco que uma resposta
+     * cita) e do remetente por omissão. Uma cópia que falhe fica no log e não
+     * mexe no estado do banco: o banco recebeu.
+     *
+     * @param  callable(): \Illuminate\Mail\Mailable  $build  um Mailable novo por cópia
+     * @return int quantas cópias saíram
+     */
+    public static function sendBankEmailCopies(Proposal $proposal, string $typeKey, string $bankEmail, callable $build, array $context = []): int
+    {
+        $sent = 0;
+        foreach (\App\Services\EmailNotificationService::copyRecipients($typeKey, $proposal, [$bankEmail]) as $copy) {
+            try {
+                \Illuminate\Support\Facades\Mail::to($copy['email'])->send($build());
+                $sent++;
+            } catch (\Throwable $e) {
+                Log::warning('Falha ao enviar cópia interna de email ao banco', $context + [
+                    'proposal_id' => $proposal->id,
+                    'email'       => $typeKey,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $sent;
     }
 
     /**
@@ -10910,7 +10955,11 @@ class ProcessManagementController extends Controller
             // user_related = criador) APENAS nesta chamada (em memória; não é
             // gravado na config) e ficamos só com funções + emails específicos.
             $wantSuperior = (bool) $reportSetting->include_supervisor;
-            $wantConsultant = !empty($reportSetting->user_related_field)
+            // LF-100188: só nos tipos de destinatário que lêem o campo — com
+            // «Por Funções» ou «Por Emails Específicos» a página esconde-o, e um
+            // valor antigo lá gravado não pode juntar uma cópia que não se vê.
+            $wantConsultant = in_array($reportSetting->recipient_type, ['user_related', 'mixed'], true)
+                && !empty($reportSetting->user_related_field)
                 && $reportSetting->user_related_field !== 'form_email';
             $origSupervisor = $reportSetting->include_supervisor;
             $origField = $reportSetting->user_related_field;
