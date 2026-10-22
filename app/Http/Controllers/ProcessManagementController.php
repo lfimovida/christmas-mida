@@ -596,7 +596,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canEditProposal($proposal, 'edit_holder')) {
             abort(403, 'Não tens permissão para esta acção nesta proposta.');
         }
@@ -700,7 +700,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canEditProposal($proposal, 'edit_holder')) {
             abort(403, 'Não tens permissão para esta acção nesta proposta.');
         }
@@ -1040,7 +1040,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
         }
@@ -1155,7 +1155,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode reenviar a devolução.');
         }
@@ -1214,7 +1214,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode pedir os documentos do imóvel.');
         }
@@ -1251,7 +1251,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode enviar lembretes ao cliente.');
         }
@@ -1289,7 +1289,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode marcar a avaliação.');
         }
@@ -1328,7 +1328,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode carregar documentos do imóvel.');
         }
@@ -1370,7 +1370,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode enviar lembretes ao cliente.');
         }
@@ -1550,7 +1550,7 @@ class ProcessManagementController extends Controller
     public function approveSelectedDocs(Request $request, $proposalId)
     {
         $this->checkAccess();
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
         }
@@ -1579,7 +1579,7 @@ class ProcessManagementController extends Controller
     public function rejectSelectedDocs(Request $request, $proposalId)
     {
         $this->checkAccess();
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
         }
