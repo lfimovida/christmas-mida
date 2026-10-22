@@ -49,7 +49,7 @@ class PolicyController extends Controller
         
         // Only CEO can delete
         if ($user_role !== 'CEO') {
-            abort(403, 'Only CEO can delete policies');
+            abort(403, 'Apenas o CEO pode eliminar apólices.');
         }
 
         try {
@@ -147,7 +147,7 @@ class PolicyController extends Controller
         
         // Only AdministrativeCoordinator and CEO can cancel
         if (!in_array($user_role, ['AdministrativeCoordinator', 'CEO'])) {
-            abort(403, 'Only administrative coordinators and CEO can cancel policies');
+            abort(403, 'Apenas os Coordenadores Administrativos e o CEO podem cancelar apólices.');
         }
 
         try {
@@ -264,7 +264,7 @@ class PolicyController extends Controller
         
         // Only AdministrativeCoordinator and CEO can reactivate
         if (!in_array($user_role, ['AdministrativeCoordinator', 'CEO'])) {
-            abort(403, 'Only administrative coordinators and CEO can reactivate policies');
+            abort(403, 'Apenas os Coordenadores Administrativos e o CEO podem reativar apólices.');
         }
 
         try {

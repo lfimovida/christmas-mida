@@ -38,7 +38,7 @@ use Tests\TestCase;
  * Continua a valer a pena corrigir, por um motivo concreto: nesta rota a Policy
  * é criada ANTES do $proposal->save(), por isso o 500 deixava uma APÓLICE ÓRFÃ
  * — a proposta não avançava de estado e todas as tentativas seguintes batiam em
- * `abort(403, 'Cannot edit proposal that already has a policy')`, encravando o
+ * `abort(403, 'Não é possível editar uma proposta que já tem apólice.')`, encravando o
  * processo definitivamente. Esse cenário é real e é a razão mais forte para o
  * fix. A transação acrescentada ao método fecha a janela inteira, não só esta
  * leitura.

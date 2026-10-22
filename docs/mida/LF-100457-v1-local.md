@@ -8,7 +8,7 @@
 - Só publica uma resposta `how_to/high` com cobertura integral, informação suficiente, citação verificada e ausência de riscos, contradições ou necessidade humana. Semelhança semântica não comprova uma solução.
 - Sem cobertura integral ou perante falha, encaminha para humano; não publica uma solução parcial ou especulativa. Pedidos técnicos, ações administrativas e dados privados de processos/clientes não são resolvidos automaticamente por este fluxo.
 - A resposta fica identificada como MIDA, com fonte separada, notificação ao autor e atualização da conversa enquanto o job está pendente.
-- Só o autor pode dar feedback: **Resolveu** regista a escolha e passa a Resolvido, sem fechar; **Não resolveu** passa a Em análise, conserva resposta/histórico e notifica o suporte. Duarte pode continuar o atendimento normalmente.
+- Só o autor pode dar feedback: **Resolveu** regista a escolha e passa a Resolvido, sem fechar; **Não resolveu** conserva estado, atribuição e resposta/histórico e notifica o suporte (decisão de 22/10, MED-1). Duarte pode continuar o atendimento normalmente.
 
 ## Segurança e robustez
 

@@ -407,6 +407,22 @@ class ProcessTimelineClientEmailTest extends TestCase
         $this->assertSame(ProcessClientEmail::VIA_PLATFORM, ProcessClientEmail::sole()->sent_via);
     }
 
+    /** Validation of #616: «busy» is a few seconds, not the hour; the warning must not send her away for an hour. */
+    public function test_a_mailbox_login_skipped_because_the_server_was_busy_says_so_not_the_hour(): void
+    {
+        $p = $this->process();
+        $this->connectMailbox($this->gc, 'Segredo123');
+        $this->scriptedMailbox([new \App\Mail\Transport\MailLoginsExhausted(busy: true), new \App\Mail\Transport\MailLoginsExhausted(busy: true)]);
+
+        $res = $this->send($this->gc, $p)->assertOk()->assertJson(['via' => 'platform']);
+        $warning = (string) $res->json('warning');
+        $this->assertStringContainsString('não foi usada (servidor de email ocupado; tenta de novo dentro de instantes)', $warning);
+        $this->assertStringNotContainsString('nesta hora', $warning);
+        $this->assertStringNotContainsString('Volta a ligar a caixa', $warning, 'her password was not refused');
+        $this->assertStringContainsString('pela plataforma para Joana Martins e Pedro Martins', $warning);
+        Mail::assertSent(ProcessClientEmailMail::class, 2);
+    }
+
     public function test_a_non_auth_mailbox_error_fails_the_send_and_never_falls_back_to_the_platform(): void
     {
         $p = $this->process();

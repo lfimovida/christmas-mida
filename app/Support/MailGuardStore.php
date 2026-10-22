@@ -25,6 +25,15 @@ use Illuminate\Support\Facades\DB;
  * DatabaseLock (a row in `mail_guard_locks`, taken by INSERT on its primary
  * key). Expired rows are deleted by mail-guard:prune (daily).
  *
+ * Validation of #616: on the default connection every login (not only a
+ * refusal) wrote inside whatever transaction the request had open (e.g. a
+ * notification sent inside DB::beginTransaction): the guard's rows stayed
+ * locked until that commit, so every other process's mail login waited on
+ * InnoDB (up to innodb_lock_wait_timeout, not LOCK_WAIT_SECONDS), and a
+ * rollback took a counted refusal with it. The store therefore runs on a
+ * connection of its own, CONNECTION, a copy of the default one: its writes
+ * commit at once.
+ *
  * The tests use an array driver for this store (tests/TestCase.php) except
  * MailGuardStoreTest, which runs it on the real tables.
  */
@@ -36,9 +45,26 @@ final class MailGuardStore
 
     public const LOCK_TABLE = 'mail_guard_locks';
 
+    /** The store's own database connection (config/cache.php), defined at first use. */
+    public const CONNECTION = 'mail_guard';
+
     public static function cache(): Repository
     {
+        self::defineConnection();
+
         return Cache::store(self::NAME);
+    }
+
+    /** CONNECTION as a copy of the default connection, unless it is configured already. */
+    public static function defineConnection(): void
+    {
+        if (config('database.connections.' . self::CONNECTION) !== null) {
+            return;
+        }
+        $default = config('database.connections.' . config('database.default'));
+        if (is_array($default)) {
+            config(['database.connections.' . self::CONNECTION => $default]);
+        }
     }
 
     /**
@@ -50,6 +76,7 @@ final class MailGuardStore
         if (config('cache.stores.' . self::NAME . '.driver') !== 'database') {
             return 0;
         }
+        self::defineConnection();
         $connection = DB::connection(config('cache.stores.' . self::NAME . '.connection'));
         $now = now()->getTimestamp();
 

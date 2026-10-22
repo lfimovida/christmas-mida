@@ -28,6 +28,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use ReflectionMethod;
 use Tests\TestCase;
 
@@ -157,9 +158,54 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $this->assertSame(0, $this->provider->calls);
         Queue::pushed(AnalyzeSupportTicket::class)->first()->handle(app(MidaAutomaticTicketSupport::class));
         $this->assertSame('escalated', $ticket->fresh()->mida_automation['state']);
-        $this->assertSame(SupportTicket::STATUS_IN_REVIEW, $ticket->fresh()->status);
+        $this->assertSame(SupportTicket::STATUS_OPEN, $ticket->fresh()->status);
         Notification::assertSentTo($this->manager, SupportTicketSiteAlertNotification::class,
             fn ($n) => $n->event === SupportTicketSiteAlertNotification::ESCALATED);
+    }
+
+    public static function automaticStateCases(): iterable
+    {
+        foreach ([SupportTicket::STATUS_OPEN, SupportTicket::STATUS_IN_REVIEW] as $status) {
+            foreach ([false, true] as $assigned) {
+                foreach ([false, true] as $inform) {
+                    foreach (['answer', 'escalation', 'failure'] as $path) {
+                        yield implode('-', [$status, (int) $assigned, (int) $inform, $path]) => [$status, $assigned, $inform, $path];
+                    }
+                }
+            }
+        }
+    }
+
+    #[DataProvider('automaticStateCases')]
+    public function test_automatic_processing_preserves_status_and_assignment(string $status, bool $assigned, bool $inform, string $path): void
+    {
+        config(['mida_ticket_support.inform_escalation' => $inform]);
+        if ($path === 'escalation') {
+            $this->manual->shouldReceive('search')->andReturn([]);
+        }
+        $ticket = $this->ticket(['status' => $status, 'assigned_to' => $assigned ? $this->manager->id : null]);
+        $original = $ticket->only(['status', 'assigned_to', 'resolved_at', 'closed_at']);
+        $support = app(MidaAutomaticTicketSupport::class);
+        $support->schedule($ticket);
+        $fingerprint = $ticket->fresh()->mida_automation['fingerprint'];
+        $this->assertSame($original, $ticket->fresh()->only(array_keys($original)));
+        $support->process($ticket->id, $fingerprint, $path === 'failure');
+        $ticket->refresh();
+        $this->assertSame($original, $ticket->only(array_keys($original)));
+        $this->assertSame($path === 'answer' ? 'answered' : 'escalated', $ticket->mida_automation['state']);
+        $this->assertSame($status, $ticket->mida_automation['provenance']['status_from']);
+        $this->assertSame($status, $ticket->mida_automation['provenance']['status_to']);
+        foreach ($ticket->comments as $comment) {
+            $this->assertNull($comment->status_from);
+            $this->assertNull($comment->status_to);
+        }
+        if ($path !== 'answer') {
+            Notification::assertSentTo($this->manager, SupportTicketSiteAlertNotification::class,
+                fn ($n) => $n->event === SupportTicketSiteAlertNotification::ESCALATED);
+        }
+        $support->process($ticket->id, $fingerprint);
+        $this->assertSame($original, $ticket->fresh()->only(array_keys($original)));
+        $this->assertSame($path === 'answer' || $inform ? 1 : 0, $ticket->comments()->count());
     }
 
     public function test_unassigned_escalation_is_visible_in_manager_queue_and_keeps_reason(): void
@@ -254,7 +300,7 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $support->process($ticket->id, $ticket->fresh()->mida_automation['fingerprint']);
         $ticket->refresh();
         $this->assertSame('escalated', $ticket->mida_automation['state']);
-        $this->assertSame(SupportTicket::STATUS_IN_REVIEW, $ticket->status);
+        $this->assertSame(SupportTicket::STATUS_OPEN, $ticket->status);
         $this->assertSame(1, $ticket->comments()->count());
         $this->assertStringContainsString('necessita', $ticket->comments()->first()->body);
     }
@@ -545,6 +591,8 @@ class MidaAutomaticTicketSupportTest extends TestCase
             'description' => 'Como guardo uma alteração?'])->assertRedirect();
         $ticket = SupportTicket::firstOrFail();
         $this->assertSame('escalated', $ticket->mida_automation['state']);
+        $this->assertSame(SupportTicket::STATUS_OPEN, $ticket->status);
+        $this->assertNull($ticket->assigned_to);
         $this->assertSame(0, $this->provider->calls);
         $this->assertSame(0, $ticket->comments()->count());
     }
@@ -672,16 +720,29 @@ class MidaAutomaticTicketSupportTest extends TestCase
             ->where('comments.0.can_feedback', false)->where('comments.0.feedback', 'resolved'));
     }
 
-    public function test_unresolved_feedback_hands_off_once_and_manager_can_continue(): void
+    public static function humanHandoffCases(): iterable
+    {
+        foreach ([SupportTicket::STATUS_OPEN, SupportTicket::STATUS_IN_REVIEW] as $status) {
+            foreach ([false, true] as $assigned) {
+                yield $status.'-'.(int) $assigned => [$status, $assigned];
+            }
+        }
+    }
+
+    #[DataProvider('humanHandoffCases')]
+    public function test_unresolved_feedback_hands_off_once_and_manager_can_continue(string $status, bool $assigned): void
     {
         Notification::swap(new \Illuminate\Notifications\ChannelManager($this->app));
-        $ticket = $this->ticket();
+        $ticket = $this->ticket(['status' => $status, 'assigned_to' => $assigned ? $this->manager->id : null]);
+        $originalState = $ticket->only(['status', 'assigned_to', 'resolved_at', 'closed_at']);
         $this->runAutomatic($ticket);
         $original = $ticket->comments()->first();
         $payload = ['comment_id' => $original->id, 'feedback' => 'unresolved'];
         $this->actingAs($this->author)->post(route('tickets.mida-feedback', $ticket), $payload)->assertRedirect();
         $ticket->refresh();
-        $this->assertSame(SupportTicket::STATUS_IN_REVIEW, $ticket->status);
+        $this->assertSame($originalState, $ticket->only(array_keys($originalState)));
+        $this->assertNull($ticket->comments()->latest('id')->first()->status_from);
+        $this->assertNull($ticket->comments()->latest('id')->first()->status_to);
         $this->assertSame('escalated', $ticket->mida_automation['state']);
         $this->assertSame('author_unresolved', $ticket->mida_automation['reason']);
         $this->assertSame(1, $this->manager->notifications()->count());
@@ -690,6 +751,7 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $support = app(MidaAutomaticTicketSupport::class);
         $support->schedule($ticket->fresh());
         $support->process($ticket->id, $ticket->mida_automation['fingerprint']);
+        $this->assertSame($originalState, $ticket->fresh()->only(array_keys($originalState)));
         $this->assertSame(1, $this->provider->calls);
         $this->assertSame(2, $ticket->comments()->count());
         $this->assertSame($original->body, $original->fresh()->body);

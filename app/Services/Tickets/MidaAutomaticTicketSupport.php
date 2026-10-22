@@ -126,9 +126,6 @@ class MidaAutomaticTicketSupport
                 $key = hash('sha256', 'mida-ticket:'.$id.':'.$fingerprint);
                 $answer = $draft['status'] === 'suggested';
                 $from = $ticket->status;
-                if (! $answer && $from === SupportTicket::STATUS_OPEN) {
-                    $ticket->status = SupportTicket::STATUS_IN_REVIEW;
-                }
                 $provenance = ['kind' => $answer ? 'answer' : 'escalation', 'fingerprint' => $fingerprint,
                     'rule_id' => null, 'classification' => $draft['classification'],
                     'status_from' => $from, 'status_to' => $ticket->status,
@@ -141,8 +138,7 @@ class MidaAutomaticTicketSupport
                     $comment->forceFill(['support_ticket_id' => $id, 'user_id' => null, 'mida_key' => $key,
                         'mida_provenance' => $provenance, 'body' => $answer ? $draft['body']
                             : 'O seu pedido necessita de análise pela equipa de suporte. A equipa irá continuar a análise.',
-                        'status_from' => ! $answer && $from !== $ticket->status ? $from : null,
-                        'status_to' => ! $answer && $from !== $ticket->status ? $ticket->status : null])->save();
+                        'status_from' => null, 'status_to' => null])->save();
                 }
                 $ticket->forceFill(['mida_automation' => ['state' => $answer ? 'answered' : 'escalated',
                     'fingerprint' => $fingerprint, 'reason' => $draft['reason'], 'explanation' => $answer

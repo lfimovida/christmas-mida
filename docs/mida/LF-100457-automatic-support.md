@@ -71,7 +71,7 @@ O corpo é composto em português com o texto literal do artigo vivo e a fonte.
 Não se aceita prosa livre do modelo, não se inventam procedimentos nem se afirma
 ter corrigido um bug. O ticket continua aberto; a MIDA nunca o fecha ou resolve.
 A proveniência guarda regra, versões das fontes, classificação, fingerprint,
-hash da resposta e transição de estado. A resposta e auditoria são gravadas na
+hash da resposta e estado observado (origem e destino iguais). A resposta e auditoria são gravadas na
 mesma transação, com lock da linha do ticket e chave única de idempotência.
 
 As notificações automáticas são **apenas no sino**, com IDs determinísticos
@@ -86,13 +86,16 @@ Falta de informação, bug/investigação, segurança/privacidade, impacto relev
 ação não autorizada, contradição/desatualização, baixa confiança, regra ausente
 ou falha do modelo/ferramentas encaminham para suporte humano.
 
-O job usa o estado já existente `aberto → em_analise`, mantendo a atribuição.
+Decisão do André de 22/10/2026 (MED-1 resolvida): a MIDA preserva sempre o estado
+e a atribuição, tanto na resposta como no escalamento e nos retries. O feedback
+«não resolveu» também encaminha sem mudar estado/atribuição. A confirmação
+explícita «resolveu» pelo autor continua a ser uma ação humana.
 O motivo e a proveniência ficam na auditoria `mida_automation`. A lista e detalhe
 mostram «Suporte humano necessário» com motivo, independentemente da visibilidade
 do widget MIDA. O responsável atribuído, se ainda for gestor válido, recebe o
 evento `support_ticket_escalated`; sem responsável válido, recebem CEO/SuperAdmin.
 O evento abre o ticket através do fluxo existente do sino. A sincronização
-ProjectsTasks existente recolhe a mudança de estado; o job não executa ações
+ProjectsTasks existente mantém o seu fluxo normal; o job não executa ações
 administrativas ou consultas a processos.
 
 Se `MIDA_TICKET_INFORM_ESCALATION=true` também tiver sido aprovado, publica-se
@@ -194,12 +197,25 @@ Sem push, merge, deploy ou alterações de PRs. Meetings e LF-100059 fora do dif
    começar por um conjunto pequeno aprovado. Regras vazias encaminham tudo.
 3. Rever/aplicar migrations numa janela apropriada: conversão de engine pode
    bloquear DDL em tabelas grandes; `jobs`/`failed_jobs` já têm migration existente.
-4. Cache persistente partilhada e worker exclusivo da ligação/fila. Exemplo de
+4. **MED-2: requisito de deploy/ativação antes de ligar a flag.** Confirmar cache
+   persistente partilhada e worker exclusivo da ligação/fila, com consumo e
+   recuperação de falhas validados. Sem worker, os jobs ficam pendentes; a
+   existência da configuração da queue não assegura processamento. Exemplo de
    comando para operação futura, **não executado nesta tarefa**:
 
 ```text
 php artisan queue:work mida_tickets --queue=mida-tickets --timeout=240 --tries=3
 ```
+
+   Propõe-se um container worker separado, com a mesma imagem/release da aplicação
+   e acesso à mesma base/cache. Permite reinício, supervisão e escala independentes
+   do servidor HTTP e isola chamadas demoradas ao modelo. Deve suportar timeout
+   de 240 s (inferior a `retry_after=660`), encerramento gracioso, restart em cada
+   release e monitorização de backlog/failed_jobs. É apenas proposta: não se
+   implementa infraestrutura nem se provisiona produção nesta ronda.
+
+   Até validação operacional e autorização de ativação, manter
+   `MIDA_TICKET_AUTO_SUPPORT_ENABLED=false` por omissão e nos ambientes.
 
 5. Confirmar suporte a timeouts do worker, acompanhamento de falhas/backlog e
    comportamento sob falha de fila; preservar `QUEUE_CONNECTION=sync` global.

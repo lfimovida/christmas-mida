@@ -257,8 +257,10 @@ class SupportTicketController extends Controller
             }
             $resolved = $validated['feedback'] === 'resolved';
             $from = $ticket->status;
-            $ticket->status = $resolved ? SupportTicket::STATUS_RESOLVED : SupportTicket::STATUS_IN_REVIEW;
-            $ticket->resolved_at = $resolved ? now() : null;
+            if ($resolved) {
+                $ticket->status = SupportTicket::STATUS_RESOLVED;
+                $ticket->resolved_at = now();
+            }
             $audit['feedback'] = ['value' => $validated['feedback'], 'comment_id' => $comment->id,
                 'user_id' => $user->id, 'created_at' => now()->toISOString()];
             if (! $resolved) {

@@ -17,8 +17,17 @@ use App\Models\User;
  */
 final class HomepageNavigationAccess
 {
+    /**
+     * LF-100353 (review of #651): Coordinator, NationalCoordinator and
+     * OperationsDirector reach the card through «Área Comercial»
+     * (TopLevel/CommercialResponsibilities). The first two own policies and
+     * already got the «Apólice em risco» bell with nowhere to click; the
+     * Operations Director sees the same area and already had the destination
+     * through the /painel shortcuts (DashboardObjectiveShortcuts).
+     */
     public const AT_RISK_POLICIES_ROLES = [
         'CEO', 'FinancialDirector', 'Consultant', 'JuniorDistrictDirector', 'TeamDirector',
+        'Coordinator', 'NationalCoordinator', 'OperationsDirector',
     ];
 
     public const PERSONAL_COMMISSIONS_ROLES = [

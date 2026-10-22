@@ -255,7 +255,7 @@ class ComissoesController extends Controller
         
         // Financial role and CEO can access
         if (! self::canOpenFinancial($user)) {
-            abort(403, 'Only financial role and CEO can access this page');
+            abort(403, 'Apenas a Direção Financeira e o CEO têm acesso a esta página.');
         }
 
         // Get filters from request
@@ -445,7 +445,7 @@ class ComissoesController extends Controller
 
         // Only CEO and Financial Director roles can access
         if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
-            abort(403, 'Only CEO and Financial Director roles can access this page');
+            abort(403, 'Apenas o CEO e a Direção Financeira têm acesso a esta página.');
         }
 
         // Get filters from request
@@ -581,7 +581,7 @@ class ComissoesController extends Controller
         $user = Auth::user();
 
         if (!$user->hasAnyRole(['CEO', 'FinancialDirector'])) {
-            abort(403, 'Only CEO and Financial Director roles can access this page');
+            abort(403, 'Apenas o CEO e a Direção Financeira têm acesso a esta página.');
         }
 
         $startDate = request()->get('start_date');

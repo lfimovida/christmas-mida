@@ -1,0 +1,13 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "pt.lfimovida.app",
+      "sha256_cert_fingerprints": [
+        "CA:21:5B:5F:44:C0:6A:A8:75:D4:C4:01:09:9E:EA:B6:0B:34:94:65:3D:F1:1E:24:4A:7F:68:86:18:2D:1D:F9",
+        "AF:AB:A8:3A:29:EC:65:B8:73:11:9E:7F:E8:46:53:D3:60:27:D8:F6:D9:95:CA:26:33:8B:7B:76:F1:AB:03:74"
+      ]
+    }
+  }
+]

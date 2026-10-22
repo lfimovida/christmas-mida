@@ -1238,7 +1238,7 @@ class MidaToolRegistry
             'total_matching' => $rows->count(),
             'results' => $rows->take($limit)->map(fn (array $r) => $this->atRiskRow($r, $showOwner))->values(),
             'note' => ClientContactVisibility::hidesClientIdentity($user)
-                ? 'Pesquisa sobre o snapshot da Real Vida, só por número de apólice'.($showOwner ? ' ou consultor' : '').': o cargo do utilizador não vê dados do cliente (nome, NIF, contacto).'
+                ? 'Pesquisa sobre o snapshot da Real Vida por número de apólice'.($showOwner ? ' ou consultor' : '').'; por nome do titular ou NIF só na carteira própria do utilizador: o cargo não vê dados dos clientes das outras carteiras (nome, NIF) nem o contacto de nenhum cliente.'
                 : 'Pesquisa sobre o snapshot da Real Vida (nome do titular, NIF ou número de apólice).',
         ]);
     }
@@ -2740,7 +2740,7 @@ class MidaToolRegistry
     private function clientHiddenNote(User $user): array
     {
         return ClientContactVisibility::hidesClientIdentity($user)
-            ? ['client_data' => 'O cargo do utilizador não vê dados do cliente (nome, NIF, contacto): o titular não é indicado.']
+            ? ['client_data' => 'O cargo do utilizador não vê dados dos clientes das outras carteiras (nome, NIF) nem o contacto de nenhum cliente: nessas apólices o titular não é indicado. Nas apólices de que o próprio utilizador é o consultor o titular vem indicado.']
             : [];
     }
 

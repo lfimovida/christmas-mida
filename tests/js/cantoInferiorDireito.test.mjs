@@ -384,6 +384,70 @@ for (const { largura, altura, personalizar, piso, historico = false, conversas =
     });
 }
 
+// ---------------------------------------------------------------------------
+// 3. Sheet da Mida SEM o aviso de cookies (LF-100368)
+// ---------------------------------------------------------------------------
+//
+// Antes, o piso das mensagens e o cabeçalho que cede só valiam sob
+// `html.lf-cookie-notice-open`. A 844×390 sem aviso o compositor ficava a 4 px
+// do fundo da Sheet e as mensagens só tinham o padding (32 px).
+
+function medirSheetSemAviso(page) {
+    return page.evaluate((COMPOSITOR) => {
+        const ta = document.querySelector(COMPOSITOR);
+        const sheet = ta.closest('[role="dialog"]');
+        const mensagens = ta.closest('form').previousElementSibling;
+        const titulo = sheet.querySelector('h2');
+        const s = sheet.getBoundingClientRect();
+        const t = ta.getBoundingClientRect();
+        return {
+            avisoPresente: !!document.querySelector('[role="dialog"][aria-labelledby="cookie-consent-title"]'),
+            marcaNoHtml: document.documentElement.classList.contains('lf-cookie-notice-open'),
+            sheetAltura: s.height,
+            sheetFundo: s.bottom,
+            mensagens: mensagens.getBoundingClientRect().height,
+            tituloFundo: titulo.getBoundingClientRect().bottom,
+            cabecalhoFundo: titulo.closest('.lf-shrink-above-cookies').getBoundingClientRect().bottom,
+            caixaTopo: t.top,
+            caixaFundo: t.bottom,
+        };
+    }, COMPOSITOR);
+}
+
+// 390×844 já passava antes (há espaço de sobra): fica como guarda de regressão.
+for (const [largura, altura] of [[844, 390], [1280, 520], [390, 844]]) {
+    await test(`${largura}×${altura} sem aviso: a Sheet da Mida guarda ≥ 40 % para mensagens, o compositor cabe e «+ Nova conversa» fica clicável`, async () => {
+        const page = await abrir(largura, altura, { semAviso: true });
+        await abrirSheet(page, false);
+        const m = await medirSheetSemAviso(page);
+        console.log(
+            `     sheet altura ${Math.round(m.sheetAltura)} / mensagens ${Math.round(m.mensagens)} (${Math.round((100 * m.mensagens) / m.sheetAltura)} %) / ` +
+                `compositor ${Math.round(m.caixaTopo)}–${Math.round(m.caixaFundo)}`,
+        );
+
+        // Âncora: o estado é mesmo «sem aviso».
+        assert.strictEqual(m.avisoPresente, false, 'o aviso de cookies foi fechado');
+        assert.strictEqual(m.marcaNoHtml, false, 'html sem lf-cookie-notice-open');
+
+        assert.ok(m.mensagens >= 0.4 * m.sheetAltura - 1, `a área de mensagens tem ${m.mensagens} px de uma Sheet de ${m.sheetAltura} (< 40 %)`);
+        assert.ok(m.tituloFundo <= m.cabecalhoFundo + 0.5, 'a linha do título (e o fecho) não é cortada');
+        assert.ok(m.caixaTopo >= 0 && m.caixaFundo <= m.sheetFundo - 8, `o compositor tem de ficar a ≥ 8 px do fundo da Sheet (fundo ${m.caixaFundo} vs ${m.sheetFundo})`);
+
+        // Revisão: o cabeçalho que cede não pode esconder «+ Nova conversa»
+        // (vem depois do avatar): a 844×390 o cabeçalho acabava a 169 e o botão
+        // estava a 269.
+        const nova = page.getByRole('button', { name: '+ Nova conversa' });
+        await nova.waitFor();
+        const caixa = await nova.boundingBox();
+        assert.ok(caixa, '«+ Nova conversa» está no DOM e visível');
+        assert.ok(caixa.y >= 0 && caixa.y + caixa.height <= m.sheetFundo, `«+ Nova conversa» fica dentro da Sheet (${caixa.y}–${caixa.y + caixa.height} vs ${m.sheetFundo})`);
+        assert.ok(caixa.y + caixa.height <= m.cabecalhoFundo + 0.5, `«+ Nova conversa» não é cortado pelo cabeçalho (fundo ${caixa.y + caixa.height} vs cabeçalho ${m.cabecalhoFundo})`);
+        await nova.click({ trial: true, timeout: 2000 }); // visível, estável, a receber eventos
+
+        await page.close();
+    });
+}
+
 await browser.close();
 servidor.close();
 

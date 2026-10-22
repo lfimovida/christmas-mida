@@ -27,11 +27,29 @@ export const ROLE_HIDES_CLIENT = "O seu cargo não vê dados do cliente";
 const ROLE_HIDES_CLIENT_TITLE =
     "O seu cargo acompanha a produção da rede, mas não tem acesso ao nome, NIF nem contacto do cliente.";
 
-// O servidor só pesquisa pelo que o cargo pode ver: sem cliente/NIF para quem
-// não vê o cliente, sem consultor para quem só vê a própria carteira.
+// LF-100353 — um Coordenador dono da apólice vê o nome do SEU cliente, mas o
+// contacto continua fora do cargo. Frase própria para essa linha: a de cima
+// diria que o nome também lhe está vedado.
+export const ROLE_HIDES_CONTACT = "O seu cargo não vê o contacto do cliente";
+const ROLE_HIDES_CONTACT_TITLE =
+    "Vê o nome dos clientes da sua própria carteira, mas o seu cargo não tem acesso ao contacto do cliente.";
+
+// LF-100353 — o servidor decide linha a linha (pelo dono da apólice) e diz-o em
+// client_identity_hidden; sem o campo, vale o do cargo.
+export function rowHidesClient(row, clientDataHidden) {
+    return typeof row?.client_identity_hidden === "boolean" ? row.client_identity_hidden : Boolean(clientDataHidden);
+}
+
+// The server only searches what the role can see: no consultant for whoever
+// only sees their own book; client name/NIF only inside the viewer's own book
+// when the role hides other people's clients (LF-100353, review of #651: the
+// old text said "Apólice ou consultor..." to a coordinator whose own clients
+// the search already matched by name and NIF).
 export function searchPlaceholder(showOwner, clientDataHidden) {
     if (clientDataHidden) {
-        return showOwner ? "Apólice ou consultor..." : "Apólice...";
+        return showOwner
+            ? "Apólice, consultor ou cliente/NIF da sua carteira..."
+            : "Apólice ou cliente/NIF da sua carteira...";
     }
     return showOwner ? "Apólice, cliente, NIF ou consultor..." : "Apólice, cliente ou NIF...";
 }
@@ -375,7 +393,13 @@ export default function AtRisk({
                                 // The <dl> below reads as a run of numbers to a
                                 // screen reader, so the button states its own name.
                                 aria-label={`${card.label}: ${fmtNumber(card.policies)} apólices, ${fmtNumber(card.receipts)} recibos, ${fmtMoney(card.amount)}`}
-                                className={`text-left p-4 rounded-full border transition ${
+                                // Review of #651 (F5): LF-100369's palette pass turned
+                                // rounded-xl into rounded-full here, which made the five
+                                // report cards ovals with their text and badges spilling
+                                // past the curve. Cards keep the card radius (rounded-2xl,
+                                // the page container and the dashboard cards); pills are
+                                // for inputs and badges.
+                                className={`text-left p-4 rounded-2xl border transition ${
                                     isActive ? "border-primary ring-2 ring-primary/30" : "border-neutral-100 hover:border-neutral-200"
                                 } ${style.bg} ${loadingCard === key ? "opacity-60" : ""}`}
                             >
@@ -613,7 +637,7 @@ export default function AtRisk({
                                         <td className="p-2 border">
                                             {/* Do not invent a name: "Cliente (NIF …)"
                                                 in italics passed for a real one. */}
-                                            {clientDataHidden ? (
+                                            {rowHidesClient(p, clientDataHidden) ? (
                                                 // LF-100324 — o nome nem chega ao browser; dizer
                                                 // «não disponível» sugeria que faltava na Real Vida.
                                                 <span className="text-neutral-600 italic">{ANONYMOUS_CLIENT}</span>
@@ -635,9 +659,9 @@ export default function AtRisk({
                                                 // numa linha em atraso não fazia sentido.
                                                 <span
                                                     className="text-neutral-600 italic font-sans"
-                                                    title={ROLE_HIDES_CLIENT_TITLE}
+                                                    title={rowHidesClient(p, clientDataHidden) ? ROLE_HIDES_CLIENT_TITLE : ROLE_HIDES_CONTACT_TITLE}
                                                 >
-                                                    {ROLE_HIDES_CLIENT}
+                                                    {rowHidesClient(p, clientDataHidden) ? ROLE_HIDES_CLIENT : ROLE_HIDES_CONTACT}
                                                 </span>
                                             ) : p.client_contact_withheld ? (
                                                 // LF-100307 — escondido pela regra: só há contacto
