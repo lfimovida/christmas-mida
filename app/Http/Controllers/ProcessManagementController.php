@@ -9688,9 +9688,10 @@ class ProcessManagementController extends Controller
      * NOSSA — é o que autoriza o handler de erros a mostrá-la ao utilizador.
      *
      * A passagem da mensagem é por ADESÃO e não por omissão: o handler apanha
-     * todos os 403 da aplicação, e 51 das 118 mensagens distintas de `abort(403,
-     * …)` ainda estão em inglês (LF-100226). Sem o cabeçalho, uma dessas
-     * chegava a um ecrã pt-PT — e era o contrário do que esta mudança quer.
+     * todos os 403 da aplicação, e as mensagens de `abort(403, …)` eram 51 de
+     * 118 em inglês até ao LF-100226 (hoje estão em pt-PT). Sem o cabeçalho,
+     * uma mensagem não decidida chegava ao ecrã — o contrário do que esta
+     * mudança quer.
      * Assim, uma mensagem só chega ao utilizador quando quem a escreveu o
      * decidiu.
      */

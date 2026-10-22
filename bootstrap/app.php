@@ -330,9 +330,10 @@ return Application::configure(basePath: dirname(__DIR__))
                 //
                 // Mas por ADESÃO, não por omissão: quem escreve a recusa marca-a
                 // com o cabeçalho `X-Refusal-Reason`. O handler apanha TODOS os
-                // 403 da aplicação, e 51 das 118 mensagens distintas de
-                // `abort(403, …)` ainda estão em inglês (LF-100226) — deixar
-                // passar qualquer uma punha inglês num ecrã pt-PT, que é o
+                // 403 da aplicação, e as mensagens de `abort(403, …)` eram
+                // 51 de 118 em inglês até ao LF-100226 (hoje estão em pt-PT, com um
+                // teste-guarda) — deixar passar qualquer uma sem decisão de quem a
+                // escreve punha texto não revisto num ecrã, que é o
                 // contrário do que esta mudança quer. A classe exata é o segundo
                 // cinto: o `abort()` do Laravel lança um HttpException
                 // exatamente desta classe, e as bibliotecas lançam subclasses

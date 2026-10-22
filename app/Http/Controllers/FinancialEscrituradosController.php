@@ -28,7 +28,7 @@ class FinancialEscrituradosController extends Controller
         
         // Only FinancialDirector can access
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Apenas a Direção Financeira tem acesso a esta página.');
+            abort(403, 'Apenas a Direção Financeira e o CEO têm acesso a esta página.');
         }
 
         // Get proposals with stage 'Escriturado' that don't have a Funding record yet
@@ -128,7 +128,7 @@ class FinancialEscrituradosController extends Controller
         
         // Only FinancialDirector can access
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Apenas a Direção Financeira pode executar esta ação.');
+            abort(403, 'Apenas a Direção Financeira e o CEO podem executar esta ação.');
         }
 
         $validated = $request->validate([
