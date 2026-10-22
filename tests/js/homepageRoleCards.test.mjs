@@ -44,10 +44,10 @@ const STUBS = {
     'Components/Homepage/ResponsibilityButton': resolve(here, 'stubs/ResponsibilityButtonStub.jsx'),
 };
 
-async function render(page, role, routeAccess) {
+async function render(page, role, routeAccess, props = {}) {
     const Component = await loadComponent(`Pages/${page}.jsx`, { inertiaStub: INERTIA_STUB, replaceModules: STUBS });
     const auth = { user: { id: 1, roles: [role], can_access_insurance: true } };
-    globalThis.__lfPageProps = { errors: {}, auth, routeAccess };
+    globalThis.__lfPageProps = { errors: {}, auth, routeAccess, ...props };
     return drawnRoutes(renderPage(Component, { auth, userRole: role }));
 }
 
@@ -64,7 +64,7 @@ test('o ficheiro cobre uma página inicial por papel e todas as páginas Homepag
 
 for (const [role, spec] of Object.entries(fixture)) {
     test(`${role}: com o routeAccess do servidor a página ${spec.page} desenha exatamente as rotas do ficheiro`, async () => {
-        const routes = await render(spec.page, role, spec.routeAccess);
+        const routes = await render(spec.page, role, spec.routeAccess, spec.props);
         // O 3D Designer não recebe cartão nenhum (RestrictVisualDesigner): é o
         // único que pode sair vazio — e só com o routeAccess todo a false.
         if (Object.values(spec.routeAccess).some(Boolean)) assert.ok(routes.length > 0, 'nenhum cartão desenhado');
@@ -79,21 +79,21 @@ const REM = fixture.RealEstateManager;
 
 test('RealEstateManager: os três cartões do Imobiliário vêm de routeAccess.housingManagement', async () => {
     // Âncora: com true estão lá os três.
-    const on = await render(REM.page, 'RealEstateManager', { ...REM.routeAccess, housingManagement: true });
+    const on = await render(REM.page, 'RealEstateManager', { ...REM.routeAccess, housingManagement: true }, REM.props);
     for (const r of HOUSING) assert.ok(on.includes(r), `${r} em falta com housingManagement=true`);
 
-    const off = await render(REM.page, 'RealEstateManager', { ...REM.routeAccess, housingManagement: false });
+    const off = await render(REM.page, 'RealEstateManager', { ...REM.routeAccess, housingManagement: false }, REM.props);
     assert.ok(off.includes('simulate'), 'sem cartões nenhuns — a verificação seria vazia');
     for (const r of HOUSING) assert.ok(!off.includes(r), `${r} desenhado com housingManagement=false`);
 
-    const missing = await render(REM.page, 'RealEstateManager', undefined);
+    const missing = await render(REM.page, 'RealEstateManager', undefined, REM.props);
     for (const r of HOUSING) assert.ok(!missing.includes(r), `${r} desenhado sem a prop`);
 });
 
 test('Coordenador regional: «Rever Propostas» aparece quando a rota o deixar entrar', async () => {
     const spec = fixture.NorthCoordinator;
-    const on = await render(spec.page, 'NorthCoordinator', { ...spec.routeAccess, reviewProposals: true });
+    const on = await render(spec.page, 'NorthCoordinator', { ...spec.routeAccess, reviewProposals: true }, spec.props);
     assert.ok(on.includes('proposal.review'));
-    const off = await render(spec.page, 'NorthCoordinator', spec.routeAccess);
+    const off = await render(spec.page, 'NorthCoordinator', spec.routeAccess, spec.props);
     assert.ok(off.length > 0 && !off.includes('proposal.review'));
 });
