@@ -168,9 +168,27 @@ class HomepagePerRoleTest extends TestCase
     }
 
     /**
+     * LF-100361 — o ficheiro tem TODOS os papéis com página inicial: um papel
+     * novo no seeder (EXPECTED_PAGE) sem entrada no ficheiro não passa em
+     * branco, e a página do ficheiro é a que o servidor entrega.
+     */
+    public function test_the_card_fixture_covers_every_role_that_has_a_homepage(): void
+    {
+        $fixture = json_decode(file_get_contents(base_path('tests/fixtures/homepage_role_cards.json')), true)['roles'];
+
+        $withPage = array_keys(array_filter(self::EXPECTED_PAGE));
+        $this->assertEqualsCanonicalizing($withPage, array_keys($fixture),
+            'homepage_role_cards.json tem de ter exatamente os papéis com página inicial (regenere a entrada do papel novo)');
+
+        foreach ($fixture as $role => $spec) {
+            $this->assertSame(self::EXPECTED_PAGE[$role], $spec['page'], "{$role}: página do ficheiro");
+        }
+    }
+
+    /**
      * A metade PHP de tests/js/homepageRoleCards.test.mjs: o servidor entrega a
-     * cada um destes papéis o routeAccess do ficheiro, e cada rota que o
-     * componente desenha abre-lhe (2xx).
+     * cada um dos papéis do ficheiro o routeAccess do ficheiro, e cada rota que
+     * a página desenha abre-lhe (2xx).
      */
     public function test_every_card_drawn_for_the_new_pages_is_a_route_the_role_opens(): void
     {
