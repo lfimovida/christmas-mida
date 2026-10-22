@@ -211,7 +211,7 @@ export default function Create({
                                 <PhoneNumberInput
                                     id="phone_number"
                                     name="phone_number"
-                                    title="Contato Telefónico"
+                                    title="Contacto telefónico"
                                     onChange={(e) =>
                                         setData("phone_number", e.target.value)
                                     }
@@ -342,7 +342,7 @@ export default function Create({
                                                 optional={true}
                                                 errorMessage={errors.default_credit_manager}
                                             />
-                                            <p className="text-xs text-gray-500 mt-1">
+                                            <p className="text-xs text-neutral-600 mt-1">
                                                 Os processos de crédito criados por este agente ficam automaticamente atribuídos a esta Gestor(a) de Crédito. Não altera processos já existentes.
                                             </p>
                                         </div>

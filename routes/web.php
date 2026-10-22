@@ -125,6 +125,15 @@ Route::post('/simular-credito/contacto', [\App\Http\Controllers\CreditSimulatorC
     ->middleware('throttle:credit-simulator-store')
     ->name('credit-simulator.public.contact');
 
+// LF-100369 G5 — sitemap das páginas públicas indexáveis (App\Support\PageMeta).
+Route::get('/sitemap.xml', function () {
+    $urls = array_map(fn ($name) => route($name), \App\Support\PageMeta::sitemapRoutes());
+
+    return response()
+        ->view('sitemap', ['urls' => $urls])
+        ->header('Content-Type', 'application/xml; charset=UTF-8');
+})->name('sitemap');
+
 Route::get('/recrutamento', function () {
     return Inertia::render('Recrutamento');
 })->name('recrutamento');
@@ -783,6 +792,15 @@ Route::middleware('auth')->group(function () {
             ->middleware('throttle:process-notes')
             ->name('process.add-note');
 
+        // LF-1478 (fase 1) — «Chamada Zoom» / «Relatório Zoom»: regista o pedido
+        // como nota interna de texto fixo. Mesma autorização e mesmo limite de
+        // «Criar nota».
+        Route::post('/{id}/zoom-pedido', [\App\Http\Controllers\ProcessManagementController::class, 'requestZoom'])
+            ->whereNumber('id')
+            ->middleware('authz:canEditProposal')
+            ->middleware('throttle:process-notes')
+            ->name('process.zoom-request');
+
         // LF-1459 — «Enviar email ao cliente» (cartão das notas): o estado do
         // compositor e o envio, com anexos. Autorização no controlador
         // (canWriteToClient + a regra dos documentos para os anexos).
@@ -1404,6 +1422,41 @@ Route::middleware('auth')->group(function () {
     Route::group(['prefix' => 'admin/tickets', 'middleware' => ['verified', 'role:SuperAdmin|CEO']], function () {
         Route::get('/', [\App\Http\Controllers\SupportTicketController::class, 'manage'])->name('admin.tickets.index');
         Route::patch('/{ticket}', [\App\Http\Controllers\SupportTicketController::class, 'update'])->whereNumber('ticket')->name('admin.tickets.update');
+    });
+
+    // LF-100513 — leitura financeira independente; policy direta, sem Gate::before.
+    Route::middleware('verified')->prefix('mida/financeiro')->group(function () {
+        Route::get('/', [\App\Http\Controllers\MidaMeetingController::class, 'finance'])->name('mida-meetings.finance');
+        Route::get('/estado', [\App\Http\Controllers\MidaMeetingController::class, 'financeState'])->name('mida-meetings.finance-state');
+    });
+
+    // LF-100512 — «Reuniões da Mida». Quem entra decide a MidaMeetingPolicy
+    // (Definições Gerais → mida_meetings_access_roles, por omissão só o CEO),
+    // chamada em cada método por authorizeMeeting().
+    Route::middleware('verified')->prefix('mida/reunioes')->group(function () {
+        Route::get('/', [\App\Http\Controllers\MidaMeetingController::class, 'index'])
+            ->middleware('authz:authorizeMeeting')
+            ->name('mida-meetings.index');
+        Route::post('/', [\App\Http\Controllers\MidaMeetingController::class, 'store'])
+            ->middleware(['authz:authorizeMeeting', 'throttle:mida-meetings-store'])
+            ->name('mida-meetings.store');
+        Route::get('/{uuid}', [\App\Http\Controllers\MidaMeetingController::class, 'show'])
+            ->whereUuid('uuid')
+            ->middleware('authz:authorizeMeeting')
+            ->name('mida-meetings.show');
+        Route::get('/{uuid}/estado', [\App\Http\Controllers\MidaMeetingController::class, 'state'])
+            ->whereUuid('uuid')
+            ->middleware('authz:authorizeMeeting')
+            ->name('mida-meetings.state');
+        Route::post('/{uuid}/acoes', [\App\Http\Controllers\MidaMeetingController::class, 'action'])
+            ->whereUuid('uuid')
+            ->middleware(['authz:authorizeMeeting', 'throttle:mida-meetings-action'])
+            ->name('mida-meetings.action');
+        Route::get('/{uuid}/artefactos/{kind}', [\App\Http\Controllers\MidaMeetingController::class, 'artifact'])
+            ->whereUuid('uuid')
+            ->whereIn('kind', \App\Models\MidaMeeting::ARTIFACTS)
+            ->middleware('authz:authorizeMeeting')
+            ->name('mida-meetings.artifact');
     });
 
     // LF-264 — simulador de crédito interno: todos os perfis autenticados

@@ -2,6 +2,8 @@ import { Head, Link, router } from "@inertiajs/react";
 import { useMemo, useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { BookOpen, Search, Settings } from "lucide-react";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function ManualIndex({ auth, articles = [], canSeeAll = false, seeAll = false, canManage = false }) {
     const [searchTerm, setSearchTerm] = useState("");
@@ -62,7 +64,7 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
                                 {canManage && (
                                     <Link
                                         href={route("admin.manual.index")}
-                                        className="inline-flex items-center gap-2 bg-accent hover:bg-accent-dark text-white px-4 py-2 rounded-full font-bold transition-colors text-sm"
+                                        className="inline-flex items-center gap-2 bg-accent hover:bg-accent-dark text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-sm"
                                     >
                                         <Settings className="w-4 h-4" />
                                         Gerir manual
@@ -73,13 +75,13 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
 
                         {/* Search */}
                         <div className="mb-8 relative max-w-2xl">
-                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-gray-400" />
+                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-neutral-600" />
                             <input
                                 type="text"
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
                                 placeholder="Pesquisar no manual..."
-                                className="w-full pl-11 pr-4 py-3 rounded-lg border border-gray-300 focus:border-primary focus:ring-primary text-sm"
+                                className={cn(fieldClass({ size: "lg" }), "w-full pl-11 pr-4")}
                             />
                         </div>
 
@@ -87,7 +89,7 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
                             <div className="space-y-10">
                                 {grouped.map((group) => (
                                     <section key={group.category}>
-                                        <h2 className="text-xl font-bold text-primary mb-4 pb-2 border-b border-gray-200">
+                                        <h2 className="text-xl font-bold text-primary mb-4 pb-2 border-b border-neutral-100">
                                             {group.category}
                                         </h2>
                                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -95,13 +97,13 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
                                                 <Link
                                                     key={article.id}
                                                     href={route("manual.show", article.slug)}
-                                                    className="block bg-white rounded-lg shadow-sm border-2 border-gray-200 hover:border-primary transition-colors p-5"
+                                                    className="block bg-white rounded-lg shadow-sm border-2 border-neutral-100 hover:border-primary transition-colors p-5"
                                                 >
-                                                    <h3 className="font-bold text-lg text-primary hover:text-accent transition-colors">
+                                                    <h3 className="font-bold text-lg text-primary hover:text-accent-ink transition-colors">
                                                         {article.title}
                                                     </h3>
                                                     {article.summary && (
-                                                        <p className="text-sm text-gray-600 mt-1 line-clamp-3">
+                                                        <p className="text-sm text-neutral-700 mt-1 line-clamp-3">
                                                             {article.summary}
                                                         </p>
                                                     )}
@@ -129,8 +131,8 @@ export default function ManualIndex({ auth, articles = [], canSeeAll = false, se
                             </div>
                         ) : (
                             <div className="text-center py-16">
-                                <BookOpen className="w-12 h-12 text-gray-300 mx-auto mb-4" />
-                                <p className="text-gray-500 text-lg">
+                                <BookOpen className="w-12 h-12 text-neutral-600 mx-auto mb-4" />
+                                <p className="text-neutral-600 text-lg">
                                     {searchTerm
                                         ? "Nenhum artigo corresponde à sua pesquisa."
                                         : "Ainda não existem artigos disponíveis para si."}

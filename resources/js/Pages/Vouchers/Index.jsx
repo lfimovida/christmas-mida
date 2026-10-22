@@ -3,6 +3,7 @@ import { Head, Link, router } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SearchableUserSelect from "@/Components/SearchableUserSelect";
+import { Button } from "@/Components/ui/button";
 
 export default function VouchersIndex({ auth, vouchers, users }) {
     const formatDate = (dateString) => {
@@ -54,7 +55,7 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Gerir Vouchers
                     </h2>
                 }
@@ -74,9 +75,7 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                                         optional
                                     />
                                 </div>
-                                <Link href={route("vouchers.create")}>
-                                    <PrimaryButton>Criar Novo Voucher</PrimaryButton>
-                                </Link>
+                                <PrimaryButton href={route("vouchers.create")}>Criar Novo Voucher</PrimaryButton>
                             </div>
                         </div>
 
@@ -87,7 +86,7 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                                         {vouchers.map((item) => (
                                             <div
                                                 key={item.id}
-                                                className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
+                                                className="border-2 border-neutral-100 rounded-lg p-4 hover:border-primary transition-colors"
                                             >
                                                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                                                     <div className="flex-1">
@@ -96,7 +95,7 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                                                                 {item.name}
                                                             </h3>
                                                         </div>
-                                                        <div className="flex flex-wrap gap-4 text-xs text-gray-500">
+                                                        <div className="flex flex-wrap gap-4 text-xs text-neutral-600">
                                                             {item.user && (
                                                                 <span>Atribuído a: {item.user}</span>
                                                             )}
@@ -110,16 +109,15 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                                                     <div className="flex flex-col sm:flex-row gap-2">
                                                         <Link
                                                             href={route("vouchers.edit", item.id)}
-                                                            className="bg-accent hover:bg-accent-hover text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                            className="bg-accent hover:bg-accent-hover text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                         >
                                                             Editar
                                                         </Link>
-                                                        <button
+                                                        <Button variant="danger"
                                                             onClick={() => handleDelete(item.id, item.name)}
-                                                            className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                         >
                                                             Eliminar
-                                                        </button>
+                                                        </Button>
                                                     </div>
                                                 </div>
                                             </div>
@@ -127,12 +125,10 @@ export default function VouchersIndex({ auth, vouchers, users }) {
                                     </div>
                                 ) : (
                                     <div className="text-center py-12">
-                                        <p className="text-gray-500 text-lg">
+                                        <p className="text-neutral-600 text-lg">
                                             Ainda não há vouchers criados.
                                         </p>
-                                        <Link href={route("vouchers.create")} className="mt-4 inline-block">
-                                            <PrimaryButton>Criar Primeiro Voucher</PrimaryButton>
-                                        </Link>
+                                        <PrimaryButton href={route("vouchers.create")} className="mt-4 inline-block">Criar Primeiro Voucher</PrimaryButton>
                                     </div>
                                 )}
                             </div>

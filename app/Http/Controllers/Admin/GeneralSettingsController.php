@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
 use App\Models\Role;
+use App\Support\MidaMeetingAccess;
 use App\Support\ProcessEmailAccess;
 use App\Support\VisibilityScope;
 use Illuminate\Http\Request;
@@ -19,7 +20,7 @@ class GeneralSettingsController extends Controller
     private function checkAccess(): void
     {
         $user = auth()->user();
-        if (!$user || !$user->hasRole(['CEO', 'SuperAdmin'])) {
+        if (! $user || ! $user->hasRole(['CEO', 'SuperAdmin'])) {
             abort(403, 'Apenas o CEO tem acesso a esta página.');
         }
     }
@@ -62,6 +63,9 @@ class GeneralSettingsController extends Controller
                     ->values(),
                 'current' => ProcessEmailAccess::visibleRoles(),
             ],
+            'midaMeetingsAccess' => [
+                'current' => MidaMeetingAccess::roles(),
+            ],
             'visibilityScope' => [
                 'roles' => collect(VisibilityScope::ROLES)
                     ->map(fn ($label, $name) => ['name' => $name, 'label' => $label])
@@ -103,6 +107,9 @@ class GeneralSettingsController extends Controller
             // LF-100454 — quem vê a caixa de email (lista de cargos).
             'process_email_access_roles' => 'nullable|array',
             'process_email_access_roles.*' => 'string|max:120',
+            // LF-100512 — quem abre «Reuniões da Mida».
+            'mida_meetings_access_roles' => 'nullable|array',
+            'mida_meetings_access_roles.*' => 'string|max:120',
             // LF-100309 — papel => propria_estrutura | rede_inteira.
             'visibility_scope' => 'nullable|array',
             'visibility_scope.*' => ['string', Rule::in(array_keys(VisibilityScope::VALUES))],
@@ -179,11 +186,24 @@ class GeneralSettingsController extends Controller
             );
         }
 
+        // LF-100512 — quem abre «Reuniões da Mida»: a mesma regra (cargos que
+        // existem; lista vazia = ninguém). Só gravada quando o pedido a traz —
+        // um formulário anterior a este campo não pode tirar o acesso ao CEO.
+        // O JSON do Inertia manda `[]` quando se desmarca tudo, por isso a
+        // lista vazia continua a chegar e a gravar-se.
+        if ($request->exists('mida_meetings_access_roles')) {
+            $meetingRoles = array_values(array_intersect((array) ($validated['mida_meetings_access_roles'] ?? []), $known));
+            GeneralSetting::updateOrCreate(
+                ['key' => \App\Support\MidaMeetingAccess::SETTING_KEY],
+                ['value' => json_encode($meetingRoles), 'type' => 'json']
+            );
+        }
+
         GeneralSetting::setValue('cc_upload_mandatory', $validated['cc_upload_mandatory']);
         GeneralSetting::setValue('cc_upload_mandatory_funding', $validated['cc_upload_mandatory_funding']);
 
         if (isset($validated['vh_default_euribor'])) {
-            GeneralSetting::setValue('vh_default_euribor', (string)$validated['vh_default_euribor']);
+            GeneralSetting::setValue('vh_default_euribor', (string) $validated['vh_default_euribor']);
         }
 
         foreach (['life_quote_itp60', 'life_quote_doencas_graves', 'life_quote_update_capital'] as $lifeKey) {
@@ -236,4 +256,3 @@ class GeneralSettingsController extends Controller
         }
     }
 }
-

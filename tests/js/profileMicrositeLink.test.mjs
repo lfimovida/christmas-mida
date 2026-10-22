@@ -22,6 +22,8 @@ const root = resolve(here, '..', '..');
 const stubSrc = `
 import React from 'react';
 export const Head = () => null;
+// LF-100369 — os botões base importam Link (modo href, B9).
+export const Link = ({ children }) => React.createElement('a', null, children);
 export default function Stub({ children }) { return React.createElement('div', null, children); }
 `;
 

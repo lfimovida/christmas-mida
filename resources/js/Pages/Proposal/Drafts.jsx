@@ -86,12 +86,10 @@ export default function Drafts({ auth }) {
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
                         <div className="p-6">
                             <div className="flex justify-between items-center mb-6">
-                                <h2 className="text-2xl font-bold text-gray-900">Rascunhos de Propostas</h2>
-                                <Link href={route(newProposalRoute)}>
-                                    <PrimaryButton>
-                                        Criar Nova Proposta
-                                    </PrimaryButton>
-                                </Link>
+                                <h2 className="text-2xl font-bold text-neutral-900">Rascunhos de Propostas</h2>
+                                <PrimaryButton href={route(newProposalRoute)}>
+                                    Criar Nova Proposta
+                                </PrimaryButton>
                             </div>
 
                             {!isLocalStorageAvailable() ? (
@@ -128,43 +126,43 @@ export default function Drafts({ auth }) {
 
                             {loading ? (
                                 <div className="text-center py-12">
-                                    <p className="text-gray-500">A carregar rascunhos...</p>
+                                    <p className="text-neutral-600">A carregar rascunhos...</p>
                                 </div>
                             ) : drafts.length === 0 ? (
                                 <div className="text-center py-12">
-                                    <p className="text-gray-500 text-lg">Não tem rascunhos guardados.</p>
+                                    <p className="text-neutral-600 text-lg">Não tem rascunhos guardados.</p>
                                     <Link href={route(newProposalRoute)} className="text-primary hover:underline mt-4 inline-block">
                                         Criar uma nova proposta
                                     </Link>
                                 </div>
                             ) : (
                                 <div className="overflow-x-auto">
-                                    <table className="min-w-full divide-y divide-gray-200">
-                                        <thead className="bg-gray-50">
+                                    <table className="min-w-full divide-y divide-neutral-100">
+                                        <thead className="bg-neutral-50">
                                             <tr>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
                                                     Tipo
                                                 </th>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
                                                     Data de Criação
                                                 </th>
-                                                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                                                <th className="px-6 py-3 text-left text-xs font-medium text-neutral-600 uppercase tracking-wider">
                                                     Ações
                                                 </th>
                                             </tr>
                                         </thead>
-                                        <tbody className="bg-white divide-y divide-gray-200">
+                                        <tbody className="bg-white divide-y divide-neutral-100">
                                             {drafts.map((draft) => {
                                                 const businessSectorId = draft.data?.steps?.['proposal.business-sector']?.business_sector;
                                                 return (
                                                     <tr key={draft.id}>
                                                         <td className="px-6 py-4 whitespace-nowrap">
-                                                            <div className="text-sm font-medium text-gray-900">
+                                                            <div className="text-sm font-medium text-neutral-900">
                                                                 {draft.name || getBusinessSectorName(businessSectorId)}
                                                             </div>
                                                         </td>
                                                         <td className="px-6 py-4 whitespace-nowrap">
-                                                            <div className="text-sm text-gray-500">
+                                                            <div className="text-sm text-neutral-600">
                                                                 {formatDate(draft.timestamp)}
                                                             </div>
                                                         </td>

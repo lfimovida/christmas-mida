@@ -49,11 +49,11 @@ export default function RealEstateOfferChoice({
     const chosenGone = state === "chosen" && offers.some((o) => o.is_chosen && !o.selectable);
 
     return (
-        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
+        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-neutral-100 px-4 py-10 font-sans">
             <SeoHead title="Propostas para o teu imóvel — Imobiliário" />
             <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
 
-            <div className="relative z-10 mx-auto w-full max-w-4xl rounded-[20px] bg-white px-5 py-10 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
+            <div className="relative z-10 mx-auto w-full max-w-4xl rounded-2xl bg-white px-5 py-10 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
                 {state === "expired" && (
                     <>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">Este link já não está ativo</h1>
@@ -98,13 +98,13 @@ export default function RealEstateOfferChoice({
                         )}
 
                         {priceMoved && (
-                            <div className="mt-4 rounded-xl border-l-8 border-[#E2A90C] bg-[#FFF8E1] px-5 py-3 text-sm text-neutral-800">
+                            <div className="mt-4 rounded-2xl border-l-8 border-accent bg-amber-50 px-5 py-3 text-sm text-neutral-800">
                                 O preço pedido do imóvel mudou desde que esta lista te foi enviada: era {eur(askingPrice)} e está agora em {eur(askingPriceNow)}. As diferenças abaixo continuam a ser calculadas face ao valor em vigor quando as propostas foram feitas.
                             </div>
                         )}
 
                         {newOffersSinceSent > 0 && (
-                            <div className="mt-4 rounded-xl border-l-8 border-neutral-400 bg-[#E6E6E6] px-5 py-3 text-sm text-neutral-800">
+                            <div className="mt-4 rounded-2xl border-l-8 border-neutral-400 bg-neutral-100 px-5 py-3 text-sm text-neutral-800">
                                 Entretanto {newOffersSinceSent === 1 ? "chegou mais 1 proposta que ainda não te foi enviada" : `chegaram mais ${newOffersSinceSent} propostas que ainda não te foram enviadas`}. Podes escolher entre as que estão aqui, ou falar com o teu consultor para te enviar a lista atualizada.
                             </div>
                         )}
@@ -124,16 +124,16 @@ export default function RealEstateOfferChoice({
                                             key={offer.id ?? i}
                                             className={`block rounded-2xl border-2 p-5 transition ${
                                                 chosenLive ? "border-green-600 bg-green-50"
-                                                    : selected ? "border-[#E2A90C] bg-[#FFF8E1]"
+                                                    : selected ? "border-accent bg-amber-50"
                                                     : disabled ? "border-neutral-200 bg-neutral-50 opacity-70"
-                                                    : "border-neutral-200 bg-white hover:border-[#E2A90C]"
+                                                    : "border-neutral-200 bg-white hover:border-accent"
                                             } ${disabled ? "cursor-not-allowed" : "cursor-pointer"}`}
                                         >
                                             <div className="flex items-start gap-3">
                                                 <input
                                                     type="radio"
                                                     name="offer_id"
-                                                    className="mt-1 h-5 w-5 flex-shrink-0 text-[#E2A90C] focus:ring-[#E2A90C]"
+                                                    className="mt-1 h-5 w-5 flex-shrink-0 text-accent-ink focus:ring-accent"
                                                     checked={selected || isChosen}
                                                     disabled={disabled}
                                                     onChange={() => setData("offer_id", offer.id)}
@@ -150,7 +150,7 @@ export default function RealEstateOfferChoice({
                                                     <p className="mt-2 text-xs text-neutral-600">
                                                         Crédito connosco: <span className="font-bold">{offer.wants_our_credit === null || offer.wants_our_credit === undefined ? "não indicado" : offer.wants_our_credit ? "sim" : "não"}</span>
                                                     </p>
-                                                    {offer.message && <p className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-[#E6E6E6] px-3 py-2 text-xs text-neutral-700">{offer.message}</p>}
+                                                    {offer.message && <p className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-neutral-100 px-3 py-2 text-xs text-neutral-700">{offer.message}</p>}
                                                     {isChosen && <p className={`mt-3 text-xs font-black uppercase tracking-wide ${chosenLive ? "text-green-700" : "text-neutral-600"}`}>A tua escolha</p>}
                                                     {offer.unavailable_reason && <p className="mt-3 text-xs font-bold text-red-600">{offer.unavailable_reason}</p>}
                                                 </div>
@@ -173,12 +173,12 @@ export default function RealEstateOfferChoice({
                                                 setConfirming(true);
                                             }
                                         }}
-                                        className="w-full rounded-full bg-[#E2A90C] px-8 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:opacity-50 sm:w-auto"
+                                        className="w-full rounded-full bg-accent px-8 py-3 text-sm font-bold text-black hover:bg-accent-hover disabled:opacity-50 sm:w-auto"
                                     >
                                         {processing ? "A registar…" : confirming ? "Confirmar a minha escolha" : "Escolher esta proposta"}
                                     </button>
                                 )}
-                                <a href={registerUrl} className="w-full rounded-full bg-[#E6E6E6] px-8 py-3 text-center text-sm font-bold text-black hover:bg-[#d9d9d9] sm:w-auto">
+                                <a href={registerUrl} className="w-full rounded-full bg-neutral-100 px-8 py-3 text-center text-sm font-bold text-black hover:bg-neutral-200 sm:w-auto">
                                     Descarregar o registo de propostas
                                 </a>
                             </div>

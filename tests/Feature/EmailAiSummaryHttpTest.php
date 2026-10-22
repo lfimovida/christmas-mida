@@ -69,6 +69,26 @@ class EmailAiSummaryHttpTest extends TestCase
         return ['type' => 'period', 'from' => now()->subDay()->toIso8601String(), 'to' => now()->addSecond()->toIso8601String()];
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true])]
+    public function test_mailbox_only_superadmin_cannot_summarize_process_emails_even_with_an_unlisted_second_role(bool $secondRole): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '5099');
+        $email = $this->email($proposal);
+        $service = app(EmailAiSummarizer::class);
+        $oldSummary = $service->request($this->gc, $this->single($email));
+        $this->gc->syncRoles($secondRole ? ['SuperAdmin', 'CreditTeamManager'] : ['SuperAdmin']);
+        $this->processEmailRoles(['CEO', 'SuperAdmin']);
+        $this->actingAs($this->gc->fresh())->postJson(route('process-email.ai-summary'), $this->single($email))
+            ->assertUnprocessable()->assertJsonValidationErrors('summary');
+        $this->getJson(route('process-email.ai-summary-status', $oldSummary->id))->assertNotFound();
+        $row = $service->request($this->gc->fresh(), $this->period());
+        $service->generate($row->id, $row->generation);
+        $this->assertSame('completed', $row->fresh()->status);
+        $this->assertSame(0, $service->payload($row->fresh(), $this->gc->fresh())['coverage']['total']);
+        $this->assertSame(0, $this->fake->calls);
+    }
+
     public function test_single_success_cache_and_double_claim_use_one_call(): void
     {
         [$proposal] = $this->creditProcess($this->gc, '5001');

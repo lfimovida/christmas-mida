@@ -1008,6 +1008,23 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'user_id',
                 ],
             ],
+            // LF-100512 — a ata da reunião da Mida, a quem a enviou. Ligado por
+            // omissão (decisão do card). A mesma entrada vive na migração
+            // 2026_10_09_120100 — muda as duas.
+            [
+                'key' => 'mida_meeting_minutes',
+                'name' => 'Mida — Ata da Reunião',
+                'description' => 'Aviso, com o link, a quem enviou a Mida à reunião quando a ata fica pronta (o texto da ata fica na plataforma).',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'requested_by',
+                ],
+            ],
 
             // Public Forms
             [

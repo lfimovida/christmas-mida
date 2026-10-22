@@ -40,11 +40,11 @@ export function EmailBody({ text }) {
     const visible = long && !expanded ? own.slice(0, 900) + "…" : own;
 
     return (
-        <div className="text-sm text-gray-800">
+        <div className="text-sm text-neutral-900">
             {visible ? (
                 <p className="whitespace-pre-wrap break-words">{visible}</p>
             ) : (
-                <p className="italic text-gray-500">Sem texto.</p>
+                <p className="italic text-neutral-600">Sem texto.</p>
             )}
             {long && (
                 <button type="button" onClick={() => setExpanded((v) => !v)} className="mt-1 text-xs font-semibold text-primary hover:underline">
@@ -53,11 +53,11 @@ export function EmailBody({ text }) {
             )}
             {quoted && (
                 <div className="mt-1">
-                    <button type="button" onClick={() => setShowQuoted((v) => !v)} className="text-xs font-semibold text-gray-500 hover:underline">
+                    <button type="button" onClick={() => setShowQuoted((v) => !v)} className="text-xs font-semibold text-neutral-600 hover:underline">
                         {showQuoted ? "Esconder o texto citado" : "Mostrar o texto citado"}
                     </button>
                     {showQuoted && (
-                        <p className="mt-1 whitespace-pre-wrap break-words border-l-2 border-gray-300 pl-2 text-xs text-gray-500">{quoted}</p>
+                        <p className="mt-1 whitespace-pre-wrap break-words border-l-2 border-neutral-200 pl-2 text-xs text-neutral-600">{quoted}</p>
                     )}
                 </div>
             )}
@@ -67,10 +67,10 @@ export function EmailBody({ text }) {
 
 export function AttachmentChip({ attachment, onSave }) {
     return (
-        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs">
-            <FaPaperclip className="text-gray-400" aria-hidden="true" />
-            <span className="font-semibold text-gray-700 break-all">{attachment.name}</span>
-            {attachment.size_label && <span className="text-gray-400">{attachment.size_label}</span>}
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-neutral-100 bg-white px-2 py-1 text-xs">
+            <FaPaperclip className="text-neutral-600" aria-hidden="true" />
+            <span className="font-semibold text-neutral-800 break-all">{attachment.name}</span>
+            {attachment.size_label && <span className="text-neutral-600">{attachment.size_label}</span>}
             {attachment.url && (
                 <>
                     <a href={attachment.url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center min-h-[32px] sm:min-h-0 font-bold text-primary hover:underline">Abrir</a>
@@ -80,14 +80,14 @@ export function AttachmentChip({ attachment, onSave }) {
             {attachment.saved_document_id ? (
                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700">Guardado nos documentos</span>
             ) : attachment.can_save ? (
-                <button type="button" onClick={() => onSave(attachment)} className="inline-flex items-center min-h-[32px] sm:min-h-0 rounded-full border border-gray-300 px-2 py-0.5 font-bold text-gray-600 hover:bg-gray-50">
+                <button type="button" onClick={() => onSave(attachment)} className="inline-flex items-center min-h-[32px] sm:min-h-0 rounded-full border border-neutral-200 px-2 py-0.5 font-bold text-neutral-700 hover:bg-neutral-50">
                     Guardar como documento
                 </button>
             ) : null}
             {attachment.status === "refused" && (
                 <span className="text-amber-700">Não guardado na plataforma: {attachment.refusal}</span>
             )}
-            {attachment.status === "purged" && <span className="text-gray-500">Removido (retirada de consentimento)</span>}
+            {attachment.status === "purged" && <span className="text-neutral-600">Removido (retirada de consentimento)</span>}
         </div>
     );
 }
@@ -95,9 +95,9 @@ export function AttachmentChip({ attachment, onSave }) {
 function EmailItem({ item, canReply, onReply, onSave, highlighted = false, aiEnabled = false }) {
     if (item.kind === "platform") {
         return (
-                <div className="flex justify-end">
-                <div className="max-w-[92%] sm:max-w-[80%] rounded-xl border border-dashed border-gray-300 bg-gray-50 px-3 py-2">
-                    <p className="text-[11px] font-bold text-gray-500">
+            <div className="flex justify-end">
+                <div className="max-w-[92%] sm:max-w-[80%] rounded-2xl border border-dashed border-neutral-200 bg-neutral-50 px-3 py-2">
+                    <p className="text-xs font-bold text-neutral-600">
                         {item.client_email
                             ? `Email ao cliente enviado do processo${item.recipient_label ? ` a ${item.recipient_label}` : ""}${item.attachments_count ? ` · ${item.attachments_count} ${item.attachments_count === 1 ? "anexo" : "anexos"}` : ""}`
                             : item.note
@@ -105,11 +105,11 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false, aiEna
                             : item.daily_reminder ? "Lembrete automático" : "Enviado pela plataforma"}
                         {item.bank_name ? ` ao ${item.bank_name}` : ""} · {item.sent_at}
                     </p>
-                    {item.subject && <p className="text-sm font-semibold text-gray-700 break-words">{item.subject}</p>}
-                    {item.body && <p className="text-xs text-gray-500 whitespace-pre-wrap break-words line-clamp-4">{item.body}</p>}
+                    {item.subject && <p className="text-sm font-semibold text-neutral-800 break-words">{item.subject}</p>}
+                    {item.body && <p className="text-xs text-neutral-600 whitespace-pre-wrap break-words line-clamp-4">{item.body}</p>}
                     {aiEnabled && !item.purged && <AiSummary payload={{ type: "single_email", source_type: "proposal_email_log", source_id: Number(String(item.id).replace(/^log-/, "")) }} label="Resumir com a MIDA" />}
-                    </div>
                 </div>
+            </div>
         );
     }
 
@@ -118,21 +118,21 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false, aiEna
 
     return (
         <div id={`email-${item.id}`} className={`flex scroll-mt-24 ${inbound ? "justify-start" : "justify-end"}`}>
-            <div className={`max-w-[92%] sm:max-w-[80%] rounded-xl px-3 py-2 transition-shadow duration-500 ${inbound ? "bg-gray-100" : "bg-blue-50"} ${highlighted ? "ring-2 ring-accent shadow-lg" : ""}`}>
-                <p className="text-[11px] font-bold text-gray-500 break-words">
+            <div className={`max-w-[92%] sm:max-w-[80%] rounded-2xl px-3 py-2 transition-shadow duration-500 ${inbound ? "bg-neutral-50" : "bg-blue-50"} ${highlighted ? "ring-2 ring-accent shadow-lg" : ""}`}>
+                <p className="text-xs font-bold text-neutral-600 break-words">
                     {who}
                     {item.bank_name && <span className="ml-1 rounded-full bg-amber-100 px-1.5 py-0.5 text-amber-800">{item.bank_name}</span>}
                     <span className="font-normal"> · {item.sent_at}</span>
                 </p>
                 {!inbound && item.to?.length > 0 && (
-                    <p className="text-[11px] text-gray-500 break-words">Para: {item.to.join(", ")}{item.cc?.length ? ` · Cc: ${item.cc.join(", ")}` : ""}</p>
+                    <p className="text-xs text-neutral-600 break-words">Para: {item.to.join(", ")}{item.cc?.length ? ` · Cc: ${item.cc.join(", ")}` : ""}</p>
                 )}
-                {item.mailbox_of && <p className="text-[11px] text-gray-400">Na caixa de {item.mailbox_of}</p>}
-                {item.subject && <p className="text-sm font-semibold text-gray-800 break-words">{item.subject}</p>}
+                {item.mailbox_of && <p className="text-xs text-neutral-600">Na caixa de {item.mailbox_of}</p>}
+                {item.subject && <p className="text-sm font-semibold text-neutral-900 break-words">{item.subject}</p>}
                 {item.purged ? (
-                    <p className="text-sm italic text-gray-500">Conteúdo removido (o titular retirou o consentimento).</p>
+                    <p className="text-sm italic text-neutral-600">Conteúdo removido (o titular retirou o consentimento).</p>
                 ) : item.truncated ? (
-                    <p className="text-sm italic text-gray-500">Não foi possível trazer o texto desta mensagem para a plataforma — abre-a no teu programa de email.</p>
+                    <p className="text-sm italic text-neutral-600">Não foi possível trazer o texto desta mensagem para a plataforma — abre-a no teu programa de email.</p>
                 ) : (
                     <EmailBody text={item.body} />
                 )}
@@ -144,7 +144,7 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false, aiEna
                     </div>
                 )}
                 <div className="mt-1 flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-gray-400">
+                    <span className="text-xs text-neutral-600">
                         {item.matched_by === "reply" ? "Ligado por ser resposta a um email do processo" : item.matched_by === "token" ? "Ligado pelo token no assunto" : ""}
                     </span>
                     {canReply && item.can_reply && (
@@ -201,43 +201,43 @@ export function Composer({ data, replyTo, initialTo = "", onCancel, onSent, prop
     };
 
     return (
-        <div className="mt-4 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4">
+        <div className="mt-4 rounded-2xl border border-neutral-100 bg-neutral-50 p-3 sm:p-4">
             <p className="text-sm font-extrabold text-primary mb-2">{replyTo ? "Responder" : "Novo email"}</p>
-            <p className="text-xs text-gray-500 mb-3">
+            <p className="text-xs text-neutral-600 mb-3">
                 Sai da tua caixa (<strong>{mine}</strong>). O assunto leva sempre <strong>{data?.token}</strong> — é o que liga a resposta a este processo.
             </p>
-            <label className="block text-xs font-bold text-gray-600">
+            <label className="block text-xs font-bold text-neutral-700">
                 Para
-                <input type="text" value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 block w-full rounded-lg border-gray-300 text-sm" placeholder="gestor@banco.pt" />
+                <input type="text" value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-200 text-sm" placeholder="gestor@banco.pt" />
             </label>
             {!replyTo && data?.suggested_recipients?.length > 0 && (
                 <div className="mt-1 flex flex-wrap gap-1">
                     {data.suggested_recipients.map((r) => (
-                        <button key={r.email} type="button" onClick={() => addSuggestion(r.email)} className="rounded-full border border-gray-300 bg-white px-2 py-0.5 text-[11px] text-gray-600 hover:bg-gray-100" title={r.email}>
+                        <button key={r.email} type="button" onClick={() => addSuggestion(r.email)} className="rounded-full border border-neutral-200 bg-white px-2 py-0.5 text-xs text-neutral-700 hover:bg-neutral-50" title={r.email}>
                             + {r.label}
                         </button>
                     ))}
                 </div>
             )}
-            <label className="mt-2 block text-xs font-bold text-gray-600">
+            <label className="mt-2 block text-xs font-bold text-neutral-700">
                 Cc (opcional)
-                <input type="text" value={cc} onChange={(e) => setCc(e.target.value)} className="mt-1 block w-full rounded-lg border-gray-300 text-sm" />
+                <input type="text" value={cc} onChange={(e) => setCc(e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-200 text-sm" />
             </label>
             {replyTo ? (
-                <p className="mt-2 text-xs text-gray-600 break-words"><span className="font-bold">Assunto:</span> {replySubjectPreview(replyTo.subject, data?.token || "")}</p>
+                <p className="mt-2 text-xs text-neutral-700 break-words"><span className="font-bold">Assunto:</span> {replySubjectPreview(replyTo.subject, data?.token || "")}</p>
             ) : (
-                <label className="mt-2 block text-xs font-bold text-gray-600">
+                <label className="mt-2 block text-xs font-bold text-neutral-700">
                     Assunto
-                    <input type="text" value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} className="mt-1 block w-full rounded-lg border-gray-300 text-sm" />
+                    <input type="text" value={subject} maxLength={200} onChange={(e) => setSubject(e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-200 text-sm" />
                 </label>
             )}
-            <label className="mt-2 block text-xs font-bold text-gray-600">
+            <label className="mt-2 block text-xs font-bold text-neutral-700">
                 Mensagem
-                <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={6} className="mt-1 block w-full rounded-lg border-gray-300 text-sm" />
+                <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={6} className="mt-1 block w-full rounded-lg border-neutral-200 text-sm" />
             </label>
             {error && <p className="mt-2 text-xs font-semibold text-red-700" role="alert">{error}</p>}
             <div className="mt-3 flex flex-wrap justify-end gap-2">
-                <button type="button" onClick={onCancel} disabled={sending} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 text-sm">Cancelar</button>
+                <button type="button" onClick={onCancel} disabled={sending} className="px-5 py-2 rounded-lg border border-neutral-200 text-neutral-700 font-bold hover:bg-neutral-50 text-sm">Cancelar</button>
                 <button type="button" onClick={send} disabled={sending} className="bg-primary text-white px-5 py-2 rounded-lg text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
                     {sending ? "A enviar…" : "Enviar"}
                 </button>
@@ -279,10 +279,10 @@ export function SaveDocumentModal({ attachment, data, proposalId, onClose, onSav
         <Modal show={!!attachment} onClose={onClose} maxWidth="md">
             <div className="p-5">
                 <h4 className="text-primary font-extrabold text-base mb-1">Guardar como documento do processo</h4>
-                <p className="text-xs text-gray-500 mb-4 break-all">{attachment?.name} — entra nos documentos do processo como carregado pela equipa, já validado. O anexo continua no email.</p>
-                <label className="block text-xs font-bold text-gray-600">
+                <p className="text-xs text-neutral-600 mb-4 break-all">{attachment?.name} — entra nos documentos do processo como carregado pela equipa, já validado. O anexo continua no email.</p>
+                <label className="block text-xs font-bold text-neutral-700">
                     Categoria
-                    <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 block w-full rounded-lg border-gray-300 text-sm">
+                    <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-200 text-sm">
                         <option value="">Escolher…</option>
                         {categories.map((c) => (
                             <option key={c.id} value={c.id}>{c.title}</option>
@@ -290,9 +290,9 @@ export function SaveDocumentModal({ attachment, data, proposalId, onClose, onSav
                     </select>
                 </label>
                 {category?.is_per_holder && (
-                    <label className="mt-3 block text-xs font-bold text-gray-600">
+                    <label className="mt-3 block text-xs font-bold text-neutral-700">
                         {holderNouns.One}
-                        <select value={holderId} onChange={(e) => setHolderId(e.target.value)} className="mt-1 block w-full rounded-lg border-gray-300 text-sm">
+                        <select value={holderId} onChange={(e) => setHolderId(e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-200 text-sm">
                             <option value="">Escolher…</option>
                             {holders.map((h) => (
                                 <option key={h.id} value={h.id}>{h.label}</option>
@@ -302,7 +302,7 @@ export function SaveDocumentModal({ attachment, data, proposalId, onClose, onSav
                 )}
                 {error && <p className="mt-3 text-xs font-semibold text-red-700" role="alert">{error}</p>}
                 <div className="mt-5 flex justify-end gap-2">
-                    <button type="button" onClick={onClose} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 text-sm">Cancelar</button>
+                    <button type="button" onClick={onClose} className="px-5 py-2 rounded-lg border border-neutral-200 text-neutral-700 font-bold hover:bg-neutral-50 text-sm">Cancelar</button>
                     <button type="button" onClick={save} disabled={saving} className="bg-primary text-white px-5 py-2 rounded-lg text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
                         {saving ? "A guardar…" : "Guardar"}
                     </button>
@@ -416,7 +416,7 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
     const canSend = !!data?.send?.allowed;
 
     return (
-        <div id="email-do-processo" className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div id="email-do-processo" className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             <div className="flex items-center justify-between gap-2 mb-3">
                 <h3 className="text-primary font-extrabold text-base sm:text-lg flex items-center gap-2">
                     <FaEnvelope aria-hidden="true" /> Email do processo
@@ -429,7 +429,7 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
             {!collapsed && (
                 <>
                     {loading ? (
-                        <p className="text-sm text-gray-500">A carregar…</p>
+                        <p className="text-sm text-neutral-600">A carregar…</p>
                     ) : loadError ? (
                         <p className="text-sm text-red-700">{loadError}</p>
                     ) : (
@@ -441,7 +441,7 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                     <a href={route("process-email.inbox")} className="font-bold underline">Ligar de novo</a>
                                 </div>
                             )}
-                            <p className="text-xs text-gray-500 mb-3">
+                            <p className="text-xs text-neutral-600 mb-3">
                                 {data.mailbox.connected ? (
                                     <>
                                         A tua caixa <strong>{data.mailbox.email}</strong>
@@ -479,10 +479,10 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                                     setParty(p.key);
                                                     setComposer(null);
                                                 }}
-                                                className={`inline-flex min-h-[32px] sm:min-h-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${active ? "bg-primary text-white" : "border border-gray-300 text-gray-600 hover:bg-gray-50"}`}
+                                                className={`inline-flex min-h-[32px] sm:min-h-0 items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold ${active ? "bg-primary text-white" : "border border-neutral-200 text-neutral-700 hover:bg-neutral-50"}`}
                                             >
                                                 {p.label}
-                                                <span className={active ? "text-white/80" : "text-gray-400"}>{p.count}</span>
+                                                <span className={active ? "text-white/80" : "text-neutral-600"}>{p.count}</span>
                                                 {p.new > 0 && <span className="h-2 w-2 rounded-full bg-accent" aria-label="por ler" />}
                                             </button>
                                         );
@@ -491,7 +491,7 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                             )}
 
                             {items.length === 0 ? (
-                                <p className="text-sm text-gray-500">Ainda não há emails deste processo.</p>
+                                <p className="text-sm text-neutral-600">Ainda não há emails deste processo.</p>
                             ) : (
                                 <>
                                     {items.length > 15 && (
@@ -502,7 +502,7 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                     <div className="space-y-4">
                                         {groups.map((g) => (
                                             <div key={g.day} className="space-y-2">
-                                                <p className="text-center text-[11px] font-bold uppercase tracking-wide text-gray-400">{dayLabel(g.day)}</p>
+                                                <p className="text-center text-xs font-bold uppercase tracking-wide text-neutral-600">{dayLabel(g.day)}</p>
                                                 {!activeParty && <DaySummary
                                                     day={g.day}
                                                     summary={data.summaries?.[g.day]}
@@ -542,7 +542,7 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                     }}
                                 />
                             ) : (
-                                <div className="mt-4 border-t border-gray-100 pt-4 flex flex-wrap items-center gap-3">
+                                <div className="mt-4 border-t border-neutral-50 pt-4 flex flex-wrap items-center gap-3">
                                     <button
                                         type="button"
                                         onClick={() => setComposer({ replyTo: null })}
@@ -555,7 +555,7 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                               ? "Novo email para o cliente"
                                               : "Novo email"}
                                     </button>
-                                    {!canSend && data.send?.reason && <span className="text-xs text-gray-500">{data.send.reason}</span>}
+                                    {!canSend && data.send?.reason && <span className="text-xs text-neutral-600">{data.send.reason}</span>}
                                 </div>
                             )}
                         </>

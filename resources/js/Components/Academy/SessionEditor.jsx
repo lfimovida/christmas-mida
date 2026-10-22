@@ -2,6 +2,8 @@ import React from 'react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import DangerButton from '@/Components/DangerButton';
 import InputError from '@/Components/InputError';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 /**
  * Reusable editor for a schedule's session list.
@@ -99,10 +101,10 @@ export default function SessionEditor({ sessions, onChange, errors = {} }) {
             {sessions.map((session, index) => (
                 <div
                     key={session.id ?? `new-${index}`}
-                    className="border border-gray-200 rounded-lg p-3 sm:p-4 bg-gray-50"
+                    className="border border-neutral-100 rounded-lg p-3 sm:p-4 bg-neutral-50"
                 >
                     <div className="flex items-center justify-between mb-3">
-                        <span className="text-sm font-medium text-gray-700">
+                        <span className="text-sm font-medium text-neutral-800">
                             Sessão {index + 1}
                         </span>
                         {sessions.length > 1 && (
@@ -117,20 +119,20 @@ export default function SessionEditor({ sessions, onChange, errors = {} }) {
                     </div>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <div>
-                            <label className="block text-xs font-medium text-gray-700 mb-1">
+                            <label className="block text-xs font-medium text-neutral-800 mb-1">
                                 Data/Hora Início *
                             </label>
                             <input
                                 type="datetime-local"
                                 value={session.start_time || ''}
                                 onChange={(e) => handleStartChange(index, e.target.value)}
-                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                className={cn(fieldClass(), "bg-white border-neutral-300 w-full")}
                                 required
                             />
                             <InputError message={errors[`sessions.${index}.start_time`]} />
                         </div>
                         <div>
-                            <label className="block text-xs font-medium text-gray-700 mb-1">
+                            <label className="block text-xs font-medium text-neutral-800 mb-1">
                                 Data/Hora Fim
                             </label>
                             <input
@@ -139,7 +141,7 @@ export default function SessionEditor({ sessions, onChange, errors = {} }) {
                                 onChange={(e) => handleEndChange(index, e.target.value)}
                                 min={session.start_time || undefined}
                                 max={session.start_time ? endOfDayFor(session.start_time) : undefined}
-                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                className={cn(fieldClass(), "bg-white border-neutral-300 w-full")}
                             />
                             <InputError message={errors[`sessions.${index}.end_time`]} />
                         </div>

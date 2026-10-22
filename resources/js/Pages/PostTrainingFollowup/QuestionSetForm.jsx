@@ -4,6 +4,8 @@ import { Head, router, useForm } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function QuestionSetForm({ auth, questionSet }) {
     const initialQuestions = questionSet?.active_version?.questions || [];
@@ -53,14 +55,14 @@ export default function QuestionSetForm({ auth, questionSet }) {
 
             <div className="py-6 sm:py-12">
                 <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-                    <h2 className="font-semibold text-2xl text-gray-800 leading-tight mb-6">
+                    <h2 className="font-semibold text-2xl text-neutral-900 leading-tight mb-6">
                         {questionSet ? 'Editar' : 'Criar'} Conjunto de Perguntas
                     </h2>
 
                     <form onSubmit={handleSubmit} className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         <div className="space-y-6">
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Nome do Conjunto de Perguntas
                                 </label>
                                 <TextInput
@@ -72,20 +74,20 @@ export default function QuestionSetForm({ auth, questionSet }) {
                             </div>
 
                             <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-2">
+                                <label className="block text-sm font-medium text-neutral-800 mb-2">
                                     Descrição (Opcional)
                                 </label>
                                 <textarea
                                     value={data.description}
                                     onChange={(e) => setData('description', e.target.value)}
-                                    className="w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                    className={cn(fieldClass({ multiline: true }), "w-full")}
                                     rows={3}
                                 />
                             </div>
 
                             <div>
                                 <div className="flex justify-between items-center mb-4">
-                                    <label className="block text-sm font-medium text-gray-700">
+                                    <label className="block text-sm font-medium text-neutral-800">
                                         Perguntas
                                     </label>
                                     <SecondaryButton type="button" onClick={addQuestion}>
@@ -95,9 +97,9 @@ export default function QuestionSetForm({ auth, questionSet }) {
 
                                 <div className="space-y-4">
                                     {questions.map((question, index) => (
-                                        <div key={index} className="border border-gray-200 rounded-lg p-4">
+                                        <div key={index} className="border border-neutral-100 rounded-lg p-4">
                                             <div className="flex justify-between items-start mb-2">
-                                                <span className="text-sm font-medium text-gray-700">
+                                                <span className="text-sm font-medium text-neutral-800">
                                                     Pergunta {index + 1}
                                                 </span>
                                                 {questions.length > 1 && (
@@ -113,7 +115,7 @@ export default function QuestionSetForm({ auth, questionSet }) {
                                             <textarea
                                                 value={question.question_text}
                                                 onChange={(e) => updateQuestion(index, 'question_text', e.target.value)}
-                                                className="w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                                className={cn(fieldClass({ multiline: true }), "w-full")}
                                                 rows={3}
                                                 placeholder="Digite a pergunta aqui..."
                                             />

@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { usePage, router } from '@inertiajs/react';
 import axios from 'axios';
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // Cartão DEV para testar os dois pop-ups da homepage sem esperar pelo dia certo
 // nem ter carteira própria. Não inventa clientes nem escreve na base de dados:
@@ -118,7 +121,7 @@ export default function DevPopupSimulator() {
                                 type="date"
                                 value={date}
                                 onChange={(e) => setDate(e.target.value)}
-                                className="block mt-1 rounded-lg border-amber-300 text-sm"
+                                className={cn(fieldClass(), "mt-1")}
                             />
                         </label>
                         <label className="text-xs font-bold text-amber-800">
@@ -128,21 +131,21 @@ export default function DevPopupSimulator() {
                                 value={viewer}
                                 onChange={(e) => setViewer(e.target.value)}
                                 placeholder="ex.: 54"
-                                className="block mt-1 w-32 rounded-lg border-amber-300 text-sm"
+                                className={cn(fieldClass(), "mt-1 w-32")}
                             />
                         </label>
                         <button type="button" onClick={apply}
                             className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold">
                             Mostrar pop-ups
                         </button>
-                        <button type="button" onClick={clear}
-                            className="px-4 py-2 rounded-lg bg-white border border-amber-400 text-amber-800 text-sm font-bold">
+                        <Button variant="secondary" type="button" onClick={clear}
+>
                             Desligar simulação
-                        </button>
-                        <button type="button" onClick={resetDismissed}
-                            className="px-4 py-2 rounded-lg bg-white border border-amber-400 text-amber-800 text-sm font-bold">
+                        </Button>
+                        <Button variant="secondary" type="button" onClick={resetDismissed}
+>
                             Repor pop-ups fechados hoje
-                        </button>
+                        </Button>
                         <button type="button" onClick={() => loadHelp(date || null)}
                             className="px-3 py-2 rounded-lg text-amber-800 text-xs underline">
                             {loading ? 'a carregar…' : 'atualizar sugestões'}
@@ -153,7 +156,7 @@ export default function DevPopupSimulator() {
 
                     {help && (
                         <div className="mt-4 grid gap-4 md:grid-cols-2">
-                            <div className="bg-white/70 rounded-xl p-3">
+                            <div className="bg-white/70 rounded-2xl p-3">
                                 <p className="text-xs font-extrabold text-amber-900 mb-2">
                                     Aniversários — datas com clientes (clique para escolher)
                                 </p>
@@ -177,7 +180,7 @@ export default function DevPopupSimulator() {
                                 )}
                             </div>
 
-                            <div className="bg-white/70 rounded-xl p-3">
+                            <div className="bg-white/70 rounded-2xl p-3">
                                 <p className="text-xs font-extrabold text-amber-900 mb-2">
                                     Apólices em risco — quem vê cada nível (clique no nome)
                                 </p>

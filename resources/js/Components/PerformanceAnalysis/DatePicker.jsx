@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'react';
+import { Button } from "@/Components/ui/button";
 
 export default function PerformanceDatePicker({ currentYear, currentMonth, onDateChange }) {
     // Use the actual values from URL parameters
@@ -66,37 +67,36 @@ export default function PerformanceDatePicker({ currentYear, currentMonth, onDat
     return (
         <div className="relative" ref={dropdownRef}>
             {/* Date Display Button */}
-            <button
+            <Button variant="secondary" className="w-full text-left flex justify-between"
                 onClick={handleToggle}
-                className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white text-left flex items-center justify-between hover:bg-secondary transition-colors"
             >
                 <span className="flex items-center gap-2">
-                    <svg className="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <svg className="w-4 h-4 text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
                     </svg>
-                    <span className="text-gray-700">
+                    <span className="text-neutral-800">
                         {selectedMonthLabel || `Mês ${selectedMonth}`} {selectedYear}
                     </span>
                 </span>
                 <svg
-                    className={`w-4 h-4 text-gray-500 transition-transform ${isOpen ? 'rotate-180' : ''}`}
+                    className={`w-4 h-4 text-neutral-600 transition-transform ${isOpen ? 'rotate-180' : ''}`}
                     fill="none"
                     stroke="currentColor"
                     viewBox="0 0 24 24"
                 >
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
                 </svg>
-            </button>
+            </Button>
 
             {/* Calendar Dropdown */}
             {isOpen && (
-                <div className="absolute top-full left-0 mt-1 w-full bg-white border border-gray-300 rounded-md shadow-lg z-50">
+                <div className="absolute top-full left-0 mt-1 w-full bg-white border border-neutral-200 rounded-lg shadow-lg z-50">
                     <div className="p-4">
                         {/* Year Navigation */}
                         <div className="flex items-center justify-between mb-4">
                             <button
                                 onClick={() => setSelectedYear(selectedYear - 1)}
-                                className="p-1 hover:bg-secondary rounded"
+                                className="p-1 hover:bg-secondary rounded-full"
                                 disabled={selectedYear <= years[years.length - 1]}
                             >
                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -106,7 +106,7 @@ export default function PerformanceDatePicker({ currentYear, currentMonth, onDat
                             <span className="text-lg font-semibold">{selectedYear}</span>
                             <button
                                 onClick={() => setSelectedYear(selectedYear + 1)}
-                                className="p-1 hover:bg-secondary rounded"
+                                className="p-1 hover:bg-secondary rounded-full"
                                 disabled={selectedYear >= years[0]}
                             >
                                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -121,12 +121,12 @@ export default function PerformanceDatePicker({ currentYear, currentMonth, onDat
                                 <button
                                     key={month.value}
                                     onClick={() => handleDateSelect(selectedYear, month.value)}
-                                    className={`p-2 text-sm rounded hover:bg-primary-light transition-colors ${
+                                    className={`p-2 text-sm rounded-full hover:bg-primary-light transition-colors ${
                                         selectedMonth === month.value && selectedYear === currentYear && month.value === currentMonth
                                             ? 'bg-primary text-white font-semibold'
                                             : selectedMonth === month.value
-                                            ? 'bg-secondary text-gray-700'
-                                            : 'text-gray-600 hover:text-accent'
+                                            ? 'bg-secondary text-neutral-800'
+                                            : 'text-neutral-700 hover:text-accent-ink'
                                     }`}
                                 >
                                     {month.label.substring(0, 3)}
@@ -135,10 +135,10 @@ export default function PerformanceDatePicker({ currentYear, currentMonth, onDat
                         </div>
 
                         {/* Quick Actions */}
-                        <div className="mt-4 pt-3 border-t border-gray-200">
+                        <div className="mt-4 pt-3 border-t border-neutral-100">
                             <button
                                 onClick={() => handleDateSelect(currentYearValue, new Date().getMonth() + 1)}
-                                className="w-full px-3 py-2 text-sm text-primary hover:bg-secondary hover:text-primary-hover rounded transition-colors"
+                                className="w-full px-3 py-2 text-sm text-primary hover:bg-secondary hover:text-primary-hover rounded-full transition-colors"
                             >
                                 Mês Atual
                             </button>

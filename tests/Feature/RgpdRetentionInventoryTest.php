@@ -101,9 +101,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'email_ai_summaries' => '\\App\\Models\\EmailAiSummary::purgeProposal((int) $proposal->id);',
         'email_ai_summary_sources' => '\\App\\Models\\EmailAiSummary::purgeProposal((int) $proposal->id);',
         // LF-1459 — email ao cliente a partir do processo (purgeFor, chamado por purgeDocuments).
-        'process_client_emails' => "ProcessClientEmailService::purgeFor(\$proposal)",
-        'process_client_email_links' => "ProcessClientEmailService::purgeFor(\$proposal)",
-        'process_client_email_attachments' => "ProcessClientEmailService::purgeFor(\$proposal)",
+        'process_client_emails' => 'ProcessClientEmailService::purgeFor($proposal)',
+        'process_client_email_links' => 'ProcessClientEmailService::purgeFor($proposal)',
+        'process_client_email_attachments' => 'ProcessClientEmailService::purgeFor($proposal)',
         // LF-100455 — derivados de resumos de emails: retirada de um processo
         // apaga o summary inteiro e todos os seus links, incluindo summaries
         // mistos; summaries independentes ficam intactos.
@@ -192,12 +192,12 @@ class RgpdRetentionInventoryTest extends TestCase
         // --- outro registo, fora do processo ---
         'academy_candidates' => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129',
         'academy_consultant_contracts' => 'contrato de consultor de um formando da Academia, não titular de um processo de crédito; a cópia do BI/CC apaga-se na decisão ou pelo `academy:purge-contract-id-documents` — LF-100185 (o resto do contrato: LF-1159)',
-        'business_partners'       => 'parceiro de negócio (entidade), não titular',
-        'users'                   => 'colaboradores da L&F, não clientes',
+        'business_partners' => 'parceiro de negócio (entidade), não titular',
+        'users' => 'colaboradores da L&F, não clientes',
         // LF-100455 — marcador de última visita da própria colaboradora;
         // metadata operacional, sem corpo de cliente e sem TTL adicional.
-        'email_mailbox_visits'    => 'metadata operacional da colaboradora (user_id/visited_at), equivalente a estado da caixa; não é dado do titular nem cópia de emails',
-        'consultant_contracts'    => 'contrato do próprio consultor (colaborador), não de um cliente',
+        'email_mailbox_visits' => 'metadata operacional da colaboradora (user_id/visited_at), equivalente a estado da caixa; não é dado do titular nem cópia de emails',
+        'consultant_contracts' => 'contrato do próprio consultor (colaborador), não de um cliente',
         // --- nada de cliente, apanhadas pela heurística de ficheiro ---
         'academy_module_videos' => 'vídeo de formação interno',
         'house_images' => 'fotografias de imóveis',
@@ -243,32 +243,32 @@ class RgpdRetentionInventoryTest extends TestCase
         'mida_messages.content_format' => 'mantida: discriminador técnico legacy/fragments, sem conteúdo do titular',
         'mida_message_fragments.content' => 'expurgada: MidaFragmentStore::purge e MidaEmailLifecycle::purgeFragment passam o conteúdo a NULL',
         'mida_message_fragments.state' => 'mantida: estado técnico active/purged, sem texto do titular; o expurgo marca purged',
-        'bank_send_drafts.document_ids'            => 'linha apagada (deleteBankSendDrafts)',
-        'bank_send_drafts.note'                    => 'linha apagada (deleteBankSendDrafts)',
-        'bank_send_drafts.recipients'              => 'linha apagada (deleteBankSendDrafts)',
-        'documents.review_note'                    => self::PURGED_TEXT . ' (purgeDocuments)',
-        'fine_extractions.confidence'              => self::PURGED_TEXT . ' (purgeFines)',
-        'fine_extractions.error_message'           => self::PURGED_TEXT . ' (purgeFines)',
-        'fine_extractions.extracted'               => self::PURGED_TEXT . ' (purgeFines)',
-        'fine_extractions.mapped'                  => self::PURGED_TEXT . ' (purgeFines)',
-        'fine_extractions.raw_response'            => self::PURGED_TEXT . ' (purgeFines)',
-        'fine_extractions.scenarios'               => self::PURGED_TEXT . ' (purgeFines)',
-        'funding_proposals.notes'                  => self::PURGED_TEXT . ' (anonymiseProcessFreeText)',
+        'bank_send_drafts.document_ids' => 'linha apagada (deleteBankSendDrafts)',
+        'bank_send_drafts.note' => 'linha apagada (deleteBankSendDrafts)',
+        'bank_send_drafts.recipients' => 'linha apagada (deleteBankSendDrafts)',
+        'documents.review_note' => self::PURGED_TEXT.' (purgeDocuments)',
+        'fine_extractions.confidence' => self::PURGED_TEXT.' (purgeFines)',
+        'fine_extractions.error_message' => self::PURGED_TEXT.' (purgeFines)',
+        'fine_extractions.extracted' => self::PURGED_TEXT.' (purgeFines)',
+        'fine_extractions.mapped' => self::PURGED_TEXT.' (purgeFines)',
+        'fine_extractions.raw_response' => self::PURGED_TEXT.' (purgeFines)',
+        'fine_extractions.scenarios' => self::PURGED_TEXT.' (purgeFines)',
+        'funding_proposals.notes' => self::PURGED_TEXT.' (anonymiseProcessFreeText)',
         // LF-1494: the company a «Crédito Empresarial (Hipotecário)» process is for. A company's name/NIF/email are not a natural
         // person's data in themselves, but on a small company the email is often the managing partner's own address and the name
         // can carry a surname: the withdrawal purges the three (name → placeholder, NIF/email → null), with the account holders.
-        'funding_proposals.company_name'           => self::PURGED_TEXT . ' (anonymiseAccountHolders)',
-        'funding_proposals.company_nif'            => self::PURGED_TEXT . ' (anonymiseAccountHolders)',
-        'funding_proposals.company_email'          => self::PURGED_TEXT . ' (anonymiseAccountHolders)',
-        'lead_activities.meta'                     => 'mantida SEM as chaves da pessoa: saem birth_date_1/2 e submitted_contacts das submissões do simulador (anonymiseOriginatingLeads, LEAD_ACTIVITY_PERSONAL_META_KEYS); ficam estados, origem, ids/nomes da equipa, montantes e número da proposta',
-        'mida_memories.value'                      => 'linha apagada (deleteMidaMemories) quando cita o número do processo, ou o nome completo de um titular nas memórias de quem teve conversas do processo',
-        'mida_memories.key'                        => 'linha apagada com o value (deleteMidaMemories)',
-        'mida_memories.source'                     => 'linha apagada com o value (deleteMidaMemories)',
-        'lead_activities.note'                     => self::PURGED_TEXT . ' (anonymiseOriginatingLeads)',
-        'leads.notes'                              => self::PURGED_TEXT . ' (anonymiseOriginatingLeads)',
-        'marketing_consents.consent_text'          => 'linha apagada (deleteMarketingConsents)',
-        'mida_messages.content'                    => self::PURGED_TEXT . ' (purgeMidaMessages)',
-        'mida_messages.tool_calls'                 => self::PURGED_TEXT . ' (purgeMidaMessages)',
+        'funding_proposals.company_name' => self::PURGED_TEXT.' (anonymiseAccountHolders)',
+        'funding_proposals.company_nif' => self::PURGED_TEXT.' (anonymiseAccountHolders)',
+        'funding_proposals.company_email' => self::PURGED_TEXT.' (anonymiseAccountHolders)',
+        'lead_activities.meta' => 'mantida SEM as chaves da pessoa: saem birth_date_1/2 e submitted_contacts das submissões do simulador (anonymiseOriginatingLeads, LEAD_ACTIVITY_PERSONAL_META_KEYS); ficam estados, origem, ids/nomes da equipa, montantes e número da proposta',
+        'mida_memories.value' => 'linha apagada (deleteMidaMemories) quando cita o número do processo, ou o nome completo de um titular nas memórias de quem teve conversas do processo',
+        'mida_memories.key' => 'linha apagada com o value (deleteMidaMemories)',
+        'mida_memories.source' => 'linha apagada com o value (deleteMidaMemories)',
+        'lead_activities.note' => self::PURGED_TEXT.' (anonymiseOriginatingLeads)',
+        'leads.notes' => self::PURGED_TEXT.' (anonymiseOriginatingLeads)',
+        'marketing_consents.consent_text' => 'linha apagada (deleteMarketingConsents)',
+        'mida_messages.content' => self::PURGED_TEXT.' (purgeMidaMessages)',
+        'mida_messages.tool_calls' => self::PURGED_TEXT.' (purgeMidaMessages)',
         'simulations.simulation_type' => 'linha apagada quando ligada à lead de origem (anonymiseOriginatingLeads, como o LeadController::purgeLinkedSimulations)',
         'simulations.email' => 'linha apagada quando ligada à lead de origem (anonymiseOriginatingLeads, como o LeadController::purgeLinkedSimulations)',
         'simulations.phone' => 'linha apagada quando ligada à lead de origem (anonymiseOriginatingLeads, como o LeadController::purgeLinkedSimulations)',
@@ -301,18 +301,18 @@ class RgpdRetentionInventoryTest extends TestCase
         // LF-100455 — derivados de resumos: classificação coluna a coluna.
         // Não são allowlisted como dados do processo; o purge remove a linha
         // do summary e todos os links quando uma fonte do processo sai.
-        'email_ai_summaries.type'         => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
-        'email_ai_summaries.cache_key'    => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
-        'email_ai_summaries.fingerprint'  => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
-        'email_ai_summaries.prompt_version' => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
-        'email_ai_summaries.model'        => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
-        'email_ai_summaries.criteria'     => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
-        'email_ai_summaries.coverage'     => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
-        'email_ai_summaries.status'       => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
-        'email_ai_summaries.generation'  => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
-        'email_ai_summaries.summary'     => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
-        'email_ai_summary_sources.source_type' => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
-        'email_ai_summary_sources.version' => self::PURGED_TEXT . ' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.type' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.cache_key' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.fingerprint' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.prompt_version' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.model' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.criteria' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.coverage' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.status' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.generation' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summaries.summary' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summary_sources.source_type' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+        'email_ai_summary_sources.version' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
 
         // --- colunas varchar/char (a rede passou a olhar para elas em 11/09) ---
         'account_holders.name' => 'expurgada (anonymiseAccountHolders)',
@@ -388,25 +388,25 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_notes.assigned_to' => 'mantida: a quem a nota se dirige (consultor/cliente/ambos)',
         'proposal_client_reports.insurance_pdf_path' => 'expurgada (purgeClientReportInsurance)',
         'proposal_client_reports.insurance_pdf_name' => 'expurgada (purgeClientReportInsurance)',
-        'proposal_client_reports.ai_draft_model'     => 'mantida: que modelo escreveu o rascunho — auditoria',
-        'proposal_client_reports.status'             => 'mantida: se o relatório chegou a ser enviado',
-        'proposal_email_logs.recipient_email'        => 'expurgada (anonymiseEmailLogs) quando o destinatário é o titular e em todas as linhas do email ao cliente (LF-1459, incl. a cópia ao consultor); num banco é contacto profissional Na remoção de um 2.º titular acrescentado (LF-100488, SecondHolderService::purgeHistoryAndEmailLogs) saem o nome/endereço dele nas linhas a ele endereçadas, de qualquer tipo; as linhas ficam.',
-        'proposal_email_logs.recipient_name'         => 'expurgada (anonymiseEmailLogs) quando o destinatário é o titular e em todas as linhas do email ao cliente (LF-1459, incl. a cópia ao consultor) Na remoção de um 2.º titular acrescentado (LF-100488, SecondHolderService::purgeHistoryAndEmailLogs) saem o nome/endereço dele nas linhas a ele endereçadas, de qualquer tipo; as linhas ficam.',
-        'proposal_email_logs.subject'                => 'expurgada (anonymiseEmailLogs); na remoção de um 2.º titular, só o nome dele no assunto das linhas que lhe foram endereçadas (LF-100488)',
-        'proposal_email_logs.email_type_key'         => 'mantida: que email foi',
-        'proposal_email_logs.message_id'             => 'mantida: identificador técnico (lf.{processo}.{hash}), sem dados da pessoa',
-        'proposal_email_logs.dedupe_key'             => 'mantida: chave de ids do ledger de lembretes, sem dados da pessoa',
-        'proposal_rgpd_consents.client_name'         => 'expurgada (anonymiseAllConsents)',
-        'proposal_rgpd_consents.client_email'        => 'expurgada (anonymiseAllConsents)',
-        'proposal_rgpd_consents.client_nif'          => 'expurgada (anonymiseAllConsents)',
-        'proposal_rgpd_consents.client_phone'        => 'expurgada (anonymiseAllConsents)',
+        'proposal_client_reports.ai_draft_model' => 'mantida: que modelo escreveu o rascunho — auditoria',
+        'proposal_client_reports.status' => 'mantida: se o relatório chegou a ser enviado',
+        'proposal_email_logs.recipient_email' => 'expurgada (anonymiseEmailLogs) quando o destinatário é o titular e em todas as linhas do email ao cliente (LF-1459, incl. a cópia ao consultor); num banco é contacto profissional Na remoção de um 2.º titular acrescentado (LF-100488, SecondHolderService::purgeHistoryAndEmailLogs) saem o nome/endereço dele nas linhas a ele endereçadas, de qualquer tipo; as linhas ficam.',
+        'proposal_email_logs.recipient_name' => 'expurgada (anonymiseEmailLogs) quando o destinatário é o titular e em todas as linhas do email ao cliente (LF-1459, incl. a cópia ao consultor) Na remoção de um 2.º titular acrescentado (LF-100488, SecondHolderService::purgeHistoryAndEmailLogs) saem o nome/endereço dele nas linhas a ele endereçadas, de qualquer tipo; as linhas ficam.',
+        'proposal_email_logs.subject' => 'expurgada (anonymiseEmailLogs); na remoção de um 2.º titular, só o nome dele no assunto das linhas que lhe foram endereçadas (LF-100488)',
+        'proposal_email_logs.email_type_key' => 'mantida: que email foi',
+        'proposal_email_logs.message_id' => 'mantida: identificador técnico (lf.{processo}.{hash}), sem dados da pessoa',
+        'proposal_email_logs.dedupe_key' => 'mantida: chave de ids do ledger de lembretes, sem dados da pessoa',
+        'proposal_rgpd_consents.client_name' => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.client_email' => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.client_nif' => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.client_phone' => 'expurgada (anonymiseAllConsents)',
         // LF-1494: the company frozen on each managing partner's consent at signing; purged with the partner's own data.
-        'proposal_rgpd_consents.company_name'        => 'expurgada (anonymiseAllConsents)',
-        'proposal_rgpd_consents.company_nif'         => 'expurgada (anonymiseAllConsents)',
-        'proposal_rgpd_consents.company_email'       => 'expurgada (anonymiseAllConsents)',
-        'proposal_rgpd_consents.signed_user_agent'   => 'expurgada (anonymiseAllConsents)',
-        'proposal_rgpd_consents.signed_ip'           => 'mantida: prova legal de que a aceitação aconteceu (Art. 7)',
-        'proposal_rgpd_consents.rejected_ip'         => 'mantida: prova legal de que a RETIRADA aconteceu',
+        'proposal_rgpd_consents.company_name' => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.company_nif' => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.company_email' => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.signed_user_agent' => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.signed_ip' => 'mantida: prova legal de que a aceitação aconteceu (Art. 7)',
+        'proposal_rgpd_consents.rejected_ip' => 'mantida: prova legal de que a RETIRADA aconteceu',
         'proposal_rgpd_consents.rejected_user_agent' => 'mantida: prova legal da retirada — escrita no próprio momento em que o titular a pede',
         'proposal_rgpd_consents.token' => 'mantida: chave do comprovativo, identifica a folha e não a pessoa',
         'proposals.docs_request_token' => 'expurgada (anonymiseProcessFreeText): é a chave do link público dos documentos',
@@ -546,8 +546,27 @@ class RgpdRetentionInventoryTest extends TestCase
 
     private const REFERENCIA_LEGAL = 'documentos públicos de referência da Mida (DRE, entidades oficiais), sem pessoas';
 
+    /**
+     * LF-100512 — as reuniões da Mida não pertencem a um processo (a retirada de
+     * consentimento por processo não as alcança): têm retenção própria, por
+     * tempo, garantida pelo mida-meetings:purge diário — ver
+     * ::MIDA_MEETINGS_RETENTION. A transcrição pode ouvir um nome de cliente
+     * dito na reunião; por isso dura 90 dias. A ata não tem prazo (André,
+     * 09/10): é o registo de negócio da reunião e fica enquanto a reunião
+     * existir (só sai à mão, com a reunião).
+     */
+    private const MIDA_REUNIOES = 'reuniões da Mida (LF-100512): retenção própria pelo mida-meetings:purge diário — gravação 30 d, transcrição/eventos/participantes/link 90 d; a ata é o registo de negócio da reunião e fica enquanto a reunião existir (apagada só à mão)';
+
+    private const MAIL_GUARD = 'travão de logins de email (LF-100521): dados pessoais pseudonimizados das contas de email da equipa (sha256 sem sal do endereço na chave; valores: horas, ids aleatórios, pool), nunca de um titular; expurgo por expiração (contagens 1 h, versões 400 dias) e pelo mail-guard:prune diário';
+
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
+        // LF-100521 — o travão de logins de email e o disjuntor (MailGuardStore).
+        // Dados pessoais PSEUDONIMIZADOS: as chaves levam um sha256 sem sal do
+        // endereço de cada conta (quem tem a lista de endereços reverte-o);
+        // nenhum endereço em claro. Não há titular de crédito; saem por tempo.
+        'mail_guard_state' => self::MAIL_GUARD,
+        'mail_guard_locks' => self::MAIL_GUARD,
         // LF-1437 — releases dos modelos 3D da Mida: metadados dos ficheiros GLB,
         // configuração da cena e notas/motivos da equipa sobre a versão.
         'mida_visual_releases' => self::MIDA_VISUAL,
@@ -636,6 +655,15 @@ class RgpdRetentionInventoryTest extends TestCase
         'wallet_threshold_history' => 'dados de colaboradores da L&F, não de titulares',
         // --- reconciliação com o main (28/09) ---
         'lead_deletions' => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado',
+        'mida_meetings' => self::MIDA_REUNIOES,
+        'mida_meeting_events' => self::MIDA_REUNIOES,
+        'mida_meeting_quotes' => self::MIDA_REUNIOES.' (métricas e snapshots técnicos, sem transcrição; limpeza explícita ao eliminar a reunião)',
+        'mida_tariffs' => self::SITE.' (referência de tarifas e proveniência, sem dados de clientes/processos)',
+        'mida_finance_imports' => 'LF-100513: importações exclusivamente sintéticas e normalizadas, sem documento bruto/transcrição; fora do expurgo por processo. Reclassificar antes de aceitar documentos reais do fornecedor',
+        'mida_finance_records' => 'LF-100513: métricas, IDs técnicos, períodos e valores financeiros sintéticos; payload limitado pelo importador, sem dados de clientes/processos',
+        'mida_finance_reconciliations' => 'LF-100513: snapshots de reconciliação financeira por período, sem conteúdo das reuniões ou dados de clientes/processos',
+        'mida_finance_alerts' => 'LF-100513: avaliação financeira e identidade dos limites/eventos, sem conteúdo das reuniões; entrega desativada',
+        'mida_finance_alert_attempts' => 'LF-100513: IDs de utilizadores internos autorizados e erros técnicos enumerados de preparação, sem emails de clientes, conteúdo das reuniões ou envio real',
         'mida_dre_document_chunks' => self::REFERENCIA_LEGAL,
         'mida_dre_documents' => self::REFERENCIA_LEGAL,
         'mida_external_document_chunks' => self::REFERENCIA_LEGAL,
@@ -1001,6 +1029,39 @@ class RgpdRetentionInventoryTest extends TestCase
                 "A retenção do índice da caixa (LF-100454) perdeu um passo em {$file}: {$marker}",
             );
         }
+    }
+
+    /**
+     * LF-100512 — a retenção das reuniões da Mida, passo a passo. Marcador =>
+     * ficheiro onde tem de estar. Os comportamentos estão provados em
+     * MidaMeetingsTest (test_the_purge_command_respects_each_retention); isto garante que o comando continua agendado e que
+     * nenhum passo desaparece em silêncio.
+     */
+    private const MIDA_MEETINGS_RETENTION = [
+        "Schedule::command('mida-meetings:purge')->dailyAt(" => 'routes/console.php',
+        '$endedBefore($finished(),$recordingCutoff)' => 'app/Console/Commands/PurgeMidaMeetings.php',
+        "\$artifacts->deleteCopies(\$m, 'recording')" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        "\$artifacts->deleteCopies(\$m, 'transcript')" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        '$endedBefore($finished(),$transcriptCutoff)' => 'app/Console/Commands/PurgeMidaMeetings.php',
+        "\$counts['events']+=\$events->delete();" => 'app/Console/Commands/PurgeMidaMeetings.php',
+    ];
+
+    public function test_mida_meetings_have_their_own_retention_and_it_is_scheduled(): void
+    {
+        foreach (self::MIDA_MEETINGS_RETENTION as $marker => $file) {
+            $flat = preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                $flat,
+                "A retenção das reuniões da Mida (LF-100512) perdeu um passo em {$file}: {$marker}",
+            );
+        }
+
+        // E a ata nunca é tocada pelo expurgo (decisão do André, 09/10).
+        $purge = file_get_contents(base_path('app/Console/Commands/PurgeMidaMeetings.php'));
+        $code = preg_replace('#/\*.*?\*/|//[^\n]*#s', '', $purge);
+        $this->assertStringNotContainsString("'minutes'", $code, 'o mida-meetings:purge não pode mexer na ata');
+        $this->assertStringNotContainsString('->delete()', str_replace('$events->delete()', '', $code), 'o mida-meetings:purge só apaga eventos, nunca a reunião');
     }
 
     /**

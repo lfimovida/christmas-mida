@@ -16,7 +16,7 @@ export default function LoginButton({
         <SecondaryButton
             {...props}
             type="submit"
-            className="!px-20 !py-3"
+            className="!px-8 sm:!px-20 !py-3"
             disabled={disabled}
         >
             {children}

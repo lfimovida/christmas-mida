@@ -5,8 +5,8 @@ import SeoHead from "@/Components/SeoHead";
 import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
 import SimulationResults from "@/Components/CreditSimulator/SimulationResults";
 import ContactRequestCard from "@/Components/CreditSimulator/ContactRequestCard";
-import { FaUser } from "react-icons/fa";
 import { formatEuros } from "@/lib/realEstateProcess";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 // LF-264 / LF-100171 — resultados do simulador de crédito público. Esta
 // página é servida a partir da simulação em sessão, SEM lead: os cenários
@@ -30,7 +30,7 @@ export default function SimularCreditoResultados({
 }) {
     return (
         <>
-            <SeoHead title="A sua simulação de crédito" canonical="/simular-credito" ogImage="/img/logo.png" />
+            <SeoHead title="A sua simulação de crédito" canonical="/simular-credito" />
 
             <div className="relative min-h-screen flex flex-col bg-white">
                 {/* Header */}
@@ -43,13 +43,11 @@ export default function SimularCreditoResultados({
                             <ApplicationLogo src="/img/logo.png" className="w-auto h-12 sm:h-16 md:h-20" />
                         </Link>
                         <div className="inline-flex items-center space-x-4 sm:space-x-6">
-                            <Link href={route("login")}>
-                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                         </div>
                     </div>
                     <div className="flex-1 flex items-center justify-center">
-                        <h1 className="uppercase text-3xl sm:text-4xl md:text-5xl font-black text-white text-center">
+                        <h1 className="uppercase text-3xl sm:text-4xl md:text-5xl font-black text-white text-center break-words hyphens-auto" lang="pt-PT">
                             A sua simulação
                         </h1>
                     </div>
@@ -75,18 +73,18 @@ export default function SimularCreditoResultados({
                             className="mx-auto max-w-2xl grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-2 text-sm bg-neutral-50 border border-neutral-200 rounded-2xl p-5"
                         >
                             <div className="flex justify-between gap-4">
-                                <dt className="text-neutral-500">Montante do empréstimo</dt>
+                                <dt className="text-neutral-600">Montante do empréstimo</dt>
                                 <dd className="font-semibold text-neutral-900">
                                     {formatEuros(inputs.loan_amount || 0)}
                                 </dd>
                             </div>
                             <div className="flex justify-between gap-4">
-                                <dt className="text-neutral-500">Prazo</dt>
+                                <dt className="text-neutral-600">Prazo</dt>
                                 <dd className="font-semibold text-neutral-900">{inputs.term_years} anos</dd>
                             </div>
                             {inputs.acquisition_value ? (
                                 <div className="flex justify-between gap-4">
-                                    <dt className="text-neutral-500">Valor de aquisição</dt>
+                                    <dt className="text-neutral-600">Valor de aquisição</dt>
                                     <dd className="font-semibold text-neutral-900">
                                         {formatEuros(inputs.acquisition_value)}
                                     </dd>
@@ -94,7 +92,7 @@ export default function SimularCreditoResultados({
                             ) : null}
                             {financingTypeLabel ? (
                                 <div className="flex justify-between gap-4">
-                                    <dt className="text-neutral-500">Tipo de financiamento</dt>
+                                    <dt className="text-neutral-600">Tipo de financiamento</dt>
                                     <dd className="font-semibold text-neutral-900">{financingTypeLabel}</dd>
                                 </div>
                             ) : null}

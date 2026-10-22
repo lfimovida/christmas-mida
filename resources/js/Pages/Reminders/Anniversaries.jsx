@@ -2,6 +2,8 @@ import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import React, { useMemo, useState } from "react";
 import { Link } from "@inertiajs/react";
 import { FaBirthdayCake } from "react-icons/fa";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const fmtDate = (d) => {
     if (!d) return "—";
@@ -28,15 +30,15 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
 
     return (
         <GenericResponsibilityLayout auth={auth} headerTitle="Aniversários" title="Aniversários de Clientes">
-            <div className="mt-10 bg-white rounded-3xl rounded-tr-none p-8">
+            <div className="mt-10 bg-white rounded-2xl rounded-tr-none p-8">
                 <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
                     <div className="flex items-center gap-3">
                         <FaBirthdayCake className="text-primary" size={28} />
                         <div>
-                            <p className="text-gray-700 font-medium">
+                            <p className="text-neutral-800 font-medium">
                                 {filtered.length} aniversário(s) nos próximos {windowDays} dias
                             </p>
-                            <p className="text-xs text-gray-500">
+                            <p className="text-xs text-neutral-600">
                                 Lembretes automáticos {leadDays} dia(s) antes e no próprio dia (fins de semana e
                                 feriados antecipados para o dia útil anterior). Só aparecem clientes com apólice ativa e
                                 data de nascimento registada.
@@ -49,17 +51,17 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                         placeholder="Pesquisar cliente, NIF ou consultor..."
-                        className="border p-2 rounded-md text-sm w-72 focus:border-primary"
+                        className={cn(fieldClass(), "w-72")}
                     />
                 </div>
 
                 {filtered.length === 0 ? (
-                    <p className="text-gray-500 text-sm py-8 text-center">Sem aniversários no período.</p>
+                    <p className="text-neutral-600 text-sm py-8 text-center">Sem aniversários no período.</p>
                 ) : (
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm border-collapse">
                             <thead>
-                                <tr className="bg-gray-100 text-gray-700 text-left">
+                                <tr className="bg-neutral-50 text-neutral-800 text-left">
                                     <th className="p-2 border">Cliente</th>
                                     <th className="p-2 border">NIF</th>
                                     <th className="p-2 border">Contacto</th>
@@ -72,7 +74,7 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                             </thead>
                             <tbody>
                                 {filtered.map((c, idx) => (
-                                    <tr key={`${c.owner_user_id}-${c.nif}-${idx}`} className="odd:bg-white even:bg-gray-50">
+                                    <tr key={`${c.owner_user_id}-${c.nif}-${idx}`} className="odd:bg-white even:bg-neutral-50">
                                         <td className="p-2 border font-medium">{c.name || "—"}</td>
                                         <td className="p-2 border font-mono">{c.nif || "—"}</td>
                                         <td className="p-2 border font-mono">{c.client_phone || "—"}</td>
@@ -80,7 +82,7 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                             {fmtDate(c.next_birthday)}
                                             {c.is_weekend_or_holiday && (
                                                 <span
-                                                    className="ml-2 text-xs bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded"
+                                                    className="ml-2 text-xs bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-lg"
                                                     title={`Lembrete antecipado para ${fmtDate(c.observed_date)} (fim de semana ou feriado)`}
                                                 >
                                                     lembrete {fmtDate(c.observed_date)}
@@ -99,7 +101,7 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                             <td className="p-2 border">
                                                 {c.owner_name || "—"}
                                                 {c.owner_phone && (
-                                                    <div className="text-xs text-gray-500 font-mono">{c.owner_phone}</div>
+                                                    <div className="text-xs text-neutral-600 font-mono">{c.owner_phone}</div>
                                                 )}
                                             </td>
                                         )}

@@ -101,6 +101,15 @@ class HandleInertiaRequests extends Middleware
                 // LF-100372 — o envelope do topo (caixa inteligente): a mesma
                 // guarda da rota process-email.inbox.
                 'processEmail' => \App\Support\ProcessEmailAccess::canUseMailbox($user),
+                // LF-100512 — «Reuniões da Mida» no menu: a mesma regra da
+                // MidaMeetingPolicy::viewAny (Definições Gerais, só CEO por omissão).
+                'midaMeetings' => \App\Support\MidaMeetingAccess::allows($user),
+                // Finance is a separate read-only surface; it must not imply
+                // access to the operational meetings panel.
+                'midaMeetingFinance' => $user && app(\App\Policies\MidaMeetingFinancePolicy::class)->viewAny($user)->allowed(),
+                // LF-1161 — «O Meu Contrato»: o formando, ou quem foi convertido
+                // e lê o seu contrato (a mesma guarda do controller).
+                'myContract' => \App\Support\ConsultantContractAccess::allows($user),
             ]),
             // Card audiences narrower than their routes. Mida navigation reads
             // these same decisions; they are not authorization for the routes.

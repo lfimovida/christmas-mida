@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from "react";
 import { BiChevronDown } from "react-icons/bi";
 import { matchesPersonQuery } from "@/lib/personSearch";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function SearchableUserSelect({
     options,
@@ -46,7 +48,7 @@ export default function SearchableUserSelect({
             <div className="inline-flex">
                 <span className="text-primary uppercase font-bold">{title}</span>
                 {!optional && (
-                    <span className="text-accent uppercase font-bold">*</span>
+                    <span className="text-accent-ink uppercase font-bold">*</span>
                 )}
             </div>
 
@@ -54,13 +56,13 @@ export default function SearchableUserSelect({
                 <button
                     type="button"
                     onClick={() => setIsOpen(!isOpen)}
-                    className="w-full rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2 text-left flex items-center justify-between"
+                    className="w-full rounded-full bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2 text-left flex items-center justify-between"
                 >
-                    <span className={selectedOption ? "text-black" : "text-gray-500"}>
+                    <span className={selectedOption ? "text-black" : "text-neutral-600"}>
                         {selectedOption ? selectedOption.name : placeholder}
                     </span>
                     <BiChevronDown
-                        className={`text-accent transition-transform ${
+                        className={`text-accent-ink transition-transform ${
                             isOpen ? "transform rotate-180" : ""
                         }`}
                         size="20"
@@ -68,14 +70,14 @@ export default function SearchableUserSelect({
                 </button>
 
                 {isOpen && (
-                    <div className="absolute z-50 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg max-h-60 overflow-hidden">
-                        <div className="p-2 border-b border-gray-200">
+                    <div className="absolute z-50 w-full mt-1 bg-white border border-neutral-200 rounded-lg shadow-lg max-h-60 overflow-hidden">
+                        <div className="p-2 border-b border-neutral-100">
                             <input
                                 type="text"
                                 placeholder="Pesquisar..."
                                 value={searchTerm}
                                 onChange={(e) => setSearchTerm(e.target.value)}
-                                className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
+                                className={cn(fieldClass(), "w-full")}
                                 autoFocus
                             />
                         </div>
@@ -96,7 +98,7 @@ export default function SearchableUserSelect({
                                     </button>
                                 ))
                             ) : (
-                                <div className="px-4 py-2 text-gray-500 text-sm">
+                                <div className="px-4 py-2 text-neutral-600 text-sm">
                                     Nenhum utilizador encontrado
                                 </div>
                             )}

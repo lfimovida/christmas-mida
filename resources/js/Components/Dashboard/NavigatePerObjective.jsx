@@ -12,12 +12,12 @@ const CATALOG = {
     "proposal-review": { title: "Propostas", href: () => route("proposal.review") },
     processes: { title: "Processos de Crédito", href: () => route("processes") },
     "real-estate-processes": { title: "Processos de Imobiliário", href: () => route("real-estate.processes") },
-    leads: { title: "Leads", href: () => route("dashboard.leads") },
-    "leads-crm": { title: "Leads (CRM)", href: () => route("leads.index") },
+    leads: { title: "Estatísticas de leads", href: () => route("dashboard.leads") },
+    "leads-crm": { title: "Centro de Leads", href: () => route("leads.index") },
     charges: { title: "Cobranças", href: () => route("dashboard.charges") },
     "at-risk": { title: "Apólices em Risco", href: () => route("reminders.at-risk") },
     anniversaries: { title: "Aniversários", href: () => route("reminders.anniversaries") },
-    calendar: { title: "Calendário", href: () => route("calendar") },
+    // LF-100369 G7 — «Calendário» saiu: a página só diz «em breve».
     documents: { title: "Documentos", href: () => route("documents") },
     ranking: { title: "Ranking Nacional", href: () => route("ranking.index") },
     staff: { title: "Equipa", href: () => route("staff") },
@@ -88,7 +88,7 @@ export default function NavigatePerObjective({ fixed = [], defaults = [], center
                 Navegar por objetivo
             </span>
 
-            <div className="bg-primary-light rounded-3xl w-full p-3 sm:p-5">
+            <div className="bg-primary-light rounded-2xl w-full p-3 sm:p-5">
                 {/* Mobile: Grid layout (columns) */}
                 <div className="grid grid-cols-2 sm:hidden gap-2">
                     {cards.map((card) => (

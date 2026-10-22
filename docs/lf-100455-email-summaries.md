@@ -4,9 +4,9 @@ Validação final, dependências e passos de DEV/rollback: [lf-100455-validation
 
 ## Âmbito
 
-Esta funcionalidade resume apenas corpos locais de emails pertencentes a processos autorizados e logs de envio elegíveis da plataforma. Emails genéricos sem processo, anexos e conteúdo obtido por IMAP ficam fora do resumo. Não há uma nova fonte IMAP, integração com EmailContext/F01 ou ferramentas MIDA.
+Esta funcionalidade resume apenas corpos locais de emails pertencentes a processos autorizados e logs de envio elegíveis da plataforma. Emails genéricos sem processo, anexos e conteúdo obtido por IMAP ficam fora do resumo. Não há uma nova fonte IMAP. A branch conserva também a integração de contexto de emails e os pré-requisitos F01 já presentes no PR; a respetiva dependência de revisão #589 está descrita em `lf-100455-validation.md`.
 
-O resumo de um período usa o conjunto aprovado de processos autorizados, sem prometer que corresponde à caixa própria ou a todos os filtros da mailbox. A cobertura indica quando existem fontes sem corpo utilizável ou quando o resultado é parcial.
+O resumo de um período usa o conjunto aprovado de processos autorizados, sem prometer que corresponde à caixa própria ou a todos os filtros da mailbox. A cobertura indica quando existem fontes sem corpo utilizável ou quando o resultado é parcial. O intervalo manual começa nas últimas **24 horas**, até ao instante da visita atual, e preserva a seleção manual recuperada por utilizador. «Desde a última visita» mantém o seu intervalo próprio. O endpoint continua a exigir limites explícitos com fuso horário.
 
 ## Limites e execução
 
@@ -20,7 +20,7 @@ O resumo de um período usa o conjunto aprovado de processos autorizados, sem pr
 
 O polling, retry, cache e recuperação após F5 permanecem limitados ao utilizador e ao contexto do resumo. Os logs podem conter apenas metadata técnica, como classe/código de erro, estado HTTP, tentativas, espera, latência e identificadores técnicos. Não devem conter assunto, corpo, prompt, resposta, payload ou dados privados.
 
-A versão interna de cache é `lf-100455-v1.1`. Resumos anteriores não são reutilizados nem restaurados por polling/F5 com as regras novas de seleção e cobertura. Uma leitura de versão antiga devolve 404 e limpa o texto; pedidos novos usam uma chave nova, mantendo o expurgo das versões antigas associado ao lifecycle das respetivas fontes.
+A versão interna de cache é `lf-100455-v1.2`. Resumos anteriores não são reutilizados nem restaurados por polling/F5 com as regras novas de seleção e cobertura. Uma leitura de versão antiga devolve 404 e limpa o texto; pedidos novos usam uma chave nova, mantendo o expurgo das versões antigas associado ao lifecycle das respetivas fontes.
 
 ## Retenção e expurgo
 
@@ -37,6 +37,20 @@ Não existe ainda prazo máximo ou compactação para summaries/cache: essa deci
 ## Verificação RGPD
 
 O inventário RGPD classifica as três tabelas. A retirada de consentimento chama `EmailAiSummary::purgeProposal` e a verificação efetiva confirma que todos os links e o summary afetado desaparecem, enquanto um summary independente permanece.
+
+Mantém-se o contrato existente de LF-100393 / PR #450: a flag
+`PROCESS_EMAIL_AI_SUMMARIES` controla o envio explícito ao modelo e começa em
+`false`; acesso, fontes e retirada de consentimento são revalidados antes do
+envio e antes da gravação. Esta revisão não acrescenta uma nova política de
+consentimento nem equipara a ausência de retirada à aprovação para ativar emails
+reais. A validação Azure documentada usou mensagens fictícias e avalia qualidade.
+
+**Bloqueios antes da ativação com emails reais:** confirmar a decisão de
+Produto/RGPD aplicável ao envio ao modelo e decidir o prazo máximo/compactação
+dos derivados, que continua explicitamente em falta. A lease técnica de 10
+minutos não resolve a retenção. Enquanto essas decisões não estiverem
+comprovadas, manter a flag desligada. Não foram criados prazos ou requisitos
+de assinatura novos nesta ronda.
 
 ## Concorrência e ordem de expurgo
 

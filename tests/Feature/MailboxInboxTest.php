@@ -964,12 +964,15 @@ class MailboxInboxTest extends TestCase
         $mailbox->refresh();
         $this->assertSame(1, (int) $mailbox->consecutive_failures);
         $this->assertSame('auth', $mailbox->last_error_code);
-        $this->assertTrue($mailbox->next_poll_at->isFuture());
+        // LF-100521: à primeira recusa a caixa para (MAX_AUTH_FAILURES = 1),
+        // como no poller: fica à espera de voltar a ser ligada.
+        $this->assertSame(UserMailbox::STATUS_AUTH_FAILED, $mailbox->status);
+        $this->assertNull($mailbox->next_poll_at);
         $opens = $this->imap->opens;
 
-        // Clicar outra vez durante a espera não tenta entrar.
+        // Clicar outra vez não tenta entrar.
         $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $email->id]))
-            ->assertInertia(fn (Assert $page) => $page->where('selected.live_error', fn ($m) => str_starts_with($m, 'O servidor de email recusou a palavra-passe há pouco.')));
+            ->assertInertia(fn (Assert $page) => $page->where('selected.live_error', fn ($m) => is_string($m) && str_contains($m, 'palavra-passe')));
         $this->assertSame($opens, $this->imap->opens);
     }
 

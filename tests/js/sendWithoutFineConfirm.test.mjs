@@ -15,7 +15,7 @@ import { loadModule, plain } from './renderPage.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const { simSendFineWarnings, simScenarioLabels } = await loadModule('lib/simulationMap.js');
-const Dialog = (await loadModule('Components/ProcessManagement/SendWithoutFineDialog.jsx')).default;
+const Dialog = (await loadModule('Components/ProcessManagement/SendWithoutFineDialog.jsx', { stubModal: true })).default;
 const detail = readFileSync(join(root, 'resources/js/Pages/ProcessManagement/Detail.jsx'), 'utf8');
 
 // Cenário preenchido (tem uma taxa), com a proveniência de cada coluna.
@@ -64,7 +64,7 @@ test('o diálogo lista cada cenário e os bancos, com Cancelar e Enviar mesmo as
 
 test('o «Enviar» passa pela confirmação; o «Guardar Rascunho» e o PDF não', () => {
     // O botão Enviar chama o portão, não o envio direto.
-    assert.match(detail, /<button type="button" onClick=\{requestSend\} disabled=\{busy\}[^>]*>\s*\{busy \? \(<><FaSpinner className="animate-spin" \/> A processar…<\/>\) : 'Enviar'\}/);
+    assert.match(detail, /<Button type="button" onClick=\{requestSend\} disabled=\{busy\}[^>]*>\s*\{busy \? \(<><FaSpinner className="animate-spin" \/> A processar…<\/>\) : 'Enviar'\}/);
     assert.doesNotMatch(detail, /onClick=\{\(\) => saveReport\('send'\)\}/);
     // O portão: com avisos abre o diálogo e NÃO envia; sem avisos envia.
     const gate = detail.match(/const requestSend = \(\) => \{([\s\S]*?)\n    \};/);

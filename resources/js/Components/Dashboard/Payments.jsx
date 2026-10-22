@@ -48,7 +48,7 @@ const BlockTitle = ({ title, hint }) => (
         {title}
         <InfoTip
             label={`Como funciona "${title}"`}
-            className="ml-1 align-middle text-gray-400 hover:text-accent transition-colors"
+            className="ml-1 align-middle text-neutral-400 hover:text-accent transition-colors"
             contentClassName="text-left font-normal"
         >
             {hint}
@@ -63,7 +63,7 @@ const BigCard = ({ title, hint, children }) => (
             <b>{title}</b>
             <InfoTip
                 label={`O que conta em "${title}"`}
-                className="ml-1 align-middle text-gray-400 hover:text-accent transition-colors"
+                className="ml-1 align-middle text-neutral-400 hover:text-accent transition-colors"
                 contentClassName="text-left font-normal"
             >
                 {hint}
@@ -96,7 +96,7 @@ export default function PaymentsDashboard({ resultados }) {
             titleColor: "#222",
             primary: "#00a4df",
             secondary: "#F9F9F9",
-            red: "#FF0000",
+            red: "#B91C1C",
         },
     };
     
@@ -165,7 +165,7 @@ export default function PaymentsDashboard({ resultados }) {
                                 numberOfPolicies={pagamentosGrupoInterno.emFalta ?? 0}
                                 hint={HINTS.grupoInterno}
                                 plusHyperLinkRoute={route("payments.internal")}
-                                Icon={<MdCancel size="20" color="#FF0000" />}
+                                Icon={<MdCancel size="20" color="#B91C1C" />}
                             />
                             <PolicyStatusCounter
                                 status="Pendentes"
@@ -201,7 +201,7 @@ export default function PaymentsDashboard({ resultados }) {
                                 numberOfPolicies={pagamentosComissoes.emFalta ?? 0}
                                 hint={HINTS.comissoes}
                                 plusHyperLinkRoute={route("commissions.financial")}
-                                Icon={<MdCancel size="20" color="#FF0000" />}
+                                Icon={<MdCancel size="20" color="#B91C1C" />}
                             />
                             <PolicyStatusCounter
                                 status="Pendentes"
@@ -237,7 +237,7 @@ export default function PaymentsDashboard({ resultados }) {
                                 numberOfPolicies={pagamentosCarteiras.emFalta ?? 0}
                                 hint={HINTS.carteiras}
                                 plusHyperLinkRoute={route("policies")}
-                                Icon={<MdCancel size="20" color="#FF0000" />}
+                                Icon={<MdCancel size="20" color="#B91C1C" />}
                             />
                             <PolicyStatusCounter
                                 status="Pendentes"

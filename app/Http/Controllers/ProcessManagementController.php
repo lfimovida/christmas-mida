@@ -3013,7 +3013,7 @@ class ProcessManagementController extends Controller
             $teamMemberIds[] = $user->id;
 
             if (!in_array($issuerUser->id, $teamMemberIds)) {
-                abort(403, 'You can only view processos from your team');
+                abort(403, 'Só pode ver processos da sua equipa.');
             }
         }
 
@@ -5617,14 +5617,29 @@ class ProcessManagementController extends Controller
             // Public bank choice (LF-100065): what the client picked on the
             // "Simulações e Comparações" page, plus the link the report email
             // carried (for the GC to copy while the choice is pending).
-            'bankChoice' => [
-                'sent_at' => $proposal->bank_choice_sent_at?->format('d-m-Y H:i'),
-                'url' => $proposal->bank_choice_token
-                    ? route('public.bank-choice.show', ['token' => $proposal->bank_choice_token])
-                    : null,
-                'selected_bank_name' => $proposal->selected_bank_name,
-                'selected_at' => $proposal->bank_selected_at?->format('d-m-Y H:i'),
-            ],
+            // LF-1109: plus WHICH map tab holds the chosen offer, resolved by
+            // fingerprint, so the map highlights only that tab (and none when
+            // the tabs were renumbered after the choice).
+            'bankChoice' => (function () use ($proposal) {
+                $chosenScenario = \App\Services\SimulationMapService::chosenScenario($proposal);
+
+                return [
+                    'sent_at' => $proposal->bank_choice_sent_at?->format('d-m-Y H:i'),
+                    'url' => $proposal->bank_choice_token
+                        ? route('public.bank-choice.show', ['token' => $proposal->bank_choice_token])
+                        : null,
+                    'selected_bank_name' => $proposal->selected_bank_name,
+                    'selected_at' => $proposal->bank_selected_at?->format('d-m-Y H:i'),
+                    'selected_scenario_index' => $chosenScenario['index'],
+                    // Also shipped so the map can tell, before the next live-sync
+                    // reload, that the GC's own tab deletion moved another
+                    // scenario into that position.
+                    'selected_scenario_fingerprint' => $chosenScenario['index'] !== null
+                        ? $proposal->bank_selected_scenario_fingerprint
+                        : null,
+                    'scenario_unresolved' => $chosenScenario['unresolved'],
+                ];
+            })(),
             'ccDocuments' => $ccDocuments,
             'sharedRequiredDocuments' => $sharedChecklist,
             'docsSubmitted' => $proposal->docs_submitted_at !== null,
@@ -5751,7 +5766,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit priority
         if (!$this->canEditProposal($proposal, 'priority')) {
-            abort(403, 'You do not have permission to change priority');
+            abort(403, 'Não tem permissão para alterar a prioridade.');
         }
 
         $proposal->priority = $validated['priority'];
@@ -5873,7 +5888,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit stage
         if (!$this->canEditProposal($proposal, 'stage')) {
-            abort(403, 'You do not have permission to change stage');
+            abort(403, 'Não tem permissão para alterar a etapa.');
         }
 
         $oldStage = $proposal->stage;
@@ -6098,7 +6113,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit stage
         if (!$this->canEditProposal($proposal, 'stage')) {
-            abort(403, 'You do not have permission to change stage');
+            abort(403, 'Não tem permissão para alterar a etapa.');
         }
 
         $oldStage = $proposal->stage;
@@ -6616,7 +6631,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit account holder
         if (!$this->canEditProposal($proposal, 'account_holder')) {
-            abort(403, 'You do not have permission to edit account holder information');
+            abort(403, 'Não tem permissão para editar os dados do titular.');
         }
 
         $proposal->loadProposalDetails();
@@ -6904,7 +6919,7 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
 
         if (!$this->canEditProposal($proposal, 'upload_document')) {
-            abort(403, 'You do not have permission to upload documents to this process');
+            abort(403, 'Não tem permissão para carregar documentos neste processo.');
         }
 
         // O holder_id tem de pertencer a ESTE processo. A regra
@@ -7119,7 +7134,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can delete documents (Consultants cannot delete)
         if (!$this->canEditProposal($proposal, 'delete_document')) {
-            abort(403, 'You do not have permission to delete documents');
+            abort(403, 'Não tem permissão para eliminar documentos.');
         }
 
         // LF-100415: apagar o Cartão de Cidadão do cliente segue a regra de
@@ -7236,6 +7251,43 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-1478 (fase 1): «Chamada Zoom» / «Relatório Zoom» ainda não ligam ao
+     * Zoom; só deixam o pedido registado na timeline como nota INTERNA de texto
+     * fixo (sem destinatários, sem canais: nem email, nem WhatsApp, nem sino).
+     * A autorização é a de «Criar nota» (authz:canEditProposal na rota + o
+     * mesmo canEditProposal 'add_note' do addProcessNote): não há permissão nova.
+     */
+    public function requestZoom(Request $request, $id)
+    {
+        $this->checkAccess();
+
+        $validated = $request->validate(['kind' => 'required|in:call,report']);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (!$this->canEditProposal($proposal, 'add_note')) {
+            abort(403, 'Não tem permissão para adicionar notas a este processo.');
+        }
+
+        $name = Auth::user()->name;
+        $text = $validated['kind'] === 'call'
+            ? "Reunião Zoom pedida por {$name}"
+            : "Relatório Zoom pedido por {$name}";
+
+        // Sob o bloqueio do processo: «Recusado RGPD» está fechado e expurgado.
+        $note = $this->writeUnlessRgpdWithdrawn($proposal, fn () => \App\Models\ProcessNote::create([
+            'proposal_id' => $proposal->id,
+            'user_id' => Auth::id(),
+            'note' => $text,
+            'assigned_to' => null,
+            'delivery_channels' => null,
+            'recipient_holder_id' => null,
+        ]));
+
+        return response()->json(['success' => true, 'note' => ['id' => $note->id, 'note' => $note->note]]);
+    }
+
+    /**
      * Rótulo do autor de uma nota + a preposição contraída correta para a frase
      * "Foi adicionada uma nova nota ao processo <preposição> <rótulo>".
      *
@@ -7294,7 +7346,7 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
         if (!$this->canEditProposal($proposal, 'add_note')) {
-            abort(403, 'You do not have permission to add notes to this process');
+            abort(403, 'Não tem permissão para adicionar notas a este processo.');
         }
 
         // LF-100467: destinatário explícito da cópia ao cliente. Um titular de
@@ -9307,6 +9359,10 @@ class ProcessManagementController extends Controller
             $proposal->selected_bank_name = null;
             $proposal->bank_selected_at = null;
             $proposal->bank_selected_confirmed_ip = null;
+            // LF-1109: a stale scenario would outlive the choice and be read by the
+            // map highlight once the client chooses again without one.
+            $proposal->bank_selected_scenario_index = null;
+            $proposal->bank_selected_scenario_fingerprint = null;
             $proposal->save();
 
             try {
@@ -9632,9 +9688,10 @@ class ProcessManagementController extends Controller
      * NOSSA — é o que autoriza o handler de erros a mostrá-la ao utilizador.
      *
      * A passagem da mensagem é por ADESÃO e não por omissão: o handler apanha
-     * todos os 403 da aplicação, e 51 das 118 mensagens distintas de `abort(403,
-     * …)` ainda estão em inglês (LF-100226). Sem o cabeçalho, uma dessas
-     * chegava a um ecrã pt-PT — e era o contrário do que esta mudança quer.
+     * todos os 403 da aplicação, e as mensagens de `abort(403, …)` eram 51 de
+     * 118 em inglês até ao LF-100226 (hoje estão em pt-PT). Sem o cabeçalho,
+     * uma mensagem não decidida chegava ao ecrã — o contrário do que esta
+     * mudança quer.
      * Assim, uma mensagem só chega ao utilizador quando quem a escreveu o
      * decidiu.
      */
@@ -10722,17 +10779,23 @@ class ProcessManagementController extends Controller
                 $token = \Illuminate\Support\Str::random(64);
             } while (Proposal::where('bank_choice_token', $token)->exists());
             $proposal->bank_choice_token = $token;
+            // Só o token, e já: o link do email tem de abrir assim que chega.
+            // Sozinho não mostra nada à GC — o «link enviado em» lê o sent_at.
+            $proposal->save();
         }
-        $proposal->bank_choice_sent_at = now();
-        $proposal->bank_choice_scenario_index = $scenarioIndex;
+        // LF-1157: a data de envio e o cenário só são gravados depois de o
+        // email do CLIENTE sair (ver o ciclo de envio). Antes eram gravados
+        // aqui, e um envio falhado deixava o processo a dizer «Aguarda a
+        // escolha do banco (link enviado em …)» com o botão de copiar o link
+        // — e, num reenvio falhado, mudava o cenário do link que o cliente já
+        // tinha.
         // M2: o índice é uma POSIÇÃO num array e o mapa é apagado-e-recriado a
         // cada gravação automática, por isso apagar um separador renumera todos
         // os de baixo. Guarda-se também QUE cenário foi enviado, para a página
         // do cliente poder recusar-se a mostrar outro no mesmo índice.
-        $proposal->bank_choice_scenario_fingerprint = isset($chosen)
+        $scenarioFingerprint = isset($chosen)
             ? \App\Services\SimulationMapService::scenarioFingerprint($chosen)
             : null;
-        $proposal->save();
         $choiceUrl = route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]);
 
         $proposal->loadProposalDetails();
@@ -10972,6 +11035,26 @@ class ProcessManagementController extends Controller
                         . $e->getMessage()
                         . ' — a falha ficou registada em «Emails enviados». Verifica o email do 1.º titular e tenta de novo.',
                 ]);
+            }
+
+            // LF-1157: o cliente recebeu o link — só agora conta como enviado.
+            // Gravado já (o cliente é o primeiro da lista), não no fim: as
+            // cópias internas ainda podem demorar e o cliente pode abrir o
+            // link entretanto. Se a escrita falhar, o email já saiu: regista-se
+            // e segue (cópias internas, histórico, etapa) em vez de um 500 que
+            // levaria a GC a reenviar.
+            if ($r['audience'] === 'client') {
+                $proposal->bank_choice_sent_at = now();
+                $proposal->bank_choice_scenario_index = $scenarioIndex;
+                $proposal->bank_choice_scenario_fingerprint = $scenarioFingerprint;
+                try {
+                    $proposal->save();
+                } catch (\Throwable $e) {
+                    Log::error('Relatório enviado ao cliente, mas a data de envio do link não foi gravada', [
+                        'proposal_id' => $proposal->id,
+                        'error'       => $e->getMessage(),
+                    ]);
+                }
             }
         }
 
@@ -11442,7 +11525,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit funding details
         if (!$this->canEditProposal($proposal, 'funding_details')) {
-            abort(403, 'You do not have permission to edit funding details');
+            abort(403, 'Não tem permissão para editar os dados de financiamento.');
         }
 
         $proposal->loadProposalDetails();
@@ -11593,7 +11676,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit simulation map
         if (!$this->canEditProposal($proposal, 'simulation_map')) {
-            abort(403, 'You do not have permission to edit simulation maps');
+            abort(403, 'Não tem permissão para editar mapas de simulação.');
         }
 
         // New payload: scenarios[] ("multiopções"). Legacy payload: a flat banks[]
@@ -12378,7 +12461,7 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
         if (! $this->canEditProposal($proposal, 'simulation_map')) {
-            abort(403, 'You do not have permission to edit simulation maps');
+            abort(403, 'Não tem permissão para editar mapas de simulação.');
         }
 
         $validated = $request->validate([
@@ -12971,7 +13054,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit pending side
         if (!$this->canEditProposal($proposal, 'pending_side')) {
-            abort(403, 'You do not have permission to change pending side');
+            abort(403, 'Não tem permissão para alterar o lado da pendência.');
         }
 
         if ($validated['pending_side'] === 'Auto') {
@@ -13004,7 +13087,7 @@ class ProcessManagementController extends Controller
     /**
      * Show create proposal form
      */
-    public function create(): Response
+    public function create(): Response|\Illuminate\Http\RedirectResponse
     {
         $this->checkAccess();
 
@@ -13013,6 +13096,17 @@ class ProcessManagementController extends Controller
 
         // Roles that can create processes and associate agents (top management/coordinator roles)
         $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
+
+        // LF-100369 D18 — o formulário só se oferece a quem o pode gravar: o
+        // store() recusa (403) os outros cargos, e o Consultor abria o
+        // formulário, preenchia-o e levava um 403 sem mensagem. O caminho dele
+        // é a emissão de propostas. Não alarga permissões: é a mesma lista.
+        if (! $canCreateProcesso) {
+            return redirect()->route('processes')->with(
+                'error',
+                'O seu cargo não cria processos de crédito por aqui. Um processo nasce quando envia uma proposta de crédito.'
+            );
+        }
 
         // For users who can create processes, get list of eligible users based on their role
         $users = [];
@@ -13084,7 +13178,7 @@ class ProcessManagementController extends Controller
         $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
 
         if (!$canCreateProcesso) {
-            abort(403, 'You do not have permission to create credit processes');
+            abort(403, 'Não tem permissão para criar processos de crédito.');
         }
 
         $request->merge([
@@ -13465,7 +13559,7 @@ class ProcessManagementController extends Controller
 
         // Check permission using service
         if (!ProcessAssignmentService::canReassign($user, ProcessAssignmentService::SECTOR_CREDIT)) {
-            abort(403, 'You do not have permission to reassign processes');
+            abort(403, 'Não tem permissão para reatribuir processos.');
         }
 
         $validated = $request->validate([
@@ -13476,7 +13570,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit this proposal
         if (!$this->canEditProposal($proposal)) {
-            abort(403, 'You do not have permission to edit this process');
+            abort(403, 'Não tem permissão para editar este processo.');
         }
 
         // Check if already assigned to the same user (only if already assigned)
@@ -13493,7 +13587,7 @@ class ProcessManagementController extends Controller
 
         // Re-validate assignee is still valid (fixes race condition)
         if (!ProcessAssignmentService::isValidAssignee($user, (int) $validated['assigned_id'], ProcessAssignmentService::SECTOR_CREDIT)) {
-            abort(403, 'You cannot assign to this user');
+            abort(403, 'Não pode atribuir a este utilizador.');
         }
 
         // Update the assigned_id and track assignment timestamp (creator_id stays as original submitter)

@@ -2,9 +2,11 @@ import { useState } from "react";
 import { router, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 import { useAskDialog } from "@/Components/AskDialog";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
 
 const STATE_META = {
-    missing: { label: "Em falta", className: "bg-[#E6E6E6] text-black" },
+    missing: { label: "Em falta", className: "bg-neutral-100 text-black" },
     draft: { label: "Carregado — por submeter", className: "bg-sky-100 text-sky-900" },
     waiting: { label: "Enviado — a aguardar validação", className: "bg-amber-100 text-amber-900" },
     rejected: { label: "Rejeitado — envia outro", className: "bg-red-100 text-red-800" },
@@ -95,12 +97,12 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
     };
 
     return (
-        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
-            <SeoHead title="Documentos do Imóvel — Imobiliário" />
+        <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-neutral-100 px-4 py-10 font-sans">
+            <SeoHead title="Documentos do imóvel — Imobiliário" noindex />
             {askDialog}
             <img src="/img/rgpd-flame.webp" alt="" aria-hidden="true" className="pointer-events-none absolute bottom-0 right-[2%] z-0 w-[42%] max-w-[560px] translate-y-[16%] select-none" />
 
-            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-[20px] bg-white px-5 py-10 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
+            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-2xl bg-white px-5 py-10 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
                 {state === "open" && (
                     <>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">Documentos do teu imóvel</h1>
@@ -113,12 +115,12 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
 
                         <p className="mt-6 text-sm font-bold text-black">{done} de {documents.length} {documents.length === 1 ? "documento aceite" : "documentos aceites"}</p>
 
-                        {flash?.success && <p className="mt-3 rounded-xl bg-green-50 px-4 py-2.5 text-sm text-green-800">{flash.success}</p>}
-                        {(errors.file || errors.submit) && <p className="mt-3 rounded-xl bg-red-50 px-4 py-2.5 text-sm text-red-700">{errors.file || errors.submit}</p>}
+                        {flash?.success && <p className="mt-3 rounded-2xl bg-green-50 px-4 py-2.5 text-sm text-green-800">{flash.success}</p>}
+                        {(errors.file || errors.submit) && <p className="mt-3 rounded-2xl bg-red-50 px-4 py-2.5 text-sm text-red-700">{errors.file || errors.submit}</p>}
                         {/* As in credit: the devolution is the owner's next move, so
                             it leads the page, with the consultant's note. */}
                         {(returnNote || toFix.length > 0) && (
-                            <div className="mt-3 rounded-xl bg-red-50 px-4 py-3 text-sm text-red-800">
+                            <div className="mt-3 rounded-2xl bg-red-50 px-4 py-3 text-sm text-red-800">
                                 <p className="font-bold">
                                     {toFix.length === 1 ? "Tens 1 documento a corrigir" : toFix.length > 1 ? `Tens ${toFix.length} documentos a corrigir` : "O teu consultor devolveu os documentos"}
                                 </p>
@@ -130,7 +132,7 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                             </div>
                         )}
                         {!returnNote && toFix.length === 0 && draftCount === 0 && lastSubmittedAt && (
-                            <div className="mt-3 rounded-xl bg-blue-50 px-4 py-3 text-sm text-blue-800">
+                            <div className="mt-3 rounded-2xl bg-blue-50 px-4 py-3 text-sm text-blue-800">
                                 <p className="font-bold">Recebido — o teu consultor já pode começar a validar</p>
                                 <p className="mt-1">
                                     Enviaste os documentos em <strong>{formatDate(lastSubmittedAt)}</strong>.{" "}
@@ -141,7 +143,7 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                             </div>
                         )}
                         {draftCount > 0 && (
-                            <p className="mt-3 rounded-xl bg-sky-50 px-4 py-2.5 text-sm text-sky-900">
+                            <p className="mt-3 rounded-2xl bg-sky-50 px-4 py-2.5 text-sm text-sky-900">
                                 Carregaste {draftCount === 1 ? "1 documento" : `${draftCount} documentos`} que ainda <strong>não {draftCount === 1 ? "foi enviado" : "foram enviados"}</strong> ao teu consultor. Carrega em <strong>«Submeter documentos»</strong>, em baixo, para {draftCount === 1 ? "o enviares" : "os enviares"}.
                             </p>
                         )}
@@ -151,21 +153,21 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                                 const meta = STATE_META[doc.state] || STATE_META.missing;
                                 const files = doc.files || [];
                                 return (
-                                    <li key={doc.id} className="rounded-xl border border-[#E6E6E6] p-4">
+                                    <li key={doc.id} className="rounded-2xl border border-neutral-100 p-4">
                                         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                                             <div className="min-w-0">
                                                 <p className="font-bold text-black">
                                                     {doc.title}
-                                                    {!doc.isRequired && <span className="ml-2 text-xs font-normal text-neutral-500">(opcional)</span>}
+                                                    {!doc.isRequired && <span className="ml-2 text-xs font-normal text-neutral-600">(opcional)</span>}
                                                 </p>
-                                                {doc.subtitle && <p className="mt-0.5 text-sm text-neutral-500">{doc.subtitle}</p>}
+                                                {doc.subtitle && <p className="mt-0.5 text-sm text-neutral-600">{doc.subtitle}</p>}
                                                 <span className={`mt-2 inline-block rounded-full px-3 py-1 text-xs font-bold ${meta.className}`}>{meta.label}</span>
                                             </div>
                                             <div className="flex-shrink-0">
                                                 <input id={`doc-${doc.id}`} type="file" accept={accepted} className="hidden" onChange={(e) => upload(doc, e.target.files?.[0] || null, e.target)} />
                                                 <label
                                                     htmlFor={`doc-${doc.id}`}
-                                                    className={`inline-flex w-full cursor-pointer items-center justify-center rounded-full px-5 py-2.5 text-sm font-bold text-black sm:w-auto ${doc.state === "missing" || doc.state === "rejected" ? "bg-[#E2A90C] hover:bg-[#c9970b]" : "bg-[#E6E6E6] hover:bg-[#d9d9d9]"} ${busyId !== null ? "pointer-events-none opacity-50" : ""}`}
+                                                    className={`inline-flex w-full cursor-pointer items-center justify-center rounded-full px-5 py-2.5 text-sm font-bold text-black sm:w-auto ${doc.state === "missing" || doc.state === "rejected" ? "bg-accent hover:bg-accent-hover" : "bg-neutral-100 hover:bg-neutral-200"} ${busyId !== null ? "pointer-events-none opacity-50" : ""}`}
                                                 >
                                                     {busyId === doc.id
                                                         ? (progress !== null ? `A enviar… ${Math.round(progress)}%` : "A enviar…")
@@ -179,7 +181,7 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                                                 {files.map((file) => {
                                                     const fm = FILE_META[file.state] || FILE_META.waiting;
                                                     return (
-                                                        <li key={file.id} className="flex flex-col gap-1 rounded-lg bg-[#F5F5F5] px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                                                        <li key={file.id} className="flex flex-col gap-1 rounded-lg bg-neutral-50 px-3 py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
                                                             <div className="min-w-0">
                                                                 <p className="break-all text-sm text-black">{file.name}</p>
                                                                 {/* The row badge already says «Aceite»: not repeated per file. */}
@@ -204,38 +206,41 @@ export default function RealEstatePropertyDocuments({ state, token, clientName, 
                         </ul>
 
                         <div className="mt-8 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-                            <p className="text-sm text-neutral-500">Enviaste o ficheiro errado? Podes removê-lo enquanto o teu consultor não o aceitar.</p>
-                            <button
+                            <p className="text-sm text-neutral-600">Enviaste o ficheiro errado? Podes removê-lo enquanto o teu consultor não o aceitar.</p>
+                            <Button variant="primary" size="lg" className="w-full flex-shrink-0 sm:w-auto"
                                 type="button"
                                 onClick={requestSubmit}
                                 disabled={draftCount === 0 || submitting || busyId !== null}
-                                className="w-full flex-shrink-0 rounded-full bg-[#E2A90C] px-8 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:cursor-not-allowed disabled:opacity-40 sm:w-auto"
                             >
                                 {submitting ? "A submeter…" : draftCount > 0 ? `Submeter documentos (${draftCount})` : "Submeter documentos"}
-                            </button>
+                            </Button>
                         </div>
 
-                        {showConfirm && (
-                            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" onClick={() => setShowConfirm(false)}>
-                                <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl sm:p-8" onClick={(e) => e.stopPropagation()}>
-                                    <h3 className="mb-2 text-center text-lg font-bold text-black">
+                        {/* Modal partilhado (LF-100369 B4): Esc e clique fora = «Continuar a carregar», nunca a meio do envio. */}
+                        <Modal
+                            show={showConfirm}
+                            onClose={() => setShowConfirm(false)}
+                            closeable={!submitting}
+                            maxWidth="md"
+                            labelledBy="property-docs-confirm-title"
+                            panelClassName="mb-0 p-6 sm:p-8"
+                        >
+                                    <h3 id="property-docs-confirm-title" className="mb-2 text-center text-lg font-bold text-neutral-900">
                                         Ainda {missingRequired === 1 ? "falta 1 documento" : `faltam ${missingRequired} documentos`}
                                     </h3>
-                                    <p className="text-center text-sm leading-relaxed text-gray-700">
+                                    <p className="text-center text-sm leading-relaxed text-neutral-700">
                                         Vais submeter <strong>{draftCount === 1 ? "1 documento" : `${draftCount} documentos`}</strong>. O teu consultor pode começar a validá-{draftCount === 1 ? "lo" : "los"} já, e podes voltar pelo mesmo link para enviar os restantes mais tarde.
                                     </p>
-                                    <p className="mt-2 text-center text-sm text-gray-700">Queres submeter assim?</p>
+                                    <p className="mt-2 text-center text-sm text-neutral-700">Queres submeter assim?</p>
                                     <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-                                        <button type="button" onClick={() => setShowConfirm(false)} className="flex-1 rounded-full bg-gray-100 px-5 py-3 text-sm font-bold text-gray-800 hover:bg-gray-200">
+                                        <Button variant="secondary" size="lg" className="flex-1" type="button" onClick={() => setShowConfirm(false)}>
                                             Continuar a carregar
-                                        </button>
-                                        <button type="button" onClick={postSubmit} disabled={submitting} className="flex-1 rounded-full bg-[#E2A90C] px-5 py-3 text-sm font-bold text-black hover:bg-[#c9970b] disabled:opacity-50">
+                                        </Button>
+                                        <Button variant="primary" size="lg" className="flex-1" type="button" onClick={postSubmit} disabled={submitting}>
                                             {submitting ? "A submeter…" : "Submeter assim mesmo"}
-                                        </button>
+                                        </Button>
                                     </div>
-                                </div>
-                            </div>
-                        )}
+                        </Modal>
                     </>
                 )}
 

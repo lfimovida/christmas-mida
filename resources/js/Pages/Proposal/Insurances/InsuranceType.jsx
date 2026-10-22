@@ -42,7 +42,7 @@ export default function InsuranceType({
                 <span className="text-primary uppercase font-bold">
                     Tipo de Seguro
                 </span>
-                <span className="text-accent uppercase font-bold">*</span>
+                <span className="text-accent-ink uppercase font-bold">*</span>
             </div>
 
             <form onSubmit={submit}>

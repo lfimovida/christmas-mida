@@ -21,7 +21,7 @@ export default function TopWorker({
             <div className="flex flex-col items-center">
                 {Avatar}
                 <span className="text-primary text-xs font-black">{name}</span>
-                <span className="text-accent text-xs text-center">
+                <span className="text-accent-ink text-xs text-center">
                     {hideValue
                         ? (position ? `${position}.º lugar` : "")
                         : (unit === "€" ? formatMoneyPt(value) : `${outputValue} ${unit}`)}

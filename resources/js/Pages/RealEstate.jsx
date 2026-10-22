@@ -1,6 +1,6 @@
 import { Link, router, usePage } from "@inertiajs/react";
 import { useState, useRef, useEffect } from "react";
-import { FaUser, FaPhone, FaHeart, FaChevronLeft, FaChevronRight, FaTimes } from "react-icons/fa";
+import { FaPhone, FaHeart, FaChevronLeft, FaChevronRight, FaTimes } from "react-icons/fa";
 import { FaWhatsapp } from "react-icons/fa";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
@@ -8,6 +8,9 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SeoHead from "@/Components/SeoHead";
 import { HouseIcon, BedIcon, ShowerIcon } from "@/Components/PropertyIcons";
 import { areaLabel, priceLabel, roomCountLabel } from "@/lib/propertyDisplay";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function RealEstate({ settings, statistics, houses }) {
     // «Fala connosco» goes to the real-estate team's WhatsApp, the same number
@@ -405,9 +408,8 @@ export default function RealEstate({ settings, statistics, houses }) {
         <>
             <SeoHead
                 title="Imobiliário"
-                description="Explore propriedades para compra e arrendamento através da LF Seguros. Encontre a casa dos seus sonhos com a ajuda dos nossos consultores imobiliários especializados."
+                description="Explore propriedades para compra e arrendamento através da Grupo L&F. Encontre a casa dos seus sonhos com a ajuda dos nossos consultores imobiliários especializados."
                 canonical="/imobiliario"
-                ogImage="/img/logo.png"
             />
             <div className="relative min-h-screen flex flex-col bg-white">
                 {/* Hero Section */}
@@ -440,12 +442,10 @@ export default function RealEstate({ settings, statistics, houses }) {
                         <div className="flex-shrink-0 flex items-center gap-4">
                             {favorites.size > 0 && (
                                 <Link href={route("favorites")}>
-                                    <FaHeart className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-accent fill-accent hover:text-primary transition-colors" />
+                                    <FaHeart className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-accent-ink fill-accent hover:text-primary transition-colors" />
                                 </Link>
                             )}
-                            <Link href={route("login")}>
-                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white hover:text-primary transition-colors" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white hover:text-primary transition-colors" />
                         </div>
                     </div>
 
@@ -455,7 +455,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                         <h1 className="text-white text-4xl sm:text-5xl lg:text-6xl xl:text-7xl font-extrabold text-center lg:text-left mb-4 sm:mb-6">
                             Encontra a casa
                             <br />
-                            dos teus <span className="text-accent">sonhos</span> hoje!
+                            dos teus <span className="text-accent-ink">sonhos</span> hoje!
                         </h1>
                         <p className="text-white text-base sm:text-lg lg:text-xl text-center lg:text-left mb-8 sm:mb-10 lg:mb-12">
                             {heroText}
@@ -526,7 +526,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                             <select
                                                 value={location}
                                                 onChange={(e) => setLocation(e.target.value)}
-                                                className="w-full px-4 py-2.5 sm:py-3 border border-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm sm:text-base appearance-none bg-white"
+                                                className={cn(fieldClass({ size: "lg" }), "pr-10 w-full")}
                                                 style={{
                                                     backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                     backgroundPosition: "right 0.5rem center",
@@ -551,7 +551,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                             <select
                                                 value={propertyType}
                                                 onChange={(e) => setPropertyType(e.target.value)}
-                                                className="w-full px-4 py-2.5 sm:py-3 border border-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm sm:text-base appearance-none bg-white"
+                                                className={cn(fieldClass({ size: "lg" }), "pr-10 w-full")}
                                                 style={{
                                                     backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                     backgroundPosition: "right 0.5rem center",
@@ -578,7 +578,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                 <select
                                                     value={priceRange}
                                                     onChange={(e) => setPriceRange(e.target.value)}
-                                                    className="w-full lg:flex-1 px-4 py-2.5 sm:py-3 border border-secondary rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm sm:text-base appearance-none bg-white lg:min-w-[180px]"
+                                                    className={cn(fieldClass({ size: "lg" }), "pr-10 w-full lg:flex-1 lg:min-w-[180px]")}
                                                     style={{
                                                         backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                         backgroundPosition: "right 0.5rem center",
@@ -610,10 +610,10 @@ export default function RealEstate({ settings, statistics, houses }) {
                                         href={`https://wa.me/${realEstateWhatsapp}?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis.`}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
+                                        className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-lg transition-shadow cursor-pointer"
                                     >
                                         <div className="bg-accent rounded-full p-3 sm:p-4 flex-shrink-0">
-                                            <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                                            <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-accent-foreground" />
                                         </div>
                                         <div className="flex flex-col">
                                             <p className="text-neutral-600 text-sm sm:text-base mb-1">
@@ -635,10 +635,10 @@ export default function RealEstate({ settings, statistics, houses }) {
                                     href={`https://wa.me/${realEstateWhatsapp}?text=Olá, gostaria de obter mais informações sobre as propriedades disponíveis.`}
                                     target="_blank"
                                     rel="noopener noreferrer"
-                                    className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-xl transition-shadow cursor-pointer"
+                                    className="bg-white rounded-2xl shadow-lg p-4 sm:p-6 flex items-center gap-4 sm:gap-6 w-full lg:w-auto lg:min-w-[280px] flex-shrink-0 hover:shadow-lg transition-shadow cursor-pointer"
                                 >
                                     <div className="bg-accent rounded-full p-3 sm:p-4 flex-shrink-0">
-                                        <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                                        <FaWhatsapp className="w-5 h-5 sm:w-6 sm:h-6 text-accent-foreground" />
                                     </div>
                                     <div className="flex flex-col">
                                         <p className="text-neutral-600 text-sm sm:text-base mb-1">
@@ -704,7 +704,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                             </h2>
                                             <span className={`px-3 py-1 rounded-full text-xs sm:text-sm font-medium ${
                                                 searchTab === "buy"
-                                                    ? "bg-accent/10 text-accent border border-accent/20"
+                                                    ? "bg-accent/10 text-accent-ink border border-accent/20"
                                                     : "bg-secondary text-neutral-700 border border-neutral-200"
                                             }`}>
                                                 {searchTab === "buy" ? "Para comprar" : "Para arrendar"}
@@ -748,7 +748,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                 <select
                                                     value={sidebarFilters.listingType || searchTab}
                                                     onChange={(e) => handleSidebarFilterChange('listingType', e.target.value)}
-                                                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm appearance-none bg-white"
+                                                    className={cn(fieldClass(), "pr-10 w-full")}
                                                     style={{
                                                         backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                         backgroundPosition: "right 0.5rem center",
@@ -770,7 +770,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                 <select
                                                     value={sidebarFilters.location}
                                                     onChange={(e) => handleSidebarFilterChange('location', e.target.value)}
-                                                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm appearance-none bg-white"
+                                                    className={cn(fieldClass(), "pr-10 w-full")}
                                                     style={{
                                                         backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                         backgroundPosition: "right 0.5rem center",
@@ -795,7 +795,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                 <select
                                                     value={sidebarFilters.propertyType}
                                                     onChange={(e) => handleSidebarFilterChange('propertyType', e.target.value)}
-                                                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm appearance-none bg-white"
+                                                    className={cn(fieldClass(), "pr-10 w-full")}
                                                     style={{
                                                         backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E\")",
                                                         backgroundPosition: "right 0.5rem center",
@@ -827,9 +827,9 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                                 placeholder="Ex: 150.000"
                                                                 value={getFormattedPrice(sidebarFilters.minPrice)}
                                                                 onChange={(e) => handlePriceInputChange('minPrice', e.target.value)}
-                                                                className="w-full px-3 py-2 pr-8 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                                className={cn(fieldClass(), "w-full pr-8")}
                                                             />
-                                                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 text-sm">€</span>
+                                                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-600 text-sm">€</span>
                                                         </div>
                                                     </div>
                                                     <div className="flex-1">
@@ -840,9 +840,9 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                                 placeholder="Ex: 500.000"
                                                                 value={getFormattedPrice(sidebarFilters.maxPrice)}
                                                                 onChange={(e) => handlePriceInputChange('maxPrice', e.target.value)}
-                                                                className="w-full px-3 py-2 pr-8 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                                className={cn(fieldClass(), "w-full pr-8")}
                                                             />
-                                                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 text-sm">€</span>
+                                                            <span className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-600 text-sm">€</span>
                                                         </div>
                                                     </div>
                                                 </div>
@@ -862,14 +862,14 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                         placeholder="Min"
                                                         value={sidebarFilters.minBedrooms}
                                                         onChange={(e) => handleSidebarFilterChange('minBedrooms', e.target.value)}
-                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                        className={cn(fieldClass(), "w-full")}
                                                     />
                                                     <input
                                                         type="number"
                                                         placeholder="Max"
                                                         value={sidebarFilters.maxBedrooms}
                                                         onChange={(e) => handleSidebarFilterChange('maxBedrooms', e.target.value)}
-                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                        className={cn(fieldClass(), "w-full")}
                                                     />
                                                 </div>
                                             </div>
@@ -885,14 +885,14 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                         placeholder="Min"
                                                         value={sidebarFilters.minBathrooms}
                                                         onChange={(e) => handleSidebarFilterChange('minBathrooms', e.target.value)}
-                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                        className={cn(fieldClass(), "w-full")}
                                                     />
                                                     <input
                                                         type="number"
                                                         placeholder="Max"
                                                         value={sidebarFilters.maxBathrooms}
                                                         onChange={(e) => handleSidebarFilterChange('maxBathrooms', e.target.value)}
-                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                        className={cn(fieldClass(), "w-full")}
                                                     />
                                                 </div>
                                             </div>
@@ -908,14 +908,14 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                         placeholder="Min"
                                                         value={sidebarFilters.minArea}
                                                         onChange={(e) => handleSidebarFilterChange('minArea', e.target.value)}
-                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                        className={cn(fieldClass(), "w-full")}
                                                     />
                                                     <input
                                                         type="number"
                                                         placeholder="Max"
                                                         value={sidebarFilters.maxArea}
                                                         onChange={(e) => handleSidebarFilterChange('maxArea', e.target.value)}
-                                                        className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                        className={cn(fieldClass(), "w-full")}
                                                     />
                                                 </div>
                                             </div>
@@ -931,7 +931,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                         const value = e.target.value === "all" ? null : e.target.value === "yes";
                                                         handleSidebarFilterChange('priceDrop', value);
                                                     }}
-                                                    className="w-full px-3 py-2 border border-neutral-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary text-sm"
+                                                    className={cn(fieldClass(), "pr-10 w-full")}
                                                 >
                                                     <option value="all">Todos</option>
                                                     <option value="yes">Apenas com descida</option>
@@ -951,7 +951,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                     <div
                                                         key={property.id}
                                                         onClick={() => router.visit(route('property-details', property.id))}
-                                                        className="bg-white rounded-2xl overflow-hidden shadow-below flex flex-col cursor-pointer"
+                                                        className="bg-white rounded-2xl overflow-hidden shadow-sm flex flex-col cursor-pointer"
                                                     >
                                                         {/* Wrapper for Image and Details with relative positioning */}
                                                         <div className="relative lg:overflow-visible">
@@ -971,7 +971,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                                     className="absolute top-3 right-3 bg-white rounded-full p-2 hover:bg-primary-light transition-colors z-10"
                                                                 >
                                                                     <FaHeart className={`w-4 h-4 sm:w-5 sm:h-5 transition-colors ${
-                                                                        favorites.has(property.id) ? "text-accent fill-accent" : "text-neutral-600"
+                                                                        favorites.has(property.id) ? "text-accent-ink fill-accent" : "text-neutral-600"
                                                                     }`} />
                                                                 </button>
                                                                 {/* Navigation Arrows */}
@@ -1034,27 +1034,27 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                         {/* Colored Section - Type, Badge and Icons */}
                                                         <div className={`p-4 sm:p-6 flex-1 flex flex-col ${
                                                             property.is_highlighted ? "justify-between" : "justify-start gap-4"
-                                                        } ${property.is_highlighted ? "bg-accent" : "bg-primary"}`}>
+                                                        } ${property.is_highlighted ? "bg-accent text-accent-foreground" : "bg-primary text-white"}`}>
                                                             {/* Top section: Type and Icons (when badge exists) */}
                                                             <div className="flex items-center justify-between">
-                                                                <p className="text-white font-bold text-base sm:text-lg">
+                                                                <p className="text-inherit font-bold text-base sm:text-lg">
                                                                     {property.property_type || property.type}
                                                                 </p>
 
                                                                 {/* Property Features Icons - Top right when badge exists */}
                                                                 {property.is_highlighted && (
-                                                                    <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
+                                                                    <div className="flex items-center gap-4 sm:gap-6 text-inherit text-sm sm:text-base">
                                                                         {/* Sem área preenchida a estatística desaparece — LF-100295. */}
                                                                         {areaLabel(property) && (
                                                                             <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                                <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                                <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                                                 <span>{areaLabel(property)}</span>
                                                                             </div>
                                                                         )}
                                                                         {/* Sem quartos preenchidos a estatística desaparece — LF-100301. */}
                                                                         {roomCountLabel(property.bedrooms) && (
                                                                             <div className="flex items-center gap-1.5 sm:gap-2">
-                                                                                <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                                                <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                                                 <span>{roomCountLabel(property.bedrooms)}</span>
                                                                             </div>
                                                                         )}
@@ -1072,7 +1072,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                             {property.is_highlighted ? (
                                                                 /* Badge at the bottom when present */
                                                                 <div className="mt-3">
-                                                                    <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded bg-white text-neutral-900">
+                                                                    <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded-lg bg-white text-neutral-900">
                                                                         {property.highlight_message || "Destaque"}
                                                                     </span>
                                                                 </div>
@@ -1138,7 +1138,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                             <div className="bg-white rounded-2xl shadow-sm p-8 sm:p-12 text-center">
                                 <div className="max-w-md mx-auto">
                                     <div className="mb-6">
-                                        <svg className="w-16 h-16 sm:w-20 sm:h-20 mx-auto text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <svg className="w-16 h-16 sm:w-20 sm:h-20 mx-auto text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                                         </svg>
                                     </div>
@@ -1158,7 +1158,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                 <div
                                     key={property.id}
                                     onClick={() => router.visit(route('property-details', property.id))}
-                                    className="bg-white rounded-2xl overflow-hidden shadow-below flex flex-col cursor-pointer"
+                                    className="bg-white rounded-2xl overflow-hidden shadow-sm flex flex-col cursor-pointer"
                                 >
                                     {/* Wrapper for Image and Details with relative positioning */}
                                     <div className="relative lg:overflow-visible">
@@ -1178,7 +1178,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                                 className="absolute top-3 right-3 bg-white rounded-full p-2 hover:bg-primary-light transition-colors z-10"
                                             >
                                                 <FaHeart className={`w-4 h-4 sm:w-5 sm:h-5 transition-colors ${
-                                                    favorites.has(property.id) ? "text-accent fill-accent" : "text-neutral-600"
+                                                    favorites.has(property.id) ? "text-accent-ink fill-accent" : "text-neutral-600"
                                                 }`} />
                                             </button>
                                             {/* Navigation Arrows */}
@@ -1241,27 +1241,27 @@ export default function RealEstate({ settings, statistics, houses }) {
                                     {/* Colored Section - Type, Badge and Icons */}
                                     <div className={`p-4 sm:p-6 flex-1 flex flex-col ${
                                         property.is_highlighted ? "justify-between" : "justify-start gap-4"
-                                    } ${property.is_highlighted ? "bg-accent" : "bg-primary"}`}>
+                                    } ${property.is_highlighted ? "bg-accent text-accent-foreground" : "bg-primary text-white"}`}>
                                         {/* Top section: Type and Icons (when badge exists) */}
                                         <div className="flex items-center justify-between">
-                                            <p className="text-white font-bold text-base sm:text-lg">
+                                            <p className="text-inherit font-bold text-base sm:text-lg">
                                                 {property.property_type || property.type}
                                             </p>
 
                                             {/* Property Features Icons - Top right when badge exists */}
                                             {property.is_highlighted && (
-                                            <div className="flex items-center gap-4 sm:gap-6 text-white text-sm sm:text-base">
+                                            <div className="flex items-center gap-4 sm:gap-6 text-inherit text-sm sm:text-base">
                                                 {/* Sem área preenchida a estatística desaparece — LF-100295. */}
                                                 {areaLabel(property) && (
                                                     <div className="flex items-center gap-1.5 sm:gap-2">
-                                                        <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                        <HouseIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                         <span>{areaLabel(property)}</span>
                                                     </div>
                                                 )}
                                                 {/* Sem quartos preenchidos a estatística desaparece — LF-100301. */}
                                                 {roomCountLabel(property.bedrooms) && (
                                                     <div className="flex items-center gap-1.5 sm:gap-2">
-                                                        <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-white" />
+                                                        <BedIcon className="w-4 h-4 sm:w-5 sm:h-5 text-inherit" />
                                                         <span>{roomCountLabel(property.bedrooms)}</span>
                                                     </div>
                                                 )}
@@ -1279,7 +1279,7 @@ export default function RealEstate({ settings, statistics, houses }) {
                                         {property.is_highlighted ? (
                                             /* Badge at the bottom when present */
                                             <div className="mt-3">
-                                                <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded bg-white text-neutral-900">
+                                                <span className="text-xs sm:text-sm font-bold px-2 sm:px-3 py-1 rounded-lg bg-white text-neutral-900">
                                                     {property.highlight_message || "Destaque"}
                                                 </span>
                                             </div>

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AcademyConsultantContract;
 use App\Models\AcademyTrainee;
 use App\Services\Academy\AcademyConsultantContractService;
+use App\Support\ConsultantContractAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -17,6 +18,11 @@ use Inertia\Inertia;
  * contrato assinado + BI/CC. Lado da Academia / CEO: ver os ficheiros e
  * Validar / Rejeitar. A autorização de papel está nas rotas (routes/academy.php);
  * aqui garante-se que um formando só toca no SEU contrato.
+ *
+ * LF-1161 — a página do contrato e o contrato assinado continuam abertos, só em
+ * leitura, a quem JÁ FOI formando e foi convertido: é o histórico do próprio
+ * contrato e o único sítio onde o titular lê que a cópia do BI/CC foi eliminada.
+ * Essas duas rotas saem do grupo role:Trainee e a regra vive em ownContract().
  */
 class AcademyConsultantContractController extends Controller
 {
@@ -38,9 +44,47 @@ class AcademyConsultantContractController extends Controller
         return [$trainee, $contract];
     }
 
+    /**
+     * LF-1161 — quem pode abrir a página: o formando (como sempre) ou quem foi
+     * formando e foi convertido, com o contrato assinado entregue — a regra
+     * vive em ConsultantContractAccess, a mesma que desenha o cartão da
+     * homepage. Este último só LÊ: nada de minuta, entrega, nem cópia do BI/CC.
+     * Qualquer outro utilizador recebe o mesmo que o middleware de papel lhe
+     * dava antes — volta à homepage.
+     *
+     * @return array{0: ?AcademyTrainee, 1: ?AcademyConsultantContract, 2: bool}|null
+     *         [formando, contrato, sóLeitura] ou null quando não tem acesso.
+     */
+    private function contractAccess(): ?array
+    {
+        if (Auth::user()->hasRole('Trainee')) {
+            [$trainee, $contract] = $this->ownContract();
+
+            return [$trainee, $contract, false];
+        }
+
+        $contract = ConsultantContractAccess::convertedContract(Auth::user());
+
+        return $contract ? [$contract->trainee, $contract, true] : null;
+    }
+
+    private function denied()
+    {
+        // O mesmo que RoleMiddleware devolvia quando estas rotas eram role:Trainee.
+        if (request()->expectsJson()) {
+            return response()->json(['message' => 'Não tem permissão para aceder a este recurso.'], 403);
+        }
+
+        return redirect()->route('homepage')->with('error', 'Não tem permissão para aceder a esta página.');
+    }
+
     public function show()
     {
-        [$trainee, $contract] = $this->ownContract();
+        $access = $this->contractAccess();
+        if (!$access) {
+            return $this->denied();
+        }
+        [$trainee, $contract, $readOnly] = $access;
 
         if ($contract) {
             $contract->loadMissing(['validator:id,name', 'rejecter:id,name']);
@@ -52,6 +96,7 @@ class AcademyConsultantContractController extends Controller
                 'status' => $trainee->status,
             ] : null,
             'contract' => $contract,
+            'readOnly' => $readOnly,
             'limits' => [
                 'max_mb' => 16,
                 'signed_contract' => AcademyConsultantContractService::SIGNED_CONTRACT_MIMES,
@@ -62,8 +107,18 @@ class AcademyConsultantContractController extends Controller
 
     public function file(string $kind)
     {
-        [, $contract] = $this->ownContract();
+        $access = $this->contractAccess();
+        if (!$access) {
+            return $this->denied();
+        }
+        [, $contract, $readOnly] = $access;
         if (!$contract) {
+            abort(404);
+        }
+
+        // Depois da conversão só o contrato assinado continua a ser dele para
+        // abrir: a minuta já não tem uso e a cópia do BI/CC foi eliminada.
+        if ($readOnly && $kind !== AcademyConsultantContractService::KIND_ASSINADO) {
             abort(404);
         }
 

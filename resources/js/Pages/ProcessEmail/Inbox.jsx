@@ -71,7 +71,7 @@ function MailboxPanel({ mailbox, now }) {
     const ago = updatedAgo(mailbox.last_success_iso, now);
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-below mb-4">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm mb-4">
             <h2 className="text-primary font-extrabold text-base sm:text-lg mb-1">A tua caixa de email</h2>
             {mailbox.connected ? (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-700">
@@ -97,18 +97,18 @@ function MailboxPanel({ mailbox, now }) {
 
             {editing ? (
                 <form onSubmit={connect} className="mt-3 max-w-md">
-                    <label className="block text-xs font-bold text-gray-600">
+                    <label className="block text-xs font-bold text-neutral-700">
                         Palavra-passe do email ({mailbox.email})
                         <input
                             type="password"
                             autoComplete="off"
                             value={form.data.password}
                             onChange={(e) => form.setData("password", e.target.value)}
-                            className="mt-1 block w-full rounded-lg border-gray-300 text-sm"
+                            className="mt-1 block w-full rounded-lg border-neutral-200 text-sm"
                         />
                     </label>
                     {form.errors.password && <p className="mt-1 text-xs font-semibold text-red-700" role="alert">{form.errors.password}</p>}
-                    <p className="mt-2 text-xs text-gray-500">
+                    <p className="mt-2 text-xs text-neutral-600">
                         A ligação é testada no servidor de email ({mailbox.imap_host}) antes de ser guardada. A palavra-passe fica cifrada e nunca volta a ser mostrada;
                         ao desligar, é apagada. Os emails com o token <strong>[LF-…]</strong> de um processo teu, e as respostas aos emails dos processos, ficam ligados
                         ao processo; os outros só tu os vês aqui.
@@ -118,18 +118,18 @@ function MailboxPanel({ mailbox, now }) {
                             {form.processing ? "A testar a ligação…" : mailbox.connected ? "Guardar a palavra-passe nova" : "Ligar a caixa"}
                         </button>
                         {mailbox.connected && (
-                            <button type="button" onClick={() => setEditing(false)} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 text-sm">Cancelar</button>
+                            <button type="button" onClick={() => setEditing(false)} className="px-5 py-2 rounded-lg border border-neutral-200 text-neutral-700 font-bold hover:bg-neutral-50 text-sm">Cancelar</button>
                         )}
                     </div>
                 </form>
             ) : (
                 <div className="mt-3 flex flex-wrap gap-2">
                     {!failed && (
-                        <button type="button" onClick={sync} disabled={syncing} className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50 disabled:opacity-60">
+                        <button type="button" onClick={sync} disabled={syncing} className="text-xs font-bold text-neutral-700 border border-neutral-200 rounded-full px-3 py-1.5 hover:bg-neutral-50 disabled:opacity-60">
                             {syncing ? "A pedir…" : "Atualizar agora"}
                         </button>
                     )}
-                    <button type="button" onClick={() => setEditing(true)} className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50">
+                    <button type="button" onClick={() => setEditing(true)} className="text-xs font-bold text-neutral-700 border border-neutral-200 rounded-full px-3 py-1.5 hover:bg-neutral-50">
                         {failed ? "Voltar a ligar" : "Mudar a palavra-passe"}
                     </button>
                     <button type="button" onClick={disconnect} className="text-xs font-bold text-red-700 border border-red-200 rounded-full px-3 py-1.5 hover:bg-red-50">
@@ -347,7 +347,7 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
         <article className="bg-white rounded-2xl p-4 sm:p-5 shadow-below" data-testid="email-detail">
             <Link href={backHref} preserveState className="md:hidden mb-2 inline-block text-sm font-bold text-primary">← Voltar à lista</Link>
             <h2 className="text-lg font-extrabold text-gray-900 break-words">{email.subject || "(sem assunto)"}</h2>
-            <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-2 gap-y-1 text-sm text-gray-700">
+            <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-2 gap-y-0.5 text-xs text-gray-600">
                 <dt className="font-bold">De</dt>
                 <dd className="break-all">{email.direction === "out" ? `Tu (${send.from || ""})` : sender}</dd>
                 <dt className="font-bold">Para</dt>
@@ -528,7 +528,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
                 <div className="py-6 sm:py-8 px-4 sm:px-6 lg:px-8">
                     <div className="max-w-6xl mx-auto">
                         <h1 className="text-2xl sm:text-3xl font-bold text-primary mb-1">Email</h1>
-                        <p className="text-sm text-gray-500 mb-4">Os teus emails dentro da plataforma: recebidos e enviados, com os emails dos processos ligados a cada processo.</p>
+                        <p className="text-sm text-neutral-600 mb-4">Os teus emails dentro da plataforma: recebidos e enviados, com os emails dos processos ligados a cada processo.</p>
 
                         <ReconnectBanner mailbox={mailbox} />
                         <MailboxPanel mailbox={mailbox} now={now} />
@@ -582,7 +582,8 @@ export function MailboxSummary({ period: currentPeriod, userId = null, notice = 
             const saved = JSON.parse(sessionStorage.getItem(rangeKey));
             if (typeof saved?.from === "string" && typeof saved?.to === "string") return saved;
         } catch (_) {}
-        return { from: period?.from ? localDate(period.from) : "", to: localDate(period?.to || Date.now()) };
+        const end = new Date(period?.to || now).getTime();
+        return { from: localDate(end - 24 * 60 * 60 * 1000), to: localDate(end) };
     });
     const { from, to } = range;
     useEffect(() => { if (rangeKey) try { sessionStorage.setItem(rangeKey, JSON.stringify(range)); } catch (_) {} }, [rangeKey, range]);
@@ -591,26 +592,26 @@ export function MailboxSummary({ period: currentPeriod, userId = null, notice = 
     const rangeErrorId = useId();
     const rangeError = emailSummaryPeriodError(from, to, now);
     const rangeInvalid = !!rangeError;
-    return <section className="mb-6 rounded-2xl bg-white p-4 shadow-below sm:p-6" aria-label="Resumo de emails de processos autorizados">
+    return <section className="mb-6 rounded-2xl bg-white p-4 shadow-sm sm:p-6" aria-label="Resumo de emails de processos autorizados">
         <h2 className="text-primary font-extrabold text-base sm:text-lg">Resumo de emails de processos autorizados</h2>
-        {notice && <p className="mt-1 text-xs text-gray-600">{notice}</p>}
+        {notice && <p className="mt-1 text-xs text-neutral-600">{notice}</p>}
         <div className="mt-4 grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-6">
-            <div className="min-w-0 rounded-xl border border-gray-200 bg-gray-50 p-3 sm:p-4">
+            <div className="min-w-0 rounded-2xl border border-neutral-200 bg-neutral-50 p-3 sm:p-4">
                 <h3 className="text-sm font-bold text-primary">Desde a última visita</h3>
-                <p className="mt-1 break-words text-xs leading-relaxed text-gray-600">{period?.from ? `${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.from))} → ${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.to || new Date()))}` : "Ainda não existe uma visita anterior. Escolhe um período para criar o primeiro resumo."}</p>
+                <p className="mt-1 break-words text-xs leading-relaxed text-neutral-600">{period?.from ? `${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.from))} → ${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.to || new Date()))}` : "Ainda não existe uma visita anterior. Escolhe um período para criar o primeiro resumo."}</p>
                 <AiSummary userId={userId} payload={{ type: "period", from: period?.from || null, to: period?.to || null }} label="Resumir desde a última visita" disabled={!period?.from || new Date(period.from).getTime() >= new Date(period.to).getTime()} className="[&_button]:w-full sm:[&_button]:w-auto" />
             </div>
             <div className="min-w-0 p-3 sm:p-4">
                 <h3 className="text-sm font-bold text-primary">Outro período</h3>
                 <div className="mt-2 grid min-w-0 gap-3 sm:grid-cols-2">
-                    <label className="min-w-0 text-xs font-semibold text-gray-600">Desde<input type="datetime-local" value={from} onChange={e => setRange(previous => ({ ...previous, from: e.target.value }))} aria-invalid={rangeInvalid || undefined} aria-describedby={rangeInvalid ? rangeErrorId : undefined} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border-gray-300 text-sm" /></label>
-                    <label className="min-w-0 text-xs font-semibold text-gray-600">Até<input type="datetime-local" value={to} onChange={e => setRange(previous => ({ ...previous, to: e.target.value }))} aria-invalid={rangeInvalid || undefined} aria-describedby={rangeInvalid ? rangeErrorId : undefined} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border-gray-300 text-sm" /></label>
+                    <label className="min-w-0 text-xs font-semibold text-neutral-600">Desde<input type="datetime-local" value={from} onChange={e => setRange(previous => ({ ...previous, from: e.target.value }))} aria-invalid={rangeInvalid || undefined} aria-describedby={rangeInvalid ? rangeErrorId : undefined} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border-neutral-300 text-sm" /></label>
+                    <label className="min-w-0 text-xs font-semibold text-neutral-600">Até<input type="datetime-local" value={to} onChange={e => setRange(previous => ({ ...previous, to: e.target.value }))} aria-invalid={rangeInvalid || undefined} aria-describedby={rangeInvalid ? rangeErrorId : undefined} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border-neutral-300 text-sm" /></label>
                 </div>
                 {rangeInvalid && <p id={rangeErrorId} role="alert" className="mt-2 text-xs text-red-800">{rangeError}</p>}
                 <AiSummary userId={userId} payload={{ type: "period", from: iso(from), to: iso(to) }} label="Resumir período" disabled={!from || !to || !validRange || rangeInvalid} className="[&_button]:w-full sm:[&_button]:w-auto" />
             </div>
         </div>
-        <details className="mt-4 border-t border-gray-100 pt-3 text-[11px] text-gray-600"><summary className="w-fit cursor-pointer rounded font-semibold">O que é incluído no resumo?</summary><p className="mt-2">São usados corpos locais de emails de processos autorizados e logs elegíveis. Emails sem processo e anexos ficam fora.</p></details>
+        <details className="mt-4 border-t border-neutral-100 pt-3 text-[11px] text-neutral-600"><summary className="w-fit cursor-pointer rounded-lg font-semibold">O que é incluído no resumo?</summary><p className="mt-2">São usados corpos locais de emails de processos autorizados e logs elegíveis. Emails sem processo e anexos ficam fora.</p></details>
     </section>;
 }
 

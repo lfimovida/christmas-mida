@@ -15,7 +15,7 @@ function test(name, fn) {
     console.log('  ok -', name);
 }
 
-const mod = await loadModule('Components/ProcessManagement/ResendDocsRequestModal.jsx');
+const mod = await loadModule('Components/ProcessManagement/ResendDocsRequestModal.jsx', { stubModal: true });
 const Modal = mod.default;
 const render = (props) =>
     renderToStaticMarkup(

@@ -62,7 +62,7 @@ const MonthYearSelector = ({ onMonthYearSelect, initialMonth, initialYear, class
     return (
         <div className={`relative inline-block w-full sm:w-auto ${className}`} ref={ref}>
             <div
-                className="inline-flex items-center cursor-pointer w-full sm:w-auto rounded-3xl bg-white py-1 px-2 sm:px-3 text-gray-700 text-xs sm:text-sm"
+                className="inline-flex items-center cursor-pointer w-full sm:w-auto rounded-2xl bg-white py-1 px-2 sm:px-3 text-neutral-800 text-xs sm:text-sm"
                 style={{
                     boxShadow: "3px 3px 2px #00000059",
                 }}
@@ -75,9 +75,9 @@ const MonthYearSelector = ({ onMonthYearSelect, initialMonth, initialYear, class
             </div>
 
             {show && (
-                <div className="absolute z-50 top-full mt-2 left-0 bg-white rounded-lg shadow-xl overflow-hidden min-w-full max-h-96 overflow-y-auto">
+                <div className="absolute z-50 top-full mt-2 left-0 bg-white rounded-lg shadow-lg overflow-hidden min-w-full max-h-96 overflow-y-auto">
                     {years.map((year) => (
-                        <div key={year} className="border-b border-gray-200 last:border-b-0">
+                        <div key={year} className="border-b border-neutral-100 last:border-b-0">
                             <div className="px-4 py-2 text-xs font-bold text-primary bg-secondary">
                                 {year}
                             </div>
@@ -87,8 +87,8 @@ const MonthYearSelector = ({ onMonthYearSelect, initialMonth, initialYear, class
                                     onClick={() => handleSelect(month.value, year)}
                                     className={`cursor-pointer px-4 py-2 text-sm hover:bg-secondary ${
                                         selectedMonth === month.value && selectedYear === year
-                                            ? 'bg-accent text-white' 
-                                            : 'text-gray-700'
+                                            ? 'bg-accent text-accent-foreground' 
+                                            : 'text-neutral-800'
                                     }`}
                                 >
                                     {month.label}

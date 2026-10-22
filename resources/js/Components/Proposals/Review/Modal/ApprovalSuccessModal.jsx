@@ -1,88 +1,74 @@
 import React from "react";
 import { IoClose, IoCheckmarkCircle } from "react-icons/io5";
 import { Link } from "@inertiajs/react";
-import useEscapeKey from "@/Components/useEscapeKey";
+import Modal from "@/Components/Modal";
+import { Button } from "@/Components/ui/button";
 
+// Modal partilhado (LF-100369 B4): role=dialog, Esc, foco preso e devolvido,
+// scroll da página bloqueado pelo próprio Headless UI.
 export default function ApprovalSuccessModal({
     isOpen,
     onClose,
     proposal,
     policy
 }) {
-    useEscapeKey(onClose);
-
-    React.useEffect(() => {
-        if (isOpen) {
-            document.body.style.overflow = "hidden";
-        } else {
-            document.body.style.overflow = "";
-        }
-
-        return () => {
-            document.body.style.overflow = "";
-        };
-    }, [isOpen]);
-
-    if (!isOpen || !proposal) return null;
-
     return (
-        <>
-            {/* Modal Backdrop */}
-            <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
-                {/* Modal Content */}
-                <div className="bg-white rounded-2xl p-8 max-w-md w-full mx-4 shadow-2xl">
-                    {/* Close Button */}
-                    <div className="flex justify-end mb-4">
-                        <button
-                            onClick={onClose}
-                            className="text-gray-400 hover:text-gray-600 transition-colors"
-                        >
-                            <IoClose size={24} />
-                        </button>
-                    </div>
+        <Modal
+            show={Boolean(isOpen && proposal)}
+            onClose={onClose}
+            maxWidth="md"
+            labelledBy="approval-success-title"
+            panelClassName="mx-4 p-8"
+        >
+            {/* Close Button */}
+            <div className="flex justify-end mb-4">
+                <Button variant="ghost" size="icon"
+                    type="button"
+                    onClick={onClose}
+                    aria-label="Fechar"
+                >
+                    <IoClose size={24} />
+                </Button>
+            </div>
 
-                    {/* Success Icon */}
-                    <div className="flex justify-center mb-6">
-                        <div className="bg-green-100 rounded-full p-4">
-                            <IoCheckmarkCircle className="w-16 h-16 text-green-600" />
-                        </div>
-                    </div>
-
-                    {/* Success Message */}
-                    <div className="text-center mb-8">
-                        <h2 className="text-2xl font-bold text-gray-800 mb-2">
-                            Proposta Aprovada!
-                        </h2>
-                        <p className="text-gray-600">
-                            A proposta foi aprovada com sucesso.
-                            {policy && (
-                                <span className="block mt-2 font-medium">
-                                    Apólice: {policy.number}
-                                </span>
-                            )}
-                        </p>
-                    </div>
-
-                    {/* Action Buttons */}
-                    <div className="flex flex-col gap-3">
-                        <Link
-                            href={route("proposal.review")}
-                            className="w-full bg-accent text-black font-bold py-3 px-6 rounded-lg hover:bg-accent/90 transition-colors text-center"
-                        >
-                            Voltar para Propostas
-                        </Link>
-
-                        {policy && (
-                            <Link
-                                href={route("policies", { id: policy.id })}
-                                className="w-full bg-primary text-white font-bold py-3 px-6 rounded-lg hover:bg-primary/90 transition-colors text-center"
-                            >
-                                Ver Apólice
-                            </Link>
-                        )}
-                    </div>
+            {/* Success Icon */}
+            <div className="flex justify-center mb-6">
+                <div className="bg-success-light rounded-full p-4">
+                    <IoCheckmarkCircle className="w-16 h-16 text-success" aria-hidden="true" />
                 </div>
             </div>
-        </>
+
+            {/* Success Message */}
+            <div className="text-center mb-8">
+                <h2 id="approval-success-title" className="text-2xl font-bold text-neutral-800 mb-2">
+                    Proposta Aprovada!
+                </h2>
+                <p className="text-neutral-600">
+                    A proposta foi aprovada com sucesso.
+                    {policy && (
+                        <span className="block mt-2 font-medium">
+                            Apólice: {policy.number}
+                        </span>
+                    )}
+                </p>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex flex-col gap-3">
+                <Button variant="primary" size="lg" className="w-full" asChild>
+                    <Link href={route("proposal.review")}>
+                        Voltar para Propostas
+                    </Link>
+                </Button>
+
+                {policy && (
+                    <Button variant="secondary" size="lg" className="w-full" asChild>
+                        <Link href={route("policies", { id: policy.id })}>
+                            Ver Apólice
+                        </Link>
+                    </Button>
+                )}
+            </div>
+        </Modal>
     );
 }

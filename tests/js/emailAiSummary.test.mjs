@@ -17,6 +17,18 @@ const { MailboxSummary, withSummaryVisit } = await loadPageModule('ProcessEmail/
 const { emailSummaryPeriodError, staticSummaryError } = await loadModule('lib/emailAiSummary.js');
 const nodes = (tree, type) => { const result = []; walk(tree, node => { if (node.type === type) result.push(node); }); return result; };
 
+test('manual period defaults to the last 24 hours independently of the previous visit', () => {
+    for (const from of [null, '2026-10-01T12:00:00Z']) {
+        const end = '2026-10-26T12:00:00Z';
+        const tree = render(React.createElement(MailboxSummary, { period: { from, to: end, first_visit: !from }, now: Date.parse(end) }));
+        const inputs = nodes(tree, 'input');
+        assert.equal(new Date(inputs[1].props.value).getTime(), Date.parse(end));
+        assert.equal(new Date(inputs[1].props.value) - new Date(inputs[0].props.value), 24 * 60 * 60 * 1000);
+        assert.equal(nodes(tree, 'button')[1].props.disabled, false);
+        assert.equal(nodes(tree, 'button')[0].props.disabled, !from);
+    }
+});
+
 test('first visit explains missing history while an explicit period remains available', () => {
     const tree = render(React.createElement(MailboxSummary, { period: { from: null, to: '2026-10-06T09:00:00Z', first_visit: true } }));
     assert.match(walkText(tree), /Ainda não existe uma visita anterior.*primeiro resumo/);
@@ -188,7 +200,7 @@ const directory = bundleDir('email-summary-');
 const axiosStub = join(directory, 'axios.js');
 const inertiaStub = join(directory, 'inertia.js');
 fs.writeFileSync(axiosStub, 'export default {post(...args){return globalThis.__summaryAxios.post(...args)},get(...args){return globalThis.__summaryAxios.get(...args)}};');
-fs.writeFileSync(inertiaStub, 'export function usePage(){return {props:{auth:{user:{id:globalThis.__summaryUserId ?? null}}}}}');
+fs.writeFileSync(inertiaStub, 'import React from "react"; export function Link({href, children, ...props}){return React.createElement("a", {href, ...props}, children)} export function usePage(){return {props:{auth:{user:{id:globalThis.__summaryUserId ?? null}}}}}');
 const bundle = join(directory, 'component.mjs');
 await build({ entryPoints: [resolve('resources/js/Components/ProcessEmail/AiSummary.jsx')], outfile: bundle,
     bundle: true, format: 'esm', platform: 'node', jsx: 'automatic', logLevel: 'silent',
@@ -490,7 +502,7 @@ test('visible retry button recovers from a failed request and blocks simultaneou
         await act(async () => { await find(tree, 'button').props.onClick(); });
         assert.match(walkText(tree), /Tentar novamente/);
         assert.match(find(tree, 'button').props.className, /bg-accent/);
-        assert.match(find(tree, 'button').props.className, /text-white/);
+        assert.match(find(tree, 'button').props.className, /text-accent-foreground/);
         const retry = find(tree, 'button').props.onClick;
         let inFlight;
         act(() => { inFlight = retry(); retry(); });

@@ -47,12 +47,15 @@ use Illuminate\Support\Facades\Log;
  *    Email → mailbox_connection_failed). Volta a ler quando ela voltar a
  *    ligar a caixa.
  *    LF-100519 (the mail host bans the IP after 5 failed logins in an hour):
- *    two refusals in a row, half an hour apart, and the mailbox stops; rows
+ *    LF-100521: ONE refusal and the mailbox stops (MailLoginGuard allows each
+ *    account 1 refusal an hour, so a second try would wait the hour anyway,
+ *    and a stale mailbox keeps one of the managers' two slots, never both); rows
  *    with the SAME address (DEV's test mailbox linked to the whole team) are
  *    one account on the server and share the count: one refusal counts for
  *    all of them and they stop together. Reading resumes only when the
  *    mailbox is linked again with ANOTHER password.
- *  - Host at its hourly cap of refused logins (MailLoginGuard, THROTTLED):
+ *  - Host, or this address on it (LF-100521), at its hourly cap of refused
+ *    logins (MailLoginGuard, THROTTLED):
  *    the login is not even tried; the mailbox waits for the window and
  *    counts nothing.
  *  - Palavra-passe que já não se decifra (APP_KEY rodada sem reencriptar):
@@ -65,11 +68,11 @@ use Illuminate\Support\Facades\Log;
  */
 class MailboxPoller
 {
-    /** LF-100519: a second attempt after half an hour, and that is the last one. */
+    /** Only used if MAX_AUTH_FAILURES goes back above 1 (LF-100519 had 2: a second attempt after half an hour). */
     public const AUTH_BACKOFF_MINUTES = [30];
 
-    /** LF-100519: two refused logins in a row stop the mailbox. */
-    public const MAX_AUTH_FAILURES = 2;
+    /** LF-100521: one refused login stops the mailbox (LF-100519 had 2). */
+    public const MAX_AUTH_FAILURES = 1;
 
     public const CONNECTION_BACKOFF_MINUTES = [5, 15, 30, 60];
 
@@ -611,7 +614,7 @@ class MailboxPoller
      */
     private function throttled(UserMailbox $mailbox): void
     {
-        $until = \App\Support\MailLoginGuard::nextAttemptAt((string) config('process_email.imap.host'));
+        $until = \App\Support\MailLoginGuard::nextAttemptAt((string) config('process_email.imap.host'), (string) $mailbox->email, \App\Support\MailLoginGuard::POOL_MAILBOXES);
         $mailbox->forceFill([
             'last_polled_at' => now(),
             'next_poll_at'   => $until && $until->isFuture() ? $until->copy()->addMinute() : now()->addMinutes(self::CONNECTION_BACKOFF_MINUTES[0]),

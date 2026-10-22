@@ -27,7 +27,7 @@ class CustomResetPasswordNotification extends Notification
         ], false));
 
         return (new MailMessage)
-            ->subject('Redefinir a sua Password')
+            ->subject('Redefinir a sua palavra-passe')
             ->view('emails.password-reset', [
                 'url' => $url,
                 'user' => $notifiable,

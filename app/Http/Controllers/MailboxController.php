@@ -74,9 +74,7 @@ class MailboxController extends Controller
     /** Um email da caixa DELA (nunca de outra pessoa: 404, não 403). */
     private function ownEmail(User $user, $emailId): ProcessEmail
     {
-        return ProcessEmail::where('user_id', $user->id)
-            ->whereNull('purged_at')
-            ->findOrFail((int) $emailId);
+        return ProcessEmailAccess::ownEmails($user)->findOrFail((int) $emailId);
     }
 
     public function index(Request $request, MailboxLiveReader $reader): Response
@@ -91,7 +89,7 @@ class MailboxController extends Controller
 
         $selected = null;
         if ($mailbox && $request->filled('email')) {
-            $email = ProcessEmail::where('user_id', $user->id)->whereNull('purged_at')->with('attachments')->find((int) $request->query('email'));
+            $email = ProcessEmailAccess::ownEmails($user)->with('attachments')->find((int) $request->query('email'));
             if ($email) {
                 // Abrir é ler (na plataforma; o servidor de email não é tocado —
                 // a leitura é em EXAMINE, só de leitura).
@@ -104,8 +102,7 @@ class MailboxController extends Controller
 
         $emails = null;
         if ($mailbox) {
-            $query = ProcessEmail::where('user_id', $user->id)
-                ->whereNull('purged_at')
+            $query = ProcessEmailAccess::ownEmails($user)
                 ->withCount('attachments');
 
             match ($folder) {
