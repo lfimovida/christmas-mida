@@ -8547,16 +8547,6 @@ class ProcessManagementController extends Controller
                 );
                 $sent[] = $r['bank_name'];
 
-                // LF-100188: as cópias internas que Admin → Definições de Email
-                // pedir para este tipo (por omissão, nenhuma).
-                self::sendBankEmailCopies(
-                    $proposal,
-                    'documents_sent_to_bank',
-                    $r['email'],
-                    fn () => $buildMail(null, null),
-                    ['bank' => $r['bank_name']]
-                );
-
                 self::logBankEmail($proposal, [
                     'recipient_email' => $r['email'],
                     'recipient_name'  => $r['bank_name'],
@@ -8589,6 +8579,19 @@ class ProcessManagementController extends Controller
                         )),
                     ],
                 ], $messageId);
+
+                // LF-100188: as cópias internas que Admin → Definições de Email
+                // pedir para este tipo (por omissão, nenhuma). Só depois do
+                // registo: o banco já recebeu, e uma cópia que fique pendurada
+                // até ao limite de tempo do PHP não pode levar consigo a linha
+                // do histórico que a cadência de lembretes lê.
+                self::sendBankEmailCopies(
+                    $proposal,
+                    'documents_sent_to_bank',
+                    $r['email'],
+                    fn () => $buildMail(null, null),
+                    ['bank' => $r['bank_name']]
+                );
             } catch (\Throwable $e) {
                 $failed[] = $r['bank_name'];
                 $reason = self::bankSenderRejectionMessage($e, $senderEmail);

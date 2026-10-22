@@ -20,8 +20,10 @@ use Database\Seeders\EmailNotificationTypesSeeder;
 use Database\Seeders\FundingRequiredDocumentsSeeder;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
@@ -355,6 +357,65 @@ class FixedRecipientEmailSettingsTest extends TestCase
         } finally {
             Carbon::setTestNow();
         }
+    }
+
+    // -- ordem: histórico antes das cópias -----------------------------------
+
+    /**
+     * Regista, no instante em que cada cópia sai, quantas linhas do tipo
+     * $typeKey o histórico do processo já tem. Uma cópia que fique pendurada
+     * até ao limite de tempo do PHP mata o pedido ali mesmo; se o registo do
+     * banco ainda não estivesse escrito, o envio ao banco ficava sem rasto.
+     * Corre no mailer "array" (sem Mail::fake) para o MessageSending disparar.
+     *
+     * @return \ArrayObject<int, int> linhas no histórico, por cópia enviada
+     */
+    private function logRowsSeenByEachCopy(Proposal $proposal, string $copyTo, string $typeKey): \ArrayObject
+    {
+        $seen = new \ArrayObject();
+        Event::listen(MessageSending::class, function (MessageSending $event) use ($proposal, $copyTo, $typeKey, $seen) {
+            $to = array_map(fn ($a) => $a->getAddress(), $event->message->getTo());
+            if (in_array($copyTo, $to, true)) {
+                $seen[] = DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)
+                    ->where('email_type_key', $typeKey)->count();
+            }
+        });
+
+        return $seen;
+    }
+
+    public function test_the_bank_documents_email_is_in_the_history_before_any_copy_leaves(): void
+    {
+        $this->setting('documents_sent_to_bank')->update([
+            'recipient_type' => 'emails',
+            'recipient_emails' => ['copia@lf-teste.pt'],
+            'user_related_field' => null,
+        ]);
+        $proposal = $this->makeProcess();
+        $seen = $this->logRowsSeenByEachCopy($proposal, 'copia@lf-teste.pt', 'documents_sent_to_bank');
+
+        $this->sendToBpi($proposal);
+
+        $this->assertSame([1], $seen->getArrayCopy());
+    }
+
+    public function test_the_daily_reminder_is_in_the_history_before_any_copy_leaves(): void
+    {
+        $this->setting('bank_daily_reminder')->update(['include_credit_manager' => true]);
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['credit_manager_id' => $this->creditManager->id])->save();
+        $this->armReminder($proposal);
+        // armReminder() já deixou a linha do envio original: o lembrete é a segunda.
+        $seen = $this->logRowsSeenByEachCopy($proposal, 'gc@lf-teste.pt', 'documents_sent_to_bank');
+        Carbon::setTestNow(Carbon::parse('next monday')->setTime(9, 30));
+
+        try {
+            $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        $this->assertSame([2], $seen->getArrayCopy());
     }
 
     // -- client_report_sent ---------------------------------------------------

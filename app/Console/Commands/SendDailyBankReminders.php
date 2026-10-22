@@ -317,15 +317,6 @@ class SendDailyBankReminders extends Command
                 );
                 $sent++;
 
-                // LF-100188: cópias internas configuradas para o lembrete.
-                ProcessManagementController::sendBankEmailCopies(
-                    $proposal,
-                    'bank_daily_reminder',
-                    $email,
-                    fn () => $buildReminder(null, null),
-                    ['bank' => $log->recipient_name]
-                );
-
                 // Shared writer: never blocks a send that already happened,
                 // never swallows the failure either — this table is what the
                 // cadence reads to know who was contacted.
@@ -341,6 +332,16 @@ class SendDailyBankReminders extends Command
                         'body_preview' => ProcessManagementController::emailBodyPreview(self::REMINDER_TEXT),
                     ],
                 ], $messageId);
+
+                // LF-100188: cópias internas configuradas para o lembrete —
+                // depois do registo, pela mesma razão que no envio manual.
+                ProcessManagementController::sendBankEmailCopies(
+                    $proposal,
+                    'bank_daily_reminder',
+                    $email,
+                    fn () => $buildReminder(null, null),
+                    ['bank' => $log->recipient_name]
+                );
             } catch (\Throwable $e) {
                 Log::error('Falha ao enviar lembrete diário ao banco', [
                     'proposal_id' => $proposal->id,
