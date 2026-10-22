@@ -414,8 +414,9 @@ function medirSheetSemAviso(page) {
     }, COMPOSITOR);
 }
 
-for (const [largura, altura] of [[844, 390], [390, 844]]) {
-    await test(`${largura}×${altura} sem aviso: a Sheet da Mida guarda ≥ 40 % para mensagens e o compositor cabe`, async () => {
+// 390×844 já passava antes (há espaço de sobra): fica como guarda de regressão.
+for (const [largura, altura] of [[844, 390], [1280, 520], [390, 844]]) {
+    await test(`${largura}×${altura} sem aviso: a Sheet da Mida guarda ≥ 40 % para mensagens, o compositor cabe e «+ Nova conversa» fica clicável`, async () => {
         const page = await abrir(largura, altura, { semAviso: true });
         await abrirSheet(page, false);
         const m = await medirSheetSemAviso(page);
@@ -431,6 +432,17 @@ for (const [largura, altura] of [[844, 390], [390, 844]]) {
         assert.ok(m.mensagens >= 0.4 * m.sheetAltura - 1, `a área de mensagens tem ${m.mensagens} px de uma Sheet de ${m.sheetAltura} (< 40 %)`);
         assert.ok(m.tituloFundo <= m.cabecalhoFundo + 0.5, 'a linha do título (e o fecho) não é cortada');
         assert.ok(m.caixaTopo >= 0 && m.caixaFundo <= m.sheetFundo - 8, `o compositor tem de ficar a ≥ 8 px do fundo da Sheet (fundo ${m.caixaFundo} vs ${m.sheetFundo})`);
+
+        // Revisão: o cabeçalho que cede não pode esconder «+ Nova conversa»
+        // (vem depois do avatar): a 844×390 o cabeçalho acabava a 169 e o botão
+        // estava a 269.
+        const nova = page.getByRole('button', { name: '+ Nova conversa' });
+        await nova.waitFor();
+        const caixa = await nova.boundingBox();
+        assert.ok(caixa, '«+ Nova conversa» está no DOM e visível');
+        assert.ok(caixa.y >= 0 && caixa.y + caixa.height <= m.sheetFundo, `«+ Nova conversa» fica dentro da Sheet (${caixa.y}–${caixa.y + caixa.height} vs ${m.sheetFundo})`);
+        assert.ok(caixa.y + caixa.height <= m.cabecalhoFundo + 0.5, `«+ Nova conversa» não é cortado pelo cabeçalho (fundo ${caixa.y + caixa.height} vs cabeçalho ${m.cabecalhoFundo})`);
+        await nova.click({ trial: true, timeout: 2000 }); // visível, estável, a receber eventos
 
         await page.close();
     });
