@@ -74,6 +74,11 @@ import {
     SIM_TAX_KEY,
     simTaxSetCell,
     simTaxCopyToOthers,
+    // LF-1163 — IMT + Imposto do Selo calculados por coluna (simulador de crédito).
+    SIM_TAX_SOURCE_KEY,
+    SIM_TAX_SOURCE_CALCULATED,
+    simDeedTaxAutoTargets,
+    simDeedTaxApply,
     simMatchingScenarioIndex,
     simTokenAfterServerTab,
     simMergeReturnedColumns,
@@ -3156,6 +3161,8 @@ function buildSimMapPayload(scenarios) {
                     // "próprio" já não governa nada (vai vazia; ver o comum acima).
                     impostosEscritura: s.expenses.impostosEscritura?.[origIndex] || "",
                     impostosEscrituraProprio: "",
+                    // LF-1163: "calculado_lf" quando é o nosso cálculo de IMT + Selo.
+                    impostosEscrituraFonte: s.expenses.impostosEscrituraFonte?.[origIndex] || "",
                     // Total mensal recorrente — VAZIO enquanto faltar uma das
                     // parcelas (prestação / seguro de vida / multirriscos). Um
                     // "0,00€" gravado aqui viajava para o relatório FINE (que lê
@@ -4262,6 +4269,84 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
         }
     };
 
+    // ---- LF-1163: impostos de escritura (IMT + Imposto do Selo) calculados ----
+    // A conta é a do simulador de crédito (mesma tabela de IMT, mesmas taxas de
+    // Selo, no servidor): este editor só pede e escreve. Pré-preenche as colunas
+    // com oferta cuja célula está vazia ou já era nossa, e acompanha a aquisição,
+    // o empréstimo e a duração quando mudam; nunca escreve sobre um valor da GC.
+    const [deedTaxInfo, setDeedTaxInfo] = useState({}); // "banco|col" → resposta (pressupostos)
+    const [deedTaxBusy, setDeedTaxBusy] = useState(null);
+    const deedTaxAsked = useRef(new Map()); // "separador|col" → entradas já pedidas
+    const requestDeedTaxes = async (target) => {
+        const { data } = await axios.post(route('process.deed-taxes', { id: proposalId }), {
+            valor_aquisicao: target.valorAquisicao,
+            loan_amount: target.valorEmprestimo,
+            duracao: target.duracao,
+        });
+        return data;
+    };
+    const deedTaxTitle = (info) => [
+        'Calculado com a tabela de IMT e as taxas de Imposto do Selo do simulador de crédito.',
+        ...(info?.assumptions || []),
+        info?.estimated ? 'Tabela ainda por confirmar pela L&F: é uma estimativa.' : null,
+        'Pode escrever outro valor por cima.',
+    ].filter(Boolean).join(' ');
+    const deedTaxAutoKey = canEdit && proposalId
+        ? JSON.stringify(simDeedTaxAutoTargets(activeScenario).map(t => [t.col, t.key]))
+        : '[]';
+    useEffect(() => {
+        const targets = canEdit && proposalId ? simDeedTaxAutoTargets(activeScenario) : [];
+        const pending = targets.filter(t => deedTaxAsked.current.get(`${activeIdx}|${t.col}`) !== t.key);
+        if (pending.length === 0) return undefined;
+        const idx = activeIdx;
+        const timer = setTimeout(async () => {
+            for (const t of pending) {
+                deedTaxAsked.current.set(`${idx}|${t.col}`, t.key);
+                try {
+                    const data = await requestDeedTaxes(t);
+                    setDeedTaxInfo(prev => ({ ...prev, [`${t.bank}|${t.col}`]: data }));
+                    setScenarios(prev => prev.map((sc, i) => {
+                        if (i !== idx || sc.banks?.[t.col] !== t.bank) return sc;
+                        const clone = JSON.parse(JSON.stringify(sc));
+                        // Reavaliado à chegada: a GC pode ter escrito entretanto.
+                        return simDeedTaxApply(clone, t.col, simFmtMoney(data.total)) ? clone : sc;
+                    }));
+                } catch {
+                    // Sem empréstimo/duração legíveis: a célula fica como está, para a GC.
+                }
+            }
+        }, 600);
+        return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [deedTaxAutoKey, activeIdx]);
+    // Ação explícita na célula: calcula e escreve, mesmo por cima de um valor à mão.
+    const calculateDeedTaxes = async (bankIndex) => {
+        if (!proposalId) return;
+        const ex = activeScenario.expenses;
+        setDeedTaxBusy(bankIndex);
+        try {
+            const data = await requestDeedTaxes({
+                valorAquisicao: ex.valorAquisicao?.[bankIndex] || '',
+                valorEmprestimo: ex.valorEmprestimo?.[bankIndex] || '',
+                duracao: ex.duracao?.[bankIndex] || '',
+            });
+            setDeedTaxInfo(prev => ({ ...prev, [`${banks[bankIndex]}|${bankIndex}`]: data }));
+            setActive(sc => {
+                if (!sc.expenses[SIM_TAX_SOURCE_KEY]) sc.expenses[SIM_TAX_SOURCE_KEY] = sc.banks.map(() => '');
+                sc.expenses[SIM_TAX_SOURCE_KEY][bankIndex] = SIM_TAX_SOURCE_CALCULATED;
+                simDeedTaxApply(sc, bankIndex, simFmtMoney(data.total));
+            });
+        } catch (err) {
+            handleToast({
+                message: 'Não foi possível calcular os impostos',
+                description: err?.response?.data?.message || 'Preencha o valor à mão.',
+                type: 'error',
+            });
+        } finally {
+            setDeedTaxBusy(null);
+        }
+    };
+
     // ---- Seguro de vida: sempre o NOSSO (Excel linha 340) ----
     // O valor da FINE do banco nunca é usado. Desde a LF-1099 a simulação corre
     // AUTOMATICAMENTE quando uma FINE preenche uma coluna (runAutoLifeQuotes);
@@ -5010,6 +5095,10 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                             if (expense.key === 'seguroVida' && s.expenses.seguroVidaFonte) {
                                                 s.expenses.seguroVidaFonte[bankIndex] = '';
                                             }
+                                            // LF-1163: e deixa de ser o nosso cálculo de IMT + Selo.
+                                            if (expense.key === SIM_TAX_KEY && s.expenses[SIM_TAX_SOURCE_KEY]) {
+                                                s.expenses[SIM_TAX_SOURCE_KEY][bankIndex] = '';
+                                            }
                                         })}
                                         onBlur={expense.kind === 'duration' ? undefined : () => setActive(s => {
                                             const v = s.expenses[expense.key][bankIndex];
@@ -5034,6 +5123,29 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                         >
                                             copiar para as outras colunas
                                         </button>
+                                    )}
+                                    {/* LF-1163: o valor calculado diz que o é (e com que
+                                        pressupostos); senão, a ação para o calcular. */}
+                                    {expense.key === SIM_TAX_KEY && proposalId && !simBankIsCurrentLoan(bank) && (
+                                        activeScenario.expenses[SIM_TAX_SOURCE_KEY]?.[bankIndex] === SIM_TAX_SOURCE_CALCULATED ? (
+                                            <span
+                                                className="text-xs text-success bg-green-50 rounded-lg px-1.5 py-0.5 text-center"
+                                                title={deedTaxTitle(deedTaxInfo[`${bank}|${bankIndex}`])}
+                                                data-testid="deed-tax-calculated"
+                                            >
+                                                calculado (IMT + Selo)
+                                            </span>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => calculateDeedTaxes(bankIndex)}
+                                                disabled={deedTaxBusy != null}
+                                                title="Calcular o IMT e o Imposto do Selo com o Valor de Aquisição, o Valor do empréstimo e a Duração desta coluna (tabela do simulador de crédito)"
+                                                className="self-center text-xs text-neutral-600 hover:text-neutral-900 underline underline-offset-2 disabled:opacity-50 inline-flex items-center gap-1"
+                                            >
+                                                {deedTaxBusy === bankIndex ? (<><FaSpinner className="animate-spin" /> a calcular…</>) : 'calcular'}
+                                            </button>
+                                        )
                                     )}
                                     {expense.key === 'custosOperacao' && dpaCompositionHint(bank)}
                                     {/* Seguro de vida: calculado pelo NOSSO simulador (Real

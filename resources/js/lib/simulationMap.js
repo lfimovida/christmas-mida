@@ -222,15 +222,28 @@ const SIM_NOT_OFFER_EXPENSES = [
     // LF-1150: "esta coluna tem valor próprio" é metadado; o valor está em
     // impostosEscritura, que já conta.
     "impostosEscrituraProprio",
+    // LF-1163: de onde veio o valor dos impostos (o nosso cálculo ou à mão) é
+    // proveniência, não um valor.
+    "impostosEscrituraFonte",
 ];
+
+// LF-1163: um valor de IMT + Selo CALCULADO por nós deriva da aquisição, do
+// empréstimo e da duração — não é uma oferta do banco. Não faz de um separador
+// vazio um separador preenchido.
+function simCellCountsAsValue(expenses, key, col) {
+    const v = expenses?.[key]?.[col];
+    if (v == null || String(v).trim() === "") return false;
+    if (key === SIM_TAX_KEY && expenses?.impostosEscrituraFonte?.[col] === SIM_TAX_SOURCE_CALCULATED) return false;
+    return true;
+}
 
 export function simScenarioIsFilled(scenario) {
     if (!scenario) return false;
-    const anyValue = (bucket, ignored = []) =>
-        Object.entries(bucket || {}).some(([key, values]) =>
-            !ignored.includes(key) && (values || []).some(v => v != null && String(v).trim() !== "")
-        );
-    return anyValue(scenario.expenses, SIM_NOT_OFFER_EXPENSES) || anyValue(scenario.rates);
+    const expenses = scenario.expenses || {};
+    return Object.entries(expenses).some(([key, values]) =>
+            !SIM_NOT_OFFER_EXPENSES.includes(key) && (values || []).some((_, col) => simCellCountsAsValue(expenses, key, col))
+        )
+        || Object.values(scenario.rates || {}).some(values => (values || []).some(v => v != null && String(v).trim() !== ""));
 }
 
 // LF-100211 (U2): a COLUNA `col` do cenário já tem valores? Mesma regra do
@@ -238,12 +251,12 @@ export function simScenarioIsFilled(scenario) {
 // de uma FINE media o separador inteiro e aparecia numa coluna nova.
 export function simColumnIsFilled(scenario, col) {
     if (!scenario || col == null || col < 0) return false;
-    const anyValue = (bucket, ignored = []) =>
-        Object.entries(bucket || {}).some(([key, values]) => {
-            const v = ignored.includes(key) ? null : values?.[col];
+    const expenses = scenario.expenses || {};
+    return Object.keys(expenses).some(key => !SIM_NOT_OFFER_EXPENSES.includes(key) && simCellCountsAsValue(expenses, key, col))
+        || Object.values(scenario.rates || {}).some(values => {
+            const v = values?.[col];
             return v != null && String(v).trim() !== "";
         });
-    return anyValue(scenario.expenses, SIM_NOT_OFFER_EXPENSES) || anyValue(scenario.rates);
 }
 
 // Um cenário novo do mesmo processo: as colunas de banco do `source` (todas,
@@ -298,6 +311,10 @@ export function simFilledScenarioCount(scenarios = []) {
 // vai sempre vazio na gravação, para o servidor guardar cada coluna tal e qual.
 export const SIM_TAX_KEY = "impostosEscritura";
 export const SIM_TAX_OWN_KEY = "impostosEscrituraProprio";
+// LF-1163: proveniência da célula quando o valor é o nosso cálculo (o mesmo
+// valor de ProcessManagementController::DEED_TAXES_SOURCE).
+export const SIM_TAX_SOURCE_KEY = "impostosEscrituraFonte";
+export const SIM_TAX_SOURCE_CALCULATED = "calculado_lf";
 
 /**
  * Escrever NUMA célula escreve só nessa célula. Muta o cenário (é sempre
@@ -321,10 +338,65 @@ export function simTaxCopyToOthers(scenario, bankIdx) {
     const cells = scenario.expenses[SIM_TAX_KEY] || [];
     const value = cells[bankIdx];
     if (value == null || String(value).trim() === "") return scenario;
+    const sources = scenario.expenses[SIM_TAX_SOURCE_KEY];
     for (let i = 0; i < (scenario.banks || []).length; i++) {
-        if (i !== bankIdx) cells[i] = String(value);
+        if (i !== bankIdx) {
+            cells[i] = String(value);
+            // LF-1163: um valor copiado não é o cálculo DESTA coluna (o Selo do
+            // crédito depende do empréstimo de cada uma) — passa a ser da GC.
+            if (sources) sources[i] = "";
+        }
     }
     return scenario;
+}
+
+/**
+ * LF-1163 — colunas cujos impostos de escritura podemos (re)calcular sozinhos.
+ *
+ * Só se escreve onde a GC não escreveu: célula vazia, ou com um valor que já
+ * era o nosso cálculo (e então segue a aquisição / o empréstimo / a duração
+ * quando mudam). Nunca na coluna do empréstimo ATUAL de uma Transferência, e
+ * só em colunas que já têm uma oferta (um separador vazio fica vazio). Precisa
+ * do Valor do empréstimo e da Duração; a aquisição é opcional (sem ela só há
+ * Selo do crédito).
+ *
+ * `key` muda quando muda alguma entrada do cálculo — é o que o editor usa
+ * para não pedir duas vezes a mesma conta.
+ */
+export function simDeedTaxAutoTargets(scenario) {
+    if (!scenario?.expenses) return [];
+    const ex = scenario.expenses;
+    const out = [];
+    (scenario.banks || []).forEach((bank, col) => {
+        if (simBankIsCurrentLoan(bank)) return;
+        const current = String(ex[SIM_TAX_KEY]?.[col] ?? "").trim();
+        const calculated = ex[SIM_TAX_SOURCE_KEY]?.[col] === SIM_TAX_SOURCE_CALCULATED;
+        if (current !== "" && !calculated) return;
+        const loan = String(ex.valorEmprestimo?.[col] ?? "").trim();
+        const duracao = String(ex.duracao?.[col] ?? "").trim();
+        if (simParseNum(loan) <= 0 || duracao === "") return;
+        if (!simColumnIsFilled(scenario, col)) return;
+        const valorAquisicao = String(ex.valorAquisicao?.[col] ?? "").trim();
+        out.push({ col, bank, valorAquisicao, valorEmprestimo: loan, duracao, key: `${bank}|${valorAquisicao}|${loan}|${duracao}` });
+    });
+    return out;
+}
+
+/**
+ * LF-1163 — escreve o cálculo na coluna `col`, se a célula ainda o aceitar
+ * (vazia ou já calculada: a GC pode ter escrito à mão durante o pedido).
+ * Muta o cenário (chamado sobre um clone). Devolve true quando escreveu.
+ */
+export function simDeedTaxApply(scenario, col, value) {
+    if (!scenario?.expenses || col == null || col < 0) return false;
+    const ex = scenario.expenses;
+    const current = String(ex[SIM_TAX_KEY]?.[col] ?? "").trim();
+    if (current !== "" && ex[SIM_TAX_SOURCE_KEY]?.[col] !== SIM_TAX_SOURCE_CALCULATED) return false;
+    if (!ex[SIM_TAX_KEY]) ex[SIM_TAX_KEY] = (scenario.banks || []).map(() => "");
+    if (!ex[SIM_TAX_SOURCE_KEY]) ex[SIM_TAX_SOURCE_KEY] = (scenario.banks || []).map(() => "");
+    ex[SIM_TAX_KEY][col] = value;
+    ex[SIM_TAX_SOURCE_KEY][col] = SIM_TAX_SOURCE_CALCULATED;
+    return true;
 }
 
 // Títulos das vistas. São CUSTOS, não poupanças: cada tabela mostra o que o
@@ -712,6 +784,9 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
             impostosEscritura: col(b => b.impostos_escritura),
             // Colunas que DIVERGEM do valor comum do cenário (LF-1150).
             impostosEscrituraProprio: col(b => (b.impostos_escritura_proprio ? "1" : "")),
+            // LF-1163: "calculado_lf" quando a célula traz o nosso cálculo de
+            // IMT + Selo (simulador de crédito); vazio quando foi escrita à mão.
+            impostosEscrituraFonte: col(b => b.impostos_escritura_fonte),
         },
         rates: {
             spread: col(b => b.spread),
@@ -756,6 +831,7 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
             custosOperacao: Array(n).fill(""),
             impostosEscritura: Array(n).fill(""),
             impostosEscrituraProprio: Array(n).fill(""),
+            impostosEscrituraFonte: Array(n).fill(""),
         },
         rates: { spread: Array(n).fill(""), euribor: Array(n).fill(""), estruturaTaxa: Array(n).fill("") },
     };

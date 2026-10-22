@@ -1012,6 +1012,12 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:canEditProposal')
             ->name('process.simulate-life-insurance');
 
+        // LF-1163: IMT + Imposto do Selo de uma coluna do mapa, calculados com a
+        // MESMA tabela e o mesmo algoritmo do simulador de crédito público.
+        Route::post('/{id}/impostos-escritura', [\App\Http\Controllers\ProcessManagementController::class, 'quoteDeedTaxes'])
+            ->middleware('authz:canEditProposal')
+            ->name('process.deed-taxes');
+
         Route::patch('/{id}/pending-side', [\App\Http\Controllers\ProcessManagementController::class, 'updatePendingSide'])
             ->middleware('authz:canEditProposal')
             ->name('process.update-pending-side');

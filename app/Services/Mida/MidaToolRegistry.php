@@ -119,6 +119,7 @@ class MidaToolRegistry
         'create_credit_process' => 'A criar o processo de crédito…',
         'start_insurance_proposal' => 'A preparar a proposta de seguro…',
         'list_insurance_types' => 'A ver os tipos de seguro…',
+        'calculate_deed_taxes' => 'A calcular os impostos da escritura…',
         'update_process_funding_details' => 'A atualizar os dados de financiamento…',
         'update_process_pending_side' => 'A atualizar a pendência do processo…',
         'add_process_account_holder' => 'A acrescentar o titular…',
@@ -495,6 +496,7 @@ class MidaToolRegistry
                 'create_credit_process' => $this->createCreditProcess($args, $user),
                 'start_insurance_proposal' => $this->startInsuranceProposal($args, $user),
                 'list_insurance_types' => $this->listInsuranceTypes(),
+                'calculate_deed_taxes' => $this->calculateDeedTaxes($args),
                 'update_process_funding_details' => $this->updateProcessFundingDetails($args, $user),
                 'update_process_pending_side' => $this->updateProcessPendingSide($args, $user),
                 'add_process_account_holder' => $this->addProcessAccountHolder($args, $user),
@@ -2172,6 +2174,35 @@ class MidaToolRegistry
      * NOT used: it lives entirely in session state and cannot be driven from a
      * tool without hijacking the user's own in-progress draft.
      */
+    /**
+     * LF-1163 — impostos de escritura (IMT + Selo) pela MESMA implementação do
+     * simulador de crédito e do Mapa de Simulações (deedTaxesQuote), com os
+     * pressupostos por extenso para a Mida os dizer.
+     */
+    private function calculateDeedTaxes(array $args): array
+    {
+        $loan = is_numeric($args['loan_amount'] ?? null) ? (float) $args['loan_amount'] : 0.0;
+        $years = is_numeric($args['term_years'] ?? null) ? (int) $args['term_years'] : 0;
+        if ($loan <= 0 || $years <= 0) {
+            return $this->fail('Preciso do montante do empréstimo e do prazo (em anos) para calcular os impostos.');
+        }
+        $acquisition = is_numeric($args['acquisition_value'] ?? null) ? (float) $args['acquisition_value'] : null;
+        $type = in_array($args['financing_type'] ?? null, \App\Services\CreditSimulatorService::financingTypes(), true)
+            ? $args['financing_type']
+            : \App\Services\CreditSimulatorService::FINANCING_ACQUISITION;
+
+        $quote = \App\Services\CreditSimulatorService::deedTaxesQuote($loan, $acquisition, $years, $type);
+
+        return $this->ok([
+            'total_impostos' => $quote['total'],
+            'imt' => $quote['imt'],
+            'imposto_selo_aquisicao' => $quote['selo_aquisicao'],
+            'imposto_selo_credito' => $quote['selo_credito'],
+            'pressupostos' => $quote['assumptions'],
+            'estimativa' => $quote['estimated'],
+        ]);
+    }
+
     private function listInsuranceTypes(): array
     {
         return $this->ok([
@@ -3623,6 +3654,25 @@ class MidaToolRegistry
                     'name' => 'list_insurance_types',
                     'description' => 'Lista os tipos de seguro que a plataforma emite, com o nome exacto a usar em start_insurance_proposal.',
                     'parameters' => ['type' => 'object', 'properties' => (object) []],
+                ],
+            ],
+            // LF-1163 — a mesma conta do simulador de crédito público (que é
+            // de todos) e da célula IMT + Selo do Mapa de Simulações.
+            'calculate_deed_taxes' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'calculate_deed_taxes',
+                    'description' => 'Calcula os impostos a pagar na escritura de um crédito à habitação: IMT + Imposto do Selo sobre a aquisição + Imposto do Selo sobre o crédito, com a tabela de IMT e as taxas em vigor no simulador de crédito da plataforma (as mesmas do Mapa de Simulações). Usar sempre que perguntarem quanto se paga de impostos na escritura, e dizer ao utilizador os pressupostos devolvidos (e que é estimativa quando `estimativa` vier true).',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'acquisition_value' => ['type' => 'number', 'description' => 'Valor de aquisição do imóvel em euros. Omitir numa transferência ou quando não for conhecido.'],
+                            'loan_amount' => ['type' => 'number', 'description' => 'Montante do empréstimo em euros.'],
+                            'term_years' => ['type' => 'integer', 'description' => 'Prazo do crédito em anos (o Selo do crédito muda abaixo de 5 anos). Se não for dito, assumir 30 e dizê-lo.'],
+                            'financing_type' => ['type' => 'string', 'enum' => \App\Services\CreditSimulatorService::financingTypes(), 'description' => 'aquisicao (por omissão), transferencia (mudança de banco) ou medida_100.'],
+                        ],
+                        'required' => ['loan_amount', 'term_years'],
+                    ],
                 ],
             ],
             'create_credit_process' => [
