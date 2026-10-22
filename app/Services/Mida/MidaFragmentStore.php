@@ -482,9 +482,13 @@ final class MidaFragmentStore
     /** Snapshot the actual recalled rows, never store their private values as metadata. */
     public function memorySnapshot(#[SensitiveParameter] array $memories, #[SensitiveParameter] User $user): array
     {
+        if ($memories === []) {
+            return [];
+        }
+
         return $this->locked(function () use ($memories, $user): array {
             $versions = [];
-            $suspended = $memories === [] ? [] : $this->pendingDependencies('memory_ids');
+            $suspended = $this->pendingDependencies('memory_ids');
             foreach ($memories as $memory) {
                 $id = (int) $memory['id'];
                 $current = DB::table('mida_memories')->where('id', $id)->where('user_id', $user->id)->first();
@@ -708,6 +712,10 @@ final class MidaFragmentStore
     /** Resolve a newly loaded history in batches; do not cache across requests. */
     public function prepareMessages(\Illuminate\Database\Eloquent\Collection $messages): void
     {
+        if ($messages->isEmpty()) {
+            return;
+        }
+
         MidaPrivateQueries::run(function () use ($messages): void {
             $ownerIds = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
                 ->whereIn('mida_messages.id', $messages->modelKeys())->pluck('mida_conversations.user_id')->map(fn ($id) => (int) $id)->all();
@@ -958,9 +966,24 @@ final class MidaFragmentStore
 
     private function gate(): Connection
     {
+        $source = DB::connection();
         $name = 'mida_lifecycle_gate';
-        if (! config('database.connections.'.$name)) {
-            config(['database.connections.'.$name => config('database.connections.'.config('database.default'))]);
+        $effective = $source->getConfig();
+        // Reconnect the independent alias, never the source transaction.
+        $effective['name'] = $name;
+        if (config('database.connections.'.$name) !== $effective
+            && ($this->heldResourceLocks !== [] || $this->erasureLeases !== [])) {
+            throw new \RuntimeException('Cannot change the Mida lifecycle connection while locks are held.');
+        }
+        // A second SQLite :memory: PDO is a different, empty database. Public
+        // source-free eval turns must use the actual active connection. Private
+        // resource locks below still require MySQL and never silently fail open.
+        if ($source->getDriverName() !== 'mysql') {
+            return $source;
+        }
+        if (config('database.connections.'.$name) !== $effective) {
+            DB::purge($name);
+            config(['database.connections.'.$name => $effective]);
         }
 
         return DB::connection($name);
@@ -988,6 +1011,9 @@ final class MidaFragmentStore
 
             return $ak <=> $bk ?: strcmp($a, $b);
         });
+        if ($keys !== [] && $connection->getDriverName() !== 'mysql') {
+            throw new \RuntimeException('Private Mida lifecycle locks require MySQL.');
+        }
         $heldKeys = array_keys($this->heldResourceLocks);
         if ($heldKeys !== [] && $keys !== []) {
             $highestHeld = max($heldKeys);

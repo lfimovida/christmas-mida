@@ -76,10 +76,13 @@ class EmailAiSummaryController extends Controller
             } catch (\Throwable) {
                 abort(404);
             }
-            abort_unless(($saved['user_id'] ?? null) === $userId
-                && DB::table('email_mailbox_visits')->where('user_id', $userId)->exists(), 404);
+            abort_unless(($saved['user_id'] ?? null) === $userId, 404);
 
-            return $saved['period'] + ['snapshot' => $snapshot];
+            if (DB::table('email_mailbox_visits')->where('user_id', $userId)->exists()) {
+                return $saved['period'] + ['snapshot' => $snapshot];
+            }
+            // Account cleanup invalidates the old interval, not the inbox.
+            // Start a fresh visit without reusing any removed marker's period.
         }
         $period = DB::transaction(function () use ($userId) {
             DB::table('email_mailbox_visits')->insertOrIgnore(['user_id' => $userId, 'visited_at' => null]);

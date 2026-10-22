@@ -307,3 +307,10 @@ Schedule::command('mida-meetings:sync --reconcile')
     ->onOneServer()
     ->withoutOverlapping(30)
     ->runInBackground();
+
+// Finish existing authorised erasure plans even when Mida/email AI is disabled.
+// A crashed worker's lease is released by MySQL; active peers keep their lease.
+Schedule::command('mida:reconcile-erasures --limit=100')
+    ->everyFiveMinutes()
+    ->onOneServer()
+    ->withoutOverlapping(10);

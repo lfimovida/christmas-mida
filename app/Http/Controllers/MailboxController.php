@@ -152,7 +152,9 @@ class MailboxController extends Controller
             'send'     => self::sendState($mailbox),
             'aiEnabled' => ProcessEmailSummarizer::enabled(),
             'aiNotice' => EmailAiSummaryController::AI_NOTICE,
-            'summaryPeriod' => EmailAiSummaryController::visit((int) $user->id, $request->query('summary_visit')),
+            'summaryPeriod' => ProcessEmailSummarizer::enabled() || config('services.mida.email_context_enabled', false)
+                ? EmailAiSummaryController::visit((int) $user->id, $request->query('summary_visit'))
+                : null,
         ]);
     }
 

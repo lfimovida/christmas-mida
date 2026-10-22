@@ -17,6 +17,66 @@ class MidaFragmentStoreTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_mysql_gate_refreshes_stale_config_and_tracks_the_effective_active_connection(): void
+    {
+        $source = DB::connection();
+        $original = DB::getDefaultConnection();
+        config(['database.connections.mida_lifecycle_gate' => array_replace($source->getConfig(), ['database' => 'unusable_stale_database'])]);
+        config(['database.connections.mida_gate_test_peer' => array_replace($source->getConfig(), ['name' => 'mida_gate_test_peer', 'prefix' => 'gate_test_'])]);
+        DB::purge('mida_lifecycle_gate');
+        $store = new MidaFragmentStore;
+        try {
+            $gate = $store->lifecycleConnection();
+            $this->assertSame(array_replace($source->getConfig(), ['name' => 'mida_lifecycle_gate']), $gate->getConfig());
+            $this->assertSame('mida_lifecycle_gate', $gate->getName());
+            $this->assertNotSame($source->getPdo(), $gate->getPdo());
+            $this->assertSame($source->selectOne('SELECT DATABASE() AS db')->db, $gate->selectOne('SELECT DATABASE() AS db')->db);
+            $this->assertSame($gate, $store->lifecycleConnection());
+            $sourcePdo = $source->getPdo();
+            $sourceLevel = $source->transactionLevel();
+            DB::disconnect('mida_lifecycle_gate');
+            $this->assertNotSame($sourcePdo, $store->lifecycleConnection()->getPdo());
+            $this->assertSame($sourcePdo, $source->getPdo());
+            $this->assertSame($sourceLevel, $source->transactionLevel());
+            DB::setDefaultConnection('mida_gate_test_peer');
+            $peer = DB::connection();
+            $next = $store->lifecycleConnection();
+            $this->assertSame(array_replace($peer->getConfig(), ['name' => 'mida_lifecycle_gate']), $next->getConfig());
+            $this->assertNotSame($gate, $next);
+            $this->assertNotSame($peer->getPdo(), $next->getPdo());
+        } finally {
+            DB::setDefaultConnection($original);
+            DB::purge('mida_lifecycle_gate');
+            DB::purge('mida_gate_test_peer');
+        }
+    }
+
+    #[\PHPUnit\Framework\Attributes\TestWith(['mysql'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['sqlite'])]
+    public function test_mysql_gate_refuses_connection_switch_while_a_private_lock_is_held(string $driver): void
+    {
+        $original = DB::getDefaultConnection();
+        config(['database.connections.mida_gate_test_peer' => array_replace(DB::connection()->getConfig(), ['name' => 'mida_gate_test_peer', 'driver' => $driver, 'prefix' => 'gate_test_'])]);
+        $store = new MidaFragmentStore;
+        try {
+            $store->synchronized(function () use ($store, $original): void {
+                DB::setDefaultConnection('mida_gate_test_peer');
+                try {
+                    $store->lifecycleConnection();
+                    $this->fail('A connection switch must not release an active private lock.');
+                } catch (\RuntimeException $exception) {
+                    $this->assertSame('Cannot change the Mida lifecycle connection while locks are held.', $exception->getMessage());
+                } finally {
+                    DB::setDefaultConnection($original);
+                }
+            }, [123]);
+            $this->assertSame(1, (int) $store->lifecycleConnection()->selectOne('SELECT 1 AS ok')->ok);
+        } finally {
+            DB::setDefaultConnection($original);
+            DB::purge('mida_gate_test_peer');
+        }
+    }
+
     private function fixtures(): array
     {
         Role::findOrCreate('CEO', 'web');

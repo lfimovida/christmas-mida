@@ -133,7 +133,7 @@ return [
     ],
 
     'mida' => [
-        'email_context_enabled' => env('MIDA_EMAIL_CONTEXT_ENABLED', false),
+        'email_context_enabled' => EnvDefault::get('MIDA_EMAIL_CONTEXT_ENABLED', false),
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
         'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),

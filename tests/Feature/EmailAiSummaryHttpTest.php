@@ -69,6 +69,34 @@ class EmailAiSummaryHttpTest extends TestCase
         return ['type' => 'period', 'from' => now()->subDay()->toIso8601String(), 'to' => now()->addSecond()->toIso8601String()];
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith([false, false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([false, true])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, false])]
+    #[\PHPUnit\Framework\Attributes\TestWith([true, true])]
+    public function test_visit_tracking_only_runs_when_an_email_consumer_is_enabled(bool $summaries, bool $context): void
+    {
+        config(['process_email.ai_summaries' => $summaries, 'services.mida.email_context_enabled' => $context]);
+        $enabled = $summaries || $context;
+        $response = $this->actingAs($this->gc)->get(route('process-email.inbox'));
+        $response->assertOk()->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page
+            ->where('summaryPeriod', fn ($period) => $enabled ? $period !== null : $period === null));
+        $this->assertSame($enabled ? 1 : 0, DB::table('email_mailbox_visits')->where('user_id', $this->gc->id)->count());
+        $this->assertSame(0, $this->fake->calls);
+    }
+
+    public function test_disabled_visit_consumers_ignore_snapshot_and_leave_existing_marker_unchanged(): void
+    {
+        $period = EmailAiSummaryController::visit($this->gc->id);
+        $previous = DB::table('email_mailbox_visits')->where('user_id', $this->gc->id)->value('visited_at');
+        config(['process_email.ai_summaries' => false, 'services.mida.email_context_enabled' => false]);
+        Carbon::setTestNow(now()->addHour());
+        foreach ([$period['snapshot'], 'tampered'] as $snapshot) {
+            $this->actingAs($this->gc)->get(route('process-email.inbox', ['summary_visit' => $snapshot]))
+                ->assertOk()->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page->where('summaryPeriod', null));
+        }
+        $this->assertSame($previous, DB::table('email_mailbox_visits')->where('user_id', $this->gc->id)->value('visited_at'));
+    }
+
     #[\PHPUnit\Framework\Attributes\TestWith([false])]
     #[\PHPUnit\Framework\Attributes\TestWith([true])]
     public function test_mailbox_only_superadmin_cannot_summarize_process_emails_even_with_an_unlisted_second_role(bool $secondRole): void

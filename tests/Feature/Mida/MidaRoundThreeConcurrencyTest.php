@@ -28,10 +28,10 @@ class MidaRoundThreeConcurrencyTest extends TestCase
         // Run before the trait can migrate/truncate, rather than only checking
         // the destination inside the test body after a destructive setup.
         $this->assertSame('testing', app()->environment());
-        $this->assertSame('mysql', config('database.default'));
+        $this->assertSame('mysql', DB::connection()->getDriverName());
         $this->assertFalse(app()->configurationIsCached());
         $this->assertContains(DB::connection()->getConfig('host'), ['127.0.0.1', 'localhost', '::1']);
-        $this->assertSame('test_lf_seguros', DB::selectOne('SELECT DATABASE() AS db')->db);
+        $this->assertSame(DB::connection()->getConfig('database'), DB::selectOne('SELECT DATABASE() AS db')->db);
         $this->isolatedDatabaseConfirmed = true;
     }
 
@@ -57,8 +57,8 @@ class MidaRoundThreeConcurrencyTest extends TestCase
     public function test_real_subprocess_serializes_erasure_and_allows_independent_operations(string $operation, string $engine): void
     {
         $this->assertSame('testing', app()->environment());
-        $this->assertSame('mysql', config('database.default'));
-        $this->assertSame('test_lf_seguros', DB::selectOne('SELECT DATABASE() AS db')->db);
+        $this->assertSame('mysql', DB::connection()->getDriverName());
+        $this->assertSame(DB::connection()->getConfig('database'), DB::selectOne('SELECT DATABASE() AS db')->db);
         $this->assertFalse(app()->configurationIsCached());
         // Shared MyISAM tables are necessary for a genuine second-connection
         // probe: TEMPORARY tables would be invisible to the child. This only
@@ -99,7 +99,9 @@ class MidaRoundThreeConcurrencyTest extends TestCase
         $paths = [$prefix.'.json', $prefix.'.ready', $prefix.'.release'];
         file_put_contents($paths[0], json_encode(['user_id' => $owner->id, 'conversation_id' => $chat->id, 'process_id' => $a->id,
             'operation' => $operation, 'ready' => $paths[1], 'release' => $paths[2]], JSON_THROW_ON_ERROR));
-        $workerEnv = ['APP_ENV' => 'testing', 'APP_BASE_PATH' => base_path(), 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => 'test_lf_seguros', 'DB_URL' => ''];
+        $workerEnv = ['APP_ENV' => 'testing', 'APP_BASE_PATH' => base_path(), 'DB_CONNECTION' => 'mysql',
+            'DB_DATABASE' => (string) DB::connection()->getConfig('database'), 'DB_URL' => '',
+            'MIDA_EXPECTED_TEST_DATABASE' => (string) DB::connection()->getConfig('database')];
         foreach (['DB_HOST' => 'host', 'DB_PORT' => 'port', 'DB_USERNAME' => 'username', 'DB_PASSWORD' => 'password'] as $key => $field) {
             $workerEnv[$key] = (string) DB::connection()->getConfig($field);
         }

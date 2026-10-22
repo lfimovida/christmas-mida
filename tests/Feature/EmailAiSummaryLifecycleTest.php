@@ -290,11 +290,16 @@ class EmailAiSummaryLifecycleTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page->where('selected.can_summarize', false));
     }
 
-    public function test_visit_snapshot_is_rejected_after_account_marker_cleanup(): void
+    public function test_visit_snapshot_starts_a_fresh_period_after_account_marker_cleanup(): void
     {
         $period = EmailAiSummaryController::visit($this->gc->id);
         EmailAiSummary::forgetUser($this->gc->id);
-        $this->actingAs($this->gc)->get(route('process-email.inbox', ['summary_visit' => $period['snapshot']]))->assertNotFound();
+        $this->actingAs($this->gc)->get(route('process-email.inbox', ['summary_visit' => $period['snapshot']]))
+            ->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->where('summaryPeriod.first_visit', true)
+            ->where('summaryPeriod.from', null)
+            ->where('summaryPeriod.snapshot', fn ($snapshot) => $snapshot !== $period['snapshot']));
+        $this->assertDatabaseHas('email_mailbox_visits', ['user_id' => $this->gc->id]);
     }
 
     public function test_deleted_account_with_no_mailbox_is_still_reached_by_retention_sweep(): void

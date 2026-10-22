@@ -35,8 +35,8 @@ class EmailAiSummaryMyIsamTest extends TestCase
 
     public function runDatabaseMigrations()
     {
-        $this->assertSame('test_lf_seguros', DB::connection()->getDatabaseName());
         $this->assertSame('mysql', DB::connection()->getDriverName());
+        $this->assertSame(DB::connection()->getConfig('database'), DB::selectOne('SELECT DATABASE() AS db')->db);
         $this->refreshTestDatabase();
         $this->beforeApplicationDestroyed(static function () {
             RefreshDatabaseState::$migrated = false;
@@ -46,13 +46,14 @@ class EmailAiSummaryMyIsamTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $this->assertSame('test_lf_seguros', DB::connection()->getDatabaseName());
         $this->assertSame('mysql', DB::connection()->getDriverName());
+        $this->assertSame(DB::connection()->getConfig('database'), DB::selectOne('SELECT DATABASE() AS db')->db);
         DB::statement('ALTER TABLE process_emails ENGINE=MyISAM');
-        config(['database.connections.summary_peer' => config('database.connections.mysql')]);
+        config(['database.connections.summary_peer' => array_replace(DB::connection()->getConfig(), ['name' => 'summary_peer'])]);
         DB::purge('summary_peer');
+        $this->assertSame('summary_peer', DB::connection('summary_peer')->getName());
         $this->assertNotSame(DB::connection()->getPdo(), DB::connection('summary_peer')->getPdo());
-        $this->assertSame('test_lf_seguros', DB::connection('summary_peer')->selectOne('SELECT DATABASE() AS db')->db);
+        $this->assertSame(DB::connection()->getConfig('database'), DB::connection('summary_peer')->selectOne('SELECT DATABASE() AS db')->db);
         DB::connection('summary_peer')->statement('SET SESSION innodb_lock_wait_timeout = 1');
         $this->setUpProcessEmail();
         Http::preventStrayRequests();

@@ -34,9 +34,13 @@ class MidaChatLoopTest extends TestCase
 {
     private MidaFakeProvider $provider;
 
+    private string $previousConnection;
+
     protected function setUp(): void
     {
         parent::setUp();
+
+        $this->previousConnection = DB::getDefaultConnection();
 
         config(['database.connections.mida_eval' => [
             'driver' => 'sqlite',
@@ -68,6 +72,9 @@ class MidaChatLoopTest extends TestCase
             // LF-100512: o mapa da plataforma no prompt lê quem abre as
             // reuniões da Mida (mida_meetings_access_roles; sem linha = só CEO).
             '2025_12_18_190000_create_general_settings_table.php',
+            '2026_10_07_180000_create_mida_message_fragments.php',
+            '2026_10_08_120000_add_mida_email_dependencies.php',
+            '2026_10_10_120000_add_pending_erasure_to_mida_process_lifecycles.php',
         ] as $migration) {
             (require database_path('migrations/' . $migration))->up();
         }
@@ -78,7 +85,8 @@ class MidaChatLoopTest extends TestCase
 
     protected function tearDown(): void
     {
-        DB::setDefaultConnection(config('database.default'));
+        DB::setDefaultConnection($this->previousConnection);
+        DB::purge('mida_eval');
 
         parent::tearDown();
     }
@@ -107,6 +115,51 @@ class MidaChatLoopTest extends TestCase
     }
 
     // ------------------------------------------------------ request shape --
+
+    public function test_empty_history_and_memory_snapshots_need_no_lifecycle_queries_with_flags_off(): void
+    {
+        config(['process_email.ai_summaries' => false, 'services.mida.email_context_enabled' => false, 'services.mida.enabled' => false]);
+        $manager = DB::getFacadeRoot();
+        $user = $this->user();
+        DB::partialMock()->shouldNotReceive('connection');
+        try {
+            $store = app(\App\Services\Mida\MidaFragmentStore::class);
+            $store->prepareMessages(new \Illuminate\Database\Eloquent\Collection);
+            $this->assertSame([], $store->memorySnapshot([], $user));
+        } finally {
+            DB::swap($manager);
+        }
+    }
+
+    public function test_lifecycle_gate_uses_the_active_sqlite_memory_database_even_after_a_mysql_gate_was_configured(): void
+    {
+        config(['database.connections.mida_lifecycle_gate' => config('database.connections.mysql')]);
+        $connection = DB::connection();
+        $this->assertSame($connection, app(\App\Services\Mida\MidaFragmentStore::class)->lifecycleConnection());
+        $this->assertTrue($connection->getSchemaBuilder()->hasTable('mida_message_fragments'));
+        $this->assertTrue($connection->getSchemaBuilder()->hasColumn('mida_messages', 'content_format'));
+        $this->assertTrue($connection->getSchemaBuilder()->hasColumn('mida_process_lifecycles', 'pending_erasure'));
+    }
+
+    public function test_private_resource_locking_does_not_silently_bypass_mysql_requirements_on_sqlite(): void
+    {
+        $this->expectException(\RuntimeException::class);
+        $this->expectExceptionMessage('Private Mida lifecycle locks require MySQL.');
+        app(\App\Services\Mida\MidaFragmentStore::class)->synchronized(fn () => $this->fail('Must not run without a resource lock.'), [123]);
+    }
+
+    public function test_missing_production_schema_is_not_replaced_by_an_unguarded_chat_fallback(): void
+    {
+        Schema::drop('mida_message_fragments');
+        $this->provider->willAnswer('Must not be requested');
+        try {
+            $this->service()->send($this->conversation(), $this->user(), 'Pergunta sintética');
+            $this->fail('A required schema failure must remain visible as a controlled exception.');
+        } catch (\RuntimeException $exception) {
+            $this->assertSame('Não foi possível concluir o pedido da Mida. Tente novamente.', $exception->getMessage());
+            $this->assertSame(0, $this->provider->turns());
+        }
+    }
 
     public function test_navigation_returns_an_action_without_another_provider_call(): void
     {
