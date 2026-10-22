@@ -121,11 +121,13 @@ class AcademyQuizAvailabilityWindowTest extends TestCase
         $this->assertSame(1, $this->attemptsCount());
     }
 
-    public function test_submit_after_the_window_closed_is_refused_and_the_attempt_stays_open(): void
+    public function test_submit_of_an_attempt_started_outside_the_window_is_refused_and_stays_open(): void
     {
-        $this->assign(now()->subDays(9)->toDateString(), now()->subDay()->toDateString());
+        // Uma tentativa criada fora da janela (só por um POST à mão: o start()
+        // já a recusa) não se entrega.
+        $this->assign(now()->subDays(9)->toDateString(), now()->subDays(3)->toDateString());
         [$question, $option] = $this->question();
-        $attempt = $this->attempt();
+        $attempt = $this->attempt(now()->subDay());
 
         $this->actingAs($this->trainee->user)
             ->from(route('academy.trainee.quiz-attempts.take', $attempt->id))
@@ -165,11 +167,50 @@ class AcademyQuizAvailabilityWindowTest extends TestCase
         return [$q, $right];
     }
 
-    private function attempt(): AcademyQuizAttempt
+    private function attempt(?\DateTimeInterface $startedAt = null): AcademyQuizAttempt
     {
         return AcademyQuizAttempt::create([
             'quiz_id' => $this->quiz->id, 'trainee_id' => $this->trainee->id, 'enrollment_id' => $this->enrollment->id,
-            'started_at' => now()->subDays(2), 'status' => 'in_progress',
+            'started_at' => $startedAt ?? now()->subDays(2), 'status' => 'in_progress',
         ]);
+    }
+
+    /**
+     * Revisão do #681 (MED-1): começar às 23:50 do último dia e entregar à
+     * 00:05 do dia seguinte é uma entrega dentro da janela — a tentativa é
+     * julgada pelo dia em que começou.
+     */
+    public function test_an_attempt_started_on_the_last_day_can_be_submitted_after_midnight(): void
+    {
+        $lastDay = now()->addDays(5)->startOfDay();
+        $this->assign($lastDay->copy()->subDays(3)->toDateString(), $lastDay->toDateString());
+        [$question, $option] = $this->question();
+
+        $this->travelTo($lastDay->copy()->setTime(23, 50));
+        $this->start()->assertRedirect();
+        $attempt = AcademyQuizAttempt::where('quiz_id', $this->quiz->id)->where('trainee_id', $this->trainee->id)->firstOrFail();
+
+        $this->travelTo($lastDay->copy()->addDay()->setTime(0, 5));
+        $this->actingAs($this->trainee->user)
+            ->post(route('academy.trainee.quiz-attempts.submit', $attempt->id), [
+                'answers' => [['question_id' => $question->id, 'selected_option_id' => $option->id]],
+            ])
+            ->assertRedirect(route('academy.trainee.quiz-attempts.show', $attempt->id));
+
+        $this->assertSame('graded', $attempt->refresh()->status);
+    }
+
+    /**
+     * Revisão do #681 (MED-1): uma tentativa a meio retoma-se mesmo com a
+     * janela já fechada (a verificação da janela vem depois da retoma); uma
+     * tentativa NOVA continua recusada.
+     */
+    public function test_an_unfinished_attempt_resumes_after_the_window_closed(): void
+    {
+        $this->assign(now()->subDays(9)->toDateString(), now()->subDay()->toDateString());
+        $attempt = $this->attempt(now()->subDay()->setTime(23, 50));
+
+        $this->start()->assertRedirect(route('academy.trainee.quiz-attempts.take', $attempt->id));
+        $this->assertSame(1, $this->attemptsCount());
     }
 }

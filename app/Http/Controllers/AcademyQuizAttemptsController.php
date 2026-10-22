@@ -73,13 +73,6 @@ class AcademyQuizAttemptsController extends Controller
                 ->with('error', 'Este teste de avaliação não está atribuído a si.');
         }
 
-        // LF-100401 — a janela «disponível de / até» da atribuição vale no
-        // servidor, não só na lista do formando: fora dela não se inicia.
-        if (!$assignments->contains(fn ($a) => $a->isAvailable())) {
-            return redirect()->route('academy.trainee.quizzes')
-                ->with('error', self::OUT_OF_WINDOW_MESSAGE);
-        }
-
         // LF-271 — o teste do módulo só desbloqueia quando o formando concluiu
         // TODOS os vídeos do módulo. Validado no servidor (não contornável pela
         // UI). Integra com a atribuição de teste do #210: o #210 decide QUANDO
@@ -100,6 +93,15 @@ class AcademyQuizAttemptsController extends Controller
             ->first();
         if ($attempt) {
             return redirect()->route('academy.trainee.quiz-attempts.take', $attempt->id);
+        }
+
+        // LF-100401 — a janela «disponível de / até» da atribuição vale no
+        // servidor, não só na lista do formando: fora dela não se inicia uma
+        // tentativa nova. (Depois da retoma acima: uma tentativa começada
+        // dentro da janela continua a poder abrir-se e entregar-se.)
+        if (!$assignments->contains(fn ($a) => $a->isAvailable())) {
+            return redirect()->route('academy.trainee.quizzes')
+                ->with('error', self::OUT_OF_WINDOW_MESSAGE);
         }
 
         // LF-100237 — um teste já entregue não se repete por conta própria. Com a
@@ -197,15 +199,17 @@ class AcademyQuizAttemptsController extends Controller
             return redirect()->back()->withErrors(['error' => 'Este teste de avaliação já foi submetido.']);
         }
 
-        // LF-100401 — também na entrega: uma tentativa iniciada dentro da janela
-        // não se entrega depois de ela fechar. Sem nenhuma atribuição (retirada
-        // depois de iniciar) não há janela a aplicar.
+        // LF-100401 — também na entrega, julgada pelo DIA em que a tentativa
+        // começou: uma POSTada à mão fora da janela é recusada, mas quem começou
+        // às 23:50 do último dia entrega à 00:05. Sem nenhuma atribuição
+        // (retirada depois de iniciar) não há janela a aplicar.
         $enrolledClassIds = AcademyClassEnrollment::where('trainee_id', $trainee->id)
             ->where('status', 'enrolled')
             ->pluck('class_id')
             ->toArray();
         $assignments = $this->assignmentsFor($attempt->quiz_id, $trainee->id, $enrolledClassIds);
-        if ($assignments->isNotEmpty() && !$assignments->contains(fn ($a) => $a->isAvailable())) {
+        $startedAt = $attempt->started_at ?? $attempt->created_at ?? now();
+        if ($assignments->isNotEmpty() && !$assignments->contains(fn ($a) => $a->isAvailableOn($startedAt))) {
             return redirect()->back()->withErrors(['error' => self::OUT_OF_WINDOW_MESSAGE]);
         }
 
