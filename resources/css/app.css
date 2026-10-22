@@ -323,7 +323,7 @@ html.lf-cookie-notice-open .lf-fit-above-cookies {
    compositor para fora da Sheet, por baixo do aviso. Enquanto o aviso está à
    vista o cabeçalho cede primeiro — corta-se por baixo (o avatar), o título e
    o fecho ficam no topo. Sem aviso nada muda. */
-html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-shrink-above-cookies {
+html .lf-fit-above-cookies > .lf-shrink-above-cookies {
     min-height: 0;
     overflow: hidden;
 }
@@ -348,18 +348,25 @@ html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-shrink-above-cookies {
    do conteúdo, empurrando o compositor para fora outra vez. Com a contenção a
    altura deles vem só do flexbox e do piso; o conteúdo continua a rolar lá
    dentro. */
-html.lf-cookie-notice-open .lf-fit-above-cookies .lf-keep-above-cookies {
-    min-height: calc(var(--lf-fit-height) * 0.4);
+html .lf-fit-above-cookies .lf-keep-above-cookies {
+    min-height: calc(var(--lf-fit-height, 100dvh) * 0.4);
     contain: size;
 }
 
-html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-hold-above-cookies {
+html .lf-fit-above-cookies > .lf-hold-above-cookies {
     min-height: auto;
 }
 
-html.lf-cookie-notice-open .lf-fit-above-cookies > .lf-hold-above-cookies > .lf-drawer-above-cookies {
+html .lf-fit-above-cookies > .lf-hold-above-cookies > .lf-drawer-above-cookies {
     contain: size;
 }
+
+/* LF-100368 — o mesmo piso SEM o aviso de cookies. A 844×390, sem aviso, o
+   compositor ficava a 4 px do fundo da Sheet e as mensagens só tinham o padding
+   (32 px). As quatro regras acima já não dependem de `html.lf-cookie-notice-open`:
+   sem aviso `--lf-fit-height` não existe e o piso lê-se sobre a altura da Sheet
+   (`100dvh`, a que o MidaWidget lhe dá). Com espaço de sobra nada muda: o
+   cabeçalho só cede quando compositor + 40 % não cabem. */
 
 /* Toasts (sonner). Não são nossos: o sonner põe `--offset-bottom` (e
    `--mobile-offset-bottom` até 600 px) inline no <ol> e posiciona com
