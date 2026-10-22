@@ -151,7 +151,8 @@ COPY --from=assets --chown=www-data:www-data /app/public/build /var/www/html/pub
 RUN sed -i '/^[[:space:]]*RewriteCond %{HTTPS} off/a\    RewriteCond %{HTTP:X-Forwarded-Proto} !=https' /var/www/html/public/.htaccess
 
 RUN composer dump-autoload --optimize --no-dev --no-interaction \
-    && mkdir -p storage/framework/{sessions,views,cache,testing} storage/logs storage/app/{public,private,temp} bootstrap/cache \
+    && mkdir -p storage/framework/sessions storage/framework/views storage/framework/cache storage/framework/testing \
+        storage/logs storage/app/public storage/app/private storage/app/temp bootstrap/cache \
     && chown -R www-data:www-data storage bootstrap/cache \
     && chmod -R ug+rwX storage bootstrap/cache
 
