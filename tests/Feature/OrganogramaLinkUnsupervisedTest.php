@@ -37,11 +37,18 @@ class OrganogramaLinkUnsupervisedTest extends TestCase
         return $user;
     }
 
+    /**
+     * O Coordenador Nacional liga um órfão a si próprio ou a um nó da SUA
+     * subárvore. Alinhado com a regra do LF-1506 (#676): lá o Nacional só
+     * reestrutura dentro da sua rede, por isso este caso tem de valer com e
+     * sem esse PR (ligar debaixo do CEO deixa de ser dele).
+     */
     public function test_an_editing_role_links_an_unsupervised_user_under_a_tree_node(): void
     {
-        $ceo = $this->user('CEO');
         $nc = $this->user('NationalCoordinator');
+        $de = $this->user('TeamDirector', $nc);
         $orphan = $this->user('Consultant');
+        $second = $this->user('Consultant');
 
         $this->actingAs($nc)->get(route('organograma.index'))
             ->assertOk()
@@ -50,6 +57,28 @@ class OrganogramaLinkUnsupervisedTest extends TestCase
                 ->where('unlinked', fn ($unlinked) => collect($unlinked)->pluck('id')->contains($orphan->id)));
 
         $this->actingAs($nc)
+            ->patch(route('organograma.update-supervisor', $orphan), ['supervisor_id' => $nc->id])
+            ->assertSessionHasNoErrors();
+        $this->assertSame($nc->id, $orphan->fresh()->supervisor_id);
+
+        $this->actingAs($nc)
+            ->patch(route('organograma.update-supervisor', $second), ['supervisor_id' => $de->id])
+            ->assertSessionHasNoErrors();
+        $this->assertSame($de->id, $second->fresh()->supervisor_id);
+    }
+
+    public function test_the_ceo_links_an_unsupervised_user_under_the_ceo(): void
+    {
+        $ceo = $this->user('CEO');
+        $orphan = $this->user('Consultant');
+
+        $this->actingAs($ceo)->get(route('organograma.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('canEdit', true)
+                ->where('unlinked', fn ($unlinked) => collect($unlinked)->pluck('id')->contains($orphan->id)));
+
+        $this->actingAs($ceo)
             ->patch(route('organograma.update-supervisor', $orphan), ['supervisor_id' => $ceo->id])
             ->assertSessionHasNoErrors();
 
