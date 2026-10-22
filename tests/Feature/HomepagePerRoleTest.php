@@ -223,18 +223,10 @@ class HomepagePerRoleTest extends TestCase
      * corrigir. A lista é exata: um cartão novo que divirja pára o teste, e um
      * daqui que passe a abrir também (para sair da lista).
      *
-     * «Documentos» da Academia (/academy/documentos) dá 500 quando há formadores
-     * ativos e nenhum formando: AcademyDocumentsController::getAcademyUsers faz
-     * merge() de uma Eloquent\Collection vazia (o map() dos formandos, sem
-     * modelos, não converte para Collection base) com arrays, e o merge() chama
-     * getKey() em cada item.
+     * Vazia desde o LF-100542 (o 500 de /academy/documentos com formadores e sem
+     * formandos foi corrigido).
      */
-    private const KNOWN_DIVERGENCES = [
-        'CEO|academy.documents.index' => 500,
-        'Coordinator|academy.documents.index' => 500,
-        'OperationsDirector|academy.documents.index' => 500,
-        'SuperAdmin|academy.documents.index' => 500,
-    ];
+    private const KNOWN_DIVERGENCES = [];
 
     /**
      * Rotas que «abrem» redirecionando para o ecrã certo do próprio fluxo (não
