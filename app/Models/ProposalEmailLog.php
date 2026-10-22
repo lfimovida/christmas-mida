@@ -28,6 +28,20 @@ class ProposalEmailLog extends Model
      */
     public const CLIENT_EMAIL_FAILED_TYPE = 'client_email_failed';
 
+    /**
+     * LF-100438 — context.reason of a failed row that is not a delivery
+     * failure. TYPE_OFF: the client type is switched off (or unavailable) in
+     * Admin → Definições de Email; the row is history only, never the red
+     * «não entregue» warning (whose advice — fix the titular's email — would be
+     * wrong). NO_HOLDER: the process had no titular; it stops counting once
+     * the process has one.
+     */
+    public const REASON_TYPE_OFF = 'type_off';
+    public const REASON_NO_HOLDER = 'no_holder';
+
+    /** What a failed row stores as recipient when there was no address. */
+    private const NO_ADDRESS = '—';
+
     protected $guarded = [];
 
     protected $casts = [
@@ -71,7 +85,8 @@ class ProposalEmailLog extends Model
         ?string $name,
         string $error,
         ?string $subject = null,
-        bool $collect = true
+        bool $collect = true,
+        ?string $reason = null
     ): ?self {
         $email = $email !== null ? trim($email) : null;
         $error = mb_substr(trim($error) ?: 'Erro desconhecido no envio', 0, 1000);
@@ -89,9 +104,13 @@ class ProposalEmailLog extends Model
         }
 
         try {
-            $existing = self::pendingFor($proposal)
+            // Compared in the form it is stored: a row with no address holds
+            // NO_ADDRESS, and comparing it against '' made every repeat a new row.
+            $stored = mb_strtolower($email ?: self::NO_ADDRESS);
+            $existing = self::unresolvedFor($proposal)
                 ->first(fn (self $row) => ($row->context['attempted_type_key'] ?? null) === $attemptedTypeKey
-                    && mb_strtolower((string) $row->recipient_email) === mb_strtolower((string) $email));
+                    && ($row->context['reason'] ?? null) === $reason
+                    && mb_strtolower((string) $row->recipient_email) === $stored);
 
             if ($existing) {
                 $context = $existing->context ?? [];
@@ -110,7 +129,7 @@ class ProposalEmailLog extends Model
             return self::create([
                 'proposal_id'     => $proposal->id,
                 'email_type_key'  => self::CLIENT_EMAIL_FAILED_TYPE,
-                'recipient_email' => $email ?: '—',
+                'recipient_email' => $email ?: self::NO_ADDRESS,
                 'recipient_name'  => $name,
                 'subject'         => $subject,
                 'context'         => array_filter([
@@ -119,6 +138,7 @@ class ProposalEmailLog extends Model
                     'attempted_type_key' => $attemptedTypeKey,
                     'error'              => $error,
                     'attempts'           => 1,
+                    'reason'             => $reason,
                     // Which titular this address belonged to at the time. It
                     // is what lets a later send to that titular's CORRECTED
                     // address resolve the failure (see pendingFor()).
@@ -154,11 +174,28 @@ class ProposalEmailLog extends Model
     /**
      * Client emails still undelivered on this process: every failed row that
      * no later successful send (same attempted key, same address) has
-     * superseded. Newest first.
+     * superseded. Newest first. This is what the red warning at the top of
+     * the process shows, so a type switched off in the settings (TYPE_OFF) is
+     * left out: nothing about the client's address needs fixing there.
      *
      * @return Collection<int, self>
      */
     public static function pendingFor(Proposal $proposal): Collection
+    {
+        return self::unresolvedFor($proposal)
+            ->reject(fn (self $row) => ($row->context['reason'] ?? null) === self::REASON_TYPE_OFF)
+            ->values();
+    }
+
+    /**
+     * Every failed row still open, whatever its reason — the set a repeat
+     * failure updates instead of adding a line. A NO_HOLDER row closes as soon
+     * as the process has a titular: what it asked for has been done, and a
+     * send to the new titular never matches its empty address.
+     *
+     * @return Collection<int, self>
+     */
+    private static function unresolvedFor(Proposal $proposal): Collection
     {
         $failed = self::where('proposal_id', $proposal->id)
             ->where('email_type_key', self::CLIENT_EMAIL_FAILED_TYPE)
@@ -183,7 +220,13 @@ class ProposalEmailLog extends Model
         // asked. A send to another titular never resolves this one's failure.
         $currentHolderEmails = self::currentHolderEmails($proposal);
 
-        return $failed->filter(function (self $row) use ($successes, $currentHolderEmails) {
+        $hasHolder = $failed->contains(fn (self $r) => ($r->context['reason'] ?? null) === self::REASON_NO_HOLDER)
+            && AccountHolder::whereIn('funding_proposal_id', FundingProposal::where('proposal_id', $proposal->id)->select('id'))->exists();
+
+        return $failed->filter(function (self $row) use ($successes, $currentHolderEmails, $hasHolder) {
+            if ($hasHolder && ($row->context['reason'] ?? null) === self::REASON_NO_HOLDER) {
+                return false;
+            }
             $key = $row->context['attempted_type_key'] ?? null;
             $addresses = array_filter([
                 mb_strtolower((string) $row->recipient_email),
@@ -293,6 +336,20 @@ class ProposalEmailLog extends Model
 
         return EmailNotificationType::where('key', $attemptedTypeKey)->value('name')
             ?? \Illuminate\Support\Str::headline($attemptedTypeKey);
+    }
+
+    /**
+     * Title of a failed client row in «Emails enviados» and the timeline. A
+     * type switched off never «falhou»: it was not sent on purpose, and the
+     * title says where that is decided (LF-100438).
+     */
+    public static function failedRowTitle(self $row, ?array $typeNames = null): string
+    {
+        $name = self::attemptedTypeName((string) ($row->context['attempted_type_key'] ?? ''), $typeNames);
+
+        return (($row->context['reason'] ?? null) === self::REASON_TYPE_OFF
+            ? 'Não enviado — tipo desligado em Admin → Definições de Email — '
+            : 'Envio ao cliente falhou — ') . $name;
     }
 
     /**

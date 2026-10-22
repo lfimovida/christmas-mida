@@ -5013,11 +5013,9 @@ class ProcessManagementController extends Controller
                     'type_key'          => $log->email_type_key,
                     // Um envio ao cliente que falhou lê-se pelo que devia ter
                     // sido: «Envio ao cliente falhou — Pedido de Documentos».
+                    // LF-100438: o tipo desligado lê-se «Não enviado», não «falhou».
                     'type_name'         => $log->email_type_key === \App\Models\ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE
-                        ? 'Envio ao cliente falhou — ' . \App\Models\ProposalEmailLog::attemptedTypeName(
-                            (string) ($log->context['attempted_type_key'] ?? ''),
-                            $typeNames
-                        )
+                        ? \App\Models\ProposalEmailLog::failedRowTitle($log, $typeNames)
                         : $nameFor($log->email_type_key),
                     // Porque não saiu (mensagem do relay / endereço inválido)
                     // e quantas vezes se tentou — só nas linhas de falha.
@@ -6392,7 +6390,10 @@ class ProcessManagementController extends Controller
                     $typeKey,
                     null,
                     null,
-                    'O processo não tem titular.'
+                    'O processo não tem titular.',
+                    null,
+                    true,
+                    \App\Models\ProposalEmailLog::REASON_NO_HOLDER
                 );
             }
             $clientEmailTypes[] = $typeKey;
@@ -6435,7 +6436,8 @@ class ProcessManagementController extends Controller
                 $holder->name,
                 \Illuminate\Support\Str::ucfirst($offReason) . '.',
                 null,
-                false
+                false,
+                \App\Models\ProposalEmailLog::REASON_TYPE_OFF
             );
             $clientEmailTypes[] = $typeKey;
 
@@ -7615,7 +7617,11 @@ class ProcessManagementController extends Controller
                             self::PROCESS_NOTE_EMAIL_TYPE,
                             $holder?->email,
                             $holder?->name,
-                            \App\Models\ProposalEmailLog::invalidAddressReason($holder?->email)
+                            \App\Models\ProposalEmailLog::invalidAddressReason($holder?->email),
+                            null,
+                            true,
+                            // LF-100438: sem titular, a linha fecha quando o processo tiver um.
+                            $holder ? null : \App\Models\ProposalEmailLog::REASON_NO_HOLDER
                         );
                     }
                 }

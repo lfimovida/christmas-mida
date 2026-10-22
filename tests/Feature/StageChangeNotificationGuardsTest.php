@@ -313,10 +313,18 @@ class StageChangeNotificationGuardsTest extends TestCase
             ->count());
     }
 
+    /** Todas as linhas de falha ao cliente do processo, resolvidas ou não. */
+    private function failedRows(Proposal $proposal)
+    {
+        return ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE)
+            ->get();
+    }
+
     /**
      * Lacuna 2: com o tipo desligado, além do toast fica uma linha em «Emails
-     * enviados» (e o aviso vermelho do topo) — o toast desaparece, a linha não.
-     * Uma segunda mudança não duplica a linha.
+     * enviados» — o toast desaparece, a linha não. Uma segunda mudança não
+     * duplica a linha.
      */
     public function test_a_disabled_client_type_leaves_a_persistent_row_once(): void
     {
@@ -327,10 +335,11 @@ class StageChangeNotificationGuardsTest extends TestCase
         $warning = session('warning');
         $this->assertSame(1, substr_count($warning, 'NÃO foi enviado'), 'um só aviso, não dois');
 
-        $pending = ProposalEmailLog::pendingFor($proposal);
-        $this->assertCount(1, $pending);
-        $row = $pending->first();
+        $rows = $this->failedRows($proposal);
+        $this->assertCount(1, $rows);
+        $row = $rows->first();
         $this->assertSame('funding_approved_client', $row->context['attempted_type_key']);
+        $this->assertSame(ProposalEmailLog::REASON_TYPE_OFF, $row->context['reason']);
         $this->assertSame('cliente@teste.pt', $row->recipient_email);
         $this->assertStringContainsString('desligado em Admin → Definições de Email', $row->context['error']);
 
@@ -339,7 +348,80 @@ class StageChangeNotificationGuardsTest extends TestCase
         Proposal::whereKey($proposal->id)->update(['stage' => 'Banco Selecionado']);
         $this->fromDetail($proposal, 'Crédito Aprovado');
         $this->assertSame('Crédito Aprovado', $proposal->fresh()->stage);
-        $this->assertCount(1, ProposalEmailLog::pendingFor($proposal->fresh()));
+        $this->assertCount(1, $this->failedRows($proposal));
+        $this->assertSame(2, $this->failedRows($proposal)->first()->context['attempts']);
+    }
+
+    /**
+     * Revisão do #702 (HIGH): o tipo desligado não é um email «não entregue».
+     * O aviso vermelho do topo manda corrigir o email do titular — conselho
+     * errado aqui, e nunca se limparia. A linha fica no histórico, lida como
+     * «Não enviado — tipo desligado…», nunca como «Envio ao cliente falhou».
+     */
+    public function test_a_disabled_client_type_shows_no_red_banner_and_reads_as_not_sent(): void
+    {
+        $this->disable('funding_approved_client');
+        $proposal = $this->makeProposal('Banco Selecionado');
+        $this->fromDetail($proposal, 'Crédito Aprovado')->assertSessionHas('warning');
+
+        $this->assertCount(0, ProposalEmailLog::pendingFor($proposal));
+
+        $props = $this->actingAs($this->creditManager)
+            ->get("/processos/detalhe/{$proposal->id}")
+            ->assertOk()
+            ->viewData('page')['props'];
+        $this->assertSame([], $props['proposal']['clientEmailFailures'], 'sem aviso vermelho');
+
+        $label = 'Não enviado — tipo desligado em Admin → Definições de Email';
+        $logRow = collect($props['proposal']['emailLogs'])->firstWhere('type_key', ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE);
+        $this->assertNotNull($logRow, 'a linha fica em «Emails enviados»');
+        $this->assertStringStartsWith($label, $logRow['type_name']);
+        $this->assertStringNotContainsString('Envio ao cliente falhou', $logRow['type_name']);
+
+        $item = collect($this->actingAs($this->creditManager)
+            ->getJson(route('process.timeline', ['processId' => $proposal->id]))
+            ->assertOk()
+            ->json('items'))
+            ->first(fn ($i) => ($i['meta']['type_key'] ?? null) === ProposalEmailLog::CLIENT_EMAIL_FAILED_TYPE);
+        $this->assertNotNull($item, 'a linha aparece na cronologia');
+        $this->assertStringStartsWith($label, $item['title']);
+        $this->assertSame('Não enviado', $item['status']['label']);
+    }
+
+    /**
+     * Revisão do #702 (MED): a linha «sem titular» guarda «—» como endereço;
+     * a repetição tem de atualizar essa linha, não criar outra — e a linha
+     * deixa de contar quando o processo passa a ter titular.
+     */
+    public function test_the_no_titular_row_is_updated_on_repeat_and_closes_once_a_titular_exists(): void
+    {
+        $proposal = $this->makeProposal('Banco Selecionado');
+        $proposal->forceFill(['rgpd_consent_flow_exempt' => true])->save();
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->delete();
+        $fundingId = FundingProposal::where('proposal_id', $proposal->id)->value('id');
+        AccountHolder::where('funding_proposal_id', $fundingId)->delete();
+
+        $this->fromDetail($proposal, 'Crédito Aprovado');
+        Proposal::whereKey($proposal->id)->update(['stage' => 'Banco Selecionado']);
+        $this->fromDetail($proposal, 'Crédito Aprovado');
+        $this->assertSame('Crédito Aprovado', $proposal->fresh()->stage);
+
+        $rows = $this->failedRows($proposal);
+        $this->assertCount(1, $rows, 'a repetição atualiza a mesma linha');
+        $this->assertSame(2, $rows->first()->context['attempts']);
+        $this->assertSame(ProposalEmailLog::REASON_NO_HOLDER, $rows->first()->context['reason']);
+        $this->assertCount(1, ProposalEmailLog::pendingFor($proposal));
+
+        $holder = new AccountHolder();
+        $holder->forceFill([
+            'funding_proposal_id' => $fundingId,
+            'name'                => 'Maria Silva',
+            'email'               => 'maria@teste.pt',
+            'phone_number'        => '912345679',
+            'first_holder'        => true,
+        ])->save();
+
+        $this->assertCount(0, ProposalEmailLog::pendingFor($proposal), 'com titular, o aviso «sem titular» fecha');
     }
 
     /**
