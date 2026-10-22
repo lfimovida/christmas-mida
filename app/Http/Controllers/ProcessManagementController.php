@@ -36,6 +36,8 @@ use Inertia\Response;
 
 class ProcessManagementController extends Controller
 {
+    use Concerns\ExtractsCitizenCard;
+
     /**
      * Stages that mark a credit process as terminated. Active views (priority,
      * issuer, dashboard counts) exclude these — completed processes are reached
@@ -6536,7 +6538,7 @@ class ProcessManagementController extends Controller
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
+            'name' => self::HOLDER_NAME_RULE,
             'email' => 'required|string|email|max:255',
             'phone' => 'required|string|max:50',
             // RGPD opt-in for the WhatsApp channel (LF-152). Optional — omitted
@@ -6553,7 +6555,7 @@ class ProcessManagementController extends Controller
             // was collected still have it empty. Requiring it here would block
             // editing those holders' name or email until somebody invented a
             // birth date. Same date rules as emission and process creation.
-            'birth_date' => 'nullable|date|before_or_equal:today',
+            'birth_date' => self::HOLDER_BIRTH_DATE_RULE,
         ], [
             'birth_date.date' => 'A data de nascimento deve ser uma data válida.',
             'birth_date.before_or_equal' => 'A data de nascimento deve ser hoje ou no passado.',

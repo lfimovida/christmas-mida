@@ -1,0 +1,486 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccountHolder;
+use App\Models\BusinessSector;
+use App\Models\Document;
+use App\Models\FundingProposal;
+use App\Models\FundingRequiredDocument;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\CitizenCard\CitizenCardExtractionService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Mockery\MockInterface;
+use RuntimeException;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/** Synthetic fixtures only: no network calls or real identity documents. */
+class CitizenCardOcrTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Storage::fake('private');
+        Storage::fake('public');
+        foreach (['CEO', 'CreditManager', 'CreditTeamManager', 'Consultant'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        config([
+            'services.citizen_card.enabled' => true,
+            'services.citizen_card.legal_approved' => true,
+            'services.citizen_card.provider_approved' => true,
+            'services.mida.azure.endpoint' => 'https://synthetic.invalid',
+            'services.mida.azure.api_key' => 'synthetic-not-a-secret',
+            'services.mida.azure.deployment' => 'synthetic',
+        ]);
+    }
+
+    private function user(string $role = 'CreditManager'): User
+    {
+        $user = User::factory()->create();
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    /** @return array{Proposal, AccountHolder, Document} */
+    private function fixture(): array
+    {
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (! $status) {
+            $status = new ProposalStatus;
+            $status->forceFill(['slug' => 'funding-pending-validation', 'name' => 'Pendente', 'business_sector_id' => 2])->save();
+        }
+        $proposal = Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id' => $this->user('Consultant')->id,
+            'stage' => 'Em Análise',
+            'priority' => 'media',
+        ]);
+        $funding = FundingProposal::create([
+            'proposal_id' => $proposal->id,
+            'requested_capital' => 100000,
+            'financing_type' => 'Nova Aquisição',
+        ]);
+        $holder = new AccountHolder;
+        $holder->forceFill([
+            'funding_proposal_id' => $funding->id,
+            'name' => 'Titular Sintético',
+            'birth_date' => '1980-05-14',
+            'email' => 'synthetic@example.test',
+            'phone_number' => '910000001',
+            'first_holder' => true,
+        ])->save();
+        $slot = FundingRequiredDocument::firstOrCreate([
+            'financing_type' => 'Nova Aquisição', 'kind' => 'cc',
+        ], ['title' => 'Identificação renomeada', 'order' => 99, 'is_required' => true, 'is_per_holder' => true]);
+        // A one-pixel blank PNG, containing no personal data or document image.
+        $bytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=');
+        $path = 'proposals/'.$proposal->id.'/synthetic.png';
+        Storage::disk('private')->put($path, Crypt::encrypt($bytes));
+        $document = Document::create([
+            'name' => 'synthetic.png',
+            'path' => $path,
+            'size' => strlen($bytes),
+            'encrypted' => true,
+            'proposal_id' => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'document_type' => 'funding_required',
+            'funding_required_document_id' => $slot->id,
+            'document_side' => 'front',
+            'is_sensitive' => true,
+        ]);
+
+        return [$proposal, $holder, $document];
+    }
+
+    private function suggestions(): array
+    {
+        return [
+            'name' => ['value' => 'Nome Sintético Extraído', 'confidence' => 0.98, 'status' => 'readable'],
+            'birth_date' => ['value' => '1981-06-15', 'confidence' => 0.97, 'status' => 'readable'],
+        ];
+    }
+
+    private function mockExtraction(?callable $callback = null): void
+    {
+        $this->mock(CitizenCardExtractionService::class, function (MockInterface $mock) use ($callback) {
+            $expectation = $mock->shouldReceive('extract')->once()->withArgs(fn ($bytes, $mime) => is_string($bytes) && $bytes !== '' && $mime === 'image/png');
+            if ($callback) {
+                $expectation->andReturnUsing($callback);
+            } else {
+                $expectation->andReturn($this->suggestions());
+            }
+        });
+    }
+
+    private function extract(User $actor, Proposal $proposal, AccountHolder $holder, Document $document)
+    {
+        return $this->actingAs($actor)->postJson(route('process.cc-ocr.extract', [
+            'proposalId' => $proposal->id, 'holderId' => $holder->id, 'documentId' => $document->id,
+        ]));
+    }
+
+    private function confirm(User $actor, Proposal $proposal, AccountHolder $holder, Document $document, array $extraction, array $fields, array $extra = [])
+    {
+        return $this->actingAs($actor)->postJson(route('process.cc-ocr.confirm', [
+            'proposalId' => $proposal->id, 'holderId' => $holder->id, 'documentId' => $document->id,
+        ]), $extra + [
+            'revision' => $extraction['revision'],
+            'document_revision' => $extraction['document_revision'],
+            'fields' => $fields,
+            'confirmed' => true,
+        ]);
+    }
+
+    public function test_cc_is_first_by_stable_kind_preserving_other_documents_order(): void
+    {
+        $type = 'Synthetic ordering';
+        $second = FundingRequiredDocument::create(['financing_type' => $type, 'title' => 'Segundo', 'order' => 20]);
+        $first = FundingRequiredDocument::create(['financing_type' => $type, 'title' => 'Primeiro', 'order' => 10]);
+        $cc = FundingRequiredDocument::create(['financing_type' => $type, 'title' => 'Identificação renomeada', 'kind' => 'cc', 'order' => 90]);
+        FundingRequiredDocument::create(['financing_type' => 'Other', 'title' => 'Outro CC', 'kind' => 'cc', 'order' => 0]);
+
+        $this->assertSame([$cc->id, $first->id, $second->id], FundingRequiredDocument::forType($type)->pluck('id')->all());
+        $this->assertSame(90, $cc->fresh()->order);
+    }
+
+    public function test_extraction_returns_suggestions_without_persisting_or_overwriting_holder_data(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $before = $holder->refresh()->getRawOriginal();
+        $files = Storage::disk('private')->allFiles();
+        $documentCount = Document::count();
+        $this->mockExtraction();
+
+        $response = $this->extract($this->user(), $proposal, $holder, $document);
+
+        $response->assertOk()->assertJsonPath('suggestions.name.value', 'Nome Sintético Extraído')
+            ->assertJsonPath('current.name', 'Titular Sintético')
+            ->assertJsonPath('proposal_id', $proposal->id)
+            ->assertJsonPath('holder_id', $holder->id)
+            ->assertJsonPath('document_id', $document->id)
+            ->assertJsonStructure(['revision', 'document_revision']);
+        $this->assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        $this->assertSame($before, $holder->fresh()->getRawOriginal());
+        $this->assertSame($documentCount, Document::count());
+        $this->assertSame($files, Storage::disk('private')->allFiles());
+        $this->assertSame([], Storage::disk('public')->allFiles());
+    }
+
+    public function test_confirmation_changes_only_explicitly_selected_fields_and_accepts_correction(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mockExtraction();
+        $result = $this->extract($actor, $proposal, $holder, $document)->assertOk()->json();
+
+        $this->confirm($actor, $proposal, $holder, $document, $result, ['name' => 'Nome Corrigido Sintético'])->assertOk();
+
+        $this->assertSame('Nome Corrigido Sintético', $holder->fresh()->name);
+        $this->assertSame('1980-05-14', $holder->fresh()->birth_date);
+        $this->assertSame('synthetic@example.test', $holder->fresh()->email);
+    }
+
+    public function test_confirmation_can_update_only_the_selected_birth_date(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mockExtraction();
+        $result = $this->extract($actor, $proposal, $holder, $document)->assertOk()->json();
+
+        $this->confirm($actor, $proposal, $holder, $document, $result, ['birth_date' => '1981-06-15'])->assertOk();
+
+        $this->assertSame('1981-06-15', $holder->fresh()->birth_date);
+        $this->assertSame('Titular Sintético', $holder->fresh()->name);
+    }
+
+    public function test_explicit_confirmation_is_required(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mockExtraction();
+        $result = $this->extract($actor, $proposal, $holder, $document)->assertOk()->json();
+
+        $this->confirm($actor, $proposal, $holder, $document, $result, ['name' => 'Alteração'], ['confirmed' => false])->assertUnprocessable();
+        $this->assertSame('Titular Sintético', $holder->fresh()->name);
+    }
+
+    public function test_manual_validation_still_rejects_future_dates_and_unapproved_fields(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mockExtraction();
+        $result = $this->extract($actor, $proposal, $holder, $document)->assertOk()->json();
+
+        $this->confirm($actor, $proposal, $holder, $document, $result, ['birth_date' => now()->addDay()->toDateString()])->assertUnprocessable();
+        $this->confirm($actor, $proposal, $holder, $document, $result, ['email' => 'unapproved@example.test'])->assertUnprocessable();
+        $this->assertSame('1980-05-14', $holder->fresh()->birth_date);
+    }
+
+    public function test_each_approval_gate_blocks_processing_before_the_service_is_called(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mock(CitizenCardExtractionService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('extract'));
+        foreach (['enabled', 'legal_approved', 'provider_approved'] as $flag) {
+            config(['services.citizen_card.'.$flag => false]);
+            $this->extract($actor, $proposal, $holder, $document)->assertStatus(503);
+            config(['services.citizen_card.'.$flag => true]);
+        }
+        config(['services.mida.azure.api_key' => '']);
+        $this->extract($actor, $proposal, $holder, $document)->assertStatus(503);
+        $this->assertSame('Titular Sintético', $holder->fresh()->name);
+    }
+
+    public function test_provider_failure_preserves_upload_and_does_not_expose_or_log_provider_content(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        Log::spy();
+        $this->mockExtraction(fn () => throw new RuntimeException('SYNTHETIC_PRIVATE_PROVIDER_TEXT'));
+
+        $response = $this->extract($this->user(), $proposal, $holder, $document);
+
+        $this->assertGreaterThanOrEqual(400, $response->status());
+        $this->assertStringNotContainsString('SYNTHETIC_PRIVATE_PROVIDER_TEXT', $response->getContent());
+        foreach (['debug', 'info', 'warning', 'error', 'critical'] as $level) {
+            Log::shouldNotHaveReceived($level, fn (...$args) => str_contains(json_encode($args), 'SYNTHETIC_PRIVATE_PROVIDER_TEXT'));
+        }
+        Storage::disk('private')->assertExists($document->path);
+        $this->assertDatabaseHas('documents', ['id' => $document->id]);
+        $this->assertSame('Titular Sintético', $holder->fresh()->name);
+    }
+
+    public function test_unauthorized_actor_cannot_extract(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $this->mock(CitizenCardExtractionService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('extract'));
+
+        $this->assertContains($this->extract($this->user('Consultant'), $proposal, $holder, $document)->status(), [403, 404]);
+        $this->assertContains($this->extract($this->user('CreditTeamManager'), $proposal, $holder, $document)->status(), [403, 404]);
+    }
+
+    public function test_process_and_holder_must_both_match_the_document(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        [$otherProposal, $otherHolder] = $this->fixture();
+        $actor = $this->user();
+        $this->mock(CitizenCardExtractionService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('extract'));
+
+        $this->extract($actor, $otherProposal, $holder, $document)->assertNotFound();
+        $this->extract($actor, $proposal, $otherHolder, $document)->assertNotFound();
+    }
+
+    public function test_non_cc_documents_cannot_be_processed(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $document->update(['funding_required_document_id' => null, 'document_type' => 'other']);
+        $this->mock(CitizenCardExtractionService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('extract'));
+
+        $this->assertContains($this->extract($this->user(), $proposal, $holder, $document)->status(), [404, 422]);
+    }
+
+    public function test_purged_or_missing_files_cannot_be_processed(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mock(CitizenCardExtractionService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('extract'));
+        $document->update(['purged_at' => now()]);
+        $this->extract($actor, $proposal, $holder, $document)->assertNotFound();
+        $document->update(['purged_at' => null]);
+        Storage::disk('private')->delete($document->path);
+        $this->assertContains($this->extract($actor, $proposal, $holder, $document)->status(), [404, 422]);
+    }
+
+    public function test_document_deleted_during_extraction_discards_the_result(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $this->mockExtraction(function () use ($document) {
+            $document->delete();
+
+            return $this->suggestions();
+        });
+
+        $response = $this->extract($this->user(), $proposal, $holder, $document);
+        $this->assertContains($response->status(), [404, 409]);
+        $this->assertStringNotContainsString('Nome Sintético Extraído', $response->getContent());
+    }
+
+    public function test_rgpd_purge_during_extraction_discards_the_result(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $this->mockExtraction(function () use ($document) {
+            $document->update(['purged_at' => now()]);
+            Storage::disk('private')->delete($document->path);
+
+            return $this->suggestions();
+        });
+
+        $response = $this->extract($this->user(), $proposal, $holder, $document);
+        $this->assertContains($response->status(), [404, 409]);
+        $this->assertStringNotContainsString('Nome Sintético Extraído', $response->getContent());
+    }
+
+    public function test_changed_holder_data_rejects_stale_confirmation(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mockExtraction();
+        $result = $this->extract($actor, $proposal, $holder, $document)->assertOk()->json();
+        $holder->forceFill(['name' => 'Nome Editado Entretanto'])->save();
+
+        $this->confirm($actor, $proposal, $holder, $document, $result, ['name' => 'Nome Obsoleto'])->assertStatus(409);
+        $this->assertSame('Nome Editado Entretanto', $holder->fresh()->name);
+    }
+
+    public function test_replaced_document_rejects_stale_confirmation(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mockExtraction();
+        $result = $this->extract($actor, $proposal, $holder, $document)->assertOk()->json();
+        $document->update(['path' => 'proposals/'.$proposal->id.'/replacement.png']);
+        Storage::disk('private')->put($document->path, Crypt::encrypt('synthetic replacement'));
+
+        $this->confirm($actor, $proposal, $holder, $document, $result, ['name' => 'Nome Obsoleto'])->assertStatus(409);
+        $this->assertSame('Titular Sintético', $holder->fresh()->name);
+    }
+
+    public function test_replaced_file_contents_are_detected_even_without_a_database_timestamp_change(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mockExtraction();
+        $result = $this->extract($actor, $proposal, $holder, $document)->assertOk()->json();
+        Storage::disk('private')->put($document->path, Crypt::encrypt('replacement in same path'));
+
+        $this->confirm($actor, $proposal, $holder, $document, $result, ['name' => 'Nome Obsoleto'])->assertStatus(409);
+        $this->assertSame('Titular Sintético', $holder->fresh()->name);
+    }
+
+    public function test_concurrent_upload_results_cannot_be_applied_to_another_holder(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        [$otherProposal, $otherHolder, $otherDocument] = $this->fixture();
+        $actor = $this->user();
+        $this->mock(CitizenCardExtractionService::class, fn (MockInterface $mock) => $mock->shouldReceive('extract')->twice()->andReturn($this->suggestions()));
+        $first = $this->extract($actor, $proposal, $holder, $document)->assertOk()->json();
+        $second = $this->extract($actor, $otherProposal, $otherHolder, $otherDocument)->assertOk()->json();
+
+        $this->confirm($actor, $otherProposal, $otherHolder, $otherDocument, $first, ['name' => 'Resultado do Outro Upload'])->assertStatus(409);
+        $this->assertSame('Titular Sintético', $otherHolder->fresh()->name);
+        $this->confirm($actor, $otherProposal, $otherHolder, $otherDocument, $second, ['name' => 'Nome do Segundo Upload'])->assertOk();
+        $this->assertSame('Titular Sintético', $holder->fresh()->name);
+        $this->assertSame('Nome do Segundo Upload', $otherHolder->fresh()->name);
+    }
+
+    public function test_document_changed_during_extraction_discards_the_result(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $this->mockExtraction(function () use ($document) {
+            Storage::disk('private')->put($document->path, Crypt::encrypt('synthetic concurrent replacement'));
+
+            return $this->suggestions();
+        });
+
+        $response = $this->extract($this->user(), $proposal, $holder, $document);
+        $response->assertStatus(409);
+        $this->assertStringNotContainsString('Nome Sintético Extraído', $response->getContent());
+    }
+
+    public function test_another_user_cannot_reuse_an_extraction_revision(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $this->mockExtraction();
+        $result = $this->extract($this->user(), $proposal, $holder, $document)->assertOk()->json();
+
+        $this->assertContains($this->confirm($this->user(), $proposal, $holder, $document, $result, ['name' => 'Nome Outro Utilizador'])->status(), [403, 409, 422]);
+        $this->assertSame('Titular Sintético', $holder->fresh()->name);
+    }
+
+    public function test_confirmation_rechecks_permissions_after_extraction(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mockExtraction();
+        $result = $this->extract($actor, $proposal, $holder, $document)->assertOk()->json();
+        $actor->syncRoles(['Consultant']);
+
+        $this->assertContains($this->confirm($actor, $proposal, $holder, $document, $result, ['name' => 'Nome Não Autorizado'])->status(), [403, 404]);
+        $this->assertSame('Titular Sintético', $holder->fresh()->name);
+    }
+
+    public function test_roles_revoked_by_another_request_during_extraction_are_reloaded(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mockExtraction(function () use ($actor) {
+            User::findOrFail($actor->id)->syncRoles(['Consultant']);
+
+            return $this->suggestions();
+        });
+        $response = $this->extract($actor, $proposal, $holder, $document);
+        $this->assertContains($response->status(), [403, 404]);
+        $this->assertStringNotContainsString('Nome Sintético Extraído', $response->getContent());
+    }
+
+    public function test_confirmation_after_rgpd_purge_cannot_restore_holder_data(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mockExtraction();
+        $result = $this->extract($actor, $proposal, $holder, $document)->assertOk()->json();
+        DB::table('documents')->where('id', $document->id)->update(['purged_at' => now()]);
+        Storage::disk('private')->delete($document->path);
+
+        $this->assertContains($this->confirm($actor, $proposal, $holder, $document, $result, ['name' => 'Nome Restaurado'])->status(), [404, 409]);
+        $this->assertSame('Titular Sintético', $holder->fresh()->name);
+    }
+
+    public function test_rgpd_refused_process_blocks_extraction_without_contacting_the_service(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $proposal->update(['stage' => 'Recusado RGPD']);
+        $this->mock(CitizenCardExtractionService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('extract'));
+
+        $this->extract($this->user(), $proposal, $holder, $document)->assertForbidden();
+    }
+
+    public function test_approval_revoked_during_extraction_discards_the_result(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $this->mockExtraction(function () {
+            config(['services.citizen_card.provider_approved' => false]);
+
+            return $this->suggestions();
+        });
+
+        $response = $this->extract($this->user(), $proposal, $holder, $document);
+        $response->assertStatus(503);
+        $this->assertStringNotContainsString('Nome Sintético Extraído', $response->getContent());
+    }
+
+    public function test_missing_or_forged_confirmation_revisions_cannot_write_fields(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $forged = ['revision' => (time() + 300).'.'.str_repeat('0', 64), 'document_revision' => str_repeat('0', 64)];
+
+        $this->confirm($actor, $proposal, $holder, $document, $forged, ['name' => 'Nome Forjado'])->assertStatus(409);
+        $this->confirm($actor, $proposal, $holder, $document, $forged, [])->assertUnprocessable();
+        $this->confirm($actor, $proposal, $holder, $document, $forged, ['name' => 'Nome Forjado'], ['revision' => ''])->assertUnprocessable();
+        $this->assertSame('Titular Sintético', $holder->fresh()->name);
+    }
+}

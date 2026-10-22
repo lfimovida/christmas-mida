@@ -755,6 +755,12 @@ Route::middleware('auth')->group(function () {
             ->name('process.docs.download-selected');
 
         // CC Document routes for existing proposals
+        Route::post('/{proposalId}/titulares/{holderId}/cc/{documentId}/extrair', [\App\Http\Controllers\ProcessManagementController::class, 'extractCitizenCard'])
+            ->middleware(['authz:citizenCardContext', 'throttle:6,1', \App\Http\Middleware\CitizenCardPrivacy::class])
+            ->name('process.cc-ocr.extract');
+        Route::post('/{proposalId}/titulares/{holderId}/cc/{documentId}/confirmar', [\App\Http\Controllers\ProcessManagementController::class, 'confirmCitizenCard'])
+            ->middleware(['authz:citizenCardContext', \App\Http\Middleware\CitizenCardPrivacy::class])
+            ->name('process.cc-ocr.confirm');
         Route::post('/{proposalId}/cc-documents', [\App\Http\Controllers\CCDocumentController::class, 'uploadForExistingProposal'])->middleware('authz:checkProposalAccess')->name('proposals.cc-documents.upload');
         Route::delete('/cc-documents/{documentId}', [\App\Http\Controllers\CCDocumentController::class, 'delete'])->middleware('authz:checkProposalAccess')->name('proposals.cc-documents.delete');
 

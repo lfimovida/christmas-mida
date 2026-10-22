@@ -37,6 +37,7 @@ import AssignmentCard from "@/Components/AssignmentCard";
 import { financingTypesFor, financingTypeLabel, isCompanyFinancingType } from "@/lib/financingTypes";
 import { holdersIntegrityBanner, holderDocsStatusLine, docsBannerAction, DOCS_LINE_PENDING } from "@/lib/processHolderIntegrity";
 import axios from "axios";
+import { citizenCardFirst } from "@/lib/citizenCardOcr";
 import {
     SIM_DEFAULT_BANKS,
     SIM_EXPENSE_ROWS,
@@ -8184,7 +8185,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 }
                 return { ...c, category_status: status };
             })
-            .sort((a, b) => a.order - b.order);
+            .sort((a, b) => citizenCardFirst(a, b) || a.order - b.order);
     };
 
     // Identity type per titular, and whether this process was registered with
@@ -8318,7 +8319,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 byId.set(r.required_document_id, { id: r.required_document_id, title: r.title, is_per_holder: r.is_per_holder !== false, is_cc_slot: !!r.is_cc_slot });
             }
         }
-        let opts = [...byId.values()];
+        let opts = [...byId.values()].sort(citizenCardFirst);
         // LF-253: quem só pode submeter (o Consultor, canViewDocuments=false) não
         // carrega identificação por aqui — o slot do Cartão de Cidadão encaminha
         // para cc-documents.upload, vedado à rede comercial (403 → 500). Fica fora
@@ -9371,6 +9372,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 {showDocsPanel && (
                                     <section id="docs-request-section" className="mb-6 sm:mb-8">
                                         <ClientSubmittedDocsCard
+                                            canExtractCitizenCard={!!effectivePermissions.canViewDocuments && !!effectivePermissions.canEditAccountHolder && !isRgpdRejected}
                                             groups={docGroups}
                                             proposalId={proposal?.id}
                                             // LF-100442 — advanced by the team: the client submitted nothing.
@@ -9477,6 +9479,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 {showOtherDocsCard && (
                                     <section className="mb-6 sm:mb-8">
                                         <OtherDocumentsCard
+                                            canExtractCitizenCard={!!effectivePermissions.canViewDocuments && !!effectivePermissions.canEditAccountHolder && !isRgpdRejected}
                                             rgpdWithdrawn={isRgpdRejected}
                                             rgpdRejectionKind={proposal?.rgpdRejectionKind}
                                             proposalId={proposal?.id}
