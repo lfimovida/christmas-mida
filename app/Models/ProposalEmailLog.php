@@ -60,8 +60,9 @@ class ProposalEmailLog extends Model
      * key to the same address is what resolves it (see pendingFor()).
      *
      * Best effort, like the rest of the ledger: a logging failure never breaks
-     * the flow that called it. It does, however, always feed the per-request
-     * collector — the toast must not depend on the insert.
+     * the flow that called it. It does, however, feed the per-request
+     * collector whatever the insert does (unless $collect is false) — the
+     * toast must not depend on the insert.
      */
     public static function recordClientFailure(
         Proposal $proposal,
@@ -69,17 +70,23 @@ class ProposalEmailLog extends Model
         ?string $email,
         ?string $name,
         string $error,
-        ?string $subject = null
+        ?string $subject = null,
+        bool $collect = true
     ): ?self {
         $email = $email !== null ? trim($email) : null;
         $error = mb_substr(trim($error) ?: 'Erro desconhecido no envio', 0, 1000);
 
-        self::$recordedFailures[] = [
-            'proposal_id' => $proposal->id,
-            'type_key'    => $attemptedTypeKey,
-            'email'       => $email,
-            'error'       => $error,
-        ];
+        // $collect = false: the caller already tells the GC on the spot in its
+        // own words (LF-100438, a client type switched off) and only needs the
+        // persistent row.
+        if ($collect) {
+            self::$recordedFailures[] = [
+                'proposal_id' => $proposal->id,
+                'type_key'    => $attemptedTypeKey,
+                'email'       => $email,
+                'error'       => $error,
+            ];
+        }
 
         try {
             $existing = self::pendingFor($proposal)

@@ -286,6 +286,79 @@ class StageChangeNotificationGuardsTest extends TestCase
         $this->assertStringContainsString('desligado em Admin → Definições de Email', $json['warning']);
     }
 
+    // ——— LF-100438: três lacunas do aviso ———
+
+    /** Lacuna 1: um processo sem titular também diz que o cliente não foi avisado. */
+    public function test_a_stage_change_on_a_process_without_a_titular_warns_and_records_it(): void
+    {
+        $proposal = $this->makeProposal('Banco Selecionado');
+        $proposal->forceFill(['rgpd_consent_flow_exempt' => true])->save();
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->delete();
+        AccountHolder::where('funding_proposal_id', FundingProposal::where('proposal_id', $proposal->id)->value('id'))->delete();
+
+        $json = $this->actingAs($this->creditManager)
+            ->patchJson(route('process.update-stage', ['id' => $proposal->id]), [
+                'stage'         => 'Cancelado',
+                'cancel_reason' => 'Cliente desistiu do crédito.',
+            ])
+            ->assertOk()
+            ->json();
+
+        $this->assertSame('Cancelado', $proposal->fresh()->stage);
+        $this->assertIsString($json['warning']);
+        $this->assertStringContainsString('NÃO foi enviado', $json['warning']);
+        $this->assertStringContainsString('não tem titular', $json['warning']);
+        $this->assertSame(1, ProposalEmailLog::pendingFor($proposal)
+            ->filter(fn ($row) => ($row->context['attempted_type_key'] ?? null) === 'funding_cancelled_client')
+            ->count());
+    }
+
+    /**
+     * Lacuna 2: com o tipo desligado, além do toast fica uma linha em «Emails
+     * enviados» (e o aviso vermelho do topo) — o toast desaparece, a linha não.
+     * Uma segunda mudança não duplica a linha.
+     */
+    public function test_a_disabled_client_type_leaves_a_persistent_row_once(): void
+    {
+        $this->disable('funding_approved_client');
+        $proposal = $this->makeProposal('Banco Selecionado');
+
+        $this->fromDetail($proposal, 'Crédito Aprovado')->assertSessionHas('warning');
+        $warning = session('warning');
+        $this->assertSame(1, substr_count($warning, 'NÃO foi enviado'), 'um só aviso, não dois');
+
+        $pending = ProposalEmailLog::pendingFor($proposal);
+        $this->assertCount(1, $pending);
+        $row = $pending->first();
+        $this->assertSame('funding_approved_client', $row->context['attempted_type_key']);
+        $this->assertSame('cliente@teste.pt', $row->recipient_email);
+        $this->assertStringContainsString('desligado em Admin → Definições de Email', $row->context['error']);
+
+        // Recuar pela interface está vedado nesta etapa; é a segunda mudança
+        // para «Crédito Aprovado» que interessa, não o recuo.
+        Proposal::whereKey($proposal->id)->update(['stage' => 'Banco Selecionado']);
+        $this->fromDetail($proposal, 'Crédito Aprovado');
+        $this->assertSame('Crédito Aprovado', $proposal->fresh()->stage);
+        $this->assertCount(1, ProposalEmailLog::pendingFor($proposal->fresh()));
+    }
+
+    /**
+     * Lacuna 3: um tipo inativo (ou inexistente) não tem interruptor na página
+     * das Definições de Email — o aviso não pode mandar a GC procurá-lo lá.
+     */
+    public function test_an_inactive_client_type_is_not_reported_as_switched_off_in_the_settings_page(): void
+    {
+        EmailNotificationType::where('key', 'funding_approved_client')->update(['is_active' => false]);
+        $proposal = $this->makeProposal('Banco Selecionado');
+
+        $this->fromDetail($proposal, 'Crédito Aprovado')->assertSessionHas('warning');
+        $warning = session('warning');
+
+        $this->assertStringContainsString('NÃO foi enviado', $warning);
+        $this->assertStringContainsString('inativo na plataforma', $warning);
+        $this->assertStringNotContainsString('está desligado em Admin', $warning);
+    }
+
     /**
      * O kanban usa router.patch (X-Inertia), não o JSON: é esse o ramo que
      * tem de levar o aviso, e o «a etapa não mudou» numa não-mudança.

@@ -6011,9 +6011,8 @@ class ProcessManagementController extends Controller
                 $this->sendInternalAfterResponse('funding_cancelled', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal));
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
-                if ($firstHolder) {
-                    $this->sendClientStageEmail($proposal, 'funding_cancelled_client', $cancelData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
-                }
+                // LF-100438: sem titular também se avisa (e regista).
+                $this->sendClientStageEmail($proposal, 'funding_cancelled_client', $cancelData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
             }
 
             // Crédito aprovado (LF-241): até aqui esta etapa só disparava o
@@ -6033,9 +6032,8 @@ class ProcessManagementController extends Controller
                 ];
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
-                if ($firstHolder) {
-                    $this->sendClientStageEmail($proposal, 'funding_approved_client', $approvedData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
-                }
+                // LF-100438: sem titular também se avisa (e regista).
+                $this->sendClientStageEmail($proposal, 'funding_approved_client', $approvedData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
             }
 
             // Escritura: além do genérico 'funding_stage_changed' acima, envia um
@@ -6052,9 +6050,8 @@ class ProcessManagementController extends Controller
                 $this->sendInternalAfterResponse('funding_deeded', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal));
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
-                if ($firstHolder) {
-                    $this->sendClientStageEmail($proposal, 'funding_deeded_client', $deededData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
-                }
+                // LF-100438: sem titular também se avisa (e regista).
+                $this->sendClientStageEmail($proposal, 'funding_deeded_client', $deededData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
             }
 
             // The two client-facing stage messages on WhatsApp (LF-152). One
@@ -6236,9 +6233,8 @@ class ProcessManagementController extends Controller
                 $this->sendInternalAfterResponse('funding_cancelled', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal));
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
-                if ($firstHolder) {
-                    $this->sendClientStageEmail($proposal, 'funding_cancelled_client', $cancelData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
-                }
+                // LF-100438: sem titular também se avisa (e regista).
+                $this->sendClientStageEmail($proposal, 'funding_cancelled_client', $cancelData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
             }
 
             // Crédito aprovado (LF-241): até aqui esta etapa só disparava o
@@ -6258,9 +6254,8 @@ class ProcessManagementController extends Controller
                 ];
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
-                if ($firstHolder) {
-                    $this->sendClientStageEmail($proposal, 'funding_approved_client', $approvedData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
-                }
+                // LF-100438: sem titular também se avisa (e regista).
+                $this->sendClientStageEmail($proposal, 'funding_approved_client', $approvedData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
             }
 
             // Escritura: além do genérico 'funding_stage_changed' acima, envia um
@@ -6277,9 +6272,8 @@ class ProcessManagementController extends Controller
                 $this->sendInternalAfterResponse('funding_deeded', $proposal, fn () => \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal));
                 // LF-1133: o endereço segue tal como está — um email inválido
                 // é o serviço que o regista como falha visível no processo.
-                if ($firstHolder) {
-                    $this->sendClientStageEmail($proposal, 'funding_deeded_client', $deededData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
-                }
+                // LF-100438: sem titular também se avisa (e regista).
+                $this->sendClientStageEmail($proposal, 'funding_deeded_client', $deededData, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
             }
 
             // The two client-facing stage messages on WhatsApp (LF-152). One
@@ -6386,6 +6380,26 @@ class ProcessManagementController extends Controller
 
     private function sendClientStageEmail(Proposal $proposal, string $typeKey, array $data, $holder, array &$clientEmailTypes, array &$skippedClientTypes, bool $resend = false): void
     {
+        $offReason = $this->clientEmailTypeOffReason($typeKey);
+
+        // LF-100438: um processo sem titular não avisa ninguém — tem de o dizer,
+        // como a rota das notas já diz. Com o tipo desligado, manda esse motivo
+        // (stageClientEmailWarning); senão a falha fica registada e no aviso.
+        if (! $holder) {
+            if (! $offReason) {
+                \App\Models\ProposalEmailLog::recordClientFailure(
+                    $proposal,
+                    $typeKey,
+                    null,
+                    null,
+                    'O processo não tem titular.'
+                );
+            }
+            $clientEmailTypes[] = $typeKey;
+
+            return;
+        }
+
         $stage = (string) ($data['new_stage'] ?? '');
         $sentAt = $this->clientStageEmailSentAt($proposal, $typeKey, $stage, $holder->email);
 
@@ -6407,6 +6421,25 @@ class ProcessManagementController extends Controller
 
                 return;
             }
+        }
+
+        // LF-100438: com o tipo desligado o aviso no ecrã desaparece com o
+        // toast; a linha em «Emails enviados» (e o aviso vermelho do topo) é o
+        // que fica a dizer que o cliente não foi avisado. Sem entrar no aviso
+        // desta resposta: esse já leva o motivo (stageClientEmailWarning).
+        if ($offReason) {
+            \App\Models\ProposalEmailLog::recordClientFailure(
+                $proposal,
+                $typeKey,
+                $holder->email,
+                $holder->name,
+                \Illuminate\Support\Str::ucfirst($offReason) . '.',
+                null,
+                false
+            );
+            $clientEmailTypes[] = $typeKey;
+
+            return;
         }
 
         // Chaves literais em cada send(): o ClientFacingKeysCoverageTest (LF-100152)
@@ -6522,17 +6555,43 @@ class ProcessManagementController extends Controller
         )];
 
         foreach (array_unique($clientEmailTypes) as $typeKey) {
-            if (\App\Services\EmailNotificationService::isEnabled($typeKey)) {
+            $offReason = $this->clientEmailTypeOffReason($typeKey);
+            if (! $offReason) {
                 continue;
             }
-            $parts[] = 'A etapa foi guardada, mas o email ao cliente NÃO foi enviado: o tipo "'
-                . \App\Models\ProposalEmailLog::attemptedTypeName($typeKey)
-                . '" está desligado em Admin → Definições de Email.';
+            $parts[] = 'A etapa foi guardada, mas o email ao cliente NÃO foi enviado: ' . $offReason . '.';
         }
 
         $parts = array_filter($parts);
 
         return $parts ? implode(' ', $parts) : null;
+    }
+
+    /**
+     * LF-100438 — porque é que um tipo de email ao cliente não pode sair, ou
+     * null se pode. «Desligado em Admin → Definições de Email» só é verdade
+     * quando lá há um interruptor para o ligar: um tipo inexistente ou com
+     * is_active=false não se liga nessa página, e mandar a GC procurá-lo lá
+     * era mandá-la ao sítio errado. Mesma decisão que
+     * EmailNotificationService::isEnabled(), separada por motivo.
+     */
+    private function clientEmailTypeOffReason(string $typeKey): ?string
+    {
+        if (\App\Services\EmailNotificationService::isEnabled($typeKey)) {
+            return null;
+        }
+
+        $type = \App\Models\EmailNotificationType::where('key', $typeKey)->first();
+        $name = '"' . \App\Models\ProposalEmailLog::attemptedTypeName($typeKey) . '"';
+
+        if (! $type) {
+            return 'o tipo ' . $name . ' não existe na plataforma e não se pode ligar em Admin → Definições de Email (contacte o suporte técnico)';
+        }
+        if (! $type->is_active) {
+            return 'o tipo ' . $name . ' está inativo na plataforma e não se pode ligar em Admin → Definições de Email (contacte o suporte técnico)';
+        }
+
+        return 'o tipo ' . $name . ' está desligado em Admin → Definições de Email';
     }
 
     /**
