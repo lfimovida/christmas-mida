@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\ResolvesStructureHeads;
 use App\Models\Document;
 use App\Models\House;
 use App\Models\HouseImage;
@@ -53,6 +54,8 @@ use Inertia\Response;
  */
 class RealEstateProcessController extends Controller
 {
+    use ResolvesStructureHeads;
+
     /** 403 e não 404 (card LF-1166): quem não tem papel no módulo não entra. */
     /**
      * Who may open the module. The route's guard and the homepage card's
@@ -915,7 +918,11 @@ class RealEstateProcessController extends Controller
                     'images' => $house->images->map(fn ($i) => $i->url)->values(),
                 ] : null,
                 'consultant' => $this->personCard($consultant),
-                'supervisor' => $this->personCard($supervisor),
+                // LF-289 — DE e DDJ da cadeia do responsável, sob o cartão do
+                // superior (mesmo público; o imobiliário não tem pagamentos).
+                'supervisor' => $supervisor
+                    ? $this->personCard($supervisor) + $this->resolveStructureHeads($consultant)
+                    : null,
                 'rgpd' => $this->rgpdPayload($process),
                 'contract' => $this->contractPayload($process),
                 'gate_block_reason' => $process->gateBlockReason(),
