@@ -146,6 +146,12 @@ class LinkDevMailboxes extends Command
             $linked++;
         }
 
+        // LF-100521: no row had this password yet, so it is new for the
+        // account on the server: it starts a new count in MailLoginGuard.
+        if ($linked > 0 && $unchanged === 0 && ! $this->option('dry-run')) {
+            \App\Support\MailLoginGuard::credentialsChanged($address);
+        }
+
         $verb = $this->option('dry-run') ? 'ligaria' : 'ligadas';
         $this->info("Caixa de testes {$address}: {$linked} {$verb}, {$unchanged} já estavam, {$other} com outra caixa (deixadas como estão).");
         Log::info('process-email:dev-autolink', ['linked' => $linked, 'unchanged' => $unchanged, 'other' => $other, 'dry_run' => (bool) $this->option('dry-run')]);
