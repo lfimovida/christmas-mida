@@ -4,6 +4,7 @@ namespace App\Logging;
 
 use Illuminate\Database\QueryException;
 use Monolog\LogRecord;
+use Monolog\Utils;
 use Monolog\Processor\ProcessorInterface;
 use PDOException;
 use Throwable;
@@ -113,8 +114,8 @@ class RedactClientData implements ProcessorInterface
             // The formatter would write these as `{"<class>": <value>}`, from
             // __toString() or the public properties (a stdClass from
             // json_decode, e.g. an insurer's response): same shape, redacted.
-            $value instanceof \Stringable => [$value::class => $this->redactString((string) $value)],
-            is_object($value) => [$value::class => $this->redactArray(get_object_vars($value), $depth)],
+            $value instanceof \Stringable => [Utils::getClass($value) => $this->redactString((string) $value)],
+            is_object($value) => [Utils::getClass($value) => $this->redactArray(get_object_vars($value), $depth)],
             default => $value,
         };
     }
