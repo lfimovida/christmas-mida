@@ -96,6 +96,25 @@ class RgpdPurgeGapsTest extends TestCase
         $this->assertNull($untouched->fresh()->purged_at);
     }
 
+    public function test_withdrawal_erases_free_form_scenario_fingerprints_only_for_its_process(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        [$neighbour] = $this->makeConsentedProcess('LFS.09.902');
+        foreach ([$proposal, $neighbour] as $process) {
+            DB::table('proposals')->where('id', $process->id)->update([
+                'bank_choice_scenario_fingerprint' => 'name:Joana Martins - casa',
+                'bank_selected_scenario_fingerprint' => 'name:Joana Martins - obras',
+            ]);
+        }
+        $this->withdraw($consent);
+        $row = DB::table('proposals')->find($proposal->id);
+        $this->assertNull($row->bank_choice_scenario_fingerprint);
+        $this->assertNull($row->bank_selected_scenario_fingerprint);
+        $other = DB::table('proposals')->find($neighbour->id);
+        $this->assertSame('name:Joana Martins - casa', $other->bank_choice_scenario_fingerprint);
+        $this->assertSame('name:Joana Martins - obras', $other->bank_selected_scenario_fingerprint);
+    }
+
     /** O 2.º titular a retirar depois do 1.º não volta a carimbar o expurgo do relatório. */
     public function test_a_second_pass_does_not_restamp_the_purged_report(): void
     {

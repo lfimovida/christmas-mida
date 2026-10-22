@@ -694,6 +694,9 @@ class RgpdConsentWithdrawalService
                 'bank_selected_confirmed_ip' => null,
                 'docs_request_token' => null,
                 'bank_choice_token' => null,
+                // scenarioFingerprint can contain a free-form scenario name.
+                'bank_choice_scenario_fingerprint' => null,
+                'bank_selected_scenario_fingerprint' => null,
             ]);
     }
 

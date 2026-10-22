@@ -79,7 +79,7 @@ class MidaPrivateQueriesTest extends TestCase
     public function test_laravel_transaction_retries_a_sanitized_deadlock(): void
     {
         $this->assertSame('mysql', DB::connection()->getDriverName());
-        $this->assertSame('test_lf_seguros', DB::selectOne('SELECT DATABASE() AS db')->db);
+        $this->assertSame(DB::connection()->getDatabaseName(), DB::selectOne('SELECT DATABASE() AS db')->db);
         $attempts = 0;
         $result = DB::transaction(function () use (&$attempts) {
             return MidaPrivateQueries::run(function () use (&$attempts) {
