@@ -289,6 +289,69 @@ class RgpdHolderCoverageGateTest extends TestCase
         $this->assertStringContainsString('Crie uma nova proposta', $message);
     }
 
+    /** A late-added titular (added_at) who refused: remove him, not a new proposal. */
+    public function test_a_late_added_titular_refusal_asks_to_remove_that_titular(): void
+    {
+        $proposal = $this->makeProcess(['João Silva', 'Maria Santos'], 'Novo');
+        $this->consentFor($proposal, $this->holder($proposal, 'João Silva'), self::POST_CUTOFF);
+        $late = $this->holder($proposal, 'Maria Santos');
+        $late->forceFill(['added_at' => '2026-07-02 09:00:00'])->save();
+        $this->consentFor($proposal, $late, '2026-07-02 10:00:00', signed: false)
+            ->forceFill(['rejected_at' => '2026-07-02 11:00:00'])->save();
+
+        $response = $this->moveStage($proposal, 'RGPD enviado', ['confirm_resend_rgpd' => true]);
+
+        $response->assertSessionHasErrors('stage');
+        $message = (string) session('errors')->first('stage');
+        $this->assertStringContainsString('pelo titular Maria Santos', $message);
+        $this->assertStringContainsString('Remova esse titular do processo antes de reenviar', $message);
+        $this->assertStringNotContainsString('Crie uma nova proposta', $message);
+    }
+
+    /**
+     * Two refusals — the original titular's and a late-added one's: the
+     * original's is the one that blocks for good, so it is the one named, even
+     * when the late one is the newer row.
+     */
+    public function test_with_two_refusals_the_original_titulars_is_named(): void
+    {
+        $proposal = $this->makeProcess(['João Silva', 'Maria Santos'], 'Novo');
+        $this->consentFor($proposal, $this->holder($proposal, 'João Silva'), self::POST_CUTOFF, signed: false)
+            ->forceFill(['rejected_at' => self::POST_CUTOFF])->save();
+        $late = $this->holder($proposal, 'Maria Santos');
+        $late->forceFill(['added_at' => '2026-07-02 09:00:00'])->save();
+        $this->consentFor($proposal, $late, '2026-07-02 10:00:00', signed: false)
+            ->forceFill(['rejected_at' => '2026-07-02 11:00:00'])->save();
+
+        $response = $this->moveStage($proposal, 'RGPD enviado', ['confirm_resend_rgpd' => true]);
+
+        $response->assertSessionHasErrors('stage');
+        $message = (string) session('errors')->first('stage');
+        $this->assertStringContainsString('pelo titular João Silva', $message);
+        $this->assertStringContainsString('Crie uma nova proposta', $message);
+        $this->assertStringNotContainsString('Maria Santos', $message);
+    }
+
+    /** A withdrawn (anonymised) row never reads «pelo titular Removido». */
+    public function test_a_withdrawn_refusal_is_worded_neutrally(): void
+    {
+        // A 2.ª titular ainda sem linha: com todos cobertos, o «já aceitou»
+        // de cima responderia primeiro.
+        $proposal = $this->makeProcess(['João Silva', 'Maria Santos'], 'Novo');
+        $this->consentFor($proposal, $this->holder($proposal, 'João Silva'), self::POST_CUTOFF)
+            ->forceFill([
+                'rejected_at' => '2026-07-03 10:00:00',
+                'client_name' => \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+            ])->save();
+
+        $response = $this->moveStage($proposal, 'RGPD enviado', ['confirm_resend_rgpd' => true]);
+
+        $response->assertSessionHasErrors('stage');
+        $message = (string) session('errors')->first('stage');
+        $this->assertStringContainsString('recusado/expirado por um titular em', $message);
+        $this->assertStringNotContainsString('Removido', $message);
+    }
+
     /**
      * LF-100156: the zero-rows helper (#202) and the too-few-rows helper (#254)
      * are one helper now. Its three verdicts, through the public reader.

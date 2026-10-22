@@ -508,15 +508,25 @@ class ProcessManagementController extends Controller
         // the newest row was A's, this guard stayed quiet and the send died
         // further down on the generic "não foi possível enviar". Each titular
         // is judged by his own newest row, so the refusal that blocks is named.
-        $refused = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+        $refusals = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
             ->orderByDesc('id')
             ->get()
             ->unique('account_holder_id')
             ->filter(fn ($consent) => $consent->rejected_at !== null)
-            ->first();
+            ->values();
+        // With two refusals, the original titular's is the one that blocks for
+        // good («nova proposta»); removing the late-added one would not clear
+        // it, so naming that one first would send the GC the wrong way.
+        $refused = $refusals->first(fn ($consent) => !$consent->isLateAddition()) ?? $refusals->first();
 
         if ($refused) {
-            $who = $refused->client_name ? ' pelo titular ' . $refused->client_name : '';
+            // A withdrawn consent is anonymised (client_name «Removido»): «pelo
+            // titular Removido» reads as a name, so it says «por um titular».
+            $who = match (true) {
+                !$refused->client_name => '',
+                $refused->client_name === \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER => ' por um titular',
+                default => ' pelo titular ' . $refused->client_name,
+            };
 
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => 'O RGPD foi recusado/expirado' . $who . ' em '
