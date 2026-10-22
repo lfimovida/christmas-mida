@@ -44,6 +44,15 @@ class AcademyConsultantContractReviewTest extends TestCase
     {
         parent::setUp();
 
+        // LF-100511 — a minuta é gerada com o DomPDF, e AcademyQuizAttemptsController
+        // engole qualquer falha dessa geração (Log::warning, «best-effort»). Com um
+        // vendor/ desatualizado (sem barryvdh/laravel-dompdf) o teste de submissão
+        // chegava ao fim sem contrato e falhava longe da causa, em
+        // assertDatabaseHas(academy_consultant_contracts), como se fosse estado da BD.
+        $this->assertTrue(class_exists(\Barryvdh\DomPDF\Facade\Pdf::class),
+            'barryvdh/laravel-dompdf não está em vendor/ (vendor desatualizado): corra «composer install». '
+            .'Sem ele a minuta nunca é gerada e os testes que esperam o contrato falham em silêncio.');
+
         Storage::fake('private');
         Notification::fake();
 
