@@ -1379,7 +1379,32 @@ class ProposalsController extends Controller
         ]);
     }
 
-    private function validateApprovedStatus($statusId, $type = null)
+    /**
+     * LF-100157 — the rule is IMPLICIT: Laravel skips a plain closure rule when
+     * the key is absent from the request, so an approval that omitted `number`
+     * (or `deed_date`, …) reached the controller unvalidated and died with a 500
+     * on `Undefined array key`. An implicit rule also runs for an absent key
+     * (value null), which the closure already refuses on an approval and lets
+     * through on any other status.
+     */
+    private function validateApprovedStatus($statusId, $type = null): \Illuminate\Contracts\Validation\ValidationRule
+    {
+        $check = $this->approvedStatusCheck($statusId, $type);
+
+        return new class($check) implements \Illuminate\Contracts\Validation\ValidationRule
+        {
+            public bool $implicit = true;
+
+            public function __construct(private \Closure $check) {}
+
+            public function validate(string $attribute, mixed $value, \Closure $fail): void
+            {
+                ($this->check)($attribute, $value, $fail);
+            }
+        };
+    }
+
+    private function approvedStatusCheck($statusId, $type = null): \Closure
     {
         return function ($attribute, $value, $fail) use ($statusId, $type) {
             $status = ProposalStatus::find($statusId);
@@ -1477,6 +1502,9 @@ class ProposalsController extends Controller
         $policy = $existingPolicy; // Use existing policy if it exists
 
         // LF-100155 — everything that writes goes inside one transaction.
+        // (LF-100157: validateApprovedStatus is now implicit, so the absent-key
+        // case below is refused by validation; the transaction stays as the
+        // safety net for anything else failing mid-write.)
         //
         // `number`, `base_api` and `complementary_api` below are read straight
         // out of $validatedData, and the rules that are meant to require them
@@ -1972,6 +2000,9 @@ class ProposalsController extends Controller
         $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
 
         // LF-100155 — everything that writes goes inside one transaction.
+        // (LF-100157: validateApprovedStatus is now implicit, so the absent-key
+        // case below is refused by validation; the transaction stays as the
+        // safety net for anything else failing mid-write.)
         //
         // `deed_date` and `deed_amount` below are read straight out of
         // $validatedData, and the rules that are meant to require them are

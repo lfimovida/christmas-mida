@@ -201,4 +201,47 @@ class InsuranceApprovalWithoutNotesTest extends TestCase
         $this->assertNotNull($history);
         $this->assertSame('Aprovada com prémio revisto.', $history->description);
     }
+
+    /**
+     * LF-100157 — sem a chave "number" (omitida, não vazia) a aprovação dava
+     * 500 (`Undefined array key "number"`). Agora é um erro de validação e
+     * nada é escrito: nem apólice, nem estado, nem histórico.
+     */
+    public function test_approving_without_the_number_key_is_a_validation_error(): void
+    {
+        Notification::fake();
+
+        $proposal = $this->insuranceProposal();
+        $approved = $this->approvedStatus();
+        $before = $proposal->proposal_status_id;
+
+        $payload = ['new_status' => $approved->id, 'base_api' => 100, 'complementary_api' => 0];
+        $this->assertArrayNotHasKey('number', $payload);
+
+        $this->actingAs($this->approver())
+            ->from(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->post(route('proposal.review-insurance-specific-post', ['id' => $proposal->id]), $payload)
+            ->assertRedirect(route('proposal.review-insurance-specific', ['id' => $proposal->id]))
+            ->assertSessionHasErrors(['number']);
+
+        $this->assertSame($before, $proposal->fresh()->proposal_status_id);
+        $this->assertSame(0, $proposal->fresh()->proposalStatusHistory()->count());
+        $this->assertSame(0, DB::table('policies')->where('proposal_id', $proposal->id)->count());
+    }
+
+    /** Um estado que não é de aprovação continua a dispensar a chave. */
+    public function test_a_non_approval_status_still_accepts_the_request_without_number(): void
+    {
+        Notification::fake();
+        $this->withoutExceptionHandling();
+
+        $proposal = $this->insuranceProposal();
+        $review = $this->makeStatus('Pedido de informação', 'insurance-info-requested');
+
+        $this->actingAs($this->approver())
+            ->post(route('proposal.review-insurance-specific-post', ['id' => $proposal->id]), ['new_status' => $review->id])
+            ->assertRedirect();
+
+        $this->assertSame($review->id, $proposal->fresh()->proposal_status_id);
+    }
 }
