@@ -155,6 +155,16 @@ class SimMapDeedTaxesTest extends TestCase
         ])->assertOk()->assertJson(['imt' => 0, 'selo_aquisicao' => 0, 'selo_credito' => 500.0, 'total' => 500.0]);
     }
 
+    /** Revisão LF-1163: «48 meses» são 4 anos (taxa curta), «48 anos» não. */
+    public function test_the_duration_unit_in_the_cell_is_honoured(): void
+    {
+        $p = $this->makeProcess();
+        $this->quote($p, ['valor_aquisicao' => '', 'loan_amount' => '100000', 'duracao' => '48 meses'])
+            ->assertOk()->assertJson(['selo_credito' => 500.0, 'total' => 500.0]);
+        $this->quote($p, ['valor_aquisicao' => '', 'loan_amount' => '100000', 'duracao' => '48 anos'])
+            ->assertOk()->assertJson(['selo_credito' => 600.0, 'total' => 600.0]);
+    }
+
     public function test_without_loan_or_duration_it_refuses_with_a_readable_reason(): void
     {
         $p = $this->makeProcess();

@@ -69,6 +69,32 @@ class RealVidaHabitacaoSimulatorTest extends TestCase
     }
 
     /**
+     * Revisão LF-1163 — a unidade escrita na célula manda: «48 meses» são 4
+     * anos (antes seguia como 48, por estar abaixo do tecto), «37 anos» são 37.
+     */
+    public function test_a_unit_written_in_the_cell_wins_over_the_guess(): void
+    {
+        $max = RealVidaHabitacaoSimulator::MAX_TERM_YEARS;
+
+        // Meses, abaixo e acima do tecto, com e sem acento, singular e plural.
+        $this->assertSame(4, FineFieldMapper::durationToYears('48 meses', $max));
+        $this->assertSame(4, FineFieldMapper::durationToYears('48 Meses', $max));
+        $this->assertSame(3, FineFieldMapper::durationToYears('36 meses', $max));
+        $this->assertSame(40, FineFieldMapper::durationToYears('480 meses', $max));
+        $this->assertSame(1, FineFieldMapper::durationToYears('12 mês', $max));
+        $this->assertSame(1, FineFieldMapper::durationToYears('12 mes', $max));
+        // Anos ficam anos, mesmo os que um número solto faria passar por meses.
+        $this->assertSame(48, FineFieldMapper::durationToYears('48 anos', $max));
+        $this->assertSame(1, FineFieldMapper::durationToYears('1 ano', $max));
+        $this->assertSame(30, FineFieldMapper::durationToYears('30 Anos', $max));
+        // Sem unidade, a regra antiga.
+        $this->assertSame(48, FineFieldMapper::durationToYears('48', $max));
+        $this->assertSame(40, FineFieldMapper::durationToYears(480, $max));
+        // Dois números continuam a ser ilegíveis, com ou sem unidades.
+        $this->assertNull(FineFieldMapper::durationToYears('30 anos (360 meses)', $max));
+    }
+
+    /**
      * Envelope SOAP com a forma REAL da resposta do WsSimuladorRH (campos e
      * ordem tal como vieram nas cotações de leitura de 03/09/2026 — LF-1145).
      */
