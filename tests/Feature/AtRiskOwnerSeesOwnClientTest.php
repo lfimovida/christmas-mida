@@ -390,4 +390,41 @@ class AtRiskOwnerSeesOwnClientTest extends TestCase
         $this->assertNotNull($copy, 'âncora: a cópia chegou ao endereço');
         $this->assertStringNotContainsString(self::OTHER_HOLDER, $copy);
     }
+
+    /**
+     * Review of #651 (F2): a payload WITHOUT owner_user_id is nobody's book, so
+     * the role decides — a coordinator never gets a policyholder's name from a
+     * payload that forgot its owner (before: "no owner" counted as "mine").
+     * Real sends always carry the owner; this guards future callers.
+     */
+    public function test_sem_dono_no_payload_decide_o_cargo(): void
+    {
+        $data = [
+            'count'         => 1,
+            'policy_number' => self::OTHER_NUMBER,
+            'holder_name'   => self::OTHER_HOLDER,
+            'policies'      => [[
+                'policy_number' => self::OTHER_NUMBER, 'holder_name' => self::OTHER_HOLDER,
+                'report_label' => 'Apólices com atraso de pagamento', 'days_overdue' => 3, 'amount' => 12.5,
+            ]],
+        ];
+
+        foreach (ClientContactVisibility::NEVER_ROLES as $role) {
+            $viewer = $this->user($role);
+            $this->assertTrue(PolicyPaymentAtRiskNotification::hidesClientFrom($viewer, $data), $role);
+
+            $stored = (new PolicyPaymentAtRiskNotification($data))->toArray($viewer)['data'];
+            $this->assertNull($stored['holder_name'], "{$role}: o sino não guarda o nome");
+            $this->assertNull($stored['policies'][0]['holder_name'], $role);
+
+            $mail = (string) (new PolicyPaymentAtRiskNotification($data))->toMail($viewer)->render();
+            $this->assertStringContainsString(self::OTHER_NUMBER, $mail, 'âncora: o email leva a apólice');
+            $this->assertStringNotContainsString(self::OTHER_HOLDER, $mail, "{$role}: o email não leva o nome");
+        }
+
+        // Whoever sees every client keeps the name, with or without an owner.
+        $consultant = $this->user('Consultant');
+        $this->assertFalse(PolicyPaymentAtRiskNotification::hidesClientFrom($consultant, $data));
+        $this->assertSame(self::OTHER_HOLDER, (new PolicyPaymentAtRiskNotification($data))->toArray($consultant)['data']['holder_name']);
+    }
 }

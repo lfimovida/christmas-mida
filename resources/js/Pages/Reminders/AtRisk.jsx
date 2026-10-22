@@ -40,11 +40,16 @@ export function rowHidesClient(row, clientDataHidden) {
     return typeof row?.client_identity_hidden === "boolean" ? row.client_identity_hidden : Boolean(clientDataHidden);
 }
 
-// O servidor só pesquisa pelo que o cargo pode ver: sem cliente/NIF para quem
-// não vê o cliente, sem consultor para quem só vê a própria carteira.
+// The server only searches what the role can see: no consultant for whoever
+// only sees their own book; client name/NIF only inside the viewer's own book
+// when the role hides other people's clients (LF-100353, review of #651: the
+// old text said "Apólice ou consultor..." to a coordinator whose own clients
+// the search already matched by name and NIF).
 export function searchPlaceholder(showOwner, clientDataHidden) {
     if (clientDataHidden) {
-        return showOwner ? "Apólice ou consultor..." : "Apólice...";
+        return showOwner
+            ? "Apólice, consultor ou cliente/NIF da sua carteira..."
+            : "Apólice ou cliente/NIF da sua carteira...";
     }
     return showOwner ? "Apólice, cliente, NIF ou consultor..." : "Apólice, cliente ou NIF...";
 }

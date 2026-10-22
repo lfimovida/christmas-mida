@@ -97,7 +97,11 @@ class PolicyPaymentAtRiskNotification extends BaseNotification
      * recebe a cópia da carteira de outro não. Um endereço solto (sem
      * utilizador) não tem cargo e fica como sempre.
      *
-     * Notificações antigas sem owner_user_id só iam para o dono.
+     * Review of #651 (F2): a payload without owner_user_id belongs to nobody,
+     * so the ROLE decides (the same as the list does with a row without an
+     * owner). Treating "no owner" as "mine" handed a coordinator the name the
+     * moment a caller forgot the owner. Real sends always carry it
+     * (AtRiskAlertService::payload); old bell rows are read as stored.
      */
     public static function hidesClientFrom(mixed $notifiable, array $data): bool
     {
@@ -105,7 +109,11 @@ class PolicyPaymentAtRiskNotification extends BaseNotification
             return false;
         }
 
-        return ClientContactVisibility::hidesClientIdentityOf($notifiable, $data['owner_user_id'] ?? $notifiable->id);
+        $ownerId = $data['owner_user_id'] ?? null;
+
+        return $ownerId === null || $ownerId === ''
+            ? ClientContactVisibility::hidesClientIdentity($notifiable)
+            : ClientContactVisibility::hidesClientIdentityOf($notifiable, $ownerId);
     }
 
     /** O payload como este destinatário o pode receber (sino, email, cópia). */

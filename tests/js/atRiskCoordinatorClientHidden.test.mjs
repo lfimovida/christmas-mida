@@ -99,8 +99,10 @@ test('Consultor: mantém o nome, o NIF e a frase da regra do contacto', () => {
 });
 
 test('a pesquisa só oferece o que o servidor pesquisa para o cargo', () => {
-    assert.strictEqual(page.searchPlaceholder(true, true), 'Apólice ou consultor...');
-    assert.strictEqual(page.searchPlaceholder(false, true), 'Apólice...');
+    // LF-100353 (review of #651): the role hides OTHER people's clients; the
+    // viewer's own book is searchable by name and NIF, and the box says so.
+    assert.strictEqual(page.searchPlaceholder(true, true), 'Apólice, consultor ou cliente/NIF da sua carteira...');
+    assert.strictEqual(page.searchPlaceholder(false, true), 'Apólice ou cliente/NIF da sua carteira...');
     assert.strictEqual(page.searchPlaceholder(true, false), 'Apólice, cliente, NIF ou consultor...');
     assert.strictEqual(page.searchPlaceholder(false, false), 'Apólice, cliente ou NIF...');
 });
