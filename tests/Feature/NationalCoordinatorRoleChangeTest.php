@@ -22,6 +22,12 @@ use Tests\TestCase;
  *  - nunca a si próprio;
  *  - o campo do cargo na ficha (canEditRole) aparece exatamente quando o
  *    servidor deixa gravar.
+ * Revisão adversarial (2ba4fcad9):
+ *  - a «rede» é um limite: o organograma não deixa o Nacional puxar para a
+ *    sua subárvore quem está noutra (MED-1);
+ *  - não arquiva nem desarquiva (Inactive) pelo campo do cargo (MED-2);
+ *  - não escreve o histórico de cargos à mão (MED-3);
+ *  - getAllSubordinates acaba num ciclo de supervisor_id (LOW).
  *
  * Estrutura:  NC ─ DDJ ─ DE ─ Consultor (dentro, 3 níveis abaixo)
  *             DE fora ─ Consultor fora
@@ -129,10 +135,6 @@ class NationalCoordinatorRoleChangeTest extends TestCase
         $this->assertSame('TeamDirector', $this->roleOf($this->otherDe));
         $this->assertSame(0, RoleHistory::whereIn('user_id', [$this->outside->id, $this->otherDe->id])->count());
 
-        // O histórico de cargos segue a mesma regra.
-        $this->actingAs($this->nc)->post(route('staff.role-history.store', $this->outside->id), [
-            'role_name' => 'TeamDirector', 'start_date' => now()->toDateString(),
-        ])->assertForbidden();
     }
 
     public function test_never_to_a_role_at_or_above_their_own(): void
@@ -212,5 +214,127 @@ class NationalCoordinatorRoleChangeTest extends TestCase
         $this->assertTrue($this->canEditRoleOnTheForm($admin, $this->outside));
         $this->changeRole($admin, $this->outside, 'TeamDirector')->assertSessionHasNoErrors();
         $this->assertSame('TeamDirector', $this->roleOf($this->outside));
+    }
+
+    // ── MED-3: histórico de cargos ─────────────────────────────────────
+
+    public function test_role_history_routes_stay_closed_even_inside_the_network(): void
+    {
+        $row = RoleHistory::create([
+            // Uma linha fechada: a atual nunca se apaga, nem pela Administrativa.
+            'user_id' => $this->inside->id, 'role_name' => 'Trainee',
+            'start_date' => now()->subYears(2)->toDateString(), 'end_date' => now()->subYear()->toDateString(),
+        ]);
+        $before = RoleHistory::where('user_id', $this->inside->id)->get()->toArray();
+
+        $this->actingAs($this->nc)->post(route('staff.role-history.store', $this->inside->id), [
+            'role_name' => 'TeamDirector', 'start_date' => now()->subYears(2)->toDateString(),
+        ])->assertForbidden();
+        $this->actingAs($this->nc)->put(route('staff.role-history.update', [$this->inside->id, $row->id]), [
+            'role_name' => 'TeamDirector', 'start_date' => now()->subYears(2)->toDateString(),
+        ])->assertForbidden();
+        $this->actingAs($this->nc)->delete(route('staff.role-history.destroy', [$this->inside->id, $row->id]))
+            ->assertForbidden();
+
+        $this->assertSame($before, RoleHistory::where('user_id', $this->inside->id)->get()->toArray());
+
+        // A página diz o mesmo: o campo do cargo sim, o histórico não.
+        $this->actingAs($this->nc)->get(route('staff.edit', $this->inside->id))
+            ->assertInertia(fn ($page) => $page->where('canEditRole', true)->where('canManageRoleHistory', false));
+
+        // Âncora: a Coordenadora Administrativa continua a gerir o histórico.
+        $admin = $this->person('AdministrativeCoordinator');
+        $this->actingAs($admin)->get(route('staff.edit', $this->inside->id))
+            ->assertInertia(fn ($page) => $page->where('canManageRoleHistory', true));
+        $this->actingAs($admin)->delete(route('staff.role-history.destroy', [$this->inside->id, $row->id]))
+            ->assertRedirect();
+        $this->assertNull(RoleHistory::find($row->id));
+    }
+
+    // ── MED-2: Inativo ─────────────────────────────────────────────────
+
+    public function test_cannot_archive_or_unarchive_through_the_role_field(): void
+    {
+        $this->changeRole($this->nc, $this->inside, 'Inactive')->assertSessionHasErrors('role');
+        $this->assertSame('Consultant', $this->roleOf($this->inside));
+
+        $this->actingAs($this->nc)->get(route('staff.edit', $this->inside->id))
+            ->assertInertia(fn ($page) => $page->where('allowedRoleNames', fn ($names) => !collect($names)->contains('Inactive')
+                && collect($names)->contains('Consultant')));
+
+        $archived = $this->person('Inactive', $this->de);
+        $this->assertFalse($this->canEditRoleOnTheForm($this->nc, $archived));
+        $this->changeRole($this->nc, $archived, 'Consultant')->assertForbidden();
+        $this->assertSame('Inactive', $this->roleOf($archived));
+        $this->assertSame(0, RoleHistory::where('user_id', $archived->id)->count());
+    }
+
+    // ── MED-1: organograma ─────────────────────────────────────────────
+
+    private function drag(User $actor, User $moved, User $newSupervisor)
+    {
+        return $this->actingAs($actor)
+            ->from(route('organograma.index'))
+            ->patch(route('organograma.update-supervisor', $moved->id), ['supervisor_id' => $newSupervisor->id]);
+    }
+
+    public function test_the_organogram_cannot_pull_someone_from_another_branch_into_the_network(): void
+    {
+        $this->drag($this->nc, $this->outside, $this->nc)->assertForbidden();
+        $this->drag($this->nc, $this->outside, $this->de)->assertForbidden();
+        $this->assertSame($this->otherDe->id, $this->outside->fresh()->supervisor_id);
+
+        // E portanto o cargo continua fora de alcance (o percurso medido na revisão).
+        $this->changeRole($this->nc, $this->outside, 'TeamDirector')->assertForbidden();
+        $this->assertSame('Consultant', $this->roleOf($this->outside));
+    }
+
+    public function test_the_organogram_cannot_push_a_network_member_out(): void
+    {
+        $this->drag($this->nc, $this->inside, $this->otherDe)->assertForbidden();
+        $this->assertSame($this->de->id, $this->inside->fresh()->supervisor_id);
+    }
+
+    public function test_an_orphan_below_their_rank_can_be_linked_into_the_network(): void
+    {
+        $orphan = $this->person('Consultant');
+
+        $this->drag($this->nc, $orphan, $this->de)->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame($this->de->id, $orphan->fresh()->supervisor_id);
+
+        // ...e a reestruturação dentro da rede continua.
+        $this->drag($this->nc, $orphan, $this->ddj)->assertSessionHasNoErrors();
+        $this->assertSame($this->ddj->id, $orphan->fresh()->supervisor_id);
+    }
+
+    public function test_an_orphan_at_or_above_their_rank_cannot_be_pulled_in(): void
+    {
+        // O CEO (e outra raiz do mesmo nível) não tem supervisor: puxá-lo traria
+        // a empresa toda para a «rede».
+        foreach (['CEO', 'NationalCoordinator', 'AdministrativeCoordinator'] as $role) {
+            $root = $this->person($role);
+            $this->drag($this->nc, $root, $this->nc)->assertForbidden();
+            $this->assertNull($root->fresh()->supervisor_id, $role);
+        }
+    }
+
+    public function test_other_roles_still_restructure_globally(): void
+    {
+        $admin = $this->person('AdministrativeCoordinator');
+
+        $this->drag($admin, $this->outside, $this->de)->assertSessionHasNoErrors();
+        $this->assertSame($this->de->id, $this->outside->fresh()->supervisor_id);
+    }
+
+    // ── LOW: ciclo em supervisor_id ────────────────────────────────────
+
+    public function test_get_all_subordinates_ends_on_a_supervisor_cycle(): void
+    {
+        $a = $this->person('TeamDirector');
+        $b = $this->person('Consultant', $a);
+        $a->forceFill(['supervisor_id' => $b->id])->save();
+
+        $this->assertSame([$b->id], $a->fresh()->getAllSubordinates()->pluck('id')->all());
+        $this->assertSame([$a->id], $b->fresh()->getAllSubordinates()->pluck('id')->all());
     }
 }

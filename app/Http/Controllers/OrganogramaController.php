@@ -78,6 +78,27 @@ class OrganogramaController extends Controller
             }
         }
 
+        // LF-1506 (revisão) — o Coordenador Nacional muda cargos só na sua rede
+        // (StaffController). Sem isto, puxava qualquer pessoa para baixo de si
+        // e a «rede» deixava de ser um limite. Só reestrutura dentro da sua
+        // subárvore, e liga a ela quem não tem supervisor (a lista «Sem
+        // supervisor»), desde que essa pessoa tenha um cargo abaixo do dele:
+        // nunca o CEO nem outra raiz de nível igual ou acima.
+        if ($viewer->hasRole('NationalCoordinator') && !$viewer->hasAnyRole(['CEO', 'SuperAdmin'])) {
+            $network = $this->collectDescendantIds($viewer->id);
+            $movedIsOrphan = $user->supervisor_id === null;
+            $ranks = StaffController::ROLE_RANKS;
+            $viewerRank = $ranks[$viewer->getRoleNames()->first()] ?? PHP_INT_MAX;
+            $movedRank = $ranks[$user->getRoleNames()->first()] ?? PHP_INT_MAX;
+
+            $movedInReach = (in_array($user->id, $network, true) || $movedIsOrphan) && $movedRank > $viewerRank;
+            $targetInReach = $newSupervisorId === $viewer->id || in_array($newSupervisorId, $network, true);
+
+            if (!$movedInReach || !$targetInReach) {
+                abort(403, 'Só pode reestruturar a sua própria rede.');
+            }
+        }
+
         if ($newSupervisorId === $user->id) {
             return back()->withErrors(['supervisor_id' => 'Um utilizador não pode ser supervisor de si próprio.']);
         }
