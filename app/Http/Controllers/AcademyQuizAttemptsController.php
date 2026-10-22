@@ -34,6 +34,23 @@ class AcademyQuizAttemptsController extends Controller
         $quiz->sections->each(fn ($section) => $hide($section->questions));
     }
 
+    /** LF-100401 */
+    private const OUT_OF_WINDOW_MESSAGE = 'Este teste de avaliação não está disponível nesta data.';
+
+    /**
+     * The assignments of a quiz that reach this trainee: directly or through a
+     * class they are enrolled in.
+     */
+    private function assignmentsFor(int $quizId, int $traineeId, array $enrolledClassIds)
+    {
+        return \App\Models\AcademyQuizAssignment::where('quiz_id', $quizId)
+            ->where(function ($query) use ($traineeId, $enrolledClassIds) {
+                $query->where('trainee_id', $traineeId)
+                    ->orWhereIn('class_id', $enrolledClassIds);
+            })
+            ->get();
+    }
+
     public function start($quizId)
     {
         $user = Auth::user();
@@ -49,16 +66,18 @@ class AcademyQuizAttemptsController extends Controller
             ->pluck('class_id')
             ->toArray();
 
-        $isAssigned = \App\Models\AcademyQuizAssignment::where('quiz_id', $quiz->id)
-            ->where(function($query) use ($trainee, $enrolledClassIds) {
-                $query->where('trainee_id', $trainee->id)
-                    ->orWhereIn('class_id', $enrolledClassIds);
-            })
-            ->exists();
+        $assignments = $this->assignmentsFor($quiz->id, $trainee->id, $enrolledClassIds);
 
-        if (!$isAssigned) {
+        if ($assignments->isEmpty()) {
             return redirect()->route('academy.trainee.quizzes')
                 ->with('error', 'Este teste de avaliação não está atribuído a si.');
+        }
+
+        // LF-100401 — a janela «disponível de / até» da atribuição vale no
+        // servidor, não só na lista do formando: fora dela não se inicia.
+        if (!$assignments->contains(fn ($a) => $a->isAvailable())) {
+            return redirect()->route('academy.trainee.quizzes')
+                ->with('error', self::OUT_OF_WINDOW_MESSAGE);
         }
 
         // LF-271 — o teste do módulo só desbloqueia quando o formando concluiu
@@ -176,6 +195,18 @@ class AcademyQuizAttemptsController extends Controller
 
         if ($attempt->status !== 'in_progress') {
             return redirect()->back()->withErrors(['error' => 'Este teste de avaliação já foi submetido.']);
+        }
+
+        // LF-100401 — também na entrega: uma tentativa iniciada dentro da janela
+        // não se entrega depois de ela fechar. Sem nenhuma atribuição (retirada
+        // depois de iniciar) não há janela a aplicar.
+        $enrolledClassIds = AcademyClassEnrollment::where('trainee_id', $trainee->id)
+            ->where('status', 'enrolled')
+            ->pluck('class_id')
+            ->toArray();
+        $assignments = $this->assignmentsFor($attempt->quiz_id, $trainee->id, $enrolledClassIds);
+        if ($assignments->isNotEmpty() && !$assignments->contains(fn ($a) => $a->isAvailable())) {
+            return redirect()->back()->withErrors(['error' => self::OUT_OF_WINDOW_MESSAGE]);
         }
 
         $validated = $request->validate([
