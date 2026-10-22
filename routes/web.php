@@ -99,6 +99,18 @@ Route::get('/documentos-publicos/{id}/descarregar', [\App\Http\Controllers\Docum
 // disso exige sessao com acesso ao processo, e recusa com 404.
 Route::get('/fotografias-imovel/{id}', [\App\Http\Controllers\HouseImageController::class, 'show'])
     ->whereNumber('id')
+    // LF-100289 — sem cookie de sessão não há sessão (nem INSERT por imagem):
+    // o anónimo só vê o que está anunciado, como antes. O Inertia e os erros de
+    // sessão não fazem nada numa resposta de ficheiro.
+    ->withoutMiddleware([
+        \Illuminate\Session\Middleware\StartSession::class,
+        \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+        // Só GET, e o cookie XSRF sairia de uma sessão que não existe.
+        \Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class,
+        \App\Http\Middleware\HandleInertiaRequests::class,
+        \App\Http\Middleware\CountFeatureVisit::class,
+    ])
+    ->middleware(\App\Http\Middleware\StartSessionIfCookie::class)
     ->name('house-images.show');
 
 Route::get('/financiamento', [FinanciamentoController::class, 'show'])->name('financiamento');
