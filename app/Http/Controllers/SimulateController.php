@@ -2049,11 +2049,11 @@ class SimulateController extends Controller
 
             return $simulation;
         } catch (\Exception $e) {
-            // LF-100153 — a mensagem de uma QueryException traz o SQL com os
-            // bindings lá dentro: o email, o telefone e o form_data inteiro
-            // (NIF, data de nascimento, respostas de saúde). A exceção vai no
-            // contexto e o RedactClientData (em todos os canais) escreve dela
-            // a classe, o SQLSTATE e o SQL com `?`, sem os valores.
+            // LF-100153 — a QueryException message carries the SQL with the
+            // bindings inside: the email, the phone and the whole form_data
+            // (NIF, date of birth, health answers). The exception goes in the
+            // context and RedactClientData (on every channel) writes its
+            // class, SQLSTATE and SQL with `?`, without the values.
             Log::error('Error saving simulation', [
                 'simulation_type' => $simulationType,
                 'is_public' => (bool) $isPublic,

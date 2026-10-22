@@ -9,50 +9,50 @@ use PDOException;
 use Throwable;
 
 /**
- * LF-100153 — tirar os dados do cliente de TUDO o que vai para o log, antes de
- * ser escrito.
+ * LF-100153 — strip client data from EVERYTHING that goes to the log, before it
+ * is written.
  *
- * O LF-100144 (PR #251) parou os `Log::info(..., $request->all())` das rotas
- * públicas, mas havia outra porta: o `getMessage()` de uma QueryException traz
- * o SQL com os bindings substituídos lá dentro. Numa falha ao gravar uma
- * simulação — a operação em que o NIF, a data de nascimento e as respostas de
- * saúde estão em memória — ia tudo para o laravel.log pela mensagem da exceção,
- * e um grep por `request->all()` nunca o encontra. O handler do Laravel regista
- * a mesma coisa duas vezes: a mensagem e o objeto em `context.exception` (com a
- * cadeia de `previous`, onde o PDOException diz «Duplicate entry '<valor>'»).
+ * LF-100144 (PR #251) stopped the `Log::info(..., $request->all())` calls on the
+ * public routes, but there was another way in: the `getMessage()` of a
+ * QueryException carries the SQL with the bindings already filled in. When a
+ * simulation failed to save — the operation where the NIF, date of birth and
+ * health answers are in memory — all of it reached laravel.log through the
+ * exception message, and a grep for `request->all()` never finds that. Laravel's
+ * handler logs it twice: the message and the object in `context.exception`
+ * (with its `previous` chain, where the PDOException says
+ * «Duplicate entry '<value>'»).
  *
- * Por isso isto é um processador do Monolog registado em TODOS os canais
- * (RedactingLogManager), e não um helper a chamar em cada catch: apanha os
- * sítios que ninguém se lembrou de corrigir.
+ * Hence a Monolog processor registered on EVERY channel (RedactingLogManager),
+ * not a helper to call in each catch: it covers the places nobody remembered.
  *
- * O que fica, para se poder depurar: a mensagem, a classe da exceção, o
- * SQLSTATE e o código do driver, a ligação, o SQL com `?` no lugar dos valores,
- * o ficheiro/linha e o stack trace (sem argumentos). O que sai:
- *   - os bindings de uma QueryException (e qualquer sítio onde reapareçam);
- *   - os valores literais do SQL já interpolado que vem em texto solto
- *     (`"Erro: " . $e->getMessage()`): ficam os nomes de tabelas/colunas
- *     entre acentos graves, as palavras-chave e a pontuação, o resto vira `?`;
- *   - o valor citado nas mensagens do driver («Duplicate entry '…'»,
+ * What stays, for debugging: the message, the exception class, the SQLSTATE and
+ * driver code, the connection, the SQL with `?` instead of values, file/line and
+ * the stack trace (without arguments). What goes:
+ *   - the bindings of a QueryException (and anywhere they reappear);
+ *   - the literal values of already-interpolated SQL arriving as plain text
+ *     (`"Error: " . $e->getMessage()`): backticked table/column names, keywords
+ *     and punctuation stay, everything else becomes `?`;
+ *   - the value the driver quotes in its messages («Duplicate entry '…'»,
  *     «Incorrect … value: '…'»);
- *   - em qualquer texto: emails, IBANs, telefones +351 e números de 9 dígitos
- *     (NIF/telefone);
- *   - no contexto: os valores debaixo de chaves que só podem ser do cliente
- *     (nif, nome do titular, data de nascimento, respostas de saúde, …).
+ *   - in any text: emails, IBANs, +351 phones and 9-digit numbers (NIF/phone);
+ *   - in the context: values under keys that can only hold client data (nif,
+ *     holder name, date of birth, health answers, …), including inside plain
+ *     objects and Stringables.
  *
- * Nomes, datas de nascimento e respostas de saúde em texto livre, fora de SQL e
- * fora destas chaves, não são detetáveis por padrão — isso continua a ser
- * responsabilidade de quem escreve o Log::, como no LF-100144.
+ * Names, dates of birth and health answers in free text, outside SQL and outside
+ * these keys, cannot be detected by pattern — that stays the responsibility of
+ * whoever writes the Log:: call, as in LF-100144.
  */
 class RedactClientData implements ProcessorInterface
 {
     public const REDACTED = '[redacted]';
 
-    /** Até onde se desce em arrays/cadeias de `previous`. */
+    /** How deep to walk into arrays and `previous` chains. */
     private const MAX_DEPTH = 8;
 
     /**
-     * Chaves de contexto cujo valor é sempre do cliente. Comparadas depois de
-     * normalizar (camelCase → snake_case, minúsculas).
+     * Context keys whose value is always client data. Compared after
+     * normalising (camelCase → snake_case, lower case).
      */
     private const SENSITIVE_KEYS = [
         'nif', 'nipc', 'taxpayer_number', 'vat_number', 'policy_holder_nif', 'holder_nif',
@@ -78,7 +78,7 @@ class RedactClientData implements ProcessorInterface
     }
 
     // ------------------------------------------------------------------
-    // Valores do contexto
+    // Context values
     // ------------------------------------------------------------------
 
     private function redactArray(array $values, int $depth): array
@@ -104,9 +104,17 @@ class RedactClientData implements ProcessorInterface
             is_string($value) => $this->redactString($value),
             is_array($value) => $this->redactArray($value, $depth),
             $value instanceof Throwable => $this->redactThrowable($value),
-            // Um modelo Eloquent no contexto seria escrito com os atributos
-            // todos (o formatter usa o jsonSerialize()); passa pelo mesmo crivo.
+            // An Eloquent model in the context would be written with all its
+            // attributes (the formatter uses jsonSerialize()); same filter.
             $value instanceof \JsonSerializable => $this->redactValue($value->jsonSerialize(), $depth + 1),
+            // Dates, enums and closures carry no client data, and the
+            // formatter has its own handling for them.
+            $value instanceof \DateTimeInterface, $value instanceof \UnitEnum, $value instanceof \Closure => $value,
+            // The formatter would write these as `{"<class>": <value>}`, from
+            // __toString() or the public properties (a stdClass from
+            // json_decode, e.g. an insurer's response): same shape, redacted.
+            $value instanceof \Stringable => [$value::class => $this->redactString((string) $value)],
+            is_object($value) => [$value::class => $this->redactArray(get_object_vars($value), $depth)],
             default => $value,
         };
     }
@@ -120,18 +128,19 @@ class RedactClientData implements ProcessorInterface
     }
 
     // ------------------------------------------------------------------
-    // Exceções
+    // Exceptions
     // ------------------------------------------------------------------
 
     /**
-     * Uma exceção cuja cadeia não leva nada a tirar segue tal e qual — o
-     * formatter escreve-a como sempre, e o canal `sentry` continua a receber o
-     * objeto. Uma que leva (sempre que há uma QueryException ou PDOException
-     * na cadeia) é trocada por um array com o mesmo diagnóstico: o Throwable
-     * original não pode ser alterado (outro código ainda o vai ler) nem
-     * clonado, e o formatter tira a mensagem dele.
+     * An exception whose chain has nothing to strip goes through untouched.
+     * One that has (always, when a QueryException or PDOException is in the
+     * chain) is swapped for a RedactedException: the same class name (in the
+     * message), code, file, line and trace, with the message redacted. The
+     * original Throwable can't be changed (other code still reads it) nor
+     * cloned, and the formatter takes the message from it. Being a Throwable,
+     * the stand-in keeps the `sentry` channel on captureException.
      */
-    private function redactThrowable(Throwable $e): Throwable|array
+    private function redactThrowable(Throwable $e): Throwable
     {
         $needsRedaction = false;
         $bindings = [];
@@ -144,41 +153,23 @@ class RedactClientData implements ProcessorInterface
             }
         }
 
-        return $needsRedaction ? $this->describeThrowable($e, $this->bindingNeedles($bindings), 0) : $e;
+        return $needsRedaction ? $this->replaceThrowable($e, $this->bindingNeedles($bindings), 0) : $e;
     }
 
-    private function describeThrowable(Throwable $e, array $needles, int $depth): array
+    private function replaceThrowable(Throwable $e, array $needles, int $depth): RedactedException
     {
-        $described = [
-            'class' => $e::class,
-            'message' => $this->redactThrowableMessage($e, $needles),
-            'code' => $e->getCode(),
-        ];
+        $previous = $e->getPrevious() !== null && $depth < self::MAX_DEPTH
+            ? $this->replaceThrowable($e->getPrevious(), $needles, $depth + 1)
+            : null;
 
-        if ($e instanceof QueryException) {
-            $described['connection'] = $e->getConnectionName();
-            $described['sql'] = $this->redactLiteralsInSql((string) $e->getSql());
-        }
-        if ($e instanceof PDOException && is_array($e->errorInfo ?? null)) {
-            $described['sqlstate'] = $e->errorInfo[0] ?? null;
-            $described['driver_code'] = $e->errorInfo[1] ?? null;
-        }
-
-        $described['file'] = $e->getFile().':'.$e->getLine();
-        $described['trace'] = $this->traceWithoutArguments($e);
-
-        if ($e->getPrevious() !== null && $depth < self::MAX_DEPTH) {
-            $described['previous'] = $this->describeThrowable($e->getPrevious(), $needles, $depth + 1);
-        }
-
-        return $described;
+        return RedactedException::from($e, $this->redactThrowableMessage($e, $needles), $previous);
     }
 
     private function redactThrowableMessage(Throwable $e, array $needles): string
     {
         if ($e instanceof QueryException) {
-            // Reconstruída a partir das peças, em vez de adivinhar onde acabam
-            // os valores no SQL interpolado: a do driver, e o SQL com `?`.
+            // Rebuilt from its parts instead of guessing where the values end
+            // in the interpolated SQL: the driver's message, and the SQL with `?`.
             $driver = $e->getPrevious()?->getMessage() ?? '';
 
             return $this->redactString(
@@ -191,21 +182,7 @@ class RedactClientData implements ProcessorInterface
         return $this->redactString($this->removeNeedles($e->getMessage(), $needles));
     }
 
-    /** O mesmo que getTraceAsString(), sem os argumentos de cada chamada. */
-    private function traceWithoutArguments(Throwable $e): string
-    {
-        $lines = [];
-        foreach ($e->getTrace() as $i => $frame) {
-            $where = isset($frame['file']) ? $frame['file'].'('.($frame['line'] ?? '?').')' : '[internal function]';
-            $call = ($frame['class'] ?? '').($frame['type'] ?? '').($frame['function'] ?? '');
-            $lines[] = '#'.$i.' '.$where.': '.$call.'()';
-        }
-        $lines[] = '#'.count($lines).' {main}';
-
-        return $this->redactString(implode("\n", $lines));
-    }
-
-    /** Os bindings como texto, para os apagar onde quer que reapareçam. */
+    /** The bindings as text, to remove them wherever they reappear. */
     private function bindingNeedles(array $bindings): array
     {
         $needles = [];
@@ -221,8 +198,8 @@ class RedactClientData implements ProcessorInterface
                 return;
             }
             $binding = (string) $binding;
-            // Valores curtos (0, 1, «vp») são flags e ids: tirá-los daria cabo
-            // da mensagem inteira sem proteger ninguém.
+            // Short values (0, 1, «vp») are flags and ids: removing them would
+            // wreck the whole message without protecting anyone.
             if (mb_strlen($binding) >= 4) {
                 $needles[] = $binding;
             }
@@ -239,7 +216,7 @@ class RedactClientData implements ProcessorInterface
     }
 
     // ------------------------------------------------------------------
-    // Texto
+    // Text
     // ------------------------------------------------------------------
 
     public function redactString(string $text): string
@@ -248,14 +225,14 @@ class RedactClientData implements ProcessorInterface
             return $text;
         }
 
-        // SQL já interpolado (o formato da QueryException: «… (Connection: x,
-        // SQL: …)»). Tudo o que vem a seguir a «SQL: » passa pelo tokenizador.
+        // Already-interpolated SQL (the QueryException format: «… (Connection:
+        // x, SQL: …)»). Everything after «SQL: » goes through the tokenizer.
         if (preg_match('/\bSQL: /', $text, $m, PREG_OFFSET_CAPTURE)) {
             $offset = $m[0][1] + strlen('SQL: ');
             $text = substr($text, 0, $offset).$this->redactInterpolatedSql(substr($text, $offset));
         }
 
-        // Valores citados pelo driver MySQL/MariaDB.
+        // Values quoted by the MySQL/MariaDB driver.
         $text = (string) preg_replace(
             [
                 "/(Duplicate entry )'(?:[^'\\\\]|\\\\.)*'/",
@@ -269,16 +246,16 @@ class RedactClientData implements ProcessorInterface
         return $this->redactPatterns($text);
     }
 
-    /** Padrões que são do cliente em qualquer texto. */
+    /** Patterns that are client data in any text. */
     private function redactPatterns(string $text): string
     {
         return (string) preg_replace(
             [
                 '/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i',          // email
                 '/\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){3,7}(?:[ ]?[A-Z0-9]{1,3})?\b/', // IBAN
-                '/(?:\+|00)351[ ]?\d{3}[ ]?\d{3}[ ]?\d{3}\b/',          // telefone +351
+                '/(?:\+|00)351[ ]?\d{3}[ ]?\d{3}[ ]?\d{3}\b/',          // +351 phone
                 '/(?<![A-Za-z0-9])\d{3}[ ]\d{3}[ ]\d{3}(?![A-Za-z0-9])/', // 912 345 678
-                '/(?<![A-Za-z0-9])\d{9}(?![A-Za-z0-9])/',               // NIF / telefone
+                '/(?<![A-Za-z0-9])\d{9}(?![A-Za-z0-9])/',               // NIF / phone
             ],
             [
                 '[redacted:email]',
@@ -292,11 +269,11 @@ class RedactClientData implements ProcessorInterface
     }
 
     /**
-     * SQL com os valores já lá dentro e SEM aspas (QueryException usa
-     * Str::replaceArray, que cola o valor tal e qual): não há forma segura de
-     * saber onde acaba um valor, por isso guarda-se só o que se sabe que não é
-     * dado — identificadores entre acentos graves, palavras-chave SQL,
-     * pontuação e `?` — e cada sequência de outra coisa vira um `?`.
+     * SQL with the values already inside and WITHOUT quotes (QueryException
+     * uses Str::replaceArray, which pastes the value as is): there is no safe
+     * way to tell where a value ends, so only what is known not to be data is
+     * kept — backticked identifiers, SQL keywords, punctuation and `?` — and
+     * every run of anything else becomes one `?`.
      */
     private function redactInterpolatedSql(string $sql): string
     {
@@ -318,7 +295,7 @@ class RedactClientData implements ProcessorInterface
                 || preg_match('/^[(),=<>!*;]$/', $token)
                 || $token === '?'
                 || in_array(strtolower($token), self::SQL_KEYWORDS, true);
-            // `db`.`tabela` — o ponto entre dois identificadores.
+            // `db`.`table` — the dot between two identifiers.
             if (! $kept && preg_match('/^(`[^`]*`)?\.$/', $token)) {
                 $kept = true;
             }
@@ -343,7 +320,7 @@ class RedactClientData implements ProcessorInterface
         return (string) preg_replace('/ {2,}/', ' ', $out);
     }
 
-    /** No SQL com `?` (getSql()), só os literais que lá estejam escritos à mão. */
+    /** In SQL with `?` (getSql()), only the literals written there by hand. */
     private function redactLiteralsInSql(string $sql): string
     {
         return (string) preg_replace("/'(?:[^'\\\\]|\\\\.|'')*'/", '?', $sql);

@@ -7,23 +7,23 @@ use Illuminate\Log\LogManager;
 use Monolog\Logger as Monolog;
 
 /**
- * LF-100153 — o LogManager do Laravel com o RedactClientData em TODOS os
- * canais, incluindo os que não estão no config/logging.php (Log::build(), os
- * canais que um teste ou um comando acrescenta em runtime) e o `stack`, que
- * herda os processadores dos canais que junta.
+ * LF-100153 — Laravel's LogManager with RedactClientData on EVERY channel,
+ * including those not in config/logging.php (Log::build(), channels a test or
+ * a command adds at runtime) and the `stack`, which inherits the processors of
+ * the channels it joins.
  *
- * Porquê aqui e não um `tap` em cada canal do config/logging.php: um canal novo
- * sem a linha ficava sem proteção e ninguém dava por isso. `tap()` é o ponto
- * por onde o LogManager passa cada canal que resolve (get()), seja qual for o
+ * Why here and not a `tap` on each channel in config/logging.php: a new channel
+ * without that line would go unprotected and nobody would notice. `tap()` is
+ * where the LogManager passes every channel it resolves (get()), whatever the
  * driver.
  */
 class RedactingLogManager extends LogManager
 {
     /**
-     * Toma o lugar de um LogManager que já exista, com os drivers que lhe
-     * registaram (Log::extend — o `sentry` é um) e o contexto partilhado. Os
-     * canais já resolvidos NÃO passam: foram criados sem o processador e são
-     * recriados no primeiro uso.
+     * Takes the place of an existing LogManager, with the drivers registered on
+     * it (Log::extend — `sentry` is one) and the shared context. Channels
+     * already resolved do NOT carry over: they were built without the
+     * processor and are rebuilt on first use.
      */
     public static function replacing(LogManager $manager, $app): self
     {
@@ -41,17 +41,17 @@ class RedactingLogManager extends LogManager
         $monolog = $logger->getLogger();
         if ($monolog instanceof Monolog) {
             foreach ($monolog->getProcessors() as $processor) {
-                // O `stack` já o traz dos canais que junta.
+                // The `stack` already has it from the channels it joins.
                 if ($processor instanceof RedactClientData) {
                     return $logger;
                 }
             }
-            // pushProcessor põe-no à cabeça da lista, mas o Monolog corre-os
-            // por ordem — este corre antes dos que o canal já tinha
-            // (PsrLogMessageProcessor incluído, que assim já interpola o
-            // contexto redigido). O de Context do Laravel é acrescentado
-            // depois do tap e corre antes deste, por isso o `extra` também
-            // passa por aqui.
+            // pushProcessor puts it at the head of the list and Monolog runs
+            // them in order — this one runs before those the channel already
+            // had (PsrLogMessageProcessor included, which then interpolates
+            // the redacted context). Laravel's Context processor is added
+            // after the tap and runs before this one, so `extra` goes through
+            // here too.
             $monolog->pushProcessor(new RedactClientData());
         }
 

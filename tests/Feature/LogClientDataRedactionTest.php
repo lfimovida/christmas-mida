@@ -4,26 +4,34 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\SimulateController;
 use App\Logging\RedactClientData;
+use App\Logging\RedactedException;
 use App\Logging\RedactingLogManager;
 use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Log;
+use Sentry\ClientBuilder;
+use Sentry\Event;
+use Sentry\State\Hub;
+use Sentry\State\HubInterface;
+use Sentry\Transport\Result;
+use Sentry\Transport\ResultStatus;
+use Sentry\Transport\TransportInterface;
 use Tests\TestCase;
 
 /**
- * LF-100153 — uma QueryException leva o SQL com os bindings na mensagem, e o
- * handler do Laravel regista a mensagem E o objeto (com o `previous`, onde o
- * MariaDB escreve «Duplicate entry '<valor>'»). O RedactClientData, registado
- * em todos os canais pelo RedactingLogManager, tira-os antes de chegarem ao
- * disco.
+ * LF-100153 — a QueryException carries the SQL with the bindings in its
+ * message, and Laravel's handler logs the message AND the object (with
+ * `previous`, where MariaDB writes «Duplicate entry '<value>'»).
+ * RedactClientData, registered on every channel by RedactingLogManager, strips
+ * them before they reach the disk.
  *
- * Como no SimulatorLogPrivacyTest (LF-100144), as asserções leem o ficheiro
- * que foi mesmo escrito: o que se testa é o que fica no disco. As exceções são
- * reais, do MariaDB, e não construídas à mão.
+ * As in SimulatorLogPrivacyTest (LF-100144), the assertions read the file that
+ * was actually written: what is tested is what lands on disk. The exceptions
+ * are real MariaDB ones, not built by hand.
  *
- * Mutação verificada: sem o `extend('log', …)` do AppServiceProvider, os testes
- * que leem o ficheiro ficam vermelhos.
+ * Mutation checked: without the `extend('log', …)` in AppServiceProvider, the
+ * tests that read the file go red.
  */
 class LogClientDataRedactionTest extends TestCase
 {
@@ -45,9 +53,9 @@ class LogClientDataRedactionTest extends TestCase
         $this->logPath = storage_path('logs/log-client-data-redaction-test.log');
         @unlink($this->logPath);
 
-        // Um canal acrescentado em runtime, que não está no config/logging.php
-        // — o processador tem de o apanhar na mesma — atrás do `stack`, como
-        // em produção (LOG_CHANNEL=stack).
+        // A channel added at runtime, not in config/logging.php — the processor
+        // must catch it anyway — behind the `stack`, as in production
+        // (LOG_CHANNEL=stack).
         config([
             'logging.default' => 'stack',
             'logging.channels.stack' => [
@@ -102,7 +110,7 @@ class LogClientDataRedactionTest extends TestCase
                 'phone_number' => self::PHONE,
             ]);
         } catch (QueryException $e) {
-            // Premissa do teste: a mensagem crua tem mesmo os dados.
+            // Test premise: the raw message really carries the data.
             $this->assertStringContainsString(self::EMAIL, $e->getMessage());
             $this->assertStringContainsString(self::HOLDER_NAME, $e->getMessage());
 
@@ -117,7 +125,7 @@ class LogClientDataRedactionTest extends TestCase
         $this->assertInstanceOf(RedactingLogManager::class, $this->app->make('log'));
     }
 
-    /** O caminho do handler do Laravel: mensagem + `context.exception` (com `previous`). */
+    /** Laravel's handler path: message + `context.exception` (with `previous`). */
     public function test_a_reported_query_exception_keeps_the_diagnostics_but_not_the_client(): void
     {
         $e = $this->duplicateUserException();
@@ -127,20 +135,22 @@ class LogClientDataRedactionTest extends TestCase
         $log = $this->logContents();
         $this->assertNoClientData($log);
 
-        // O diagnóstico fica: a classe, o SQLSTATE, o código do driver e o SQL
-        // com os marcadores.
-        // (o Laravel 11 lança a subclasse UniqueConstraintViolationException)
-        $this->assertStringContainsString('UniqueConstraintViolationException', $log);
-        $this->assertStringContainsString('SQLSTATE[23000]', $log);
-        $this->assertStringContainsString('"sqlstate":"23000"', $log);
-        $this->assertStringContainsString('"driver_code":1062', $log);
-        $this->assertStringContainsString('Duplicate entry', $log);
+        // The diagnostics stay: the original class, the SQLSTATE, the driver
+        // code, the SQL with placeholders and the stack trace, in the usual
+        // `[object] (…)` + `[stacktrace]` + `[previous exception]` layout.
+        // (Laravel 11 throws the UniqueConstraintViolationException subclass;
+        // the context is JSON, so class names come out with `\\`)
+        $plain = str_replace('\\\\', '\\', $log);
+        $this->assertStringContainsString('[object] (App\\Logging\\RedactedException(code: 23000): [Illuminate\\Database\\UniqueConstraintViolationException] SQLSTATE[23000]', $plain);
+        $this->assertStringContainsString('[previous exception] [object] (App\\Logging\\RedactedException(code: 23000): [PDOException]', $plain);
+        $this->assertStringContainsString('1062 Duplicate entry', $log);
         $this->assertStringContainsString('users_email_unique', $log, 'The violated key is the diagnostic.');
         $this->assertMatchesRegularExpression('/insert into `users` \(`name`, `email`.*values \(\?, \?/', $log);
+        $this->assertStringContainsString('[stacktrace]', $log);
         $this->assertStringContainsString('LogClientDataRedactionTest.php', $log, 'The file/trace must survive.');
     }
 
-    /** O padrão `"Erro: " . $e->getMessage()`: só texto, já com os valores interpolados. */
+    /** The `"Error: " . $e->getMessage()` pattern: text only, values already interpolated. */
     public function test_a_query_exception_message_concatenated_into_the_log_message_is_redacted(): void
     {
         $e = $this->duplicateUserException();
@@ -154,9 +164,9 @@ class LogClientDataRedactionTest extends TestCase
     }
 
     /**
-     * O caso do cartão: SimulateController::saveSimulation() apanha a falha ao
-     * gravar e regista-a. Uma falha real do MariaDB (simulation_type maior que
-     * a coluna) com o form_data do simulador nos bindings.
+     * The card's case: SimulateController::saveSimulation() catches the save
+     * failure and logs it. A real MariaDB failure (simulation_type longer than
+     * the column) with the simulator's form_data in the bindings.
      */
     public function test_a_failed_simulation_save_does_not_write_the_form_to_the_log(): void
     {
@@ -171,7 +181,7 @@ class LogClientDataRedactionTest extends TestCase
         $save = new \ReflectionMethod(SimulateController::class, 'saveSimulation');
         $result = $save->invoke(
             app(SimulateController::class),
-            str_repeat('v', 300),   // não cabe no varchar(255): Data too long
+            str_repeat('v', 300),   // doesn't fit varchar(255): Data too long
             $formData,
             ['premiumTotal' => 12.34],
             true,
@@ -184,8 +194,7 @@ class LogClientDataRedactionTest extends TestCase
         $log = $this->logContents();
         $this->assertNoClientData($log);
         $this->assertStringContainsString('Error saving simulation', $log);
-        $this->assertStringContainsString('QueryException', $log);
-        $this->assertStringContainsString('"sqlstate":"22001"', $log);
+        $this->assertStringContainsString('RedactedException(code: 22001): [Illuminate\\Database\\QueryException]', str_replace('\\\\', '\\', $log));
         $this->assertMatchesRegularExpression('/insert into `simulations` \(.*`form_data`.*\) values \(\?, \?/', $log);
     }
 
@@ -208,7 +217,38 @@ class LogClientDataRedactionTest extends TestCase
         $this->assertStringContainsString('[redacted:email]', $log);
     }
 
-    /** Uma exceção sem nada a tirar segue como objeto (formato normal do formatter). */
+    /**
+     * Objects the formatter would serialise on its own: a stdClass from
+     * json_decode() (e.g. an insurer's response) through its public
+     * properties, and a Stringable through __toString().
+     */
+    public function test_plain_objects_and_stringables_in_the_context_are_redacted(): void
+    {
+        $response = json_decode(json_encode([
+            'nif' => self::NIF,
+            'holder' => ['email' => self::EMAIL, 'name' => 'cliente '.self::PHONE],
+            'status' => 'rejected',
+        ]));
+        $stringable = new class(self::EMAIL, self::NIF) implements \Stringable
+        {
+            public function __construct(private string $email, private string $nif) {}
+
+            public function __toString(): string
+            {
+                return "contacto {$this->email} nif {$this->nif}";
+            }
+        };
+
+        Log::info('Insurer response', ['response' => $response, 'summary' => $stringable]);
+
+        $log = $this->logContents();
+        $this->assertNoClientData($log);
+        $this->assertStringContainsString('"status":"rejected"', $log, 'Non-client data in the object must stay.');
+        $this->assertStringContainsString('"nif":"[redacted]"', $log);
+        $this->assertStringContainsString('contacto [redacted:email] nif [redacted:9digits]', $log);
+    }
+
+    /** An exception with nothing to strip goes through as the same object. */
     public function test_an_exception_without_client_data_is_logged_untouched(): void
     {
         $e = new \RuntimeException('Real Vida token expired');
@@ -220,7 +260,7 @@ class LogClientDataRedactionTest extends TestCase
         $this->assertSame($e, $record->context['exception']);
     }
 
-    /** O SQL interpolado de um update: ficam as colunas, saem os valores. */
+    /** The interpolated SQL of an update: the columns stay, the values go. */
     public function test_interpolated_update_sql_keeps_columns_and_drops_values(): void
     {
         $redacted = (new RedactClientData())->redactString(
@@ -232,6 +272,68 @@ class LogClientDataRedactionTest extends TestCase
         $this->assertSame(
             'Falhou: SQLSTATE[HY000]: General error (Connection: mysql, SQL: update `policyholders` set `name` = ?, `nif` = ?, `birth_date` = ? where `id` = ? and `deleted_at` is null)',
             $redacted
+        );
+    }
+
+    /**
+     * The `sentry` log channel (LOG_STACK=single,sentry in production) only
+     * sends an exception event — stack trace, grouping — when it gets a
+     * Throwable in `context.exception`. The redacted stand-in must keep that,
+     * without the client data, and with the original frames.
+     */
+    public function test_the_sentry_channel_still_receives_a_db_error_as_a_clean_exception(): void
+    {
+        $transport = new class implements TransportInterface
+        {
+            /** @var Event[] */
+            public array $events = [];
+
+            public function send(Event $event): Result
+            {
+                $this->events[] = $event;
+
+                return new Result(ResultStatus::success(), $event);
+            }
+
+            public function close(?int $timeout = null): Result
+            {
+                return new Result(ResultStatus::success());
+            }
+        };
+        $hub = new Hub(ClientBuilder::create(['dsn' => 'http://public@sentry.invalid/1'])
+            ->setTransport($transport)
+            ->getClient());
+        $this->app->instance(HubInterface::class, $hub);
+
+        config([
+            'logging.channels.stack.channels' => ['redaction_test', 'sentry_probe'],
+            'logging.channels.sentry_probe' => ['driver' => 'sentry', 'level' => 'error'],
+        ]);
+        Log::forgetChannel('stack');
+
+        $e = $this->duplicateUserException();
+        Log::error('Error creating user', ['exception' => $e]);
+
+        $this->assertCount(1, $transport->events, 'The sentry channel sent nothing.');
+        $exceptions = $transport->events[0]->getExceptions();
+        $this->assertNotEmpty($exceptions, 'The sentry channel sent a bare message instead of an exception.');
+
+        $values = implode("\n", array_map(fn ($x) => $x->getType().': '.$x->getValue(), $exceptions));
+        foreach ([self::EMAIL, self::HOLDER_NAME, self::PHONE] as $leak) {
+            $this->assertStringNotContainsString($leak, $values, 'Client data reached the sentry channel.');
+        }
+        $this->assertStringContainsString(RedactedException::class, $values);
+        $this->assertStringContainsString('[Illuminate\\Database\\UniqueConstraintViolationException] SQLSTATE[23000]', $values);
+
+        $files = [];
+        foreach ($exceptions as $exception) {
+            foreach ($exception->getStacktrace()?->getFrames() ?? [] as $frame) {
+                $files[] = $frame->getFile();
+            }
+        }
+        $this->assertNotEmpty(
+            preg_grep('/LogClientDataRedactionTest\.php$/', $files),
+            'The stack trace sent to Sentry lost the original frames.'
         );
     }
 
