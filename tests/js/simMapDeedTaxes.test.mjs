@@ -8,10 +8,12 @@
 // separador preenchido.
 
 import {
+    SIM_TAB_UID,
     SIM_TAX_SOURCE_CALCULATED,
     simColumnIsFilled,
     simDeedTaxApply,
     simDeedTaxAutoTargets,
+    simDeedTaxLedger,
     simScenarioIsFilled,
     simTaxCopyToOthers,
 } from "../../resources/js/lib/simulationMap.js";
@@ -120,6 +122,58 @@ const scenarioWith = (banks) => ({
     assert(eq(s.expenses.impostosEscritura, ["10242,04€", "10242,04€", "10242,04€"]), "o valor vai para todas");
     assert(eq(s.expenses.impostosEscrituraFonte, [SIM_TAX_SOURCE_CALCULATED, "", ""]),
         "só a origem continua calculada — o Selo do crédito das outras depende do seu empréstimo");
+}
+
+// --- revisão: o que já foi pedido é por SEPARADOR, não pela posição ---------
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const offerTab = (banks, type, { emptyTaxCol = null } = {}) => {
+    const s = scenarioWith(banks);
+    s.type = type;
+    s.expenses.duracao = banks.map(() => "30");
+    s.expenses.prestacao = banks.map(() => "850,00€");
+    s.expenses.impostosEscritura = banks.map((_, i) => (i === emptyTaxCol ? "" : "9000,00€"));
+    return s;
+};
+{
+    // Mapa gravado: o separador 1 tem uma célula de impostos VAZIA (CGD) com
+    // oferta e duração — calculável, mas o mapa já está na página do cliente.
+    const saved = [offerTab(["CGD", "BPI"], "fixa"), offerTab(["CGD", "BPI"], "mista", { emptyTaxCol: 0 })];
+    saved[0].expenses.valorEmprestimo = ["150000,00€", "150000,00€"];
+    saved[0].expenses.impostosEscritura = ["", ""]; // separador 0: duas células vazias
+    const ledger = simDeedTaxLedger();
+    ledger.prime(saved);
+    assert(saved.every(sc => sc[SIM_TAB_UID] != null), "abrir: cada separador ganha identidade");
+    assert(saved.every(sc => ledger.pending(sc).length === 0), "abrir um mapa gravado não pede nenhum cálculo");
+
+    // Apagar o separador 0: o 1 passa para a posição 0. Pela posição, as suas
+    // entradas (outro empréstimo) não batiam com as do 0 e a célula vazia era
+    // preenchida sozinha.
+    const afterDelete = clone(saved).filter((_, i) => i !== 0);
+    assert(ledger.pending(afterDelete[0]).length === 0,
+        "apagar um separador não faz o seguinte ser calculado sozinho");
+
+    // O eco da gravação (mesmos separadores) herda as identidades.
+    const echo = clone(afterDelete).map(sc => { delete sc[SIM_TAB_UID]; return sc; });
+    assert(ledger.carry(echo, afterDelete) === true, "o eco de uma gravação são os mesmos separadores");
+    assert(echo[0][SIM_TAB_UID] === afterDelete[0][SIM_TAB_UID], "e ficam com a mesma identidade");
+    assert(ledger.pending(echo[0]).length === 0, "sem pedidos novos");
+
+    // Um mapa outro (outra GC mudou os separadores) conta como aberto agora.
+    const other = [offerTab(["CGD"], "variavel_6m", { emptyTaxCol: 0 }), offerTab(["BPI"], "fixa", { emptyTaxCol: 0 })];
+    assert(ledger.carry(other, echo) === false, "separadores diferentes não herdam");
+    assert(other.every(sc => ledger.pending(sc).length === 0), "e o mapa que chega fica como está");
+
+    // Mudar uma entrada nesta sessão continua a recalcular — só essa coluna.
+    const edited = clone(echo[0]);
+    edited.expenses.valorEmprestimo[0] = "180000,00€";
+    assert(eq(ledger.pending(edited).map(t => t.col), [0]), "o empréstimo mudado é calculado");
+    ledger.mark(edited[SIM_TAB_UID], ledger.pending(edited)[0]);
+    assert(ledger.pending(edited).length === 0, "e não é pedido duas vezes");
+
+    // Um separador criado nesta sessão (uma FINE) não tem identidade: é novo.
+    const fresh = offerTab(["SANTANDER"], "fixa", { emptyTaxCol: 0 });
+    assert(eq(ledger.pending(fresh).map(t => t.col), [0]), "um separador novo é calculado");
+    assert(fresh[SIM_TAB_UID] != null && fresh[SIM_TAB_UID] !== echo[0][SIM_TAB_UID], "com identidade própria");
 }
 
 if (failures) {

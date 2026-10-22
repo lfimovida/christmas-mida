@@ -79,6 +79,8 @@ import {
     SIM_TAX_SOURCE_CALCULATED,
     simDeedTaxAutoTargets,
     simDeedTaxApply,
+    simDeedTaxLedger,
+    SIM_TAB_UID,
     simMatchingScenarioIndex,
     simTokenAfterServerTab,
     simMergeReturnedColumns,
@@ -3401,7 +3403,16 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
         return [simBlankScenario(0, capital, isTransfer, acquisition, null, exclusiveBankColumn)];
     };
 
-    const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
+    // LF-1163: os impostos de escritura já pedidos, por separador (identidade
+    // estável, não a posição — ver simDeedTaxLedger). O mapa com que a página
+    // abre fica registado como está: abrir um processo não recalcula nada.
+    const deedTaxLedger = useRef(null);
+    if (!deedTaxLedger.current) deedTaxLedger.current = simDeedTaxLedger();
+    const [scenarios, setScenarios] = useState(() => {
+        const list = buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition);
+        deedTaxLedger.current.prime(list);
+        return list;
+    });
 
     // Auto-save plumbing: refs so the debounce/flush logic always sees the latest
     // state without re-subscribing effects on every keystroke.
@@ -3456,6 +3467,9 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
         const keepIdx = pendingHere
             ? pending.idx
             : simMatchingScenarioIndex(rebuilt, previous, activeIdx);
+        // LF-1163: o eco de uma gravação são os mesmos separadores (herdam a
+        // identidade e os pedidos em curso); outro mapa conta como aberto agora.
+        deedTaxLedger.current.carry(rebuilt, scenariosRef.current);
         setScenarios(rebuilt);
         setActiveIdx(Math.min(Math.max(keepIdx, 0), rebuilt.length - 1));
         // Freshly-loaded backend state IS the saved baseline — not dirty.
@@ -4279,8 +4293,6 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
     // que pode já estar na página do cliente. Para esse há «calcular» na célula.
     const [deedTaxInfo, setDeedTaxInfo] = useState({}); // "banco|col" → resposta (pressupostos)
     const [deedTaxBusy, setDeedTaxBusy] = useState(null);
-    const deedTaxAsked = useRef(new Map()); // "separador|col" → entradas já pedidas
-    const deedTaxPrimed = useRef(false); // o mapa com que a página abriu já foi visto
     const requestDeedTaxes = async (target) => {
         const { data } = await axios.post(route('process.deed-taxes', { id: proposalId }), {
             valor_aquisicao: target.valorAquisicao,
@@ -4299,26 +4311,20 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
         ? JSON.stringify(simDeedTaxAutoTargets(activeScenario).map(t => [t.col, t.key]))
         : '[]';
     useEffect(() => {
-        const targets = canEdit && proposalId ? simDeedTaxAutoTargets(activeScenario) : [];
-        if (!deedTaxPrimed.current) {
-            // O mapa com que a página abriu fica como está, em todos os separadores;
-            // os separadores criados depois (uma FINE) são calculados.
-            deedTaxPrimed.current = true;
-            scenarios.forEach((sc, i) => simDeedTaxAutoTargets(sc)
-                .forEach(t => deedTaxAsked.current.set(`${i}|${t.col}`, t.key)));
-            return undefined;
-        }
-        const pending = targets.filter(t => deedTaxAsked.current.get(`${activeIdx}|${t.col}`) !== t.key);
+        if (!canEdit || !proposalId || !activeScenario) return undefined;
+        // Por identidade do separador: apagar um separador já não faz o
+        // seguinte herdar os pedidos (e as lacunas) da posição dele.
+        const pending = deedTaxLedger.current.pending(activeScenario);
         if (pending.length === 0) return undefined;
-        const idx = activeIdx;
+        const tabUid = activeScenario[SIM_TAB_UID];
         const timer = setTimeout(async () => {
             for (const t of pending) {
-                deedTaxAsked.current.set(`${idx}|${t.col}`, t.key);
+                deedTaxLedger.current.mark(tabUid, t);
                 try {
                     const data = await requestDeedTaxes(t);
                     setDeedTaxInfo(prev => ({ ...prev, [`${t.bank}|${t.col}`]: data }));
-                    setScenarios(prev => prev.map((sc, i) => {
-                        if (i !== idx || sc.banks?.[t.col] !== t.bank) return sc;
+                    setScenarios(prev => prev.map(sc => {
+                        if (sc?.[SIM_TAB_UID] !== tabUid || sc.banks?.[t.col] !== t.bank) return sc;
                         const clone = JSON.parse(JSON.stringify(sc));
                         // Reavaliado à chegada: a GC pode ter escrito entretanto.
                         return simDeedTaxApply(clone, t.col, simFmtMoney(data.total)) ? clone : sc;

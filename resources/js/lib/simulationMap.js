@@ -383,6 +383,68 @@ export function simDeedTaxAutoTargets(scenario) {
 }
 
 /**
+ * LF-1163 — o que o editor já pediu (ou encontrou feito), por SEPARADOR.
+ *
+ * A primeira versão guardava-o pela posição do separador: apagar um separador
+ * punha o seguinte na posição dele, as entradas deixavam de bater certo e as
+ * células vazias de um mapa já gravado eram preenchidas sozinhas. Cada
+ * separador leva agora uma identidade só desta sessão (`SIM_TAB_UID`, que o
+ * payload de gravação não lê) e o registo é por essa identidade.
+ *
+ *  - prime(scenarios): o mapa como veio do servidor fica como está — regista as
+ *    entradas de todas as colunas calculáveis, sem pedir nada;
+ *  - pending(scenario): as colunas deste separador cujas entradas ainda não
+ *    foram pedidas (um separador sem identidade é novo nesta sessão: uma FINE);
+ *  - mark(uid, target): o pedido saiu;
+ *  - carry(rebuilt, previous): quando o servidor devolve os MESMOS separadores
+ *    (mesmo número, mesmo tipo e chave, pela mesma ordem — o eco de uma
+ *    gravação), o reconstruído herda as identidades; senão é um mapa outro e é
+ *    registado como aberto agora. Devolve true quando herdou.
+ *
+ * A identidade é escrita no próprio objeto do separador (o JSON dos clones do
+ * editor leva-a consigo); não entra na gravação nem no ecrã.
+ */
+export const SIM_TAB_UID = "_tabUid";
+
+export function simDeedTaxLedger() {
+    let seq = 0;
+    const asked = new Map();
+    const uid = (scenario) => {
+        if (scenario[SIM_TAB_UID] == null) scenario[SIM_TAB_UID] = ++seq;
+        return scenario[SIM_TAB_UID];
+    };
+    const slot = (id, target) => `${id}|${target.col}`;
+    const prime = (scenarios) => (scenarios || []).forEach((scenario) => {
+        const id = uid(scenario);
+        simDeedTaxAutoTargets(scenario).forEach(t => asked.set(slot(id, t), t.key));
+    });
+
+    return {
+        uid,
+        prime,
+        pending: (scenario) => {
+            if (!scenario?.expenses) return [];
+            const id = uid(scenario);
+            return simDeedTaxAutoTargets(scenario).filter(t => asked.get(slot(id, t)) !== t.key);
+        },
+        mark: (id, target) => asked.set(slot(id, target), target.key),
+        carry: (rebuilt, previous) => {
+            const same = Array.isArray(previous) && previous.length === rebuilt.length
+                && rebuilt.every((sc, i) => (sc?.type || null) === (previous[i]?.type || null)
+                    && (sc?.key || null) === (previous[i]?.key || null));
+            if (!same) {
+                prime(rebuilt);
+                return false;
+            }
+            rebuilt.forEach((sc, i) => {
+                if (previous[i]?.[SIM_TAB_UID] != null) sc[SIM_TAB_UID] = previous[i][SIM_TAB_UID];
+            });
+            return true;
+        },
+    };
+}
+
+/**
  * LF-1163 — escreve o cálculo na coluna `col`, se a célula ainda o aceitar
  * (vazia ou já calculada: a GC pode ter escrito à mão durante o pedido).
  * Muta o cenário (chamado sobre um clone). Devolve true quando escreveu.
