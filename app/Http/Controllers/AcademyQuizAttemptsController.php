@@ -92,7 +92,21 @@ class AcademyQuizAttemptsController extends Controller
             ->where('status', 'in_progress')
             ->first();
         if ($attempt) {
-            return redirect()->route('academy.trainee.quiz-attempts.take', $attempt->id);
+            $startedAt = $attempt->started_at ?? $attempt->created_at ?? now();
+            if ($assignments->contains(fn ($a) => $a->isAvailableOn($startedAt))) {
+                return redirect()->route('academy.trainee.quiz-attempts.take', $attempt->id);
+            }
+            // LF-100401 (revisão do #681) — tentativa a meio começada FORA da
+            // janela atual: abandonada antes de o formador voltar a atribuir o
+            // teste (a reatribuição move o available_from). A entrega julga-a
+            // pelo dia em que começou e recusá-la-ia sempre, e a retoma acima
+            // impedia uma nova — o formando ficava sem teste. Uma tentativa a
+            // meio não tem respostas gravadas (só a entrega as grava), por isso
+            // recomeça-se a MESMA linha, se a janela estiver aberta agora.
+            if ($assignments->contains(fn ($a) => $a->isAvailable())) {
+                $attempt->update(['started_at' => now()]);
+                return redirect()->route('academy.trainee.quiz-attempts.take', $attempt->id);
+            }
         }
 
         // LF-100401 — a janela «disponível de / até» da atribuição vale no

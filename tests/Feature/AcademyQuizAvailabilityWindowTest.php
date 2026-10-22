@@ -201,6 +201,43 @@ class AcademyQuizAvailabilityWindowTest extends TestCase
     }
 
     /**
+     * Revisão do #681 (ronda 2): o formando começa e abandona; o Diretor volta
+     * a atribuir o teste pela página (sem datas: available_from passa a hoje).
+     * A tentativa abandonada começou antes da nova janela: o start() tem de
+     * deixar fazer o teste e a entrega tem de ser aceite — antes ficava preso
+     * para sempre (retoma da velha, entrega recusada).
+     */
+    public function test_abandon_then_reassign_then_start_and_submit_works(): void
+    {
+        $director = User::factory()->create();
+        $director->assignRole('AcademyDirector');
+        [$question, $option] = $this->question();
+
+        $this->assign(now()->toDateString(), now()->addDays(3)->toDateString());
+        $this->start()->assertRedirect();
+        $abandoned = AcademyQuizAttempt::where('quiz_id', $this->quiz->id)->where('trainee_id', $this->trainee->id)->sole();
+
+        $this->travel(10)->days();
+        $this->actingAs($director)
+            ->post(route('academy.quizzes.assign', $this->quiz->id), ['trainee_ids' => [$this->trainee->id]])
+            ->assertSessionHas('success');
+
+        $response = $this->start();
+        $attempt = AcademyQuizAttempt::where('quiz_id', $this->quiz->id)->where('trainee_id', $this->trainee->id)
+            ->where('status', 'in_progress')->sole();
+        $response->assertRedirect(route('academy.trainee.quiz-attempts.take', $attempt->id));
+        $this->assertTrue($attempt->started_at->isToday(), 'a tentativa recomeça na janela atual');
+
+        $this->actingAs($this->trainee->user)
+            ->post(route('academy.trainee.quiz-attempts.submit', $attempt->id), [
+                'answers' => [['question_id' => $question->id, 'selected_option_id' => $option->id]],
+            ])
+            ->assertRedirect(route('academy.trainee.quiz-attempts.show', $attempt->id));
+        $this->assertSame('graded', $attempt->refresh()->status);
+        $this->assertSame(1, $this->attemptsCount(), 'a tentativa abandonada é a que recomeçou (id '.$abandoned->id.')');
+    }
+
+    /**
      * Revisão do #681 (MED-1): uma tentativa a meio retoma-se mesmo com a
      * janela já fechada (a verificação da janela vem depois da retoma); uma
      * tentativa NOVA continua recusada.
