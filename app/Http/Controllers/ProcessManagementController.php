@@ -3013,7 +3013,7 @@ class ProcessManagementController extends Controller
             $teamMemberIds[] = $user->id;
 
             if (!in_array($issuerUser->id, $teamMemberIds)) {
-                abort(403, 'You can only view processos from your team');
+                abort(403, 'Só pode ver processos da sua equipa.');
             }
         }
 
@@ -5766,7 +5766,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit priority
         if (!$this->canEditProposal($proposal, 'priority')) {
-            abort(403, 'You do not have permission to change priority');
+            abort(403, 'Não tem permissão para alterar a prioridade.');
         }
 
         $proposal->priority = $validated['priority'];
@@ -5888,7 +5888,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit stage
         if (!$this->canEditProposal($proposal, 'stage')) {
-            abort(403, 'You do not have permission to change stage');
+            abort(403, 'Não tem permissão para alterar a etapa.');
         }
 
         $oldStage = $proposal->stage;
@@ -6113,7 +6113,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit stage
         if (!$this->canEditProposal($proposal, 'stage')) {
-            abort(403, 'You do not have permission to change stage');
+            abort(403, 'Não tem permissão para alterar a etapa.');
         }
 
         $oldStage = $proposal->stage;
@@ -6631,7 +6631,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit account holder
         if (!$this->canEditProposal($proposal, 'account_holder')) {
-            abort(403, 'You do not have permission to edit account holder information');
+            abort(403, 'Não tem permissão para editar os dados do titular.');
         }
 
         $proposal->loadProposalDetails();
@@ -6919,7 +6919,7 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
 
         if (!$this->canEditProposal($proposal, 'upload_document')) {
-            abort(403, 'You do not have permission to upload documents to this process');
+            abort(403, 'Não tem permissão para carregar documentos neste processo.');
         }
 
         // O holder_id tem de pertencer a ESTE processo. A regra
@@ -7134,7 +7134,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can delete documents (Consultants cannot delete)
         if (!$this->canEditProposal($proposal, 'delete_document')) {
-            abort(403, 'You do not have permission to delete documents');
+            abort(403, 'Não tem permissão para eliminar documentos.');
         }
 
         // LF-100415: apagar o Cartão de Cidadão do cliente segue a regra de
@@ -7266,7 +7266,7 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
         if (!$this->canEditProposal($proposal, 'add_note')) {
-            abort(403, 'You do not have permission to add notes to this process');
+            abort(403, 'Não tem permissão para adicionar notas a este processo.');
         }
 
         $name = Auth::user()->name;
@@ -7346,7 +7346,7 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
         if (!$this->canEditProposal($proposal, 'add_note')) {
-            abort(403, 'You do not have permission to add notes to this process');
+            abort(403, 'Não tem permissão para adicionar notas a este processo.');
         }
 
         // LF-100467: destinatário explícito da cópia ao cliente. Um titular de
@@ -11524,7 +11524,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit funding details
         if (!$this->canEditProposal($proposal, 'funding_details')) {
-            abort(403, 'You do not have permission to edit funding details');
+            abort(403, 'Não tem permissão para editar os dados de financiamento.');
         }
 
         $proposal->loadProposalDetails();
@@ -11675,7 +11675,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit simulation map
         if (!$this->canEditProposal($proposal, 'simulation_map')) {
-            abort(403, 'You do not have permission to edit simulation maps');
+            abort(403, 'Não tem permissão para editar mapas de simulação.');
         }
 
         // New payload: scenarios[] ("multiopções"). Legacy payload: a flat banks[]
@@ -12460,7 +12460,7 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
         if (! $this->canEditProposal($proposal, 'simulation_map')) {
-            abort(403, 'You do not have permission to edit simulation maps');
+            abort(403, 'Não tem permissão para editar mapas de simulação.');
         }
 
         $validated = $request->validate([
@@ -13053,7 +13053,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit pending side
         if (!$this->canEditProposal($proposal, 'pending_side')) {
-            abort(403, 'You do not have permission to change pending side');
+            abort(403, 'Não tem permissão para alterar o lado da pendência.');
         }
 
         if ($validated['pending_side'] === 'Auto') {
@@ -13177,7 +13177,7 @@ class ProcessManagementController extends Controller
         $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
 
         if (!$canCreateProcesso) {
-            abort(403, 'You do not have permission to create credit processes');
+            abort(403, 'Não tem permissão para criar processos de crédito.');
         }
 
         $request->merge([
@@ -13558,7 +13558,7 @@ class ProcessManagementController extends Controller
 
         // Check permission using service
         if (!ProcessAssignmentService::canReassign($user, ProcessAssignmentService::SECTOR_CREDIT)) {
-            abort(403, 'You do not have permission to reassign processes');
+            abort(403, 'Não tem permissão para reatribuir processos.');
         }
 
         $validated = $request->validate([
@@ -13569,7 +13569,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit this proposal
         if (!$this->canEditProposal($proposal)) {
-            abort(403, 'You do not have permission to edit this process');
+            abort(403, 'Não tem permissão para editar este processo.');
         }
 
         // Check if already assigned to the same user (only if already assigned)
@@ -13586,7 +13586,7 @@ class ProcessManagementController extends Controller
 
         // Re-validate assignee is still valid (fixes race condition)
         if (!ProcessAssignmentService::isValidAssignee($user, (int) $validated['assigned_id'], ProcessAssignmentService::SECTOR_CREDIT)) {
-            abort(403, 'You cannot assign to this user');
+            abort(403, 'Não pode atribuir a este utilizador.');
         }
 
         // Update the assigned_id and track assignment timestamp (creator_id stays as original submitter)

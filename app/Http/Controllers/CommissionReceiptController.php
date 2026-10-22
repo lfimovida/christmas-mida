@@ -138,12 +138,12 @@ class CommissionReceiptController extends Controller
         
         // Check access
         if (!$this->canAccessCommission($commission)) {
-            abort(403, 'Unauthorized access to this commission');
+            abort(403, 'Não tem permissão para aceder a esta comissão.');
         }
 
         // Only consultant can upload their own; financial and CEO can upload any
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO']) && (int)$commission->user_id !== (int)$user->id) {
-            abort(403, 'You can only upload receipts for your own commissions');
+            abort(403, 'Só pode carregar recibos das suas próprias comissões.');
         }
 
         // Prevent editing receipt if commission is already paid
@@ -271,7 +271,7 @@ class CommissionReceiptController extends Controller
 
         // Check access
         if (!$this->canAccessCommission($commission)) {
-            abort(403, 'Unauthorized access to this commission');
+            abort(403, 'Não tem permissão para aceder a esta comissão.');
         }
 
         $receipt = $commission->receipt;
@@ -300,7 +300,7 @@ class CommissionReceiptController extends Controller
 
         // Check access
         if (!$this->canAccessCommission($commission)) {
-            abort(403, 'Unauthorized access to this commission');
+            abort(403, 'Não tem permissão para aceder a esta comissão.');
         }
 
         $receipt = $commission->receipt;
@@ -329,7 +329,7 @@ class CommissionReceiptController extends Controller
 
         // Check access
         if (!$this->canAccessCommission($commission)) {
-            abort(403, 'Unauthorized access to this commission');
+            abort(403, 'Não tem permissão para aceder a esta comissão.');
         }
 
         // LF-100421 — o recibo de uma comissão paga não se apaga: apagar
@@ -413,7 +413,7 @@ class CommissionReceiptController extends Controller
         // mantém a mesma ordem na defesa em profundidade.
         $user = Auth::guard('web')->user();
         if (!$user || !$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role can mark commissions as paid');
+            abort(403, 'Apenas a Direção Financeira pode marcar comissões como pagas.');
         }
 
         $commission = Commission::findOrFail($commissionId);
@@ -483,7 +483,7 @@ class CommissionReceiptController extends Controller
         // LF-100159 — cargo antes do registo, pela mesma razão que markPaid.
         $user = Auth::user();
         if (!$user || !$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role can mark commissions as unpaid');
+            abort(403, 'Apenas a Direção Financeira pode marcar comissões como não pagas.');
         }
 
         $commission = Commission::findOrFail($commissionId);
@@ -545,7 +545,7 @@ class CommissionReceiptController extends Controller
         // Only financial role can bulk mark as paid
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role can bulk mark commissions as paid');
+            abort(403, 'Apenas a Direção Financeira pode marcar várias comissões como pagas.');
         }
 
         $validated = $request->validate([
@@ -628,7 +628,7 @@ class CommissionReceiptController extends Controller
         // Only financial role can export receipts
         $user = Auth::user();
         if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
-            abort(403, 'Only financial role can export receipts');
+            abort(403, 'Apenas a Direção Financeira pode exportar recibos.');
         }
 
         $validated = $request->validate([

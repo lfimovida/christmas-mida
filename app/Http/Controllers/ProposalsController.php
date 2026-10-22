@@ -954,7 +954,7 @@ class ProposalsController extends Controller
         // CEO and Coordinator can view all proposals (no restrictions)
         // Consultant can only view proposals they created or are assigned to
         if ($user_role == 'Consultant' && $proposal->creator_id != $user->id && $proposal->assigned_id != $user->id) {
-            abort(403, 'You can only view your own proposals');
+            abort(403, 'Só pode ver as suas próprias propostas.');
         }
 
         // DE and DDJ can view their own and team's proposals (created or assigned)
@@ -964,7 +964,7 @@ class ProposalsController extends Controller
             $teamMemberIds[] = $user->id; // Include themselves
 
             if (!in_array($proposal->creator_id, $teamMemberIds) && !in_array($proposal->assigned_id, $teamMemberIds)) {
-                abort(403, 'You can only view proposals from your team');
+                abort(403, 'Só pode ver propostas da sua equipa.');
             }
         }
 
@@ -1422,7 +1422,7 @@ class ProposalsController extends Controller
 
         // Only allow AdministrativeCoordinator and CEO to edit proposals
         if (!in_array($user_role, ['AdministrativeCoordinator', 'CEO'])) {
-            abort(403, 'Only administrative coordinators and CEO can edit proposals');
+            abort(403, 'Apenas os Coordenadores Administrativos e o CEO podem editar propostas.');
         }
 
         // Fail-safe: Ensure we're NOT in mock mode before database operations
@@ -1438,7 +1438,7 @@ class ProposalsController extends Controller
         $newStatusObj = ProposalStatus::find($request->input('new_status'));
 
         if ($existingPolicy && !in_array($newStatusObj->slug, $allowedStatusesWithPolicy)) {
-            abort(403, 'Cannot edit proposal that already has a policy');
+            abort(403, 'Não é possível editar uma proposta que já tem apólice.');
         }
 
         // Validate that the proposal is actually an insurance proposal
@@ -1472,7 +1472,7 @@ class ProposalsController extends Controller
         // policy is created here but the proposal's own status is only saved
         // further down, so anything failing in between used to leave an
         // ORPHANED Policy: the proposal never advanced, and every retry then
-        // hit `abort(403, 'Cannot edit proposal that already has a policy')`,
+        // hit `abort(403, 'Não é possível editar uma proposta que já tem apólice.')`,
         // stranding the process for good.
         //
         // Guarding each read with `?? null` instead would be worse, not better:
@@ -1934,7 +1934,7 @@ class ProposalsController extends Controller
         // Check if proposal already has a funding - if so, prevent any edits
         $funding = Funding::where('proposal_id', $proposal->id)->first();
         if ($funding) {
-            abort(403, 'Cannot edit proposal that already has a funding');
+            abort(403, 'Não é possível editar uma proposta que já tem financiamento.');
         }
 
         // Validate that the proposal is actually a funding proposal
@@ -2082,7 +2082,7 @@ class ProposalsController extends Controller
 
         // Only CEO can delete
         if ($user_role !== 'CEO') {
-            abort(403, 'Only CEO can delete proposals');
+            abort(403, 'Apenas o CEO pode eliminar propostas.');
         }
 
         try {
@@ -2253,7 +2253,7 @@ class ProposalsController extends Controller
 
         // Only CEO can delete
         if ($user_role !== 'CEO') {
-            abort(403, 'Only CEO can delete proposals');
+            abort(403, 'Apenas o CEO pode eliminar propostas.');
         }
 
         try {
@@ -2462,7 +2462,7 @@ class ProposalsController extends Controller
 
         // Check permission using service
         if (!ProcessAssignmentService::canReassign($user)) {
-            abort(403, 'You do not have permission to reassign proposals');
+            abort(403, 'Não tem permissão para reatribuir propostas.');
         }
 
         $validated = $request->validate([
@@ -2486,7 +2486,7 @@ class ProposalsController extends Controller
 
         // Re-validate assignee is still valid (fixes race condition)
         if (!ProcessAssignmentService::isValidAssignee($user, (int) $validated['assigned_id'])) {
-            abort(403, 'You cannot assign to this user');
+            abort(403, 'Não pode atribuir a este utilizador.');
         }
 
         // Update the assigned_id and track assignment timestamp (creator_id stays as original submitter)
@@ -2639,7 +2639,7 @@ class ProposalsController extends Controller
 
         // Consultant can only view their own policies
         if ($user_role == 'Consultant' && $policy->user_id != $user->id) {
-            abort(403, 'You can only view your own policies');
+            abort(403, 'Só pode ver as suas próprias apólices.');
         }
 
         // LF-100341 — um coordenador não abre uma apólice da produção pessoal
@@ -2655,7 +2655,7 @@ class ProposalsController extends Controller
             $teamMemberIds[] = $user->id;
 
             if (!in_array($policy->user_id, $teamMemberIds)) {
-                abort(403, 'You can only view policies from your team');
+                abort(403, 'Só pode ver apólices da sua equipa.');
             }
         }
 
@@ -2716,7 +2716,7 @@ class ProposalsController extends Controller
         $user_role = $user->getRoleNames()->first();
 
         if (!in_array($user_role, ['AdministrativeCoordinator', 'CEO'])) {
-            abort(403, 'Only administrative coordinators and CEO can cancel proposals');
+            abort(403, 'Apenas os Coordenadores Administrativos e o CEO podem cancelar propostas.');
         }
 
         $proposal = Proposal::findOrFail($id);
@@ -2825,7 +2825,7 @@ class ProposalsController extends Controller
         $user_role = $user->getRoleNames()->first();
 
         if (!in_array($user_role, ['AdministrativeCoordinator', 'CEO'])) {
-            abort(403, 'Only administrative coordinators and CEO can reactivate proposals');
+            abort(403, 'Apenas os Coordenadores Administrativos e o CEO podem reativar propostas.');
         }
 
         $proposal = Proposal::findOrFail($id);
