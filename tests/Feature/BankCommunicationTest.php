@@ -3303,8 +3303,8 @@ class BankCommunicationTest extends TestCase
     /** Prova em curso noutro processo (meio-aberto, mail:probing presa). */
     private function holdMailProbeElsewhere(): void
     {
-        \Illuminate\Support\Facades\Cache::put(\App\Support\MailCircuitBreaker::RECOVERING_KEY, true, now()->addDay());
-        \Illuminate\Support\Facades\Cache::put(\App\Support\MailCircuitBreaker::PROBE_KEY, true, 60);
+        \App\Support\MailGuardStore::cache()->put(\App\Support\MailCircuitBreaker::RECOVERING_KEY, true, now()->addDay());
+        \App\Support\MailGuardStore::cache()->put(\App\Support\MailCircuitBreaker::PROBE_KEY, true, 60);
     }
 
     public function test_probe_held_elsewhere_postpones_the_daily_bank_reminder(): void
@@ -3374,7 +3374,7 @@ class BankCommunicationTest extends TestCase
         ]);
 
         Mail::fake();
-        \Illuminate\Support\Facades\Cache::put(\App\Support\MailCircuitBreaker::RECOVERING_KEY, true, now()->addDay());
+        \App\Support\MailGuardStore::cache()->put(\App\Support\MailCircuitBreaker::RECOVERING_KEY, true, now()->addDay());
 
         $this->artisan('banks:send-scheduled')->assertSuccessful();
 

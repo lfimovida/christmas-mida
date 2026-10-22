@@ -20,7 +20,8 @@ use Symfony\Component\Mailer\Transport\Smtp\EsmtpTransport;
  * managers' own SMTP via Mail::build) authenticates with a single method
  * (SmtpAuthMode), so a refused password costs one failed login per send, and
  * sits inside LoginGuardTransport: the global cap on failed logins per host
- * (MailLoginGuard), shared with the IMAP reads.
+ * (MailLoginGuard), shared with the IMAP reads; per account (host + username)
+ * and per host (LF-100521).
  */
 class BreakerMailManager extends MailManager
 {
@@ -43,7 +44,12 @@ class BreakerMailManager extends MailManager
     {
         $transport = parent::createSmtpTransport($config);
         // 'smtp:mailbox' is the managers' own SMTP (ProcessEmailSender::smtpConfig).
-        return new LoginGuardTransport($transport, (string) ($config['host'] ?? ''), 'smtp:' . ($config['name'] ?? 'default'));
+        return new LoginGuardTransport(
+            $transport,
+            (string) ($config['host'] ?? ''),
+            'smtp:' . ($config['name'] ?? 'default'),
+            (string) ($config['username'] ?? ''),
+        );
     }
 
     protected function configureSmtpTransport(EsmtpTransport $transport, array $config)

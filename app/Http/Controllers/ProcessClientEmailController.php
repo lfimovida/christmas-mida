@@ -501,7 +501,7 @@ class ProcessClientEmailController extends Controller
         $mailboxBox = $box; // $box passa a null se a caixa recusar a meio; este fica
         $mailbox = $box ? app(ClientEmailMailbox::class) : null;
         $mailer = null;
-        $mailboxRefused = false;
+        $mailboxRefused = null; // 'auth' (recusou a palavra-passe), 'not_tried' (LF-100521, limite de logins) ou 'busy' (servidor ocupado uns segundos)
         $raws = [];
         $viaMailbox = []; // Message-ID => [destinatários] dos que saíram pela caixa
         $viaPlatformAfterRefusal = []; // quem recebeu pela plataforma depois de a caixa recusar
@@ -519,14 +519,20 @@ class ProcessClientEmailController extends Controller
 
                     return;
                 } catch (\Throwable $e) {
-                    if (! ClientEmailMailbox::isAuthFailure($e)) {
+                    // LF-100521: a login the guard did not even try (limite de
+                    // logins falhados, ou servidor ocupado) também não enviou nada.
+                    $notTried = $e instanceof \App\Mail\Transport\MailLoginsExhausted;
+                    if (! $notTried && ! ClientEmailMailbox::isAuthFailure($e)) {
                         throw $e;
                     }
-                    // A caixa recusou a palavra-passe: nada saiu. Daqui em diante
-                    // pela plataforma (o cliente não o recebe duas vezes).
-                    Log::warning('Caixa de email recusou a palavra-passe no email ao cliente; segue pela plataforma', ['proposal_id' => $proposal->id, 'user_id' => $user->id]);
+                    // A caixa recusou a palavra-passe (ou o login nem foi tentado):
+                    // nada saiu. Daqui em diante pela plataforma (o cliente não o
+                    // recebe duas vezes).
+                    Log::warning($notTried
+                        ? 'Caixa de email não usada no email ao cliente (limite de logins no servidor de email); segue pela plataforma'
+                        : 'Caixa de email recusou a palavra-passe no email ao cliente; segue pela plataforma', ['proposal_id' => $proposal->id, 'user_id' => $user->id]);
                     $box = null;
-                    $mailboxRefused = true;
+                    $mailboxRefused = $notTried ? ($e->busy ? 'busy' : 'not_tried') : 'auth';
                 }
             }
 
@@ -688,10 +694,15 @@ class ProcessClientEmailController extends Controller
                     $byMailbox[] = $r['name'] ?: $r['email'];
                 }
             }
-            $warnings[] = 'A tua caixa de email recusou a palavra-passe'
+            $warnings[] = match ($mailboxRefused) {
+                'not_tried' => 'A tua caixa de email não foi usada (limite de logins no servidor de email nesta hora)',
+                // Only a few seconds: other logins kept the server busy (MailLoginGuard::REASON_BUSY).
+                'busy' => 'A tua caixa de email não foi usada (servidor de email ocupado; tenta de novo dentro de instantes)',
+                default => 'A tua caixa de email recusou a palavra-passe',
+            }
                 . ($byMailbox ? ': saiu pela tua caixa para ' . implode(' e ', $byMailbox) . ' e' : ':')
                 . ($viaPlatformAfterRefusal ? ' pela plataforma para ' . implode(' e ', $viaPlatformAfterRefusal) . '.' : ' o resto não saiu.')
-                . ' Volta a ligar a caixa.';
+                . ($mailboxRefused === 'auth' ? ' Volta a ligar a caixa.' : '');
         }
 
         Log::info('Email ao cliente enviado a partir do processo', [
