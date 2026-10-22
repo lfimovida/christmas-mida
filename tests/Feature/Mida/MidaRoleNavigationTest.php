@@ -134,7 +134,9 @@ class MidaRoleNavigationTest extends TestCase
     public function test_existing_destinations_still_use_their_guards(): void
     {
         $this->assertSame('/proposta/revisao?view=policies', $this->url('policies', $this->user('Consultant')));
-        $this->assertNull($this->url('policies', $this->user('NationalCoordinator')));
+        // LF-1503 — o Coordenador Nacional voltou a «Rever Propostas».
+        $this->assertSame('/proposta/revisao?view=policies', $this->url('policies', $this->user('NationalCoordinator')));
+        $this->assertNull($this->url('policies', $this->user('OperationsDirector')));
         $this->assertNull($this->url('policies', $this->user('Consultant', false)));
         $this->assertSame('/notificacoes', $this->url('notifications', $this->user('MarketingDirector')));
     }
