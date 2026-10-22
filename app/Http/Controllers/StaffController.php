@@ -202,6 +202,20 @@ class StaffController extends Controller
             && !$authUser->hasAnyRole(['CEO', 'SuperAdmin']);
     }
 
+    /**
+     * LF-1506 (revisão 2) — o nível de um utilizador é o do seu cargo MAIS
+     * ALTO (o menor número em ROLE_RANKS), não o do primeiro por id: um
+     * [Consultor + Diretor de Equipa] passava como Consultor, e o syncRoles do
+     * applyRoleChange tirava-lhe o outro cargo. Sem cargo conhecido: o mais
+     * baixo possível (PHP_INT_MAX).
+     */
+    public static function highestRank(User $user): int
+    {
+        return $user->getRoleNames()
+            ->map(fn ($name) => self::ROLE_RANKS[$name] ?? PHP_INT_MAX)
+            ->min() ?? PHP_INT_MAX;
+    }
+
     /** Coordenador(a) Nacional sem CEO/SuperAdmin acumulado. */
     private function isNationalCoordinatorRestricted(User $authUser): bool
     {
@@ -223,9 +237,10 @@ class StaffController extends Controller
         $authUser = Auth::user();
 
         // Um utilizador arquivado (Inactive) só volta pelo CEO (archive()).
+        // Nível pelo cargo mais alto de cada um (highestRank).
         return (int) $target->id !== (int) $authUser->id
             && !$target->hasRole('Inactive')
-            && $this->targetIsBelowCurrentUserRank($target)
+            && self::highestRank($target) > self::highestRank($authUser)
             && $authUser->getAllSubordinates()->contains('id', $target->id);
     }
 

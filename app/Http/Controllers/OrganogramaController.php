@@ -87,9 +87,9 @@ class OrganogramaController extends Controller
         if ($viewer->hasRole('NationalCoordinator') && !$viewer->hasAnyRole(['CEO', 'SuperAdmin'])) {
             $network = $this->collectDescendantIds($viewer->id);
             $movedIsOrphan = $user->supervisor_id === null;
-            $ranks = StaffController::ROLE_RANKS;
-            $viewerRank = $ranks[$viewer->getRoleNames()->first()] ?? PHP_INT_MAX;
-            $movedRank = $ranks[$user->getRoleNames()->first()] ?? PHP_INT_MAX;
+            // Nível pelo cargo mais alto de cada um (StaffController::highestRank).
+            $viewerRank = StaffController::highestRank($viewer);
+            $movedRank = StaffController::highestRank($user);
 
             $movedInReach = (in_array($user->id, $network, true) || $movedIsOrphan) && $movedRank > $viewerRank;
             $targetInReach = $newSupervisorId === $viewer->id || in_array($newSupervisorId, $network, true);

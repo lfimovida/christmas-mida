@@ -47,6 +47,10 @@ class NationalCoordinatorRoleChangeTest extends TestCase
     {
         parent::setUp();
 
+        // Consultor primeiro: num utilizador [Consultor + outro] o Consultor
+        // fica com o id de papel mais baixo, e getRoleNames()->first() vê só
+        // o Consultor (revisão 2: o nível tem de ser o do cargo mais alto).
+        Role::findOrCreate('Consultant', 'web');
         foreach (array_keys(StaffController::ROLE_RANKS) as $role) {
             Role::findOrCreate($role, 'web');
         }
@@ -336,5 +340,50 @@ class NationalCoordinatorRoleChangeTest extends TestCase
 
         $this->assertSame([$b->id], $a->fresh()->getAllSubordinates()->pluck('id')->all());
         $this->assertSame([$a->id], $b->fresh()->getAllSubordinates()->pluck('id')->all());
+    }
+
+    // ── Revisão 2: nível pelo cargo mais alto ──────────────────────────
+
+    /** Um utilizador com dois cargos, o mais baixo com o menor id de papel. */
+    private function twoRoles(string $high, ?User $supervisor = null): User
+    {
+        $user = $this->person('Consultant', $supervisor);
+        $user->assignRole($high);
+        $user = User::find($user->id);
+        $this->assertSame('Consultant', $user->getRoleNames()->first(), 'pré-condição: o Consultor vem primeiro');
+
+        return $user;
+    }
+
+    public function test_highest_rank_reads_the_highest_role(): void
+    {
+        $this->assertSame(StaffController::ROLE_RANKS['CEO'], StaffController::highestRank($this->twoRoles('CEO')));
+        $this->assertSame(StaffController::ROLE_RANKS['Consultant'], StaffController::highestRank($this->inside));
+    }
+
+    public function test_a_consultant_who_is_also_at_their_level_is_out_of_reach_in_the_network(): void
+    {
+        $dual = $this->twoRoles('AdministrativeCoordinator', $this->de);
+
+        $this->assertFalse($this->canEditRoleOnTheForm($this->nc, $dual));
+        $this->changeRole($this->nc, $dual, 'TeamDirector')->assertForbidden();
+        $this->assertTrue(User::find($dual->id)->hasRole('AdministrativeCoordinator'), 'o syncRoles tirou-lhe o outro cargo');
+
+        // Âncora: com um segundo cargo abaixo do Nacional, continua ao alcance.
+        $lower = $this->twoRoles('TeamDirector', $this->de);
+        $this->assertTrue($this->canEditRoleOnTheForm($this->nc, $lower));
+    }
+
+    public function test_an_orphan_who_is_also_a_ceo_cannot_be_pulled_in(): void
+    {
+        $dual = $this->twoRoles('CEO');
+
+        $this->drag($this->nc, $dual, $this->nc)->assertForbidden();
+        $this->assertNull(User::find($dual->id)->supervisor_id);
+
+        // Âncora: um órfão Consultor + DE é puxável (o DE está abaixo do Nacional).
+        $lower = $this->twoRoles('TeamDirector');
+        $this->drag($this->nc, $lower, $this->nc)->assertSessionHasNoErrors();
+        $this->assertSame($this->nc->id, User::find($lower->id)->supervisor_id);
     }
 }
