@@ -441,6 +441,12 @@ class AcademyConsultantContractService
             'validated_by' => $actor->name,
             'login_url' => route('login'),
             'date' => now()->format('d/m/Y'),
+            // LF-1161 — a confirmação ao titular de que a cópia do BI/CC saiu,
+            // e onde pode voltar a ler isso (a página do contrato, em leitura).
+            // Só quando a purga aconteceu mesmo: purgeIdDocument() pode falhar e
+            // deixar a cópia para a corrida seguinte, e aí não se afirma nada.
+            'id_document_purged_on' => $contract->id_document_purged_at?->format('d/m/Y'),
+            'contract_url' => route('academy.trainee.contract'),
         ], $contract, $trainee->user?->email);
     }
 

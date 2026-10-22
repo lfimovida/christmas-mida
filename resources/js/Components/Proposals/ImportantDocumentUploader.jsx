@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
+import { Button } from "@/Components/ui/button";
 
 /**
  * LF-249 — secção exclusiva para anexar UM documento importante ao processo,
@@ -62,9 +63,9 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
     };
 
     return (
-        <div className="rounded-xl border border-gray-200 bg-white p-5">
+        <div className="rounded-2xl border border-neutral-100 bg-white p-5">
             <h3 className="text-primary uppercase font-bold text-base mb-1">Documento Importante</h3>
-            <p className="text-sm text-gray-600 mb-4">
+            <p className="text-sm text-neutral-700 mb-4">
                 Campo exclusivo para anexar um documento importante ao processo (opcional). PDF, JPG ou PNG, até 16MB.
             </p>
 
@@ -77,33 +78,31 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
             />
 
             {file ? (
-                <div className="flex items-center gap-3 rounded-lg border border-gray-100 bg-gray-50 px-4 py-3">
+                <div className="flex items-center gap-3 rounded-lg border border-neutral-50 bg-neutral-50 px-4 py-3">
                     <div className="flex-1 min-w-0">
-                        <p className="truncate text-sm font-medium text-gray-700" title={file.name}>{file.name}</p>
+                        <p className="truncate text-sm font-medium text-neutral-800" title={file.name}>{file.name}</p>
                     </div>
-                    <button
+                    <Button variant="secondary" size="sm"
                         type="button"
                         onClick={pick}
                         disabled={busy}
-                        className="rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
                     >
                         Substituir
-                    </button>
-                    <button
+                    </Button>
+                    <Button variant="dark" size="sm"
                         type="button"
                         onClick={remove}
                         disabled={busy}
-                        className="rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
                     >
                         Remover
-                    </button>
+                    </Button>
                 </div>
             ) : (
                 <button
                     type="button"
                     onClick={pick}
                     disabled={busy}
-                    className="w-full rounded-lg border-2 border-dashed border-gray-300 px-4 py-6 text-sm font-semibold text-gray-600 hover:border-primary hover:text-primary disabled:opacity-50"
+                    className="w-full rounded-lg border-2 border-dashed border-neutral-200 px-4 py-6 text-sm font-semibold text-neutral-700 hover:border-primary hover:text-primary disabled:opacity-50"
                 >
                     {busy ? "A carregar..." : "Escolher ficheiro"}
                 </button>

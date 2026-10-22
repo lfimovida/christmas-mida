@@ -41,7 +41,9 @@ class MidaToolCatalogTest extends TestCase
             }
         };
 
-        $user->forceFill($attributes);
+        // Role catalogue cases assume that the corresponding insurance page
+        // is enabled; explicit attributes can still exercise the denied path.
+        $user->forceFill(array_merge(['can_access_insurance' => true], $attributes));
         $user->fakeRole = $role;
 
         return $user;

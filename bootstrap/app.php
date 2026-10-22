@@ -11,6 +11,11 @@ return Application::configure(basePath: dirname(__DIR__))
         api: __DIR__.'/../routes/api.php',
         commands: __DIR__.'/../routes/console.php',
         health: '/up',
+        // LF-100512 — callbacks do worker das reuniões, fora dos grupos web/api
+        // (ver o ficheiro).
+        then: function () {
+            \Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/mida_meet_callbacks.php');
+        },
     )
     ->withMiddleware(function (Middleware $middleware) {
         // LF-1129 — the app is only ever reachable through Traefik (Coolify), which

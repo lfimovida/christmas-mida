@@ -19,7 +19,7 @@ export default function InsuredPeople({ formData, onChange, errors = {}, ageLimi
             <div className="mb-4">
                 <span className="uppercase text-base md:text-xl lg:text-1xl font-bold text-primary flex flex-col md:flex-row items-start md:items-center gap-2 md:gap-4">
                     <span>SELECIONE O NÚMERO DE PESSOAS SEGURAS</span>
-                    <div className="flex gap-2">
+                    <div className="flex flex-wrap gap-2">
                     <ButtonStyle1
                         click={(ref) =>
                             handleFieldChange({ numberOfInsurances: ref })
@@ -40,23 +40,23 @@ export default function InsuredPeople({ formData, onChange, errors = {}, ageLimi
                                 handleFieldChange({ numberOfInsurances: ref });
                             }
                         }}
-                        label="2 PESSOA"
+                        label="2 PESSOAS"
                         value={2}
                         active={formData.numberOfInsurances == 2}
                     ></ButtonStyle1>
                     </div>
                 </span>
             </div>
-            <div className="w-full flex flex-col md:flex-row p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-3xl">
+            <div className="w-full flex flex-col md:flex-row p-4 md:p-8 mb-6 md:mb-8 bg-white rounded-2xl">
                 <div className="w-full md:w-1/2 p-2 md:p-4">
                     <p className="text-center">
-                        <span className="font-bold bg-primary text-white p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block">
-                            1 PESSOA SEGURA
+                        <span className="font-bold bg-primary text-white p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-2xl inline-block">
+                            1.ª PESSOA SEGURA
                         </span>
                     </p>
-                    <div className="flex flex-col space-y-4 bg-primary p-4 mt-8 rounded-3xl">
+                    <div className="flex flex-col space-y-4 bg-primary p-4 mt-8 rounded-2xl [&_[aria-live]]:text-red-300">
                         <DateInput
-                            title="Data de nascimento da 1º Pessoa Segura"
+                            title="Data de nascimento da 1.ª Pessoa Segura"
                             titleColor="text-white"
                             className={`bg-white text-primary p-4 uppercase ${
                                 formData.birthDay1Insurance !== "" &&
@@ -77,7 +77,7 @@ export default function InsuredPeople({ formData, onChange, errors = {}, ageLimi
                             </small>
                         )}
                         <TextInput
-                            title="Nome da 1º Pessoa Segura"
+                            title="Nome da 1.ª Pessoa Segura"
                             titleColor="text-white"
                             className={`bg-white text-primary p-4 font-semibold uppercase`}
                             value={formData.name1}
@@ -94,30 +94,30 @@ export default function InsuredPeople({ formData, onChange, errors = {}, ageLimi
                             className={`font-bold ${
                                 formData.numberOfInsurances == 2
                                     ? "bg-primary text-white"
-                                    : "bg-gray-100 text-gray-400"
-                            } p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-3xl inline-block`}
+                                    : "bg-neutral-50 text-neutral-600"
+                            } p-2 md:p-3 px-4 md:pl-8 md:pr-8 rounded-2xl inline-block`}
                         >
-                            2 PESSOA SEGURA
+                            2.ª PESSOA SEGURA
                         </span>
                     </p>
                     <div
                         className={`${
                             formData.numberOfInsurances == 2
-                                ? "bg-primary  text-white"
-                                : "bg-gray-100 text-gray-400"
-                        } p-4 mt-8 rounded-3xl flex flex-col space-y-4`}
+                                ? "bg-primary  text-white [&_[aria-live]]:text-red-300"
+                                : "bg-neutral-50 text-neutral-600"
+                        } p-4 mt-8 rounded-2xl flex flex-col space-y-4`}
                     >
                         <DateInput
-                            title="Data de nascimento da 2º Pessoa Segura"
+                            title="Data de nascimento da 2.ª Pessoa Segura"
                             titleColor={`${
                                 formData.numberOfInsurances == 2
                                     ? "text-white"
-                                    : "text-gray-300"
+                                    : "text-neutral-600"
                             }`}
                             className={`bg-white ${
                                 formData.numberOfInsurances == 2
                                     ? "text-primary"
-                                    : "text-gray-300"
+                                    : "text-neutral-600"
                             } p-4 uppercase ${
                                 formData.birthDay2Insurance !== "" &&
                                 "font-semibold"
@@ -135,11 +135,11 @@ export default function InsuredPeople({ formData, onChange, errors = {}, ageLimi
                             errorMessage={errors.birthDay2Insurance}
                         ></DateInput>
                         <TextInput
-                            title="Nome da 2º Pessoa Segura"
+                            title="Nome da 2.ª Pessoa Segura"
                             titleColor={`${
                                 formData.numberOfInsurances == 2
                                     ? "text-white"
-                                    : "text-gray-300"
+                                    : "text-neutral-600"
                             }`}
                             className={`bg-white text-primary p-4 font-semibold uppercase`}
                             disabled={

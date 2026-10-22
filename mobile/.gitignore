@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+*.keystore
+*.jks
+*.p12
+*.p8
+*.mobileprovision
+*-sa.json

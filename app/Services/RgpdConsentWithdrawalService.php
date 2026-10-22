@@ -328,11 +328,16 @@ class RgpdConsentWithdrawalService
         }
         ProposalRgpdConsent::where('proposal_id', $proposal->id)->each(function ($c) {
             $changes = [
-                'client_name' => self::PURGED_PLACEHOLDER,
-                'client_email' => self::PURGED_PLACEHOLDER,
-                'client_nif' => null,
-                'client_phone' => null,
-                'signed_user_agent' => null,
+                'client_name'        => self::PURGED_PLACEHOLDER,
+                'client_email'       => self::PURGED_PLACEHOLDER,
+                'client_nif'         => null,
+                'client_phone'       => null,
+                'signed_user_agent'  => null,
+                // LF-1494: the company a managing partner signed for. On a small
+                // company its email is often the partner's own address.
+                'company_name'       => $c->company_name !== null ? self::PURGED_PLACEHOLDER : null,
+                'company_nif'        => null,
+                'company_email'      => null,
             ];
 
             // A full Art. 17 withdrawal revokes every consent, including the
@@ -368,6 +373,14 @@ class RgpdConsentWithdrawalService
     {
         if (! $proposal || ! $proposal->proposalDetails) {
             return;
+        }
+        // LF-1494: the company of a company-type process goes with its partners.
+        if ($proposal->proposalDetails->company_name !== null) {
+            $proposal->proposalDetails->forceFill([
+                'company_name'  => self::PURGED_PLACEHOLDER,
+                'company_nif'   => null,
+                'company_email' => null,
+            ])->save();
         }
         AccountHolder::where('funding_proposal_id', $proposal->proposalDetails->id)
             ->each(function ($holder) {
@@ -900,6 +913,17 @@ class RgpdConsentWithdrawalService
             $scoped = DB::table('mida_messages')->whereIn('id', $linked->merge($byNumber)->unique())->pluck('conversation_id')
                 ->merge(self::midaConversationsTitled($numbers))->unique()->values();
             $ids = $linked->merge($byNumber)->merge(self::midaMessagesMatching($names, $scoped))->unique()->values();
+            // Tool receipts keep encrypted arguments, not searchable client text.
+            // Their server-owned lead anchors must participate in physical purge.
+            $leadIds = DB::table('leads')->where('proposal_id', $proposal->id)->pluck('id')->all();
+            if ($leadIds !== []) {
+                $receiptIds = DB::table('mida_messages')->where(function ($query) use ($leadIds) {
+                    foreach ($leadIds as $leadId) {
+                        $query->orWhereJsonContains('tool_calls->tool_lead_ids', (int) $leadId);
+                    }
+                })->pluck('id');
+                $ids = $ids->merge($receiptIds)->unique()->values();
+            }
             $memoryIds = self::midaMemoryIds($numbers, $names, $scoped);
             // A holder edit invalidates proven derivatives; it does not erase
             // the still-authorized process or establish provenance for old rows.
@@ -913,7 +937,7 @@ class RgpdConsentWithdrawalService
                     || $derived->contains(fn ($title) => $title[0] === $chat->id && $title[1] === $chat->title))->pluck('id');
 
             return ['message_ids' => $ids->map(fn ($id) => (int) $id)->all(), 'title_ids' => $titles->map(fn ($id) => (int) $id)->all(),
-                'memory_ids' => $memoryIds->map(fn ($id) => (int) $id)->all()];
+                'memory_ids' => $memoryIds->map(fn ($id) => (int) $id)->all(), 'lead_ids' => array_map('intval', $leadIds)];
         });
     }
 
@@ -923,6 +947,7 @@ class RgpdConsentWithdrawalService
         \App\Services\Mida\MidaPrivateQueries::run(function () use ($proposalId, $plan, $keepErasure): void {
             $store = app(\App\Services\Mida\MidaFragmentStore::class);
             $store->purge($proposalId, false, $keepErasure);
+            $store->purgeLeadEvidence($plan['message_ids'], $plan['lead_ids'] ?? []);
             $memoryIds = $plan['memory_ids'];
             if ($memoryIds !== []) {
                 $store->mutateMemories($memoryIds, fn () => DB::table('mida_memories')->whereIn('id', $memoryIds)->delete());
@@ -1018,9 +1043,12 @@ class RgpdConsentWithdrawalService
             ->get(['id', 'title']);
 
         foreach ($conversations as $conversation) {
-            $fromQuestion = $derivedTitles->contains(fn ($t) => $t[0] === $conversation->id && $t[1] === $conversation->title);
+            // Presentation may quarantine the title. Erasure must match the
+            // actual stored bytes, including titles now hidden by the accessor.
+            $storedTitle = $conversation->getRawOriginal('title');
+            $fromQuestion = $derivedTitles->contains(fn ($t) => $t[0] === $conversation->id && $t[1] === $storedTitle);
 
-            if ($fromQuestion || self::mentionsAny((string) $conversation->title, array_merge($numbers, $names))) {
+            if ($fromQuestion || self::mentionsAny((string) $storedTitle, array_merge($numbers, $names))) {
                 $conversation->update(['title' => self::PURGED_PLACEHOLDER]);
             }
         }

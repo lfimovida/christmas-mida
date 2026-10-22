@@ -138,7 +138,7 @@ export default function MidaProactive({ enabled = false, userId = null, onOpen =
                 onClick={() => setBubbleOpen((aberta) => !aberta)}
                 aria-expanded={bubbleOpen}
                 aria-label={`${bubbleOpen ? "Esconder" : "Ver"} ${visible.length} ${visible.length === 1 ? "assunto" : "assuntos"} para hoje`}
-                className="absolute -top-1.5 -right-1.5 z-10 min-w-[1.5rem] h-6 px-1 flex items-center justify-center rounded-full bg-red-600 text-white text-[11px] font-semibold shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1"
+                className="absolute -top-1.5 -right-1.5 z-10 min-w-[1.5rem] h-6 px-1 flex items-center justify-center rounded-full bg-red-600 text-white text-xs font-semibold shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1"
                 title={`${visible.length} ${visible.length === 1 ? "assunto" : "assuntos"} para hoje`}
             >
                 {visible.length}
@@ -146,7 +146,7 @@ export default function MidaProactive({ enabled = false, userId = null, onOpen =
 
             {/* (b) bolha */}
             {bubbleOpen && (
-                <div className="absolute bottom-full right-0 mb-3 w-72 max-w-[80vw] rounded-lg border border-gray-200 bg-white shadow-lg p-3 text-left">
+                <div className="absolute bottom-full right-0 mb-3 w-72 max-w-[80vw] rounded-lg border border-neutral-100 bg-white shadow-lg p-3 text-left">
                     <div className="flex items-start justify-between gap-2 mb-2">
                         <p className="text-xs font-semibold text-primary">Para hoje</p>
                         <button
@@ -156,7 +156,7 @@ export default function MidaProactive({ enabled = false, userId = null, onOpen =
                                 dismissAll();
                             }}
                             aria-label="Dispensar todos os avisos"
-                            className="text-gray-400 hover:text-gray-600"
+                            className="text-neutral-400 hover:text-neutral-700"
                         >
                             <FaTimes size={12} />
                         </button>
@@ -182,7 +182,7 @@ export default function MidaProactive({ enabled = false, userId = null, onOpen =
                                     type="button"
                                     onClick={() => dismiss(item.key)}
                                     aria-label="Dispensar este aviso"
-                                    className="text-gray-300 hover:text-gray-500"
+                                    className="text-neutral-600 hover:text-neutral-800"
                                 >
                                     <FaTimes size={10} />
                                 </button>

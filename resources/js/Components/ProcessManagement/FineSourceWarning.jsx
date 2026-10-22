@@ -13,7 +13,7 @@ export default function FineSourceWarning({ source }) {
         <div
             data-testid="fine-source-warning"
             role="alert"
-            className="text-[11px] sm:text-xs rounded-md px-2 py-1.5 mb-3 border text-amber-800 bg-amber-50 border-amber-200"
+            className="text-xs rounded-lg px-2 py-1.5 mb-3 border text-amber-800 bg-amber-50 border-amber-200"
         >
             <p className="font-bold">{warning.title}</p>
             <p className="mt-0.5">{warning.body}</p>

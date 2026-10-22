@@ -216,8 +216,8 @@ assert.strictEqual(producaoCards, 6, 'Produção: 2 totals + 2 insurance charts 
 assert.ok(producaoHtml.includes('Toda a empresa'), 'Produção: the charts say whose production it is');
 // pt-PT groups thousands with a no-break space (U+00A0); compare on plain spaces.
 const plain = producaoHtml.replace(/[\u00A0\u202F]/g, ' ');
-assert.ok(plain.includes('45 848,39 API'), 'Produção: insurance total printed in API');
-assert.ok(plain.includes('2 498 189,34 €'), 'Produção: funding total printed in €');
+assert.ok(plain.includes('45.848,39 API'), 'Produção: insurance total printed in API');
+assert.ok(plain.includes('2.498.189,34 €'), 'Produção: funding total printed in €');
 assert.ok(!/Produção Pessoal/.test(producaoHtml), 'Produção: no "Pessoal" wording on a company-wide tab');
 assert.ok(!/Individual|Com equipa/.test(producaoHtml), 'Produção: no personal/team scope switch');
 

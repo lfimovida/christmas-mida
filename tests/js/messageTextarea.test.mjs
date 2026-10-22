@@ -48,8 +48,8 @@ test('rows e className passam por cima do padrão sem perder o mínimo', () => {
 });
 
 test('as duas variantes seguem os dois estilos que a página já tinha', () => {
-    assert.match(messageTextareaClass('filled'), /bg-gray-100 rounded-xl/);
-    assert.match(messageTextareaClass('outlined'), /rounded-lg border border-gray-300/);
+    assert.match(messageTextareaClass('filled'), /bg-neutral-50 rounded-2xl/);
+    assert.match(messageTextareaClass('outlined'), /rounded-lg border border-neutral-200/);
     // Uma variante desconhecida cai no padrão em vez de rebentar.
     assert.strictEqual(messageTextareaClass('nope'), messageTextareaClass('filled'));
 });

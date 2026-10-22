@@ -6,6 +6,8 @@ import { MdOutlineFileUpload, MdCheckCircle, MdError, MdDelete, MdVisibility, Md
 import { handleToast } from '@/Components/toast';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/Components/ui/dialog';
 import { apiUrl } from '@/Utils/apiUrl';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function SalaryReceiptUploader({
     salaryPaymentId,
@@ -171,35 +173,26 @@ export default function SalaryReceiptUploader({
         return (
             <div className="flex items-center gap-2">
                 <div className="flex items-center gap-2 px-3 py-1.5 bg-green-100 rounded-lg">
-                    <MdCheckCircle className="text-green-600" size={18} />
+                    <MdCheckCircle className="text-green-700" size={18} />
                     <span className="text-sm font-medium text-green-700">Recibo carregado</span>
-                    <span className="text-xs text-green-600 truncate max-w-[150px]">{receiptFileName}</span>
+                    <span className="text-xs text-green-700 truncate max-w-[150px]">{receiptFileName}</span>
                 </div>
-                <Button
-                    variant="outline"
-                    size="sm"
+                <Button variant="secondary" size="sm"
                     onClick={viewReceipt}
-                    className="h-8"
                 >
                     <MdVisibility size={16} className="mr-1" />
                     Ver
                 </Button>
-                <Button
-                    variant="outline"
-                    size="sm"
+                <Button variant="secondary" size="sm"
                     onClick={downloadReceipt}
-                    className="h-8"
                 >
                     <MdDownload size={16} className="mr-1" />
                     Descarregar
                 </Button>
                 {canDelete && (
-                    <Button
-                        variant="outline"
-                        size="sm"
+                    <Button variant="danger" size="sm"
                         onClick={deleteReceipt}
                         disabled={isDeleting}
-                        className="h-8 text-red-600 hover:text-red-700 hover:bg-red-50"
                     >
                         <MdDelete size={16} />
                     </Button>
@@ -221,9 +214,7 @@ export default function SalaryReceiptUploader({
                                 {(previewFile.size / 1024).toFixed(2)} KB
                             </p>
                         </div>
-                        <Button
-                            variant="outline"
-                            size="sm"
+                        <Button variant="primary" size="sm"
                             onClick={() => {
                                 if (!amount && !receiptAmount) {
                                     setShowAmountDialog(true);
@@ -232,19 +223,15 @@ export default function SalaryReceiptUploader({
                                 }
                             }}
                             disabled={isUploading}
-                            className="h-8 bg-blue-600 text-white hover:bg-blue-700"
                         >
                             {isUploading ? 'A carregar...' : 'Confirmar'}
                         </Button>
-                        <Button
-                            variant="outline"
-                            size="sm"
+                        <Button variant="secondary" size="sm"
                             onClick={() => {
                                 setPreviewFile(null);
                                 setShowAmountDialog(false);
                             }}
                             disabled={isUploading}
-                            className="h-8"
                         >
                             <MdClose size={16} />
                         </Button>
@@ -255,7 +242,7 @@ export default function SalaryReceiptUploader({
                     {...getRootProps()}
                     className={`
                         border-2 border-dashed rounded-lg p-4 cursor-pointer transition-colors
-                        ${isDragActive ? 'border-accent bg-accent/10' : 'border-gray-300 hover:border-accent hover:bg-gray-50'}
+                        ${isDragActive ? 'border-accent bg-accent/10' : 'border-neutral-200 hover:border-accent hover:bg-neutral-50'}
                         ${isUploading ? 'opacity-50 cursor-not-allowed' : ''}
                     `}
                 >
@@ -263,14 +250,14 @@ export default function SalaryReceiptUploader({
                     <div className="flex flex-col items-center justify-center gap-2">
                         <MdOutlineFileUpload
                             size={32}
-                            className={isDragActive ? 'text-accent' : 'text-gray-400'}
+                            className={isDragActive ? 'text-accent-ink' : 'text-neutral-600'}
                         />
-                        <p className="text-sm text-center text-gray-600">
+                        <p className="text-sm text-center text-neutral-700">
                             {isDragActive
                                 ? 'Solte o ficheiro aqui'
                                 : 'Clique ou arraste o recibo aqui'}
                         </p>
-                        <p className="text-xs text-gray-500">
+                        <p className="text-xs text-neutral-600">
                             PDF, JPG ou PNG
                         </p>
                     </div>
@@ -292,18 +279,17 @@ export default function SalaryReceiptUploader({
                             step="0.01"
                             value={receiptAmount}
                             onChange={(e) => setReceiptAmount(e.target.value)}
-                            className="w-full border rounded-lg px-3 py-2"
+                            className={cn(fieldClass(), "w-full")}
                             placeholder="0.00"
                             required
                             autoFocus
                         />
-                        <p className="text-xs text-gray-500 mt-2">
+                        <p className="text-xs text-neutral-600 mt-2">
                             Este valor será usado para cálculo de custos
                         </p>
                     </div>
                     <DialogFooter>
-                        <Button
-                            variant="outline"
+                        <Button variant="secondary"
                             onClick={() => {
                                 setShowAmountDialog(false);
                                 setPreviewFile(null);
@@ -311,7 +297,7 @@ export default function SalaryReceiptUploader({
                         >
                             Cancelar
                         </Button>
-                        <Button
+                        <Button variant="primary"
                             onClick={() => {
                                 if (!receiptAmount || parseFloat(receiptAmount) <= 0) {
                                     handleToast({
@@ -322,7 +308,6 @@ export default function SalaryReceiptUploader({
                                 }
                                 handleConfirmUpload();
                             }}
-                            className="bg-accent hover:bg-accent-hover text-white"
                         >
                             Confirmar
                         </Button>

@@ -87,7 +87,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
     return (
         <div
             ref={ref}
-            className="pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue"
+            className="pt-8 md:pt-16 lg:pt-32 px-4 md:px-8 lg:px-40 bg-gradient-to-br"
         >
             <section className="flex justify-center mb-8">
                 <div className="w-full flex justify-between items-center">
@@ -105,9 +105,9 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
 
             <section className="mt-4 md:mt-8 w-full flex flex-col md:flex-row">
                 <div className="w-full md:w-1/2 p-2 md:pl-0">
-                    <div className="p-4 md:p-8 bg-white rounded-3xl text-primary">
+                    <div className="p-4 md:p-8 bg-white rounded-2xl text-primary">
                         <p>
-                            <b>1º Pessoa</b>
+                            <b>1.ª Pessoa</b>
                         </p>
                         <p>
                             <small>
@@ -125,7 +125,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                             <>
                                 <br />
                                 <p>
-                                    <b>2º Pessoa</b>
+                                    <b>2.ª Pessoa</b>
                                 </p>
                                 <p>
                                     <small>
@@ -142,7 +142,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                             </>
                         )}
                     </div>
-                    <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-3xl text-primary">
+                    <div className="p-4 md:p-8 mt-4 md:mt-8 bg-white rounded-2xl text-primary">
                         <p>
                             <b>Coberturas</b>
                         </p>
@@ -160,7 +160,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                     </div>
                 </div>
                 <div className="w-full md:w-1/2 p-2 md:pr-0">
-                    <div className="p-4 md:p-8 bg-white rounded-3xl text-primary">
+                    <div className="p-4 md:p-8 bg-white rounded-2xl text-primary">
                         <p>
                             <b>Data do Início do Contrato</b>
                         </p>
@@ -202,7 +202,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                         )}
                     </div>
                     <div className="mt-8 md:mt-44 text-center md:text-end">
-                        <Button className="bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
+                        <Button className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-base md:text-1xl font-bold px-6 md:pl-12 md:pr-12 rounded-full w-full md:w-auto">
                             {(() => {
                                 if (!resultData || !resultData.premioTotalFrac) return "N/A";
                                 const paymentCode = formData.parcel || "";
@@ -360,7 +360,7 @@ const PrintableVPResult = React.forwardRef((props, ref) => {
                         }
                         window.scrollTo({ top: 0, behavior: 'smooth' });
                     }}
-                    className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-white p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
+                    className="m-2 md:m-8 bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-base md:text-1xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto"
                 >
                     Nova Simulação
                 </Button>

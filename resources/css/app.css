@@ -145,57 +145,9 @@ textarea::placeholder {
     line-height: normal; /* Reset this if needed */
 }
 
-.popup-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background-color: rgba(0, 0, 0, 0.5);
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    z-index: 1000;
-}
-
-.popup {
-    background-color: white;
-    padding: 20px;
-    border-radius: 8px;
-    box-shadow: 0 4px 8px rgba(0, 0, 0, 0.2);
-    text-align: center;
-}
-
-/* Modal Overlay (Background) */
-.modal-overlay {
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: rgba(0, 0, 0, 0.6); /* Dark background */
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 50; /* Ensures it is above other elements */
-}
-
-/* Modal Content */
-.modal-content {
-    background: white;
-    padding: 20px;
-    width: 90%;
-    max-width: 800px;
-    border-radius: 8px;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
-    max-height: 90vh;
-    overflow-y: auto; /* Allows scrolling inside modal */
-    z-index: 100; /* Ensures modal is on top of overlay */
-    position: relative;
-}
 @layer base {
   :root {
-        --radius: 0.5rem;
+        --radius: 8px;
         color: rgb(33, 33, 33);
     }
 }
@@ -459,5 +411,30 @@ html.lf-cookie-notice-open [data-sonner-toaster][data-y-position='bottom'] {
                 0.75rem +
                 var(--lf-cookie-notice-height, 0px)
         );
+    }
+}
+
+/* LF-100369 E3 — em ecrãs de toque, campos abaixo de 16 px fazem o iOS dar
+   zoom ao focar (o backoffice tem inputs a 14 px e um select a 11 px). Só em
+   `pointer: coarse`: no rato mantém-se o tamanho compacto do backoffice. */
+@media (pointer: coarse) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']),
+    select,
+    textarea {
+        font-size: max(16px, 1em);
+    }
+}
+
+/* LF-100369 D11 — quem pede menos movimento no sistema deixa de ter os
+   deslizes da Sheet, os zooms dos diálogos, o `hover:scale` dos botões e o
+   carrossel de novidades a animar. */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
     }
 }

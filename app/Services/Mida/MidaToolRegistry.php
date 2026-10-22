@@ -176,9 +176,10 @@ class MidaToolRegistry
     private const PROCESS_CLOSING_STAGES = ['Cancelado', 'Descontinuado'];
 
     /**
-     * Financing types accepted by ProcessManagementController::updateFundingDetails().
-     * store() only validates `string`, but offering anything else here would
-     * create a process whose funding card cannot be saved afterwards.
+     * Financing types Mida may create a process with or switch one to. They are
+     * all accepted by ProcessManagementController::updateFundingDetails(); a
+     * back-office-only type (LF-1494, FinancingType::BACK_OFFICE_ONLY) is left
+     * out, and is only re-accepted on the process that already carries it.
      */
     private const FINANCING_TYPES = [
         'Financiamento a 100%', 'Nova Aquisição', 'Transferência',
@@ -387,6 +388,9 @@ class MidaToolRegistry
      */
     private function userMayUse(string $name, array $tool, User $user): bool
     {
+        if ($user->getRoleNames()->contains('Inactive')) {
+            return false;
+        }
         // Para o 3D Designer a lista só estreita, nunca alarga.
         if (VisualDesignerAccess::restricts($user) && ! VisualDesignerAccess::allowsMidaTool($name)) {
             return false;
@@ -396,7 +400,155 @@ class MidaToolRegistry
             return false;
         }
 
-        return $tool['roles'] === '*' || in_array($user->getRoleNames()->first(), $tool['roles'], true);
+        $pageAllowed = match (true) {
+            in_array($name, ['list_processes', 'get_process', 'get_process_pipeline_counts', 'get_process_documents_status', 'get_fine_summary', ...array_keys(self::PROCESS_ARGUMENT), 'create_credit_process'], true) => ProcessManagementAccess::allows($user),
+            in_array($name, ['list_policies', 'get_policy', 'cancel_policy', 'reactivate_policy'], true) => \App\Support\ReviewProposalsAccess::allows($user),
+            in_array($name, ['get_policy_risk_counts', 'list_at_risk_policies', 'search_policy_holder'], true) => MidaNavigation::offersAtRisk($user),
+            in_array($name, ['get_commission_summary', 'list_commission_months', 'list_commission_policies', 'get_debt_and_retention'], true) => MidaNavigation::commissionsRoute($user) !== null,
+            $name === 'get_wallet_status' => MidaNavigation::commissionsRoute($user) !== null,
+            in_array($name, ['list_leads', 'get_leads_pipeline_counts', 'create_lead', ...array_keys(self::LEAD_ARGUMENT)], true) => \App\Support\HomepageNavigationAccess::leadCentre($user),
+            in_array($name, ['start_insurance_proposal', 'list_insurance_types'], true) => (bool) $user->can_access_insurance,
+            default => true,
+        };
+
+        return $pageAllowed && ($tool['roles'] === '*' || in_array($user->getRoleNames()->first(), $tool['roles'], true));
+    }
+
+    public function mayUseTool(string $name, User $user): bool
+    {
+        $tool = $this->catalog()[$name] ?? null;
+
+        return $tool !== null && $this->userMayUse($name, $tool, $user);
+    }
+
+    public function isWriteTool(string $name): bool
+    {
+        return in_array($name, self::WRITE_TOOLS, true);
+    }
+
+    public function executeForChat(string $name, #[\SensitiveParameter] array $args, User $user): array
+    {
+        $store = app(MidaFragmentStore::class);
+        // Lead mutations can also read a converted process. Capture that origin
+        // before the tool runs, exactly as for direct process arguments.
+        $beforeIds = $this->isWriteTool($name)
+            ? self::proposalsTouched($name, $args, ['ok' => true, 'content' => '{}']) : [];
+        $before = $beforeIds !== [] ? $store->snapshot($beforeIds, $user) : [];
+        $manualBefore = $name === 'search_user_manual' ? app(MidaToolEvidence::class)->manualStamp() : null;
+        $result = $this->execute($name, $args, $user);
+        if (! ($result['ok'] ?? false)) {
+            return $result;
+        }
+        if ($manualBefore !== null && ! hash_equals($manualBefore, app(MidaToolEvidence::class)->manualStamp())) {
+            throw new \RuntimeException('O contexto da Mida deixou de estar disponível.');
+        }
+        if ($this->isWriteTool($name)) {
+            $ids = self::proposalsTouched($name, $args, $result);
+            $created = in_array($name, self::PROCESS_RESULT, true) ? $store->snapshot($ids, $user) : [];
+            foreach ($ids as $sourceId) {
+                $result['process_versions'][$sourceId] = $before[$sourceId] ?? $created[$sourceId] ?? 0;
+            }
+        }
+        if (in_array($name, ['list_leads', 'list_notifications'], true)) {
+            $decoded = json_decode($result['content'], true);
+            $key = $name === 'list_leads' ? 'leads' : 'notifications';
+            $result['tool_evidence'] = [];
+            $result['row_evidence'] = [];
+            foreach ($decoded[$key] ?? [] as $row) {
+                $one = $result;
+                $one['content'] = json_encode([$key => [$row]], JSON_THROW_ON_ERROR);
+                if ($name === 'list_leads') {
+                    $one['process_links'] = array_intersect_key($result['process_links'] ?? [], [$row['id'] => true]);
+                }
+                $receipt = app(MidaToolEvidence::class)->captureRow($name, $row, self::proposalsTouched($name, [], $one), $user);
+                $result['row_evidence'][(string) $row['id']] = $receipt;
+                $result['tool_evidence'][] = $receipt;
+            }
+
+            return $result;
+        }
+        $receipt = app(MidaToolEvidence::class)->capture($name, $args, $result, $user, $manualBefore);
+        if ($receipt !== null) {
+            $result['tool_evidence'] = $receipt;
+        }
+
+        return $result;
+    }
+
+    /** Record anchors for successful mutations; receipts never repeat a write. */
+    public function evidenceRecord(string $name, array $args, array $result, User $user): ?array
+    {
+        $kind = null;
+        $id = 0;
+        if (isset(self::PROCESS_ARGUMENT[$name]) || in_array($name, self::PROCESS_RESULT, true)) {
+            $kind = 'process';
+            $id = (int) ($result['process_id'] ?? $args[self::PROCESS_ARGUMENT[$name] ?? 'process_id'] ?? 0);
+        } elseif (isset(self::LEAD_ARGUMENT[$name]) || $name === 'create_lead') {
+            $kind = 'lead';
+            $id = (int) ($result['lead_id'] ?? $args['lead_id'] ?? 0);
+        } elseif (in_array($name, ['cancel_policy', 'reactivate_policy'], true)) {
+            $kind = 'policy';
+            $id = (int) ($args['policy_id'] ?? $args['id'] ?? 0);
+        }
+        if (! $kind || ! $id) {
+            return null;
+        }
+        $row = $this->evidenceRow($kind, $id, $user);
+
+        return ['kind' => $kind, 'id' => $id, 'digest' => hash('sha256', json_encode($row, JSON_THROW_ON_ERROR))];
+    }
+
+    public function evidenceRecordValid(array $record, User $user): bool
+    {
+        $row = $this->evidenceRow($record['kind'], (int) $record['id'], $user);
+
+        return $row !== null && hash_equals($record['digest'], hash('sha256', json_encode($row, JSON_THROW_ON_ERROR)));
+    }
+
+    private function evidenceRow(string $kind, int $id, User $user): ?array
+    {
+        $model = match ($kind) {
+            'process' => $this->processLookupQuery($user)->where('stage', '!=', 'Recusado RGPD')->find($id),
+            'lead' => $this->visibleLeadsQuery($user)->find($id),
+            'policy' => $this->visiblePolicy($id, $user),
+            default => null,
+        };
+
+        return $model?->getAttributes();
+    }
+
+    /** Revalidate only the authorised row that actually supplied a fragment. */
+    public function evidenceReadRow(string $tool, string $id, User $user): ?array
+    {
+        if (! $this->mayUseTool($tool, $user)) {
+            return null;
+        }
+        if ($tool === 'list_leads') {
+            $lead = $this->visibleLeadsQuery($user)->with(['assignedConsultant:id,name', 'owner:id,name'])->find((int) $id);
+
+            return $lead ? $this->leadReadRow($lead) : null;
+        }
+        if ($tool === 'list_notifications') {
+            $notification = $user->notifications()->find($id);
+
+            return $notification ? $this->notificationReadRow($notification) : null;
+        }
+
+        return null;
+    }
+
+    private function leadReadRow(Lead $lead): array
+    {
+        return ['id' => $lead->id, 'name' => $lead->name, 'phone' => $lead->phone, 'email' => $lead->email,
+            'status' => $lead->status, 'interest' => $lead->interest, 'source' => Lead::normaliseSource($lead->source),
+            'assigned_to' => optional($lead->assignedConsultant)->name, 'owner' => optional($lead->owner)->name,
+            'last_contacted_at' => optional($lead->last_contacted_at)->toDateString(), 'created_at' => optional($lead->created_at)->toDateString()];
+    }
+
+    private function notificationReadRow($notification): array
+    {
+        return ['id' => $notification->id, 'type' => class_basename($notification->type), 'data' => $notification->data,
+            'read' => $notification->read_at !== null, 'created_at' => optional($notification->created_at)->toDateTimeString()];
     }
 
     /**
@@ -608,7 +760,9 @@ class MidaToolRegistry
 
         $total = (clone $query)->count();
         $limit = min(max((int) ($args['limit'] ?? 20), 1), 50);
-        $rows = $query->orderByDesc('updated_at')->limit($limit)->get();
+        $discovered = (clone $query)->orderByDesc('updated_at')->limit($limit)->get(['id']);
+        $versions = $discovered->isEmpty() ? [] : app(MidaFragmentStore::class)->snapshot($discovered->modelKeys(), $user);
+        $rows = (clone $query)->whereKey($discovered->modelKeys())->orderByDesc('updated_at')->limit($limit)->get();
 
         $userNames = $this->userNameMap($rows);
 
@@ -626,12 +780,26 @@ class MidaToolRegistry
             'updated_at' => optional($p->updated_at)->toDateString(),
         ])->values();
 
-        return $this->ok(['returned' => $data->count(), 'total_matching' => $total, 'processes' => $data]);
+        $processVersions = [];
+        foreach ($rows as $row) {
+            $processVersions[$row->id] = $versions[$row->id] ?? 0;
+        }
+
+        return $this->ok(['returned' => $data->count(), 'total_matching' => $total, 'processes' => $data])
+            + ['process_versions' => $processVersions];
     }
 
     private function getProcess(array $args, User $user): array
     {
         $proposal = $this->processFromArgs($args, 'id', fn () => $this->processLookupQuery($user));
+        if (! $proposal) {
+            return $this->fail('Processo não encontrado ou sem acesso.');
+        }
+
+        $versions = app(MidaFragmentStore::class)->snapshot([$proposal->id], $user);
+        // Resolve the identity first, then capture its fence before reading the
+        // payload. Never bless bytes loaded before an erasure with a new token.
+        $proposal = $this->processLookupQuery($user)->find($proposal->id);
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -660,7 +828,7 @@ class MidaToolRegistry
             'assigned_to' => $names[$proposal->assigned_id] ?? null,
             'created_at' => optional($proposal->created_at)->toDateTimeString(),
             'recent_notes' => $notes,
-        ]);
+        ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
     }
 
     private function listPolicies(array $args, User $user): array
@@ -703,22 +871,29 @@ class MidaToolRegistry
             $q = $user->unreadNotifications();
         }
 
-        $rows = $q->latest()->limit($limit)->get()->map(fn ($n) => [
-            'id' => $n->id,
-            'type' => class_basename($n->type),
-            'data' => $n->data,
-            'read' => $n->read_at !== null,
-            'created_at' => optional($n->created_at)->toDateTimeString(),
-        ]);
+        // Discovery bytes are discarded: sources must be fenced before the
+        // second read supplies notification data to the model.
+        $discovered = (clone $q)->latest()->limit($limit)->get(['id', 'data']);
+        $discoveredSources = self::proposalsTouched('list_notifications', [], $this->ok([
+            'notifications' => $discovered->map(fn ($n) => ['data' => $n->data])->all(),
+        ]));
+        $versions = $discoveredSources === [] ? [] : app(MidaFragmentStore::class)->snapshot($discoveredSources, $user);
+        $rows = (clone $q)->whereIn('id', $discovered->modelKeys())->latest()->limit($limit)->get()->map(fn ($n) => $this->notificationReadRow($n));
 
         // Return the TRUE totals (not just the page size) so the model reports
         // accurate counts even when more notifications exist than the limit.
-        return $this->ok([
+        $result = $this->ok([
             'returned' => $rows->count(),
             'total_unread' => $user->unreadNotifications()->count(),
             'total' => $user->notifications()->count(),
             'notifications' => $rows,
         ]);
+        $result['process_versions'] = [];
+        foreach (self::proposalsTouched('list_notifications', [], $result) as $id) {
+            $result['process_versions'][$id] = $versions[$id] ?? 0;
+        }
+
+        return $result;
     }
 
     /**
@@ -1429,6 +1604,12 @@ class MidaToolRegistry
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
 
+        $versions = app(MidaFragmentStore::class)->snapshot([$proposal->id], $user);
+        $proposal = $this->visibleProposalsQuery($user)->find($proposal->id);
+        if (! $proposal) {
+            return $this->fail('Processo não encontrado ou sem acesso.');
+        }
+
         $extractions = FineExtraction::where('proposal_id', $proposal->id)
             ->whereNotIn('status', [FineExtraction::STATUS_CANCELLED, FineExtraction::STATUS_ABANDONED])
             ->orderBy('scenario_index')->orderByDesc('id')
@@ -1441,7 +1622,7 @@ class MidaToolRegistry
                 'returned' => 0,
                 'extractions' => [],
                 'note' => 'Este processo ainda não tem FINE extraída.',
-            ]);
+            ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
         }
 
         $fields = ['tipo_cenario', 'montante_credito', 'prazo_meses', 'tipo_taxa', 'spread', 'tan', 'prestacao'];
@@ -1469,7 +1650,7 @@ class MidaToolRegistry
             'returned' => $data->count(),
             'extractions' => $data,
             'note' => 'Valores extraídos automaticamente da FINE — são uma sugestão, confirmados pelo gestor de crédito antes de irem para o mapa.',
-        ]);
+        ]) + ['process_versions' => [$proposal->id => $versions[$proposal->id] ?? 0]];
     }
 
     // ------------------------------------------------------------ READ: LEADS --
@@ -1496,24 +1677,21 @@ class MidaToolRegistry
         $total = (clone $query)->count();
         $limit = min(max((int) ($args['limit'] ?? 15), 1), 40);
 
-        $records = $query->with(['assignedConsultant:id,name', 'owner:id,name'])
+        $discovered = (clone $query)->orderByDesc('updated_at')->limit($limit)->get(['id', 'proposal_id']);
+        $discoveredSources = $discovered->pluck('proposal_id')->filter()->map(fn ($id) => (int) $id)->unique()->all();
+        $versions = $discoveredSources === [] ? [] : app(MidaFragmentStore::class)->snapshot($discoveredSources, $user);
+        $records = (clone $query)->whereKey($discovered->modelKeys())->with(['assignedConsultant:id,name', 'owner:id,name'])
             ->orderByDesc('updated_at')->limit($limit)->get();
-        $rows = $records->map(fn (Lead $l) => [
-            'id' => $l->id,
-            'name' => $l->name,
-            'phone' => $l->phone,
-            'email' => $l->email,
-            'status' => $l->status,
-            'interest' => $l->interest,
-            'source' => Lead::normaliseSource($l->source),
-            'assigned_to' => optional($l->assignedConsultant)->name,
-            'owner' => optional($l->owner)->name,
-            'last_contacted_at' => optional($l->last_contacted_at)->toDateString(),
-            'created_at' => optional($l->created_at)->toDateString(),
-        ])->values();
+        $rows = $records->map(fn (Lead $lead) => $this->leadReadRow($lead))->values();
 
-        return $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows])
+        $result = $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows])
             + ['process_links' => $records->pluck('proposal_id', 'id')->all()];
+        $result['process_versions'] = [];
+        foreach (self::proposalsTouched('list_leads', [], $result) as $id) {
+            $result['process_versions'][$id] = $versions[$id] ?? 0;
+        }
+
+        return $result;
     }
 
     /** Lead counts per pipeline stage, within the caller's scope. */
@@ -2439,7 +2617,10 @@ class MidaToolRegistry
         $args['financing_type'] = $args['financing_type'] ?? ($details->financing_type ?? null);
 
         if ($form = $this->collectFields('update_process_funding_details', [
-            'financing_type' => ['label' => 'Tipo de financiamento', 'required' => true, 'type' => 'enum', 'allowed' => self::FINANCING_TYPES],
+            // LF-1494: a company process keeps its own type, which Mida never offers.
+            'financing_type' => ['label' => 'Tipo de financiamento', 'required' => true, 'type' => 'enum', 'allowed' => array_values(array_unique(array_filter(
+                [...self::FINANCING_TYPES, $details->financing_type ?? null]
+            )))],
             'down_payment' => ['label' => 'Valor de entrada (€)', 'type' => 'number'],
             'loan_capital' => ['label' => 'Capital de empréstimo (€)', 'type' => 'number'],
             'acquisition_value' => ['label' => 'Valor de aquisição (€)', 'type' => 'number'],
@@ -2528,12 +2709,17 @@ class MidaToolRegistry
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
 
+        // LF-1494: on a company process the person added is a managing partner.
+        $proposal->loadProposalDetails();
+        $isCompany = \App\Support\FinancingType::isCompany($proposal->proposalDetails?->financing_type);
+        $who = $isCompany ? 'sócio-gerente' : '2.º titular';
+
         if ($form = $this->collectFields('add_process_account_holder', [
-            'name' => ['label' => 'Nome completo do 2.º titular', 'required' => true],
-            'email' => ['label' => 'Email do 2.º titular', 'required' => true, 'hint' => 'É para aqui que segue o pedido de RGPD.'],
-            'phone' => ['label' => 'Telefone do 2.º titular', 'required' => true],
-            'birth_date' => ['label' => 'Data de nascimento do 2.º titular', 'required' => true, 'type' => 'date'],
-            'nif' => ['label' => 'NIF do 2.º titular', 'type' => 'string', 'hint' => '9 dígitos, opcional.'],
+            'name' => ['label' => "Nome completo do {$who}", 'required' => true],
+            'email' => ['label' => "Email do {$who}", 'required' => true, 'hint' => 'É para aqui que segue o pedido de RGPD.'],
+            'phone' => ['label' => "Telefone do {$who}", 'required' => true],
+            'birth_date' => ['label' => "Data de nascimento do {$who}", 'required' => true, 'type' => 'date'],
+            'nif' => ['label' => "NIF do {$who}", 'type' => 'string', 'hint' => '9 dígitos, opcional.'],
         ], $args)) {
             return $form;
         }
@@ -2548,14 +2734,14 @@ class MidaToolRegistry
 
         if ($this->isDryRun($args)) {
             return $this->preview('add_process_account_holder', [
-                'ação' => 'ACRESCENTAR um 2.º titular a um processo já a decorrer',
+                'ação' => "ACRESCENTAR um {$who} a um processo já a decorrer",
                 'process' => $proposal->number ?? $proposal->id,
                 'etapa_atual' => $proposal->stage,
-                'titular' => $payload['name'],
+                $isCompany ? 'sócio-gerente' : 'titular' => $payload['name'],
                 'email' => $payload['email'],
                 'atenção' => 'Ao confirmar é enviado de imediato um pedido de consentimento RGPD por email a '
-                    .$payload['name'].', e o processo PODE RECUAR para «RGPD enviado» à espera dessa assinatura '
-                    .'(a documentação já validada do 1.º titular mantém-se). O email não pode ser desfeito.',
+                    .$payload['name'].', e o processo PODE RECUAR para «RGPD enviado» à espera dessa assinatura'
+                    .($isCompany ? '.' : ' (a documentação já validada do 1.º titular mantém-se).').' O email não pode ser desfeito.',
             ]);
         }
 
@@ -2641,6 +2827,10 @@ class MidaToolRegistry
     /** Only the added case-manager lookup uses the platform's assignment scope. */
     public function canReadProcess(User $user, int $processId): bool
     {
+        if (! ProcessManagementAccess::allows($user) || ! $this->userMayUse('get_process', $this->catalog()['get_process'], $user)) {
+            return false;
+        }
+
         return $this->processLookupQuery($user)->whereKey($processId)
             ->where('stage', '!=', 'Recusado RGPD')->exists();
     }
@@ -2648,6 +2838,10 @@ class MidaToolRegistry
     /** The same role/team scope as canReadProcess, resolved once for a history. */
     public function readableProcessIds(User $user, array $processIds): array
     {
+        if (! ProcessManagementAccess::allows($user) || ! $this->userMayUse('get_process', $this->catalog()['get_process'], $user)) {
+            return [];
+        }
+
         return $this->processLookupQuery($user)->whereKey($processIds)
             ->where('stage', '!=', 'Recusado RGPD')->pluck('id')->map(fn ($id) => (int) $id)->all();
     }
@@ -3725,7 +3919,7 @@ class MidaToolRegistry
                 'roles' => self::PROCESS_EDIT_ROLES,
                 'def' => [
                     'name' => 'add_process_account_holder',
-                    'description' => 'Acrescenta um 2.º titular a um processo de crédito já a decorrer. AÇÃO COM EFEITOS FORTES: envia de imediato um pedido de consentimento RGPD por email ao novo titular e o processo pode RECUAR para «RGPD enviado». '
+                    'description' => 'Acrescenta um 2.º titular (ou, num «Crédito Empresarial», mais um sócio-gerente) a um processo de crédito já a decorrer. AÇÃO COM EFEITOS FORTES: envia de imediato um pedido de consentimento RGPD por email ao novo titular e o processo pode RECUAR para «RGPD enviado». '
                         .'Só a gestão de crédito o pode fazer. Se faltarem dados devolve missing_fields — pergunte-os ao utilizador, nunca os invente. '
                         .'ESCRITA: dry_run=true primeiro, dry_run=false após confirmação explícita.',
                     'parameters' => [

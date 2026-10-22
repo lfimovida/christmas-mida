@@ -24,6 +24,7 @@ yarn-error.log
 /.vscode
 # Local throwaway scripts (one-off DB ops, validations against PII data)
 /tmp/
+/.local-validation/
 
 # Vite build output — built inside the Docker image since PR #171
 /public/build
@@ -39,3 +40,14 @@ yarn-error.log
 /playwright-report/
 /test-results/
 /blob-report/
+
+# App móvel (LF-100395): chaves de assinatura nunca entram no repositório
+*.keystore
+*.jks
+*.p12
+*.p8
+*.mobileprovision
+*.key
+*.pem
+*.csr
+*.cer

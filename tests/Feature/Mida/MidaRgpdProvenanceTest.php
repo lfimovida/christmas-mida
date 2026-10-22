@@ -41,6 +41,18 @@ class MidaRgpdProvenanceTest extends TestCase
         return [['withdraw'], ['process.delete'], ['proposal.delete-funding'], ['second-holder']];
     }
 
+    private function rememberedMemory($user): MidaMemory
+    {
+        // Exercise a real, registered write rather than implicitly trusting an
+        // opaque database row on recall. The synthetic name is an erasure anchor.
+        $result = app(\App\Services\Mida\MidaMemoryService::class)->remember(
+            $user, 'working_note', 'Synthetic Holder Alpha prefere manhãs.',
+        );
+        $this->assertTrue($result['ok']);
+
+        return $result['memory'];
+    }
+
     public function test_failed_mida_cleanup_can_retry_with_myisam_consent_rows(): void
     {
         DB::statement('CREATE TEMPORARY TABLE f01_consent_shape LIKE proposal_rgpd_consents');
@@ -232,7 +244,7 @@ class MidaRgpdProvenanceTest extends TestCase
         [$user, $a, $b, $consent, $linked] = $this->scenario();
         $old = $linked->messages()->create(['role' => 'assistant', 'content' => 'OLD_A']);
         DB::table('mida_message_proposals')->insert(['mida_message_id' => $old->id, 'proposal_id' => $a->id]);
-        $memory = MidaMemory::create(['user_id' => $user->id, 'key' => 'working_note', 'value' => 'Synthetic Holder Alpha prefere manhãs.', 'source' => 'stated']);
+        $memory = $this->rememberedMemory($user);
         $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
         $fake = new class(fn () => $this->purgeEndpoint($endpoint, $user, $a, $consent)) implements MidaProvider
         {
@@ -267,7 +279,7 @@ class MidaRgpdProvenanceTest extends TestCase
         [$user, $a, $b, $consent, $linked] = $this->scenario();
         $this->provider($a, $b);
         $partitioned = app(MidaChatService::class)->send($linked, $user, 'MIXED_PROCESSES');
-        $memory = MidaMemory::create(['user_id' => $user->id, 'key' => 'working_note', 'value' => 'Synthetic Holder Alpha prefere manhãs.', 'source' => 'stated']);
+        $memory = $this->rememberedMemory($user);
         $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
         $legacy = $chat->messages()->create(['role' => 'assistant', 'content' => 'LEGACY_OPAQUE_MEMORY_A_B']);
         $fake = new class implements MidaProvider
@@ -305,7 +317,7 @@ class MidaRgpdProvenanceTest extends TestCase
     public function test_memory_history_is_fail_closed_after_durable_revocation_before_cleanup(): void
     {
         [$user, $a, $b, $consent, $chat] = $this->scenario();
-        $memory = MidaMemory::create(['user_id' => $user->id, 'key' => 'working_note', 'value' => 'Synthetic Holder Alpha prefere manhãs.', 'source' => 'stated']);
+        $memory = $this->rememberedMemory($user);
         $store = app(\App\Services\Mida\MidaFragmentStore::class);
         $snapshot = $store->memorySnapshot([['id' => $memory->id, 'key' => $memory->key, 'value' => $memory->value]], $user);
         $answer = $store->legacyTurn($chat, $user, 'PRIVATE_QUESTION', 'UNSCRUBBED_PRIVATE_MEMORY', 1, $snapshot);
@@ -324,7 +336,7 @@ class MidaRgpdProvenanceTest extends TestCase
         DB::statement('CREATE TEMPORARY TABLE mida_messages (id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY, conversation_id BIGINT UNSIGNED NOT NULL, role VARCHAR(32) NOT NULL, content LONGTEXT NULL, content_format VARCHAR(16) NOT NULL DEFAULT "legacy", tokens_used INT NULL, tool_calls LONGTEXT NULL, created_at TIMESTAMP NULL, updated_at TIMESTAMP NULL) ENGINE=MyISAM');
         try {
             [$user, $a, $b, $consent, $chat] = $this->scenario();
-            $memory = MidaMemory::create(['user_id' => $user->id, 'key' => 'working_note', 'value' => 'Synthetic Holder Alpha prefere manhãs.', 'source' => 'stated']);
+            $memory = $this->rememberedMemory($user);
             $store = app(\App\Services\Mida\MidaFragmentStore::class);
             $snapshot = $store->memorySnapshot([['id' => $memory->id, 'key' => $memory->key, 'value' => $memory->value]], $user);
             DB::beginTransaction();
@@ -424,7 +436,7 @@ class MidaRgpdProvenanceTest extends TestCase
         $old = $linked->messages()->create(['role' => 'assistant', 'content' => 'OLD_A']);
         DB::table('mida_message_proposals')->insert(['mida_message_id' => $old->id, 'proposal_id' => $a->id]);
         if ($memorySource) {
-            MidaMemory::create(['user_id' => $user->id, 'key' => 'working_note', 'value' => 'Synthetic Holder Alpha prefere manhãs.', 'source' => 'stated']);
+            $this->rememberedMemory($user);
         }
         $chat = $memorySource ? MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']) : $linked;
         $fake = new class(fn () => $this->purgeEndpoint('withdraw', $user, $a, $consent)) implements MidaProvider

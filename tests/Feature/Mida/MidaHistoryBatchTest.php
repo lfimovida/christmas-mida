@@ -43,8 +43,7 @@ class MidaHistoryBatchTest extends TestCase
         $unbatchedQueries = $this->queries() - $before;
         $before = $this->queries();
         $messages = $chat->messages()->orderBy('id')->get();
-        $store->prepareMessages($messages);
-        $batched = $messages->pluck('content')->all();
+        $batched = $store->readMessages($messages, fn () => $messages->pluck('content')->all());
         $batchedQueries = $this->queries() - $before;
         $this->assertSame($unbatched, $batched);
         $this->assertLessThan(20, $batchedQueries);
@@ -88,13 +87,11 @@ class MidaHistoryBatchTest extends TestCase
             $registry = app(\App\Services\Mida\MidaToolRegistry::class);
             $this->assertSame($registry->canReadProcess($owner, $process->id), in_array($process->id, $registry->readableProcessIds($owner, [$process->id]), true));
         }
-        $store->prepareMessages($messages);
-        $this->assertSame(['PRIVATE_PROCESS', 'Removido'], $messages->pluck('content')->all());
+        $this->assertSame(['PRIVATE_PROCESS', 'Removido'], $store->readMessages($messages, fn () => $messages->pluck('content')->all()));
         \Spatie\Permission\Models\Role::findOrCreate('Inactive', 'web');
         $ceo->syncRoles(['Inactive']);
         $fresh = \App\Models\MidaMessage::whereIn('id', $messages->modelKeys())->orderBy('id')->get();
-        $store->prepareMessages($fresh);
-        $this->assertSame(['Removido', 'Removido'], $fresh->pluck('content')->all());
+        $this->assertSame(['Removido', 'Removido'], $store->readMessages($fresh, fn () => $fresh->pluck('content')->all()));
         // Batched content is a view; authorization does not erase persisted bytes.
         $this->assertSame(['PRIVATE_PROCESS', 'PRIVATE_PROCESS'], DB::table('mida_messages')->whereIn('id', $messages->modelKeys())->orderBy('id')->pluck('content')->all());
     }

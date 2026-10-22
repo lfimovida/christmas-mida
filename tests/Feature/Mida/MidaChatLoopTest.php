@@ -65,6 +65,9 @@ class MidaChatLoopTest extends TestCase
             '2026_06_07_000002_create_mida_messages_table.php',
             // LF-100199: o MidaChatService liga cada turno ao processo que tocou.
             '2026_09_11_100100_create_mida_message_proposals_table.php',
+            // LF-100512: o mapa da plataforma no prompt lê quem abre as
+            // reuniões da Mida (mida_meetings_access_roles; sem linha = só CEO).
+            '2025_12_18_190000_create_general_settings_table.php',
         ] as $migration) {
             (require database_path('migrations/' . $migration))->up();
         }
@@ -310,7 +313,9 @@ class MidaChatLoopTest extends TestCase
     public function test_a_privileged_role_is_offered_more_than_a_consultant(): void
     {
         $this->provider->willAnswer('...');
-        $this->service()->send($this->conversation(), $this->user('CEO'), 'olá');
+        $user = $this->user('CEO');
+        $user->can_access_insurance = true;
+        $this->service()->send($this->conversation(), $user, 'olá');
         $ceo = $this->provider->offeredTools();
 
         $this->assertContains('cancel_policy', $ceo);

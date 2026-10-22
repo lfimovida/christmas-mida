@@ -2,6 +2,7 @@ import React from "react";
 import { router } from "@inertiajs/react";
 import MonthSelect from "@/Components/Dashboard/MonthSelect";
 import CardSingle from "./CardSingle";
+import { unpadCount } from "@/lib/formatPt";
 
 const MONTHS = { JAN: 1, FEV: 2, MAR: 3, ABR: 4, MAI: 5, JUN: 6, JUL: 7, AGO: 8, SET: 9, OUT: 10, NOV: 11, DEZ: 12 };
 
@@ -43,13 +44,17 @@ export default function ContractsDashboard({ resultados }) {
     };
 
     return (
-        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-2xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
             {/* Contratos - Por cargo e Mediadores */}
             <div className="flex flex-col xl:flex-row justify-between gap-6 sm:gap-8">
                 <div className="w-full xl:w-1/2 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <span className="font-black text-lg sm:text-xl text-primary">Contratos - Por cargo</span>
                     </div>
+                    {/* LF-100369 D8 — grelha vazia = «sem dados», não um título sozinho. */}
+                    {porcargo.length === 0 && (
+                        <p className="text-sm text-neutral-700">Sem dados no período selecionado.</p>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                         {porcargo.map((item) => (
                             <CardSingle
@@ -66,6 +71,10 @@ export default function ContractsDashboard({ resultados }) {
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
                         <span className="font-black text-lg sm:text-xl text-primary">Contratos - Mediadores</span>
                     </div>
+                    {/* LF-100369 D8 — grelha vazia = «sem dados», não um título sozinho. */}
+                    {mediadores.length === 0 && (
+                        <p className="text-sm text-neutral-700">Sem dados no período selecionado.</p>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
                         {mediadores.map((item) => (
                             <CardSingle
@@ -87,9 +96,13 @@ export default function ContractsDashboard({ resultados }) {
                         <span className="font-black text-lg sm:text-xl text-primary">Emissões na Real Vida Seguros</span>
                         <MonthSelect onRangeSelect={selectEmissoesMonth} value={emissoesMonthLabel} />
                     </div>
+                    {/* LF-100369 D8 — grelha vazia = «sem dados», não um título sozinho. */}
+                    {emissoes.length === 0 && (
+                        <p className="text-sm text-neutral-700">Sem dados no período selecionado.</p>
+                    )}
                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 flex-1">
                         {emissoes.map((item, index) => (
-                            <CardSingle key={index} title={item.label} value={item.value} />
+                            <CardSingle key={index} title={item.label} value={unpadCount(item.value)} />
                         ))}
                     </div>
                 </div>

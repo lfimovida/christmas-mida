@@ -231,7 +231,7 @@ class BankChoiceController extends Controller
             ? ($chosenScenario['type_label'] ?? $chosenScenario['name'] ?? null)
             : null;
 
-        DB::transaction(function () use ($proposal, $bankName, $request, $chosenIndex, $scenarioLabel) {
+        DB::transaction(function () use ($proposal, $bankName, $request, $chosenIndex, $chosenScenario, $scenarioLabel) {
             // A guarda acima — e o TERMINAL_STAGES — são leituras feitas antes de
             // qualquer bloqueio: a retirada pode terminar entre elas e esta
             // escrita, e o `withdraw()` só muda a etapa no fim da sua transação.
@@ -247,6 +247,12 @@ class BankChoiceController extends Controller
             // Which scenario the client actually chose (may differ from the tab
             // the GC sent — bank_choice_scenario_index keeps that meaning).
             $proposal->bank_selected_scenario_index = $chosenIndex;
+            // LF-1109: the index is a position the autosave renumbers; the
+            // fingerprint lets the detail page tell the same scenario from
+            // whatever later took its place.
+            $proposal->bank_selected_scenario_fingerprint = $chosenScenario
+                ? SimulationMapService::scenarioFingerprint($chosenScenario)
+                : null;
             // The client's own confirmation is the platform event that moves the
             // process to "Banco Selecionado" — only forward, never a regression.
             $advanced = in_array($proposal->stage, self::ADVANCE_FROM, true);

@@ -53,6 +53,11 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      */
     private array $responseFormatRejected = [];
 
+    private ?float $turnDeadline = null;
+
+    /** @var Closure(): void|null */
+    private ?Closure $assertTurnActive = null;
+
     /**
      * @param  int|null  $maxTokens  Limite de tokens da RESPOSTA para esta instância.
      *                               null = o da Mida (`services.mida.max_tokens`, MIDA_MAX_TOKENS, 2048).
@@ -98,6 +103,16 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         return 'azure';
     }
 
+    /** Keep the shared provider and its non-Mida consumers free of turn state. */
+    public function withTurnBudget(float $deadline, Closure $assertActive): self
+    {
+        $provider = clone $this;
+        $provider->turnDeadline = $deadline;
+        $provider->assertTurnActive = $assertActive;
+
+        return $provider;
+    }
+
     public function chat(#[SensitiveParameter] array $messages, #[SensitiveParameter] array $tools = []): array
     {
         $response = $this->send($this->payload($messages, $tools), streaming: false);
@@ -130,7 +145,14 @@ class AzureOpenAIProvider implements MidaStreamingProvider
 
         $response = $this->send($payload, streaming: true);
 
-        return $this->consume($response->toPsrResponse()->getBody(), $onDelta);
+        $body = $response->toPsrResponse()->getBody();
+        try {
+            return $this->consume($body, $onDelta);
+        } finally {
+            // In particular, close immediately when privacy validation rejects
+            // an emission, rather than leaving Azure generating an unused turn.
+            $body->close();
+        }
     }
 
     // ------------------------------------------------------------ internals --
@@ -151,16 +173,35 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         $rateLimitedAttempts = 0;
         $waited = 0.0;
         while (true) {
+            $this->assertActive();
             try {
                 $request = Http::withHeaders($this->headers());
                 if ($streaming) {
                     $request = $request->withOptions(['stream' => true]);
                 }
-                $response = $request->timeout($streaming ? 120 : ($this->requestTimeoutSeconds ?? 60))->post($this->url(), $payload);
+                $timeout = $streaming ? 120 : ($this->requestTimeoutSeconds ?? 60);
+                if ($this->turnDeadline !== null) {
+                    $remaining = $this->remainingSeconds();
+                    $timeout = min($timeout, $remaining);
+                    $request = $request->withOptions([
+                        'connect_timeout' => min(10.0, $remaining),
+                        'read_timeout' => min((float) $timeout, $remaining),
+                        'progress' => function (...$unused): void {
+                            $this->assertActive();
+                        },
+                    ]);
+                }
+                $response = $request->timeout($timeout)->post($this->url(), $payload);
             } catch (ConnectionException $e) {
                 Log::error('Mida Azure OpenAI connection failed', ['error_class' => $e::class, 'streaming' => $streaming]);
 
                 throw new RuntimeException(self::UNREACHABLE_MESSAGE);
+            }
+            try {
+                $this->assertActive();
+            } catch (\Throwable $e) {
+                $response->toPsrResponse()->getBody()->close();
+                throw $e;
             }
 
             // An error body on a streaming request is a normal JSON body; the
@@ -173,6 +214,9 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                 $this->responseFormatRejected[$formatKey] = true;
                 // Revisão L-3: o pedido recusado conta para o máximo de pedidos.
                 $rateLimitedAttempts++;
+                if ($this->turnDeadline !== null) {
+                    $response->toPsrResponse()->getBody()->close();
+                }
 
                 continue;
             }
@@ -189,7 +233,10 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                                 'waited_s' => round($waited, 1),
                             ]);
                         }
-                        ($this->sleeper)($wait);
+                        if ($this->turnDeadline !== null) {
+                            $response->toPsrResponse()->getBody()->close();
+                        }
+                        $this->wait($wait);
                         $waited += $wait;
 
                         continue;
@@ -203,6 +250,47 @@ class AzureOpenAIProvider implements MidaStreamingProvider
 
             return $response;
         }
+    }
+
+    private function remainingSeconds(): float
+    {
+        $remaining = ($this->turnDeadline ?? INF) - microtime(true);
+        if ($remaining <= 0) {
+            throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
+        }
+
+        return $remaining;
+    }
+
+    private function assertActive(): void
+    {
+        if ($this->turnDeadline === null) {
+            return;
+        }
+        $this->remainingSeconds();
+        ($this->assertTurnActive)();
+        $this->remainingSeconds();
+    }
+
+    private function wait(float $seconds): void
+    {
+        if ($this->turnDeadline === null) {
+            ($this->sleeper)($seconds);
+
+            return;
+        }
+        $this->assertActive();
+        if ($seconds >= $this->remainingSeconds()) {
+            throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
+        }
+        // A client disconnect or source revocation must also stop a retry wait.
+        while ($seconds > 0) {
+            $this->assertActive();
+            $slice = min(0.1, $seconds);
+            ($this->sleeper)($slice);
+            $seconds -= $slice;
+        }
+        $this->assertActive();
     }
 
     private function config(): array
@@ -379,7 +467,9 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         $toolCalls = [];
 
         while (! $body->eof()) {
+            $this->assertActive();
             $chunk = $body->read(8192);
+            $this->assertActive();
             if ($chunk === '') {
                 continue;
             }
@@ -390,6 +480,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
             // `data:` line per frame, so splitting on newlines is enough and
             // avoids holding a frame back waiting for its terminator.
             while (($newline = strpos($buffer, "\n")) !== false) {
+                $this->assertActive();
                 $line = trim(substr($buffer, 0, $newline));
                 $buffer = substr($buffer, $newline + 1);
 

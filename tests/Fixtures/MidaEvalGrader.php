@@ -62,7 +62,7 @@ class MidaEvalGrader
             }
         };
 
-        $user->forceFill(['id' => 1, 'name' => $name, 'email' => 'eval@lfseguros.test']);
+        $user->forceFill(['id' => 1, 'name' => $name, 'email' => 'eval@lfseguros.test', 'can_access_insurance' => true]);
         $user->fakeRole = $role;
 
         return $user;

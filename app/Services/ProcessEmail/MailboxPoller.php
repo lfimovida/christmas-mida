@@ -46,6 +46,18 @@ use Illuminate\Support\Facades\Log;
  *    pelo fail2ban do servidor) e a gestora é avisada uma vez (Definições de
  *    Email → mailbox_connection_failed). Volta a ler quando ela voltar a
  *    ligar a caixa.
+ *    LF-100519 (the mail host bans the IP after 5 failed logins in an hour):
+ *    LF-100521: ONE refusal and the mailbox stops (MailLoginGuard allows each
+ *    account 1 refusal an hour, so a second try would wait the hour anyway,
+ *    and a stale mailbox keeps one of the managers' two slots, never both); rows
+ *    with the SAME address (DEV's test mailbox linked to the whole team) are
+ *    one account on the server and share the count: one refusal counts for
+ *    all of them and they stop together. Reading resumes only when the
+ *    mailbox is linked again with ANOTHER password.
+ *  - Host, or this address on it (LF-100521), at its hourly cap of refused
+ *    logins (MailLoginGuard, THROTTLED):
+ *    the login is not even tried; the mailbox waits for the window and
+ *    counts nothing.
  *  - Palavra-passe que já não se decifra (APP_KEY rodada sem reencriptar):
  *    `auth_failed` logo, com o mesmo aviso — só ela pode resolver.
  *  - Rede, TLS, servidor em baixo: nova tentativa com espera crescente até
@@ -56,9 +68,11 @@ use Illuminate\Support\Facades\Log;
  */
 class MailboxPoller
 {
-    public const AUTH_BACKOFF_MINUTES = [10, 30];
+    /** Only used if MAX_AUTH_FAILURES goes back above 1 (LF-100519 had 2: a second attempt after half an hour). */
+    public const AUTH_BACKOFF_MINUTES = [30];
 
-    public const MAX_AUTH_FAILURES = 3;
+    /** LF-100521: one refused login stops the mailbox (LF-100519 had 2). */
+    public const MAX_AUTH_FAILURES = 1;
 
     public const CONNECTION_BACKOFF_MINUTES = [5, 15, 30, 60];
 
@@ -151,12 +165,19 @@ class MailboxPoller
         // caixa é desligada (a linha, e a palavra-passe, apagadas); os emails
         // já ligados a processos ficam.
         $owner = $mailbox->user;
-        if (! $owner || ! ProcessEmailAccess::canUseMailbox($owner)) {
+        if (! $owner || ! ProcessEmailAccess::eligible($owner)) {
             Log::info('Caixa de email desligada: a dona já não usa o email dos processos', ['mailbox_id' => $mailbox->id]);
             $mailbox->delete();
             // A cópia da caixa dela (os emails sem processo) vai com a caixa.
             MailboxRetention::forgetMailbox((int) $mailbox->user_id);
 
+            return null;
+        }
+
+        // LF-100454: o cargo dela saiu de «Quem vê a caixa de email»
+        // (Definições). Esconder não é perder o acesso: a caixa e a credencial
+        // ficam, mas não se lê nada enquanto ela não a pode ver.
+        if (! ProcessEmailAccess::roleVisible($owner)) {
             return null;
         }
 
@@ -181,6 +202,8 @@ class MailboxPoller
         } catch (MailboxException $e) {
             if ($e->isAuth()) {
                 $this->authFailure($mailbox, $e->kind);
+            } elseif ($e->kind === MailboxException::THROTTLED) {
+                $this->throttled($mailbox);
             } else {
                 $this->connectionFailure($mailbox, $e->kind);
             }
@@ -541,32 +564,66 @@ class MailboxPoller
 
     private function authFailure(UserMailbox $mailbox, string $kind): void
     {
-        $previousAuth = in_array($mailbox->last_error_code, [MailboxException::AUTH, MailboxException::CREDENTIAL], true)
-            ? (int) $mailbox->consecutive_failures
-            : 0;
+        // LF-100519: a password that no longer decrypts is this row's problem;
+        // a password the SERVER refused is the address's problem, and every
+        // row with that address (same account on the server) shares the count
+        // and stops together.
+        $rows = $kind === MailboxException::CREDENTIAL
+            ? collect([$mailbox])
+            : UserMailbox::with('user')->whereRaw('LOWER(email) = ?', [mb_strtolower((string) $mailbox->email)])->get();
+
+        $previousAuth = (int) $rows->max(fn (UserMailbox $row): int => in_array($row->last_error_code, [MailboxException::AUTH, MailboxException::CREDENTIAL], true)
+            ? (int) $row->consecutive_failures
+            : 0);
         $failures = $previousAuth + 1;
         $givesUp = $kind === MailboxException::CREDENTIAL || $failures >= self::MAX_AUTH_FAILURES;
 
-        $mailbox->forceFill([
-            'status'               => $givesUp ? UserMailbox::STATUS_AUTH_FAILED : UserMailbox::STATUS_ACTIVE,
-            'consecutive_failures' => $failures,
-            'last_error_code'      => $kind,
-            'last_error_at'        => now(),
-            'last_polled_at'       => now(),
-            'next_poll_at'         => $givesUp
-                ? null
-                : now()->addMinutes(self::AUTH_BACKOFF_MINUTES[min($failures, count(self::AUTH_BACKOFF_MINUTES)) - 1]),
-        ])->save();
+        foreach ($rows as $row) {
+            $row->forceFill([
+                'status'               => $givesUp ? UserMailbox::STATUS_AUTH_FAILED : UserMailbox::STATUS_ACTIVE,
+                'consecutive_failures' => $failures,
+                'last_error_code'      => $kind,
+                'last_error_at'        => now(),
+                'last_polled_at'       => now(),
+                'next_poll_at'         => $givesUp
+                    ? null
+                    : now()->addMinutes(self::AUTH_BACKOFF_MINUTES[min($failures, count(self::AUTH_BACKOFF_MINUTES)) - 1]),
+            ])->save();
+        }
 
         Log::warning('Caixa de email recusou as credenciais', [
-            'mailbox_id' => $mailbox->id,
-            'failures'   => $failures,
-            'gives_up'   => $givesUp,
+            'mailbox_id'  => $mailbox->id,
+            'mailbox_ids' => $rows->pluck('id')->all(),
+            'failures'    => $failures,
+            'gives_up'    => $givesUp,
+            'next_poll_at' => $givesUp ? null : now()->addMinutes(self::AUTH_BACKOFF_MINUTES[min($failures, count(self::AUTH_BACKOFF_MINUTES)) - 1])->toIso8601String(),
         ]);
 
-        if ($givesUp && $mailbox->alerted_at === null) {
-            $this->alertOwner($mailbox);
+        if ($givesUp) {
+            foreach ($rows as $row) {
+                if ($row->alerted_at === null) {
+                    $this->alertOwner($row);
+                }
+            }
         }
+    }
+
+    /**
+     * LF-100519: the host is at its hourly cap of refused logins; nothing was
+     * tried. Wait for the window, keep the refusal count as it is.
+     */
+    private function throttled(UserMailbox $mailbox): void
+    {
+        $until = \App\Support\MailLoginGuard::nextAttemptAt((string) config('process_email.imap.host'), (string) $mailbox->email, \App\Support\MailLoginGuard::POOL_MAILBOXES);
+        $mailbox->forceFill([
+            'last_polled_at' => now(),
+            'next_poll_at'   => $until && $until->isFuture() ? $until->copy()->addMinute() : now()->addMinutes(self::CONNECTION_BACKOFF_MINUTES[0]),
+        ])->save();
+
+        Log::info('Leitura de caixa de email adiada: limite de logins falhados por hora no servidor de email', [
+            'mailbox_id'   => $mailbox->id,
+            'next_poll_at' => $mailbox->next_poll_at?->toIso8601String(),
+        ]);
     }
 
     private function connectionFailure(UserMailbox $mailbox, string $code): void

@@ -15,6 +15,9 @@ import { handleToast } from '@/Components/toast';
 import { makeInertiaExceptionHandler } from './lib/networkError';
 import { installChunkReload, guardPageResolve } from '@/lib/chunkReload';
 import { initLivePageProps, getLivePageProps, subscribeLivePageProps } from '@/lib/livePageProps';
+import { globalFlashToasts } from '@/lib/flashToast';
+import { invalidResponseAction } from '@/lib/inertiaFeedback';
+import AppErrorBoundaryFallback from '@/Components/AppErrorBoundaryFallback';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
@@ -85,6 +88,24 @@ router.on('exception', makeInertiaExceptionHandler({
 
 const appName = import.meta.env.VITE_APP_NAME || 'Grupo L&F';
 
+// LF-100369 D1 — o flash do servidor sai em toast em TODAS as páginas (antes
+// só nas ~36 que o liam; o «não tem permissão» do RoleMiddleware nunca se
+// via). `navigate` dispara também no carregamento inicial. Regras e dedupe em
+// lib/flashToast.globalFlashToasts.
+router.on('navigate', (event) => {
+    globalFlashToasts(event.detail.page).forEach((t) => handleToast(t));
+});
+
+// LF-100369 D5 — o «sem rede» é o tratador do LF-100070, lá em cima.
+// LF-100369 D5 — 500/419 deixam de abrir o iframe cru do Inertia.
+router.on('invalid', (event) => {
+    const action = invalidResponseAction(event.detail.response?.status);
+    if (!action.prevent) return;
+    event.preventDefault();
+    handleToast(action.toast);
+    if (action.reload) setTimeout(() => window.location.reload(), 1500);
+});
+
 createInertiaApp({
     title: (title) => title ? `${appName} - ${title}` : appName,
     resolve: guardPageResolve(
@@ -111,7 +132,10 @@ createInertiaApp({
 
         root.render(
             <QueryClientProvider client={queryClient}>
-                <App {...props} />
+                {/* LF-100369 D2 — uma excepção de render deixava o ecrã em branco. */}
+                <Sentry.ErrorBoundary fallback={<AppErrorBoundaryFallback />}>
+                    <App {...props} />
+                </Sentry.ErrorBoundary>
                 <Toaster />
                 {/* Irmã do <App>, DE PROPÓSITO: é isso que deixa a Mida continuar
                     a falar através de uma navegação Inertia. Os props dela vêm
@@ -123,7 +147,11 @@ createInertiaApp({
 
             ;
     },
+    // Dourado da marca: é a única indicação de carregamento das listas (os
+    // dados vêm por props) e o cinzento #4B5563 dava 2,1:1 sobre o cabeçalho
+    // escuro. showSpinner dá um segundo sinal em ligações lentas (LF-100369).
     progress: {
-        color: '#4B5563',
+        color: '#EAB849',
+        showSpinner: true,
     },
 });

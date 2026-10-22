@@ -9,7 +9,7 @@ export default function Homepage({ auth }) {
         <AuthenticatedLayout
             user={auth.user}
             header={
-                <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                     Dashboard
                 </h2>
             }
@@ -21,9 +21,9 @@ export default function Homepage({ auth }) {
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
                 <section className="flex justify-center">
                     <div className="w-full flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 sm:gap-0">
-                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                        <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                             Página inicial
-                        </span>
+                        </h1>
                         {/* Search box commented out for now */}
                         {/* <div className="w-full sm:w-auto">
                             <SearchInput />
@@ -33,7 +33,7 @@ export default function Homepage({ auth }) {
 
                 <section className="mt-6 sm:mt-8 md:mt-10 py-6 sm:py-8 md:py-10 flex flex-col md:flex-row bg-white rounded-lg">
                     <div className="px-4 sm:px-6 md:px-10 flex flex-col space-y-4 sm:space-y-6 w-full md:w-1/2">
-                        <span className="text-accent text-xs font-normal">
+                        <span className="text-accent-ink text-xs font-normal">
                             #seguros #financiamentos #imobiliaria
                         </span>
                         <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
@@ -54,7 +54,7 @@ export default function Homepage({ auth }) {
                 </section>
 
                 <section className="mt-6 sm:mt-8 md:mt-10 py-6 sm:py-8 md:py-10 flex flex-col items-center bg-white rounded-lg px-4 sm:px-6">
-                    <span className="text-xs font-normal text-accent">
+                    <span className="text-xs font-normal text-accent-ink">
                         Não percas tempo
                     </span>
                     <span className="mt-2 sm:mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary text-center">
@@ -68,7 +68,7 @@ export default function Homepage({ auth }) {
 
                 <section className="mt-6 sm:mt-8 md:mt-10 px-4 sm:px-6 md:px-10 py-6 sm:py-8 md:py-10 flex flex-col md:flex-row gap-4 md:gap-6 bg-white rounded-lg w-full">
                     <div className="flex flex-col space-y-4 sm:space-y-6 w-full md:w-1/3">
-                        <span className="text-accent text-xs font-normal">
+                        <span className="text-accent-ink text-xs font-normal">
                             #jornal #noticias
                         </span>
                         <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase">
@@ -83,7 +83,7 @@ export default function Homepage({ auth }) {
                             href="https://www.facebook.com/groups/570707111381801/"
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-2 rounded-full text-white text-sm sm:text-base font-bold bg-lf-blue uppercase px-4 sm:px-6 py-2 sm:py-3 hover:bg-lf-orange transition-colors"
+                            className="inline-flex items-center gap-2 rounded-full text-white text-sm sm:text-base font-bold bg-primary uppercase px-4 sm:px-6 py-2 sm:py-3 hover:bg-primary-hover transition-colors"
                         >
                             <FaFacebook className="w-5 h-5 sm:w-6 sm:h-6" />
                             Visitar

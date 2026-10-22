@@ -61,6 +61,12 @@ class MidaChatService
             throw new RuntimeException('A conversa já não está disponível.');
         }
 
+        // Keep the authorising identity independent of a caller/provider that
+        // mutates its User instance while a turn is in flight.
+        if (\Illuminate\Support\Facades\DB::connection()->getDriverName() === 'mysql') {
+            $user = $user->fresh(['roles']) ?? throw new RuntimeException('A conversa já não está disponível.');
+        }
+
         $carried = MidaProvenance::carried($conversation, $userText);
         $store = app(MidaFragmentStore::class);
         $snapshots = $carried === [] ? [] : $store->snapshot($carried, $user);
@@ -68,7 +74,7 @@ class MidaChatService
         // choosing a tool instead of merely saying "A abrir…".
         $command = app(MidaNavigation::class)->explicitCommand($userText);
         if ($command !== null) {
-            $question = $carried === [] ? $conversation->messages()->create(['role' => 'user', 'content' => $userText])
+            $question = $carried === [] ? $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []]])
                 : $store->question($conversation, $userText, $user, $carried, $snapshots);
             $this->tools->forConversation($conversation->id);
             $result = $this->tools->execute('navigate_platform', $command, $user);
@@ -78,18 +84,20 @@ class MidaChatService
                 : (json_decode($result['content'], true)['error'] ?? 'Não foi possível abrir essa página.');
             $assistant = $conversation->messages()->create([
                 'role' => 'assistant', 'content' => $content, 'tokens_used' => 0,
+                'tool_calls' => ['memory_ids' => [], 'memory_versions' => []],
             ]);
             $assistant->navigation = $navigation;
             $this->maybeAutoTitle($conversation, $carried === [] ? $userText : 'Consulta de processos');
             if ($emit) {
-                $emit('delta', ['text' => $content]);
+                $store->emitValidated($conversation, $user, [], [], fn () => $emit('delta', ['text' => $content]));
             }
 
             return $assistant;
         }
 
         $memoryVersions = [];
-        $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions, $carried);
+        $toolEvidence = [];
+        $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions, $carried, $toolEvidence);
         $sources = [];
         $memoryNotices = [];
 
@@ -106,23 +114,26 @@ class MidaChatService
         $navigationWasEmitted = false;
         $bufferedDeltas = [];
         $liveDeltas = false;
-        $validateContext = function () use (&$processIds, &$memoryVersions, &$snapshots, $carried, $store, $conversation, $user): void {
+        $validateContext = function () use (&$processIds, &$memoryVersions, &$snapshots, $carried, $store, $conversation, $user, &$toolEvidence): void {
             $versions = [];
             foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
                 $versions[$id] = $snapshots[$id] ?? 0;
             }
-            if ($versions !== [] || $memoryVersions !== []) {
-                // Release the resource locks before calling the provider.
-                $store->emitValidated($conversation, $user, $versions, $memoryVersions, static fn () => null);
-            }
+            // Source-free turns still require a live, unchanged conversation owner.
+            // Release all resource locks before calling the provider.
+            $store->emitValidated($conversation, $user, $versions, $memoryVersions, function () use (&$toolEvidence, $user): void {
+                if (! app(MidaToolEvidence::class)->valid($toolEvidence, $user->fresh(['roles']) ?? $user)) {
+                    throw new RuntimeException('O contexto da Mida deixou de estar disponível.');
+                }
+            });
         };
         // Opaque history is excluded from prompts. Memory-only planning is buffered.
-        $buffer = $emit === null ? null : function (string $event, array $data) use (&$bufferedDeltas, &$processIds, &$memoryVersions, &$snapshots, $carried, $emit, $conversation, $user, &$liveDeltas, $store, $deadline): void {
+        $buffer = $emit === null ? null : function (string $event, array $data) use (&$bufferedDeltas, &$processIds, &$memoryVersions, &$snapshots, $carried, $emit, $conversation, $user, &$liveDeltas, $store, $deadline, &$toolEvidence): void {
             if ($event === 'delta') {
                 $this->assertTurnActive($deadline);
                 // Memory-tool planning text remains buffered until the mutation
                 // has rebuilt the prompt; process-derived deltas use all sources.
-                if ($memoryVersions === [] || $processIds !== [] || $carried !== []) {
+                if ($toolEvidence === [] && ($memoryVersions === [] || $processIds !== [] || $carried !== [])) {
                     $versions = [];
                     foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
                         $versions[$id] = $snapshots[$id] ?? 0;
@@ -143,7 +154,7 @@ class MidaChatService
 
             // Private/history-derived deltas wait for lifecycle validation.
             $validateContext();
-            $response = $this->ask($messages, $toolDefs, $buffer, $user, $conversation, $deadline);
+            $response = $this->ask($messages, $toolDefs, $buffer, $user, $conversation, $deadline, $validateContext);
             $totalTokens += $response['total_tokens'];
 
             $isToolTurn = $response['finish_reason'] === 'tool_calls' && ! empty($response['tool_calls']);
@@ -168,6 +179,10 @@ class MidaChatService
             // the UI is told it started so it can show progress (and Mida can
             // fill the silence) instead of freezing for a second or two.
             foreach ($response['tool_calls'] as $tc) {
+                // The model may return a tool call after its input was revoked.
+                // Validate before any new DB mutation or external search uses
+                // arguments derived from that obsolete private prompt.
+                $validateContext();
                 if ($emit) {
                     $emit('tool', [
                         'name' => MidaToolRegistry::isKnownTool($tc['name']) ? $tc['name'] : 'unknown',
@@ -177,11 +192,12 @@ class MidaChatService
 
                 $args = json_decode($tc['arguments'], true);
                 $memoryContextChanged = false;
-                $runTool = function () use ($tc, $args, $user, $conversation, $userText, $carried, &$messages, &$memoryVersions, &$memoryContextChanged) {
-                    $result = $this->tools->execute($tc['name'], is_array($args) ? $args : [], $user);
+                $runTool = function () use ($tc, $args, $user, $conversation, $userText, $carried, &$messages, &$memoryVersions, &$memoryContextChanged, &$toolEvidence) {
+                    $result = $this->tools->executeForChat($tc['name'], is_array($args) ? $args : [], $user);
+                    $result = MidaProvenance::constrainResult($tc['name'], $result);
                     if ($result['ok'] && in_array($tc['name'], ['remember', 'forget'], true)) {
                         // The old prompt is no longer a valid source after our own mutation.
-                        $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions, $carried);
+                        $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions, $carried, $toolEvidence);
                         $memoryContextChanged = true;
                     }
 
@@ -191,13 +207,19 @@ class MidaChatService
                 foreach ($requiredVersions as $id => $_) {
                     $requiredVersions[$id] = $snapshots[$id] ?? 0;
                 }
-                if ($tc['name'] === 'remember' && $requiredVersions !== []) {
+                if ($tc['name'] === 'remember' && ($requiredVersions !== [] || $toolEvidence !== [])) {
                     // Preferences must not be learned from a prompt containing client/process data.
                     $notice = 'Não guardo memórias a partir de dados de processos. Para guardar uma preferência de trabalho, use uma conversa sem contexto de processos.';
                     $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $notice], JSON_UNESCAPED_UNICODE), 'privacy_notice' => $notice];
                 }
                 $result = ($memoryVersions !== [] || $requiredVersions !== []) && in_array($tc['name'], ['remember', 'forget'], true)
                     ? $store->memoryTool($memoryVersions, $user, $runTool, $requiredVersions) : $runTool();
+                if (! empty($result['tool_evidence'])) {
+                    $result['tool_evidence'] = app(MidaToolEvidence::class)->bindProcessContext(
+                        (array) $result['tool_evidence'], array_unique(array_merge($carried, array_keys($processIds))),
+                    );
+                    $toolEvidence = array_merge($toolEvidence, (array) $result['tool_evidence']);
+                }
                 if (isset($result['privacy_notice'])) {
                     $memoryNotices[] = ['content' => $result['privacy_notice']];
                 }
@@ -273,17 +295,25 @@ class MidaChatService
         // Ran out of iterations mid tool-loop: force a final answer without tools.
         if ($final === null) {
             $validateContext();
-            $response = $this->ask($messages, [], $buffer, $user, $conversation, $deadline);
+            $response = $this->ask($messages, [], $buffer, $user, $conversation, $deadline, $validateContext);
             $totalTokens += $response['total_tokens'];
             $final = $response;
         }
+        if ($toolEvidence !== []) {
+            $validateContext();
+        }
+        $toolMetadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
+            'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence)];
         $dependencies = array_values(array_unique(array_merge(array_keys($processIds), $carried)));
-        if ($dependencies !== [] && $navigation === null) {
-            $fragments = $this->responseFragments($final, $sources, $dependencies, $memoryVersions);
+        // Unconverted leads and non-process notifications also need independent
+        // server rows, so converting/erasing one source cannot erase the others.
+        $hasRowSources = collect($sources)->contains(fn ($source) => ! empty($source['tool_evidence']));
+        if (($dependencies !== [] || $hasRowSources) && $navigation === null) {
+            $fragments = $this->responseFragments($final, $sources, $dependencies, $memoryVersions, $toolEvidence);
             $fragments = array_merge($fragments, $memoryNotices);
-            $question = $store->question($conversation, $userText, $user, $dependencies, $snapshots, $memoryVersions);
+            $question = $store->question($conversation, $userText, $user, $dependencies, $snapshots, $memoryVersions, $toolEvidence);
             $assistant = $conversation->messages()->create([
-                'role' => 'assistant', 'content' => null, 'content_format' => 'fragments', 'tokens_used' => $totalTokens,
+                'role' => 'assistant', 'content' => null, 'content_format' => 'fragments', 'tokens_used' => $totalTokens, 'tool_calls' => $toolMetadata,
             ]);
             $store->write($assistant, $fragments, $user, $snapshots);
             if (in_array($conversation->title, ['Nova conversa', 'New Conversation'], true)) {
@@ -387,14 +417,14 @@ class MidaChatService
 
         $content = $final['content'] ?: 'Não consegui gerar uma resposta. Tente reformular a pergunta.';
         if ($memoryVersions !== [] && $dependencies === []) {
-            $assistant = $store->legacyTurn($conversation, $user, $userText, $content, $totalTokens, $memoryVersions);
+            $assistant = $store->legacyTurn($conversation, $user, $userText, $content, $totalTokens, $memoryVersions, $toolEvidence);
         } else {
             $question = $dependencies === []
-                ? $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []]])
-                : $store->question($conversation, $userText, $user, $dependencies, $snapshots, $memoryVersions);
+                ? $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []]])
+                : $store->question($conversation, $userText, $user, $dependencies, $snapshots, $memoryVersions, $toolEvidence);
             $assistant = $conversation->messages()->create([
                 'role' => 'assistant', 'content' => $content, 'tokens_used' => $totalTokens,
-                'tool_calls' => ['memory_ids' => [], 'memory_versions' => []],
+                'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []],
             ]);
         }
 
@@ -405,7 +435,7 @@ class MidaChatService
         $assistant->navigation = $navigation;
 
         if ($emit && ! $navigationWasEmitted && ! $liveDeltas) {
-            if ($dependencies === [] && $memoryVersions === [] && $bufferedDeltas !== []) {
+            if ($dependencies === [] && $memoryVersions === [] && $toolEvidence === [] && $bufferedDeltas !== []) {
                 foreach ($bufferedDeltas as $delta) {
                     $emit('delta', $delta);
                 }
@@ -417,48 +447,60 @@ class MidaChatService
         return $assistant;
     }
 
-    private function promptMessages(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, array &$memoryVersions, array $processContext = []): array
+    private function promptMessages(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, array &$memoryVersions, array $processContext = [], array &$toolEvidence = []): array
     {
+        // A memory mutation rebuilds the prompt. Receipts from its superseded
+        // context must not copy erased arguments into the new message metadata.
+        $toolEvidence = [];
         $store = app(MidaFragmentStore::class);
         $historyRows = $conversation->messages()
             ->orderBy('created_at')->orderBy('id')
             ->get();
-        $store->prepareMessages($historyRows);
-        $links = \Illuminate\Support\Facades\DB::table('mida_message_proposals')->whereIn('mida_message_id', $historyRows->modelKeys())
-            ->get()->groupBy('mida_message_id');
-        // Preserve general history on new topics without importing unrelated
-        // process data into their generation context.
-        $historyRows = $historyRows->filter(function ($row) use ($links, $processContext) {
-            $rowLinks = $links[$row->id] ?? collect();
-            // Unknown legacy bytes cannot safely become dependencies of a new
-            // process answer. Keep them in history, outside new model prompts.
-            if ($rowLinks->isEmpty() && $row->getRawOriginal('content_format') === 'legacy'
-                && ! array_key_exists('memory_ids', $row->tool_calls ?? [])) {
-                return false;
-            }
+        $history = $store->readMessages($historyRows, function () use ($historyRows, $processContext, &$memoryVersions, &$toolEvidence): array {
+            $links = \Illuminate\Support\Facades\DB::table('mida_message_proposals')->whereIn('mida_message_id', $historyRows->modelKeys())
+                ->get()->groupBy('mida_message_id');
+            // Preserve general history on new topics without importing unrelated
+            // process data into their generation context.
+            $historyRows = $historyRows->filter(function ($row) use ($links, $processContext) {
+                if ((string) $row->content === 'Removido') {
+                    return false;
+                }
+                $rowLinks = $links[$row->id] ?? collect();
+                // Unknown legacy bytes cannot safely become dependencies of a new
+                // process answer. Keep them in history, outside new model prompts.
+                if ($rowLinks->isEmpty() && $row->getRawOriginal('content_format') === 'legacy'
+                    && ! array_key_exists('memory_ids', $row->tool_calls ?? [])) {
+                    return false;
+                }
 
-            return $rowLinks->every(fn ($link) => in_array((int) $link->proposal_id, $processContext, true));
-        });
-        $memoryVersions = [];
-        $fragmentHistory = $historyRows->filter(fn ($row) => $row->getRawOriginal('content_format') === 'fragments')->modelKeys();
-        $activePositions = $fragmentHistory === [] ? collect() : \Illuminate\Support\Facades\DB::table('mida_message_fragments')
-            ->whereIn('message_id', $fragmentHistory)->where('state', 'active')->whereNotNull('content')->get(['message_id', 'position'])->groupBy('message_id');
-        foreach ($historyRows as $row) {
-            $versions = $row->tool_calls['memory_versions'] ?? [];
-            foreach ($activePositions[$row->id] ?? [] as $part) {
-                foreach ($row->tool_calls['fragment_sources'][$part->position]['memory_versions'] ?? [] as $id => $version) {
-                    $versions[$id] = isset($versions[$id]) && $versions[$id] !== $version ? 0 : $version;
+                return $rowLinks->every(fn ($link) => in_array((int) $link->proposal_id, $processContext, true));
+            });
+            $memoryVersions = [];
+            $fragmentHistory = $historyRows->filter(fn ($row) => $row->getRawOriginal('content_format') === 'fragments')->modelKeys();
+            $activePositions = $fragmentHistory === [] ? collect() : \Illuminate\Support\Facades\DB::table('mida_message_fragments')
+                ->whereIn('message_id', $fragmentHistory)->where('state', 'active')->whereNotNull('content')->get(['message_id', 'position'])->groupBy('message_id');
+            foreach ($historyRows as $row) {
+                if ((string) $row->content !== 'Removido') {
+                    $toolEvidence = array_merge($toolEvidence, $row->tool_calls['tool_evidence'] ?? []);
+                }
+                $versions = $row->tool_calls['memory_versions'] ?? [];
+                foreach ($activePositions[$row->id] ?? [] as $part) {
+                    foreach ($row->tool_calls['fragment_sources'][$part->position]['memory_versions'] ?? [] as $id => $version) {
+                        $versions[$id] = isset($versions[$id]) && $versions[$id] !== $version ? 0 : $version;
+                    }
+                }
+                foreach ($versions as $id => $version) {
+                    $memoryVersions[$id] = isset($memoryVersions[$id]) && $memoryVersions[$id] !== $version ? 0 : $version;
                 }
             }
-            foreach ($versions as $id => $version) {
-                $memoryVersions[$id] = isset($memoryVersions[$id]) && $memoryVersions[$id] !== $version ? 0 : $version;
-            }
-        }
-        $history = $historyRows
-            ->whereIn('role', ['user', 'assistant'])
-            ->map(fn (MidaMessage $m) => ['role' => $m->role, 'content' => (string) $m->content])
-            ->values()
-            ->all();
+            $history = $historyRows
+                ->whereIn('role', ['user', 'assistant'])
+                ->map(fn (MidaMessage $m) => ['role' => $m->role, 'content' => (string) $m->content])
+                ->values()
+                ->all();
+
+            return $history;
+        }, $user);
         $history[] = ['role' => 'user', 'content' => $userText];
 
         // Long-term memory is part of the prompt, not part of the history: it has
@@ -483,20 +525,19 @@ class MidaChatService
     }
 
     /** Model synthesis is indivisible; server-owned source rows remain separable. */
-    private function responseFragments(#[\SensitiveParameter] ?array $final, #[\SensitiveParameter] array $sources, array $dependencies, array $memoryVersions): array
+    private function responseFragments(#[\SensitiveParameter] ?array $final, #[\SensitiveParameter] array $sources, array $dependencies, array $memoryVersions, array $toolEvidence = []): array
     {
         $fragments = [];
         $content = (string) ($final['content'] ?? '');
         if ($content !== '') {
-            $fragments[] = ['proposal_ids' => $dependencies, 'memory_versions' => $memoryVersions, 'content' => $content];
+            $fragments[] = ['proposal_ids' => $dependencies, 'memory_versions' => $memoryVersions, 'tool_evidence' => $toolEvidence, 'content' => $content];
         }
         foreach ($sources as $source) {
             $display = ($source['deterministic'] ?? false) ? $source['content'] : ($source['display'] ?? '');
-            // Supporting rows are useful for a multi-process answer: each can
-            // survive withdrawal of another source. A one-process answer needs
-            // only its principal synthesis, without a duplicated source card.
-            if ($display !== '' && (($source['deterministic'] ?? false) || count($dependencies) > 1)) {
-                $fragments[] = ['proposal_id' => $source['proposal_id'], 'content' => $display];
+            // Receipt-backed rows can be independent even without a process.
+            // Preserve them separately from the indivisible model synthesis.
+            if ($display !== '' && (($source['deterministic'] ?? false) || count($dependencies) > 1 || ! empty($source['tool_evidence']))) {
+                $fragments[] = ['proposal_id' => $source['proposal_id'], 'tool_evidence' => $source['tool_evidence'] ?? [], 'content' => $display];
             }
         }
 
@@ -518,7 +559,7 @@ class MidaChatService
      * GlitchTip before it is re-thrown for the caller to turn into a PT-PT
      * message. Public errors expose only fixed operational messages.
      */
-    private function ask(#[\SensitiveParameter] array $messages, #[\SensitiveParameter] array $tools, ?callable $emit, #[\SensitiveParameter] User $user, #[\SensitiveParameter] MidaConversation $conversation, float $deadline): array
+    private function ask(#[\SensitiveParameter] array $messages, #[\SensitiveParameter] array $tools, ?callable $emit, #[\SensitiveParameter] User $user, #[\SensitiveParameter] MidaConversation $conversation, float $deadline, callable $validateContext): array
     {
         try {
             $this->assertTurnActive($deadline);
@@ -526,8 +567,13 @@ class MidaChatService
             if (strlen(json_encode($messages, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > 96000) {
                 throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
             }
+            $provider = $this->provider instanceof AzureOpenAIProvider
+                ? $this->provider->withTurnBudget($deadline, function () use ($deadline, $validateContext): void {
+                    $this->assertTurnActive($deadline);
+                    $validateContext();
+                }) : $this->provider;
             if ($emit === null) {
-                $response = $this->provider->chat($messages, $tools);
+                $response = $provider->chat($messages, $tools);
                 $this->assertTurnActive($deadline);
 
                 return $response;
@@ -535,8 +581,8 @@ class MidaChatService
 
             // A provider that cannot stream still answers, in one go: the user
             // loses the token-by-token effect, never the reply.
-            if (! $this->provider instanceof MidaStreamingProvider) {
-                $response = $this->provider->chat($messages, $tools);
+            if (! $provider instanceof MidaStreamingProvider) {
+                $response = $provider->chat($messages, $tools);
                 $this->assertTurnActive($deadline);
                 if (($response['content'] ?? '') !== '') {
                     $emit('delta', ['text' => (string) $response['content']]);
@@ -545,7 +591,7 @@ class MidaChatService
                 return $response;
             }
 
-            $response = $this->provider->chatStream($messages, $tools, function (string $text) use ($emit, $deadline) {
+            $response = $provider->chatStream($messages, $tools, function (string $text) use ($emit, $deadline) {
                 $this->assertTurnActive($deadline);
                 $emit('delta', ['text' => $text]);
             });

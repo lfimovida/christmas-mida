@@ -424,12 +424,19 @@ class DocumentsController extends Controller
             });
         }
 
-        $documents = $query->orderBy('created_at', 'desc')->get();
+        // LF-100369 G8 — pesquisa por nome e paginação no servidor. Eram 2 051
+        // documentos numa só página (1,2 MB de HTML, 4 112 botões).
+        $search = trim((string) $request->input('q', ''));
+        if ($search !== '') {
+            $query->where('name', 'like', '%' . str_replace(['\\', '%', '_'], ['\\\\', '\\%', '\\_'], $search) . '%');
+        }
+
+        $documents = $query->orderBy('created_at', 'desc')->paginate(25)->withQueryString();
 
         // Get all users for filter dropdown
         $users = User::orderBy('name')->get(['id', 'name']);
 
-        $formattedDocuments = $documents->map(function ($doc) {
+        $formattedDocuments = $documents->getCollection()->map(function ($doc) {
             return [
                 'id' => $doc->id,
                 'name' => $doc->name,
@@ -451,8 +458,16 @@ class DocumentsController extends Controller
         });
 
         return Inertia::render('Documents/Index', [
-            'documents' => $formattedDocuments,
+            'documents' => $formattedDocuments->values(),
             'users' => $users,
+            'pagination' => [
+                'current_page' => $documents->currentPage(),
+                'last_page' => $documents->lastPage(),
+                'total' => $documents->total(),
+                'prev_url' => $documents->previousPageUrl(),
+                'next_url' => $documents->nextPageUrl(),
+            ],
+            'filters' => ['q' => $search, 'user_id' => $request->input('user_id')],
         ]);
     }
 

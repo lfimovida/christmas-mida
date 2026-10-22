@@ -10,6 +10,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\Event;
+use App\Support\Capabilities\CapabilityCatalogue;
 use App\Support\MarketingTagsGuard;
 use App\Support\QueueWorkerGuard;
 use Illuminate\Foundation\Console\AboutCommand;
@@ -22,6 +23,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->singleton(
+            \App\Services\MidaMeet\Finance\FinancialAlertDelivery::class,
+            \App\Services\MidaMeet\Finance\EmailSettingsFinancialAlertDelivery::class,
+        );
         // O canal `mail` das notificações com o reenvio dos financiamentos
         // quando o relay recusa a GC como remetente (GcSenderFallback). O
         // ChannelManager resolve o MailChannel pelo container, por isso o
@@ -55,9 +60,10 @@ class AppServiceProvider extends ServiceProvider
 
         // LF-100372 — as caixas de email das gestoras lêem-se por IMAP; os
         // testes do poller trocam o conector por um falso.
+        // LF-100519: inside the global cap on failed logins per mail host.
         $this->app->bind(
             \App\Services\ProcessEmail\MailboxConnector::class,
-            \App\Services\ProcessEmail\ImapConnector::class
+            fn ($app) => new \App\Services\ProcessEmail\GuardedMailboxConnector($app->make(\App\Services\ProcessEmail\ImapConnector::class))
         );
 
         // LF-1165 — a extração da FINE partilha o provider da Mida mas NÃO o
@@ -300,6 +306,16 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(600)->by('cs-results-ip:'.$request->ip()),
         ]);
 
+        // LF-100512 — callbacks do worker das reuniões da Mida (sem sessão). O
+        // balde é por TOKEN apresentado (o worker manda lotes de poucos em
+        // poucos segundos; 120/min chega com folga), não por uuid: quem conhece
+        // um uuid mas não o token não esgota o balde do worker verdadeiro. Por
+        // IP, um teto para quem tente adivinhar tokens.
+        RateLimiter::for('mida-meet-callback', fn (Request $request) => [
+            Limit::perMinute(120)->by('mida-meet-token:'.hash('sha256', (string) $request->bearerToken())),
+            Limit::perMinute(600)->by('mida-meet-ip:'.$request->ip()),
+        ]);
+
         // M-5 — o simulador interno também cota o seguro (SOAP de 12 s por
         // cenário). Aqui há utilizador autenticado, portanto o balde é mesmo
         // por pessoa.
@@ -330,14 +346,28 @@ class AppServiceProvider extends ServiceProvider
             'academy-video-progress' => 40,
             'email-verification-verify' => 6,
             'email-verification-send' => 6,
+            // LF-100512 — enviar a Mida a uma reunião e os botões do painel.
+            'mida-meetings-store' => 10,
+            'mida-meetings-action' => 30,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));
         }
 
-        // Implicitly grant "Super Admin" role all permissions
-        // This works in the app by using gate-related functions like auth()->user->can() and @can()
+        // O SuperAdmin passa em todas as habilidades FORA do catálogo de
+        // capacidades (policies: AcademyCandidatePolicy, HousePolicy;
+        // «manage mida visual assets»), como sempre passou.
+        //
+        // LF-100495 (decisão do André, 07/10): nas capacidades do catálogo
+        // responde pela sua matriz, como qualquer outro papel. O CapabilitiesSeeder
+        // dá-lhe o que as rotas lhe dão hoje; sem esta exceção, trocar um
+        // `role:CEO|FinancialDirector` por `can:` abria-lhe comissões,
+        // processos, o painel da equipa…
         Gate::before(function ($user, $ability) {
+            if (CapabilityCatalogue::describe((string) $ability) !== null) {
+                return null;
+            }
+
             return $user->hasRole('SuperAdmin') ? true : null;
         });
 

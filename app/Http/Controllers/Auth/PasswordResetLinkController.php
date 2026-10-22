@@ -40,8 +40,12 @@ class PasswordResetLinkController extends Controller
         // need to show to the user. Finally, we'll send out a proper response.
         $status = Password::sendResetLink($validated);
 
-        if ($status == Password::RESET_LINK_SENT) {
-            return back()->with('status', __($status));
+        // LF-100369 G9 — a resposta é a MESMA quer a conta exista quer não
+        // (e quando o pedido foi travado por ter sido feito há pouco, que só
+        // acontece a contas que existem): antes, um email desconhecido dava
+        // «Utilizador não está registado», o que revelava quem tem conta.
+        if (in_array($status, [Password::RESET_LINK_SENT, Password::INVALID_USER, Password::RESET_THROTTLED], true)) {
+            return back()->with('status', __('passwords.sent'));
         }
 
         throw ValidationException::withMessages([

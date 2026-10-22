@@ -22,6 +22,9 @@ final class MidaFragmentStore
     /** Locks held by this PHP connection, used to make nested store calls safe. */
     private array $heldResourceLocks = [];
 
+    /** Prepared bytes are reusable only while their owner fence is held. */
+    private array $readingMessages = [];
+
     /** Suspend access durably, without destroying bytes before the delete outcome. */
     public function beginErasure(#[SensitiveParameter] Proposal $proposal, ?array $plan = null, bool $transactionCallbacks = true): int
     {
@@ -298,10 +301,12 @@ final class MidaFragmentStore
                 $fragmentSources[(string) $plannedPosition] = [
                     'process_versions' => $plannedVersions,
                     'memory_versions' => array_map('intval', $planned['memory_versions'] ?? []),
+                    'tool_evidence' => $planned['tool_evidence'] ?? [],
                 ];
                 $plannedPosition++;
             }
             $metadata = (array) ($message->tool_calls ?? []);
+            $metadata['source_role'] = MidaProvenance::roleFingerprint($user);
             $metadata['fragment_sources'] = $fragmentSources;
             $metadata['fragment_memory_ids'] = collect($fragmentSources)->flatMap(fn ($source) => array_map('intval', array_keys($source['memory_versions'])))->unique()->values()->all();
             $message->forceFill(['tool_calls' => $metadata])->saveQuietly();
@@ -340,6 +345,11 @@ final class MidaFragmentStore
 
                     continue;
                 }
+                if (! app(MidaToolEvidence::class)->valid($fragment['tool_evidence'] ?? [], $user->fresh(['roles']) ?? $user)) {
+                    $position++;
+
+                    continue;
+                }
                 if (! $this->messageIsWritable($message, $user)) {
                     return $accepted;
                 }
@@ -358,6 +368,7 @@ final class MidaFragmentStore
                 $fragmentSources[(string) ($position - 1)] = [
                     'process_versions' => $fragmentProcessVersions,
                     'memory_versions' => array_map('intval', $fragment['memory_versions'] ?? []),
+                    'tool_evidence' => $fragment['tool_evidence'] ?? [],
                 ];
                 $accepted++;
             }
@@ -426,16 +437,23 @@ final class MidaFragmentStore
                 $fragmentMessages = DB::table('mida_messages')->whereIn('id', $affectedMessageIds)->where('content_format', 'fragments')->lockForUpdate()->get(['id', 'tool_calls']);
                 foreach ($fragmentMessages as $fragmentMessage) {
                     $meta = is_string($fragmentMessage->tool_calls) ? json_decode($fragmentMessage->tool_calls, true) : (array) $fragmentMessage->tool_calls;
+                    $evidence = app(MidaToolEvidence::class);
+                    $meta['tool_evidence'] = $evidence->withoutProcess($meta['tool_evidence'] ?? [], $processId);
+                    $meta['tool_lead_ids'] = $evidence->leadIds($meta['tool_evidence']);
                     $positions = [];
                     foreach ((array) ($meta['fragment_sources'] ?? []) as $position => $source) {
                         if (array_key_exists((string) $processId, (array) ($source['process_versions'] ?? []))) {
                             $positions[] = (int) $position;
+                            $meta['fragment_sources'][$position]['tool_evidence'] = [];
+                        } else {
+                            $meta['fragment_sources'][$position]['tool_evidence'] = $evidence->withoutProcess($source['tool_evidence'] ?? [], $processId);
                         }
                     }
                     if ($positions !== []) {
                         DB::table('mida_message_fragments')->where('message_id', $fragmentMessage->id)->whereIn('position', $positions)
                             ->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
                     }
+                    DB::table('mida_messages')->where('id', $fragmentMessage->id)->update(['tool_calls' => json_encode($meta, JSON_THROW_ON_ERROR)]);
                 }
                 if ($deleteLinks) {
                     DB::table('mida_message_proposals')->where('proposal_id', $processId)->delete();
@@ -456,6 +474,18 @@ final class MidaFragmentStore
         $this->locked(fn () => DB::transaction(fn () => $conversation->delete()), [], [$owner]);
     }
 
+    public function purgeQuarantinedMemories(int $owner): void
+    {
+        $this->locked(function () use ($owner): void {
+            $ids = DB::table('mida_memories')->where('user_id', $owner)->pluck('id')->map(fn ($id) => (int) $id)->all();
+            // Lifecycle registration commits independently. A content transaction
+            // must not misclassify a newly validated preference as legacy.
+            $proven = $this->gate()->table('mida_memory_lifecycles')->whereIn('memory_id', $ids)->pluck('memory_id')->map(fn ($id) => (int) $id)->all();
+            $quarantined = array_values(array_diff($ids, $proven));
+            $this->mutateMemories($quarantined, fn () => DB::table('mida_memories')->where('user_id', $owner)->whereIn('id', $quarantined)->delete());
+        }, [], [$owner]);
+    }
+
     /** Snapshot the actual recalled rows, never store their private values as metadata. */
     public function memorySnapshot(#[SensitiveParameter] array $memories, #[SensitiveParameter] User $user): array
     {
@@ -466,16 +496,13 @@ final class MidaFragmentStore
                 $id = (int) $memory['id'];
                 $current = DB::table('mida_memories')->where('id', $id)->where('user_id', $user->id)->first();
                 $row = $this->gate()->table('mida_memory_lifecycles')->where('memory_id', $id)->first();
-                if (! $current || $current->key !== $memory['key'] || $current->value !== $memory['value'] || ($row && $row->revoked)
+                if (! $current || ! $row || $current->key !== $memory['key'] || $current->value !== $memory['value'] || $row->revoked
                     || in_array($id, $suspended, true)) {
                     $versions[$id] = 0;
 
                     continue;
                 }
-                if (! $row) {
-                    $this->gate()->table('mida_memory_lifecycles')->insert(['memory_id' => $id, 'version' => 1, 'revoked' => false, 'created_at' => now(), 'updated_at' => now()]);
-                }
-                $versions[$id] = $row ? (int) $row->version : 1;
+                $versions[$id] = (int) $row->version;
             }
 
             return $versions;
@@ -494,6 +521,21 @@ final class MidaFragmentStore
         }
 
         return true;
+    }
+
+    /** Only a validated preference write may establish a new memory source. */
+    public function registerMemory(#[SensitiveParameter] \App\Models\MidaMemory $memory, #[SensitiveParameter] User $user): void
+    {
+        $this->locked(function () use ($memory, $user): void {
+            $current = DB::table('mida_memories')->where('id', $memory->id)->where('user_id', $user->id)->first();
+            if (! $current || app(MidaMemoryService::class)->reject($current->key, $current->value) !== null
+                || in_array((int) $memory->id, $this->pendingDependencies('memory_ids'), true)) {
+                throw new \RuntimeException('O contexto da Mida deixou de estar disponível.');
+            }
+            $this->gate()->table('mida_memory_lifecycles')->insertOrIgnore([
+                'memory_id' => $memory->id, 'version' => 1, 'revoked' => false, 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }, [], [(int) $user->id]);
     }
 
     /** Memory tool writes must not execute from a prompt whose source was revoked. */
@@ -562,6 +604,15 @@ final class MidaFragmentStore
                     if ($positions !== []) {
                         DB::table('mida_message_fragments')->where('message_id', $fragmentMessage->id)->whereIn('position', $positions)
                             ->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
+                        foreach ($positions as $position) {
+                            $meta['fragment_sources'][$position]['tool_evidence'] = [];
+                        }
+                        // Keep recoverable arguments only for independent
+                        // fragments that did not use the revoked memory.
+                        $retained = collect($meta['fragment_sources'])->flatMap(fn ($source) => $source['tool_evidence'] ?? [])->unique()->values()->all();
+                        $meta['tool_evidence'] = array_values(array_intersect($meta['tool_evidence'] ?? [], $retained));
+                        $meta['tool_lead_ids'] = app(MidaToolEvidence::class)->leadIds($meta['tool_evidence']);
+                        DB::table('mida_messages')->where('id', $fragmentMessage->id)->update(['tool_calls' => json_encode($meta, JSON_THROW_ON_ERROR)]);
                     }
                 }
             }
@@ -570,15 +621,56 @@ final class MidaFragmentStore
         }, [], $ownerIds);
     }
 
-    public function legacyTurn(#[SensitiveParameter] \App\Models\MidaConversation $conversation, #[SensitiveParameter] User $user, #[SensitiveParameter] string $question, #[SensitiveParameter] string $answer, int $tokens, array $versions): MidaMessage
+    /** Erase lead-derived bytes even when the lead acquired a process later. */
+    public function purgeLeadEvidence(array $messageIds, array $leadIds): void
     {
-        return $this->locked(function () use ($conversation, $user, $question, $answer, $tokens, $versions) {
+        if ($messageIds === [] || $leadIds === []) {
+            return;
+        }
+        $owners = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
+            ->whereIn('mida_messages.id', $messageIds)->pluck('mida_conversations.user_id')->map(fn ($id) => (int) $id)->all();
+        $this->locked(function () use ($messageIds, $leadIds): void {
+            $evidence = app(MidaToolEvidence::class);
+            foreach (DB::table('mida_messages')->whereIn('id', $messageIds)->get() as $message) {
+                $meta = json_decode((string) $message->tool_calls, true) ?: [];
+                $original = $meta['tool_evidence'] ?? [];
+                $kept = $evidence->withoutLeads($original, $leadIds);
+                if ($kept === $original) {
+                    continue;
+                }
+                if ($message->content_format !== 'fragments') {
+                    DB::table('mida_messages')->where('id', $message->id)->update(['content' => 'Removido', 'tool_calls' => null]);
+                } else {
+                    $positions = [];
+                    foreach ($meta['fragment_sources'] ?? [] as $position => $source) {
+                        $receipts = $source['tool_evidence'] ?? $original;
+                        if ($evidence->withoutLeads($receipts, $leadIds) !== $receipts) {
+                            $positions[] = (int) $position;
+                            $meta['fragment_sources'][$position]['tool_evidence'] = [];
+                        }
+                    }
+                    DB::table('mida_message_fragments')->where('message_id', $message->id)->whereIn('position', $positions)
+                        ->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
+                    $meta['tool_evidence'] = $kept;
+                    $meta['tool_lead_ids'] = $evidence->leadIds($kept);
+                    DB::table('mida_messages')->where('id', $message->id)->update(['tool_calls' => json_encode($meta, JSON_THROW_ON_ERROR)]);
+                }
+                DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
+            }
+        }, [], $owners);
+    }
+
+    public function legacyTurn(#[SensitiveParameter] \App\Models\MidaConversation $conversation, #[SensitiveParameter] User $user, #[SensitiveParameter] string $question, #[SensitiveParameter] string $answer, int $tokens, array $versions, array $toolEvidence = []): MidaMessage
+    {
+        return $this->locked(function () use ($conversation, $user, $question, $answer, $tokens, $versions, $toolEvidence) {
             $fresh = $user->fresh();
             if (! $fresh || $fresh->hasRole('Inactive') || ! DB::table('mida_conversations')->where('id', $conversation->id)->where('user_id', $user->id)->exists()) {
                 throw new \RuntimeException('A conversa já não está disponível.');
             }
-            $valid = $this->memoriesValid($versions, $user);
-            $metadata = ['memory_ids' => $valid ? array_map('intval', array_keys($versions)) : [], 'memory_versions' => $valid ? $versions : []];
+            $valid = $this->memoriesValid($versions, $user) && MidaProvenance::roleFingerprint($fresh) === MidaProvenance::roleFingerprint($user);
+            $valid = $valid && app(MidaToolEvidence::class)->valid($toolEvidence, $fresh);
+            $metadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
+                'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'memory_ids' => $valid ? array_map('intval', array_keys($versions)) : [], 'memory_versions' => $valid ? $versions : []];
             $conversation->messages()->create(['role' => 'user', 'content' => $valid ? $question : 'Removido', 'tool_calls' => $metadata]);
             $message = $conversation->messages()->create(['role' => 'assistant', 'content' => $valid ? $answer : 'Removido', 'tokens_used' => $tokens, 'tool_calls' => $metadata]);
             if (! $valid) {
@@ -592,14 +684,17 @@ final class MidaFragmentStore
     }
 
     /** Called only after generation; validate before inserting any private bytes. */
-    public function question(#[SensitiveParameter] \App\Models\MidaConversation $conversation, #[SensitiveParameter] string $text, #[SensitiveParameter] User $user, array $ids, array $snapshots, array $memoryVersions = []): MidaMessage
+    public function question(#[SensitiveParameter] \App\Models\MidaConversation $conversation, #[SensitiveParameter] string $text, #[SensitiveParameter] User $user, array $ids, array $snapshots, array $memoryVersions = [], array $toolEvidence = []): MidaMessage
     {
-        return $this->locked(function () use ($conversation, $text, $user, $ids, $snapshots, $memoryVersions): MidaMessage {
+        return $this->locked(function () use ($conversation, $text, $user, $ids, $snapshots, $memoryVersions, $toolEvidence): MidaMessage {
             if (! DB::table('mida_conversations')->where('id', $conversation->id)->where('user_id', $user->id)->exists()) {
                 throw new \RuntimeException('A conversa já não está disponível.');
             }
             $accepted = [];
-            $redact = ! $this->memoriesValid($memoryVersions, $user);
+            $fresh = $user->fresh(['roles']);
+            $redact = ! $this->memoriesValid($memoryVersions, $user) || ! $fresh
+                || MidaProvenance::roleFingerprint($fresh) !== MidaProvenance::roleFingerprint($user);
+            $redact = $redact || ! $fresh || ! app(MidaToolEvidence::class)->valid($toolEvidence, $fresh);
             foreach (array_unique($ids) as $id) {
                 if (! isset($snapshots[$id]) || ! $this->valid($id, $snapshots[$id]) || ! $this->accessible($id, $user)) {
                     $redact = true;
@@ -608,7 +703,8 @@ final class MidaFragmentStore
                 }
             }
             $question = $conversation->messages()->create(['role' => 'user', 'content' => $redact ? 'Removido' : $text,
-                'tool_calls' => ['memory_ids' => $redact ? [] : array_map('intval', array_keys($memoryVersions)), 'memory_versions' => $redact ? [] : $memoryVersions]]);
+                'tool_calls' => ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
+                    'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence), 'memory_ids' => $redact ? [] : array_map('intval', array_keys($memoryVersions)), 'memory_versions' => $redact ? [] : $memoryVersions]]);
             foreach ($accepted as $id) {
                 DB::table('mida_message_proposals')->insertOrIgnore(['mida_message_id' => $question->id, 'proposal_id' => $id]);
             }
@@ -637,9 +733,8 @@ final class MidaFragmentStore
                 || ! DB::table('mida_conversations')->where('id', $fresh->conversation_id)->where('user_id', $user->id)->exists()) {
                 throw new \RuntimeException('A conversa já não está disponível.');
             }
-            $this->prepareMessages(new \Illuminate\Database\Eloquent\Collection([$fresh]));
 
-            return $callback($fresh);
+            return $this->readMessages(new \Illuminate\Database\Eloquent\Collection([$fresh]), fn () => $callback($fresh), $user);
         }, $processIds, [(int) $user->id]);
     }
 
@@ -665,7 +760,8 @@ final class MidaFragmentStore
                 return $callback();
             }
             $fresh = $user->fresh();
-            if (! $fresh || $fresh->hasRole('Inactive') || ! $this->memoriesValid($memoryVersions, $fresh)) {
+            if (! $fresh || $fresh->hasRole('Inactive') || MidaProvenance::roleFingerprint($fresh) !== MidaProvenance::roleFingerprint($user)
+                || ! $this->memoriesValid($memoryVersions, $fresh)) {
                 throw new \RuntimeException('O contexto da Mida deixou de estar disponível.');
             }
             foreach ($processVersions as $id => $version) {
@@ -678,7 +774,39 @@ final class MidaFragmentStore
         }, array_keys($processVersions), DB::connection()->getDriverName() !== 'mysql' && $processVersions === [] && $memoryVersions === [] ? [] : [(int) $user->id]);
     }
 
-    /** Resolve a newly loaded history in batches; do not cache across requests. */
+    /** Serialize or capture a batch under its owner fence; never hold it over Azure. */
+    public function readMessages(\Illuminate\Database\Eloquent\Collection $messages, #[SensitiveParameter] callable $callback, ?User $expectedOwner = null): mixed
+    {
+        $owners = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
+            ->whereIn('mida_messages.id', $messages->modelKeys())->pluck('mida_conversations.user_id')->map(fn ($id) => (int) $id)->all();
+
+        return $this->locked(function () use ($messages, $callback, $expectedOwner) {
+            if ($expectedOwner && DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
+                ->whereIn('mida_messages.id', $messages->modelKeys())->where('mida_conversations.user_id', '!=', $expectedOwner->id)->exists()) {
+                throw new \RuntimeException('A conversa já não está disponível.');
+            }
+            $this->prepareMessages($messages);
+            foreach ($messages->modelKeys() as $id) {
+                $this->readingMessages[$id] = ($this->readingMessages[$id] ?? 0) + 1;
+            }
+            try {
+                return $callback();
+            } finally {
+                foreach ($messages->modelKeys() as $id) {
+                    if (--$this->readingMessages[$id] === 0) {
+                        unset($this->readingMessages[$id]);
+                    }
+                }
+            }
+        }, [], DB::connection()->getDriverName() === 'mysql' ? $owners : []);
+    }
+
+    public function isReadingMessage(int $messageId): bool
+    {
+        return isset($this->readingMessages[$messageId]);
+    }
+
+    /** Resolve a newly loaded history in batches; callers deliver via readMessages. */
     public function prepareMessages(\Illuminate\Database\Eloquent\Collection $messages): void
     {
         MidaPrivateQueries::run(function () use ($messages): void {
@@ -705,8 +833,8 @@ final class MidaFragmentStore
                 $metadataProcessIds = $messageTools->flatMap(fn ($tools) => collect((array) ($tools['fragment_sources'] ?? []))->flatMap(fn ($source) => array_keys((array) ($source['process_versions'] ?? []))));
                 $processIds = $links->flatten(1)->pluck('proposal_id')->merge($parts->flatten(1)->pluck('proposal_id'))->merge($metadataProcessIds)->filter()->unique()->all();
                 $metadataMemoryIds = $messageTools->flatMap(fn ($tools) => collect((array) ($tools['fragment_sources'] ?? []))->flatMap(fn ($source) => array_keys((array) ($source['memory_versions'] ?? []))));
-                $memoryIds = $messages->flatMap(fn ($m) => array_keys($m->tool_calls['memory_versions'] ?? []))->merge($metadataMemoryIds)->unique()->all();
-                $needsOwner = $processIds !== [] || $memoryIds !== [] || $fragmentIds !== [];
+                $memoryIds = $messages->flatMap(fn ($m) => array_merge(array_keys($m->tool_calls['memory_versions'] ?? []), $m->tool_calls['memory_ids'] ?? []))->merge($metadataMemoryIds)->unique()->all();
+                $needsOwner = DB::connection()->getDriverName() === 'mysql' || $processIds !== [] || $memoryIds !== [] || $fragmentIds !== [];
                 $owners = $needsOwner ? DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
                     ->whereIn('mida_messages.id', $ids)->pluck('mida_conversations.user_id', 'mida_messages.id') : collect();
                 $users = $needsOwner ? User::with('roles')->whereIn('id', $owners->unique()->all())->get()->keyBy('id') : collect();
@@ -738,7 +866,33 @@ final class MidaFragmentStore
                 };
                 foreach ($messages as $message) {
                     $owner = $users[$owners[$message->id] ?? 0] ?? null;
-                    $visible = true;
+                    $sourceRole = $message->tool_calls['source_role'] ?? null;
+                    $roleValid = $owner && ($sourceRole !== null
+                        ? hash_equals((string) $sourceRole, MidaProvenance::roleFingerprint($owner))
+                        : \App\Support\ProcessManagementAccess::offersDocumentReview($owner));
+                    $visible = ! $needsOwner || ($owner && ! $owner->hasRole('Inactive'));
+                    $toolEvidence = $message->tool_calls['tool_evidence'] ?? [];
+                    $receiptValidity = [];
+                    foreach ($toolEvidence as $receipt) {
+                        $receiptValidity[$receipt] = $owner && $roleValid && app(MidaToolEvidence::class)->valid([$receipt], $owner);
+                    }
+                    if ($message->getRawOriginal('content_format') !== 'fragments' && $toolEvidence !== []
+                        && (! $owner || ! $roleValid || ! app(MidaToolEvidence::class)->valid($toolEvidence, $owner))) {
+                        // A changed/deleted source is never resurrected by restoring
+                        // permissions later. Erase both bytes and encrypted arguments.
+                        DB::table('mida_message_fragments')->where('message_id', $message->id)->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
+                        DB::table('mida_messages')->where('id', $message->id)->update(['content' => 'Removido', 'tool_calls' => null]);
+                        DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
+                        $message->resolveVisibleContent('Removido');
+
+                        continue;
+                    }
+                    // Never assign today's version to bytes captured before
+                    // provenance existed. Unknown history remains quarantined.
+                    $knownMemoryIds = array_map('intval', array_keys($message->tool_calls['memory_versions'] ?? []));
+                    if (array_diff(array_map('intval', $message->tool_calls['memory_ids'] ?? []), $knownMemoryIds) !== []) {
+                        $visible = false;
+                    }
                     foreach (($message->tool_calls['memory_versions'] ?? []) as $id => $version) {
                         $state = $memoryStates[$id] ?? null;
                         $memory = $memories[$id] ?? null;
@@ -748,12 +902,30 @@ final class MidaFragmentStore
                         }
                     }
                     if ($message->getRawOriginal('content_format') === 'fragments') {
-                        $text = ($parts[$message->id] ?? collect())->filter(function ($part) use ($owner, $canRead, $lifecycles, $messageTools, $memoryStates, $memories, $pendingMemories, $pendingSchema): bool {
+                        $invalidPositions = [];
+                        $invalidReceipts = array_fill_keys(array_keys(array_filter($receiptValidity, static fn ($valid) => ! $valid)), true);
+                        $text = ($parts[$message->id] ?? collect())->filter(function ($part) use ($owner, $roleValid, $canRead, $lifecycles, $messageTools, $memoryStates, $memories, $pendingMemories, $pendingSchema, $receiptValidity, &$invalidPositions, &$invalidReceipts): bool {
                             if (! $owner || $owner->hasRole('Inactive')) {
                                 return false;
                             }
 
                             $source = $messageTools[$part->message_id]['fragment_sources'][(string) $part->position] ?? null;
+                            $receipts = $source['tool_evidence'] ?? $messageTools[$part->message_id]['tool_evidence'] ?? [];
+                            $invalid = false;
+                            foreach ($receipts as $receipt) {
+                                if (! ($receiptValidity[$receipt] ?? app(MidaToolEvidence::class)->valid([$receipt], $owner))) {
+                                    $invalidReceipts[$receipt] = true;
+                                    $invalid = true;
+                                }
+                            }
+                            if ($invalid) {
+                                $invalidPositions[] = (int) $part->position;
+
+                                return false;
+                            }
+                            if (! $roleValid && ($part->proposal_id !== null || ! empty($source['process_versions']))) {
+                                return false;
+                            }
                             if ($source) {
                                 foreach ((array) ($source['memory_versions'] ?? []) as $memoryId => $memoryVersion) {
                                     $memoryState = $memoryStates[$memoryId] ?? null;
@@ -774,13 +946,29 @@ final class MidaFragmentStore
                             return $part->proposal_id === null || ($canRead($part->proposal_id, $owner)
                                 && isset($lifecycles[$part->proposal_id]) && (int) $lifecycles[$part->proposal_id]->version === (int) $part->lifecycle_version);
                         })->pluck('content')->implode("\n\n");
+                        if ($invalidReceipts !== []) {
+                            $meta = $message->tool_calls ?? [];
+                            foreach ($invalidPositions as $position) {
+                                $meta['fragment_sources'][$position]['tool_evidence'] = [];
+                            }
+                            DB::table('mida_message_fragments')->where('message_id', $message->id)->whereIn('position', $invalidPositions)
+                                ->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
+                            $meta['tool_evidence'] = array_values(array_filter($meta['tool_evidence'] ?? [], fn ($receipt) => ! isset($invalidReceipts[$receipt])));
+                            $meta['tool_lead_ids'] = app(MidaToolEvidence::class)->leadIds($meta['tool_evidence']);
+                            DB::table('mida_messages')->where('id', $message->id)->update(['tool_calls' => json_encode($meta, JSON_THROW_ON_ERROR)]);
+                            DB::table('mida_conversations')->where('id', $message->conversation_id)->update(['title' => 'Removido']);
+                            $message->setAttribute('tool_calls', $meta);
+                        }
                         $message->resolveVisibleContent($visible && $text !== '' ? $text : 'Removido');
                     } else {
+                        if (($links[$message->id] ?? collect())->isEmpty() && ! array_key_exists('memory_ids', $message->tool_calls ?? [])) {
+                            $visible = false;
+                        }
                         if (isset($pendingMessages[$message->id])) {
                             $visible = false;
                         }
                         foreach ($links[$message->id] ?? [] as $link) {
-                            $visible = $visible && $canRead($link->proposal_id, $owner);
+                            $visible = $visible && $roleValid && $canRead($link->proposal_id, $owner);
                         }
                         $message->resolveVisibleContent($visible ? $message->getRawOriginal('content') : 'Removido');
                     }
@@ -799,43 +987,27 @@ final class MidaFragmentStore
                 return $result;
             }
             $messages = MidaMessage::whereIn('id', $ids)->get();
-            $this->prepareMessages($messages);
-            foreach ($messages as $message) {
-                $result[$message->id] = $message->content === 'Removido' ? '' : (string) $message->content;
-            }
 
-            return $result;
+            return $this->readMessages($messages, function () use ($messages, $result): array {
+                foreach ($messages as $message) {
+                    $result[$message->id] = $message->content === 'Removido' ? '' : (string) $message->content;
+                }
+
+                return $result;
+            });
         });
     }
 
     public function legacyVisible(int $messageId, array $versions): bool
     {
-        return MidaPrivateQueries::run(function () use ($messageId, $versions): bool {
-            if (in_array($messageId, $this->pendingDependencies('message_ids'), true)) {
-                return false;
-            }
-            $ids = DB::table('mida_message_proposals')->where('mida_message_id', $messageId)->pluck('proposal_id');
-            // A source-free legacy message has no lifecycle dependency. The
-            // caller authorizes the conversation; eval users need not exist.
-            if ($versions === [] && $ids->isEmpty()) {
-                return true;
-            }
-            $owner = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
-                ->where('mida_messages.id', $messageId)->value('mida_conversations.user_id');
-            $user = $owner ? User::find($owner) : null;
+        // Compatibility API: resolve current persisted provenance, never trust
+        // versions supplied by an old in-memory model or an unversioned anchor.
+        $message = MidaMessage::find($messageId);
+        if (! $message) {
+            return false;
+        }
 
-            if (! $user || $user->hasRole('Inactive') || ! $this->memoriesValid($versions, $user)) {
-                return false;
-            }
-            foreach ($ids as $id) {
-                $row = $this->lifecycle((int) $id);
-                if (($row && $row->revoked) || ! $this->accessible((int) $id, $user)) {
-                    return false;
-                }
-            }
-
-            return true;
-        });
+        return $this->readMessages(new \Illuminate\Database\Eloquent\Collection([$message]), fn () => $message->content !== 'Removido');
     }
 
     private function valid(int $proposalId, int $version): bool
@@ -890,13 +1062,15 @@ final class MidaFragmentStore
             $fresh->unsetRelation('roles');
         }
 
-        return $fresh && ! $fresh->hasRole('Inactive') && app(MidaToolRegistry::class)->canReadProcess($fresh, $proposalId);
+        return $fresh && ! $fresh->hasRole('Inactive')
+            && MidaProvenance::roleFingerprint($fresh) === MidaProvenance::roleFingerprint($user)
+            && app(MidaToolRegistry::class)->canReadProcess($fresh, $proposalId);
     }
 
     private function messageIsWritable(#[SensitiveParameter] MidaMessage $message, #[SensitiveParameter] User $user): bool
     {
         $fresh = $user->fresh();
-        if (! $fresh || $fresh->hasRole('Inactive')) {
+        if (! $fresh || $fresh->hasRole('Inactive') || MidaProvenance::roleFingerprint($fresh) !== MidaProvenance::roleFingerprint($user)) {
             return false;
         }
         $row = DB::table('mida_messages')->where('id', $message->getKey())->first();

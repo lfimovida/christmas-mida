@@ -222,12 +222,10 @@ class MidaController extends Controller
             ->whereIn('role', ['user', 'assistant'])
             ->orderBy('created_at')->orderBy('id')
             ->get(['id', 'role', 'content', 'content_format', 'tool_calls', 'created_at']);
-        app(\App\Services\Mida\MidaFragmentStore::class)->prepareMessages($messages);
-
-        return response()->json([
+        return app(\App\Services\Mida\MidaFragmentStore::class)->readMessages($messages, fn () => response()->json([
             'conversation' => $conversation->only(['id', 'title']),
             'messages' => $messages,
-        ]);
+        ]), Auth::user());
     }
 
     public function sendMessage(Request $request, int $id, MidaChatService $chat): JsonResponse

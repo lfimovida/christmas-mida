@@ -24,7 +24,7 @@ const buttons = (markup) => [...markup.matchAll(/<button[^>]*>([\s\S]*?)<\/butto
 
 test('os três botões de criar, com os nomes da decisão 1, por esta ordem', () => {
     const out = html(ComposerButtons, { canWrite: true, canEmailClient: true, whatsappOk: true });
-    assert.deepEqual(buttons(out), ['Criar nota', 'Enviar WhatsApp', 'Enviar email']);
+    assert.deepEqual(buttons(out), ['Criar nota', 'Enviar WhatsApp', 'Enviar email', 'Chamada Zoom em breve', 'Relatório Zoom em breve']);
     // Os nomes antigos, que não se percebiam, saíram.
     assert.doesNotMatch(plain(out), /WhatsApp ao cliente|^Nota$/);
 });
@@ -32,7 +32,7 @@ test('os três botões de criar, com os nomes da decisão 1, por esta ordem', ()
 test('sem poder escrever ao cliente fica só a nota e o WhatsApp; sem nada, nenhum botão', () => {
     assert.deepEqual(buttons(html(ComposerButtons, { canWrite: true, canEmailClient: false, whatsappOk: true })), ['Criar nota', 'Enviar WhatsApp']);
     // Quem só pode escrever ao cliente por email (sem notas) vê o «Enviar email».
-    assert.deepEqual(buttons(html(ComposerButtons, { canWrite: false, canEmailClient: true })), ['Enviar email']);
+    assert.deepEqual(buttons(html(ComposerButtons, { canWrite: false, canEmailClient: true })), ['Enviar email', 'Chamada Zoom em breve', 'Relatório Zoom em breve']);
     assert.equal(html(ComposerButtons, { canWrite: false, canEmailClient: false }), '');
 });
 
@@ -53,7 +53,7 @@ test('a caixa inteira desenha os três botões dentro de «Comunicação do proc
     assert.match(out, /Comunicação do processo/);
     const group = out.match(/data-testid="tl-composer-buttons"[\s\S]*?<\/div>/);
     assert.ok(group, 'o grupo dos botões está na caixa');
-    assert.deepEqual(buttons(group[0]), ['Criar nota', 'Enviar WhatsApp', 'Enviar email']);
+    assert.deepEqual(buttons(group[0]), ['Criar nota', 'Enviar WhatsApp', 'Enviar email', 'Chamada Zoom em breve', 'Relatório Zoom em breve']);
     // O botão solto antigo não vive aqui.
     assert.doesNotMatch(plain(out), /Enviar email ao cliente/);
 });
@@ -101,4 +101,18 @@ test('com a timeline ligada o detalhe já não desenha o botão solto «Enviar e
     assert.doesNotMatch(branch[1], /<ClientEmailPanel/);
     // O painel só resta no cartão das notas (timeline desligada).
     assert.equal([...detail.matchAll(/<ClientEmailPanel /g)].length, 1);
+});
+
+// LF-1478 (fase 1)
+test('«Chamada Zoom» e «Relatório Zoom» levam a etiqueta «em breve» e só aparecem a quem vê «Enviar email»', () => {
+    const on = html(ComposerButtons, { canWrite: true, canEmailClient: true, whatsappOk: true });
+    assert.match(plain(on), /Enviar email Chamada Zoom em breve Relatório Zoom em breve/);
+    const off = plain(html(ComposerButtons, { canWrite: true, canEmailClient: false, whatsappOk: true }));
+    assert.doesNotMatch(off, /Zoom|em breve/);
+});
+
+test('o pedido Zoom pergunta antes de registar, sem texto para o cliente', () => {
+    const out = plain(html(ComposerButtons, { canWrite: true, canEmailClient: true, zoomAsk: 'call' }));
+    assert.match(out, /Funcionalidade em preparação\. Registar o pedido na timeline\?/);
+    assert.doesNotMatch(plain(html(ComposerButtons, { canWrite: true, canEmailClient: true })), /Funcionalidade em preparação/);
 });

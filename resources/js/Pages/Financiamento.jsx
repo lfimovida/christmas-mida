@@ -7,9 +7,10 @@ import SeoHead from "@/Components/SeoHead";
 import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 import { googleAdsSendTo } from "@/lib/tracking";
-import { FINANCING_TYPES } from "@/lib/financingTypes";
-import { FaUser, FaSpinner } from "react-icons/fa";
+import { financingTypesFor } from "@/lib/financingTypes";
+import { FaSpinner } from "react-icons/fa";
 import { useEffect, useState } from "react";
+import LoginIconLink from "@/Components/Guest/LoginIconLink";
 
 export default function FinanciamentoPage({ flash, creditDisclosure = {}, creditSimulatorEnabled = false }) {
     const [dataConsent, setDataConsent] = useState(false);
@@ -74,9 +75,8 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
         <>
             <SeoHead
                 title="Financiamento"
-                description="Solicite um financiamento personalizado através da LF Seguros. Preencha o formulário e receba uma proposta adaptada às suas necessidades."
+                description="Solicite um financiamento personalizado através da Grupo L&F. Preencha o formulário e receba uma proposta adaptada às suas necessidades."
                 canonical="/financiamento"
-                ogImage="/img/logo.png"
             />
 
             <div className="relative min-h-screen flex flex-col bg-white">
@@ -95,9 +95,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                             />
                         </Link>
                         <div className="inline-flex items-center space-x-4 sm:space-x-6">
-                            <Link href={route("login")}>
-                                <FaUser className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
-                            </Link>
+                            <LoginIconLink iconClassName="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white" />
                         </div>
                     </div>
                     <div className="flex-1 flex items-center justify-center">
@@ -125,7 +123,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                             </p>
                             <Link
                                 href={route("credit-simulator.public")}
-                                className="inline-flex items-center whitespace-nowrap bg-accent hover:bg-accent-dark text-white px-5 py-2.5 rounded-full font-bold transition-colors text-sm"
+                                className="inline-flex items-center whitespace-nowrap bg-accent hover:bg-accent-dark text-accent-foreground px-5 py-2.5 rounded-full font-bold transition-colors text-sm"
                             >
                                 Simular crédito
                             </Link>
@@ -224,7 +222,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                             className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
                                         >
                                             <option value="" disabled>Selecione o tipo de financiamento</option>
-                                            {FINANCING_TYPES.map((t) => (
+                                            {financingTypesFor().map((t) => (
                                                 <option key={t.value} value={t.value}>{t.label}</option>
                                             ))}
                                         </select>
@@ -267,7 +265,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                         id="data_consent"
                                         checked={dataConsent}
                                         onChange={(e) => setDataConsent(e.target.checked)}
-                                        className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
+                                        className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                                         required
                                     />
                                     <label htmlFor="data_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
@@ -283,7 +281,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                         id="privacy_consent"
                                         checked={privacyConsent}
                                         onChange={(e) => setPrivacyConsent(e.target.checked)}
-                                        className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
+                                        className="mt-1 h-4 w-4 rounded-none border-neutral-200 text-accent-ink focus:ring-accent cursor-pointer"
                                         required
                                     />
                                     <label htmlFor="privacy_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
@@ -309,7 +307,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                     <p className="text-sm text-red-600">{consentError}</p>
                                 )}
 
-                                <p className="text-xs text-neutral-500 leading-relaxed pt-1">
+                                <p className="text-xs text-neutral-600 leading-relaxed pt-1">
                                     *Após o envio deste formulário, a nossa equipa entrará em contacto consigo através dos meios indicados (telefone ou email) para dar seguimento ao seu pedido.
                                 </p>
                             </div>

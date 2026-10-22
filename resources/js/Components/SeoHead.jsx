@@ -35,13 +35,17 @@ export default function SeoHead({
     const basePath = getBasePath();
     const fullBaseUrl = basePath ? `${baseUrl}${basePath}` : baseUrl;
     
-    // Construct canonical URL
-    const canonicalUrl = canonical 
+    // Construct canonical URL.
+    // LF-100369 G5 — uma página noindex sem canonical explícito não publica o
+    // próprio URL: nas páginas com token (RGPD, escolha de banco, documentos)
+    // era o token que ia parar ao canonical e ao og:url.
+    const canonicalUrl = canonical
         ? (canonical.startsWith('http') ? canonical : `${fullBaseUrl}${canonical.startsWith('/') ? canonical : `/${canonical}`}`)
-        : (typeof window !== 'undefined' ? window.location.href : '');
+        : (noindex || typeof window === 'undefined' ? '' : `${window.location.origin}${window.location.pathname}`);
 
     // Default OG image
-    const defaultOgImage = `${fullBaseUrl}/img/logo.png`;
+    // LF-100369 G6 — imagem de partilha 1200×630 (o logótipo 948×588 cortava mal).
+    const defaultOgImage = `${fullBaseUrl}/img/og-default.png`;
     const ogImageUrl = ogImage 
         ? (ogImage.startsWith('http') ? ogImage : `${fullBaseUrl}${ogImage.startsWith('/') ? ogImage : `/${ogImage}`}`)
         : defaultOgImage;
@@ -70,7 +74,7 @@ export default function SeoHead({
             <meta property="og:title" content={fullTitle} />
             {description && <meta property="og:description" content={description} />}
             <meta property="og:image" content={ogImageUrl} />
-            <meta property="og:url" content={canonicalUrl} />
+            {canonicalUrl && <meta property="og:url" content={canonicalUrl} />}
             <meta property="og:site_name" content={appName} />
 
             {/* Twitter Card Tags */}

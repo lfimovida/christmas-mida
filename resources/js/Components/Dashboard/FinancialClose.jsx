@@ -4,6 +4,7 @@ import CardSingle from "@/Components/Dashboard/CardSingle";
 import InfoTip from "@/Components/InfoTip";
 import MonthYearSelector from "@/Components/Dashboard/MonthYearSelector";
 import { FaArrowRight } from "react-icons/fa";
+import { formatMoneyPt } from "@/lib/formatPt";
 
 /**
  * «Fecho do mês» — PROPOSTA (LF-1376), só visível com Features::experimental().
@@ -24,10 +25,7 @@ const MESES = [
 ];
 
 const euros = (value) =>
-    `${Number(value ?? 0).toLocaleString("pt-PT", {
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-    })} €`;
+    formatMoneyPt(Number(value ?? 0));
 
 /** Título de secção com o seu próprio ⓘ, como no painel de Cobranças. */
 const SectionTitle = ({ title, hint, children }) => (
@@ -36,7 +34,7 @@ const SectionTitle = ({ title, hint, children }) => (
             {title}
             <InfoTip
                 label={`Como funciona "${title}"`}
-                className="ml-1 align-middle text-gray-400 hover:text-accent transition-colors"
+                className="ml-1 align-middle text-neutral-400 hover:text-accent transition-colors"
                 contentClassName="text-left font-normal"
             >
                 {hint}
@@ -78,7 +76,7 @@ export default function FinancialClose({ resultados }) {
     };
 
     return (
-        <div className="bg-white rounded-3xl rounded-tr-none p-4 sm:p-6 md:p-8 lg:p-10 flex flex-col gap-8 sm:gap-10">
+        <div className="bg-white rounded-2xl rounded-tr-none p-4 sm:p-6 md:p-8 lg:p-10 flex flex-col gap-8 sm:gap-10">
             {/* 1. Antes de gerar — a fila que tem de estar vazia */}
             <section>
                 <SectionTitle
@@ -98,7 +96,7 @@ export default function FinancialClose({ resultados }) {
                     />
                 </div>
                 {(queue.awaiting_registration ?? 0) > 0 && (
-                    <p className="text-xs text-gray-600 mt-3">
+                    <p className="text-xs text-neutral-600 mt-3">
                         Há escrituras por registar. Marcá-las antes de gerar as comissões de{" "}
                         {periodo} evita ter de repetir o fecho.{" "}
                         <GoTo href={queue.generate_route}>Gerar comissões</GoTo>
@@ -113,7 +111,7 @@ export default function FinancialClose({ resultados }) {
                     hint="Comissões da tabela commissions cujo ano/mês é o mês escolhido — o mês A QUE a comissão diz respeito, não o mês em que a geração correu (a geração acontece sempre no mês seguinte). Toda a empresa: a Financeira fecha para toda a gente, não há carteira a que limitar. O mês por defeito é o último que já tem comissões geradas, e não o mês corrente, porque antes do fecho o mês corrente está legitimamente a zeros."
                 >
                     <div className="flex items-center gap-2">
-                        <span className="text-xs text-gray-600 whitespace-nowrap">Mês do fecho</span>
+                        <span className="text-xs text-neutral-600 whitespace-nowrap">Mês do fecho</span>
                         <MonthYearSelector
                             initialMonth={month}
                             initialYear={year}

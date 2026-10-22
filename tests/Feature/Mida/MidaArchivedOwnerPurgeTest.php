@@ -72,7 +72,8 @@ class MidaArchivedOwnerPurgeTest extends TestCase
             }
             $this->assertSame('Independent workflow guidance.', DB::table('mida_messages')->where('id', $independent->id)->value('content'));
             $this->assertSame('Synthetic Holder Alpha na formação interna.', DB::table('mida_messages')->where('id', $homonym->id)->value('content'));
-            $this->assertSame('Independent title', $otherChat->fresh()->title);
+            $this->assertSame('Independent title', $otherChat->fresh()->getRawOriginal('title'));
+            $this->assertSame('Conversa MIDA', $otherChat->fresh()->title, 'Opaque retained history remains quarantined.');
         } finally {
             DB::statement('DROP TEMPORARY TABLE mida_messages');
             DB::statement('DROP TEMPORARY TABLE mida_conversations');

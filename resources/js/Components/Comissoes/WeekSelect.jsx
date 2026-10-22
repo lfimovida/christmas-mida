@@ -46,7 +46,7 @@ const WeekSelect = ({ onRangeSelect, className }) => {
     return (
         <div className="relative inline-block" >
             <div
-                className={"inline-flex items-center cursor-pointer w-full rounded-3xl bg-primary py-1 px-2 text-white text-sm " + className}
+                className={"inline-flex items-center cursor-pointer w-full rounded-2xl bg-primary py-1 px-2 text-white text-sm " + className}
                 onClick={() => setShow(!show)}
             >
                 <div className="mr-2">{week ? week : 'Semana'}</div>
@@ -57,7 +57,7 @@ const WeekSelect = ({ onRangeSelect, className }) => {
             {show && (
                 <div className="absolute z-50 bg-white p-4">
                     {weeks.map((item) => (
-                        <p key={item.label} onClick={() => handleSelect(item.label)} className="cursor-pointer text-xs mb-2 hover:text-accent">
+                        <p key={item.label} onClick={() => handleSelect(item.label)} className="cursor-pointer text-xs mb-2 hover:text-accent-ink">
                             {item.label}
                         </p>
                     ))}

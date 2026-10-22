@@ -11,7 +11,9 @@ import {
     sizeLabel,
     replyStateLabel,
     consultantCopyWarning,
+    holderKeys,
 } from "@/lib/clientEmail";
+import { useHolderNouns } from "@/lib/holderNouns";
 
 // LF-1459 — «Enviar email ao cliente» no cartão «Notas sobre o processo».
 //
@@ -41,10 +43,11 @@ const REVIEW_LABELS = {
     pending: { text: "Por validar", cls: "bg-amber-100 text-amber-800" },
     approved: { text: "Validado", cls: "bg-green-100 text-green-800" },
     rejected: { text: "Rejeitado", cls: "bg-red-100 text-red-800" },
-    purged: { text: "Removido (RGPD)", cls: "bg-gray-100 text-gray-500" },
+    purged: { text: "Removido (RGPD)", cls: "bg-neutral-50 text-neutral-600" },
 };
 
 export function ComposeModal({ open, state, proposalId, onClose, onSent, initialSubject = null }) {
+    const holderNouns = useHolderNouns();
     const [chosen, setChosen] = useState({ holder1: false, holder2: false, consultant: false });
     const [subject, setSubject] = useState("");
     const [body, setBody] = useState("");
@@ -74,7 +77,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
     const chosenBanks = chosen.banks || [];
     const toggleBank = (id) => setChosen((c) => ({ ...c, banks: (c.banks || []).includes(id) ? c.banks.filter((x) => x !== id) : [...(c.banks || []), id] }));
     // Titulares, bancos do processo, ou os dois (LF-1469, ronda 4).
-    const noHolder = !chosen.holder1 && !chosen.holder2 && chosenBanks.length === 0;
+    const noHolder = !holderKeys(chosen).some((key) => chosen[key] === true) && chosenBanks.length === 0;
     const blocked = !!state.refusal;
     const copyWarning = consultantCopyWarning(chosen, docIds, state.consultant_document_ids);
 
@@ -82,7 +85,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
 
     const send = async () => {
         setError(null);
-        if (noHolder) return setError("Escolhe pelo menos um titular ou um banco.");
+        if (noHolder) return setError(`Escolhe pelo menos um ${holderNouns.one} ou um banco.`);
         if (problems.length) return setError(problems[0]);
         setSending(true);
         try {
@@ -119,18 +122,18 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
         if (!opt) return null;
         const disabled = !opt.email;
         return (
-            <label key={key} className={`flex items-start gap-2 text-sm ${disabled ? "text-gray-400" : "text-gray-700 cursor-pointer"}`}>
+            <label key={key} className={`flex items-start gap-2 text-sm ${disabled ? "text-neutral-600" : "text-neutral-800 cursor-pointer"}`}>
                 <input
                     type="checkbox"
                     disabled={disabled}
                     checked={!disabled && chosen[key]}
                     onChange={(e) => setChosen((c) => ({ ...c, [key]: e.target.checked }))}
-                    className="mt-0.5 w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50"
+                    className="mt-0.5 w-5 h-5 rounded-lg border-neutral-200 text-accent focus:ring-accent disabled:opacity-50"
                 />
                 <span className="min-w-0">
                     <span className="font-semibold">{opt.label}</span>
-                    {note ? <span className="text-gray-500"> ({note})</span> : null}
-                    <span className="block text-xs text-gray-500 break-all">
+                    {note ? <span className="text-neutral-600"> ({note})</span> : null}
+                    <span className="block text-xs text-neutral-600 break-all">
                         {opt.name ? `${opt.name} · ` : ""}{opt.email || "sem email válido no processo"}
                     </span>
                 </span>
@@ -142,13 +145,13 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
         <Modal show={open} onClose={sending ? () => {} : onClose} maxWidth="2xl">
             <div className="p-5 sm:p-6">
                 <h4 className="text-primary font-extrabold text-base sm:text-lg mb-1">Enviar email ao cliente</h4>
-                <p className="text-xs text-gray-500 mb-4">
+                <p className="text-xs text-neutral-600 mb-4">
                     {state.mailbox
                         ? <>Sai pela tua caixa de email (<strong>{state.mailbox.address}</strong>) e fica nos teus Enviados.</>
                         : state.sender
                         ? <>Sai pela plataforma, em nome de <strong>{state.sender.name || state.sender.address}</strong> ({state.sender.address}){state.sender.is_gc ? "" : " — o processo não tem Gestora de Crédito atribuída"}.</>
                         : "Sai pelo remetente de clientes da plataforma."}
-                    {" "}Cada titular recebe o seu email, com o seu botão «Responder com o documento assinado» (válido {state.reply_days} dias, sem login). A cópia ao consultor segue à parte, sem esse botão.
+                    {" "}Cada {holderNouns.one} recebe o seu email, com o seu botão «Responder com o documento assinado» (válido {state.reply_days} dias, sem login). A cópia ao consultor segue à parte, sem esse botão.
                     {bankOptions.length > 0 && " Cada banco recebe o seu email, com a referência do processo no assunto (a resposta volta ao processo) e sem esse botão."}
                 </p>
 
@@ -156,10 +159,9 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
                     <p className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" role="alert">{state.refusal}</p>
                 )}
 
-                <div className="space-y-2.5 rounded-xl bg-gray-100 px-4 py-3">
-                    <p className="text-xs font-bold text-gray-600">Para</p>
-                    {recipientRow("holder1", recipients?.holder1)}
-                    {recipientRow("holder2", recipients?.holder2, "opcional")}
+                <div className="space-y-2.5 rounded-2xl bg-neutral-50 px-4 py-3">
+                    <p className="text-xs font-bold text-neutral-700">Para</p>
+                    {holderKeys(recipients).map((key) => recipientRow(key, recipients[key], key === "holder1" ? null : "opcional"))}
                     {bankOptions.length > 0 && (
                         <div data-testid="client-email-banks">
                             <p className="text-xs font-bold text-gray-600 pt-1">Bancos do processo</p>
@@ -183,23 +185,23 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
                     )}
                     {recipients?.consultant && (
                         <>
-                            <p className="text-xs font-bold text-gray-600 pt-1">Cópia</p>
+                            <p className="text-xs font-bold text-neutral-700 pt-1">Cópia</p>
                             {recipientRow("consultant", recipients.consultant, "opcional")}
                         </>
                     )}
                 </div>
 
-                <label className="mt-4 block text-xs font-bold text-gray-600">
+                <label className="mt-4 block text-xs font-bold text-neutral-700">
                     Assunto
                     <input
                         type="text"
                         value={subject}
                         maxLength={200}
                         onChange={(e) => setSubject(e.target.value)}
-                        className="mt-1 block w-full rounded-lg border-gray-300 text-sm"
+                        className="mt-1 block w-full rounded-lg border-neutral-200 text-sm"
                     />
                 </label>
-                <label className="mt-3 block text-xs font-bold text-gray-600">
+                <label className="mt-3 block text-xs font-bold text-neutral-700">
                     Mensagem
                     <textarea
                         value={body}
@@ -207,13 +209,13 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
                         maxLength={10000}
                         onChange={(e) => setBody(e.target.value)}
                         placeholder="Escreve aqui a mensagem ao cliente…"
-                        className="mt-1 block w-full rounded-lg border-gray-300 text-sm resize-y"
+                        className="mt-1 block w-full rounded-lg border-neutral-200 text-sm resize-y"
                     />
                 </label>
 
                 <div className="mt-4">
                     {state.can_attach_documents && (
-                        <p className="text-xs font-bold text-gray-600 mb-1">Anexos <span className="font-normal text-gray-500">— {limits.label}</span></p>
+                        <p className="text-xs font-bold text-neutral-700 mb-1">Anexos <span className="font-normal text-neutral-600">— {limits.label}</span></p>
                     )}
                     <input
                         ref={fileRef}
@@ -231,7 +233,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
                         <button
                             type="button"
                             onClick={() => fileRef.current?.click()}
-                            className="inline-flex items-center gap-1.5 rounded-full border border-gray-300 px-3 py-1.5 text-xs font-bold text-gray-700 hover:bg-gray-50"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-neutral-200 px-3 py-1.5 text-xs font-bold text-neutral-800 hover:bg-neutral-50"
                         >
                             <FaPaperclip /> Carregar ficheiro
                         </button>
@@ -239,10 +241,10 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
                     {files.length > 0 && (
                         <ul className="mt-2 space-y-1">
                             {files.map((f, i) => (
-                                <li key={`${f.name}-${i}`} className="flex items-center gap-2 text-xs text-gray-700">
+                                <li key={`${f.name}-${i}`} className="flex items-center gap-2 text-xs text-neutral-800">
                                     <span className="truncate" title={f.name}>{f.name}</span>
-                                    <span className="text-gray-400 shrink-0">{sizeLabel(f.size)}</span>
-                                    <button type="button" onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))} className="text-gray-400 hover:text-red-600 shrink-0" title="Tirar">
+                                    <span className="text-neutral-600 shrink-0">{sizeLabel(f.size)}</span>
+                                    <button type="button" onClick={() => setFiles((prev) => prev.filter((_, j) => j !== i))} className="text-neutral-600 hover:text-red-600 shrink-0" title="Tirar">
                                         <FaTimes />
                                     </button>
                                 </li>
@@ -252,25 +254,25 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
 
                     {state.can_attach_documents && documents.length > 0 && (
                         <div className="mt-3">
-                            <p className="text-xs font-bold text-gray-600 mb-1">Documentos do processo</p>
-                            <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 divide-y divide-gray-100">
+                            <p className="text-xs font-bold text-neutral-700 mb-1">Documentos do processo</p>
+                            <div className="max-h-48 overflow-y-auto rounded-lg border border-neutral-100 divide-y divide-neutral-50">
                                 {documents.map((d) => (
-                                    <label key={d.id} className="flex items-center gap-2 px-3 py-1.5 text-xs text-gray-700 cursor-pointer hover:bg-gray-50">
+                                    <label key={d.id} className="flex items-center gap-2 px-3 py-1.5 text-xs text-neutral-800 cursor-pointer hover:bg-neutral-50">
                                         <input
                                             type="checkbox"
                                             checked={docIds.includes(d.id)}
                                             onChange={() => toggleDoc(d.id)}
-                                            className="w-4 h-4 rounded border-gray-300 text-accent focus:ring-accent"
+                                            className="w-4 h-4 rounded-lg border-neutral-200 text-accent focus:ring-accent"
                                         />
                                         <span className="truncate flex-1" title={d.label}>{d.label}</span>
-                                        <span className="text-gray-400 shrink-0">{sizeLabel(d.size)}</span>
+                                        <span className="text-neutral-600 shrink-0">{sizeLabel(d.size)}</span>
                                     </label>
                                 ))}
                             </div>
                         </div>
                     )}
                     {!state.can_attach_documents && (
-                        <p className="mt-2 text-[11px] text-gray-500">Podes escrever ao cliente só com texto: anexar ficheiros (carregados ou do processo) é para quem vê os documentos do processo.</p>
+                        <p className="mt-2 text-xs text-neutral-600">Podes escrever ao cliente só com texto: anexar ficheiros (carregados ou do processo) é para quem vê os documentos do processo.</p>
                     )}
                     {copyWarning && (
                         <p className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800" role="alert">{copyWarning}</p>
@@ -285,7 +287,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
                 {error && <p className="mt-3 text-sm font-semibold text-red-700" role="alert">{error}</p>}
 
                 <div className="mt-5 flex justify-end gap-2">
-                    <button type="button" onClick={onClose} disabled={sending} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 text-sm">Cancelar</button>
+                    <button type="button" onClick={onClose} disabled={sending} className="px-5 py-2 rounded-lg border border-neutral-200 text-neutral-700 font-bold hover:bg-neutral-50 text-sm">Cancelar</button>
                     <button
                         type="button"
                         onClick={send}
@@ -306,6 +308,7 @@ export function ComposeModal({ open, state, proposalId, onClose, onSent, initial
  * «Comunicação do processo» (LF-1469). `enabled` = falso não pede nada.
  */
 export function useClientEmailState(proposalId, enabled = true, onChanged = null) {
+    const holderNouns = useHolderNouns();
     const [state, setState] = useState(null);
     const [validating, setValidating] = useState(null);
     const [closing, setClosing] = useState(null);
@@ -345,7 +348,7 @@ export function useClientEmailState(proposalId, enabled = true, onChanged = null
     };
 
     const closeLink = async (linkId) => {
-        if (!window.confirm("Fechar este link? O titular deixa de poder enviar ficheiros por ele.")) return;
+        if (!window.confirm(`Fechar este link? O ${holderNouns.one} deixa de poder enviar ficheiros por ele.`)) return;
         setClosing(linkId);
         try {
             await axios.post(route("process.client-email.close-link", { id: proposalId, linkId }));
@@ -430,10 +433,10 @@ export default function ClientEmailPanel({ proposalId }) {
             </div>
 
             {emails.length > 0 && (
-                <div className="mt-3 rounded-xl border border-gray-100 divide-y divide-gray-100">
+                <div className="mt-3 rounded-2xl border border-neutral-50 divide-y divide-neutral-50">
                     {emails.map((e) => (
-                        <div key={e.id} className="px-3 py-2.5 text-xs text-gray-600">
-                            <p className="font-semibold text-gray-800 break-words">{e.subject}</p>
+                        <div key={e.id} className="px-3 py-2.5 text-xs text-neutral-700">
+                            <p className="font-semibold text-neutral-900 break-words">{e.subject}</p>
                             <p className="break-words">
                                 {e.sent_at}{e.sent_by ? ` · ${e.sent_by}` : ""} · Para: {e.to.join(", ")}
                                 {e.attachments_count > 0 ? ` · ${e.attachments_count} ${e.attachments_count === 1 ? "anexo" : "anexos"}` : ""}

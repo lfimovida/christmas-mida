@@ -32,6 +32,15 @@ use Illuminate\Support\Facades\Log;
  * Idempotente: quem já tem esta caixa ligada e ativa fica como está; quem
  * tem OUTRA caixa ligada também fica (não se apaga a ligação de ninguém).
  * Nunca escreve a palavra-passe no ecrã nem no log.
+ *
+ * LF-100519: NEVER revives an `auth_failed` mailbox with the same password.
+ * That is what happened hourly and at every container start: the poller
+ * gave up on the refused password, the autolink put the 8 rows back to
+ * active with the counter at zero, and the mail host banned the IP. If any
+ * row with this address is `auth_failed` with the password MAIL_PASSWORD
+ * still holds, the command links NOBODY (not even people without a row yet:
+ * it is the same account on the server) and says why. It links again only
+ * when MAIL_PASSWORD changes.
  */
 class LinkDevMailboxes extends Command
 {
@@ -83,6 +92,22 @@ class LinkDevMailboxes extends Command
             return self::FAILURE;
         }
 
+        // LF-100519: the server refused this very password; nothing to link
+        // until MAIL_PASSWORD changes (see the class doc).
+        $refused = UserMailbox::whereRaw('LOWER(email) = ?', [$address])
+            ->where('status', UserMailbox::STATUS_AUTH_FAILED)
+            ->get()
+            ->first(fn (UserMailbox $m) => self::samePassword($m, $password));
+        if ($refused) {
+            $this->warn("Caixa de testes {$address}: o servidor de email recusou esta palavra-passe (caixa #{$refused->id}, {$refused->last_error_at?->format('d-m-Y H:i')}). Nada foi ligado; volta a correr quando MAIL_PASSWORD mudar.");
+            Log::warning('process-email:dev-autolink: caixa recusada pelo servidor, nada ligado até a palavra-passe mudar', [
+                'mailbox_id'    => $refused->id,
+                'last_error_at' => $refused->last_error_at?->toIso8601String(),
+            ]);
+
+            return self::SUCCESS;
+        }
+
         $linked = 0;
         $unchanged = 0;
         $other = 0;
@@ -119,6 +144,12 @@ class LinkDevMailboxes extends Command
                 ]);
             }
             $linked++;
+        }
+
+        // LF-100521: no row had this password yet, so it is new for the
+        // account on the server: it starts a new count in MailLoginGuard.
+        if ($linked > 0 && $unchanged === 0 && ! $this->option('dry-run')) {
+            \App\Support\MailLoginGuard::credentialsChanged($address);
         }
 
         $verb = $this->option('dry-run') ? 'ligaria' : 'ligadas';

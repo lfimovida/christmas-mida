@@ -86,7 +86,7 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
     const proposal = credit.proposal;
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
             {askDialog}
             <div className="flex items-center justify-between gap-3 mb-4">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Análise de Crédito</h3>
@@ -101,7 +101,7 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
                         LF-100416: the sentence comes from the server (the same rule as the stage card's hint), so
                         before «CPCV» it says «CPCV», and past the credit stage it says nothing. */}
                     {!credit.is_at_stage && (credit.proposal ? credit.open_hint : true) && (
-                        <p className="text-sm text-gray-600">
+                        <p className="text-sm text-neutral-700">
                             {credit.proposal
                                 ? credit.open_hint
                                 : <>Este cartão é a etapa «{credit.stage}». O processo ainda não lá está — podes preparar a via na mesma.</>}
@@ -110,8 +110,8 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
 
                     {/* ---------------------------------------- o comprador */}
                     {credit.deal ? (
-                        <div className="rounded-2xl bg-gray-50 px-4 py-3">
-                            <p className="text-sm text-gray-800">
+                        <div className="rounded-2xl bg-neutral-50 px-4 py-3">
+                            <p className="text-sm text-neutral-900">
                                 Comprador: <span className="font-bold">{credit.deal.buyer_name}</span> · proposta de <span className="font-bold">{credit.deal.amount_formatted}</span>
                                 {/* Mesma razão do CpcvCard: o `accepted` fica onde estava
                                     quando se recusa, por isso quem manda é o estado. */}
@@ -122,7 +122,7 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
                             {/* Sem pronome, de propósito: a plataforma não sabe o género
                                 do comprador — não há campo, e um nome não o determina.
                                 A frase fala da PROPOSTA, que é o que nós sabemos. */}
-                            <p className="text-xs text-gray-500 mt-1">
+                            <p className="text-xs text-neutral-600 mt-1">
                                 {credit.deal.wants_our_credit === null || credit.deal.wants_our_credit === undefined
                                     ? "A proposta não indica se o crédito é para tratar connosco."
                                     : credit.deal.wants_our_credit
@@ -155,7 +155,7 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
                                     onClick={() => canManage && setMode(credit.mode === mode ? null : mode)}
                                     disabled={!canManage || busy}
                                     className={`w-full sm:w-auto px-5 py-2.5 rounded-full text-sm font-bold transition ${
-                                        credit.mode === mode ? "bg-accent text-white" : "bg-gray-100 text-primary hover:bg-gray-200"
+                                        credit.mode === mode ? "bg-accent text-white" : "bg-neutral-50 text-primary hover:bg-neutral-100"
                                     } ${!canManage ? "cursor-default opacity-80" : ""}`}
                                 >
                                     {credit.mode_labels?.[mode] || mode}
@@ -166,7 +166,7 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
 
                     {/* ------------------------- dentro da empresa (ecrã 56) */}
                     {credit.mode === "interna" && (
-                        <div className="rounded-2xl bg-gray-50 p-4">
+                        <div className="rounded-2xl bg-neutral-50 p-4">
                             {proposal ? (
                                 <>
                                     <p className="font-extrabold text-primary text-sm sm:text-base">Processo de crédito {proposal.number}</p>
@@ -178,55 +178,55 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
                                         <Row label="Última alteração" value={proposal.last_change_formatted} />
                                     </div>
 
-                                    <div className="mt-4 rounded-xl bg-white px-4 py-3">
+                                    <div className="mt-4 rounded-2xl bg-white px-4 py-3">
                                         <p className="text-sm font-bold text-primary flex items-center gap-2"><FaUserTie className="w-3 h-3" />Gestora de Crédito</p>
                                         {proposal.credit_manager ? (
                                             <>
-                                                <p className="text-sm text-gray-800 mt-1">{proposal.credit_manager}</p>
-                                                <p className="text-xs text-gray-500 break-all">{[proposal.credit_manager_phone, proposal.credit_manager_email].filter(Boolean).join(" · ") || "—"}</p>
+                                                <p className="text-sm text-neutral-900 mt-1">{proposal.credit_manager}</p>
+                                                <p className="text-xs text-neutral-600 break-all">{[proposal.credit_manager_phone, proposal.credit_manager_email].filter(Boolean).join(" · ") || "—"}</p>
                                             </>
                                         ) : (
                                             <p className="text-sm text-amber-800 mt-1">Ainda por atribuir — o processo está na fila de triagem das Gestoras.</p>
                                         )}
                                     </div>
 
-                                    <p className="text-xs text-gray-500 mt-3">
+                                    <p className="text-xs text-neutral-600 mt-3">
                                         Estes dados são lidos do processo de crédito no momento em que abres este ecrã — não são uma cópia guardada aqui.
                                     </p>
 
                                     {/* O link só aparece a quem consegue mesmo entrar. */}
                                     {credit.can_open_module ? (
-                                        <a href={proposal.detail_url} className="mt-4 w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover">
+                                        <a href={proposal.detail_url} className="mt-4 w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover">
                                             <FaExternalLinkAlt className="w-3 h-3" />Aceder aqui
                                         </a>
                                     ) : (
-                                        <p className="mt-4 text-sm text-gray-700 bg-white rounded-xl px-4 py-3">
+                                        <p className="mt-4 text-sm text-neutral-800 bg-white rounded-2xl px-4 py-3">
                                             Não tens acesso ao módulo de Financiamentos, por isso não há link a abrir daqui. Para falar da análise, contacta
                                             {proposal.credit_manager ? <> a Gestora de Crédito, <strong>{proposal.credit_manager}</strong></> : " a equipa de crédito"}.
                                         </p>
                                     )}
 
                                     {credit.handoff_at_formatted && (
-                                        <p className="text-xs text-gray-500 mt-3">Entregue à Gestora de Crédito em {credit.handoff_at_formatted}{credit.handoff_by ? ` por ${credit.handoff_by}` : ""}.</p>
+                                        <p className="text-xs text-neutral-600 mt-3">Entregue à Gestora de Crédito em {credit.handoff_at_formatted}{credit.handoff_by ? ` por ${credit.handoff_by}` : ""}.</p>
                                     )}
                                 </>
                             ) : (
                                 <>
                                     <p className="font-extrabold text-primary text-sm sm:text-base">Entregar à Gestora de Crédito</p>
-                                    <p className="text-sm text-gray-700 mt-1">
+                                    <p className="text-sm text-neutral-800 mt-1">
                                         Abre um processo de crédito em nome do comprador, no módulo de Financiamentos, e entrega-o à Gestora de Crédito pelas regras habituais. A análise é feita lá; aqui ficas a ver o estado.
                                     </p>
                                     <div className="mt-3 max-w-xs">
-                                        <label className="mb-1 block text-xs font-bold text-gray-700">Capital a financiar (€) — opcional</label>
+                                        <label className="mb-1 block text-xs font-bold text-neutral-800">Capital a financiar (€) — opcional</label>
                                         <input
                                             type="number" min="1" step="0.01" inputMode="decimal"
                                             value={capital} onChange={(e) => setCapital(e.target.value)}
                                             placeholder={credit.deal ? String(credit.deal.amount) : ""}
-                                            className="w-full rounded-xl border-0 bg-white px-4 py-2.5 text-sm focus:ring-2 focus:ring-accent"
+                                            className="w-full rounded-2xl border-0 bg-white px-4 py-2.5 text-sm focus:ring-2 focus:ring-accent"
                                         />
-                                        <p className="text-xs text-gray-500 mt-1">Em branco, entra o valor da proposta. A Gestora acerta depois.</p>
+                                        <p className="text-xs text-neutral-600 mt-1">Em branco, entra o valor da proposta. A Gestora acerta depois.</p>
                                     </div>
-                                    <button type="button" onClick={openAnalysis} disabled={busy || !credit.deal || !canManage} className="mt-4 w-full sm:w-auto bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">
+                                    <button type="button" onClick={openAnalysis} disabled={busy || !credit.deal || !canManage} className="mt-4 w-full sm:w-auto bg-accent text-accent-foreground px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-40">
                                         {busy ? "A abrir…" : "Abrir processo de crédito"}
                                     </button>
                                 </>
@@ -236,25 +236,25 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
 
                     {/* --------------------------- fora da empresa (ecrã 55) */}
                     {credit.mode === "externa" && (
-                        <div className="rounded-2xl bg-gray-50 p-4">
+                        <div className="rounded-2xl bg-neutral-50 p-4">
                             <p className="font-extrabold text-primary text-sm sm:text-base">Carregamento de Crédito Aprovado</p>
-                            <p className="text-sm text-gray-700 mt-1">O comprador trata do crédito fora da L&amp;F. O que precisamos é da aprovação.</p>
+                            <p className="text-sm text-neutral-800 mt-1">O comprador trata do crédito fora da L&amp;F. O que precisamos é da aprovação.</p>
 
                             {credit.approval_document ? (
                                 <div className="mt-3 flex flex-col sm:flex-row sm:items-center gap-3">
                                     <FaFilePdf className="w-6 h-6 text-accent flex-shrink-0" />
                                     <div className="min-w-0 flex-1">
                                         <a href={credit.approval_document.url} target="_blank" rel="noopener noreferrer" className="text-sm font-bold text-primary hover:underline break-all">{credit.approval_document.name}</a>
-                                        <p className="text-xs text-gray-500">Registado em {credit.approval_document.registered_at_formatted}.</p>
+                                        <p className="text-xs text-neutral-600">Registado em {credit.approval_document.registered_at_formatted}.</p>
                                     </div>
                                 </div>
                             ) : (
-                                <p className="text-sm text-gray-600 mt-2">Ainda não há documento de crédito aprovado.</p>
+                                <p className="text-sm text-neutral-700 mt-2">Ainda não há documento de crédito aprovado.</p>
                             )}
 
                             {canManage && (
                                 <div className="mt-4">
-                                    <label className="block text-xs font-bold text-gray-700 mb-1">Carregar o documento</label>
+                                    <label className="block text-xs font-bold text-neutral-800 mb-1">Carregar o documento</label>
                                     <FileInput
                                         ref={fileRef}
                                         file={sendingFile}
@@ -262,7 +262,7 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
                                         onChange={(e) => uploadApproval(e.target.files?.[0])}
                                         disabled={busy}
                                     />
-                                    <p className="text-xs text-gray-500 mt-1">PDF ou fotografia. Fica no disco privado.</p>
+                                    <p className="text-xs text-neutral-600 mt-1">PDF ou fotografia. Fica no disco privado.</p>
                                 </div>
                             )}
                         </div>
@@ -276,8 +276,8 @@ export default function CreditAnalysisCard({ process, constants = {}, canManage 
 function Row({ label, value }) {
     return (
         <div className="flex flex-wrap items-baseline gap-2">
-            <span className="text-xs font-bold text-gray-500 uppercase tracking-wide">{label}</span>
-            <span className="text-sm text-gray-900 break-words">{value || "—"}</span>
+            <span className="text-xs font-bold text-neutral-600 uppercase tracking-wide">{label}</span>
+            <span className="text-sm text-neutral-900 break-words">{value || "—"}</span>
         </div>
     );
 }
