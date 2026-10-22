@@ -249,6 +249,71 @@ class RgpdHolderCoverageGateTest extends TestCase
         );
     }
 
+    // -- The refusal guard counts titulares too (LF-100156) -------------------
+
+    /**
+     * Titular B refused, titular A signed afterwards: the newest row was A's,
+     * so the refusal guard (which read only the newest row) stayed quiet and
+     * the send died later on the generic delivery failure. The gestora must be
+     * told who refused.
+     */
+    public function test_a_refusal_followed_by_another_titular_signing_is_named(): void
+    {
+        $proposal = $this->makeProcess(['João Silva', 'Maria Santos'], 'Novo');
+        $refused = $this->consentFor($proposal, $this->holder($proposal, 'Maria Santos'), self::POST_CUTOFF, signed: false);
+        $refused->forceFill(['rejected_at' => self::POST_CUTOFF])->save();
+        $this->consentFor($proposal, $this->holder($proposal, 'João Silva'), '2026-07-02 10:00:00');
+
+        $response = $this->moveStage($proposal, 'RGPD enviado', ['confirm_resend_rgpd' => true]);
+
+        $response->assertSessionHasErrors('stage');
+        $message = (string) session('errors')->first('stage');
+        $this->assertStringContainsString('recusado', $message);
+        $this->assertStringContainsString('Maria Santos', $message);
+        $this->assertStringNotContainsString('Não foi possível enviar', $message);
+        $this->assertSame('Novo', Proposal::find($proposal->id)->stage);
+    }
+
+    /** A titular who refused on his own keeps blocking, as before. */
+    public function test_a_sole_titular_refusal_still_blocks_the_resend(): void
+    {
+        $proposal = $this->makeProcess(['João Silva'], 'Novo');
+        $refused = $this->consentFor($proposal, $this->holder($proposal, 'João Silva'), self::POST_CUTOFF, signed: false);
+        $refused->forceFill(['rejected_at' => self::POST_CUTOFF])->save();
+
+        $response = $this->moveStage($proposal, 'RGPD enviado', ['confirm_resend_rgpd' => true]);
+
+        $response->assertSessionHasErrors('stage');
+        $message = (string) session('errors')->first('stage');
+        $this->assertStringContainsString('João Silva', $message);
+        $this->assertStringContainsString('Crie uma nova proposta', $message);
+    }
+
+    /**
+     * LF-100156: the zero-rows helper (#202) and the too-few-rows helper (#254)
+     * are one helper now. Its three verdicts, through the public reader.
+     */
+    public function test_titulares_without_a_consent_row_one_helper_for_zero_and_too_few_rows(): void
+    {
+        // Zero rows, not exempt: every titular is pending.
+        $none = $this->makeProcess(['João Silva', 'Maria Santos']);
+        $this->assertSame(['João Silva', 'Maria Santos'], $none->pendingRgpdHolderNames());
+
+        // Zero rows and zero titulares: never "clear to proceed".
+        $empty = $this->makeProcess([]);
+        $this->assertSame(['titular sem consentimento registado'], $empty->pendingRgpdHolderNames());
+
+        // Too few rows under the per-holder regime: the uncovered titular.
+        $partial = $this->makeProcess(['João Silva', 'Maria Santos']);
+        $this->consentFor($partial, $this->holder($partial, 'João Silva'), self::POST_CUTOFF);
+        $this->assertSame(['Maria Santos'], $partial->fresh()->pendingRgpdHolderNames());
+
+        // Too few rows, all from the one-consent regime: nobody is missing.
+        $legacy = $this->makeProcess(['João Silva', 'Maria Santos']);
+        $this->consentFor($legacy, $this->holder($legacy, 'João Silva'), self::PRE_CUTOFF);
+        $this->assertSame([], $legacy->fresh()->pendingRgpdHolderNames());
+    }
+
     // -- Legacy: processes from before per-holder consent -------------------
 
     /**
