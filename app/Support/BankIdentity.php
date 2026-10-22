@@ -114,13 +114,14 @@ class BankIdentity
 
     /**
      * Grava (ou atualiza) a resposta de um banco. Se a linha existente ainda
-     * tem o nome antigo, passa a ter o atual — a mesma linha, não uma segunda.
+     * tem o nome antigo, passa a ter o nome com que a grelha a marcou agora —
+     * a mesma linha, não uma segunda.
      */
     public function saveResponse(int $proposalId, string $bankName, array $values): ProposalBankResponse
     {
         $row = $this->responseRow($proposalId, $bankName)
             ?? new ProposalBankResponse(['proposal_id' => $proposalId]);
-        $row->bank_name = $this->currentName($bankName) ?? $bankName;
+        $row->bank_name = $bankName;
         $row->fill($values);
         $row->save();
 
