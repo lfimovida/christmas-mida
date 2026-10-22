@@ -1428,10 +1428,27 @@ class MidaToolRegistry
 
         $fields = ['tipo_cenario', 'montante_credito', 'prazo_meses', 'tipo_taxa', 'spread', 'tan', 'prestacao'];
 
-        $data = $extractions->map(function (FineExtraction $e) use ($fields) {
-            $scenarios = collect(is_array($e->scenarios) ? $e->scenarios : [])
+        // LF-100541: each stored field is {value, raw, basis, …} under
+        // `extracted` (FineFieldMapper::normalize), never a top-level key —
+        // reading the top level gave Mida an empty object per scenario.
+        $value = fn ($entry) => is_array($entry) ? ($entry['value'] ?? null) : $entry;
+        $pick = fn (array $extracted) => collect($fields)
+            ->mapWithKeys(fn ($f) => [$f => $value($extracted[$f] ?? null)])->all();
+
+        $data = $extractions->map(function (FineExtraction $e) use ($pick, $value) {
+            $flat = is_array($e->extracted) ? $e->extracted : [];
+            $stored = is_array($e->scenarios) ? $e->scenarios : [];
+            // An extraction from before LF-343 has no scenario list: its flat
+            // `extracted` view is the single scenario.
+            if ($stored === [] && $flat !== []) {
+                $stored = [['extracted' => $flat]];
+            }
+
+            $scenarios = collect($stored)
+                ->filter(fn ($s) => is_array($s))
                 ->take(4)
-                ->map(fn ($s) => collect(is_array($s) ? $s : [])->only($fields)->all())
+                ->map(fn ($s) => ['type' => $s['type'] ?? null, 'label' => $s['label'] ?? null]
+                    + $pick(is_array($s['extracted'] ?? null) ? $s['extracted'] : []))
                 ->values();
 
             return [
@@ -1440,7 +1457,7 @@ class MidaToolRegistry
                 'scenario_index' => (int) $e->scenario_index,
                 'status' => $e->status,
                 'file' => $e->original_filename,
-                'valor_imovel' => is_array($e->extracted) ? ($e->extracted['valor_imovel'] ?? null) : null,
+                'valor_imovel' => $value($flat['valor_imovel'] ?? null),
                 'scenarios' => $scenarios,
             ];
         })->values();
