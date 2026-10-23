@@ -363,6 +363,9 @@ export default function BankChoice({
                 : "bg-accent/25"
             : "";
 
+    // Um só rodapé partilhado (variante credit) para as duas formas da página.
+    const footer = <GuestFooter variant="credit" />;
+
     if (linkUnavailable) {
         return (
             <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
@@ -380,7 +383,7 @@ export default function BankChoice({
                         </p>
                     </div>
                 </div>
-                <GuestFooter variant="credit" />
+                {footer}
             </div>
         );
     }
@@ -756,7 +759,7 @@ export default function BankChoice({
                 </div>
             </div>
 
-            <GuestFooter variant="credit" />
+            {footer}
 
             {/* Dialog de confirmação — nunca window.confirm. Modal partilhado
                 (LF-100369 B4): Esc e clique fora = Cancelar, nunca a meio do pedido. */}
