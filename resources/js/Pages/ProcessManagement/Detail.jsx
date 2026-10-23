@@ -80,6 +80,7 @@ import {
     simFinancingTypeHasDeed,
     simDeedTaxAutoTargets,
     simDeedTaxApply,
+    simFineApplyCell,
     simDeedTaxLedger,
     SIM_TAB_UID,
     simMatchingScenarioIndex,
@@ -4169,9 +4170,8 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                     // célula do BPI e só essa (08/09 — o Selo sobre o crédito muda
                     // com o montante que cada banco aprova). Para os levar às outras
                     // colunas há a ação "copiar para as outras colunas" na célula.
-                    if (clone[f.bucket] && clone[f.bucket][f.col]) {
-                        clone[f.bucket][f.col][col] = f.proposed;
-                    }
+                    // LF-1163: the bank's deed-tax figure stops being «calculated».
+                    simFineApplyCell(clone, f.bucket, f.col, col, f.proposed);
                 }
                 // Auto-simulação do seguro (LF-1099): com os dados ACABADOS de
                 // aplicar nesta coluna. Nunca por cima de um valor que a GC

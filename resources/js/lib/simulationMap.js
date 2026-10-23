@@ -471,6 +471,22 @@ export function simDeedTaxApply(scenario, col, value) {
     return true;
 }
 
+/**
+ * LF-1163 (#697 validation, F1) — writes one value applied from a FINE into
+ * column `col`. A deed-tax figure from the bank's FINE is the bank's, not our
+ * calculation: its provenance is cleared, so the auto-recalculation never
+ * replaces it with ours. Mutates the scenario (called on a clone).
+ */
+export function simFineApplyCell(scenario, bucket, key, col, value) {
+    const cells = scenario?.[bucket]?.[key];
+    if (!cells || col == null || col < 0) return false;
+    cells[col] = value;
+    if (bucket === "expenses" && key === SIM_TAX_KEY && scenario.expenses[SIM_TAX_SOURCE_KEY]) {
+        scenario.expenses[SIM_TAX_SOURCE_KEY][col] = "";
+    }
+    return true;
+}
+
 // Títulos das vistas. São CUSTOS, não poupanças: cada tabela mostra o que o
 // cliente PAGA em cada banco (prestação + seguros, e os custos únicos da
 // escritura). Chamar-lhes "Poupança Mensal" era um erro de rótulo com

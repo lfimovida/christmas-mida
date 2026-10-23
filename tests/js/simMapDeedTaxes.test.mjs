@@ -14,6 +14,7 @@ import {
     simDeedTaxApply,
     simDeedTaxAutoTargets,
     simDeedTaxLedger,
+    simFineApplyCell,
     simFinancingTypeHasDeed,
     simScenarioIsFilled,
     simTaxCopyToOthers,
@@ -175,6 +176,30 @@ const offerTab = (banks, type, { emptyTaxCol = null } = {}) => {
     const fresh = offerTab(["SANTANDER"], "fixa", { emptyTaxCol: 0 });
     assert(eq(ledger.pending(fresh).map(t => t.col), [0]), "um separador novo é calculado");
     assert(fresh[SIM_TAB_UID] != null && fresh[SIM_TAB_UID] !== echo[0][SIM_TAB_UID], "com identidade própria");
+}
+
+// #697 validation (F1): a FINE applied over a CALCULATED tax cell brings the
+// bank's own figure. It must stop being «calculated», or the next change to the
+// column's loan/duration recalculates it and replaces the bank's value with ours.
+{
+    const s = scenarioWith(["BPI", "CGD"]);
+    s.expenses.duracao = ["30", "30"];
+    s.expenses.prestacao = ["850,00€", "900,00€"];
+    simDeedTaxApply(s, 0, "10242,04€");
+    // The bank's FINE: its loan, its duration and its deed taxes.
+    simFineApplyCell(s, "expenses", "valorEmprestimo", 0, "180000,00€");
+    simFineApplyCell(s, "expenses", "duracao", 0, "37");
+    assert(simFineApplyCell(s, "expenses", "impostosEscritura", 0, "1080,00€"), "the FINE writes the deed-tax cell");
+    assert(s.expenses.impostosEscritura[0] === "1080,00€", "the cell holds the bank's figure");
+    assert(s.expenses.impostosEscrituraFonte[0] === "", "and is no longer marked as calculated");
+    assert(!simDeedTaxAutoTargets(s).some(t => t.col === 0), "so the auto-recalculation leaves it alone");
+    assert(simDeedTaxApply(s, 0, "10122,04€") === false, "and a late reply cannot overwrite it");
+    assert(simColumnIsFilled(s, 0), "the bank's tax counts as an offer value");
+    // Other FINE cells do not touch the tax provenance of their column.
+    simDeedTaxApply(s, 1, "10242,04€");
+    simFineApplyCell(s, "rates", "spread", 1, "0,5%");
+    assert(s.expenses.impostosEscrituraFonte[1] === SIM_TAX_SOURCE_CALCULATED, "a spread from a FINE keeps the calculated tax as ours");
+    assert(simFineApplyCell(s, "expenses", "naoExiste", 0, "1") === false, "an unknown row is ignored");
 }
 
 // André, 23/10: o Crédito Pessoal não tem escritura — o editor não calcula
