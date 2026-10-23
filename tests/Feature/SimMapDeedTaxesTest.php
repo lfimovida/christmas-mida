@@ -244,6 +244,21 @@ class SimMapDeedTaxesTest extends TestCase
             ->assertStatus(422)->assertJson(['success' => false]);
         $this->quote($p, ['valor_aquisicao' => '250000', 'loan_amount' => '200000', 'duracao' => 'abc'])
             ->assertStatus(422)->assertJson(['success' => false]);
+
+        // #697 validation (F3): «calcular» on a column whose Duração or Valor do
+        // empréstimo is still empty (what the editor sends) gets the readable
+        // reason, never «O campo "duracao" é obrigatório.» / «"loan amount"».
+        $readable = 'Para calcular os impostos a coluna precisa do Valor do empréstimo e da Duração.';
+        foreach ([
+            ['valor_aquisicao' => '250000', 'loan_amount' => '200000', 'duracao' => ''],
+            ['valor_aquisicao' => '250000', 'loan_amount' => '', 'duracao' => '30'],
+            ['valor_aquisicao' => '', 'loan_amount' => '', 'duracao' => ''],
+            ['valor_aquisicao' => '250000'],
+        ] as $cells) {
+            $this->quote($p, $cells)
+                ->assertStatus(422)
+                ->assertExactJson(['success' => false, 'message' => $readable]);
+        }
     }
 
     /** O mesmo número que o simulador público dá para os mesmos dados. */

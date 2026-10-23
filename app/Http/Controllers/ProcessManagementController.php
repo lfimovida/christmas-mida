@@ -12745,8 +12745,10 @@ class ProcessManagementController extends Controller
 
         $validated = $request->validate([
             'valor_aquisicao' => 'nullable|string|max:64',
-            'loan_amount' => 'required|string|max:64',
-            'duracao' => 'required|string|max:64',
+            // Nullable on purpose (#697 validation, F3): an empty cell gets the
+            // readable refusal below, not «O campo "duracao" é obrigatório.».
+            'loan_amount' => 'nullable|string|max:64',
+            'duracao' => 'nullable|string|max:64',
         ]);
 
         $proposal->loadProposalDetails();
@@ -12764,9 +12766,9 @@ class ProcessManagementController extends Controller
             ], 422);
         }
 
-        $loan = \App\Services\Fine\FineFieldMapper::parseMoney($validated['loan_amount']);
+        $loan = \App\Services\Fine\FineFieldMapper::parseMoney($validated['loan_amount'] ?? null);
         $acquisition = \App\Services\Fine\FineFieldMapper::parseMoney($validated['valor_aquisicao'] ?? null);
-        $years = \App\Services\Fine\FineFieldMapper::durationToYears($validated['duracao']);
+        $years = \App\Services\Fine\FineFieldMapper::durationToYears($validated['duracao'] ?? null);
 
         if ($loan === null || $loan <= 0 || $years === null) {
             return response()->json([
