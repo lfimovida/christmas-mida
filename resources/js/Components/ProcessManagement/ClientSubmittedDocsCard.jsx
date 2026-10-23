@@ -963,13 +963,14 @@ export default function ClientSubmittedDocsCard({
     // LF-100442 — tudo carregado pela equipa: a gestora pode fechar a fase
     // documental sem esperar pelo cliente. Rendido antes da primeira submissão
     // e também com a documentação devolvida (reject() limpa a submissão), por
-    // isso é definido uma vez, como o atalho do Hapi.
+    // isso é definido uma vez, como o atalho do Hapi. LF-1516: com documentos
+    // em falta fica à vista, desativado, e a nota diz quais.
     const staffAdvanceButton = staffAdvance && (
         <button
             type="button"
             onClick={() => setAdvanceOpen(true)}
             disabled={!!staffAdvance.blocker}
-            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-neutral-200 disabled:cursor-not-allowed transition-colors"
+            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-neutral-200 disabled:text-neutral-500 disabled:cursor-not-allowed transition-colors"
         >
             ✓ Avançar para Documentos Aprovados
         </button>
