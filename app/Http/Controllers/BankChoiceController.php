@@ -288,7 +288,7 @@ class BankChoiceController extends Controller
                     'proposal_number'     => $proposal->number ?: ('GC ' . $proposal->id),
                     'financing_type'      => $proposal->proposalDetails?->financing_type,
                     'selected_at'         => now()->format('d-m-Y H:i'),
-                    'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                    'proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ],
                 $proposal
             );

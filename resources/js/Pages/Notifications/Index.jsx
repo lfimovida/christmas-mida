@@ -464,7 +464,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'new_funding_proposal': {
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }));
+                    router.visit(route('process.detail.by-id', { id: processId }));
                 } else {
                     router.visit(route('processes'));
                 }
@@ -508,7 +508,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 // Navigate to the specific process if we have the ID
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }));
+                    router.visit(route('process.detail.by-id', { id: processId }));
                 } else {
                     router.visit(route('processes'));
                 }
@@ -519,7 +519,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 // LF-1462: directo à conversa, não ao topo do processo.
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }) + '#conversa-whatsapp');
+                    router.visit(route('process.detail.by-id', { id: processId }) + '#conversa-whatsapp');
                 } else {
                     router.visit(route('processes'));
                 }

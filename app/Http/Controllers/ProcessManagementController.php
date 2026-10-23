@@ -3578,12 +3578,7 @@ class ProcessManagementController extends Controller
 
         $scopeQuery = $this->getFilteredProposalsQuery();
 
-        $proposal = (clone $scopeQuery)
-            ->where(function ($query) use ($processId) {
-                $query->where('number', $processId)
-                    ->orWhere('id', $processId);
-            })
-            ->firstOrFail();
+        $proposal = Proposal::findByDetailKey($scopeQuery, $processId) ?? abort(404);
 
         return response()->json([
             'revision' => $this->processStateRevision($proposal, $scopeQuery),
@@ -3615,12 +3610,7 @@ class ProcessManagementController extends Controller
         }
 
         $user = Auth::user();
-        $proposal = $this->getFilteredProposalsQuery()
-            ->where(function ($query) use ($processId) {
-                $query->where('number', $processId)
-                    ->orWhere('id', $processId);
-            })
-            ->firstOrFail();
+        $proposal = Proposal::findByDetailKey($this->getFilteredProposalsQuery(), $processId) ?? abort(404);
 
         $data = $request->validate([
             'sources'   => 'nullable|array|max:6',
@@ -3689,6 +3679,24 @@ class ProcessManagementController extends Controller
         }
 
         return response()->json($response);
+    }
+
+    /**
+     * LF-100373. Entrada por id para quem só tem o id (notificações guardadas,
+     * ferramentas): o id é lido AQUI como id, nunca como número, e o utilizador
+     * é reencaminhado para o URL canónico (/processos/detalhe/{número}). O
+     * âmbito de visibilidade é o do detalhe: fora dele é 404.
+     */
+    public function detailById(int $id, Request $request)
+    {
+        $this->checkAccess();
+        MockModeService::ensureNotMockMode();
+
+        $proposal = $this->getFilteredProposalsQuery()->whereKey($id)->firstOrFail();
+
+        $query = $request->getQueryString();
+
+        return redirect()->to(route('process.detail', ['processId' => $proposal->detailKey()]) . ($query ? '?' . $query : ''));
     }
 
     /**
@@ -3820,18 +3828,10 @@ class ProcessManagementController extends Controller
         // Fail-safe: Ensure we're NOT in mock mode before database operations
         MockModeService::ensureNotMockMode();
 
-        // Find by number first, then by id - use filtered query
+        // LF-100373: by number first, the id only as a legacy fallback - use filtered query
         $baseQuery = $this->getFilteredProposalsQuery();
-        $proposal = (clone $baseQuery)
-            ->where(function ($query) use ($processId) {
-                $query->where('number', $processId)
-                    ->orWhere('id', $processId);
-            })
-            ->with([
-                'creator',
-                'assignee',
-            ])
-            ->firstOrFail();
+        $proposal = Proposal::findByDetailKey($baseQuery, $processId) ?? abort(404);
+        $proposal->load(['creator', 'assignee']);
 
         // External users (rede comercial) cannot view client documents in credit processes
         $canViewDocuments = $this->canViewProposalDocuments($proposal);
@@ -13688,7 +13688,7 @@ class ProcessManagementController extends Controller
                         'proposal_number' => $proposal->number,
                         'client_name' => $validated['client_name'],
                         'submitted_by_name' => $proposal->creator?->name,
-                        'detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                        'detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                     ], $proposal->fresh(), null, Auth::id());
                 }
             } catch (\Exception $e) {
@@ -13714,7 +13714,7 @@ class ProcessManagementController extends Controller
             }
 
             // Redirect to the detail page
-            return redirect()->route('process.detail', ['processId' => $proposal->id])
+            return redirect()->route('process.detail', ['processId' => $proposal->detailKey()])
                 ->with('success', 'Processo criado com sucesso!');
         } catch (\Exception $e) {
             DB::rollBack();
@@ -13837,7 +13837,7 @@ class ProcessManagementController extends Controller
                 'client_name' => $firstHolder?->name,
                 'assigned_to_name' => User::find($proposal->assigned_id)?->name,
                 'assigned_by_name' => $user->name,
-                'detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                'detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
             ], $proposal, null, $user->id);
         } catch (\Throwable $e) {
             Log::warning('Failed to send process assigned notification: ' . $e->getMessage());
@@ -14099,7 +14099,7 @@ class ProcessManagementController extends Controller
                     'gc_name'          => $newGc->name,
                     'previous_gc_name' => $oldGc?->name,
                     'assigned_by_name' => $actor->name,
-                    'detail_url'       => url("/processos/detalhe/{$proposal->id}"),
+                    'detail_url'       => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ];
 
                 // To the assigned GC (recipient resolved from credit_manager_id).
