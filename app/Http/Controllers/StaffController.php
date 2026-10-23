@@ -115,12 +115,16 @@ class StaffController extends Controller
 
         $currentRank = self::ROLE_RANKS[$currentRole] ?? PHP_INT_MAX;
 
+        // LF-1506 (revisão) — «Inativo» é arquivar, e arquivar é só do CEO
+        // (archive()); o Coordenador Nacional não o atribui pelo campo do cargo.
+        $excluded = $currentRole === 'NationalCoordinator' ? ['Inactive'] : [];
+
         // LF-1437 — o 3D Designer publica a Mida que toda a gente vê: só o CEO
         // e o SuperAdmin (os únicos que gerem os assets sem a permissão) o
         // atribuem, nunca uma direção pelo nível.
         return array_keys(array_filter(
             self::ROLE_RANKS,
-            fn ($rank, $name) => $rank > $currentRank && $name !== VisualDesignerAccess::ROLE,
+            fn ($rank, $name) => $rank > $currentRank && $name !== VisualDesignerAccess::ROLE && !in_array($name, $excluded, true),
             ARRAY_FILTER_USE_BOTH
         ));
     }
@@ -132,26 +136,46 @@ class StaffController extends Controller
      */
     private function assertCanManageRoleFor(User $target): void
     {
+        $refusal = $this->roleHistoryRefusal($target);
+        if ($refusal !== null) {
+            abort(403, $refusal);
+        }
+    }
+
+    /**
+     * Why the authenticated user may NOT write the role history of $target, or
+     * null when they may. Shared by the role-history routes (403) and the edit
+     * page (canManageRoleHistory), so the page never offers what the route refuses.
+     */
+    private function roleHistoryRefusal(User $target): ?string
+    {
         $authUser = Auth::user();
         if ($authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
-            return;
+            return null;
         }
 
         if ($authUser->hasRole('AdministrativeCoordinator')) {
-            if (!$this->targetIsBelowCurrentUserRank($target)) {
-                abort(403, 'Não tem permissão para gerir cargos deste utilizador.');
-            }
-            return;
+            return $this->targetIsBelowCurrentUserRank($target)
+                ? null
+                : 'Não tem permissão para gerir cargos deste utilizador.';
+        }
+
+        // LF-1506 (revisão) — o Coordenador Nacional muda o cargo pelo campo
+        // da ficha (applyRoleChange escreve a linha do histórico com a data de
+        // hoje), mas não escreve histórico à mão: uma linha com data antiga
+        // muda as comissões já calculadas (CommissionGenerator lê o cargo à
+        // data de cada apólice).
+        if ($this->isNationalCoordinatorRestricted($authUser)) {
+            return 'Não tem permissão para gerir o histórico de cargos.';
         }
 
         if ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])) {
-            if (!$authUser->getTeamMembers()->contains('id', $target->id)) {
-                abort(403, 'Só pode alterar cargos de membros da sua equipa.');
-            }
-            return;
+            return $authUser->getTeamMembers()->contains('id', $target->id)
+                ? null
+                : 'Só pode alterar cargos de membros da sua equipa.';
         }
 
-        abort(403, 'Não tem permissão para gerir cargos.');
+        return 'Não tem permissão para gerir cargos.';
     }
 
     /**
@@ -176,6 +200,48 @@ class StaffController extends Controller
     {
         return $authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])
             && !$authUser->hasAnyRole(['CEO', 'SuperAdmin']);
+    }
+
+    /**
+     * LF-1506 (revisão 2) — o nível de um utilizador é o do seu cargo MAIS
+     * ALTO (o menor número em ROLE_RANKS), não o do primeiro por id: um
+     * [Consultor + Diretor de Equipa] passava como Consultor, e o syncRoles do
+     * applyRoleChange tirava-lhe o outro cargo. Sem cargo conhecido: o mais
+     * baixo possível (PHP_INT_MAX).
+     */
+    public static function highestRank(User $user): int
+    {
+        return $user->getRoleNames()
+            ->map(fn ($name) => self::ROLE_RANKS[$name] ?? PHP_INT_MAX)
+            ->min() ?? PHP_INT_MAX;
+    }
+
+    /** Coordenador(a) Nacional sem CEO/SuperAdmin acumulado. */
+    private function isNationalCoordinatorRestricted(User $authUser): bool
+    {
+        return $authUser->hasRole('NationalCoordinator')
+            && !$authUser->hasAnyRole(['CEO', 'SuperAdmin']);
+    }
+
+    /**
+     * LF-1506 (ticket TK-6, André 22/10) — o Coordenador Nacional promove e
+     * despromove só na SUA rede: quem está abaixo dele na árvore de
+     * supervisor_id (getAllSubordinates, todos os níveis), nunca ele próprio, e
+     * só quem tem um cargo abaixo do dele. O cargo novo continua limitado aos
+     * cargos abaixo do dele (getAllowedRolesToRegister). É a MESMA regra para
+     * desenhar o campo (edit → canEditRole), para gravar (update) e para o
+     * histórico de cargos (assertCanManageRoleFor).
+     */
+    private function nationalCoordinatorCanChangeRoleOf(User $target): bool
+    {
+        $authUser = Auth::user();
+
+        // Um utilizador arquivado (Inactive) só volta pelo CEO (archive()).
+        // Nível pelo cargo mais alto de cada um (highestRank).
+        return (int) $target->id !== (int) $authUser->id
+            && !$target->hasRole('Inactive')
+            && self::highestRank($target) > self::highestRank($authUser)
+            && $authUser->getAllSubordinates()->contains('id', $target->id);
     }
 
     /**
@@ -1067,6 +1133,9 @@ class StaffController extends Controller
         if (!$canEditRole) {
             if ($authUser->hasRole('AdministrativeCoordinator')) {
                 $canEditRole = $this->targetIsBelowCurrentUserRank($user);
+            } elseif ($this->isNationalCoordinatorRestricted($authUser)) {
+                // LF-1506 — só a sua rede (ver nationalCoordinatorCanChangeRoleOf).
+                $canEditRole = $this->nationalCoordinatorCanChangeRoleOf($user);
             } elseif ($authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])) {
                 $canEditRole = $authUser->getTeamMembers()->contains('id', $user->id);
             }
@@ -1116,6 +1185,9 @@ class StaffController extends Controller
             'canEditAgentCode' => $canEditAgentCode,
             'canViewProfessional' => $canViewProfessional,
             'canEditRole' => $canEditRole,
+            // LF-1506 (revisão) — o histórico de cargos é editável só quando as
+            // rotas staff.role-history.* deixam (roleHistoryRefusal).
+            'canManageRoleHistory' => $this->roleHistoryRefusal($user) === null,
             'readOnly' => $readOnly,
             // LF-336: the confirmation popup only asks about this user's OWN supervisor,
             // so nothing on screen warns that saving is about to detach their whole team
@@ -1211,9 +1283,46 @@ class StaffController extends Controller
             return redirect()->back()->with('success', 'Utilizador atualizado com sucesso!');
         }
 
-        // NationalCoordinator and OperationsDirector can only edit the agent_code field.
-        // AdministrativeCoordinator is handled above (role + agent_code).
-        $agentCodeOnlyRoles = ['NationalCoordinator', 'OperationsDirector'];
+        // LF-1506 — NationalCoordinator: agent_code for anyone (as before), and the
+        // role only for people in their own network (nationalCoordinatorCanChangeRoleOf).
+        // The form always sends the current role back, so only an actual change
+        // is checked: outside the network it is refused with 403 and nothing is saved.
+        if ($this->isNationalCoordinatorRestricted($authUser)) {
+            $currentRoleId = Role::where('name', $user->getRoleNames()->first())->value('id');
+            $wantsRoleChange = $request->filled('role') && (string) $request->role !== (string) $currentRoleId;
+
+            if ($wantsRoleChange && !$this->nationalCoordinatorCanChangeRoleOf($user)) {
+                abort(403, 'Só pode alterar cargos de pessoas da sua rede.');
+            }
+
+            $rules = [
+                'agent_code' => ['nullable', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($user->id)],
+            ];
+            if ($wantsRoleChange) {
+                $allowedRolesForChange = $this->getAllowedRolesToRegister();
+                $rules['role'] = ['required', Rule::in($allowedRolesForChange->pluck('id')->map(fn ($id) => (string) $id)->toArray())];
+            }
+            $request->validate($rules);
+
+            $newAgentCode = $request->agent_code === '' ? null : $request->agent_code;
+            if ($request->has('agent_code') && $user->agent_code !== $newAgentCode) {
+                $user->agent_code = $newAgentCode;
+                $user->save();
+            }
+
+            if ($wantsRoleChange) {
+                $newRoleName = Role::where('id', $request->role)->first()?->name;
+                if ($newRoleName) {
+                    $this->applyRoleChange($user, $newRoleName);
+                }
+            }
+
+            return redirect()->back()->with('success', 'Utilizador atualizado com sucesso!');
+        }
+
+        // OperationsDirector can only edit the agent_code field.
+        // AdministrativeCoordinator and NationalCoordinator are handled above.
+        $agentCodeOnlyRoles = ['OperationsDirector'];
         if ($authUser->hasAnyRole($agentCodeOnlyRoles) && !$authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
             $request->validate([
                 'agent_code' => ['nullable', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($user->id)],
