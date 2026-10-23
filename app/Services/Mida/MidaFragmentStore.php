@@ -9,7 +9,6 @@ use App\Services\RgpdConsentWithdrawalService;
 use Illuminate\Database\Connection;
 use Illuminate\Database\Events\TransactionRolledBack;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Event;
 use SensitiveParameter;
 
 /** Durable, process-scoped storage for newly generated Mida response fragments. */
@@ -22,18 +21,20 @@ final class MidaFragmentStore
     /** Locks held by this PHP connection, used to make nested store calls safe. */
     private array $heldResourceLocks = [];
 
+    private array $erasureTransactions = [];
+
     /** Suspend access durably, without destroying bytes before the delete outcome. */
-    public function beginErasure(#[SensitiveParameter] Proposal $proposal, ?array $plan = null, bool $transactionCallbacks = true): int
+    public function beginErasure(#[SensitiveParameter] Proposal $proposal, ?array $plan = null, bool $transactionCallbacks = true, bool $eraseMemoriesOnChange = false): int
     {
         $id = (int) $proposal->id;
         $plan ??= RgpdConsentWithdrawalService::midaPurgePlan($proposal);
-        $token = $this->locked(function () use ($id, $plan): int {
+        $token = $this->locked(function () use ($id, $plan, $eraseMemoriesOnChange): int {
             $linked = DB::table('mida_message_proposals')->where('proposal_id', $id)->pluck('mida_message_id')
                 ->merge($this->gate()->table('mida_message_proposals')->where('proposal_id', $id)->pluck('mida_message_id'))->unique()->all();
             $plan['message_ids'] = array_values(array_unique(array_merge($plan['message_ids'], array_map('intval', $linked))));
             $planUserIds = $this->planOwnerIds($plan);
 
-            return $this->locked(function () use ($id, $plan): int {
+            return $this->locked(function () use ($id, $plan, $eraseMemoriesOnChange): int {
                 $signature = $this->sourceSignature($id);
                 $row = $this->lifecycle($id);
                 if ($row?->pending_erasure) {
@@ -47,7 +48,7 @@ final class MidaFragmentStore
                 try {
                     $this->gate()->table('mida_process_lifecycles')->updateOrInsert(['proposal_id' => $id], [
                         'version' => $version, 'revoked' => true,
-                        'pending_erasure' => json_encode(['token' => $version, 'previous_version' => $row ? (! $row->revoked ? (int) $row->version : null) : 1, 'signature' => $signature, 'plan' => $plan], JSON_THROW_ON_ERROR),
+                        'pending_erasure' => json_encode(['token' => $version, 'previous_version' => $row ? (! $row->revoked ? (int) $row->version : null) : 1, 'signature' => $signature, 'source_holder_ids' => $this->sourceHolderIds($id), 'plan' => $plan, 'erase_memories_on_change' => $eraseMemoriesOnChange], JSON_THROW_ON_ERROR),
                         'created_at' => $row?->created_at ?? now(), 'updated_at' => now(),
                     ]);
                 } catch (\Throwable $exception) {
@@ -109,7 +110,11 @@ final class MidaFragmentStore
                 $unchanged = $allowed && hash_equals((string) $pending['signature'], (string) $this->sourceSignature($id));
                 if (! $unchanged) {
                     // MyISAM may have deleted a holder even though the transaction rolled back.
-                    RgpdConsentWithdrawalService::applyMidaPurgePlan($id, $pending['plan'], true);
+                    // Older plans cannot prove that the source holders survived.
+                    $missingHolders = ! isset($pending['source_holder_ids'])
+                        || array_diff($pending['source_holder_ids'], $this->sourceHolderIds($id)) !== [];
+                    RgpdConsentWithdrawalService::applyMidaPurgePlan($id, $pending['plan'], true,
+                        ! $allowed || ($pending['erase_memories_on_change'] ?? false) || $missingHolders);
                 } elseif ($pending['previous_version'] !== null) {
                     DB::table('mida_message_fragments')->where('proposal_id', $id)->where('state', 'active')
                         ->where('lifecycle_version', $pending['previous_version'])->update(['lifecycle_version' => $token + 1]);
@@ -162,7 +167,7 @@ final class MidaFragmentStore
     {
         $id = (int) $proposal->id;
         $plan = RgpdConsentWithdrawalService::midaPurgePlan($proposal, $holder);
-        $token = $this->beginErasure($proposal, $plan, false);
+        $token = $this->beginErasure($proposal, $plan, false, true);
         $deferred = false;
         try {
             $result = $mutation();
@@ -184,14 +189,29 @@ final class MidaFragmentStore
 
     private function erasureCallbacks(int $id, int $token, Connection $connection, int $level): void
     {
-        $resolved = false;
-        Event::listen(TransactionRolledBack::class, function ($event) use ($connection, $level, $id, $token, &$resolved): void {
-            if (! $resolved && $event->connection === $connection && $connection->transactionLevel() < $level) {
-                $resolved = true;
-                $this->rollbackErasure($id, $token);
-            }
+        $key = $id.':'.$token;
+        $this->erasureTransactions[$key] = compact('connection', 'level', 'id', 'token');
+        $connection->afterCommit(function () use ($key, $id, $token): void {
+            unset($this->erasureTransactions[$key]);
+            $this->finishErasure($id, $token);
         });
-        $connection->afterCommit(fn () => $this->finishErasure($id, $token));
+    }
+
+    public function transactionRolledBack(TransactionRolledBack $event): void
+    {
+        foreach ($this->erasureTransactions as $key => $pending) {
+            if ($event->connection === $pending['connection'] && $event->connection->transactionLevel() < $pending['level']) {
+                unset($this->erasureTransactions[$key]);
+                $this->rollbackErasure($pending['id'], $pending['token']);
+            }
+        }
+    }
+
+    private function sourceHolderIds(int $id): array
+    {
+        return DB::table('account_holders')->whereIn('funding_proposal_id',
+            DB::table('funding_proposals')->where('proposal_id', $id)->select('id'))
+            ->orderBy('id')->pluck('id')->map(fn ($holderId) => (int) $holderId)->all();
     }
 
     private function sourceSignature(int $id): ?string
@@ -406,6 +426,9 @@ final class MidaFragmentStore
             $affectedUserIds = $this->planOwnerIds(['message_ids' => array_merge($affectedMessageIds, $legacyPlan['message_ids'] ?? []), 'memory_ids' => $legacyPlan['memory_ids'] ?? []]);
             $this->locked(function () use ($processId, $deleteLinks, $keepErasure, $affectedMessageIds, $legacyPlan): void {
                 $row = $this->lifecycle($processId);
+                if (! $keepErasure && $row?->pending_erasure) {
+                    throw new \RuntimeException('Mida lifecycle operation pending.');
+                }
                 if ($keepErasure && (! $row?->revoked || ! $row?->pending_erasure)) {
                     throw new \RuntimeException('Mida lifecycle operation pending.');
                 }
@@ -755,6 +778,8 @@ final class MidaFragmentStore
                 $pending = DB::connection()->getDriverName() === 'mysql' && $pendingSchema
                     ? $this->gate()->table('mida_process_lifecycles')->whereNotNull('pending_erasure')->pluck('pending_erasure')->map(fn ($value) => json_decode($value, true)['plan'])
                     : collect();
+                $withdrawalPlans = $this->withdrawalPlans();
+                $pending = $pending->merge($withdrawalPlans->values());
                 $pendingMessages = array_fill_keys($pending->pluck('message_ids')->flatten()->all(), true);
                 $pendingMemories = array_fill_keys($pending->pluck('memory_ids')->flatten()->all(), true);
                 $memories = $memoryIds === [] ? collect() : DB::table('mida_memories')->whereIn('id', $memoryIds)->get(['id', 'user_id'])->keyBy('id');
@@ -764,8 +789,9 @@ final class MidaFragmentStore
                         $access[$owner->id] = array_fill_keys(app(MidaToolRegistry::class)->readableProcessIds($owner, $processIds), true);
                     }
                 }
-                $canRead = function ($id, $owner) use ($access, $lifecycles): bool {
-                    if (! $owner || $owner->hasRole('Inactive') || ($lifecycles[$id]->revoked ?? false)) {
+                $withdrawals = array_fill_keys($withdrawalPlans->keys()->all(), true);
+                $canRead = function ($id, $owner) use ($access, $lifecycles, $withdrawals): bool {
+                    if (! $owner || $owner->hasRole('Inactive') || ($lifecycles[$id]->revoked ?? false) || isset($withdrawals[$id])) {
                         return false;
                     }
 
@@ -905,6 +931,18 @@ final class MidaFragmentStore
         return $row && ! $row->revoked && (int) $row->version === $version;
     }
 
+    /** The gate observes committed withdrawals beyond a caller's repeatable-read snapshot. */
+    private function withdrawalPlans(): \Illuminate\Support\Collection
+    {
+        if (DB::connection()->getDriverName() !== 'mysql') {
+            return collect();
+        }
+
+        return DB::table('rgpd_withdrawal_erasures')->pluck('mida_plan', 'proposal_id')
+            ->union($this->gate()->table('rgpd_withdrawal_erasures')->pluck('mida_plan', 'proposal_id'))
+            ->map(fn ($plan) => json_decode($plan, true, 512, JSON_THROW_ON_ERROR));
+    }
+
     private function pendingDependencies(string $kind): array
     {
         // Source-free eval harnesses do not install the MySQL lifecycle schema.
@@ -913,7 +951,9 @@ final class MidaFragmentStore
         }
 
         return $this->gate()->table('mida_process_lifecycles')->whereNotNull('pending_erasure')->pluck('pending_erasure')
-            ->flatMap(fn ($value) => json_decode($value, true)['plan'][$kind] ?? [])->map(fn ($id) => (int) $id)->all();
+            ->map(fn ($value) => json_decode($value, true)['plan'])
+            ->merge($this->withdrawalPlans()->values())
+            ->flatMap(fn ($plan) => $plan[$kind] ?? [])->map(fn ($id) => (int) $id)->all();
     }
 
     private function lifecycle(int $proposalId): ?object
@@ -945,6 +985,11 @@ final class MidaFragmentStore
 
     private function accessible(int $proposalId, #[SensitiveParameter] User $user): bool
     {
+        if (DB::connection()->getDriverName() === 'mysql'
+            && (DB::table('rgpd_withdrawal_erasures')->where('proposal_id', $proposalId)->exists()
+                || $this->gate()->table('rgpd_withdrawal_erasures')->where('proposal_id', $proposalId)->exists())) {
+            return false;
+        }
         $fresh = $user->fresh();
         if ($fresh) {
             $fresh->unsetRelation('roles');

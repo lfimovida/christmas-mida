@@ -79,13 +79,31 @@ class MidaErasureRollbackTest extends TestCase
         $this->assertNull(DB::connection('mida_lifecycle_gate')->table('mida_process_lifecycles')->where('proposal_id', $a->id)->value('pending_erasure'));
     }
 
-    public function test_rollback_cannot_undo_a_newer_withdrawal(): void
+    public function test_pending_plan_is_preserved_and_stale_rollback_cannot_undo_a_newer_withdrawal(): void
     {
         [$user, $a, $b, $chat, $message, $store] = $this->scenario();
+        \Illuminate\Support\Facades\Storage::fake('private');
+        \Illuminate\Support\Facades\Storage::fake('public');
+        \Illuminate\Support\Facades\Mail::fake();
+        \Illuminate\Support\Facades\Notification::fake();
         DB::beginTransaction();
-        ProcessErasureService::collectFor($a->id);
-        $store->purge($a->id);
+        $collected = ProcessErasureService::collectFor($a->id);
+        $pending = $store->lifecycleConnection()->table('mida_process_lifecycles')->where('proposal_id', $a->id)->value('pending_erasure');
+        $failure = null;
+        try {
+            $store->purge($a->id);
+        } catch (\RuntimeException $exception) {
+            $failure = $exception;
+        }
+        $this->assertNotNull($failure);
+        $this->assertSame('Mida lifecycle operation pending.', $failure->getMessage());
+        $this->assertSame($pending, $store->lifecycleConnection()->table('mida_process_lifecycles')->where('proposal_id', $a->id)->value('pending_erasure'));
         DB::rollBack();
+        $consent = \App\Models\ProposalRgpdConsent::where('proposal_id', $a->id)->firstOrFail();
+        $this->assertSame(\App\Services\RgpdConsentWithdrawalService::RESULT_OK,
+            \App\Services\RgpdConsentWithdrawalService::withdraw($consent, $consent->client_nif, \Illuminate\Http\Request::create('/synthetic')));
+        // An obsolete callback cannot undo the later, recorded withdrawal.
+        $store->rollbackErasure($a->id, $collected['mida']['token']);
         $this->assertTrue((bool) DB::connection('mida_lifecycle_gate')->table('mida_process_lifecycles')->where('proposal_id', $a->id)->value('revoked'));
         $this->assertSame([], $store->snapshot([$a->id], $user));
         $this->assertSame("PRIVATE_B\n\nGENERAL", $message->fresh()->content);

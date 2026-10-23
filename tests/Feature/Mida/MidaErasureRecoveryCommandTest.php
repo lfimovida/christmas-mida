@@ -47,7 +47,7 @@ class MidaErasureRecoveryCommandTest extends TestCase
         }
     }
 
-    private function scenario(): array
+    private function scenario(bool $withMemory = false): array
     {
         $this->setUpProcessEmail();
         config(['process_email.ai_summaries' => false, 'services.mida.enabled' => false]);
@@ -58,9 +58,10 @@ class MidaErasureRecoveryCommandTest extends TestCase
         $store = app(MidaFragmentStore::class);
         $snapshot = $store->snapshot([$proposal->id], $user);
         $store->write($message, [['proposal_id' => $proposal->id, 'content' => 'SYNTHETIC_PRIVATE'], ['content' => 'GENERAL']], $user, $snapshot);
+        $memory = $withMemory ? \App\Models\MidaMemory::create(['user_id' => $user->id, 'key' => 'recovery', 'value' => 'Process '.$proposal->number, 'source' => 'stated']) : null;
         $store->beginErasure($proposal, null, false);
 
-        return [$proposal, $holder, $message, $store];
+        return [$proposal, $holder, $message, $store, $memory];
     }
 
     private function pending(int $id): mixed
@@ -116,6 +117,83 @@ class MidaErasureRecoveryCommandTest extends TestCase
         $this->assertSame('GENERAL', $message->fresh()->content);
         $this->assertDatabaseMissing('account_holders', ['id' => $holder->id]);
         $this->assertDatabaseMissing('mida_message_fragments', ['content' => 'SYNTHETIC_PRIVATE']);
+    }
+
+    public function test_changed_live_process_keeps_source_memory_and_invalidates_derivatives(): void
+    {
+        [$proposal, , $message, , $memory] = $this->scenario(true);
+        DB::table('proposals')->where('id', $proposal->id)->update(['updated_at' => now()->addMinute()]);
+        DB::disconnect('mida_lifecycle_gate');
+        $this->artisan('mida:reconcile-erasures')->assertSuccessful();
+        $this->assertNull($this->pending($proposal->id));
+        $this->assertDatabaseHas('mida_memories', ['id' => $memory->id, 'value' => $memory->value]);
+        $this->assertSame('GENERAL', $message->fresh()->content);
+        $this->artisan('mida:reconcile-erasures')->assertSuccessful();
+        $this->assertDatabaseHas('mida_memories', ['id' => $memory->id]);
+    }
+
+    public function test_missing_process_still_erases_source_memory(): void
+    {
+        [$proposal, , , , $memory] = $this->scenario(true);
+        $proposal->delete();
+        DB::disconnect('mida_lifecycle_gate');
+        $this->artisan('mida:reconcile-erasures')->assertSuccessful();
+        $this->assertDatabaseMissing('mida_memories', ['id' => $memory->id]);
+    }
+
+    public function test_partial_holder_deletion_erases_memory_even_when_process_survives(): void
+    {
+        [$proposal, $holder, , , $memory] = $this->scenario(true);
+        $holder->delete();
+        DB::disconnect('mida_lifecycle_gate');
+        $this->artisan('mida:reconcile-erasures')->assertSuccessful();
+        $this->assertDatabaseHas('proposals', ['id' => $proposal->id]);
+        $this->assertDatabaseMissing('mida_memories', ['id' => $memory->id]);
+        $this->assertNull($this->pending($proposal->id));
+    }
+
+    public function test_legacy_plan_with_changed_source_conservatively_erases_memory(): void
+    {
+        [$proposal, , , , $memory] = $this->scenario(true);
+        $pending = json_decode($this->pending($proposal->id), true);
+        unset($pending['source_holder_ids']);
+        DB::connection('mida_lifecycle_gate')->table('mida_process_lifecycles')->where('proposal_id', $proposal->id)
+            ->update(['pending_erasure' => json_encode($pending)]);
+        DB::table('proposals')->where('id', $proposal->id)->update(['updated_at' => now()->addMinute()]);
+        DB::disconnect('mida_lifecycle_gate');
+        $this->artisan('mida:reconcile-erasures')->assertSuccessful();
+        $this->assertDatabaseMissing('mida_memories', ['id' => $memory->id]);
+        $this->assertNull($this->pending($proposal->id));
+    }
+
+    public function test_explicit_holder_invalidation_still_erases_affected_memory(): void
+    {
+        [$proposal, $holder, , $store, $memory] = $this->scenario(true);
+        $pending = json_decode($this->pending($proposal->id), true);
+        $store->rollbackErasure($proposal->id, $pending['token']);
+        $store->invalidateProcess($proposal, fn () => $holder->delete(), $holder);
+        $this->assertDatabaseHas('proposals', ['id' => $proposal->id]);
+        $this->assertDatabaseMissing('mida_memories', ['id' => $memory->id]);
+        $this->assertNull($this->pending($proposal->id));
+    }
+
+    public function test_transaction_callbacks_do_not_accumulate_global_listeners_or_completed_records(): void
+    {
+        [$proposal, , , $store] = $this->scenario();
+        $pending = json_decode($this->pending($proposal->id), true);
+        $store->rollbackErasure($proposal->id, $pending['token']);
+        $event = \Illuminate\Database\Events\TransactionRolledBack::class;
+        $listenerCount = count(app('events')->getRawListeners()[$event] ?? []);
+        $records = new \ReflectionProperty($store, 'erasureTransactions');
+        foreach (['commit', 'rollBack', 'commit', 'rollBack'] as $outcome) {
+            DB::beginTransaction();
+            $store->beginErasure($proposal);
+            $this->assertCount(1, $records->getValue($store));
+            DB::connection()->{$outcome}();
+            $this->assertSame([], $records->getValue($store));
+            $this->assertNull($this->pending($proposal->id));
+        }
+        $this->assertCount($listenerCount, app('events')->getRawListeners()[$event] ?? []);
     }
 
     public function test_active_peer_lease_keeps_pending_plan_for_retry(): void

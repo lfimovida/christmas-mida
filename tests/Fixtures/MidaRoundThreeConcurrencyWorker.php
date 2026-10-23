@@ -30,6 +30,48 @@ if (! $app->environment('testing') || $app->configurationIsCached() || $db->getD
     exit(21);
 }
 $input = json_decode(file_get_contents($argv[1]), true, flags: JSON_THROW_ON_ERROR);
+if ($input['operation'] === 'withdraw') {
+    if ($expectedDatabase !== 'test_lf_seguros') {
+        exit(24);
+    }
+    Illuminate\Support\Facades\Http::preventStrayRequests();
+    Illuminate\Support\Facades\Mail::fake();
+    Illuminate\Support\Facades\Notification::fake();
+    foreach (['private', 'public'] as $disk) {
+        Illuminate\Support\Facades\Storage::set($disk, Illuminate\Support\Facades\Storage::build([
+            'driver' => 'local', 'root' => $input['storage_root'].'/'.$disk,
+        ]));
+    }
+    config(['services.mida.enabled' => false, 'process_email.ai_summaries' => false]);
+    $consent = App\Models\ProposalRgpdConsent::findOrFail($input['consent_id']);
+    $connectionId = (int) $db->selectOne('SELECT CONNECTION_ID() AS id')->id;
+    $reached = false;
+    $db->beforeExecuting(function ($query) use ($input, $connectionId, &$reached): void {
+        $first = $input['hold'];
+        $matches = $first
+            ? str_starts_with(strtolower($query), 'insert into `rgpd_withdrawal_erasures`')
+            : str_contains(strtolower($query), 'from `proposals`') && str_contains(strtolower($query), 'for update');
+        if ($reached || ! $matches) {
+            return;
+        }
+        $reached = true;
+        file_put_contents($input['ready'], json_encode(['connection_id' => $connectionId]));
+        if ($first) {
+            $deadline = microtime(true) + 12;
+            while (! is_file($input['release'])) {
+                if (microtime(true) > $deadline) {
+                    throw new RuntimeException('Synthetic withdrawal barrier timed out.');
+                }
+                usleep(10000);
+                clearstatcache(true, $input['release']);
+            }
+        }
+    });
+    $request = Illuminate\Http\Request::create('/synthetic-withdrawal', 'POST', server: ['REMOTE_ADDR' => $input['ip']]);
+    $result = App\Services\RgpdConsentWithdrawalService::withdraw($consent, $input['nif'], $request);
+    file_put_contents($input['result'], json_encode(['connection_id' => $connectionId, 'result' => $result], JSON_THROW_ON_ERROR));
+    exit($reached ? 0 : 25);
+}
 $user = App\Models\User::findOrFail($input['user_id']);
 $conversation = App\Models\MidaConversation::findOrFail($input['conversation_id']);
 $store = $app->make(App\Services\Mida\MidaFragmentStore::class);

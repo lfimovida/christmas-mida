@@ -54,6 +54,8 @@ class ProcessErasureService
      */
     public static function collectFor(int $proposalId): array
     {
+        // Do not delete discovery/consent evidence while a withdrawal is incomplete.
+        RgpdConsentWithdrawalService::reconcileWithdrawal($proposalId);
         $proposal = \App\Models\Proposal::findOrFail($proposalId);
         $midaToken = app(\App\Services\Mida\MidaFragmentStore::class)->beginErasure($proposal);
         $rows = [];

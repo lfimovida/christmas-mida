@@ -64,6 +64,7 @@ class RgpdRetentionInventoryTest extends TestCase
      * chamada faz este teste ficar vermelho, além do teste próprio de cada uma.
      */
     private const PURGED = [
+        'rgpd_withdrawal_erasures' => "DB::table('rgpd_withdrawal_erasures')->where('proposal_id', \$proposal->id)->delete();",
         'mida_message_fragments' => 'MidaFragmentStore::class',
         'account_holders' => 'AccountHolder::where',
         'bank_fines' => 'BankFine::where',
@@ -240,6 +241,7 @@ class RgpdRetentionInventoryTest extends TestCase
 
     /** `tabela.coluna` => o que lhe acontece na retirada de consentimento. */
     private const FREE_TEXT_COLUMNS = [
+        'rgpd_withdrawal_erasures.mida_plan' => 'apenas IDs técnicos de descoberta; linha apagada depois de toda a limpeza, incluindo logs tardios',
         'mida_messages.content_format' => 'mantida: discriminador técnico legacy/fragments, sem conteúdo do titular',
         'mida_message_fragments.content' => 'expurgada: MidaFragmentStore::purge e MidaEmailLifecycle::purgeFragment passam o conteúdo a NULL',
         'mida_message_fragments.state' => 'mantida: estado técnico active/purged, sem texto do titular; o expurgo marca purged',
@@ -884,58 +886,49 @@ class RgpdRetentionInventoryTest extends TestCase
         $this->assertDatabaseHas('email_ai_summary_sources', ['summary_id' => $independent, 'proposal_id' => 9002]);
     }
 
-    /**
-     * E tocada de DENTRO da transação da retirada. O teste acima é um `strpos`
-     * no ficheiro todo: um método de expurgo que ninguém chama continua a
-     * conter o seu marcador. Aqui olha-se só para o corpo da transação.
-     */
-    public function test_every_purge_step_is_called_inside_the_withdrawal_transaction(): void
+    /** Preserve reachability checks when cleanup runs after the legal decision. */
+    public function test_every_purge_step_is_reached_from_transactional_recovery(): void
     {
-        $source = file_get_contents(app_path('Services/RgpdConsentWithdrawalService.php'));
-
-        $start = strpos($source, 'DB::transaction(');
-        $this->assertNotFalse($start, 'o withdraw() já não corre dentro de uma transação.');
-
-        $end = strpos($source, "\n        });", $start);
-        $this->assertNotFalse($end, 'não foi possível delimitar o corpo da transação do withdraw().');
-
-        $body = substr($source, $start, $end - $start);
-
+        $this->assertStringContainsString('self::reconcileWithdrawal((int) $proposal->id, false);', $this->withdrawalMethod('withdraw'));
+        preg_match_all('/DB::transaction\(function[^{]*\{(.*?)\n +\}, 3\);/s', $this->withdrawalMethod('reconcileWithdrawal'), $transactions);
+        $this->assertCount(2, $transactions[1], 'a recuperação tem de conservar as fases transacionais primária e auxiliar');
+        $this->assertStringContainsString('self::cleanupWithdrawal($proposal, $consent);', $transactions[1][0]);
+        $cleanup = $this->withdrawalMethod('cleanupWithdrawal');
         foreach (self::WITHDRAWAL_STEPS as $step) {
             $this->assertStringContainsString(
                 "self::{$step}(",
-                $body,
-                "O passo `{$step}()` deixou de ser chamado dentro da transação da retirada de consentimento.",
+                $step === 'purgeMidaMessages' ? $transactions[1][1] : $cleanup,
+                "O passo de limpeza {$step} deixou de ser alcançado pela recuperação transacional.",
             );
         }
     }
 
-    /**
-     * A retirada bloqueia a linha do processo ANTES do primeiro passo de expurgo
-     * (revisão de 11/09). Os endpoints que escrevem dados do cliente bloqueiam a
-     * mesma linha e relêem a etapa; sem o bloqueio à entrada do withdraw(), uma
-     * linha criada entre a varredura e a mudança de etapa (que acontece no fim)
-     * escapava às duas guardas. A concorrência em si não se reproduz num teste de
-     * um só processo PHP — o que aqui se prende é a ordem.
-     */
-    public function test_the_withdrawal_locks_the_process_before_its_first_purge_step(): void
+    public function test_withdrawal_and_recovery_lock_the_process_before_mutation(): void
     {
-        $source = file_get_contents(app_path('Services/RgpdConsentWithdrawalService.php'));
+        $withdraw = $this->withdrawalMethod('withdraw');
+        $lock = strpos($withdraw, 'Proposal::whereKey($proposal->id)->lockForUpdate()');
+        $rejection = strpos($withdraw, 'self::markConsentRejected(');
+        $this->assertNotFalse($lock);
+        $this->assertNotFalse($rejection);
+        $this->assertLessThan($rejection, $lock);
 
-        $start = strpos($source, 'DB::transaction(');
-        $this->assertNotFalse($start);
-        $body = substr($source, $start, strpos($source, "\n        });", $start) - $start);
-
-        $lock = strpos($body, 'Proposal::whereKey($proposal->id)->lockForUpdate()');
-        $this->assertNotFalse($lock, 'o withdraw() tem de bloquear a linha do processo dentro da transação');
-
-        foreach (self::WITHDRAWAL_STEPS as $step) {
-            $this->assertLessThan(
-                strpos($body, "self::{$step}("),
-                $lock,
-                "O bloqueio do processo tem de vir antes de `{$step}()`.",
-            );
+        preg_match_all('/DB::transaction\(function[^{]*\{(.*?)\n +\}, 3\);/s', $this->withdrawalMethod('reconcileWithdrawal'), $transactions);
+        $this->assertCount(2, $transactions[1]);
+        foreach (['cleanupWithdrawal', 'applyMidaPurgePlan'] as $position => $step) {
+            $body = $transactions[1][$position];
+            $lock = strpos($body, 'Proposal::whereKey($proposalId)->lockForUpdate()');
+            $mutation = strpos($body, "self::{$step}(");
+            $this->assertNotFalse($lock);
+            $this->assertNotFalse($mutation);
+            $this->assertLessThan($mutation, $lock);
         }
+    }
+
+    private function withdrawalMethod(string $name): string
+    {
+        $method = new \ReflectionMethod(\App\Services\RgpdConsentWithdrawalService::class, $name);
+
+        return implode('', array_slice(file($method->getFileName()), $method->getStartLine() - 1, $method->getEndLine() - $method->getStartLine() + 1));
     }
 
     /**

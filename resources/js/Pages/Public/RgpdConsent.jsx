@@ -536,6 +536,18 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                         </div>
                     )}
 
+                    {state === "withdrawal_pending" && (
+                        <div className="text-center" role="status">
+                            <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">
+                                Consentimento retirado
+                            </h1>
+                            <p className="text-sm leading-relaxed text-neutral-700">
+                                A retirada foi registada e o tratamento dos dados está bloqueado.
+                                A eliminação dos dados ainda está pendente. Não precisas de repetir o pedido.
+                            </p>
+                        </div>
+                    )}
+
                     {state === "withdrawn" && (
                         <div className="text-center">
                             <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">

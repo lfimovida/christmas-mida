@@ -56,6 +56,7 @@ class RgpdConsentController extends Controller
             && RgpdConsentWithdrawalService::isAnonymised($consent);
 
         $state = match (true) {
+            RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id) => 'withdrawal_pending',
             $wiped                  => 'withdrawn',
             $isBlockedByFunding     => 'withdrawal_blocked',
             $consent->isRejected()  => 'expired',
@@ -444,6 +445,7 @@ class RgpdConsentController extends Controller
             $result = RgpdConsentWithdrawalService::withdraw($consent, $validated['nif'], $request);
 
             return match ($result) {
+                RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE,
                 RgpdConsentWithdrawalService::RESULT_OK =>
                     redirect()->route('public.rgpd.show', ['token' => $consent->token]),
                 RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN =>

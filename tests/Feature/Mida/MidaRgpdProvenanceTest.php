@@ -61,20 +61,22 @@ class MidaRgpdProvenanceTest extends TestCase
             // Force cleanup to fail after the independent revocation has committed.
             DB::statement('CREATE TEMPORARY TABLE mida_message_fragments (id BIGINT PRIMARY KEY) ENGINE=MyISAM');
             try {
-                try {
-                    \App\Services\RgpdConsentWithdrawalService::withdraw($consent, $consent->client_nif, \Illuminate\Http\Request::create('/synthetic'));
-                    $this->fail('Expected partial purge failure.');
-                } catch (\RuntimeException $e) {
-                    $this->assertStringNotContainsString('PRIVATE_BEFORE_FAILURE', $e->getMessage());
-                }
-                $this->assertNull($consent->fresh()->rejected_at);
+                $this->assertSame(\App\Services\RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE,
+                    \App\Services\RgpdConsentWithdrawalService::withdraw($consent, $consent->client_nif, \Illuminate\Http\Request::create('/synthetic')));
+                $this->assertNotNull($consent->fresh()->rejected_at);
+                $this->assertTrue(\App\Services\RgpdConsentWithdrawalService::hasPendingErasure($a->id));
+                $this->assertSame('Recusado RGPD', $a->fresh()->stage);
                 $this->assertSame('Removido', $old->fresh()->content);
                 $this->assertTrue((bool) DB::connection('mida_lifecycle_gate')->table('mida_process_lifecycles')->where('proposal_id', $a->id)->value('revoked'));
             } finally {
                 DB::statement('DROP TEMPORARY TABLE mida_message_fragments');
             }
-            $this->assertSame(\App\Services\RgpdConsentWithdrawalService::RESULT_OK,
+            $this->assertSame(\App\Services\RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE,
                 \App\Services\RgpdConsentWithdrawalService::withdraw($consent->fresh(), $consent->client_nif, \Illuminate\Http\Request::create('/synthetic')));
+            \App\Services\RgpdConsentWithdrawalService::reconcileWithdrawal($a->id);
+            $this->assertFalse(\App\Services\RgpdConsentWithdrawalService::hasPendingErasure($a->id));
+            $this->assertSame(\App\Services\RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN,
+                \App\Services\RgpdConsentWithdrawalService::withdraw($consent->fresh(), '245678913', \Illuminate\Http\Request::create('/synthetic')));
             $this->assertNotNull($consent->fresh()->rejected_at);
             $this->assertDatabaseMissing('mida_message_proposals', ['proposal_id' => $a->id]);
             $this->assertDatabaseHas('mida_messages', ['id' => $old->id, 'content' => 'Removido']);

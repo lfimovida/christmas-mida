@@ -273,21 +273,24 @@ class EmailAiSummaryMyIsamTest extends TestCase
         $nif = $consent->client_nif;
         $fail = true;
         DB::connection()->beforeExecuting(function ($sql) use (&$fail) {
-            if ($fail && str_starts_with($sql, 'update `account_holders`')) {
+            if ($fail && str_starts_with($sql, 'update `account_holders`') && str_contains($sql, '`name`')) {
                 $fail = false;
                 throw new \RuntimeException('Synthetic late withdrawal interruption');
             }
         });
-        try {
-            RgpdConsentWithdrawalService::withdraw($consent, $nif, Request::create('/', 'POST'));
-            $this->fail('Expected the injected interruption.');
-        } catch (\RuntimeException $e) {
-            $this->assertSame('Synthetic late withdrawal interruption', $e->getMessage());
-        }
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE,
+            RgpdConsentWithdrawalService::withdraw($consent, $nif, Request::create('/', 'POST')));
+        $this->assertFalse($fail, 'The late anonymisation interruption was reached.');
+        $this->assertNotNull($consent->fresh()->rejected_at);
+        $this->assertTrue(RgpdConsentWithdrawalService::hasPendingErasure($consent->proposal_id));
         $this->assertNotNull($this->email->fresh()->purged_at);
         $this->assertNull($row->fresh());
         $this->assertSame(0, DB::table('email_ai_summary_sources')->where('summary_id', $row->id)->count());
-        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK,
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE,
+            RgpdConsentWithdrawalService::withdraw($consent->fresh(), $nif, Request::create('/', 'POST')));
+        RgpdConsentWithdrawalService::reconcileWithdrawal($consent->proposal_id);
+        $this->assertFalse(RgpdConsentWithdrawalService::hasPendingErasure($consent->proposal_id));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN,
             RgpdConsentWithdrawalService::withdraw($consent->fresh(), $nif, Request::create('/', 'POST')));
     }
 }

@@ -68,6 +68,11 @@ class AppServiceProvider extends ServiceProvider
         // Nested lifecycle calls share lock ordering and erasure ownership for
         // this request/job, without retaining user state across requests.
         $this->app->scoped(\App\Services\Mida\MidaFragmentStore::class);
+        Event::listen(\Illuminate\Database\Events\TransactionRolledBack::class, static function ($event): void {
+            if (app()->resolved(\App\Services\Mida\MidaFragmentStore::class)) {
+                app(\App\Services\Mida\MidaFragmentStore::class)->transactionRolledBack($event);
+            }
+        });
         $this->app->bind(
             \App\Services\Mida\Contracts\MidaProvider::class,
             fn () => match (config('services.mida.provider', 'azure')) {
