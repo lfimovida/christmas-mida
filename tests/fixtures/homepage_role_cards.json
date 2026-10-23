@@ -337,7 +337,7 @@
         },
         "NationalCoordinator": {
             "page": "Homepage/NationalCoordinator",
-            "routeAccess": { "reviewProposals": false, "ranking": false, "documents": false, "calendar": false, "dashboardLeads": false, "housingManagement": false, "processes": true, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
+            "routeAccess": { "reviewProposals": true, "ranking": false, "documents": false, "calendar": false, "dashboardLeads": false, "housingManagement": false, "processes": true, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": false, "paymentsConsultant": false, "processEmail": false, "midaMeetings": false, "midaMeetingFinance": false, "myContract": false },
             "props": {
                 "deniedDashboardPanels": ["dashboard.analyse", "dashboard.contracts", "dashboard.team", "dashboard.payments", "dashboard.close", "dashboard.expenses", "dashboard.total", "dashboard.credit"],
                 "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": true, "leadCentre": true},
@@ -364,7 +364,8 @@
                 "academy.modules.index",
                 "processes",
                 "real-estate.processes",
-                "comissoes"
+                "comissoes",
+                "proposal.review"
             ]
         },
         "NorthCoordinator": {
