@@ -437,6 +437,31 @@ class AcademyConsultantContractTest extends TestCase
             ->once();
     }
 
+    public function test_contract_path_in_db_but_file_not_visible_is_logged_and_stays_404(): void
+    {
+        $trainee = $this->makeTrainee();
+        $this->makeContract($trainee);
+
+        // Pasta de root 0700: o processo web não a atravessa, exists() dá false.
+        $this->app->bind(\App\Services\Academy\AcademyConsultantContractService::class, fn ($app) => new class($app->make(\App\Services\Academy\AcademyTraineeConversionService::class)) extends \App\Services\Academy\AcademyConsultantContractService {
+            protected function fileExists(string $path): bool
+            {
+                return false;
+            }
+        });
+
+        \Illuminate\Support\Facades\Log::spy();
+
+        $this->actingAs($trainee->user)
+            ->get(route('academy.trainee.contract.file', 'minuta'))
+            ->assertNotFound();
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')
+            ->withArgs(fn ($msg, $ctx) => str_contains($msg, 'não existe para o processo web')
+                && array_key_exists('dir_traversable', $ctx))
+            ->once();
+    }
+
     // ------------------------------------------------------------------
     // 3. decisão
     // ------------------------------------------------------------------

@@ -732,7 +732,17 @@ class AcademyConsultantContractService
                 . ' — só era guardada para conferir a assinatura do contrato.');
         }
 
-        if (!$path || !Storage::disk(self::DISK)->exists($path)) {
+        if (!$path) {
+            abort(404, 'Ficheiro não encontrado.');
+        }
+
+        $fullPath = Storage::disk(self::DISK)->path($path);
+
+        // O registo tem caminho mas o disco não o mostra: ficheiro apagado, ou
+        // pasta criada por um processo CLI como root (0700) e intransponível
+        // para o processo web. Continua a ser 404 para o utilizador, mas deixa rasto.
+        if (!$this->fileExists($path)) {
+            $this->logUnreadable('Contrato de consultor: caminho no registo mas o ficheiro não existe para o processo web', $contract, $kind, $path, $fullPath);
             abort(404, 'Ficheiro não encontrado.');
         }
 
@@ -745,17 +755,8 @@ class AcademyConsultantContractService
         // ler (ex.: gravado por um processo CLI como root, modo 0600). Sem esta
         // guarda o BinaryFileResponse rebenta com «File must be readable.» (500
         // não tratado). Não é um 404: o recurso existe, o servidor é que falha.
-        $fullPath = Storage::disk(self::DISK)->path($path);
         if (!$this->isReadableFile($fullPath)) {
-            Log::error('Contrato de consultor: ficheiro existe mas não é legível pelo processo web', [
-                'contract_id' => $contract->id,
-                'kind' => $kind,
-                'path' => $path,
-                'file_owner_uid' => @fileowner($fullPath),
-                'file_perms' => is_file($fullPath) ? substr(sprintf('%o', @fileperms($fullPath)), -4) : null,
-                'process_uid' => function_exists('posix_geteuid') ? posix_geteuid() : null,
-                'sapi' => PHP_SAPI,
-            ]);
+            $this->logUnreadable('Contrato de consultor: ficheiro existe mas não é legível pelo processo web', $contract, $kind, $path, $fullPath);
             abort(500, 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.');
         }
 
@@ -765,6 +766,31 @@ class AcademyConsultantContractService
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
         ]);
+    }
+
+    /** Diagnóstico sem PII: dono/permissões do ficheiro e da pasta e o utilizador do processo. */
+    private function logUnreadable(string $message, AcademyConsultantContract $contract, string $kind, string $path, string $fullPath): void
+    {
+        $dir = dirname($fullPath);
+
+        Log::error($message, [
+            'contract_id' => $contract->id,
+            'kind' => $kind,
+            'path' => $path,
+            'file_owner_uid' => @fileowner($fullPath) ?: null,
+            'file_perms' => file_exists($fullPath) ? substr(sprintf('%o', @fileperms($fullPath)), -4) : null,
+            'dir_owner_uid' => @fileowner($dir) ?: null,
+            'dir_perms' => is_dir($dir) ? substr(sprintf('%o', @fileperms($dir)), -4) : null,
+            'dir_traversable' => is_dir($dir) && is_executable($dir),
+            'process_uid' => function_exists('posix_geteuid') ? posix_geteuid() : null,
+            'sapi' => PHP_SAPI,
+        ]);
+    }
+
+    /** Separado para os testes (como root a pasta nunca é intransponível). */
+    protected function fileExists(string $path): bool
+    {
+        return Storage::disk(self::DISK)->exists($path);
     }
 
     /** Separado para os testes (como root, is_readable() é sempre verdadeiro). */
