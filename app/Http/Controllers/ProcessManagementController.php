@@ -288,10 +288,15 @@ class ProcessManagementController extends Controller
      */
     public function processBankRecipients(Proposal $proposal): array
     {
+        // LF-100133: pelo nome ATUAL do banco — um banco renomeado no cadastro
+        // continua a ser o banco a quem este processo já escreveu.
+        $identity = \App\Support\BankIdentity::forProposal($proposal->id);
         $names = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
-            ->where('email_type_key', 'documents_sent_to_bank')->pluck('recipient_name')
+            ->where('email_type_key', 'documents_sent_to_bank')->get()
+            ->map(fn ($l) => $identity->currentName($l->recipient_name, $l->bank_contact_id))
             ->merge(\App\Models\ProposalBankManager::where('proposal_id', $proposal->id)->pluck('bank_name'))
-            ->merge(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)->pluck('bank_name'))
+            ->merge(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)->pluck('bank_name')
+                ->map(fn ($n) => $identity->currentName($n)))
             ->filter()->map(fn ($n) => mb_strtolower(trim((string) $n)))->unique()->flip();
 
         if ($names->isEmpty()) {
@@ -4901,7 +4906,9 @@ class ProcessManagementController extends Controller
                     // invalidation restores the stage it took the process from).
                     'stage_after_approval'        => \App\Services\FundingDocumentRequestService::stageAfterApproval($proposal),
                     // LF-100442 — null when the "advance without the client"
-                    // action is not on offer; otherwise its blocker (null = ready).
+                    // action is not on offer (another stage, already submitted);
+                    // otherwise its blocker (null = ready). LF-1516: a missing
+                    // document is a blocker too, with the list in `missing`.
                     'advanced_by_team'            => \App\Services\FundingDocumentRequestService::advancedByTeam($proposal),
                     'staff_advance'               => $this->canManageDocsValidation($proposal)
                         ? \App\Services\FundingDocumentRequestService::staffAdvanceState($proposal)
@@ -5410,6 +5417,10 @@ class ProcessManagementController extends Controller
         // record worth keeping visible, unlike an action.
         $showSimulationMap = $proposal->showsSimulationMap();
 
+        // LF-100133: o histórico e as respostas dos bancos lidos pelo banco,
+        // não pelo nome que tinha no dia — ver BankIdentity.
+        $bankIdentity = \App\Support\BankIdentity::forProposal($proposal->id);
+
         return Inertia::render('ProcessManagement/Detail', [
             'processId' => $processId,
             'proposal' => $proposalData,
@@ -5485,8 +5496,8 @@ class ProcessManagementController extends Controller
                 // the frontend must NOT count those rows as contacted banks.
                 ->whereIn('email_type_key', ['documents_sent_to_bank', self::BANK_EMAIL_FAILED_TYPE])
                 ->orderByDesc('sent_at')
-                ->get(['email_type_key', 'recipient_name', 'recipient_email', 'subject', 'context', 'sent_at'])
-                ->map(function ($l) {
+                ->get()
+                ->map(function ($l) use ($bankIdentity) {
                     // context is cast to array on the model — handle both shapes.
                     $context = is_array($l->context)
                         ? $l->context
@@ -5494,6 +5505,11 @@ class ProcessManagementController extends Controller
 
                     return [
                         'bank_name' => $l->recipient_name,
+                        // LF-100133: o banco como o cadastro o chama HOJE — é por
+                        // este que a grelha conta quem já foi contactado; o
+                        // bank_name acima é o que o envio escreveu e o que o
+                        // histórico mostra.
+                        'current_bank_name' => $bankIdentity->currentName($l->recipient_name, $l->bank_contact_id),
                         'recipient_email' => $l->recipient_email,
                         'subject' => $l->subject,
                         // What the email actually said (LF-1085). Rows written
@@ -5518,9 +5534,12 @@ class ProcessManagementController extends Controller
             // Respostas por banco (LF-118): quem já respondeu sai dos lembretes
             // diários. Marcar um banco marca esse banco e mais nenhum — fechar
             // a cadência é sempre o botão explícito (LF-358).
+            // LF-100133: chaveadas pelo nome ATUAL do banco — uma resposta
+            // marcada antes de o banco ser renomeado continua a contar.
             'bankResponses' => \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
+                ->orderBy('id')
                 ->get()
-                ->mapWithKeys(fn ($r) => [$r->bank_name => [
+                ->mapWithKeys(fn ($r) => [($bankIdentity->currentName($r->bank_name) ?? $r->bank_name) => [
                     // Two different facts, deliberately not conflated: the bank
                     // answered, versus the GC took it out of the cadence
                     // (LF-355's "retirar da seleção"). Either silences the
@@ -6375,7 +6394,7 @@ class ProcessManagementController extends Controller
             try {
                 $send();
             } catch (\Throwable $e) {
-                Log::warning('Aviso interno de etapa falhou depois da resposta', [
+                Log::warning('Aviso interno falhou depois da resposta', [
                     'type' => $typeKey,
                     'proposal_id' => $proposalId,
                     'error' => get_class($e),
@@ -7412,30 +7431,37 @@ class ProcessManagementController extends Controller
         // Load the user relationship
         $processNote->load('user');
 
-        // Send email + in-app notification to CreditManager(s), excluding the note author
-        try {
-            $proposal->loadProposalDetails();
+        // Send email + in-app notification to CreditManager(s), excluding the note author.
+        // LF-100515: corre DEPOIS da resposta (agendado com o sino LF-332, mais
+        // abaixo) — com o servidor de email em baixo, gravar uma nota interna
+        // esperava o timeout SMTP (~15 s) antes de responder.
+        $authorId = Auth::id();
+        $managedNotice = function () use ($proposal, $processNote, $authorId) {
+            try {
+                $proposal->loadProposalDetails();
 
-            // LF-100516: sem o nome do cliente — o sino e o email à equipa levam
-            // o número do processo e o autor (o nome ficava na lista de
-            // notificações, até depois de o processo ser eliminado).
-            \App\Services\EmailNotificationService::send(
-                'process_note_added',
-                [
-                    'proposal_id' => $proposal->id,
-                    'proposal_number' => $proposal->number,
-                    'author_name' => $processNote->user->name,
-                    'note' => $processNote->note,
-                    // LF-100453: identifica a nota no sino gerido (ver o LF-332 abaixo).
-                    'note_id' => $processNote->id,
-                ],
-                $proposal,
-                null,
-                Auth::id()
-            );
-        } catch (\Exception $e) {
-            Log::warning('Failed to send process note added notification: ' . $e->getMessage());
-        }
+                // LF-100516: sem o nome do cliente — o sino e o email à equipa levam
+                // o número do processo e o autor (o nome ficava na lista de
+                // notificações, até depois de o processo ser eliminado).
+                \App\Services\EmailNotificationService::send(
+                    'process_note_added',
+                    [
+                        'proposal_id' => $proposal->id,
+                        'proposal_number' => $proposal->number,
+                        'author_name' => $processNote->user->name,
+                        'note' => $processNote->note,
+                        // LF-100453: identifica a nota no sino gerido (ver o LF-332 abaixo).
+                        'note_id' => $processNote->id,
+                    ],
+                    $proposal,
+                    null,
+                    $authorId
+                );
+            } catch (\Throwable $e) {
+                // Throwable, not Exception: an \Error here must not skip the LF-332 bell that runs next.
+                Log::warning('Failed to send process note added notification: ' . $e->getMessage());
+            }
+        };
 
         // Alerta por email ao(s) destinatário(s) escolhido(s) — Gestor(a) de
         // Crédito (o responsável pelo processo) / cliente / Parceiro(a) de
@@ -7846,7 +7872,10 @@ class ProcessManagementController extends Controller
         // compositor. O email continua a respeitar os canais/destinatários
         // escolhidos (envio explícito); o sino é a notificação natural in-app
         // para o dono do processo, que antes não chegava a ser gerada.
-        {
+        //
+        // LF-100515: decide-se DEPOIS da cópia gerida, no mesmo trabalho pós-
+        // resposta — o «um sino por nota» (LF-100453) lê o sino que ela gravou.
+        $siteAlert = function () use ($proposal, $processNote, $authorIsConsultant, $authorId) {
             try {
                 $proposal->loadMissing('creator', 'assignee');
                 // Mesmo destinatário do canal Email: o consultor responsável é o
@@ -7857,7 +7886,7 @@ class ProcessManagementController extends Controller
                     ? ($proposal->creditManager()->first() ?? $proposal->creator)
                     : ($proposal->assignee ?? $proposal->creator);
                 if ($internal
-                    && (int) $internal->id !== (int) Auth::id()
+                    && (int) $internal->id !== (int) $authorId
                     // LF-100453: um sino por nota e por utilizador — quem já
                     // recebeu o da cópia gerida não recebe este. Decide-se pelo
                     // sino que FOI gravado (desde o LF-100506 o sino vai antes
@@ -7880,7 +7909,11 @@ class ProcessManagementController extends Controller
             } catch (\Throwable $e) {
                 Log::warning('Failed to send process note site alert: ' . $e->getMessage());
             }
-        }
+        };
+        $this->sendInternalAfterResponse('process_note_added', $proposal, function () use ($managedNotice, $siteAlert) {
+            $managedNotice();
+            $siteAlert();
+        });
 
         // Quem escolheu o canal "Email" tem de saber se o email saiu. A nota é
         // sempre guardada (por isso não é um erro de validação), mas um "Nota
@@ -8402,8 +8435,8 @@ class ProcessManagementController extends Controller
         ?string $subjectOverride = null
     ): array {
         // Bank mail obeys Admin → Definições de Email like everything else. The
-        // recipients are not configurable there (they are the banks chosen on
-        // the process), but the switch is.
+        // banks themselves are chosen on the process; the page holds the switch
+        // and who gets an internal copy (LF-100188, sendBankEmailCopies()).
         if (!\App\Services\EmailNotificationService::isEnabled('documents_sent_to_bank')) {
             // Nothing will go out, so the parked files have no future.
             self::deleteBankEmailAttachments($attachments);
@@ -8470,9 +8503,14 @@ class ProcessManagementController extends Controller
         //     one-line "alguma novidade?" from the reminder tab must not use up
         //     the bank's first impression.
         // Read once, before the loop starts writing its own log rows.
+        //
+        // Compared by the bank's CURRENT registry name (LF-100133): a bank
+        // renamed in Bancos Mutuantes between two sends is still the bank that
+        // already had the dossier, and must not be asked again.
+        $bankIdentity = \App\Support\BankIdentity::forProposal($proposal->id);
         $alreadySentDocuments = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
-            ->get(['recipient_name', 'context'])
+            ->get()
             ->filter(function ($log) {
                 $context = is_array($log->context)
                     ? $log->context
@@ -8486,7 +8524,7 @@ class ProcessManagementController extends Controller
                 // and the code that wrote them always attached the documents.
                 return !array_key_exists('has_documents', $context) || $context['has_documents'];
             })
-            ->pluck('recipient_name')
+            ->map(fn ($log) => \App\Support\BankIdentity::normalise($bankIdentity->currentName($log->recipient_name, $log->bank_contact_id)))
             ->filter()
             ->unique()
             ->all();
@@ -8525,7 +8563,7 @@ class ProcessManagementController extends Controller
                 // more from the financing mailbox (and logs whose mailbox to
                 // fix) — a sent Mailable keeps the first attempt's recipients
                 // and Message-ID callback, so it cannot be reused.
-                $sendToBank = function (?array $from) use ($r, $note, $processNumber, $clientName, $zip, $alreadySentDocuments, $resolvedAttachments, $subject, $messageId) {
+                $buildMail = function (?array $from, ?string $messageId) use ($r, $note, $processNumber, $clientName, $zip, $alreadySentDocuments, $bankIdentity, $resolvedAttachments, $subject) {
                     $mail = new \App\Mail\ProcessDocumentsToBanksMail(
                         bankName: $r['bank_name'],
                         noteText: $note,
@@ -8533,7 +8571,11 @@ class ProcessManagementController extends Controller
                         clientName: $clientName,
                         zipPath: $zip['path'] ?? null,
                         zipName: $zip['name'] ?? null,
-                        asksForSimulations: (bool) $zip && !in_array($r['bank_name'], $alreadySentDocuments, true),
+                        asksForSimulations: (bool) $zip && !in_array(
+                            \App\Support\BankIdentity::normalise($bankIdentity->currentName($r['bank_name'])),
+                            $alreadySentDocuments,
+                            true
+                        ),
                         extraAttachments: $resolvedAttachments,
                         subjectOverride: $subject,
                         outgoingMessageId: $messageId,
@@ -8542,7 +8584,11 @@ class ProcessManagementController extends Controller
                     if ($from) {
                         $mail->from($from['address'], $from['name'])->replyTo($from['address'], $from['name']);
                     }
-                    \Illuminate\Support\Facades\Mail::to($r['email'])->send($mail);
+
+                    return $mail;
+                };
+                $sendToBank = function (?array $from) use ($r, $buildMail, $messageId) {
+                    \Illuminate\Support\Facades\Mail::to($r['email'])->send($buildMail($from, $messageId));
                 };
                 \App\Support\GcSenderFallback::send(
                     $senderEmail ? ['address' => $senderEmail, 'name' => $gc->name] : null,
@@ -8554,6 +8600,7 @@ class ProcessManagementController extends Controller
                 self::logBankEmail($proposal, [
                     'recipient_email' => $r['email'],
                     'recipient_name'  => $r['bank_name'],
+                    'bank_contact_id' => $bankIdentity->idFor($r['bank_name']),
                     'subject'         => $subject,
                     'context'         => [
                         'bank_name' => $r['bank_name'],
@@ -8583,6 +8630,19 @@ class ProcessManagementController extends Controller
                         )),
                     ],
                 ], $messageId);
+
+                // LF-100188: as cópias internas que Admin → Definições de Email
+                // pedir para este tipo (por omissão, nenhuma). Só depois do
+                // registo: o banco já recebeu, e uma cópia que fique pendurada
+                // até ao limite de tempo do PHP não pode levar consigo a linha
+                // do histórico que a cadência de lembretes lê.
+                self::sendBankEmailCopies(
+                    $proposal,
+                    'documents_sent_to_bank',
+                    $r['email'],
+                    fn () => $buildMail(null, null),
+                    ['bank' => $r['bank_name']]
+                );
             } catch (\Throwable $e) {
                 $failed[] = $r['bank_name'];
                 $reason = self::bankSenderRejectionMessage($e, $senderEmail);
@@ -8604,6 +8664,7 @@ class ProcessManagementController extends Controller
                 self::logBankEmail($proposal, [
                     'recipient_email' => $r['email'],
                     'recipient_name'  => $r['bank_name'],
+                    'bank_contact_id' => $bankIdentity->idFor($r['bank_name']),
                     'subject'         => $subject,
                     'context'         => [
                         'bank_name'      => $r['bank_name'],
@@ -8750,6 +8811,39 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-100188 — cópias internas de um email a um banco. O banco é o
+     * destinatário principal e é escolhido no processo; quem recebe cópia é o
+     * que Admin → Definições de Email configura para o tipo ($typeKey), lido
+     * por EmailNotificationService::copyRecipients(). Cada cópia é um email
+     * próprio, sem o Message-ID de correlação (é o do banco que uma resposta
+     * cita) e do remetente por omissão. Uma cópia que falhe fica no log e não
+     * mexe no estado do banco: o banco recebeu. A cópia não leva anexos
+     * (André, 23/10): o corpo diz que os documentos foram ao banco e estão no
+     * processo.
+     *
+     * @param  callable(): \App\Mail\ProcessDocumentsToBanksMail  $build  um Mailable novo por cópia
+     * @return int quantas cópias saíram
+     */
+    public static function sendBankEmailCopies(Proposal $proposal, string $typeKey, string $bankEmail, callable $build, array $context = []): int
+    {
+        $sent = 0;
+        foreach (\App\Services\EmailNotificationService::copyRecipients($typeKey, $proposal, [$bankEmail]) as $copy) {
+            try {
+                \Illuminate\Support\Facades\Mail::to($copy['email'])->send($build()->asInternalCopy());
+                $sent++;
+            } catch (\Throwable $e) {
+                Log::warning('Falha ao enviar cópia interna de email ao banco', $context + [
+                    'proposal_id' => $proposal->id,
+                    'email'       => $typeKey,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $sent;
+    }
+
+    /**
      * Write one bank email into the process's history.
      *
      * Two things this deliberately does NOT do. It does not let a logging
@@ -8767,7 +8861,7 @@ class ProcessManagementController extends Controller
      * missing on a half-migrated environment, and losing the correlation id is
      * much cheaper than losing the whole row.
      *
-     * @param  array{recipient_email: string, recipient_name: ?string, subject: ?string, context: array}  $row
+     * @param  array{recipient_email: string, recipient_name: ?string, bank_contact_id?: ?int, subject: ?string, context: array}  $row
      */
     public static function logBankEmail(Proposal $proposal, array $row, ?string $messageId = null, string $emailTypeKey = 'documents_sent_to_bank'): void
     {
@@ -8790,18 +8884,27 @@ class ProcessManagementController extends Controller
         $id = null;
         $sentAt = now();
 
+        $insert = [
+            'proposal_id'     => $proposal->id,
+            'email_type_key'  => $emailTypeKey,
+            'recipient_email' => $row['recipient_email'],
+            'recipient_name'  => $row['recipient_name'] ?? null,
+            'subject'         => $row['subject'] ?? null,
+            'context'         => json_encode($row['context'] ?? []),
+            'sent_at'         => $sentAt,
+            'created_at'      => now(),
+            'updated_at'      => now(),
+        ];
+        // LF-100133: QUE banco, não só como se chamava hoje — renomear o banco
+        // no cadastro não pode apagar o histórico deste processo. Quem chama
+        // pode passar o id; senão lê-se do cadastro pelo nome que o envio usou.
+        if (\App\Support\BankIdentity::hasIdColumn()) {
+            $insert['bank_contact_id'] = $row['bank_contact_id']
+                ?? \App\Support\BankIdentity::registryIdFor($row['recipient_name'] ?? null);
+        }
+
         try {
-            $id = \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insertGetId([
-                'proposal_id'     => $proposal->id,
-                'email_type_key'  => $emailTypeKey,
-                'recipient_email' => $row['recipient_email'],
-                'recipient_name'  => $row['recipient_name'] ?? null,
-                'subject'         => $row['subject'] ?? null,
-                'context'         => json_encode($row['context'] ?? []),
-                'sent_at'         => $sentAt,
-                'created_at'      => now(),
-                'updated_at'      => now(),
-            ]);
+            $id = \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insertGetId($insert);
         } catch (\Throwable $e) {
             Log::warning('Email ao banco enviado mas NÃO registado no histórico', [
                 'proposal_id' => $proposal->id,
@@ -9125,10 +9228,12 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        // LF-100133: a linha do banco mesmo que tenha sido gravada com o nome
+        // que o banco tinha antes de ser renomeado no cadastro.
+        $bankIdentity = \App\Support\BankIdentity::forProposal($proposal->id);
+
         if (!$responded) {
-            $row = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
-                ->where('bank_name', $data['bank_name'])
-                ->first();
+            $row = $bankIdentity->responseRow($proposal->id, $data['bank_name']);
 
             if ($row) {
                 // The row may also be carrying a reminder opt-out, which is a
@@ -9143,10 +9248,7 @@ class ProcessManagementController extends Controller
             return redirect()->back()->with('success', 'Resposta do banco desmarcada.');
         }
 
-        \App\Models\ProposalBankResponse::updateOrCreate(
-            ['proposal_id' => $proposal->id, 'bank_name' => $data['bank_name']],
-            ['responded_at' => now(), 'responded_by' => Auth::id()]
-        );
+        $bankIdentity->saveResponse($proposal->id, $data['bank_name'], ['responded_at' => now(), 'responded_by' => Auth::id()]);
 
         // Nothing else changes state here. When the banks still waited on run
         // out, say so — the GC decides whether that means the process is done
@@ -9154,10 +9256,13 @@ class ProcessManagementController extends Controller
         // still has to be brought in.
         $contacted = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
-            ->distinct()->pluck('recipient_name');
+            ->get()
+            ->map(fn ($l) => $bankIdentity->currentName($l->recipient_name, $l->bank_contact_id))
+            ->filter()->unique()->values();
         $respondedNames = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
             ->whereNotNull('responded_at')
-            ->pluck('bank_name');
+            ->pluck('bank_name')
+            ->map(fn ($n) => $bankIdentity->currentName($n));
         $outstanding = $contacted->diff($respondedNames);
 
         if ($contacted->isNotEmpty() && $outstanding->isEmpty()) {
@@ -9255,10 +9360,10 @@ class ProcessManagementController extends Controller
             abort(403, $refusal, self::REFUSAL_REASON_HEADER);
         }
 
+        $bankIdentity = \App\Support\BankIdentity::forProposal($proposal->id);
+
         if (!$muted) {
-            $row = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
-                ->where('bank_name', $data['bank_name'])
-                ->first();
+            $row = $bankIdentity->responseRow($proposal->id, $data['bank_name']);
 
             if ($row) {
                 // Same care as un-marking a reply: only the mute goes away.
@@ -9272,10 +9377,7 @@ class ProcessManagementController extends Controller
             return redirect()->back()->with('success', 'Banco de volta aos lembretes automáticos.');
         }
 
-        \App\Models\ProposalBankResponse::updateOrCreate(
-            ['proposal_id' => $proposal->id, 'bank_name' => $data['bank_name']],
-            ['reminders_muted_at' => now(), 'reminders_muted_by' => Auth::id()]
-        );
+        $bankIdentity->saveResponse($proposal->id, $data['bank_name'], ['reminders_muted_at' => now(), 'reminders_muted_by' => Auth::id()]);
 
         return redirect()->back()->with('success', 'Banco retirado dos lembretes automáticos.');
     }
@@ -10918,7 +11020,11 @@ class ProcessManagementController extends Controller
             // user_related = criador) APENAS nesta chamada (em memória; não é
             // gravado na config) e ficamos só com funções + emails específicos.
             $wantSuperior = (bool) $reportSetting->include_supervisor;
-            $wantConsultant = !empty($reportSetting->user_related_field)
+            // LF-100188: só nos tipos de destinatário que lêem o campo — com
+            // «Por Funções» ou «Por Emails Específicos» a página esconde-o, e um
+            // valor antigo lá gravado não pode juntar uma cópia que não se vê.
+            $wantConsultant = in_array($reportSetting->recipient_type, ['user_related', 'mixed'], true)
+                && !empty($reportSetting->user_related_field)
                 && $reportSetting->user_related_field !== 'form_email';
             $origSupervisor = $reportSetting->include_supervisor;
             $origField = $reportSetting->user_related_field;
