@@ -508,6 +508,9 @@ export default function DocumentsRequest({
         ? `${awaitingRgpdHolders.slice(0, -1).join(', ')} e ${awaitingRgpdHolders[awaitingRgpdHolders.length - 1]}`
         : (awaitingRgpdHolders || [])[0];
 
+    // Um só rodapé partilhado (variante credit) para as duas formas da página.
+    const footer = <GuestFooter variant="credit" />;
+
     if (linkUnavailable) {
         return (
             <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
@@ -525,7 +528,7 @@ export default function DocumentsRequest({
                         </p>
                     </div>
                 </div>
-                <GuestFooter variant="credit" />
+                {footer}
             </div>
         );
     }
@@ -948,7 +951,7 @@ export default function DocumentsRequest({
                 </div>
             </div>
 
-            <GuestFooter variant="credit" />
+            {footer}
 
             {/* Confirmation before submitting an incomplete set — Modal partilhado
                 (LF-100369 B4): Esc e clique fora = «Continuar a carregar», nunca a meio do envio. */}
