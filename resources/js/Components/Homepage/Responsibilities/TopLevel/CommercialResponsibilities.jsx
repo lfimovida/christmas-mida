@@ -35,7 +35,15 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
         <ResponsibilityContainer isOpen={isOpen}>
             {/* LF-100338 — /painel/equipa só abre a quem tem o separador Equipa
                 (DashboardController::canOpenTeamTab); os outros eram mandados para /painel. */}
-            <DashboardCard title={getCommercialDashboardTitle()} specificRoute="dashboard.team" accessKey="dashboardTeam" />
+            {userRole === 'NationalCoordinator' ? (
+                /* LF-1504 — o Coordenador Nacional não abre /painel/equipa, mas
+                   lê a rede inteira em /painel (DashboardAccess, LF-100408). Sem
+                   este cartão só lá chegava escrevendo o URL. Sem accessKey:
+                   /painel abre a todos os papéis. */
+                <DashboardCard title={getCommercialDashboardTitle()} />
+            ) : (
+                <DashboardCard title={getCommercialDashboardTitle()} specificRoute="dashboard.team" accessKey="dashboardTeam" />
+            )}
             <SimulateCard />
             <SimulationsCard />
             <LeadCenterCard />
