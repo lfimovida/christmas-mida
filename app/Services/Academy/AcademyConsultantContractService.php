@@ -741,12 +741,36 @@ class AcademyConsultantContractService
             $name .= '.' . $ext;
         }
 
-        return response()->file(Storage::disk(self::DISK)->path($path), [
+        // LF-1507/LF-1508 — o ficheiro existe mas o processo web não o consegue
+        // ler (ex.: gravado por um processo CLI como root, modo 0600). Sem esta
+        // guarda o BinaryFileResponse rebenta com «File must be readable.» (500
+        // não tratado). Não é um 404: o recurso existe, o servidor é que falha.
+        $fullPath = Storage::disk(self::DISK)->path($path);
+        if (!$this->isReadableFile($fullPath)) {
+            Log::error('Contrato de consultor: ficheiro existe mas não é legível pelo processo web', [
+                'contract_id' => $contract->id,
+                'kind' => $kind,
+                'path' => $path,
+                'file_owner_uid' => @fileowner($fullPath),
+                'file_perms' => is_file($fullPath) ? substr(sprintf('%o', @fileperms($fullPath)), -4) : null,
+                'process_uid' => function_exists('posix_geteuid') ? posix_geteuid() : null,
+                'sapi' => PHP_SAPI,
+            ]);
+            abort(500, 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.');
+        }
+
+        return response()->file($fullPath, [
             'Content-Type' => $mime,
             'Content-Disposition' => 'inline; filename="' . $name . '"',
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
         ]);
+    }
+
+    /** Separado para os testes (como root, is_readable() é sempre verdadeiro). */
+    protected function isReadableFile(string $fullPath): bool
+    {
+        return is_file($fullPath) && is_readable($fullPath);
     }
 
     private function putPrivate(string $path, string $bytes): void
