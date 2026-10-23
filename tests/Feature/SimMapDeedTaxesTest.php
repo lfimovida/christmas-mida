@@ -193,6 +193,31 @@ class SimMapDeedTaxesTest extends TestCase
         $this->assertSame(CreditSimulatorService::FINANCING_TRANSFER, ProcessManagementController::deedTaxFinancingType('Transferência BBVA'));
     }
 
+    /** André, 23/10: o Crédito ao Consumo (Empresarial) também não tem imóvel — mesma regra. */
+    public function test_a_consumer_credit_gets_no_deed_taxes_even_with_an_acquisition_value(): void
+    {
+        $response = $this->quote($this->makeProcess('Crédito ao Consumo'), [
+            'valor_aquisicao' => '250000',
+            'loan_amount' => '30000',
+            'duracao' => '6',
+        ])->assertStatus(422)->assertJson(['success' => false, 'no_deed' => true]);
+
+        $this->assertNull($response->json('imt'));
+        $this->assertNull($response->json('selo_aquisicao'));
+        $this->assertStringContainsString('Crédito ao Consumo (Empresarial)', $response->json('message'));
+        $this->assertNull(ProcessManagementController::deedTaxFinancingType('Crédito ao Consumo'));
+        foreach (\App\Support\FinancingType::WITHOUT_PROPERTY as $type) {
+            $this->assertNull(ProcessManagementController::deedTaxFinancingType($type), $type);
+        }
+        $this->assertStringContainsString(
+            json_encode(\App\Support\FinancingType::WITHOUT_PROPERTY, JSON_UNESCAPED_UNICODE),
+            str_replace(', ', ',', file_get_contents(base_path('resources/js/lib/simulationMap.js'))),
+            'SIM_NO_DEED_FINANCING_TYPES tem de ser a mesma lista que FinancingType::WITHOUT_PROPERTY'
+        );
+        // O Crédito Empresarial é hipotecário: há imóvel, continua a calcular.
+        $this->assertSame(CreditSimulatorService::FINANCING_ACQUISITION, ProcessManagementController::deedTaxFinancingType('Crédito Empresarial'));
+    }
+
     public function test_a_loan_shorter_than_five_years_uses_the_short_term_rate(): void
     {
         $this->quote($this->makeProcess(), [

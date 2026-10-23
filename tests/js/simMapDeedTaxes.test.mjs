@@ -182,7 +182,8 @@ const offerTab = (banks, type, { emptyTaxCol = null } = {}) => {
 {
     assert(simFinancingTypeHasDeed("Crédito Pessoal") === false, "Crédito Pessoal: sem escritura");
     assert(simFinancingTypeHasDeed(" Crédito Pessoal ") === false, "Crédito Pessoal com espaços: sem escritura");
-    for (const t of ["Nova Aquisição", "Transferência", "Financiamento a 100%", "Crédito Empresarial", "", null]) {
+    assert(simFinancingTypeHasDeed("Crédito ao Consumo") === false, "Crédito ao Consumo: sem escritura");
+    for (const t of ["Nova Aquisição", "Transferência", "Financiamento a 100%", "Crédito Empresarial", "Construção - Linha de Crédito", "", null]) {
         assert(simFinancingTypeHasDeed(t) === true, `${JSON.stringify(t)}: com escritura`);
     }
 }

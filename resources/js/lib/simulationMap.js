@@ -316,10 +316,11 @@ export const SIM_TAX_OWN_KEY = "impostosEscrituraProprio";
 export const SIM_TAX_SOURCE_KEY = "impostosEscrituraFonte";
 export const SIM_TAX_SOURCE_CALCULATED = "calculado_lf";
 
-// André, 23/10: um Crédito Pessoal não tem escritura de imóvel — não há
+// André, 23/10: um Crédito Pessoal ou um Crédito ao Consumo não tem escritura de imóvel — não há
 // impostos de escritura a calcular (o servidor recusa-os também, ver
 // ProcessManagementController::deedTaxFinancingType). A célula fica para a GC.
-export const SIM_NO_DEED_FINANCING_TYPES = ["Crédito Pessoal"];
+// Mesma lista que App\Support\FinancingType::WITHOUT_PROPERTY (LF-1460).
+export const SIM_NO_DEED_FINANCING_TYPES = ["Crédito Pessoal", "Crédito ao Consumo"];
 
 export function simFinancingTypeHasDeed(financingType) {
     return !SIM_NO_DEED_FINANCING_TYPES.includes(String(financingType || "").trim());

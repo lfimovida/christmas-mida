@@ -12635,14 +12635,15 @@ class ProcessManagementController extends Controller
         $proposal->loadProposalDetails();
         $financingType = self::deedTaxFinancingType($proposal->proposalDetails?->financing_type);
 
-        // Crédito Pessoal (André, 23/10): não há escritura de imóvel, logo não
-        // há impostos de escritura a calcular — nem os da compra, com valor de
-        // aquisição preenchido ou não. A célula fica para a GC.
+        // Crédito Pessoal e Crédito ao Consumo (André, 23/10): não há escritura
+        // de imóvel, logo não há impostos de escritura a calcular — nem os da
+        // compra, com valor de aquisição preenchido ou não. A célula fica para a GC.
         if ($financingType === null) {
             return response()->json([
                 'success' => false,
                 'no_deed' => true,
-                'message' => 'Num Crédito Pessoal não há escritura de imóvel: os impostos de escritura não se calculam.',
+                'message' => 'Num ' . \App\Support\FinancingType::label($proposal->proposalDetails?->financing_type)
+                    . ' não há escritura de imóvel: os impostos de escritura não se calculam.',
             ], 422);
         }
 
@@ -12675,17 +12676,23 @@ class ProcessManagementController extends Controller
      *  - Financiamento a 100%: é a «Medida 100%» do simulador (LF-14 / LF-100235:
      *    ficam de fora exatamente o IMT e o Selo da aquisição, o Selo do crédito
      *    mantém-se);
-     *  - Crédito Pessoal: sem escritura de imóvel — `null`, nada a calcular;
+     *  - Crédito Pessoal e Crédito ao Consumo (Empresarial): sem imóvel nem
+     *    escritura — `null`, nada a calcular;
      *  - o resto é aquisição.
      */
     public static function deedTaxFinancingType(?string $processFinancingType): ?string
     {
+        // Sem imóvel, sem escritura: a mesma lista que dispensa os documentos
+        // do imóvel (FinancingType::WITHOUT_PROPERTY, LF-1460).
+        if (! \App\Support\FinancingType::involvesProperty($processFinancingType)) {
+            return null;
+        }
+
         $type = mb_strtolower(trim((string) $processFinancingType));
 
         return match (true) {
             str_starts_with($type, 'transfer') => \App\Services\CreditSimulatorService::FINANCING_TRANSFER,
             $type === 'financiamento a 100%' => \App\Services\CreditSimulatorService::FINANCING_MEASURE_100,
-            $type === 'crédito pessoal' => null,
             default => \App\Services\CreditSimulatorService::FINANCING_ACQUISITION,
         };
     }

@@ -4308,7 +4308,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
         info?.estimated ? 'Tabela ainda por confirmar pela L&F: é uma estimativa.' : null,
         'Pode escrever outro valor por cima.',
     ].filter(Boolean).join(' ');
-    // Crédito Pessoal: sem escritura, nada a calcular (nem sozinho, nem na célula).
+    // Crédito Pessoal / ao Consumo: sem escritura, nada a calcular (nem sozinho, nem na célula).
     const deedTaxApplies = simFinancingTypeHasDeed(financingType);
     const deedTaxAutoKey = canEdit && proposalId && deedTaxApplies
         ? JSON.stringify(simDeedTaxAutoTargets(activeScenario).map(t => [t.col, t.key]))
@@ -5150,7 +5150,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                     {expense.key === SIM_TAX_KEY && proposalId && !simBankIsCurrentLoan(bank) && !deedTaxApplies && (
                                         <span
                                             className="text-xs text-neutral-500 text-center"
-                                            title="Num Crédito Pessoal não há escritura de imóvel: os impostos de escritura não se calculam."
+                                            title={`Num ${financingTypeLabel(financingType)} não há escritura de imóvel: os impostos de escritura não se calculam.`}
                                             data-testid="deed-tax-no-deed"
                                         >
                                             sem escritura
