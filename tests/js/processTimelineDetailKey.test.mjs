@@ -20,3 +20,8 @@ test('as ligações «mesmo telefone, outros processos» usam a chave crua, não
     assert.equal(links.filter((l) => l.includes('p.key')).length, 2);
     assert.ok(!links.some((l) => l.includes('p.number')), 'p.number é a etiqueta «N° GC …»');
 });
+
+test('o polling do estado ao vivo também usa a chave do URL, não o id', () => {
+    assert.match(detail, /useLiveProcessState\(\{\s*processId: proposal\?\.number \|\| proposal\?\.id \|\| processId,/);
+    assert.ok(!/useLiveProcessState\(\{\s*processId: proposal\?\.id/.test(detail));
+});

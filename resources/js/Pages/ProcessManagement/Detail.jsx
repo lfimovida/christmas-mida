@@ -8798,7 +8798,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // Vigia o servidor enquanto a página está aberta: o cliente pode submeter os
     // documentos (e a etapa mudar sozinha) sem esta sessão ter feito nada.
     useLiveProcessState({
-        processId: proposal?.id ?? processId,
+        processId: proposal?.number || proposal?.id || processId,
         revision: stateRevision,
         paused: isSaving
             || isDeleting
