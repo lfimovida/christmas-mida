@@ -533,6 +533,11 @@ class DocumentUploadController extends Controller
         }
 
         return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $proposal, $requiredDoc, $validated) {
+            // Relido debaixo do bloqueio, como no deleteUpload: o processo pode
+            // ter sido encerrado entre a verificação acima e este ponto.
+            if ($closed = self::closedRequestRefusal($locked, 'file')) {
+                return $closed;
+            }
             if ($closed = self::analysisClosedRefusal($locked)) {
                 return $closed;
             }
