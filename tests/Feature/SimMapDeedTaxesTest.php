@@ -294,6 +294,55 @@ class SimMapDeedTaxesTest extends TestCase
     }
 
     /**
+     * #697 validation (F2): a calculated cell was worked out for the process's
+     * type at the time. When the GC changes the type (here, a purchase that
+     * turns out to be a Crédito Pessoal), the purchase IMT must not stay on the
+     * map under «sem escritura», counted in the totals. A hand-written value
+     * stays; saving the same type again clears nothing.
+     */
+    public function test_changing_the_financing_type_clears_only_the_calculated_deed_taxes(): void
+    {
+        $p = $this->makeProcess('Nova Aquisição');
+        $bank = fn (string $name, string $tax, string $source) => [
+            'name' => $name,
+            'loan_amount' => '200000',
+            'expenses' => [
+                'valorAquisicao' => '250000', 'valorEmprestimo' => '200000',
+                'prestacao' => '850,00€', 'duracao' => '30',
+                'seguroVida' => '', 'seguroVidaFonte' => '', 'multirriscos' => '',
+                'outrasObrigacoes' => '', 'custosOperacao' => '',
+                'impostosEscritura' => $tax, 'impostosEscrituraProprio' => '',
+                'impostosEscrituraFonte' => $source,
+                'despesasTotais' => '',
+            ],
+            'rates' => ['spread' => '', 'euribor' => '', 'estruturaTaxa' => ''],
+        ];
+        $this->actingAs($this->cm)->postJson(route('process.update-simulation-map', ['id' => $p->id]), [
+            'scenarios' => [['name' => 'Cenário 1', 'type' => null, 'banks' => [
+                $bank('CGD', '10242,04€', CreditSimulatorService::DEED_TAXES_SOURCE),
+                $bank('BPI', '9000,00€', ''),
+            ]]],
+        ])->assertSuccessful();
+
+        $save = fn (string $type) => $this->actingAs($this->cm)->patch(
+            route('process.update-funding-details', ['id' => $p->id]),
+            ['financing_type' => $type, 'loan_capital' => 200000, 'notes' => null]
+        )->assertSessionHasNoErrors();
+
+        // Same type again (the card re-sends it on every save): nothing changes.
+        $save('Nova Aquisição');
+        $rows = FundingSimulationMap::where('proposal_id', $p->id)->get()->keyBy('bank_name');
+        $this->assertSame('10242,04€', $rows['CGD']->impostos_escritura);
+
+        $save('Crédito Pessoal');
+        $rows = FundingSimulationMap::where('proposal_id', $p->id)->get()->keyBy('bank_name');
+        $this->assertNull($rows['CGD']->impostos_escritura, 'the purchase taxes calculated for the old type are gone');
+        $this->assertNull($rows['CGD']->impostos_escritura_fonte);
+        $this->assertSame('9000,00€', $rows['BPI']->impostos_escritura, 'a hand-written value stays');
+        $this->assertSame('850,00€', $rows['CGD']->prestacao, 'the rest of the column stays');
+    }
+
+    /**
      * Um IMT + Selo calculado deriva dos valores herdados do processo: não faz
      * de um separador sem oferta um separador preenchido (nem de uma coluna
      * vazia uma opção para o cliente). Escrito à mão, conta como sempre contou.

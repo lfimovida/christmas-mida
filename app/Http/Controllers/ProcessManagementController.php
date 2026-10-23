@@ -11726,6 +11726,17 @@ class ProcessManagementController extends Controller
                 \App\Services\FundingDocumentRequestService::relinkSlotDocumentsToCurrentType($proposal, deleteExclusive: false);
             }
 
+            // LF-1163 (#697 validation, F2): a calculated deed-tax cell was worked
+            // out for the OLD type (purchase IMT, or none on a transfer). It is our
+            // derived value, not the bank's or the GC's: clear it, so the map shows
+            // «calcular» / «sem escritura» for the new type instead of a stale
+            // figure still counted in the totals. Hand-written values stay.
+            if ($oldType !== $fundingProposal->financing_type) {
+                \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+                    ->where('impostos_escritura_fonte', \App\Services\CreditSimulatorService::DEED_TAXES_SOURCE)
+                    ->update(['impostos_escritura' => null, 'impostos_escritura_fonte' => null]);
+            }
+
             // Log a Valor de Aquisição change to the process history.
             if ((float) $oldAcquisition !== (float) $newAcquisition) {
                 try {
