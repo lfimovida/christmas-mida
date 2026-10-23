@@ -946,7 +946,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                                                                 {/* LF-1468 — push para a app móvel (OneSignal), por tipo. Só
                                                                     chega a utilizadores da plataforma com a app instalada e
-                                                                    só sai em produção. */}
+                                                                    só sai em produção. Hidden on fixed-recipient types:
+                                                                    their direct sends never push (LF-100188). */}
+                                                                {!type.fixed_primary_recipient && (
                                                                 <div className="border-t pt-4">
                                                                     <label className="flex items-start gap-3 cursor-pointer">
                                                                         <input
@@ -967,6 +969,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         </span>
                                                                     </label>
                                                                 </div>
+                                                                )}
 
                                                                 {/* LF-100473 — Gestora de Crédito atribuída ao processo (só financiamentos) */}
                                                                 {!noCopies && type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_/.test(type.key) && setting.user_related_field !== "form_email" && (

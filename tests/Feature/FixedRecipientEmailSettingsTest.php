@@ -249,6 +249,44 @@ class FixedRecipientEmailSettingsTest extends TestCase
         $this->assertEmpty($this->setting($key)->recipient_emails);
     }
 
+    public function test_the_routes_never_store_a_push_switch_on_a_fixed_recipient_type(): void
+    {
+        // The direct sends never go through BaseNotification, so a push
+        // switch on these types would be saved and never fire.
+        foreach (array_keys(EmailNotificationType::FIXED_PRIMARY_RECIPIENT_KEYS) as $key) {
+            $type = EmailNotificationType::where('key', $key)->firstOrFail();
+
+            $this->actingAs($this->ceo)->put(route('admin.email-settings.update', $type->id), [
+                'is_enabled' => true,
+                'recipient_type' => 'emails',
+                'recipient_emails' => [],
+                'push_enabled' => true,
+            ])->assertSessionHasNoErrors();
+            $this->assertFalse((bool) $this->setting($key)->push_enabled, "update: {$key}");
+
+            $this->actingAs($this->ceo)->post(route('admin.email-settings.bulk-update'), [
+                'settings' => [[
+                    'id' => $type->id,
+                    'is_enabled' => true,
+                    'recipient_type' => 'emails',
+                    'recipient_emails' => [],
+                    'push_enabled' => true,
+                ]],
+            ])->assertSessionHasNoErrors();
+            $this->assertFalse((bool) $this->setting($key)->push_enabled, "bulk-update: {$key}");
+        }
+
+        // A type with a configurable recipient still keeps its push switch.
+        $other = EmailNotificationType::where('key', 'process_note_added')->firstOrFail();
+        $this->actingAs($this->ceo)->put(route('admin.email-settings.update', $other->id), [
+            'is_enabled' => true,
+            'recipient_type' => 'roles',
+            'recipient_roles' => ['CEO'],
+            'push_enabled' => true,
+        ])->assertSessionHasNoErrors();
+        $this->assertTrue((bool) $this->setting('process_note_added')->push_enabled);
+    }
+
     // -- documents_sent_to_bank ----------------------------------------------
 
     public function test_by_default_the_bank_documents_email_goes_only_to_the_bank(): void
@@ -466,6 +504,31 @@ class FixedRecipientEmailSettingsTest extends TestCase
         $this->assertStringNotContainsString('Em anexo:', $seen['copia@lf-teste.pt']['html']);
     }
 
+    public function test_the_internal_copy_does_not_ask_the_team_for_the_simulation_or_to_keep_the_subject(): void
+    {
+        $this->setting('documents_sent_to_bank')->update([
+            'recipient_type' => 'emails',
+            'recipient_emails' => ['copia@lf-teste.pt'],
+            'user_related_field' => null,
+        ]);
+        $proposal = $this->makeProcess();
+        $seen = $this->messagesByRecipient();
+
+        // First send to this bank: the bank's email carries the simulation
+        // request and the keep-the-subject notice.
+        $this->sendToBpi($proposal);
+
+        $bank = $seen['gestor@bpi-teste.pt']['html'];
+        $this->assertStringContainsString('Enviamos em anexo a documentação', $bank);
+        $this->assertStringContainsString('sem alterar o assunto', $bank);
+
+        $copy = $seen['copia@lf-teste.pt']['html'];
+        $this->assertStringNotContainsString('Enviamos em anexo a documentação', $copy);
+        $this->assertStringNotContainsString('enviar-nos a vossa simulação', $copy);
+        $this->assertStringNotContainsString('sem alterar o assunto', $copy);
+        $this->assertStringContainsString('Segue a documentação do processo.', $copy);
+    }
+
     public function test_the_internal_copy_of_the_daily_reminder_carries_no_attachments(): void
     {
         $this->setting('bank_daily_reminder')->update(['include_credit_manager' => true]);
@@ -482,6 +545,8 @@ class FixedRecipientEmailSettingsTest extends TestCase
         }
 
         $this->assertStringNotContainsString('Cópia interna', $seen['gestor@bpi-teste.pt']['html']);
+        $this->assertStringContainsString('sem alterar o assunto', $seen['gestor@bpi-teste.pt']['html']);
+        $this->assertStringNotContainsString('sem alterar o assunto', $seen['gc@lf-teste.pt']['html']);
         $this->assertSame(0, $seen['gc@lf-teste.pt']['attachments']);
         $this->assertStringContainsString('Os documentos foram enviados ao banco e podem ser consultados no processo', $seen['gc@lf-teste.pt']['html']);
     }

@@ -283,7 +283,7 @@ class EmailSettingsController extends Controller
             $setting->email_notification_type_id = $notificationType->id;
         }
 
-        $validated = self::withoutCopiesWhereRefused($notificationType, $validated);
+        $validated = self::withoutWhatTheSendIgnores($notificationType, $validated);
 
         $setting->is_enabled = $validated['is_enabled'];
         $setting->channel = $validated['channel'] ?? 'email';
@@ -575,7 +575,7 @@ class EmailSettingsController extends Controller
         DB::transaction(function () use ($validated) {
             foreach ($validated['settings'] as $settingData) {
                 $notificationType = EmailNotificationType::findOrFail($settingData['id']);
-                $settingData = self::withoutCopiesWhereRefused($notificationType, $settingData);
+                $settingData = self::withoutWhatTheSendIgnores($notificationType, $settingData);
                 $setting = $notificationType->setting;
 
                 if (!$setting) {
@@ -616,9 +616,16 @@ class EmailSettingsController extends Controller
      * LF-100188 — o email de definir password leva um link pessoal: nunca há
      * cópias, venha o pedido de onde vier (a página nem mostra os campos).
      * Grava-se o que o envio faz — só o próprio utilizador.
+     * Fixed-recipient types also never store a push switch (see below).
      */
-    private static function withoutCopiesWhereRefused(EmailNotificationType $type, array $data): array
+    private static function withoutWhatTheSendIgnores(EmailNotificationType $type, array $data): array
     {
+        // These types are sent directly, never through BaseNotification, so a
+        // push switch saved here would never fire.
+        if ($type->fixedPrimaryRecipient()) {
+            $data['push_enabled'] = false;
+        }
+
         if ($type->allowsCopies()) {
             return $data;
         }

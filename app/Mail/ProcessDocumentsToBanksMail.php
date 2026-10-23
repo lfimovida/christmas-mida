@@ -58,6 +58,11 @@ class ProcessDocumentsToBanksMail extends Mailable
     public function asInternalCopy(): static
     {
         $this->internalCopy = true;
+        // Both address the bank (send us the simulation, reply without touching
+        // the subject); on the copy they told the team to answer as the bank.
+        // Set here, not in content(): public properties override its `with`.
+        $this->asksForSimulations = false;
+        $this->keepSubjectNotice = false;
 
         return $this;
     }
