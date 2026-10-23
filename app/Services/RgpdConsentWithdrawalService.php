@@ -703,6 +703,11 @@ class RgpdConsentWithdrawalService
                 'bank_selected_confirmed_ip' => null,
                 'docs_request_token'         => null,
                 'bank_choice_token'          => null,
+                // LF-100522: o cenário sem tipo é identificado pelo nome livre
+                // do separador (pode ser o do cliente); o mapa vai-se, a
+                // impressão vai com ele.
+                'bank_choice_scenario_fingerprint'   => null,
+                'bank_selected_scenario_fingerprint' => null,
             ]);
     }
 

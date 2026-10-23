@@ -382,7 +382,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposals.stage'                            => 'mantida: a etapa (fica em Recusado RGPD)',
         'proposals.docs_stage_before_invalidation'   => 'mantida: nome da etapa memorizada ao invalidar um documento validado (LF-1097), sem dados da pessoa',
         'proposals.selected_bank_name'               => 'mantida: que banco foi escolhido (o nome de uma oferta a mais fica reduzido ao banco — purgeFines, LF-100380)',
-        'proposals.bank_choice_scenario_fingerprint' => 'mantida: impressão do cenário mostrado, sem dados da pessoa',
+        'proposals.bank_choice_scenario_fingerprint' => 'expurgada (anonymiseProcessFreeText, LF-100522): num cenário sem tipo era o nome livre do separador, que pode ser o do cliente',
+        'proposals.bank_selected_scenario_fingerprint' => 'expurgada (anonymiseProcessFreeText, LF-100522): idem',
         'proposals.banks_daily_reminder_time'        => 'mantida: a que horas corre o lembrete aos bancos',
         'real_estate_leads.name'                     => 'expurgada (anonymiseOriginatingLeads)',
         'real_estate_leads.email'                    => 'expurgada (anonymiseOriginatingLeads)',
@@ -664,6 +665,29 @@ class RgpdRetentionInventoryTest extends TestCase
             . "Numa tabela sem dados de um titular: acrescentar a tabela a ::FREE_TEXT_ALLOWLIST.\n"
             . implode("\n", $unclassified),
         );
+    }
+
+    /**
+     * LF-100522: a classificação de uma coluna dada como «expurgada (método)» é
+     * verificada contra o serviço — o método existe e escreve mesmo essa coluna.
+     * Sem isto, voltar o texto a «mantida» (ou deixar o texto a mentir) passava.
+     */
+    public function test_a_column_classified_as_purged_by_a_method_is_written_by_that_method(): void
+    {
+        $source = file_get_contents(app_path('Services/RgpdConsentWithdrawalService.php'));
+        $checked = 0;
+
+        foreach (['proposals.bank_choice_scenario_fingerprint', 'proposals.bank_selected_scenario_fingerprint'] as $entry) {
+            $text = self::FREE_TEXT_COLUMNS[$entry] ?? '';
+            $this->assertMatchesRegularExpression('/^expurgada \((\w+)/', $text, "`{$entry}` tem de estar classificada como expurgada.");
+            preg_match('/^expurgada \((\w+)/', $text, $m);
+            $this->assertSame(1, preg_match('/function ' . $m[1] . '\(.*?\n    }\n/s', $source, $body), "O método {$m[1]} não existe.");
+            [, $column] = explode('.', $entry, 2);
+            $this->assertStringContainsString("'{$column}'", $body[0], "{$m[1]} não escreve `{$column}`.");
+            $checked++;
+        }
+
+        $this->assertSame(2, $checked);
     }
 
     /**

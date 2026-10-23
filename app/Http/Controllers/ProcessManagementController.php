@@ -5275,7 +5275,13 @@ class ProcessManagementController extends Controller
             // Grouped by scenario ("multiopções") — shared with the public
             // bank-choice page via SimulationMapService so both render the
             // exact same data.
-            'simulationScenarios' => \App\Services\SimulationMapService::scenariosFor($proposal),
+            // LF-100522: each scenario carries its fingerprint so the map can
+            // compare it with bankChoice.selected_scenario_fingerprint without
+            // re-implementing the hash in the browser.
+            'simulationScenarios' => array_map(
+                fn (array $scenario) => $scenario + ['fingerprint' => \App\Services\SimulationMapService::scenarioFingerprint($scenario)],
+                \App\Services\SimulationMapService::scenariosFor($proposal)
+            ),
             // Optimistic-concurrency token for the auto-saving Mapa de Simulações:
             // the max row id (strictly monotonic across delete+recreate saves).
             'simulationMapVersion' => (int) ($simulationMapState?->version ?? 0),

@@ -391,6 +391,24 @@ class RgpdEmailLogPurgeTest extends TestCase
     }
 
     /** @return array{0: Proposal, 1: ProposalRgpdConsent} */
+    public function test_withdrawal_clears_both_scenario_fingerprints(): void
+    {
+        // LF-100522: num cenário sem tipo a impressão era o nome livre do
+        // separador (o GC pode tê-lo posto com o nome do cliente).
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $proposal->forceFill([
+            'bank_choice_scenario_fingerprint'   => 'name:Joana Martins',
+            'bank_selected_scenario_fingerprint' => 'name:Joana Martins',
+        ])->save();
+
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        $fresh = $proposal->fresh();
+        $this->assertNull($fresh->bank_choice_scenario_fingerprint);
+        $this->assertNull($fresh->bank_selected_scenario_fingerprint);
+    }
+
     private function makeConsentedProcess(): array
     {
         // Both statuses the flow needs: the one the process starts on, and the
