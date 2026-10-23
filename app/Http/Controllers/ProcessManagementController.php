@@ -8773,9 +8773,11 @@ class ProcessManagementController extends Controller
      * por EmailNotificationService::copyRecipients(). Cada cópia é um email
      * próprio, sem o Message-ID de correlação (é o do banco que uma resposta
      * cita) e do remetente por omissão. Uma cópia que falhe fica no log e não
-     * mexe no estado do banco: o banco recebeu.
+     * mexe no estado do banco: o banco recebeu. A cópia não leva anexos
+     * (André, 23/10): o corpo diz que os documentos foram ao banco e estão no
+     * processo.
      *
-     * @param  callable(): \Illuminate\Mail\Mailable  $build  um Mailable novo por cópia
+     * @param  callable(): \App\Mail\ProcessDocumentsToBanksMail  $build  um Mailable novo por cópia
      * @return int quantas cópias saíram
      */
     public static function sendBankEmailCopies(Proposal $proposal, string $typeKey, string $bankEmail, callable $build, array $context = []): int
@@ -8783,7 +8785,7 @@ class ProcessManagementController extends Controller
         $sent = 0;
         foreach (\App\Services\EmailNotificationService::copyRecipients($typeKey, $proposal, [$bankEmail]) as $copy) {
             try {
-                \Illuminate\Support\Facades\Mail::to($copy['email'])->send($build());
+                \Illuminate\Support\Facades\Mail::to($copy['email'])->send($build()->asInternalCopy());
                 $sent++;
             } catch (\Throwable $e) {
                 Log::warning('Falha ao enviar cópia interna de email ao banco', $context + [

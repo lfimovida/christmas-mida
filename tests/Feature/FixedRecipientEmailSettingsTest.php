@@ -418,6 +418,74 @@ class FixedRecipientEmailSettingsTest extends TestCase
         $this->assertSame([2], $seen->getArrayCopy());
     }
 
+    // -- cópias sem anexos (André, 23/10) ------------------------------------
+
+    /**
+     * O que cada destinatário recebeu de facto (mailer "array", sem
+     * Mail::fake): o ZIP é apagado no fim do envio, por isso os anexos só se
+     * veem no momento em que a mensagem sai.
+     *
+     * @return \ArrayObject<string, array{attachments: int, html: string}>
+     */
+    private function messagesByRecipient(): \ArrayObject
+    {
+        $seen = new \ArrayObject();
+        Event::listen(MessageSending::class, function (MessageSending $event) use ($seen) {
+            foreach ($event->message->getTo() as $to) {
+                $seen[$to->getAddress()] = [
+                    'attachments' => count($event->message->getAttachments()),
+                    'html' => (string) $event->message->getHtmlBody(),
+                ];
+            }
+        });
+
+        return $seen;
+    }
+
+    public function test_the_internal_copy_of_the_bank_documents_email_carries_no_attachments(): void
+    {
+        $this->setting('documents_sent_to_bank')->update([
+            'recipient_type' => 'emails',
+            'recipient_emails' => ['copia@lf-teste.pt'],
+            'user_related_field' => null,
+        ]);
+        $proposal = $this->makeProcess();
+        $seen = $this->messagesByRecipient();
+
+        $this->sendToBpi($proposal);
+
+        // O banco continua a receber os documentos em anexo, como antes.
+        $this->assertGreaterThan(0, $seen['gestor@bpi-teste.pt']['attachments']);
+        $this->assertStringContainsString('Em anexo:', $seen['gestor@bpi-teste.pt']['html']);
+        $this->assertStringNotContainsString('Cópia interna', $seen['gestor@bpi-teste.pt']['html']);
+
+        // A cópia interna não leva nada e diz onde estão os documentos.
+        $this->assertSame(0, $seen['copia@lf-teste.pt']['attachments']);
+        $this->assertStringContainsString('Cópia interna', $seen['copia@lf-teste.pt']['html']);
+        $this->assertStringContainsString('Os documentos foram enviados ao banco e podem ser consultados no processo', $seen['copia@lf-teste.pt']['html']);
+        $this->assertStringNotContainsString('Em anexo:', $seen['copia@lf-teste.pt']['html']);
+    }
+
+    public function test_the_internal_copy_of_the_daily_reminder_carries_no_attachments(): void
+    {
+        $this->setting('bank_daily_reminder')->update(['include_credit_manager' => true]);
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['credit_manager_id' => $this->creditManager->id])->save();
+        $this->armReminder($proposal);
+        $seen = $this->messagesByRecipient();
+        Carbon::setTestNow(Carbon::parse('next monday')->setTime(9, 30));
+
+        try {
+            $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+        } finally {
+            Carbon::setTestNow();
+        }
+
+        $this->assertStringNotContainsString('Cópia interna', $seen['gestor@bpi-teste.pt']['html']);
+        $this->assertSame(0, $seen['gc@lf-teste.pt']['attachments']);
+        $this->assertStringContainsString('Os documentos foram enviados ao banco e podem ser consultados no processo', $seen['gc@lf-teste.pt']['html']);
+    }
+
     // -- client_report_sent ---------------------------------------------------
 
     private function sendReport(Proposal $proposal): void
