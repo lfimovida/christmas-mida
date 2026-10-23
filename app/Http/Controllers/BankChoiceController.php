@@ -30,7 +30,8 @@ use Inertia\Inertia;
  */
 class BankChoiceController extends Controller
 {
-    private const TERMINAL_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+    // A mesma lista do modelo: uma etapa fechada que lá entre fecha também este link.
+    private const TERMINAL_STAGES = Proposal::COMPLETED_STAGES;
 
     /** Stages the choice may advance FROM — never regress anything else. */
     private const ADVANCE_FROM = ['Simulação banco', 'Simulação de Bancos Enviada'];
