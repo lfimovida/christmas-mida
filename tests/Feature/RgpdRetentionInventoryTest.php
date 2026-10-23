@@ -323,6 +323,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_simulation_maps.custos_operacao'    => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.impostos_escritura' => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.impostos_escritura_comum' => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.impostos_escritura_fonte' => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.despesas_totais'    => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.spread'             => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.euribor'            => 'linha apagada (deleteSimulationMaps)',

@@ -314,7 +314,7 @@ export default function BankChoice({
     // coluna sem números não é uma proposta a escolher. Espelha
     // SimulationMapService::bankColumnHasValue() (o servidor recusa a escolha na
     // mesma base; aqui é só para não a deixar clicável).
-    const INHERITED_BANK_KEYS = ["bank_name", "seguro_vida_fonte", "valor_aquisicao", "loan_amount"];
+    const INHERITED_BANK_KEYS = ["bank_name", "seguro_vida_fonte", "impostos_escritura_fonte", "valor_aquisicao", "loan_amount"];
     const bankHasValue = (bankName) => {
         const col = (activeScenario?.banks || []).find(b => b.bank_name === bankName);
         if (!col) return false;

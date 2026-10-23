@@ -11726,6 +11726,17 @@ class ProcessManagementController extends Controller
                 \App\Services\FundingDocumentRequestService::relinkSlotDocumentsToCurrentType($proposal, deleteExclusive: false);
             }
 
+            // LF-1163 (#697 validation, F2): a calculated deed-tax cell was worked
+            // out for the OLD type (purchase IMT, or none on a transfer). It is our
+            // derived value, not the bank's or the GC's: clear it, so the map shows
+            // «calcular» / «sem escritura» for the new type instead of a stale
+            // figure still counted in the totals. Hand-written values stay.
+            if ($oldType !== $fundingProposal->financing_type) {
+                \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+                    ->where('impostos_escritura_fonte', \App\Services\CreditSimulatorService::DEED_TAXES_SOURCE)
+                    ->update(['impostos_escritura' => null, 'impostos_escritura_fonte' => null]);
+            }
+
             // Log a Valor de Aquisição change to the process history.
             if ((float) $oldAcquisition !== (float) $newAcquisition) {
                 try {
@@ -11821,6 +11832,8 @@ class ProcessManagementController extends Controller
             "{$prefix}.expenses" => 'required|array|max:40',
             "{$prefix}.expenses.*" => [$cell],
             "{$prefix}.expenses.seguroVidaFonte" => 'nullable|string|max:32',
+            // LF-1163: proveniência dos impostos de escritura (metadado, não valor).
+            "{$prefix}.expenses.impostosEscrituraFonte" => 'nullable|string|max:32',
             "{$prefix}.rates" => 'required|array|max:40',
             "{$prefix}.rates.*" => [$cell],
         ];
@@ -11992,6 +12005,9 @@ class ProcessManagementController extends Controller
                             'impostos_escritura' => $effectiveTax,
                             'impostos_escritura_comum' => $hasShared ? ($sharedTax === '' ? null : $sharedTax) : null,
                             'impostos_escritura_proprio' => $taxIsOwn,
+                            // LF-1163: 'calculado_lf' quando a célula traz o nosso
+                            // cálculo (IMT + Selo), vazio quando foi escrita à mão.
+                            'impostos_escritura_fonte' => ($expenses['impostosEscrituraFonte'] ?? '') !== '' ? $expenses['impostosEscrituraFonte'] : null,
                             'despesas_totais' => $expenses['despesasTotais'] ?? null,
                             'spread' => $rates['spread'] ?? null,
                             'euribor' => $rates['euribor'] ?? null,
@@ -12699,6 +12715,105 @@ class ProcessManagementController extends Controller
             'source' => \App\Services\Insurance\RealVidaHabitacaoSimulator::SOURCE,
             'holders' => $birth($second) ? 2 : 1,
         ]);
+    }
+
+    /**
+     * LF-1163 — Impostos de escritura (IMT + Imposto do Selo) de UMA coluna do
+     * Mapa de Simulações, a partir do Valor de Aquisição, do Valor do
+     * empréstimo e da Duração dessa coluna.
+     *
+     * Não há aqui segunda tabela nem segundo algoritmo: é
+     * CreditSimulatorService::deedTaxesBreakdown(), com os escalões e as taxas
+     * em vigor em Administração → Simulador de Crédito (apply()), exatamente o
+     * que o simulador público mostra ao cliente. O valor só pré-preenche a
+     * célula; a GC pode sempre escrever outro por cima.
+     *
+     * Pressupostos, devolvidos para o ecrã os dizer: IMT de habitação própria
+     * e permanente no Continente (a única tabela que o simulador tem — 2.ª
+     * habitação, IMT Jovem e regiões autónomas não são considerados), e numa
+     * Transferência não há compra a tributar (só o Selo do crédito).
+     */
+    public function quoteDeedTaxes(Request $request, $id)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (! $this->canEditProposal($proposal, 'simulation_map')) {
+            abort(403, 'Não tem permissão para editar mapas de simulação.');
+        }
+
+        $validated = $request->validate([
+            'valor_aquisicao' => 'nullable|string|max:64',
+            // Nullable on purpose (#697 validation, F3): an empty cell gets the
+            // readable refusal below, not «O campo "duracao" é obrigatório.».
+            'loan_amount' => 'nullable|string|max:64',
+            'duracao' => 'nullable|string|max:64',
+        ]);
+
+        $proposal->loadProposalDetails();
+        $financingType = self::deedTaxFinancingType($proposal->proposalDetails?->financing_type);
+
+        // Crédito Pessoal e Crédito ao Consumo (André, 23/10): não há escritura
+        // de imóvel, logo não há impostos de escritura a calcular — nem os da
+        // compra, com valor de aquisição preenchido ou não. A célula fica para a GC.
+        if ($financingType === null) {
+            return response()->json([
+                'success' => false,
+                'no_deed' => true,
+                'message' => 'Num ' . \App\Support\FinancingType::label($proposal->proposalDetails?->financing_type)
+                    . ' não há escritura de imóvel: os impostos de escritura não se calculam.',
+            ], 422);
+        }
+
+        $loan = \App\Services\Fine\FineFieldMapper::parseMoney($validated['loan_amount'] ?? null);
+        $acquisition = \App\Services\Fine\FineFieldMapper::parseMoney($validated['valor_aquisicao'] ?? null);
+        $years = \App\Services\Fine\FineFieldMapper::durationToYears($validated['duracao'] ?? null);
+
+        if ($loan === null || $loan <= 0 || $years === null) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Para calcular os impostos a coluna precisa do Valor do empréstimo e da Duração.',
+            ], 422);
+        }
+
+        $quote = \App\Services\CreditSimulatorService::deedTaxesQuote($loan, $acquisition, $years, $financingType);
+
+        return response()->json([
+            'success' => true,
+            'value' => \App\Services\Fine\FineFieldMapper::formatMoneyPt($quote['total']),
+        ] + $quote + [
+            'source' => \App\Services\CreditSimulatorService::DEED_TAXES_SOURCE,
+        ]);
+    }
+
+    /**
+     * O tipo de financiamento do processo, na linguagem do simulador (André,
+     * 23/10):
+     *  - Transferência: sem compra a tributar, só o Selo do crédito; os textos
+     *    livres antigos («Transferência BBVA») contam como Transferência;
+     *  - Financiamento a 100%: é a «Medida 100%» do simulador (LF-14 / LF-100235:
+     *    ficam de fora exatamente o IMT e o Selo da aquisição, o Selo do crédito
+     *    mantém-se);
+     *  - Crédito Pessoal e Crédito ao Consumo (Empresarial): sem imóvel nem
+     *    escritura — `null`, nada a calcular;
+     *  - o resto é aquisição.
+     */
+    public static function deedTaxFinancingType(?string $processFinancingType): ?string
+    {
+        // Sem imóvel, sem escritura: a mesma lista que dispensa os documentos
+        // do imóvel (FinancingType::WITHOUT_PROPERTY, LF-1460).
+        if (! \App\Support\FinancingType::involvesProperty($processFinancingType)) {
+            return null;
+        }
+
+        $type = mb_strtolower(trim((string) $processFinancingType));
+
+        return match (true) {
+            str_starts_with($type, 'transfer') => \App\Services\CreditSimulatorService::FINANCING_TRANSFER,
+            $type === 'financiamento a 100%' => \App\Services\CreditSimulatorService::FINANCING_MEASURE_100,
+            default => \App\Services\CreditSimulatorService::FINANCING_ACQUISITION,
+        };
     }
 
     /**

@@ -872,9 +872,12 @@ class FineFieldMapper
      * Real Vida simulator was handed that number as years and rejected every
      * request with "Prazo (anos) máximo do empréstimo : 57" (validação #190).
      *
-     * No mortgage runs for more years than the insurer's own ceiling, so a
-     * value above it can only be a term in months: divide. Below it, the value
-     * is taken at face value, in years.
+     * A unit written in the cell wins: «48 meses» is 4 years and «37 anos» is
+     * 37 (LF-1163 review: «48 meses» used to come out as 48 years, because 48
+     * is under the ceiling below). Only a bare number is guessed: no mortgage
+     * runs for more years than the insurer's own ceiling, so a value above it
+     * can only be a term in months: divide. Below it, the value is taken at
+     * face value, in years.
      */
     public static function durationToYears($value, int $maxYears = 57): ?int
     {
@@ -883,7 +886,10 @@ class FineFieldMapper
             return null;
         }
 
-        if ($n > $maxYears) {
+        $text = is_string($value) ? $value : '';
+        if (preg_match('/(?<!\p{L})m[eê]s(?:es)?(?!\p{L})/iu', $text)) {
+            $n = $n / 12;
+        } elseif (! preg_match('/(?<!\p{L})anos?(?!\p{L})/iu', $text) && $n > $maxYears) {
             $n = $n / 12;
         }
 
