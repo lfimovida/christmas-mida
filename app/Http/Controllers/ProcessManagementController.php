@@ -6375,7 +6375,7 @@ class ProcessManagementController extends Controller
             try {
                 $send();
             } catch (\Throwable $e) {
-                Log::warning('Aviso interno de etapa falhou depois da resposta', [
+                Log::warning('Aviso interno falhou depois da resposta', [
                     'type' => $typeKey,
                     'proposal_id' => $proposalId,
                     'error' => get_class($e),
@@ -7412,30 +7412,37 @@ class ProcessManagementController extends Controller
         // Load the user relationship
         $processNote->load('user');
 
-        // Send email + in-app notification to CreditManager(s), excluding the note author
-        try {
-            $proposal->loadProposalDetails();
+        // Send email + in-app notification to CreditManager(s), excluding the note author.
+        // LF-100515: corre DEPOIS da resposta (agendado com o sino LF-332, mais
+        // abaixo) — com o servidor de email em baixo, gravar uma nota interna
+        // esperava o timeout SMTP (~15 s) antes de responder.
+        $authorId = Auth::id();
+        $managedNotice = function () use ($proposal, $processNote, $authorId) {
+            try {
+                $proposal->loadProposalDetails();
 
-            // LF-100516: sem o nome do cliente — o sino e o email à equipa levam
-            // o número do processo e o autor (o nome ficava na lista de
-            // notificações, até depois de o processo ser eliminado).
-            \App\Services\EmailNotificationService::send(
-                'process_note_added',
-                [
-                    'proposal_id' => $proposal->id,
-                    'proposal_number' => $proposal->number,
-                    'author_name' => $processNote->user->name,
-                    'note' => $processNote->note,
-                    // LF-100453: identifica a nota no sino gerido (ver o LF-332 abaixo).
-                    'note_id' => $processNote->id,
-                ],
-                $proposal,
-                null,
-                Auth::id()
-            );
-        } catch (\Exception $e) {
-            Log::warning('Failed to send process note added notification: ' . $e->getMessage());
-        }
+                // LF-100516: sem o nome do cliente — o sino e o email à equipa levam
+                // o número do processo e o autor (o nome ficava na lista de
+                // notificações, até depois de o processo ser eliminado).
+                \App\Services\EmailNotificationService::send(
+                    'process_note_added',
+                    [
+                        'proposal_id' => $proposal->id,
+                        'proposal_number' => $proposal->number,
+                        'author_name' => $processNote->user->name,
+                        'note' => $processNote->note,
+                        // LF-100453: identifica a nota no sino gerido (ver o LF-332 abaixo).
+                        'note_id' => $processNote->id,
+                    ],
+                    $proposal,
+                    null,
+                    $authorId
+                );
+            } catch (\Throwable $e) {
+                // Throwable, not Exception: an \Error here must not skip the LF-332 bell that runs next.
+                Log::warning('Failed to send process note added notification: ' . $e->getMessage());
+            }
+        };
 
         // Alerta por email ao(s) destinatário(s) escolhido(s) — Gestor(a) de
         // Crédito (o responsável pelo processo) / cliente / Parceiro(a) de
@@ -7846,7 +7853,10 @@ class ProcessManagementController extends Controller
         // compositor. O email continua a respeitar os canais/destinatários
         // escolhidos (envio explícito); o sino é a notificação natural in-app
         // para o dono do processo, que antes não chegava a ser gerada.
-        {
+        //
+        // LF-100515: decide-se DEPOIS da cópia gerida, no mesmo trabalho pós-
+        // resposta — o «um sino por nota» (LF-100453) lê o sino que ela gravou.
+        $siteAlert = function () use ($proposal, $processNote, $authorIsConsultant, $authorId) {
             try {
                 $proposal->loadMissing('creator', 'assignee');
                 // Mesmo destinatário do canal Email: o consultor responsável é o
@@ -7857,7 +7867,7 @@ class ProcessManagementController extends Controller
                     ? ($proposal->creditManager()->first() ?? $proposal->creator)
                     : ($proposal->assignee ?? $proposal->creator);
                 if ($internal
-                    && (int) $internal->id !== (int) Auth::id()
+                    && (int) $internal->id !== (int) $authorId
                     // LF-100453: um sino por nota e por utilizador — quem já
                     // recebeu o da cópia gerida não recebe este. Decide-se pelo
                     // sino que FOI gravado (desde o LF-100506 o sino vai antes
@@ -7880,7 +7890,11 @@ class ProcessManagementController extends Controller
             } catch (\Throwable $e) {
                 Log::warning('Failed to send process note site alert: ' . $e->getMessage());
             }
-        }
+        };
+        $this->sendInternalAfterResponse('process_note_added', $proposal, function () use ($managedNotice, $siteAlert) {
+            $managedNotice();
+            $siteAlert();
+        });
 
         // Quem escolheu o canal "Email" tem de saber se o email saiu. A nota é
         // sempre guardada (por isso não é um erro de validação), mas um "Nota
