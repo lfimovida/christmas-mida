@@ -57,6 +57,8 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
     const [saving, setSaving] = useState(false);
     const [sendingTest, setSendingTest] = useState({});
     const [testModal, setTestModal] = useState({ open: false, typeId: null, typeKey: null, email: "", variant: "" });
+    // «+ Adicionar Email» opens the shared Modal instead of the browser prompt().
+    const [addEmailModal, setAddEmailModal] = useState({ open: false, typeId: null, email: "", error: null });
     const [savingWhatsApp, setSavingWhatsApp] = useState(false);
     const [whatsAppModalOpen, setWhatsAppModalOpen] = useState(false);
 
@@ -161,17 +163,25 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
     };
 
     const addRecipientEmail = (typeId) => {
-        const email = prompt("Introduza o endereço de email:");
-        if (email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-            const currentEmails = settings[typeId]?.recipient_emails || [];
-            if (!currentEmails.includes(email)) {
-                updateSetting(typeId, "recipient_emails", [...currentEmails, email]);
-            } else {
-                alert("Este email já está adicionado.");
-            }
-        } else if (email) {
-            alert("Por favor, introduza um endereço de email válido.");
+        setAddEmailModal({ open: true, typeId, email: "", error: null });
+    };
+
+    const closeAddEmailModal = () => setAddEmailModal((prev) => ({ ...prev, open: false }));
+
+    const submitAddEmail = () => {
+        const { typeId } = addEmailModal;
+        const email = addEmailModal.email.trim();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+            setAddEmailModal((prev) => ({ ...prev, error: "Introduza um endereço de email válido." }));
+            return;
         }
+        const currentEmails = settings[typeId]?.recipient_emails || [];
+        if (currentEmails.some((e) => e.toLowerCase() === email.toLowerCase())) {
+            setAddEmailModal((prev) => ({ ...prev, error: "Este email já está na lista." }));
+            return;
+        }
+        updateSetting(typeId, "recipient_emails", [...currentEmails, email]);
+        closeAddEmailModal();
     };
 
     const removeRecipientEmail = (typeId, email) => {
@@ -1118,6 +1128,51 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                             </PrimaryButton>
                         </div>
                     </div>
+                </Modal>
+
+                <Modal
+                    show={addEmailModal.open}
+                    onClose={closeAddEmailModal}
+                    maxWidth="md"
+                    labelledBy="email-settings-add-email-title"
+                >
+                    <form
+                        className="p-6 space-y-4"
+                        noValidate
+                        onSubmit={(e) => {
+                            e.preventDefault();
+                            submitAddEmail();
+                        }}
+                    >
+                        <h2 id="email-settings-add-email-title" className="text-lg font-semibold text-neutral-900">
+                            Adicionar email
+                        </h2>
+                        <p className="text-sm text-neutral-700">
+                            Este endereço passa a receber este email. A alteração só fica gravada depois de
+                            carregar em «Guardar Todas as Configurações».
+                        </p>
+
+                        <TextInput
+                            title="Endereço de email"
+                            type="email"
+                            value={addEmailModal.email}
+                            onChange={(e) =>
+                                setAddEmailModal((prev) => ({ ...prev, email: e.target.value, error: null }))
+                            }
+                            errorMessage={addEmailModal.error}
+                            placeholder="nome@exemplo.pt"
+                            className="px-4 py-3"
+                            autoFocus
+                            data-autofocus
+                        />
+
+                        <div className="flex justify-end gap-2 pt-2">
+                            <SecondaryButton type="button" onClick={closeAddEmailModal}>
+                                Cancelar
+                            </SecondaryButton>
+                            <PrimaryButton type="submit">Adicionar</PrimaryButton>
+                        </div>
+                    </form>
                 </Modal>
             </AuthenticatedLayout>
         </>
