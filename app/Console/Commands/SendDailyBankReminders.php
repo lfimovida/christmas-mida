@@ -10,6 +10,7 @@ use App\Models\BankContact;
 use App\Models\ProposalBankManager;
 use App\Models\Proposal;
 use App\Models\ProposalBankResponse;
+use App\Support\BankIdentity;
 use App\Models\ProposalEmailLog;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -209,16 +210,30 @@ class SendDailyBankReminders extends Command
         // dias até que ela retire da seleção"). Only the first of those two was
         // implemented before, so quietening one bank meant recording a reply
         // that never happened.
+        //
+        // Every name below goes through BankIdentity (LF-100133): a bank renamed
+        // in Bancos Mutuantes is the same bank, so its reply or mute (recorded
+        // under either name) still silences it, and it is reminded under the
+        // name the registry gives it today.
+        $identity = BankIdentity::forProposal($proposal->id);
+        $bankOf = fn ($log) => $identity->currentName($log->recipient_name, $log->bank_contact_id);
+
         $contacted = ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
             ->orderByDesc('sent_at')
-            ->get(['recipient_name', 'recipient_email'])
-            ->unique('recipient_name');
+            ->get()
+            ->each(function ($log) use ($bankOf, $identity) {
+                $log->bank_name = $bankOf($log);
+                $log->bank_id = $log->bank_contact_id ?? $identity->idFor($log->recipient_name);
+            })
+            ->unique(fn ($log) => BankIdentity::normalise($log->bank_name));
         $excluded = ProposalBankResponse::where('proposal_id', $proposal->id)
             ->where(function ($q) {
                 $q->whereNotNull('responded_at')->orWhereNotNull('reminders_muted_at');
             })
-            ->pluck('bank_name')->all();
+            ->pluck('bank_name')
+            ->map(fn ($name) => BankIdentity::normalise($identity->currentName($name)))
+            ->all();
 
         // The day-after rule has to hold per BANK, not only per process.
         // `banks_first_sent_at` records the first send on the PROCESS, and it
@@ -235,16 +250,20 @@ class SendDailyBankReminders extends Command
         // timezone and shift it by the Lisbon offset.
         $startOfToday = ProcessManagementController::lisbonNow()->startOfDay()->utc();
 
-        $contactedToday = ProposalEmailLog::where('proposal_id', $proposal->id)
+        // A bank is "first contacted today" when none of its rows — under any
+        // of its names — is older than today; so it is the banks with an older
+        // row that may be reminded.
+        $contactedBefore = ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
-            ->groupBy('recipient_name')
-            ->havingRaw('MIN(sent_at) >= ?', [$startOfToday])
-            ->pluck('recipient_name')
+            ->where('sent_at', '<', $startOfToday)
+            ->get()
+            ->map(fn ($log) => BankIdentity::normalise($bankOf($log)))
+            ->unique()
             ->all();
 
         $outstanding = $contacted
-            ->reject(fn ($log) => in_array($log->recipient_name, $excluded, true))
-            ->reject(fn ($log) => in_array($log->recipient_name, $contactedToday, true));
+            ->reject(fn ($log) => in_array(BankIdentity::normalise($log->bank_name), $excluded, true))
+            ->filter(fn ($log) => in_array(BankIdentity::normalise($log->bank_name), $contactedBefore, true));
 
         // Stamp the dedupe day even when there is nothing to send, so the
         // command does not re-evaluate this proposal every minute all day.
@@ -275,8 +294,10 @@ class SendDailyBankReminders extends Command
             // correction lives in proposal_bank_managers), then the shared
             // registry; fall back to the address the documents were sent to.
             $email = ProposalBankManager::where('proposal_id', $proposal->id)
-                    ->where('bank_name', $log->recipient_name)->value('email')
-                ?: BankContact::where('bank_name', $log->recipient_name)->value('email')
+                    ->whereIn('bank_name', array_unique([$log->bank_name, $log->recipient_name]))
+                    ->orderByRaw('bank_name = ? desc', [$log->bank_name])->value('email')
+                ?: ($log->bank_id ? BankContact::whereKey($log->bank_id)->value('email') : null)
+                ?: BankContact::where('bank_name', $log->bank_name)->value('email')
                 ?: $log->recipient_email;
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 continue;
@@ -290,7 +311,7 @@ class SendDailyBankReminders extends Command
                 // financing mailbox.
                 $buildReminder = function (?array $from, ?string $messageId) use ($log, $processNumber, $firstHolder, $subject) {
                     $mail = new ProcessDocumentsToBanksMail(
-                        bankName: $log->recipient_name,
+                        bankName: $log->bank_name,
                         noteText: self::REMINDER_TEXT,
                         processNumber: $processNumber,
                         clientName: $firstHolder?->name,
@@ -313,7 +334,7 @@ class SendDailyBankReminders extends Command
                 GcSenderFallback::send(
                     $senderEmail ? ['address' => $senderEmail, 'name' => $gc->name] : null,
                     $sendReminder,
-                    ['proposal_id' => $proposal->id, 'email' => 'bank_daily_reminder', 'bank' => $log->recipient_name],
+                    ['proposal_id' => $proposal->id, 'email' => 'bank_daily_reminder', 'bank' => $log->bank_name],
                 );
                 $sent++;
 
@@ -322,10 +343,11 @@ class SendDailyBankReminders extends Command
                 // cadence reads to know who was contacted.
                 ProcessManagementController::logBankEmail($proposal, [
                     'recipient_email' => $email,
-                    'recipient_name'  => $log->recipient_name,
+                    'recipient_name'  => $log->bank_name,
+                    'bank_contact_id' => $log->bank_id,
                     'subject'         => $subject,
                     'context'         => [
-                        'bank_name' => $log->recipient_name,
+                        'bank_name' => $log->bank_name,
                         'daily_reminder' => true,
                         // So the history line says what this reminder said,
                         // not merely that one went out (LF-1085).
@@ -345,7 +367,7 @@ class SendDailyBankReminders extends Command
             } catch (\Throwable $e) {
                 Log::error('Falha ao enviar lembrete diário ao banco', [
                     'proposal_id' => $proposal->id,
-                    'bank'        => $log->recipient_name,
+                    'bank'        => $log->bank_name,
                     'error'       => $e->getMessage(),
                 ]);
 
@@ -359,10 +381,11 @@ class SendDailyBankReminders extends Command
                 $reason = ProcessManagementController::bankSenderRejectionMessage($e, $senderEmail);
                 ProcessManagementController::logBankEmail($proposal, [
                     'recipient_email' => $email,
-                    'recipient_name'  => $log->recipient_name,
+                    'recipient_name'  => $log->bank_name,
+                    'bank_contact_id' => $log->bank_id,
                     'subject'         => $subject,
                     'context'         => [
-                        'bank_name'      => $log->recipient_name,
+                        'bank_name'      => $log->bank_name,
                         'daily_reminder' => true,
                         'failed'         => true,
                         'failure_reason' => $reason ?: \Illuminate\Support\Str::limit($e->getMessage(), 300),
@@ -373,7 +396,7 @@ class SendDailyBankReminders extends Command
         }
 
         if ($sent > 0) {
-            $this->escalate($proposal, $processNumber, $outstanding->pluck('recipient_name')->values()->all(), $gc);
+            $this->escalate($proposal, $processNumber, $outstanding->pluck('bank_name')->values()->all(), $gc);
         }
 
         return $sent;

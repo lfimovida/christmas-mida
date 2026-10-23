@@ -8242,7 +8242,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         for (const log of (bankEmailLogs || [])) {
             // A failed attempt (LF-1118) is not something the bank "heard".
             if (log.failed) continue;
-            if (log.bank_name && !out[log.bank_name]) out[log.bank_name] = log.sent_at_formatted;
+            // By the bank's current registry name (LF-100133).
+            const name = log.current_bank_name || log.bank_name;
+            if (name && !out[name]) out[name] = log.sent_at_formatted;
         }
         return out;
     }, [bankEmailLogs]);
