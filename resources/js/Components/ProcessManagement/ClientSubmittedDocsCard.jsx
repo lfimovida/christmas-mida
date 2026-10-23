@@ -987,7 +987,7 @@ export default function ClientSubmittedDocsCard({
     const staffAdvanceMissingBox = staffAdvanceMissingCount > 0 && (
         <details
             open={staffAdvanceMissingCount <= 6}
-            className="group mt-3 w-full rounded-xl border border-amber-200 bg-amber-50 p-3 text-left text-xs sm:w-[30rem] sm:ml-auto"
+            className="group mt-3 w-full rounded-lg border border-amber-200 bg-amber-50 p-3 text-left text-xs sm:w-[30rem] sm:ml-auto"
         >
             <summary className="flex cursor-pointer list-none items-center gap-2 font-bold text-amber-800 [&::-webkit-details-marker]:hidden">
                 <FaExclamationTriangle className="shrink-0 text-amber-500" aria-hidden="true" />
