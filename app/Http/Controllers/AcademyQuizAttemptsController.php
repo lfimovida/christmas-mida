@@ -34,6 +34,23 @@ class AcademyQuizAttemptsController extends Controller
         $quiz->sections->each(fn ($section) => $hide($section->questions));
     }
 
+    /** LF-100401 */
+    private const OUT_OF_WINDOW_MESSAGE = 'Este teste de avaliação não está disponível nesta data.';
+
+    /**
+     * The assignments of a quiz that reach this trainee: directly or through a
+     * class they are enrolled in.
+     */
+    private function assignmentsFor(int $quizId, int $traineeId, array $enrolledClassIds)
+    {
+        return \App\Models\AcademyQuizAssignment::where('quiz_id', $quizId)
+            ->where(function ($query) use ($traineeId, $enrolledClassIds) {
+                $query->where('trainee_id', $traineeId)
+                    ->orWhereIn('class_id', $enrolledClassIds);
+            })
+            ->get();
+    }
+
     public function start($quizId)
     {
         $user = Auth::user();
@@ -49,14 +66,9 @@ class AcademyQuizAttemptsController extends Controller
             ->pluck('class_id')
             ->toArray();
 
-        $isAssigned = \App\Models\AcademyQuizAssignment::where('quiz_id', $quiz->id)
-            ->where(function($query) use ($trainee, $enrolledClassIds) {
-                $query->where('trainee_id', $trainee->id)
-                    ->orWhereIn('class_id', $enrolledClassIds);
-            })
-            ->exists();
+        $assignments = $this->assignmentsFor($quiz->id, $trainee->id, $enrolledClassIds);
 
-        if (!$isAssigned) {
+        if ($assignments->isEmpty()) {
             return redirect()->route('academy.trainee.quizzes')
                 ->with('error', 'Este teste de avaliação não está atribuído a si.');
         }
@@ -80,7 +92,30 @@ class AcademyQuizAttemptsController extends Controller
             ->where('status', 'in_progress')
             ->first();
         if ($attempt) {
-            return redirect()->route('academy.trainee.quiz-attempts.take', $attempt->id);
+            $startedAt = $attempt->started_at ?? $attempt->created_at ?? now();
+            if ($assignments->contains(fn ($a) => $a->isAvailableOn($startedAt))) {
+                return redirect()->route('academy.trainee.quiz-attempts.take', $attempt->id);
+            }
+            // LF-100401 (revisão do #681) — tentativa a meio começada FORA da
+            // janela atual: abandonada antes de o formador voltar a atribuir o
+            // teste (a reatribuição move o available_from). A entrega julga-a
+            // pelo dia em que começou e recusá-la-ia sempre, e a retoma acima
+            // impedia uma nova — o formando ficava sem teste. Uma tentativa a
+            // meio não tem respostas gravadas (só a entrega as grava), por isso
+            // recomeça-se a MESMA linha, se a janela estiver aberta agora.
+            if ($assignments->contains(fn ($a) => $a->isAvailable())) {
+                $attempt->update(['started_at' => now()]);
+                return redirect()->route('academy.trainee.quiz-attempts.take', $attempt->id);
+            }
+        }
+
+        // LF-100401 — a janela «disponível de / até» da atribuição vale no
+        // servidor, não só na lista do formando: fora dela não se inicia uma
+        // tentativa nova. (Depois da retoma acima: uma tentativa começada
+        // dentro da janela continua a poder abrir-se e entregar-se.)
+        if (!$assignments->contains(fn ($a) => $a->isAvailable())) {
+            return redirect()->route('academy.trainee.quizzes')
+                ->with('error', self::OUT_OF_WINDOW_MESSAGE);
         }
 
         // LF-100237 — um teste já entregue não se repete por conta própria. Com a
@@ -176,6 +211,20 @@ class AcademyQuizAttemptsController extends Controller
 
         if ($attempt->status !== 'in_progress') {
             return redirect()->back()->withErrors(['error' => 'Este teste de avaliação já foi submetido.']);
+        }
+
+        // LF-100401 — também na entrega, julgada pelo DIA em que a tentativa
+        // começou: uma POSTada à mão fora da janela é recusada, mas quem começou
+        // às 23:50 do último dia entrega à 00:05. Sem nenhuma atribuição
+        // (retirada depois de iniciar) não há janela a aplicar.
+        $enrolledClassIds = AcademyClassEnrollment::where('trainee_id', $trainee->id)
+            ->where('status', 'enrolled')
+            ->pluck('class_id')
+            ->toArray();
+        $assignments = $this->assignmentsFor($attempt->quiz_id, $trainee->id, $enrolledClassIds);
+        $startedAt = $attempt->started_at ?? $attempt->created_at ?? now();
+        if ($assignments->isNotEmpty() && !$assignments->contains(fn ($a) => $a->isAvailableOn($startedAt))) {
+            return redirect()->back()->withErrors(['error' => self::OUT_OF_WINDOW_MESSAGE]);
         }
 
         $validated = $request->validate([
