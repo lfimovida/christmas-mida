@@ -1238,7 +1238,7 @@ class MidaToolRegistry
             'total_matching' => $rows->count(),
             'results' => $rows->take($limit)->map(fn (array $r) => $this->atRiskRow($r, $showOwner))->values(),
             'note' => ClientContactVisibility::hidesClientIdentity($user)
-                ? 'Pesquisa sobre o snapshot da Real Vida, só por número de apólice'.($showOwner ? ' ou consultor' : '').': o cargo do utilizador não vê dados do cliente (nome, NIF, contacto).'
+                ? 'Pesquisa sobre o snapshot da Real Vida por número de apólice'.($showOwner ? ' ou consultor' : '').'; por nome do titular ou NIF só na carteira própria do utilizador: o cargo não vê dados dos clientes das outras carteiras (nome, NIF) nem o contacto de nenhum cliente.'
                 : 'Pesquisa sobre o snapshot da Real Vida (nome do titular, NIF ou número de apólice).',
         ]);
     }
@@ -1428,10 +1428,27 @@ class MidaToolRegistry
 
         $fields = ['tipo_cenario', 'montante_credito', 'prazo_meses', 'tipo_taxa', 'spread', 'tan', 'prestacao'];
 
-        $data = $extractions->map(function (FineExtraction $e) use ($fields) {
-            $scenarios = collect(is_array($e->scenarios) ? $e->scenarios : [])
+        // LF-100541: each stored field is {value, raw, basis, …} under
+        // `extracted` (FineFieldMapper::normalize), never a top-level key —
+        // reading the top level gave Mida an empty object per scenario.
+        $value = fn ($entry) => is_array($entry) ? ($entry['value'] ?? null) : $entry;
+        $pick = fn (array $extracted) => collect($fields)
+            ->mapWithKeys(fn ($f) => [$f => $value($extracted[$f] ?? null)])->all();
+
+        $data = $extractions->map(function (FineExtraction $e) use ($pick, $value) {
+            $flat = is_array($e->extracted) ? $e->extracted : [];
+            $stored = is_array($e->scenarios) ? $e->scenarios : [];
+            // An extraction from before LF-343 has no scenario list: its flat
+            // `extracted` view is the single scenario.
+            if ($stored === [] && $flat !== []) {
+                $stored = [['extracted' => $flat]];
+            }
+
+            $scenarios = collect($stored)
+                ->filter(fn ($s) => is_array($s))
                 ->take(4)
-                ->map(fn ($s) => collect(is_array($s) ? $s : [])->only($fields)->all())
+                ->map(fn ($s) => ['type' => $s['type'] ?? null, 'label' => $s['label'] ?? null]
+                    + $pick(is_array($s['extracted'] ?? null) ? $s['extracted'] : []))
                 ->values();
 
             return [
@@ -1440,7 +1457,7 @@ class MidaToolRegistry
                 'scenario_index' => (int) $e->scenario_index,
                 'status' => $e->status,
                 'file' => $e->original_filename,
-                'valor_imovel' => is_array($e->extracted) ? ($e->extracted['valor_imovel'] ?? null) : null,
+                'valor_imovel' => $value($flat['valor_imovel'] ?? null),
                 'scenarios' => $scenarios,
             ];
         })->values();
@@ -2740,7 +2757,7 @@ class MidaToolRegistry
     private function clientHiddenNote(User $user): array
     {
         return ClientContactVisibility::hidesClientIdentity($user)
-            ? ['client_data' => 'O cargo do utilizador não vê dados do cliente (nome, NIF, contacto): o titular não é indicado.']
+            ? ['client_data' => 'O cargo do utilizador não vê dados dos clientes das outras carteiras (nome, NIF) nem o contacto de nenhum cliente: nessas apólices o titular não é indicado. Nas apólices de que o próprio utilizador é o consultor o titular vem indicado.']
             : [];
     }
 
