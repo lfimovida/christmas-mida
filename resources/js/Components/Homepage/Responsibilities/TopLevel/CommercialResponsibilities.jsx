@@ -9,6 +9,7 @@ import PerformanceEvaluationCard from "../../ResponsibilityCards/PerformanceEval
 import StaffRegistrationsCard from "../../ResponsibilityCards/StaffRegistrations";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
 import DashboardCard from "../../ResponsibilityCards/Dashboard";
+import PoliciesAtRiskCard from "../../ResponsibilityCards/PoliciesAtRisk";
 
 export default function CommercialResponsibilities({ isOpen, user, userRole }) {
     const getCommercialDashboardTitle = () => (
@@ -54,6 +55,16 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
             <PerformanceEvaluationCard specificRoute={getPerformanceRoute()} />
             <StaffRegistrationsCard />
             <NationalRankingCard />
+            {/* LF-100353 (review of #651) — the Coordinator and the National
+                Coordinator own policies and get the «Apólice em risco» bell, but
+                their homepage had no way into the list: the card only lived in
+                «Gestão Financeira», hidden from them. Unconditional on purpose:
+                the card hides itself through homepageNavigation.atRiskPolicies
+                (HomepageNavigationAccess::AT_RISK_POLICIES_ROLES), and the
+                audience test refuses a tag behind a JSX condition. One-line
+                title like its neighbours here (the default breaks the label in
+                two, which «Gestão Financeira» shares with its other cards). */}
+            <PoliciesAtRiskCard title="Apólices em Risco" />
         </ResponsibilityContainer>
     );
 }

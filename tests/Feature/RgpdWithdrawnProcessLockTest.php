@@ -125,14 +125,15 @@ class RgpdWithdrawnProcessLockTest extends TestCase
      * que NÃO adere continua a mostrar a genérica.
      *
      * É o teste que faltava. O do `spatie` abaixo prende um tipo de exceção; não
-     * prova nada sobre os 60 `abort(403, …)` da própria aplicação cuja mensagem
-     * ainda está em inglês (LF-100226) — e era por aí que o inglês chegava a um
-     * ecrã pt-PT. Aqui usa-se exatamente a forma que esses têm.
+     * prova nada sobre os `abort(403, …)` da própria aplicação — e era por aí que
+     * o inglês chegava a um ecrã pt-PT antes do LF-100226 (hoje estão em pt-PT,
+     * com um teste-guarda). Aqui usa-se exatamente a forma que esses têm, com
+     * um texto em inglês sintético para provar que não passa.
      */
     public function test_a_refusal_that_does_not_opt_in_keeps_the_generic_message(): void
     {
         \Illuminate\Support\Facades\Route::get('/__teste-403-sem-adesao', function () {
-            // A forma literal de 60 chamadas em app/ (LF-100226).
+            // A forma literal das chamadas em app/ (texto inglês sintético, LF-100226).
             abort(403, 'Only financial role can mark commissions as paid');
         })->middleware('web');
 
