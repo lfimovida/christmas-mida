@@ -4906,7 +4906,9 @@ class ProcessManagementController extends Controller
                     // invalidation restores the stage it took the process from).
                     'stage_after_approval'        => \App\Services\FundingDocumentRequestService::stageAfterApproval($proposal),
                     // LF-100442 — null when the "advance without the client"
-                    // action is not on offer; otherwise its blocker (null = ready).
+                    // action is not on offer (another stage, already submitted);
+                    // otherwise its blocker (null = ready). LF-1516: a missing
+                    // document is a blocker too, with the list in `missing`.
                     'advanced_by_team'            => \App\Services\FundingDocumentRequestService::advancedByTeam($proposal),
                     'staff_advance'               => $this->canManageDocsValidation($proposal)
                         ? \App\Services\FundingDocumentRequestService::staffAdvanceState($proposal)

@@ -963,22 +963,64 @@ export default function ClientSubmittedDocsCard({
     // LF-100442 — tudo carregado pela equipa: a gestora pode fechar a fase
     // documental sem esperar pelo cliente. Rendido antes da primeira submissão
     // e também com a documentação devolvida (reject() limpa a submissão), por
-    // isso é definido uma vez, como o atalho do Hapi.
+    // isso é definido uma vez, como o atalho do Hapi. LF-1516: com documentos
+    // em falta fica à vista, desativado, e a nota diz quais.
     const staffAdvanceButton = staffAdvance && (
         <button
             type="button"
             onClick={() => setAdvanceOpen(true)}
             disabled={!!staffAdvance.blocker}
-            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-neutral-200 disabled:cursor-not-allowed transition-colors"
+            className="rounded-full bg-green-600 px-4 py-2 text-xs font-bold text-white hover:bg-green-700 disabled:bg-neutral-200 disabled:text-neutral-500 disabled:cursor-not-allowed transition-colors"
         >
             ✓ Avançar para Documentos Aprovados
         </button>
     );
-    const staffAdvanceNote = staffAdvance && (
+    // LF-1516 — o que falta para avançar, agrupado por titular/sócio-gerente
+    // (e os documentos partilhados no fim). Antes da submissão as categorias
+    // vazias não aparecem no painel, por isso esta caixa é o único sítio que
+    // as nomeia. Com um só titular o cabeçalho seria ruído; com vários fica
+    // sempre, mesmo que só um deva documentos. Com muitos documentos
+    // (processo acabado de pedir) começa fechada.
+    const staffAdvanceMissing = staffAdvance?.missing || [];
+    const staffAdvanceMissingCount = staffAdvanceMissing.reduce((n, g) => n + g.documents.length, 0);
+    const staffAdvanceGroupTitles = !!staffAdvance?.multi_holder || staffAdvanceMissing.some((g) => !g.holder);
+    const staffAdvanceMissingBox = staffAdvanceMissingCount > 0 && (
+        <details
+            open={staffAdvanceMissingCount <= 6}
+            className="group mt-3 w-full rounded-xl border border-amber-200 bg-amber-50 p-3 text-left text-xs sm:w-[30rem] sm:ml-auto"
+        >
+            <summary className="flex cursor-pointer list-none items-center gap-2 font-bold text-amber-800 [&::-webkit-details-marker]:hidden">
+                <FaExclamationTriangle className="shrink-0 text-amber-500" aria-hidden="true" />
+                <span className="flex-1">{staffAdvance.blocker}</span>
+                <FaChevronDown className="shrink-0 text-amber-600 transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="mt-3 space-y-3">
+                {staffAdvanceMissing.map((group, i) => (
+                    <div key={i}>
+                        {staffAdvanceGroupTitles && (
+                            <p className="mb-1.5 font-semibold text-neutral-800">
+                                {group.holder || 'Documentos do processo'}
+                                {group.holder && group.name && <span className="font-normal text-neutral-600"> · {group.name}</span>}
+                            </p>
+                        )}
+                        <ul className="flex flex-wrap gap-1.5">
+                            {group.documents.map((doc, j) => (
+                                <li key={j} className="rounded-full border border-amber-200 bg-white px-2.5 py-1 text-neutral-800">{doc}</li>
+                            ))}
+                        </ul>
+                    </div>
+                ))}
+            </div>
+            <p className="mt-3 border-t border-amber-200 pt-2 text-neutral-600">
+                {staffAdvanceMissingCount === 1 ? 'Carrega-o' : 'Carrega-os'} em «Outros Documentos» com a categoria certa: sem categoria, o ficheiro não conta.
+            </p>
+        </details>
+    );
+    const staffAdvanceNote = staffAdvance && (staffAdvanceMissingBox || (
         <p className={`mt-2 text-xs text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-neutral-600'}`}>
             {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
         </p>
-    );
+    ));
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">
@@ -1118,8 +1160,9 @@ export default function ClientSubmittedDocsCard({
                                 sinal nenhum dele. Sem seleção envia o conjunto
                                 todo; marcar documentos restringe o envio a
                                 esses. */}
-                            {/* LF-100442 — devolvida ao cliente, mas a equipa já
-                                substituiu o que ele tinha de corrigir. */}
+                            {/* LF-100442 — devolvida ao cliente: a equipa pode
+                                substituir o que ele tinha de corrigir e avançar.
+                                LF-1516: até lá fica desativado, com o motivo. */}
                             {staffAdvance && staffAdvanceButton}
                             {canSendToBanks && (
                                 <button
