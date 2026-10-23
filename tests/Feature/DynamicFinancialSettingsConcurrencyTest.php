@@ -23,12 +23,26 @@ class DynamicFinancialSettingsConcurrencyTest extends TestCase
     // transaction would hide them. Both processes are guarded to the test DB.
     use DatabaseTruncation;
 
-    protected function tearDown(): void
+    public function createApplication()
     {
-        // These fixtures are committed for the child process. The next test
-        // must rebuild its migration defaults rather than inherit them.
+        $app = parent::createApplication();
+        // This runs before DatabaseTruncation can rebuild any schema. Require
+        // explicit ownership, rather than trusting phpunit.xml's shared default.
+        $database = getenv('LF_CONCURRENCY_DATABASE');
+        $connection = $app['db']->connection();
+        if (! is_string($database) || $database === '' || $connection->getDatabaseName() !== $database) {
+            $this->markTestSkipped('Set LF_CONCURRENCY_DATABASE to the effective database name, exclusive to this run, before concurrency tests may rebuild its schema.');
+        }
+
+        return $app;
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        // Each case creates committed fixtures after DatabaseTruncation. The
+        // next class must rebuild migration defaults instead of inheriting them.
         RefreshDatabaseState::$migrated = false;
-        parent::tearDown();
+        parent::tearDownAfterClass();
     }
 
     #[DataProvider('rateKeys')]
@@ -36,8 +50,6 @@ class DynamicFinancialSettingsConcurrencyTest extends TestCase
     {
         $this->assertSame('testing', app()->environment());
         $this->assertSame('mysql', DB::connection()->getDriverName());
-        $database = DB::connection()->getDatabaseName();
-        $dbConfig = DB::connection()->getConfig();
         Role::findOrCreate('CEO', 'web');
         Role::findOrCreate('SuperAdmin', 'web');
         $actor = User::factory()->create();
@@ -59,16 +71,7 @@ class DynamicFinancialSettingsConcurrencyTest extends TestCase
         ]);
 
         $code = <<<'PHP'
-require 'vendor/autoload.php';
-$app = require 'bootstrap/app.php';
-$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-$db = $app['db']->connection();
-if (!$app->environment('testing') || $db->getDriverName() !== 'mysql'
-    || $db->getDatabaseName() !== $argv[3]
-    || $db->selectOne('SELECT DATABASE() AS db')->db !== $argv[3]) { exit(91); }
 $actor = App\Models\User::findOrFail((int) $argv[2]);
-echo 'READY:'.$db->selectOne('SELECT CONNECTION_ID() AS id')->id."\n";
-flush();
 try {
     app(App\Services\DynamicSettings\DynamicSettingService::class)
         ->decide((int) $argv[1], $actor, 'approve');
@@ -78,13 +81,7 @@ try {
     exit($exception->getStatusCode() === 409 ? 0 : 93);
 }
 PHP;
-        $process = new Process([PHP_BINARY, '-r', $code, (string) $proposal->id, (string) $actor->id, $database], base_path(), [
-            'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql',
-            'DB_DATABASE' => $database, 'DB_URL' => '',
-            'DB_HOST' => $dbConfig['host'], 'DB_PORT' => (string) $dbConfig['port'],
-            'DB_USERNAME' => $dbConfig['username'], 'DB_PASSWORD' => $dbConfig['password'],
-            'DB_SOCKET' => $dbConfig['unix_socket'] ?? '',
-        ], null, 90);
+        $process = $this->databaseChild($code, [(string) $proposal->id, (string) $actor->id]);
         DB::beginTransaction();
         try {
             $this->assertSame('approved', $service->decide($proposal->id, $actor, 'approve'));
@@ -126,7 +123,7 @@ PHP;
     public function test_concurrent_fetches_reuse_one_proposal_and_notification(string $key): void
     {
         $this->assertSame('testing', app()->environment());
-        $this->assertSame('test_lf_seguros', DB::selectOne('SELECT DATABASE() AS db')->db);
+        $this->assertSame(DB::getDatabaseName(), DB::selectOne('SELECT DATABASE() AS db')->db);
         Role::findOrCreate('CEO', 'web');
         Role::findOrCreate('SuperAdmin', 'web');
         $recipient = User::factory()->create();
@@ -143,28 +140,12 @@ PHP;
             'publication_date' => null, 'fetched_at' => now('UTC')->toIso8601String(),
             'metadata' => ['frequency' => 'monthly_average'],
         ];
-        $dbConfig = DB::connection()->getConfig();
-        $database = DB::getDatabaseName();
         $code = <<<'PHP'
-require 'vendor/autoload.php';
-$app = require 'bootstrap/app.php';
-$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-$db = $app['db']->connection();
-if (!$app->environment('testing') || $db->getDriverName() !== 'mysql'
-    || $db->getDatabaseName() !== 'test_lf_seguros'
-    || $db->selectOne('SELECT DATABASE() AS db')->db !== 'test_lf_seguros') { exit(91); }
-echo 'READY:'.$db->selectOne('SELECT CONNECTION_ID() AS id')->id."\n";
-flush();
 $proposal = app(App\Services\DynamicSettings\DynamicSettingService::class)
     ->record(json_decode($argv[1], true, 512, JSON_THROW_ON_ERROR));
 echo 'PROPOSAL:'.$proposal->id;
 PHP;
-        $process = new Process([PHP_BINARY, '-r', $code, json_encode($data, JSON_THROW_ON_ERROR)], base_path(), [
-            'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => $database, 'DB_URL' => '',
-            'DB_HOST' => $dbConfig['host'], 'DB_PORT' => (string) $dbConfig['port'],
-            'DB_USERNAME' => $dbConfig['username'], 'DB_PASSWORD' => $dbConfig['password'],
-            'DB_SOCKET' => $dbConfig['unix_socket'] ?? '',
-        ], null, 90);
+        $process = $this->databaseChild($code, [json_encode($data, JSON_THROW_ON_ERROR)]);
         DB::beginTransaction();
         try {
             $proposal = app(DynamicSettingService::class)->record($data);
@@ -195,22 +176,14 @@ PHP;
     public function test_concurrent_housing_writers_increment_the_revision_twice(): void
     {
         $this->assertSame('testing', app()->environment());
-        $this->assertSame('test_lf_seguros', DB::getDatabaseName());
+        $this->assertSame(DB::getDatabaseName(), DB::selectOne('SELECT DATABASE() AS db')->db);
         GeneralSetting::updateOrCreate(['key' => 'vh_default_euribor'], ['value' => '2.217', 'type' => 'string']);
         $before = GeneralSetting::where('key', 'vh_default_euribor')->firstOrFail()->vh_euribor_revision;
         $code = <<<'PHP'
-require 'vendor/autoload.php';
-$app = require 'bootstrap/app.php';
-$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-$db = $app['db']->connection();
-if (!$app->environment('testing') || $db->getDatabaseName() !== 'test_lf_seguros'
-    || (int) $db->selectOne('SELECT @@port AS port')->port !== 3322) { exit(91); }
-echo 'READY:'.$db->selectOne('SELECT CONNECTION_ID() AS id')->id."\n";
-flush();
 App\Models\GeneralSetting::setValue('vh_default_euribor', '3.200');
 echo 'WRITTEN';
 PHP;
-        $process = $this->housingChild($code);
+        $process = $this->databaseChild($code);
         DB::beginTransaction();
         try {
             GeneralSetting::setValue('vh_default_euribor', '3.100');
@@ -236,7 +209,7 @@ PHP;
     public function test_manual_change_during_approval_makes_the_proposal_stale(): void
     {
         $this->assertSame('testing', app()->environment());
-        $this->assertSame('test_lf_seguros', DB::getDatabaseName());
+        $this->assertSame(DB::getDatabaseName(), DB::selectOne('SELECT DATABASE() AS db')->db);
         Role::findOrCreate('CEO', 'web');
         Role::findOrCreate('SuperAdmin', 'web');
         $actor = User::factory()->create();
@@ -254,20 +227,12 @@ PHP;
         ]);
         $before = GeneralSetting::where('key', 'vh_default_euribor')->firstOrFail()->vh_euribor_revision;
         $code = <<<'PHP'
-require 'vendor/autoload.php';
-$app = require 'bootstrap/app.php';
-$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
-$db = $app['db']->connection();
-if (!$app->environment('testing') || $db->getDatabaseName() !== 'test_lf_seguros'
-    || (int) $db->selectOne('SELECT @@port AS port')->port !== 3322) { exit(91); }
 $actor = App\Models\User::findOrFail((int) $argv[2]);
-echo 'READY:'.$db->selectOne('SELECT CONNECTION_ID() AS id')->id."\n";
-flush();
 $status = app(App\Services\DynamicSettings\DynamicSettingService::class)->decide((int) $argv[1], $actor, 'approve');
 echo 'STATUS:'.$status;
 exit($status === 'stale' ? 0 : 94);
 PHP;
-        $process = $this->housingChild($code, [(string) $proposal->id, (string) $actor->id]);
+        $process = $this->databaseChild($code, [(string) $proposal->id, (string) $actor->id]);
         DB::beginTransaction();
         try {
             GeneralSetting::setValue('vh_default_euribor', '3.100');
@@ -296,8 +261,8 @@ PHP;
     public function test_housing_writer_fails_closed_when_general_settings_uses_myisam(): void
     {
         $this->assertSame('testing', app()->environment());
-        $this->assertSame('test_lf_seguros', DB::getDatabaseName());
-        $this->assertSame(3322, (int) DB::selectOne('SELECT @@port AS port')->port);
+        $this->assertSame('mysql', DB::connection()->getDriverName());
+        $this->assertSame(DB::getDatabaseName(), DB::selectOne('SELECT DATABASE() AS db')->db);
         GeneralSetting::updateOrCreate(['key' => 'vh_default_euribor'], ['value' => '2.217', 'type' => 'string']);
         $row = GeneralSetting::where('key', 'vh_default_euribor')->firstOrFail();
         $this->assertSame('InnoDB', DB::table('information_schema.TABLES')
@@ -318,15 +283,42 @@ PHP;
         }
     }
 
-    private function housingChild(string $code, array $arguments = []): Process
+    private function databaseChild(string $code, array $arguments = []): Process
     {
         $dbConfig = DB::connection()->getConfig();
+        $this->assertSame('testing', app()->environment());
+        $this->assertSame('mysql', $dbConfig['driver']);
+        $this->assertSame($dbConfig['database'], DB::selectOne('SELECT DATABASE() AS db')->db);
+        $configCache = base_path('bootstrap/cache/dynamic-settings-concurrency-test.php');
+        $this->assertFileDoesNotExist($configCache);
+        // Compare server identity with the parent, not @@port with a mapped client port.
+        $identity = array_map('strval', (array) DB::selectOne('SELECT DATABASE() AS db, @@hostname AS host, @@port AS port, @@datadir AS datadir'));
+        $bootstrap = <<<'PHP'
+require 'vendor/autoload.php';
+$app = require 'bootstrap/app.php';
+$app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+$db = $app['db']->connection();
+$expected = json_decode(getenv('LF_CONCURRENCY_DB_CONFIG'), true, 512, JSON_THROW_ON_ERROR);
+if (!$app->environment('testing') || $db->getDriverName() !== 'mysql') { exit(91); }
+foreach ($expected as $key => $value) {
+    if ((string) $db->getConfig($key) !== $value) { exit(91); }
+}
+$identity = array_map('strval', (array) $db->selectOne('SELECT DATABASE() AS db, @@hostname AS host, @@port AS port, @@datadir AS datadir'));
+if ($identity !== json_decode(getenv('LF_CONCURRENCY_DB_IDENTITY'), true, 512, JSON_THROW_ON_ERROR)) { exit(91); }
+echo 'READY:'.$db->selectOne('SELECT CONNECTION_ID() AS id')->id."\n";
+flush();
+PHP;
 
-        return new Process([PHP_BINARY, '-r', $code, ...$arguments], base_path(), [
-            'APP_ENV' => 'testing', 'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => 'test_lf_seguros', 'DB_URL' => '',
+        return new Process([PHP_BINARY, '-r', $bootstrap."\n".$code, ...$arguments], base_path(), [
+            'APP_ENV' => 'testing', 'APP_BASE_PATH' => base_path(), 'LARAVEL_CONFIG_CACHE' => $configCache,
+            'DB_CONNECTION' => 'mysql', 'DB_DATABASE' => $dbConfig['database'], 'DB_URL' => '',
             'DB_HOST' => $dbConfig['host'], 'DB_PORT' => (string) $dbConfig['port'],
             'DB_USERNAME' => $dbConfig['username'], 'DB_PASSWORD' => $dbConfig['password'],
             'DB_SOCKET' => $dbConfig['unix_socket'] ?? '',
+            'LF_CONCURRENCY_DB_CONFIG' => json_encode(array_map('strval', array_intersect_key($dbConfig, array_flip([
+                'driver', 'host', 'port', 'database', 'username', 'password', 'unix_socket',
+            ]))), JSON_THROW_ON_ERROR),
+            'LF_CONCURRENCY_DB_IDENTITY' => json_encode($identity, JSON_THROW_ON_ERROR),
         ], null, 90);
     }
 

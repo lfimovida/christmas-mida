@@ -127,6 +127,34 @@ class DynamicHousingRevisionTest extends TestCase
         $this->assertSame($row->vh_euribor_revision + 3, $row->fresh()->vh_euribor_revision);
     }
 
+    public function test_cached_manual_form_is_refused_after_a_legacy_writer_changes_value_without_revision(): void
+    {
+        $this->withoutVite();
+        $this->travelTo(\Carbon\Carbon::parse('2026-10-23 10:00:00'));
+        GeneralSetting::setValue('vh_default_euribor', '3.100');
+        $row = GeneralSetting::where('key', 'vh_default_euribor')->firstOrFail();
+        $this->assertGreaterThan(0, $row->vh_euribor_revision);
+        $version = GeneralSetting::vhEuriborVersion($row);
+
+        // A rollback can restore a writer that updates only the value.
+        DB::table('general_settings')->where('key', $row->key)->update(['value' => '3.200']);
+        $this->assertSame($row->vh_euribor_revision, $row->fresh()->vh_euribor_revision);
+        $payload = [
+            'cc_upload_mandatory' => false, 'cc_upload_mandatory_funding' => false,
+            'life_quote_itp60' => false, 'life_quote_doencas_graves' => false, 'life_quote_update_capital' => false,
+            'vh_default_euribor' => '3.300', 'vh_euribor_version' => $version,
+        ];
+        $this->actingAs($this->actor())->put(route('admin.general-settings.update'), $payload)
+            ->assertSessionHasErrors('vh_default_euribor');
+        $this->assertSame('3.200', $row->fresh()->value);
+        $this->assertSame($row->vh_euribor_revision, $row->fresh()->vh_euribor_revision);
+
+        $payload['vh_euribor_version'] = GeneralSetting::vhEuriborVersion($row->fresh());
+        $this->put(route('admin.general-settings.update'), $payload)->assertSessionHasNoErrors();
+        $this->assertSame('3.300', $row->fresh()->value);
+        $this->assertSame($row->vh_euribor_revision + 1, $row->fresh()->vh_euribor_revision);
+    }
+
     public function test_rejection_is_audited_without_incrementing_revision(): void
     {
         $actor = $this->actor();

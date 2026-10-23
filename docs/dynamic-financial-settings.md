@@ -66,7 +66,13 @@ alerts; their read/unread flag describes whether the recipient opened them.
 
 Observations have unique fingerprints. Proposals have a unique observation and
 baseline-version pair. Fetches lock settings before reading a baseline, and
-decisions lock the proposal and settings inside an InnoDB transaction.
+decisions lock credit settings, then VH, then the proposal inside an InnoDB
+transaction, before eager-loading the observation or any other consistent read.
+This order avoids old snapshots and MariaDB 11.8 snapshot-isolation error 1020
+when a manual writer commits during the VH lock wait. A remaining database
+conflict (1020/1213) rolls back and returns HTTP 409 asking the human to reload;
+it is not automatically retried or recorded as a completed decision. Other
+database failures propagate. The proposal remains pending after a rolled-back conflict.
 
 Approval checks the baseline value/version and subsequent source observations.
 A stale proposal is recorded as stale without writing settings. A second decision
@@ -79,12 +85,24 @@ Housing uses a persisted `general_settings.vh_euribor_revision`, incremented und
 the row lock only when its stored value changes. Proposals capture that number in
 `current_revision`; both revision and opaque form token are checked while locked.
 An A→B→A sequence is stale even with a frozen clock. The token includes the row ID
-and revision, not the value or timestamp. The manual form and human approval use
+revision and stored value. Including value also rejects a form opened before a
+legacy writer changed only the value during a code rollback. This does not detect
+legacy A→B→A writes without a revision bump and does not replace the operational
+ban on old writers. The manual form and human approval use
 the same transactional writer. No-op saves and rejection do not increment it.
 Approval compares value, revision and token from the locked VH row; a plain
 read after waiting for the lock could still see an earlier REPEATABLE READ snapshot.
 Legacy proposals without a provable revision fail closed as stale on approval;
 their history remains available, and they can still be rejected with an audit.
+
+Euribor 6m/12m versions also include the latest persisted credit audit ID whose
+`changed_keys` contains that rate. The existing credit writer creates this
+monotonic ID in the same transaction as every effective change, so A→B→A by the
+same actor in the same second invalidates the original proposal without a new
+migration. Changes to other keys do not invalidate it. Preserve these audit rows
+and their IDs; truncating/reseeding history or writing outside the audited writer
+breaks this guarantee. Both token formats change on this release: pending rate
+proposals from the previous format become stale and need a new detection/recheck.
 
 Audit includes the original setting value, proposed/applied value, provider,
 source URL/identifier, reference/publication dates, fetched timestamp, actor,
@@ -132,8 +150,15 @@ The test-only helper handles consumed/split markers and reports premature exits;
 it does not retry the operation or extend the existing process deadline.
 
 Destructive tests require `APP_ENV=testing`, `DB_CONNECTION=mysql`,
-`DB_DATABASE=test_lf_seguros`, and confirmation of `SELECT DATABASE()` before the
-run. Never point them at the development database `lf_seguros`.
+an explicitly configured database exclusive to this run, and confirmation of
+`SELECT DATABASE()` before the run. Never point them at the development database
+`lf_seguros` or another session's test database. Concurrency children inherit the
+effective connection and verify its configuration and server/database identity;
+no fixed name or port is required, and cached configuration cannot silently
+redirect them. A server's internal `@@port` need not equal its mapped client port.
+Before concurrency tests, export `LF_CONCURRENCY_DATABASE` with that exclusive
+database's name as an explicit ownership confirmation. Without a matching value,
+the class skips before rebuilding schema; it never falls back to a shared default.
 
 JS coverage checks settings state/version rearming and actual notification clicks.
 Build and formatting checks are compared with the exact current main baseline.

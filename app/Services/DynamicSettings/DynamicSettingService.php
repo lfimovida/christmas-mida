@@ -3,6 +3,7 @@
 namespace App\Services\DynamicSettings;
 
 use App\Models\CreditSimulatorSetting;
+use App\Models\CreditSimulatorSettingAudit;
 use App\Models\DynamicSettingChangeProposal;
 use App\Models\EmailNotificationSetting;
 use App\Models\ExternalSettingObservation;
@@ -11,6 +12,8 @@ use App\Models\User;
 use App\Notifications\DynamicSettingChangeNotification;
 use App\Services\CreditSimulatorSettings;
 use App\Services\EmailNotificationService;
+use Illuminate\Database\DeadlockException;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
@@ -111,75 +114,92 @@ class DynamicSettingService
         abort_unless(in_array($action, ['approve', 'reject', 'review'], true), 422);
         $this->assertTransactionalTables();
 
-        return DB::transaction(function () use ($id, $user, $action, $note) {
-            $this->lockSettings();
-            $proposal = DynamicSettingChangeProposal::with('observation')->lockForUpdate()->findOrFail($id);
-            abort_unless($proposal->status === 'pending', 409, 'Esta proposta já foi decidida.');
-            $observation = $proposal->observation;
-            $vhSetting = null;
-            if ($observation->variable_key === 'vh_default_euribor') {
-                $this->assertTransactionalTables($observation->variable_key);
-                $vhSetting = $this->lockSettings($observation->variable_key);
-            }
-            $status = 'rejected';
-            if ($action === 'approve') {
-                // Review-only legislative notices cannot apply numeric settings.
-                abort_unless($observation->provider === 'bpstat' && $observation->value !== null, 422);
-                $data = $observation->toArray();
-                $data['reference_date'] = $observation->reference_date->format('Y-m-d');
-                $this->validateObservation($data);
-                abort_unless(config('dynamic_financial_settings.euribor_frequency') === 'monthly_average', 422,
-                    'Confirme a frequência da Euribor antes de aplicar uma observação.');
-                // A plain SELECT here can return a REPEATABLE READ snapshot
-                // created before the VH lock wait. Use the locked current row.
-                $current = $vhSetting ? $vhSetting->value : $this->currentValue($observation->variable_key);
-                if ($vhSetting && ! is_numeric($current)) {
-                    throw new RuntimeException('Não foi possível ler a Euribor de Vida Habitação.');
-                }
-                $newer = ExternalSettingObservation::where('variable_key', $observation->variable_key)
-                    ->where('provider', 'bpstat')
-                    ->where(function ($query) use ($observation) {
-                        $query->where('reference_date', '>', $observation->reference_date->format('Y-m-d'))
-                            ->orWhere(function ($query) use ($observation) {
-                                $query->where('reference_date', $observation->reference_date->format('Y-m-d'))
-                                    ->where('id', '>', $observation->id);
-                            });
-                    })->exists();
-                $revisionChanged = $observation->variable_key === 'vh_default_euribor'
-                    && ($proposal->current_revision === null || $proposal->current_revision !== GeneralSetting::vhEuriborRevision(
-                        $vhSetting
-                    ));
-                $version = $vhSetting ? GeneralSetting::vhEuriborVersion($vhSetting) : $this->variableVersion($observation->variable_key);
-                if ($newer || $revisionChanged || ! hash_equals($proposal->current_version, $version)
-                    || ! $this->sameRate($current, $proposal->current_value, $observation->variable_key)) {
-                    $status = 'stale';
-                } else {
-                    if ($observation->variable_key === 'vh_default_euribor') {
-                        if (! GeneralSetting::setValue($observation->variable_key, $observation->value)) {
-                            throw new RuntimeException('Não foi possível guardar a Euribor de Vida Habitação.');
-                        }
-                    } else {
-                        CreditSimulatorSettings::put([
-                            $observation->variable_key => (float) $observation->value,
-                        ], $user->id, 'Proposta externa #'.$proposal->id.' — '.$observation->source_url
-                            .' — referência '.$observation->reference_date->format('Y-m-d'), CreditSimulatorSettings::version());
+        try {
+            return DB::transaction(function () use ($id, $user, $action, $note) {
+                $this->lockSettings();
+                // Lock credit then VH before any consistent read can open an old snapshot.
+                $vhSetting = GeneralSetting::where('key', 'vh_default_euribor')->lockForUpdate()->first();
+                $proposal = DynamicSettingChangeProposal::with('observation')->lockForUpdate()->findOrFail($id);
+                abort_unless($proposal->status === 'pending', 409, 'Esta proposta já foi decidida.');
+                $observation = $proposal->observation;
+                if ($observation->variable_key === 'vh_default_euribor') {
+                    $this->assertTransactionalTables($observation->variable_key);
+                    if ($vhSetting === null) {
+                        throw (new \Illuminate\Database\Eloquent\ModelNotFoundException)->setModel(GeneralSetting::class);
                     }
-                    $proposal->applied_value = (float) $observation->value;
-                    $status = 'approved';
+                } else {
+                    $vhSetting = null;
                 }
-            } elseif ($action === 'review') {
-                abort_unless($observation->provider === 'dre' && $observation->value === null, 422);
-                if (trim((string) $note) === '') {
-                    throw ValidationException::withMessages(['note' => 'Registe a conclusão da revisão.']);
+                $status = 'rejected';
+                if ($action === 'approve') {
+                    // Review-only legislative notices cannot apply numeric settings.
+                    abort_unless($observation->provider === 'bpstat' && $observation->value !== null, 422);
+                    $data = $observation->toArray();
+                    $data['reference_date'] = $observation->reference_date->format('Y-m-d');
+                    $this->validateObservation($data);
+                    abort_unless(config('dynamic_financial_settings.euribor_frequency') === 'monthly_average', 422,
+                        'Confirme a frequência da Euribor antes de aplicar uma observação.');
+                    // A plain SELECT here can return a REPEATABLE READ snapshot
+                    // created before the VH lock wait. Use the locked current row.
+                    $current = $vhSetting ? $vhSetting->value : $this->currentValue($observation->variable_key);
+                    if ($vhSetting && ! is_numeric($current)) {
+                        throw new RuntimeException('Não foi possível ler a Euribor de Vida Habitação.');
+                    }
+                    $newer = ExternalSettingObservation::where('variable_key', $observation->variable_key)
+                        ->where('provider', 'bpstat')
+                        ->where(function ($query) use ($observation) {
+                            $query->where('reference_date', '>', $observation->reference_date->format('Y-m-d'))
+                                ->orWhere(function ($query) use ($observation) {
+                                    $query->where('reference_date', $observation->reference_date->format('Y-m-d'))
+                                        ->where('id', '>', $observation->id);
+                                });
+                        })->exists();
+                    $revisionChanged = $observation->variable_key === 'vh_default_euribor'
+                        && ($proposal->current_revision === null || $proposal->current_revision !== GeneralSetting::vhEuriborRevision(
+                            $vhSetting
+                        ));
+                    $version = $vhSetting ? GeneralSetting::vhEuriborVersion($vhSetting) : $this->variableVersion($observation->variable_key);
+                    if ($newer || $revisionChanged || ! hash_equals($proposal->current_version, $version)
+                        || ! $this->sameRate($current, $proposal->current_value, $observation->variable_key)) {
+                        $status = 'stale';
+                    } else {
+                        if ($observation->variable_key === 'vh_default_euribor') {
+                            if (! GeneralSetting::setValue($observation->variable_key, $observation->value)) {
+                                throw new RuntimeException('Não foi possível guardar a Euribor de Vida Habitação.');
+                            }
+                        } else {
+                            CreditSimulatorSettings::put([
+                                $observation->variable_key => (float) $observation->value,
+                            ], $user->id, 'Proposta externa #'.$proposal->id.' — '.$observation->source_url
+                                .' — referência '.$observation->reference_date->format('Y-m-d'), CreditSimulatorSettings::version());
+                        }
+                        $proposal->applied_value = (float) $observation->value;
+                        $status = 'approved';
+                    }
+                } elseif ($action === 'review') {
+                    abort_unless($observation->provider === 'dre' && $observation->value === null, 422);
+                    if (trim((string) $note) === '') {
+                        throw ValidationException::withMessages(['note' => 'Registe a conclusão da revisão.']);
+                    }
+                    $status = 'reviewed';
                 }
-                $status = 'reviewed';
-            }
-            $proposal->fill([
-                'status' => $status, 'decided_by' => $user->id, 'decided_at' => now(), 'decision_note' => $note,
-            ])->save();
+                $proposal->fill([
+                    'status' => $status, 'decided_by' => $user->id, 'decided_at' => now(), 'decision_note' => $note,
+                ])->save();
 
-            return $status;
-        });
+                return $status;
+            });
+        } catch (QueryException|DeadlockException $exception) {
+            $queryException = $exception;
+            while ($queryException instanceof DeadlockException) {
+                $queryException = $queryException->getPrevious();
+            }
+            if (! $queryException instanceof QueryException || ! in_array((int) ($queryException->errorInfo[1] ?? 0), [1020, 1213], true)) {
+                throw $exception;
+            }
+            // The transaction has failed; ask the human to reload rather than retry a decision.
+            abort(409, 'Os valores foram alterados entretanto. Recarregue e reveja a proposta.');
+        }
     }
 
     private function sameRate(mixed $left, mixed $right, string $key): bool
@@ -199,8 +219,11 @@ class DynamicSettingService
         }
         $row = CreditSimulatorSetting::where('key', $key)->first();
 
+        // put() writes this per-key monotonic audit ID in the same locked
+        // transaction as the value. Unlike timestamps, it detects same-second ABA.
         return hash('sha256', json_encode([
             $key, $this->currentValue($key), $row?->value, $row?->updated_by, $row?->updated_at?->toISOString(),
+            CreditSimulatorSettingAudit::whereJsonContains('changed_keys', $key)->max('id') ?? 0,
         ], JSON_THROW_ON_ERROR));
     }
 

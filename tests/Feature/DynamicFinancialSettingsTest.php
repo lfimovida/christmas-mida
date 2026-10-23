@@ -8,6 +8,7 @@ use App\Services\DynamicSettings\DynamicSettingService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 use Tests\TestCase;
@@ -118,6 +119,90 @@ class DynamicFinancialSettingsTest extends TestCase
         $this->assertNotNull($old);
         $this->assertNotNull($newer);
         $this->assertSame('stale', $service->decide($old->id, $this->user(), 'approve'));
+    }
+
+    public static function euriborRates(): array
+    {
+        return [
+            '6m' => ['rates.euribor_6m', '13168438', 2.75],
+            '12m' => ['rates.euribor_12m', '13168437', 2.95],
+        ];
+    }
+
+    #[DataProvider('euriborRates')]
+    public function test_same_second_aba_invalidates_a_rate_proposal_and_rechecking_can_be_approved(string $key, string $source, float $baseline): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2026-10-23 10:00:00', config('app.timezone')));
+        $actor = $this->user();
+        CreditSimulatorSettings::put([$key => $baseline], $actor->id);
+        $service = app(DynamicSettingService::class);
+        $observation = $this->observation([
+            'variable_key' => $key, 'source_identifier' => $source,
+            'source_url' => 'https://bpstat.bportugal.pt/serie/'.$source,
+        ]);
+        $proposal = $service->record($observation);
+        $before = DB::table('credit_simulator_settings')->where('key', $key)->first();
+
+        CreditSimulatorSettings::put([$key => 3.1], $actor->id);
+        CreditSimulatorSettings::put([$key => $baseline], $actor->id);
+        $after = DB::table('credit_simulator_settings')->where('key', $key)->first();
+        $this->assertSame($before->value, $after->value);
+        $this->assertSame($before->updated_at, $after->updated_at);
+        $this->assertSame($before->updated_by, $after->updated_by);
+        $audits = DB::table('credit_simulator_setting_audits')->count();
+
+        $this->assertSame('stale', $service->decide($proposal->id, $actor, 'approve'));
+        $this->assertEquals($after, DB::table('credit_simulator_settings')->where('key', $key)->first());
+        $this->assertDatabaseCount('credit_simulator_setting_audits', $audits);
+        $this->assertNull($proposal->fresh()->applied_value);
+        $this->assertSame($actor->id, $proposal->fresh()->decided_by);
+        $this->assertNotNull($proposal->fresh()->decided_at);
+
+        $new = $service->record($observation);
+        $this->assertNotSame($proposal->id, $new->id);
+        $this->assertNotSame($proposal->current_version, $new->current_version);
+        $this->assertSame($new->id, $service->record($observation)->id);
+        $this->assertSame('approved', $service->decide($new->id, $actor, 'approve'));
+        $this->assertSame(2.85, (float) CreditSimulatorSettings::all()[$key]);
+        $this->assertDatabaseCount('credit_simulator_setting_audits', $audits + 1);
+        $this->assertDatabaseCount('dynamic_setting_change_proposals', 2);
+    }
+
+    #[DataProvider('euriborRates')]
+    public function test_manual_http_same_second_aba_invalidates_a_rate_proposal(string $key, string $source, float $baseline): void
+    {
+        $this->travelTo(\Carbon\Carbon::parse('2026-10-23 10:00:00', config('app.timezone')));
+        $actor = $this->user();
+        CreditSimulatorSettings::put([$key => $baseline], $actor->id);
+        $service = app(DynamicSettingService::class);
+        $proposal = $service->record($this->observation([
+            'variable_key' => $key, 'source_identifier' => $source,
+            'source_url' => 'https://bpstat.bportugal.pt/serie/'.$source,
+        ]));
+        $before = DB::table('credit_simulator_settings')->where('key', $key)->first();
+        $defaults = CreditSimulatorSettings::defaults();
+        $field = str_replace('rates.', '', $key);
+        foreach ([3.1, $baseline] as $value) {
+            $this->actingAs($actor)->put(route('admin.credit-simulator-settings.update'), [
+                'version' => CreditSimulatorSettings::version(),
+                'imt_hpp_continente' => $defaults['imt_hpp_continente'],
+                'imt_confirmed' => false, 'selo' => $defaults['selo'],
+                'taeg_enabled' => $defaults['taeg_enabled'], 'taeg_charges' => $defaults['taeg_charges'],
+                'show_total_cost_public' => true, 'simulador_publico_ativo' => $defaults['simulador_publico_ativo'],
+                $field => $value,
+            ])->assertRedirect()->assertSessionHasNoErrors();
+        }
+        $after = DB::table('credit_simulator_settings')->where('key', $key)->first();
+        $this->assertSame($before->value, $after->value);
+        $this->assertSame($before->updated_at, $after->updated_at);
+        $this->assertSame($before->updated_by, $after->updated_by);
+        $audits = DB::table('credit_simulator_setting_audits')->count();
+        $this->post(route('admin.dynamic-settings.decide', $proposal->id), ['action' => 'approve'])
+            ->assertRedirect()->assertSessionHas('warning', 'A proposta ficou desatualizada e não foi aplicada.');
+        $this->assertSame('stale', $proposal->fresh()->status);
+        $this->assertEquals($after, DB::table('credit_simulator_settings')->where('key', $key)->first());
+        $this->assertDatabaseCount('credit_simulator_setting_audits', $audits);
+        $this->assertNull($proposal->fresh()->applied_value);
     }
 
     public function test_dre_review_requires_note_and_never_applies_settings(): void

@@ -631,9 +631,9 @@ export default function CreditSimulatorSettings({
                                 </section>
 
                                 {/* -------------------------------------- Referência */}
-                                <section className="border-b border-gray-200 pb-8">
+                                <section className="border-b border-neutral-200 pb-8">
                                     <h3 className="text-lg font-semibold text-primary mb-1">Taxas de referência</h3>
-                                    <p className="text-sm text-gray-600 mb-4">
+                                    <p className="text-sm text-neutral-600 mb-4">
                                         Valores Euribor usados como referência nas simulações. Introduza a taxa em percentagem.
                                     </p>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

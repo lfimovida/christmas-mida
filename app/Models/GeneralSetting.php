@@ -29,7 +29,7 @@ class GeneralSetting extends Model
     public static function vhEuriborVersion(?self $setting): string
     {
         return hash('sha256', json_encode([
-            'vh-revision-v1', $setting?->id, self::vhEuriborRevision($setting),
+            'vh-revision-v2', $setting?->id, self::vhEuriborRevision($setting), $setting?->value,
         ], JSON_THROW_ON_ERROR));
     }
 
