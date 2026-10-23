@@ -9767,6 +9767,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             em «Emails». */}
                                         <ProcessTimeline
                                             proposalId={proposal?.id}
+                                            detailKey={proposal?.number || proposal?.id}
                                             revision={stateRevision}
                                             userId={auth?.user?.id}
                                             canAddNote={effectivePermissions.canAddProcessNote}

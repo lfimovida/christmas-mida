@@ -15,7 +15,7 @@ use Tests\TestCase;
 /**
  * LF-100373. O URL do detalhe leva o NÚMERO do processo; o id só entra como
  * recurso para links antigos, e nunca por cima de um número igual. Cenário do
- * dia em que os ids chegam a 5001: o processo A (id 10) tem o número 5001 e o
+ * dia em que os ids chegam a 5001: o processo A (id 6000) tem o número 5001 e o
  * processo B tem o id 5001 (e o número 5300).
  */
 class ProcessDetailKeyTest extends TestCase
@@ -43,7 +43,7 @@ class ProcessDetailKeyTest extends TestCase
         $this->consultantB = User::factory()->create();
         $this->consultantB->assignRole('Consultant');
 
-        $this->a = $this->makeProcess($this->consultantA, 10, '5001');
+        $this->a = $this->makeProcess($this->consultantA, 6000, '5001');
         $this->b = $this->makeProcess($this->consultantB, 5001, '5300');
     }
 
@@ -91,7 +91,7 @@ class ProcessDetailKeyTest extends TestCase
     {
         $this->assertSame('5001', $this->a->detailKey());
         Proposal::whereKey($this->a->id)->update(['number' => null]);
-        $this->assertSame('10', $this->a->fresh()->detailKey());
+        $this->assertSame('6000', $this->a->fresh()->detailKey());
     }
 
     public function test_number_form_opens_the_process_that_owns_the_number_even_when_another_has_that_id(): void
@@ -103,14 +103,14 @@ class ProcessDetailKeyTest extends TestCase
 
     public function test_legacy_id_form_still_opens_when_no_process_owns_that_number(): void
     {
-        $this->assertSame($this->a->id, $this->openedId($this->manager, '/processos/detalhe/10'));
+        $this->assertSame($this->a->id, $this->openedId($this->manager, '/processos/detalhe/6000'));
     }
 
     public function test_by_id_route_redirects_to_the_canonical_number_url(): void
     {
         $this->actingAs($this->manager)->get('/processos/por-id/5001?from=stage')
             ->assertRedirect('/processos/detalhe/5300?from=stage');
-        $this->actingAs($this->manager)->get('/processos/por-id/10')
+        $this->actingAs($this->manager)->get('/processos/por-id/6000')
             ->assertRedirect('/processos/detalhe/5001');
     }
 
@@ -124,5 +124,29 @@ class ProcessDetailKeyTest extends TestCase
         $this->actingAs($this->consultantB)->get('/processos/detalhe/5001')->assertNotFound();
         $this->actingAs($this->consultantB)->getJson('/processos/detalhe/5001/estado')->assertNotFound();
         $this->assertSame($this->b->id, $this->openedId($this->consultantB, '/processos/detalhe/5300'));
+    }
+
+    public function test_the_timeline_is_resolved_by_the_same_key_as_the_detail(): void
+    {
+        config(['process_timeline.enabled' => true]);
+
+        // A página de B pede a timeline pela chave do URL (o número 5300), não
+        // pelo id 5001, que é o número de A.
+        $this->actingAs($this->consultantB)->getJson('/processos/detalhe/5300/timeline')->assertOk();
+        $this->actingAs($this->consultantB)->getJson('/processos/detalhe/5001/timeline')->assertNotFound();
+        $this->actingAs($this->consultantA)->getJson('/processos/detalhe/5001/timeline')->assertOk();
+    }
+
+    public function test_the_bank_reminder_escalation_email_links_the_number_url(): void
+    {
+        $mail = new \App\Mail\BankRemindersEscalationMail(
+            mode: 'check',
+            processNumber: '5001',
+            processId: $this->a->detailKey(),
+            outstandingBanks: [],
+            daysSent: 3,
+        );
+
+        $this->assertStringContainsString('/processos/detalhe/5001"', $mail->render());
     }
 }
