@@ -280,6 +280,12 @@ export default function Attempt({ auth, quiz, attempt }) {
 
                             {/* Navigation and Submit */}
                             <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
+                                {/* LF-100401: a recusa do servidor (fora da janela, já submetido) tem de se ver. */}
+                                {errors.error && (
+                                    <div role="alert" className="mb-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+                                        {errors.error}
+                                    </div>
+                                )}
                                 <div className="flex flex-col sm:flex-row justify-between gap-4">
                                     <div className="flex gap-2">
                                         {currentSectionIndex > 0 && (

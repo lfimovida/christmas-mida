@@ -61,6 +61,11 @@ const HELPERS = new Set([
     // (a forma «contentor `min-h-screen` com a acção no fundo»). É material do
     // teste, não um teste: quem a corre é o avisoCookiesReservaEspaco.
     'fixtures/cookieNoticePage.jsx',
+    // LF-100361 — stubs que o homepageRoleCards troca pelo layout e pelo botão
+    // de responsabilidade (opção replaceModules do renderPage). Material do
+    // teste, não testes.
+    'stubs/HomepageLayoutStub.jsx',
+    'stubs/ResponsibilityButtonStub.jsx',
     // LF-100298 — idem para os elementos fixos ao fundo (Mida, toasts); quem
     // a corre é o avisoCookiesFixosAoFundo.
     'fixtures/cookieNoticeFixedPage.jsx',

@@ -566,4 +566,53 @@ class MidaDocumentReviewTest extends TestCase
         $this->assertSame(2, $before);
         $this->assertSame($before, $count());
     }
+
+    /**
+     * LF-100541 — o get_fine_summary lia chaves de topo («tan», «prestacao»…)
+     * que um cenário guardado não tem: os valores estão em extracted[*].value.
+     * Grava-se uma FINE com a forma real (FineFieldMapper::normalize) e a Mida
+     * tem de receber os números, cenário a cenário.
+     */
+    public function test_fine_summary_returns_the_values_of_each_stored_scenario(): void
+    {
+        $p = $this->process();
+        $field = fn ($value) => ['value' => $value, 'confidence' => 0.95];
+        $normalized = app(\App\Services\Fine\FineFieldMapper::class)->normalize([
+            'mutuante_nome' => $field('Banco Santander Totta'),
+            'valor_imovel' => $field('250.000,00 €'),
+            'cenarios' => [
+                ['tipo_cenario' => $field('fixa'), 'montante_credito' => $field('200.000,00 €'),
+                    'prazo_meses' => $field('360'), 'tipo_taxa' => $field('fixa'), 'tan' => $field('3,1%'),
+                    'prestacao' => $field('854,21 €')],
+                ['tipo_cenario' => $field('variavel'), 'montante_credito' => $field('200.000,00 €'),
+                    'prazo_meses' => $field('360'), 'tipo_taxa' => $field('variável'), 'indexante' => $field('Euribor 12M'),
+                    'spread' => $field('0,85%'), 'tan' => $field('3,05%'), 'prestacao' => $field('848,02 €')],
+            ],
+        ]);
+        \App\Models\FineExtraction::create(['proposal_id' => $p->id, 'bank_name' => 'Santander',
+            'original_filename' => 'fine.pdf', 'status' => 'completed',
+            'extracted' => $normalized['extracted'], 'confidence' => $normalized['confidence'],
+            'mapped' => $normalized['mapped'], 'scenarios' => $normalized['scenarios']]);
+
+        $result = app(MidaToolRegistry::class)->execute('get_fine_summary', ['process_id' => $p->id], $this->manager);
+        $this->assertTrue($result['ok']);
+        $summary = json_decode($result['content'], true, 512, JSON_THROW_ON_ERROR);
+        $this->assertSame(1, $summary['returned']);
+        $extraction = $summary['extractions'][0];
+        $this->assertNotNull($extraction['valor_imovel']);
+        $this->assertEquals($normalized['extracted']['valor_imovel']['value'], $extraction['valor_imovel']);
+
+        $this->assertCount(2, $extraction['scenarios']);
+        foreach ($normalized['scenarios'] as $i => $stored) {
+            $got = $extraction['scenarios'][$i];
+            $this->assertSame($stored['type'], $got['type']);
+            $this->assertSame($stored['label'], $got['label']);
+            foreach (['montante_credito', 'prazo_meses', 'tan', 'prestacao'] as $key) {
+                $this->assertNotNull($got[$key], "cenário {$i}: {$key}");
+                $this->assertEquals($stored['extracted'][$key]['value'], $got[$key], "cenário {$i}: {$key}");
+            }
+        }
+        $this->assertNotNull($extraction['scenarios'][1]['spread']);
+        $this->assertNotEquals($extraction['scenarios'][0]['tan'], $extraction['scenarios'][1]['tan']);
+    }
 }
