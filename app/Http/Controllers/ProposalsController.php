@@ -342,6 +342,13 @@ class ProposalsController extends Controller
                     });
                 }
             } else if ($user_role == 'Consultant') {
+                // LF-100290 — the query ignores user_ids here, so the chip must
+                // too: left as requested, TeamFilterLabel named whoever the URL
+                // asked for. A consultant only ever resolves themselves.
+                if ($requestedUserIds !== null) {
+                    $effectiveUserIds = array_values(array_intersect($requestedUserIds, [(int) $user->id]));
+                }
+
                 // Consultants see proposals they created or are assigned to
                 $proposalsQuery->where(function ($q) use ($user) {
                     $q->where('creator_id', $user->id)

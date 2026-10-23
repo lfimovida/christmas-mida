@@ -375,12 +375,15 @@ class CreditDrilldownScopeTest extends TestCase
 
         $network = ['scope' => 'network', 'network_role' => 'Consultant'];
 
-        // SEGUROS — o Coordenador Nacional já não abre a lista «Rever Propostas»
-        // (NationalCoordinatorBlockedRoutes): o contador fica, sem link.
-        $this->actingAs($this->nc)->get(route('proposal.review', $network + [
+        // SEGUROS — a linha de base: o mesmo marcador chega para ver a proposta
+        // de quem está fora da subárvore (LF-1503 devolveu a lista ao Nacional).
+        $insuranceIds = collect($this->props($this->nc, 'proposal.review', $network + [
             'status_id' => ProposalStatus::PENDING_FILTER_VALUE,
-        ]))->assertNotFound();
-        $this->assertNotNull($insurance->id);
+            'start_date' => now()->startOfMonth()->toDateString(),
+            'end_date' => now()->endOfMonth()->toDateString(),
+        ])['proposals'])->pluck('id')->all();
+
+        $this->assertSame([$insurance->id], $insuranceIds, 'o lado dos seguros vê a empresa toda');
 
         // CRÉDITO — o marcador é lido, mas o âmbito do papel é a subárvore.
         $board = $this->props($this->nc, 'processes', $network);

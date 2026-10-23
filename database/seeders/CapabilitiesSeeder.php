@@ -125,7 +125,7 @@ class CapabilitiesSeeder extends Seeder
         // = DevReminderDebugController::ALLOWED_ROLES
         'processos.debug_lembretes' => ['CreditManager', 'CreditTeamManager', 'CEO'],
         // ReviewProposalsAccess::ROLES (mais a flag can_access_insurance do utilizador)
-        'propostas.rever' => ['CEO', 'Coordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee'],
+        'propostas.rever' => ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee'],
         'propostas.atribuir' => ['CreditManager', 'CEO', 'JuniorDistrictDirector', 'TeamDirector'],
         'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO'],
         // ProcessEmailAccess::ROLES / GLOBAL_ROLES (mais a flag process_email.enabled);

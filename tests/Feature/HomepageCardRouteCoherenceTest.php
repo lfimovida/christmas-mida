@@ -267,8 +267,10 @@ class HomepageCardRouteCoherenceTest extends TestCase
     {
         return [
             'CEO' => ['CEO'],
-            // O Coordenador Nacional saiu (LF-1374 tinha-lhe aberto a rota): sem
-            // «Área Administrativa», a página também não abre por URL.
+            // LF-1503 (André 22/10) — o Coordenador Nacional voltou: a rede
+            // toda, com o cartão na sua página inicial (não tem «Área
+            // Administrativa»).
+            'Coordenador Nacional' => ['NationalCoordinator'],
             'Coordenador' => ['Coordinator'],
             'Consultor' => ['Consultant'],
             'Formando' => ['Trainee'],
@@ -315,7 +317,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
             // tem id menor que OperationsDirector no RolesSeeder).
             'Diretor de Operações + CEO' => ['OperationsDirector', 'CEO'],
             'Diretor de Operações + Coordenador Nacional' => ['OperationsDirector', 'NationalCoordinator'],
-            // O Diretor de Equipa é servido; o Coordenador Nacional já não é.
+            // Dois papéis que a rota serve, com ramos de dados diferentes (LF-1503).
             'Diretor de Equipa + Coordenador Nacional' => ['TeamDirector', 'NationalCoordinator'],
         ];
     }
@@ -453,8 +455,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         $user = $this->userWithRole($role);
         $access = $this->routeAccessOnHomepage($user);
         // O papel continua a receber cartões (não é um routeAccess todo a false).
-        // «Rever Propostas» só para o Coordenador: o Nacional já não a tem.
-        $this->assertSame($role === 'Coordinator', $access['reviewProposals']);
+        // LF-1503 — os dois coordenadores revêem propostas.
+        $this->assertTrue($access['reviewProposals']);
         $this->assertTrue($access['processes']);
 
         foreach (self::COORDINATOR_REFUSED as $card) {

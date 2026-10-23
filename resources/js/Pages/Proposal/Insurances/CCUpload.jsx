@@ -5,11 +5,13 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
 import { useState } from "react";
-import { router } from "@inertiajs/react";
+import { router, usePage } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { afterIssueRouteName } from "@/Utils/afterIssue";
 
 export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, importantDocument = null }) {
+    const routeAccess = usePage().props?.routeAccess;
     const [uploadedFiles, setUploadedFiles] = useState({});
     const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -101,8 +103,9 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                     message: 'Proposta emitida com sucesso!',
                     type: 'success',
                 });
-                // Redirect to proposal review page
-                router.visit(route('proposal.review'), {
+                // «Rever Propostas» quando a rota deixa entrar; senão a página
+                // inicial — nunca um 404 a seguir a emitir (LF-1503).
+                router.visit(route(afterIssueRouteName(routeAccess)), {
                     preserveState: false,
                     preserveScroll: false,
                 });
