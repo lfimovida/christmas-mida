@@ -25,6 +25,7 @@ import { handleToast } from "@/Components/toast";
 import { useCollapseMemory } from "@/lib/collapseMemory";
 import WhatsAppMedia from "@/Components/ProcessManagement/WhatsAppMedia";
 import { AttachmentChip, Composer, EmailBody, SaveDocumentModal } from "@/Components/ProcessManagement/ProcessEmailCard";
+import AiSummary from "@/Components/ProcessEmail/AiSummary";
 import { ClientEmailLinks, ComposeModal, ReplyDocument, useClientEmailState } from "@/Components/ProcessManagement/ClientEmailPanel";
 import { dayLabel } from "@/lib/processEmail";
 import { groupRuns, groupBlocksByDay, loadCollapsed, markSeen, saveCollapsed, seenMessageKeys, unseenRunInbound } from "@/lib/whatsappPanel";
@@ -132,7 +133,7 @@ function WhatsAppRun({ items, userId, highlight, renderEntry }) {
     );
 }
 
-function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canReply, onReply, canReplyClient = false, onReplyClient = null, clientActions = null, onSaveAttachment, saveCategoryOptions, holderOptions, footer = null }) {
+export function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canReply, onReply, canReplyClient = false, onReplyClient = null, clientActions = null, onSaveAttachment, saveCategoryOptions, holderOptions, footer = null, aiEnabled = false }) {
     const { source, meta } = item;
     const longer = (item.body || "").length > (item.preview || "").length + 1 || source === "email";
     const showToggle = longer && !(source === "email" && (meta.purged || meta.truncated));
@@ -180,6 +181,14 @@ function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canR
                         />
                     )}
                 </div>
+
+                {aiEnabled && ((source === "email" && !meta.purged && !meta.truncated && !!item.body) || (source === "platform" && item.status?.key !== "failed" && !meta.purged && !!(meta.subject || item.body))) && (
+                    <AiSummary
+                        payload={{ type: "single_email", source_type: source === "platform" ? "proposal_email_log" : "process_email", source_id: item.id }}
+                        label="Resumir este email com a MIDA"
+                        className="mt-2"
+                    />
+                )}
 
                 {item.recipients?.length > 0 && (
                     <p className="mt-1 text-[11px] text-neutral-500 break-words">
@@ -720,6 +729,7 @@ export default function ProcessTimeline({
                                                     onSaveAttachment={(a) => setSaving(a)}
                                                     saveCategoryOptions={saveCategoryOptions}
                                                     holderOptions={holderOptions}
+                                                    aiEnabled={!!emailCtx?.ai_enabled && !data.withdrawn}
                                                 />
                                             );
                                             return block.kind === "run"

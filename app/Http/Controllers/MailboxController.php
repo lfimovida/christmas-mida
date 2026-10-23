@@ -150,6 +150,11 @@ class MailboxController extends Controller
             'filters'  => ['pasta' => $folder, 'q' => $search, 'desde' => $since?->toDateString(), 'ate' => $until?->toDateString()],
             'unread'   => ProcessEmailController::unreadCount($user),
             'send'     => self::sendState($mailbox),
+            'aiEnabled' => ProcessEmailSummarizer::enabled(),
+            'aiNotice' => EmailAiSummaryController::AI_NOTICE,
+            'summaryPeriod' => ProcessEmailSummarizer::enabled() || config('services.mida.email_context_enabled', false)
+                ? EmailAiSummaryController::visit((int) $user->id, $request->query('summary_visit'))
+                : null,
         ]);
     }
 
@@ -487,6 +492,9 @@ class MailboxController extends Controller
             'truncated'  => (bool) $e->truncated,
             'date_label' => $e->sent_at?->format('d-m-Y H:i'),
             'can_reply'  => ! $withdrawn,
+            'can_summarize' => ProcessEmailSummarizer::enabled() && ! $withdrawn
+                && $e->purged_at === null && trim((string) $e->body_text) !== ''
+                && ProcessEmailAccess::allows($user, $proposal),
             // O estado de envio DESTE email (o interruptor do caminho por onde
             // a resposta sai), o mesmo que o send() aplica.
             'send'       => self::sendState(

@@ -80,26 +80,30 @@ class MailboxLinker
         }
 
         $paths = [];
-        DB::transaction(function () use ($email, &$paths) {
-            Proposal::whereKey($email->proposal_id)->lockForUpdate()->value('id');
-            $attachments = ProcessEmailAttachment::where('process_email_id', $email->id)->lockForUpdate()->get();
-            $paths = $attachments->map(fn ($a) => AttachmentStore::safePathFor($a))->filter()->values()->all();
-            ProcessEmailAttachment::where('process_email_id', $email->id)->delete();
-
-            // O que a IA escreveu a partir deste texto sai com ele.
+        \App\Models\EmailAiSummary::withProcessLocks([(int) $proposal->id], function () use ($email, &$paths) {
+            app(\App\Services\Mida\MidaEmailLifecycle::class)->invalidate('process_email', (int) $email->id);
+            // Durable cache erasure before a source mutation that may not roll back.
             ProcessEmailSummaryInvalidator::forgetEmail((int) $email->proposal_id, $email);
+            DB::transaction(function () use ($email, &$paths) {
+                Proposal::whereKey($email->proposal_id)->lockForUpdate()->value('id');
+                $attachments = ProcessEmailAttachment::where('process_email_id', $email->id)->lockForUpdate()->get();
+                $paths = $attachments->map(fn ($a) => AttachmentStore::safePathFor($a))->filter()->values()->all();
+                ProcessEmailAttachment::where('process_email_id', $email->id)->delete();
 
-            ProcessEmail::whereKey($email->id)->update([
-                'proposal_id' => null,
-                'matched_by'  => null,
-                'body_text'   => null,
-                'cc'          => null,
-                'in_reply_to' => null,
-                'references'  => null,
-                'bank_name'   => null,
-                'truncated'   => false,
-                'updated_at'  => now(),
-            ]);
+                // O que a IA escreveu a partir deste texto sai com ele.
+
+                ProcessEmail::whereKey($email->id)->update([
+                    'proposal_id' => null,
+                    'matched_by'  => null,
+                    'body_text'   => null,
+                    'cc'          => null,
+                    'in_reply_to' => null,
+                    'references'  => null,
+                    'bank_name'   => null,
+                    'truncated'   => false,
+                    'updated_at'  => now(),
+                ]);
+            });
         });
 
         // Depois do commit; o disco não lança: o resultado é verificado.
