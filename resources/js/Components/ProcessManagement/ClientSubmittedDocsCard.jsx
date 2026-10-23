@@ -975,28 +975,52 @@ export default function ClientSubmittedDocsCard({
             ✓ Avançar para Documentos Aprovados
         </button>
     );
-    // A nota nomeia até 3 em falta; o resto abre aqui, porque antes da
-    // submissão as categorias vazias não aparecem no painel.
+    // LF-1516 — o que falta para avançar, agrupado por titular/sócio-gerente
+    // (e os documentos partilhados no fim). Antes da submissão as categorias
+    // vazias não aparecem no painel, por isso esta caixa é o único sítio que
+    // as nomeia. Com um só titular o cabeçalho seria ruído; com vários fica
+    // sempre, mesmo que só um deva documentos. Com muitos documentos
+    // (processo acabado de pedir) começa fechada.
     const staffAdvanceMissing = staffAdvance?.missing || [];
-    const staffAdvanceNote = staffAdvance && (
-        <div className="mt-2 text-xs text-right">
-            <p className={staffAdvance.blocker ? 'text-amber-700' : 'text-neutral-600'}>
-                {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
+    const staffAdvanceMissingCount = staffAdvanceMissing.reduce((n, g) => n + g.documents.length, 0);
+    const staffAdvanceGroupTitles = !!staffAdvance?.multi_holder || staffAdvanceMissing.some((g) => !g.holder);
+    const staffAdvanceMissingBox = staffAdvanceMissingCount > 0 && (
+        <details
+            open={staffAdvanceMissingCount <= 6}
+            className="group mt-3 w-full rounded-xl border border-amber-200 bg-amber-50 p-3 text-left text-xs sm:w-[30rem] sm:ml-auto"
+        >
+            <summary className="flex cursor-pointer list-none items-center gap-2 font-bold text-amber-800 [&::-webkit-details-marker]:hidden">
+                <FaExclamationTriangle className="shrink-0 text-amber-500" aria-hidden="true" />
+                <span className="flex-1">{staffAdvance.blocker}</span>
+                <FaChevronDown className="shrink-0 text-amber-600 transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="mt-3 space-y-3">
+                {staffAdvanceMissing.map((group, i) => (
+                    <div key={i}>
+                        {staffAdvanceGroupTitles && (
+                            <p className="mb-1.5 font-semibold text-neutral-800">
+                                {group.holder || 'Documentos do processo'}
+                                {group.holder && group.name && <span className="font-normal text-neutral-600"> · {group.name}</span>}
+                            </p>
+                        )}
+                        <ul className="flex flex-wrap gap-1.5">
+                            {group.documents.map((doc, j) => (
+                                <li key={j} className="rounded-full border border-amber-200 bg-white px-2.5 py-1 text-neutral-800">{doc}</li>
+                            ))}
+                        </ul>
+                    </div>
+                ))}
+            </div>
+            <p className="mt-3 border-t border-amber-200 pt-2 text-neutral-600">
+                {staffAdvanceMissingCount === 1 ? 'Carrega-o' : 'Carrega-os'} em «Outros Documentos» com a categoria certa: sem categoria, o ficheiro não conta.
             </p>
-            {staffAdvanceMissing.length > 3 && (
-                <details className="mt-1 text-neutral-700">
-                    <summary className="cursor-pointer font-semibold text-amber-700 hover:underline">
-                        Ver os {staffAdvanceMissing.length} documentos em falta
-                    </summary>
-                    <ul className="mt-1 space-y-0.5">
-                        {staffAdvanceMissing.map((label, i) => (
-                            <li key={i}>• {label}</li>
-                        ))}
-                    </ul>
-                </details>
-            )}
-        </div>
+        </details>
     );
+    const staffAdvanceNote = staffAdvance && (staffAdvanceMissingBox || (
+        <p className={`mt-2 text-xs text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-neutral-600'}`}>
+            {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
+        </p>
+    ));
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm">

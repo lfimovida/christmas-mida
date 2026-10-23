@@ -606,7 +606,8 @@ class FundingDocumentRequestService
      * requisitados", or the financing type asks for no documents. Otherwise
      * returns ['blocker' => ?string]: null means the action can run; a string
      * is the reason it cannot yet, worded for the credit manager. When the
-     * reason is missing documents, 'missing' carries every label.
+     * reason is missing documents, 'missing' lists them grouped by holder and
+     * 'multi_holder' says whether the groups need their holder headings.
      *
      * LF-1516 — a missing required document is a blocker, not "not on offer":
      * hiding the button there left a credit manager who had filed everything
@@ -636,12 +637,20 @@ class FundingDocumentRequestService
 
         // LF-1516 — slots with no file at all, the client's uploads still
         // waiting for his "Submeter" included: those are not asked for again
-        // here, the next check covers them. The full list travels with the
-        // blocker because the panel hides empty categories before the client
-        // submits, so «e mais N» would otherwise point at nothing on screen.
-        $missing = array_column($proposal->fundingMissingDocumentSlots(false), 'label');
+        // here, the next check covers them. The list travels with the blocker,
+        // grouped by holder, because the panel hides empty categories before
+        // the client submits — the note is the only place that names them.
+        $missing = $proposal->fundingMissingDocumentSlots(false);
         if ($missing !== []) {
-            return ['blocker' => self::missingDocumentsBlocker($missing), 'missing' => $missing];
+            return [
+                'blocker' => count($missing) === 1
+                    ? 'Falta 1 documento obrigatório para avançar.'
+                    : 'Faltam ' . count($missing) . ' documentos obrigatórios para avançar.',
+                'missing' => self::missingDocumentsByHolder($proposal, $missing),
+                // Whose documents they are has to show on any process with more
+                // than one holder, even when only one of them still owes some.
+                'multi_holder' => $proposal->proposalDetails->accountHolders()->count() > 1,
+            ];
         }
 
         return ['blocker' => self::staffAdvanceBlocker($proposal)];
@@ -675,29 +684,34 @@ class FundingDocumentRequestService
     }
 
     /**
-     * LF-1516 — what is still missing, in the reminder email's labels: up to
-     * three named, the rest counted (L&F, 23/10/2026); the panel expands the
-     * full list from 'missing'. The last sentence covers the likeliest way of
-     * believing everything was filed: an upload to «Outros Documentos» with no
-     * category fills no slot.
+     * LF-1516 — the missing slots grouped the way the credit manager files
+     * them: one group per holder, in the panel's order and with its label
+     * («1º Titular», «Sócio-gerente 2»), then the documents shared by the
+     * process (holder null). Titles without the holder suffix — the group
+     * already says whose they are.
      *
-     * @param  list<string>  $labels
+     * @return list<array{holder: ?string, name: ?string, documents: list<string>}>
      */
-    private static function missingDocumentsBlocker(array $labels): string
+    private static function missingDocumentsByHolder(Proposal $proposal, array $missing): array
     {
-        $shown = array_slice($labels, 0, 3);
-        $rest = count($labels) - count($shown);
+        $proposal->loadProposalDetails();
+        $labels = \App\Support\HolderLabel::map($proposal->proposalDetails, 'title');
 
-        if ($rest > 0) {
-            $list = implode(', ', $shown) . ' e mais ' . $rest;
-        } elseif (count($shown) > 1) {
-            $list = implode(', ', array_slice($shown, 0, -1)) . ' e ' . end($shown);
-        } else {
-            $list = $shown[0];
+        $groups = [];
+        foreach (array_keys($labels) as $holderId) {
+            $groups[$holderId] = ['holder' => $labels[$holderId], 'name' => null, 'documents' => []];
+        }
+        $groups['shared'] = ['holder' => null, 'name' => null, 'documents' => []];
+
+        foreach ($missing as $slot) {
+            $key = $slot['account_holder_id'] && isset($groups[$slot['account_holder_id']])
+                ? $slot['account_holder_id']
+                : 'shared';
+            $groups[$key]['name'] ??= $slot['holder_name'] ? trim((string) $slot['holder_name']) : null;
+            $groups[$key]['documents'][] = $slot['title'];
         }
 
-        return (count($labels) === 1 ? 'Falta: ' : 'Faltam: ') . $list . '. '
-            . 'Um ficheiro em «Outros Documentos» só conta se escolheres a categoria.';
+        return array_values(array_filter($groups, fn ($group) => $group['documents'] !== []));
     }
 
     /**

@@ -36,8 +36,6 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
 
     private User $creditManager;
 
-    private const UNCATEGORISED_HINT = 'Um ficheiro em «Outros Documentos» só conta se escolheres a categoria.';
-
     protected function setUp(): void
     {
         parent::setUp();
@@ -296,7 +294,7 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
 
     // The action used to vanish here (null), and the credit manager who had
     // filed everything she had could not tell why. It now stays on screen,
-    // disabled, naming what is still missing.
+    // disabled, with what is still missing grouped by holder.
 
     public function test_blocked_while_a_required_document_is_missing(): void
     {
@@ -304,51 +302,82 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         $this->giveIdentityCc($proposal);
         $this->staffFillsTheRest($proposal, skipTitle: 'Extratos bancários');
 
-        $this->assertSame(
-            ['blocker' => 'Falta: Extratos bancários. ' . self::UNCATEGORISED_HINT, 'missing' => ['Extratos bancários']],
-            FundingDocumentRequestService::staffAdvanceState($proposal)
-        );
+        $this->assertSame([
+            'blocker' => 'Falta 1 documento obrigatório para avançar.',
+            'missing' => [['holder' => '1º Titular', 'name' => 'João Silva', 'documents' => ['Extratos bancários']]],
+            'multi_holder' => false,
+        ], FundingDocumentRequestService::staffAdvanceState($proposal));
 
-        $this->advance($proposal)->assertSessionHasErrors(['docs_validate' => 'Falta: Extratos bancários. ' . self::UNCATEGORISED_HINT]);
+        $this->advance($proposal)->assertSessionHasErrors(['docs_validate' => 'Falta 1 documento obrigatório para avançar.']);
         $proposal = $proposal->fresh();
         $this->assertSame('Documentos requisitados', $proposal->stage);
         $this->assertNull($proposal->docs_submitted_at);
     }
 
-    public function test_a_process_with_nothing_delivered_lists_three_and_counts_the_rest(): void
+    public function test_a_process_with_nothing_delivered_lists_every_document(): void
     {
         $proposal = $this->makeProcess();
 
-        $labels = array_column($proposal->fundingMissingDocumentSlots(true), 'label');
-        $this->assertGreaterThan(3, count($labels), 'the fixture must owe more than three documents');
-        $this->assertSame('Cartão de Cidadão', $labels[0], 'a missing CC is listed with the rest');
-
+        $titles = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+            ->where('is_required', true)->orderBy('order')->pluck('title')->all();
         $state = FundingDocumentRequestService::staffAdvanceState($proposal);
-        $this->assertSame(
-            'Faltam: ' . implode(', ', array_slice($labels, 0, 3)) . ' e mais ' . (count($labels) - 3) . '. ' . self::UNCATEGORISED_HINT,
-            $state['blocker']
-        );
-        // The panel hides empty categories before submission: the rest of the
-        // list has to come with the blocker.
-        $this->assertSame($labels, $state['missing']);
+
+        $this->assertSame('Faltam ' . count($titles) . ' documentos obrigatórios para avançar.', $state['blocker']);
+        // The panel hides empty categories before submission: the whole list
+        // has to come with the blocker, a missing CC included.
+        $this->assertSame($titles, $state['missing'][0]['documents']);
+        $this->assertSame('Cartão de Cidadão', $state['missing'][0]['documents'][0]);
     }
 
-    public function test_two_or_three_missing_are_all_named(): void
+    public function test_two_holders_get_one_group_each_in_the_panels_order(): void
     {
-        $proposal = $this->makeProcess();
+        $proposal = $this->makeProcess(secondHolder: true);
         $this->giveIdentityCc($proposal);
-        FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
-            ->where('is_required', true)
-            ->whereNotIn('title', ['Cartão de Cidadão', 'Extratos bancários', 'Recibos de vencimento'])
-            ->get()
-            ->each(fn ($req) => $this->slotUpload($proposal, $req, $this->creditManager->id));
+        $this->staffFillsTheRest($proposal, skipTitle: 'Extratos bancários');
+        // The 2nd holder has only her CC on file.
+        $this->giveIdentityCc($proposal, secondHolder: true);
 
-        $labels = array_column($proposal->fundingMissingDocumentSlots(true), 'label');
-        $this->assertCount(2, $labels);
-        $this->assertSame(
-            'Faltam: ' . $labels[0] . ' e ' . $labels[1] . '. ' . self::UNCATEGORISED_HINT,
-            FundingDocumentRequestService::staffAdvanceState($proposal)['blocker']
-        );
+        $state = FundingDocumentRequestService::staffAdvanceState($proposal->fresh());
+        $marta = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+            ->where('is_required', true)->where('title', '!=', 'Cartão de Cidadão')
+            ->orderBy('order')->pluck('title')->all();
+
+        $this->assertSame('Faltam ' . (1 + count($marta)) . ' documentos obrigatórios para avançar.', $state['blocker']);
+        $this->assertSame([
+            ['holder' => '1º Titular', 'name' => 'João Silva', 'documents' => ['Extratos bancários']],
+            ['holder' => '2º Titular', 'name' => 'Marta Silva', 'documents' => $marta],
+        ], $state['missing']);
+    }
+
+    public function test_managing_partners_are_grouped_and_shared_documents_come_last(): void
+    {
+        // «Crédito Empresarial»: every holder is a managing partner, and the
+        // company's own papers are shared by the process (no holder).
+        $type = 'Crédito Empresarial';
+        \App\Support\FundingDocumentsMode::setMode($type, 'own');
+        foreach ([
+            ['Cartão de Cidadão', true, FundingRequiredDocument::KIND_CC],
+            ['Declaração de IRS', true, null],
+            ['Certidão Permanente da empresa', false, null],
+        ] as $order => [$title, $perHolder, $kind]) {
+            (new FundingRequiredDocument())->forceFill([
+                'financing_type' => $type, 'title' => $title, 'is_per_holder' => $perHolder,
+                'is_required' => true, 'order' => $order, 'kind' => $kind,
+            ])->save();
+        }
+        $proposal = $this->makeProcess(financingType: $type, secondHolder: true);
+        $this->giveIdentityCc($proposal);
+        $this->giveIdentityCc($proposal, secondHolder: true);
+        $irs = FundingRequiredDocument::where('financing_type', $type)->where('title', 'Declaração de IRS')->firstOrFail();
+        $this->slotUpload($proposal, $irs, $this->creditManager->id);
+
+        $state = FundingDocumentRequestService::staffAdvanceState($proposal->fresh());
+
+        $this->assertSame('Faltam 2 documentos obrigatórios para avançar.', $state['blocker']);
+        $this->assertSame([
+            ['holder' => 'Sócio-gerente 2', 'name' => 'Marta Silva', 'documents' => ['Declaração de IRS']],
+            ['holder' => null, 'name' => null, 'documents' => ['Certidão Permanente da empresa']],
+        ], $state['missing']);
     }
 
     public function test_a_file_in_outros_documentos_without_a_category_fills_nothing(): void
@@ -367,8 +396,8 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         ])->save();
 
         $this->assertSame(
-            'Falta: Extratos bancários. ' . self::UNCATEGORISED_HINT,
-            FundingDocumentRequestService::staffAdvanceState($proposal)['blocker']
+            [['holder' => '1º Titular', 'name' => 'João Silva', 'documents' => ['Extratos bancários']]],
+            FundingDocumentRequestService::staffAdvanceState($proposal)['missing']
         );
     }
 
@@ -400,9 +429,8 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         $this->slotUpload($proposal, $this->requirement('Extratos bancários'), createdBy: null, submitted: false);
 
         $state = FundingDocumentRequestService::staffAdvanceState($proposal);
-        $this->assertStringStartsWith('Faltam: ', (string) $state['blocker']);
-        $this->assertNotContains('Extratos bancários', $state['missing']);
-        $this->assertCount(2, $state['missing']);
+        $this->assertSame('Faltam 2 documentos obrigatórios para avançar.', $state['blocker']);
+        $this->assertSame(['Recibos de vencimento', 'Declaração de efetividade'], $state['missing'][0]['documents']);
     }
 
     public function test_the_detail_page_hands_the_disabled_action_to_the_panel(): void
@@ -414,10 +442,9 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         $this->actingAs($this->creditManager)
             ->get("/processos/detalhe/{$proposal->id}")
             ->assertOk()
-            ->assertInertia(fn ($page) => $page->where(
-                'proposal.docsRequest.staff_advance.blocker',
-                'Falta: Extratos bancários. ' . self::UNCATEGORISED_HINT
-            ));
+            ->assertInertia(fn ($page) => $page
+                ->where('proposal.docsRequest.staff_advance.blocker', 'Falta 1 documento obrigatório para avançar.')
+                ->where('proposal.docsRequest.staff_advance.missing.0.documents', ['Extratos bancários']));
     }
 
     public function test_still_not_on_offer_outside_documentos_requisitados(): void
@@ -561,11 +588,14 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         // Da 2.ª titular falta só um documento: os recibos de vencimento.
         $this->staffFillsTheRest($proposal, skipTitle: 'Recibos de vencimento', secondHolder: true);
 
-        // Two holders owe the same types, so the holder is named (LF-1516).
+        // LF-1516: the document sits under the holder who owes it, and the
+        // heading stays although she is the only one still owing anything.
+        $state = FundingDocumentRequestService::staffAdvanceState($proposal->fresh());
         $this->assertSame(
-            'Falta: Recibos de vencimento — Marta Silva. ' . self::UNCATEGORISED_HINT,
-            FundingDocumentRequestService::staffAdvanceState($proposal->fresh())['blocker']
+            [['holder' => '2º Titular', 'name' => 'Marta Silva', 'documents' => ['Recibos de vencimento']]],
+            $state['missing']
         );
+        $this->assertTrue($state['multi_holder']);
         $this->advance($proposal)->assertSessionHasErrors('docs_validate');
         $this->assertNull($proposal->fresh()->docs_approved_at);
 
@@ -591,8 +621,8 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         $this->staffFillsTheRest($proposal, skipTitle: 'Certidão de Domicílio Fiscal – AT', financingType: $type);
 
         $this->assertSame(
-            'Falta: Certidão de Domicílio Fiscal – AT. ' . self::UNCATEGORISED_HINT,
-            FundingDocumentRequestService::staffAdvanceState($proposal->fresh())['blocker']
+            ['Certidão de Domicílio Fiscal – AT'],
+            FundingDocumentRequestService::staffAdvanceState($proposal->fresh())['missing'][0]['documents']
         );
         $this->advance($proposal)->assertSessionHasErrors('docs_validate');
         $this->assertNull($proposal->fresh()->docs_approved_at);
