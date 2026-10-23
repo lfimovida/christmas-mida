@@ -325,6 +325,60 @@ class BankRenameKeepsHistoryTest extends TestCase
         Carbon::setTestNow();
     }
 
+    /** Rename through Bancos Mutuantes, the way the GC does it. */
+    private function renameInRegistry(BankContact $bank, string $newName): void
+    {
+        $this->actingAs($this->creditManager)
+            ->patch(route('bancos-mutuantes.update', $bank), ['bank_name' => $newName, 'email' => $bank->email])
+            ->assertRedirect(route('bancos-mutuantes.index'));
+    }
+
+    /**
+     * A bank later created under the OLD name must not inherit the reply of the
+     * bank that was renamed — that bank already answered and stays quiet.
+     */
+    public function test_a_new_bank_under_the_old_name_does_not_take_the_renamed_banks_reply(): void
+    {
+        Carbon::setTestNow(Carbon::parse('next tuesday')->setTime(9, 30));
+        $bank = $this->bank('CA', 'gestor@ca-teste.pt');
+        $proposal = $this->makeProcess();
+        $this->armReminders($proposal);
+        $this->logOldSend($proposal, $bank);
+        ProposalBankResponse::create(['proposal_id' => $proposal->id, 'bank_name' => 'CA', 'responded_at' => now()->subDay()]);
+
+        $this->renameInRegistry($bank, 'Crédito Agrícola');
+        BankContact::create(['bank_name' => 'CA', 'email' => 'outro@outro-teste.pt']);
+
+        Mail::fake();
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+        Mail::assertNothingSent();
+
+        $props = $this->detailProps($proposal->fresh());
+        $this->assertTrue($props['bankResponses']['Crédito Agrícola']['responded'] ?? false);
+        $this->assertArrayNotHasKey('CA', $props['bankResponses']);
+
+        Carbon::setTestNow();
+    }
+
+    /** The manager contact the GC set on THIS process follows the rename too. */
+    public function test_renaming_keeps_the_process_own_bank_manager_in_the_grid(): void
+    {
+        $bank = $this->bank('CA', 'geral@ca-teste.pt');
+        $proposal = $this->makeProcess();
+        \App\Models\ProposalBankManager::create([
+            'proposal_id' => $proposal->id,
+            'bank_name'   => 'CA',
+            'gestor_nome' => 'Gestora do Processo',
+            'email'       => 'gestora.processo@ca-teste.pt',
+        ]);
+
+        $this->renameInRegistry($bank, 'Crédito Agrícola');
+
+        $contact = collect($this->detailProps($proposal->fresh())['bankContacts'])->firstWhere('bank_name', 'Crédito Agrícola');
+        $this->assertSame('gestora.processo@ca-teste.pt', $contact['email']);
+        $this->assertSame('Gestora do Processo', $contact['gestor_nome']);
+    }
+
     public function test_the_backfill_links_existing_rows_by_name_and_is_idempotent(): void
     {
         $bpi = $this->bank('BPI');
