@@ -346,6 +346,7 @@
                 "canManageMidaVisualAssets": false
             },
             "routes": [
+                "dashboard",
                 "simulate",
                 "simulations.index",
                 "leads.index",
