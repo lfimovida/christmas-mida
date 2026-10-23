@@ -470,6 +470,41 @@ class MailCircuitBreakerTest extends TestCase
     }
 
     /**
+     * An \Error in the managed copy (not a mail failure: a bug) must not take
+     * the LF-332 bell down with it — both run in the same after-response job.
+     */
+    public function test_an_error_in_the_managed_copy_still_delivers_the_owner_bell(): void
+    {
+        $this->seedType('process_note_added', ['recipient_type' => 'roles', 'recipient_roles' => ['CreditManager'], 'user_related_field' => null]);
+        $proposal = $this->makeProposal('Documentos Aprovados');
+        $gc = User::factory()->create();
+        $gc->assignRole('CreditManager');
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $proposal->forceFill(['creator_id' => $gc->id, 'assigned_id' => $gc->id])->save();
+
+        // Only after the response: the request itself also reads the type (isEnabled).
+        $responded = false;
+        Event::listen(RequestHandled::class, function () use (&$responded) {
+            $responded = true;
+        });
+        Event::listen('eloquent.retrieved: ' . EmailNotificationType::class, function () use (&$responded) {
+            if ($responded) {
+                throw new \Error('bug in the managed copy');
+            }
+        });
+
+        $this->actingAs($ceo)
+            ->postJson(route('process.add-note', ['id' => $proposal->id]), ['note' => 'Nota interna.'])
+            ->assertOk();
+
+        $this->assertSame(1, \App\Models\ProcessNote::where('proposal_id', $proposal->id)->count());
+        $this->assertSame(0, $this->transport->calls);
+        $this->assertSame(1, $gc->notifications()->count(), 'o sino LF-332 do responsável chegou');
+        $this->assertSame(\App\Notifications\ProcessNoteSiteAlertNotification::class, $gc->notifications()->first()->type);
+    }
+
+    /**
      * Os terminating() acumulam-se num processo que serve vários pedidos: o
      * aviso de um pedido não pode voltar a sair no terminate do seguinte.
      */

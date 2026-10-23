@@ -7438,7 +7438,8 @@ class ProcessManagementController extends Controller
                     null,
                     $authorId
                 );
-            } catch (\Exception $e) {
+            } catch (\Throwable $e) {
+                // Throwable, not Exception: an \Error here must not skip the LF-332 bell that runs next.
                 Log::warning('Failed to send process note added notification: ' . $e->getMessage());
             }
         };
