@@ -154,9 +154,11 @@ class RgpdConsentWithdrawalService
                 return;
             }
 
-            // A failed MIDA cleanup must remain retryable even when consent rows
-            // use MyISAM and rejected_at would survive a transaction rollback.
-            self::purgeMidaMessages($proposal, $consent);
+            // Accept revocation independently of slow MIDA readers. The durable
+            // ID-only plan survives rollback/MyISAM and physical cleanup retries.
+            if ($proposal) {
+                app(\App\Services\Mida\MidaFragmentStore::class)->beginWithdrawal((int) $proposal->id, self::midaPurgePlan($proposal));
+            }
             self::markConsentRejected($consent, $request);
             // First, while the emails are still readable: the two steps below
             // replace them with placeholders, and marketing_consents is keyed
@@ -191,6 +193,13 @@ class RgpdConsentWithdrawalService
             // cada tentativa (acima), por isso repetir a transação inteira é seguro.
             // Os apagamentos no disco não voltam com o rollback: ver o corpo do PR.
         }, 3);
+
+        // Usually the withdrawal transaction has committed here. An enclosing
+        // transaction may still exist: early physical cleanup is fail-closed,
+        // but the store clears its durable plan only after the real commit.
+        if ($proposal) {
+            app(\App\Services\Mida\MidaFragmentStore::class)->retryWithdrawalPurge((int) $proposal->id);
+        }
 
         if ($alreadyWithdrawn) {
             return self::RESULT_ALREADY_WITHDRAWN;
@@ -940,7 +949,8 @@ class RgpdConsentWithdrawalService
                     || $derived->contains(fn ($title) => $title[0] === $chat->id && $title[1] === $chat->title))->pluck('id');
 
             return ['message_ids' => $ids->map(fn ($id) => (int) $id)->all(), 'title_ids' => $titles->map(fn ($id) => (int) $id)->all(),
-                'memory_ids' => $memoryIds->map(fn ($id) => (int) $id)->all(), 'lead_ids' => array_map('intval', $leadIds)];
+                'memory_ids' => $memoryIds->map(fn ($id) => (int) $id)->all(), 'lead_ids' => array_map('intval', $leadIds)]
+                + app(\App\Services\Mida\MidaToolEvidence::class)->argumentPurgePlan(array_merge($numbers, $names));
         });
     }
 
@@ -951,6 +961,7 @@ class RgpdConsentWithdrawalService
             $store = app(\App\Services\Mida\MidaFragmentStore::class);
             $store->purge($proposalId, false, $keepErasure);
             $store->purgeLeadEvidence($plan['message_ids'], $plan['lead_ids'] ?? []);
+            app(\App\Services\Mida\MidaToolEvidence::class)->purgeArguments($plan['argument_message_ids'] ?? [], $plan['argument_receipts'] ?? []);
             $memoryIds = $plan['memory_ids'];
             if ($memoryIds !== []) {
                 $store->mutateMemories($memoryIds, fn () => DB::table('mida_memories')->whereIn('id', $memoryIds)->delete());

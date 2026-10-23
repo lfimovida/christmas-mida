@@ -27,8 +27,51 @@ de visibilidade. Histórico opaco e memórias sem lifecycle comprovado ficam
 ocultos e fora de prompts; os bytes não são eliminados globalmente. Títulos de
 conversas privadas/opacas são apresentados genericamente. Na resposta TalkBawt
 de 21/10, a quarentena foi aceite, com a mesma retenção das conversas e sem prazo
-separado mais longo. O repositório não define uma janela em dias para conversas;
-este patch não inventa uma nem considera a mera ocultação eliminação física.
+separado mais longo. A decisão de 22/10 fixa **90 dias por omissão**, depois dos
+quais a limpeza é automática. `MIDA_CONVERSATION_RETENTION_DAYS` mantém a configuração
+explícita existente; valores inválidos são recusados, sem coerção. O comando
+`mida:prune-private-history --dry-run` conta sem eliminar nem revogar memórias.
+Sem `--dry-run`, o scheduler preparado executa-o diariamente às 03:30 de Lisboa,
+mesmo com a interface MIDA desligada. Esta alteração não faz deploy nem ativa um
+scheduler em produção. A retenção conta a atividade
+mais recente da conversa (timestamps da conversa e criação das mensagens). A decisão
+definitiva de 23/10 usa, para a quarentena de memórias, a última alteração real do
+conteúdo. `mida_memories.retention_started_at` é um `DATETIME` UTC independente,
+inicializado na criação e renovado quando mudam chave, valor
+ou dono. Uma substituição legítima reinicia os 90 dias. Triggers MySQL/MariaDB cobrem
+Eloquent, Query Builder e escritores antigos; uma atualização operacional conserva
+o relógio, incluindo alteração isolada de `source` (proveniência). `markUsed()`,
+`last_used_at`, leituras e `updated_at` genérico não iniciam
+nem prolongam a quarentena.
+Não existe uma coluna de conversa de origem na memória; referências `memory_ids`
+nas mensagens comprovam utilização, não criação. Não se inventa uma origem a partir
+delas. Preferências com lifecycle validado ativo conservam remember/forget/eviction;
+histórico e derivados ligados à conversa acompanham a atividade da conversa.
+O limite é inclusivo: exatamente 90 dias é elegível, menos de 90 dias é preservado.
+O cutoff subtrai 90 dias de calendário no fuso configurado da aplicação; a comparação
+com o relógio das memórias converte esse instante para UTC. Os timestamps existentes
+das conversas continuam interpretados no fuso da aplicação. Datas ausentes, zero,
+inválidas ou ambíguas na hora repetida de DST das conversas são preservadas e
+reportadas por IDs técnicos/contagens, sem valores ou conteúdo. O relógio UTC das
+memórias não tem ambiguidade DST. Datas inválidas nele também são preservadas e
+reportadas, sem fallback para `updated_at` ou `created_at`.
+
+No legado, os timestamps genéricos não permitem provar a última alteração do
+conteúdo: `updated_at` também foi renovado por utilização, e `created_at` pode
+anteceder substituições. A migration `2026_10_23_100000` persiste uma única referência
+UTC de deploy em `mida_memory_retention_state.deployed_at`, preenche apenas relógios
+ausentes e preserva referências independentes já existentes. Todas as linhas sem
+essa prova recebem o mesmo início conservador do deploy; não se inventam datas
+históricas. Reexecução ou recuperação de uma migration interrompida reutiliza a
+referência persistida. Não altera conteúdo, timestamps genéricos ou histórico, nem
+elimina linhas. O comando diário nunca preenche ou renova esse relógio. Schema,
+triggers ou marcador `ready` incompletos impedem qualquer eliminação pelo comando.
+Eliminar explicitamente uma conversa mantém o hook conservador existente: elimina toda
+a quarentena do seu dono. A expiração automática não usa esse hook para apagar memórias
+jovens: aplica a cada memória a sua data própria. Revogações já persistidas após uma
+falha de DELETE são novamente elegíveis para retry; não são confundidas com preferências
+ativas. Os locks de dono, rechecagem e revogação antes da mutação permanecem.
+Antes de integrar, #643 deve entrar primeiro, preservando os seus hunks de fingerprints.
 
 O accessor recarrega conteúdo/metadados atuais: um model antigo ou preparado
 não restitui bytes após expurgo. `readMessages($messages, $callback, $owner)`
@@ -63,7 +106,15 @@ plano RGPD através do seu id original.
 
 Os argumentos necessários a essas leituras são cifrados nos metadados da própria
 mensagem, com a mesma retenção. Argumentos gerados a partir de um processo herdam
-as suas origens e são removidos no expurgo. Revogar uma memória também remove os
+as suas origens e são removidos no expurgo. Uma pesquisa que não encontrou um
+processo pode ainda conter o seu número ou o nome completo do titular nos
+argumentos cifrados. O plano RGPD descobre esses recibos sem origem ancorada antes
+da anonimização, guarda apenas IDs e hashes do ciphertext, revoga-os e apaga o
+ciphertext e os fragmentos dependentes no retry. Os hashes de revogação permanecem
+em `mida_process_lifecycles.revoked_receipts` depois de limpar o plano: um turno
+antigo não pode reutilizar um recibo de pesquisa vazia cujo resultado não mudou.
+São hashes do ciphertext aleatório, nunca do nome ou texto da pesquisa.
+Fragmentos independentes sobrevivem. Revogar uma memória também remove os
 argumentos recuperáveis dos fragmentos que a utilizaram. Metadados das linhas
 independentes contêm apenas identificadores e hash, sem cópia do conteúdo.
 
@@ -103,23 +154,26 @@ excluído das tools de negócio.
 | `mida_messages.content_format` | Indicador técnico `legacy/fragments`; acompanha a retenção da mensagem. Não contém texto pessoal. |
 | `mida_process_lifecycles` | Fence durável por id de processo: versão, revogação e timestamps, sem conteúdo de clientes. Mantém-se após hard-delete para recusar escritores antigos; não é reconstruído a partir de históricos. |
 | `mida_memory_lifecycles` | Fence durável por id de memória: versão, revogação e timestamps, sem cópia da chave/valor. Mantém-se após eliminação/expurgo/eviction para invalidar prompts e históricos antigos. |
-| Memórias privadas (`mida_memories`, tabela existente) | Reutiliza o isolamento e limites existentes. Forget, substituição e eviction invalidam derivados. O expurgo reutiliza a pesquisa legada por número e, para os donos de conversas do processo, nome completo dos titulares. Não se cria prazo novo. |
+| Memórias privadas (`mida_memories`, tabela existente) | Preferências validadas mantêm remember/forget/eviction. Quarentena sem lifecycle ativo usa 90 dias por omissão desde `retention_started_at`, incluindo donos sem conversas. Uso e timestamps operacionais não renovam o prazo. |
+| `mida_memory_retention_state` | Singleton técnico com origem UTC de deploy e conclusão da migration; sem referências a pessoas nem conteúdo de memórias. Persiste em rollback para impedir reinício do prazo legado. |
 
 Todas as tabelas novas e as colunas textuais novas estão classificadas no
 `RgpdRetentionInventoryTest`. Os lifecycles são estados atuais, não um histórico
 ilimitado de revisões/eventos. Ids técnicos continuam potencialmente relacionáveis
 com outros registos; ausência de texto pessoal não equivale a anonimização legal.
 
-**Decisão de produto/RGPD pendente:** definir eventual janela máxima de
-conversas/memórias e condições de compactação dos tombstones. A V1 herda a
-retenção por lifecycle existente e conserva os fences necessários à proteção
-anti-resurrection. Não há prazo fundamentado no repositório que permita eliminar
+**Política aprovada pelo André (mensagens TalkBawt #23 e #28):** 90 dias por omissão;
+quarentena de memórias desde a última alteração real do conteúdo, com origem de
+deploy persistida uma única vez para legado incerto. A implementação local não
+significa ativação em produção. Validar primeiro o `--dry-run` no ambiente autorizado,
+seguindo a [checklist de deploy](mida-retention90-deploy.md). A compactação dos tombstones é uma decisão
+separada. Não há prazo fundamentado no repositório que permita eliminar
 os fences automaticamente. Uma política futura não pode remover fences enquanto
 existirem escritores, históricos ou reconstruções que dependam deles.
 
 ## MyISAM, falhas e recuperação
 
-A migration cria as três tabelas novas em InnoDB, sem qualquer foreign key para
+A migration de lifecycle cria as três tabelas em InnoDB, sem qualquer foreign key para
 ou de tabelas `mida_*`. Os registos legados podem continuar em MyISAM; limpeza,
 links e índices são tratados explicitamente pela aplicação.
 
@@ -142,14 +196,36 @@ a repetição substitui o conjunto anterior, incluindo posições e links excede
 Uma falha não deixa conteúdo
 privado sem representação nem ligação de descoberta. O expurgo grava primeiro o
 fence e mantém as ligações até terminar também a limpeza de memórias/títulos
-legados. A rejeição do consentimento só é gravada depois do expurgo MIDA, para
-permitir repetir uma falha MIDA mesmo com consentimentos MyISAM.
+legados. Na retirada de consentimento, um plano `kind=consent_withdrawal` e a
+revogação monotónica são publicados na conexão independente sem esperar pelos
+named locks MIDA. A rejeição e os restantes expurgos deixam de depender desses
+locks. Depois da transação tenta-se a limpeza MIDA; uma falha temporária não
+propaga um HTTP 500 nem desfaz a retirada aceite.
 
 Se a limpeza falhar, os fences ocultam imediatamente os derivados associados;
-a operação falha e deve ser repetida após resolver a causa técnica. Ocultar não
-substitui apagar os bytes: confirmar a limpeza física na repetição. Não existe
-um worker automático de recuperação nesta V1. Não se promete atomicidade global
-dos restantes artefactos RGPD MyISAM.
+o plano persiste para retry. `mida:retry-withdrawal-purges --limit=25` corre a cada
+minuto no scheduler existente, independentemente da flag MIDA; dispensa um novo
+queue worker. Tentativas ficam ordenadas pela última tentativa persistida para
+não bloquear processos posteriores. Só um cleanup completo e commitado pode
+limpar o plano por comparação de versão/token; a revogação permanece. Um rollback
+antigo de hard-delete nunca reativa uma retirada posterior. Ocultar não substitui
+apagar os bytes: confirmar a limpeza física no retry. Não se promete atomicidade
+global dos restantes artefactos RGPD MyISAM.
+
+A publicação da revogação pode ocorrer enquanto uma leitura detém o lock do dono.
+Lotes verificam o epoch antes da captura e depois da materialização; descartam
+resultados se mudou, sem repetir callbacks. A emissão usa uma releitura atual
+imediatamente antes da entrega. Bytes já entregues ou uma unidade já em emissão
+não podem ser retirados retroativamente. Leituras de fragments/metadados usam
+current reads para não recuperar conteúdo antigo depois de o plano ser limpo.
+
+A migration de `pending_erasure` tem guards de tabela/coluna e recusa rollback
+com planos pendentes. A migration de `revoked_receipts` também é idempotente e
+recusa eliminar tombstones existentes; rollback preferido conserva estes fences.
+O `ALTER mida_messages` da migration anterior pode copiar e
+bloquear uma tabela MyISAM: verificar engine/tamanho, drenar MIDA e reservar janela
+operacional antes de a aplicar. Não se convertem tabelas legadas automaticamente
+nem se promete eliminar esse bloqueio com um guard de PHP.
 
 `ProcessErasureService::collectFor()` suspende agora a fonte antes de apagar
 titulares/details. A versão revogada e `pending_erasure` são duráveis numa
@@ -227,21 +303,27 @@ reutilizam payloads sanitizados do processo; F01 não introduz novos sinos/push.
 
 ## Operação, validação e rollback
 
-Aplicar a migration antes de servir o código novo. Avaliar em DEV o tempo/locking
+Integrar obrigatoriamente #643 antes de #589. Aplicar as migrations antes de servir o código novo. Avaliar em DEV o tempo/locking
 do ALTER em `mida_messages` e disponibilidade de GET_LOCK/ligação independente.
 Não habilitar MIDA em staging se estiver desativada. Validação automatizada usa
 MySQL isolado com fontes sintéticas e provider/transporte fakes; validação DEV
 com provider real e motores da instalação continua separada.
 
-Rollback preferido: desativar MIDA e manter migration/fences, depois corrigir em
+Rollback preferido: suspender a purga temporal, desativar MIDA e manter schema,
+relógios e fences, depois corrigir em
 frente. Para rollback de schema, parar e drenar todos os pedidos/workers MIDA;
 `down()` recompõe apenas conteúdo ainda válido antes de remover as tabelas. Não
 restaurar dumps com dados expurgados nem remover fences com pedidos em curso.
 Voltar ao código anterior perde as garantias F01; requer avaliação explícita.
+O `down()` do relógio de retenção recusa, enquanto existirem memórias, remover as origens persistidas e os
+triggers. Não executar o comando antigo de retenção num rollback: usa timestamps
+genéricos. O procedimento específico está na [checklist de deploy](mida-retention90-deploy.md).
 
 LF-100455 (#561) e Email Context V1 pertencem a PRs independentes, após as duas
 revisões adversariais do SHA exato da F01 e resolução dos bloqueios relevantes.
 
-As rondas [2](mida-f01-opus-round-2.md) e [3](mida-f01-opus-round-3.md) são
-evidência histórica. Estado atual, decisões e testes:
-[revisão de 22/10](mida-f01-review-2026-10-22.md).
+As rondas [2](mida-f01-opus-round-2.md), [3](mida-f01-opus-round-3.md) e a
+[primeira revisão de 22/10](mida-f01-review-2026-10-22.md) são evidência histórica.
+Não validam automaticamente a continuação adversarial posterior a `e25041dc5`.
+Os resultados dessa continuação acompanham o handoff de revisão/cartão. A checklist
+de retenção documenta os passos operacionais preparados, sem afirmar que foram executados.

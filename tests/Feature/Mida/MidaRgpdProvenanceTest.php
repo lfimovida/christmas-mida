@@ -73,26 +73,47 @@ class MidaRgpdProvenanceTest extends TestCase
             // Force cleanup to fail after the independent revocation has committed.
             DB::statement('CREATE TEMPORARY TABLE mida_message_fragments (id BIGINT PRIMARY KEY) ENGINE=MyISAM');
             try {
-                try {
-                    \App\Services\RgpdConsentWithdrawalService::withdraw($consent, $consent->client_nif, \Illuminate\Http\Request::create('/synthetic'));
-                    $this->fail('Expected partial purge failure.');
-                } catch (\RuntimeException $e) {
-                    $this->assertStringNotContainsString('PRIVATE_BEFORE_FAILURE', $e->getMessage());
-                }
-                $this->assertNull($consent->fresh()->rejected_at);
+                $this->assertSame(\App\Services\RgpdConsentWithdrawalService::RESULT_OK,
+                    \App\Services\RgpdConsentWithdrawalService::withdraw($consent, $consent->client_nif, \Illuminate\Http\Request::create('/synthetic')));
+                $this->assertNotNull($consent->fresh()->rejected_at);
                 $this->assertSame('Removido', $old->fresh()->content);
                 $this->assertTrue((bool) DB::connection('mida_lifecycle_gate')->table('mida_process_lifecycles')->where('proposal_id', $a->id)->value('revoked'));
+                $this->assertNotNull(DB::connection('mida_lifecycle_gate')->table('mida_process_lifecycles')->where('proposal_id', $a->id)->value('pending_erasure'));
             } finally {
                 DB::statement('DROP TEMPORARY TABLE mida_message_fragments');
             }
-            $this->assertSame(\App\Services\RgpdConsentWithdrawalService::RESULT_OK,
-                \App\Services\RgpdConsentWithdrawalService::withdraw($consent->fresh(), $consent->client_nif, \Illuminate\Http\Request::create('/synthetic')));
+            $this->assertTrue((new \App\Services\Mida\MidaFragmentStore)->retryWithdrawalPurge($a->id));
             $this->assertNotNull($consent->fresh()->rejected_at);
             $this->assertDatabaseMissing('mida_message_proposals', ['proposal_id' => $a->id]);
             $this->assertDatabaseHas('mida_messages', ['id' => $old->id, 'content' => 'Removido']);
         } finally {
             DB::statement('DROP TEMPORARY TABLE proposal_rgpd_consents');
         }
+    }
+
+    public function test_source_free_writer_revalidates_after_withdrawal_between_validation_and_insert(): void
+    {
+        [$owner, $proposal, , , $chat] = $this->scenario();
+        $evidence = app(\App\Services\Mida\MidaToolEvidence::class);
+        $target = $evidence->capture('search_user_manual', ['query' => 'Synthetic Holder Alpha'], ['ok' => true, 'content' => '{"passages":[]}'], $owner, $evidence->manualStamp());
+        $independent = $evidence->capture('search_user_manual', ['query' => 'Independent general guide'], ['ok' => true, 'content' => '{"passages":[]}'], $owner, $evidence->manualStamp());
+        $message = $chat->messages()->create(['role' => 'assistant', 'tool_calls' => ['tool_evidence' => [$target, $independent]]]);
+        $store = app(\App\Services\Mida\MidaFragmentStore::class);
+        $published = false;
+        DB::connection()->beforeExecuting(function ($query) use ($store, $proposal, $message, $target, &$published): void {
+            if (! $published && str_starts_with(strtolower($query), 'insert into `mida_message_fragments`')) {
+                $published = true;
+                $store->beginWithdrawal($proposal->id, ['argument_message_ids' => [$message->id], 'argument_receipts' => [hash('sha256', $target)]]);
+            }
+        });
+        $this->assertSame(1, $store->write($message, [
+            ['content' => 'LATE_REVOKED_PRIVATE_QUERY', 'tool_evidence' => [$target]],
+            ['content' => 'INDEPENDENT_VALID_QUERY', 'tool_evidence' => [$independent]],
+        ], $owner, []));
+        $this->assertTrue($published);
+        $this->assertStringNotContainsString($target, json_encode($message->fresh()->tool_calls));
+        $this->assertDatabaseMissing('mida_message_fragments', ['message_id' => $message->id, 'content' => 'LATE_REVOKED_PRIVATE_QUERY']);
+        $this->assertSame('INDEPENDENT_VALID_QUERY', $message->fresh()->content);
     }
 
     private function scenario(): array

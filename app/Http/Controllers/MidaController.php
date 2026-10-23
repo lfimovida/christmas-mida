@@ -195,9 +195,11 @@ class MidaController extends Controller
     public function index(): JsonResponse
     {
         $conversations = MidaConversation::where('user_id', Auth::id())
+            ->select(['id', 'title', 'updated_at'])
+            ->withTitleVisibility()
             ->orderByDesc('updated_at')
             ->orderByDesc('id')
-            ->get(['id', 'title', 'updated_at']);
+            ->get();
 
         return response()->json(['conversations' => $conversations]);
     }

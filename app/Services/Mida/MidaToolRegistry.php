@@ -6,6 +6,8 @@ use App\Http\Controllers\LeadController;
 use App\Http\Controllers\NotificationsController;
 use App\Http\Controllers\PolicyController;
 use App\Http\Controllers\ProcessManagementController;
+use App\Http\Middleware\DashboardAccess;
+use App\Http\Middleware\StaffManagementAccess;
 use App\Models\AcademyModule;
 use App\Models\AcademySchedule;
 use App\Models\AcademyTrainee;
@@ -31,6 +33,8 @@ use App\Services\Reminders\ClientContactVisibility;
 use App\Services\SimulationMapService;
 use App\Support\BankNameMatcher;
 use App\Support\ProcessManagementAccess;
+use App\Support\ReviewProposalsAccess;
+use App\Support\RouteRoleGate;
 use App\Support\VisualDesignerAccess;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -161,7 +165,7 @@ class MidaToolRegistry
      */
     private const PROCESS_CREATE_ROLES = [
         'CreditManager', 'CEO', 'OperationsDirector', 'Coordinator',
-        'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager',
+        'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager',
     ];
 
     /** Stages accepted by ProcessManagementController::updateStage(). */
@@ -346,11 +350,8 @@ class MidaToolRegistry
         if (in_array($tool, self::NOTIFICATION_LIST_TOOLS, true)) {
             foreach ($decoded['notifications'] ?? [] as $notification) {
                 $data = is_array($notification['data'] ?? null) ? $notification['data'] : [];
-                if (($data['related_model_type'] ?? null) === \App\Models\Proposal::class) {
-                    $processIds[] = (int) ($data['related_model_id'] ?? 0);
-                }
-                $processIds[] = (int) data_get($data, 'data.proposal_id', 0);
-                $processIds[] = (int) ($data['proposal_id'] ?? 0);
+                $leadIds = array_merge($leadIds, self::notificationLeadIds($data));
+                $processIds = array_merge($processIds, self::notificationProposalIds($data));
             }
         }
         $processIds = array_values(array_unique(array_filter($processIds)));
@@ -360,13 +361,31 @@ class MidaToolRegistry
             return $processIds;
         }
 
-        return Lead::whereIn('id', $leadIds)
+        $leadProcesses = Lead::whereIn('id', $leadIds)
             ->whereNotNull('proposal_id')
             ->pluck('proposal_id')
             ->map(fn ($id) => (int) $id)
             ->unique()
             ->values()
             ->all();
+
+        return array_values(array_unique(array_merge($processIds, $leadProcesses)));
+    }
+
+    public static function notificationLeadIds(array $data): array
+    {
+        $id = ($data['related_model_type'] ?? null) === (new Lead)->getMorphClass()
+            ? (int) ($data['related_model_id'] ?? 0) : 0;
+
+        return array_values(array_unique(array_filter([$id, (int) ($data['lead_id'] ?? 0), (int) data_get($data, 'data.lead_id', 0)])));
+    }
+
+    private static function notificationProposalIds(array $data): array
+    {
+        $id = ($data['related_model_type'] ?? null) === \App\Models\Proposal::class
+            ? (int) ($data['related_model_id'] ?? 0) : 0;
+
+        return array_values(array_unique(array_filter([$id, (int) ($data['proposal_id'] ?? 0), (int) data_get($data, 'data.proposal_id', 0)])));
     }
 
     private const WRITE_TOOLS = [
@@ -408,10 +427,66 @@ class MidaToolRegistry
             $name === 'get_wallet_status' => MidaNavigation::commissionsRoute($user) !== null,
             in_array($name, ['list_leads', 'get_leads_pipeline_counts', 'create_lead', ...array_keys(self::LEAD_ARGUMENT)], true) => \App\Support\HomepageNavigationAccess::leadCentre($user),
             in_array($name, ['start_insurance_proposal', 'list_insurance_types'], true) => (bool) $user->can_access_insurance,
-            default => true,
+            $name === 'list_team_members' => $this->teamPageAllowed($user),
+            $name === 'get_production_summary' => $this->productionSectors($user) !== [],
+            $name === 'get_academy_progress' => $this->roleRouteAllowed($user, 'academy.trainee.progress'),
+            $name === 'list_upcoming_trainings' => $this->roleRouteAllowed($user, 'academy.trainee.schedule')
+                || $this->roleRouteAllowed($user, 'academy.trainer.schedule.index'),
+            // The authenticated header offers the bell to every active profile
+            // except VisualDesignerAccess, already checked above. Reads stay self-scoped.
+            in_array($name, ['list_notifications', 'mark_notification_read'], true) => ! VisualDesignerAccess::restricts($user),
+            // These are general sources or the caller's own assistant/profile.
+            // MidaController enforces MidaAccess; no private business page is needed.
+            in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
+                'search_product_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
+            default => false,
         };
 
         return $pageAllowed && ($tool['roles'] === '*' || in_array($user->getRoleNames()->first(), $tool['roles'], true));
+    }
+
+    private function roleRouteAllowed(User $user, string $route): bool
+    {
+        // Same role union as the route, including users with historical academy
+        // rows whose current profile no longer offers the corresponding page.
+        // Read the route's single role list with getRoleNames so the existing
+        // source-free catalog/eval users do not need a persisted roles relation.
+        foreach (RouteRoleGate::roleLists($route) as $roles) {
+            if ($user->getRoleNames()->intersect($roles)->isEmpty()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function teamPageAllowed(User $user): bool
+    {
+        // /equipa and the dashboard's structure tabs are distinct legitimate
+        // offers. Keep either, with the existing TEAM_ROLES and row scope.
+        $roles = StaffManagementAccess::ROLES;
+        foreach (['dashboard.team', 'dashboard.cs', 'dashboard.des', 'dashboard.ddjs'] as $route) {
+            $roles = array_merge($roles, DashboardAccess::ROUTE_ROLES[$route]);
+        }
+
+        return $user->getRoleNames()->intersect($roles)->isNotEmpty();
+    }
+
+    /** @return list<string> Only sectors actually offered by the caller's business pages. */
+    private function productionSectors(User $user): array
+    {
+        $role = $user->getRoleNames()->first();
+        $productionPage = in_array($role, DashboardAccess::ROUTE_ROLES['dashboard.production'], true);
+        $sectors = [];
+        if ($user->can_access_insurance && (ReviewProposalsAccess::allows($user) || $productionPage)
+            && $role !== 'Trainee') {
+            $sectors[] = 'insurance';
+        }
+        if ($productionPage || (ProcessManagementAccess::allows($user) && $role !== 'Trainee')) {
+            $sectors[] = 'funding';
+        }
+
+        return $sectors;
     }
 
     public function mayUseTool(string $name, User $user): bool
@@ -448,6 +523,10 @@ class MidaToolRegistry
             foreach ($ids as $sourceId) {
                 $result['process_versions'][$sourceId] = $before[$sourceId] ?? $created[$sourceId] ?? 0;
             }
+        }
+        $result = $this->validateToolSources($name, $args, $result, $user);
+        if (! ($result['ok'] ?? false)) {
+            return $result;
         }
         if (in_array($name, ['list_leads', 'list_notifications'], true)) {
             $decoded = json_decode($result['content'], true);
@@ -514,6 +593,13 @@ class MidaToolRegistry
             default => null,
         };
 
+        if ($kind === 'process' && $model && app(MidaFragmentStore::class)->withdrawnProcessIds([(int) $model->id]) !== []) {
+            return null;
+        }
+        if ($kind === 'lead' && $model && ! $this->leadSourceAvailable($model)) {
+            return null;
+        }
+
         return $model?->getAttributes();
     }
 
@@ -526,12 +612,21 @@ class MidaToolRegistry
         if ($tool === 'list_leads') {
             $lead = $this->visibleLeadsQuery($user)->with(['assignedConsultant:id,name', 'owner:id,name'])->find((int) $id);
 
-            return $lead ? $this->leadReadRow($lead) : null;
+            $row = $lead ? $this->leadReadRow($lead) : null;
+
+            return $lead && $this->leadSourceAvailable($lead) ? $row : null;
         }
         if ($tool === 'list_notifications') {
             $notification = $user->notifications()->find($id);
 
-            return $notification ? $this->notificationReadRow($notification) : null;
+            if (! $notification) {
+                return null;
+            }
+            $row = $this->notificationReadRow($notification);
+            $ids = self::proposalsTouched('list_notifications', [], $this->ok(['notifications' => [$row]]));
+
+            return ($ids === [] || app(MidaFragmentStore::class)->withdrawnProcessIds($ids) === [])
+                && $this->notificationLeadsAvailable($row['data']) ? $row : null;
         }
 
         return null;
@@ -619,7 +714,17 @@ class MidaToolRegistry
         $this->reporter->toolBreadcrumb($name, $args, $user, $this->conversationId);
 
         try {
-            return match ($name) {
+            $beforeIds = $this->isWriteTool($name)
+                ? self::proposalsTouched($name, $args, ['ok' => true, 'content' => '{}']) : [];
+            $before = $beforeIds === [] ? [] : app(MidaFragmentStore::class)->snapshot($beforeIds, $user);
+            if (array_diff($beforeIds, array_keys(array_filter($before, fn ($version) => (int) $version > 0))) !== []) {
+                return $this->fail('Processo não encontrado ou sem acesso.');
+            }
+            if (! $this->targetLeadAvailable($name, $args)) {
+                return $this->fail('A origem da informação deixou de estar disponível.');
+            }
+
+            $result = match ($name) {
                 'navigate_platform' => app(MidaNavigation::class)->resolve($args, $user),
                 'get_current_user' => $this->getCurrentUser($user),
                 'list_processes' => $this->listProcesses($args, $user),
@@ -674,6 +779,8 @@ class MidaToolRegistry
                 'forget' => $this->forgetFact($args, $user),
                 default => $this->fail("Ferramenta não implementada: {$name}"),
             };
+
+            return $this->validateToolSources($name, $args, $result, $user, $before);
         } catch (Throwable $e) {
             // The model still gets a usable error string (so it can explain
             // itself in PT-PT), but a human now gets told too. Argument VALUES
@@ -682,6 +789,48 @@ class MidaToolRegistry
 
             return $this->fail('Erro ao executar a ferramenta. Tente novamente.');
         }
+    }
+
+    /** Never return private bytes with a missing, zero or superseded source token. */
+    private function validateToolSources(string $name, array $args, array $result, User $user, array $before = []): array
+    {
+        if (! ($result['ok'] ?? false)) {
+            return $result;
+        }
+        $store = app(MidaFragmentStore::class);
+        $ids = self::proposalsTouched($name, $args, $result);
+        $versions = $result['process_versions'] ?? $before;
+        if (in_array($name, self::PROCESS_RESULT, true)) {
+            $created = array_values(array_diff($ids, array_keys($versions)));
+            $versions += $created === [] ? [] : $store->snapshot($created, $user);
+        }
+        foreach ($ids as $id) {
+            if ((int) ($versions[$id] ?? 0) < 1) {
+                return $this->fail('A origem da informação deixou de estar disponível.');
+            }
+        }
+        $leadIds = $name === 'list_leads'
+            ? array_column(json_decode($result['content'], true)['leads'] ?? [], 'id') : [];
+        if (! $store->processVersionsCurrent($versions) || ! $this->targetLeadAvailable($name, $args)
+            || ($leadIds !== [] && array_intersect($leadIds, $store->pendingWithdrawalLeadIds()) !== [])) {
+            return $this->fail('A origem da informação deixou de estar disponível.');
+        }
+        if ($versions !== []) {
+            $result['process_versions'] = $versions;
+        }
+
+        return $result;
+    }
+
+    private function targetLeadAvailable(string $name, array $args): bool
+    {
+        $argument = self::LEAD_ARGUMENT[$name] ?? null;
+        if ($argument === null) {
+            return true;
+        }
+        $lead = Lead::find((int) ($args[$argument] ?? 0));
+
+        return $lead && in_array((int) $lead->id, $this->currentLeadIds(collect([$lead])), true);
     }
 
     // ---------------------------------------------------------- MEMÓRIA (LT) --
@@ -762,7 +911,8 @@ class MidaToolRegistry
         $limit = min(max((int) ($args['limit'] ?? 20), 1), 50);
         $discovered = (clone $query)->orderByDesc('updated_at')->limit($limit)->get(['id']);
         $versions = $discovered->isEmpty() ? [] : app(MidaFragmentStore::class)->snapshot($discovered->modelKeys(), $user);
-        $rows = (clone $query)->whereKey($discovered->modelKeys())->orderByDesc('updated_at')->limit($limit)->get();
+        $rows = $this->withoutWithdrawnProcesses(clone $query)->whereKey(array_keys(array_filter($versions, fn ($version) => (int) $version > 0)))
+            ->orderByDesc('updated_at')->limit($limit)->get();
 
         $userNames = $this->userNameMap($rows);
 
@@ -797,6 +947,9 @@ class MidaToolRegistry
         }
 
         $versions = app(MidaFragmentStore::class)->snapshot([$proposal->id], $user);
+        if ((int) ($versions[$proposal->id] ?? 0) < 1) {
+            return $this->fail('Processo não encontrado ou sem acesso.');
+        }
         // Resolve the identity first, then capture its fence before reading the
         // payload. Never bless bytes loaded before an erasure with a new token.
         $proposal = $this->processLookupQuery($user)->find($proposal->id);
@@ -878,7 +1031,21 @@ class MidaToolRegistry
             'notifications' => $discovered->map(fn ($n) => ['data' => $n->data])->all(),
         ]));
         $versions = $discoveredSources === [] ? [] : app(MidaFragmentStore::class)->snapshot($discoveredSources, $user);
-        $rows = (clone $q)->whereIn('id', $discovered->modelKeys())->latest()->limit($limit)->get()->map(fn ($n) => $this->notificationReadRow($n));
+        $records = (clone $q)->whereIn('id', $discovered->modelKeys())->latest()->limit($limit)->get();
+        $leadIds = $records->flatMap(fn ($notification) => self::notificationLeadIds($notification->data))->unique()->all();
+        $leads = $leadIds === [] ? collect() : Lead::whereKey($leadIds)->with(['assignedConsultant:id,name', 'owner:id,name'])->get();
+        $availableLeadIds = $this->currentLeadIds($leads);
+        $leadProcesses = $leads->pluck('proposal_id', 'id')->all();
+        $versionedIds = array_keys(array_filter($versions, fn ($version) => (int) $version > 0));
+        $rows = $records->filter(function ($notification) use ($availableLeadIds, $leadProcesses, $versionedIds): bool {
+            $leadIds = self::notificationLeadIds($notification->data);
+            if (array_diff($leadIds, $availableLeadIds) !== []) {
+                return false;
+            }
+            $ids = array_merge(self::notificationProposalIds($notification->data), array_values(array_filter(array_intersect_key($leadProcesses, array_fill_keys($leadIds, true)))));
+
+            return array_diff($ids, $versionedIds) === [];
+        })->map(fn ($n) => $this->notificationReadRow($n))->values();
 
         // Return the TRUE totals (not just the page size) so the model reports
         // accurate counts even when more notifications exist than the limit.
@@ -1439,6 +1606,7 @@ class MidaToolRegistry
     private function getProcessPipelineCounts(array $args, User $user): array
     {
         $base = $this->visibleProposalsQuery($user);
+        $sourceIds = (clone $base)->pluck('id')->map(fn ($id) => (int) $id)->all();
 
         $byStage = (clone $base)->selectRaw('stage, COUNT(*) as total')
             ->groupBy('stage')->pluck('total', 'stage');
@@ -1447,6 +1615,10 @@ class MidaToolRegistry
             ->groupBy('priority')->pluck('total', 'priority');
 
         $terminal = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+
+        if ($sourceIds !== [] && app(MidaFragmentStore::class)->withdrawnProcessIds($sourceIds) !== []) {
+            return $this->fail('A origem da informação deixou de estar disponível.');
+        }
 
         return $this->ok([
             'total' => (int) $byStage->sum(),
@@ -1462,7 +1634,7 @@ class MidaToolRegistry
         if (! ProcessManagementAccess::offersDocumentReview($user)) {
             return $this->fail('A plataforma não disponibiliza a revisão documental ao seu perfil.');
         }
-        $proposal = $this->processFromArgs($args, 'process_id', fn () => ProcessManagementAccess::proposalsQuery($user));
+        $proposal = $this->processFromArgs($args, 'process_id', fn () => $this->withoutWithdrawnProcesses(ProcessManagementAccess::proposalsQuery($user)));
         if (! $proposal || ! ProcessManagementAccess::canViewDocuments($user, $proposal)) {
             return $this->fail('Processo não encontrado ou sem acesso.');
         }
@@ -1473,6 +1645,9 @@ class MidaToolRegistry
         // Removing an added holder can restore authorization at a newer
         // version. Bind this token before reading holder names/documents.
         $versions = app(MidaFragmentStore::class)->snapshot([$proposal->id], $user);
+        if ((int) ($versions[$proposal->id] ?? 0) < 1) {
+            return $this->fail('Processo não encontrado ou sem acesso.');
+        }
         $proposal->loadProposalDetails();
         // Detail.jsx only renders the checklist inside this documentary window.
         $documentsAvailable = $proposal->showsOtherDocuments() || $proposal->docs_submitted_at
@@ -1605,6 +1780,9 @@ class MidaToolRegistry
         }
 
         $versions = app(MidaFragmentStore::class)->snapshot([$proposal->id], $user);
+        if ((int) ($versions[$proposal->id] ?? 0) < 1) {
+            return $this->fail('Processo não encontrado ou sem acesso.');
+        }
         $proposal = $this->visibleProposalsQuery($user)->find($proposal->id);
         if (! $proposal) {
             return $this->fail('Processo não encontrado ou sem acesso.');
@@ -1680,8 +1858,13 @@ class MidaToolRegistry
         $discovered = (clone $query)->orderByDesc('updated_at')->limit($limit)->get(['id', 'proposal_id']);
         $discoveredSources = $discovered->pluck('proposal_id')->filter()->map(fn ($id) => (int) $id)->unique()->all();
         $versions = $discoveredSources === [] ? [] : app(MidaFragmentStore::class)->snapshot($discoveredSources, $user);
-        $records = (clone $query)->whereKey($discovered->modelKeys())->with(['assignedConsultant:id,name', 'owner:id,name'])
+        $records = $this->withoutWithdrawnLeads(clone $query)->whereKey($discovered->modelKeys())->with(['assignedConsultant:id,name', 'owner:id,name'])
             ->orderByDesc('updated_at')->limit($limit)->get();
+        $records = $records->filter(fn (Lead $lead) => ! $lead->proposal_id || (int) ($versions[$lead->proposal_id] ?? 0) > 0)->values();
+        $currentIds = $this->currentLeadIds($records);
+        $countBeforeValidation = $records->count();
+        $records = $records->filter(fn (Lead $lead) => in_array((int) $lead->id, $currentIds, true))->values();
+        $total = max(0, $total - ($countBeforeValidation - $records->count()));
         $rows = $records->map(fn (Lead $lead) => $this->leadReadRow($lead))->values();
 
         $result = $this->ok(['returned' => $rows->count(), 'total_matching' => $total, 'leads' => $rows])
@@ -1697,9 +1880,20 @@ class MidaToolRegistry
     /** Lead counts per pipeline stage, within the caller's scope. */
     private function getLeadsPipelineCounts(array $args, User $user): array
     {
-        $counts = $this->visibleLeadsQuery($user)
+        $base = $this->visibleLeadsQuery($user);
+        $sources = (clone $base)->with(['assignedConsultant:id,name', 'owner:id,name'])->get();
+        $currentIds = $this->currentLeadIds($sources);
+        $sources = $sources->filter(fn (Lead $lead) => in_array((int) $lead->id, $currentIds, true))->values();
+        $counts = (clone $base)->whereKey($currentIds)
             ->selectRaw('status, COUNT(*) as total')
             ->groupBy('status')->pluck('total', 'status');
+
+        $store = app(MidaFragmentStore::class);
+        $processIds = $sources->pluck('proposal_id')->filter()->map(fn ($id) => (int) $id)->unique()->all();
+        if (array_intersect($sources->modelKeys(), $store->pendingWithdrawalLeadIds()) !== []
+            || ($processIds !== [] && $store->withdrawnProcessIds($processIds) !== [])) {
+            return $this->fail('A origem da informação deixou de estar disponível.');
+        }
 
         $byStatus = [];
         foreach (Lead::STATUSES as $status) {
@@ -1753,7 +1947,7 @@ class MidaToolRegistry
         $to = $month > 0 ? (clone $from)->endOfMonth() : (clone $from)->endOfYear();
 
         $wantsTeam = ($args['scope'] ?? 'me') === 'team';
-        if ($wantsTeam && ! in_array($user->getRoleNames()->first(), self::TEAM_ROLES, true)) {
+        if ($wantsTeam && ! $this->mayUseTool('list_team_members', $user)) {
             return $this->fail('A sua função não tem equipa associada — só consigo mostrar a sua produção pessoal.');
         }
 
@@ -1762,29 +1956,33 @@ class MidaToolRegistry
             $ids = array_values(array_unique(array_merge($ids, $user->getTeamMembers()->pluck('id')->all())));
         }
 
-        $activeStatusId = PolicyStatus::where('slug', 'active')->value('id');
-
-        $policies = Policy::whereIn('user_id', $ids)
-            ->whereNull('cancel_date')
-            ->when($activeStatusId, fn ($q) => $q->where('policy_status_id', $activeStatusId))
-            ->whereBetween('start_date', [$from, $to]);
-
-        $fundings = Funding::whereIn('user_id', $ids)->whereBetween('deed_date', [$from, $to]);
-
-        return $this->ok([
+        $result = [
             'scope' => $wantsTeam ? 'próprio + equipa' : 'próprio',
             'people' => count($ids),
             'year' => $year,
             'month' => $month > 0 ? $month : null,
-            'insurance' => [
+        ];
+        $sectors = $this->productionSectors($user);
+        if (in_array('insurance', $sectors, true)) {
+            $activeStatusId = PolicyStatus::where('slug', 'active')->value('id');
+            $policies = Policy::whereIn('user_id', $ids)
+                ->whereNull('cancel_date')
+                ->when($activeStatusId, fn ($q) => $q->where('policy_status_id', $activeStatusId))
+                ->whereBetween('start_date', [$from, $to]);
+            $result['insurance'] = [
                 'policies' => (clone $policies)->count(),
                 'api' => round((float) (clone $policies)->sum(DB::raw('base_api + complementary_api')), 2),
-            ],
-            'funding' => [
+            ];
+        }
+        if (in_array('funding', $sectors, true)) {
+            $fundings = Funding::whereIn('user_id', $ids)->whereBetween('deed_date', [$from, $to]);
+            $result['funding'] = [
                 'deeds' => (clone $fundings)->count(),
                 'amount' => round((float) (clone $fundings)->sum('deed_amount'), 2),
-            ],
-        ]);
+            ];
+        }
+
+        return $this->ok($result);
     }
 
     // ---------------------------------------------------------- READ: ACADEMIA --
@@ -1865,8 +2063,10 @@ class MidaToolRegistry
         $limit = min(max((int) ($args['limit'] ?? 10), 1), 20);
         $query = AcademySchedule::query()->where('status', '!=', 'cancelled');
 
-        $trainee = AcademyTrainee::where('user_id', $user->id)->first();
-        $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+        $trainee = $this->roleRouteAllowed($user, 'academy.trainee.schedule')
+            ? AcademyTrainee::where('user_id', $user->id)->first() : null;
+        $trainer = $this->roleRouteAllowed($user, 'academy.trainer.schedule.index')
+            ? AcademyTrainer::where('user_id', $user->id)->first() : null;
 
         if ($trainee) {
             $classIds = $trainee->enrollments()->pluck('class_id')->all();
@@ -2831,8 +3031,9 @@ class MidaToolRegistry
             return false;
         }
 
-        return $this->processLookupQuery($user)->whereKey($processId)
-            ->where('stage', '!=', 'Recusado RGPD')->exists();
+        return $this->processLookupQuery($user, false)->whereKey($processId)
+            ->where('stage', '!=', 'Recusado RGPD')->exists()
+            && app(MidaFragmentStore::class)->withdrawnProcessIds([$processId]) === [];
     }
 
     /** The same role/team scope as canReadProcess, resolved once for a history. */
@@ -2842,22 +3043,34 @@ class MidaToolRegistry
             return [];
         }
 
-        return $this->processLookupQuery($user)->whereKey($processIds)
+        $ids = $this->processLookupQuery($user, false)->whereKey($processIds)
             ->where('stage', '!=', 'Recusado RGPD')->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        return array_values(array_diff($ids, $ids === [] ? [] : app(MidaFragmentStore::class)->withdrawnProcessIds($ids)));
     }
 
-    private function processLookupQuery(User $user)
+    private function processLookupQuery(User $user, bool $filterWithdrawn = true)
     {
         return $user->getRoleNames()->first() === 'CreditTeamManager'
-            ? ProcessManagementAccess::proposalsQuery($user)
-            : $this->visibleProposalsQuery($user);
+            ? ($filterWithdrawn ? $this->withoutWithdrawnProcesses(ProcessManagementAccess::proposalsQuery($user)) : ProcessManagementAccess::proposalsQuery($user))
+            : $this->visibleProposalsQuery($user, $filterWithdrawn);
+    }
+
+    private function withoutWithdrawnProcesses($query)
+    {
+        $ids = app(MidaFragmentStore::class)->withdrawnProcessIds();
+
+        return $ids === [] ? $query : $query->whereNotIn($query->getModel()->qualifyColumn('id'), $ids);
     }
 
     /** Existing MIDA scope, preserved for tools outside documentary review. */
-    private function visibleProposalsQuery(User $user)
+    private function visibleProposalsQuery(User $user, bool $filterWithdrawn = true)
     {
         $role = $user->getRoleNames()->first();
         $base = Proposal::where('business_sector_id', 2);
+        if ($filterWithdrawn) {
+            $base = $this->withoutWithdrawnProcesses($base);
+        }
 
         if (in_array($role, ['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'], true)) {
             return $base;
@@ -2991,21 +3204,95 @@ class MidaToolRegistry
     private function visibleLeadsQuery(User $user)
     {
         $role = $user->getRoleNames()->first();
+        $base = $this->withoutWithdrawnLeads(Lead::query());
 
         if (in_array($role, self::LEAD_COMPANY_WIDE_ROLES, true)) {
-            return Lead::query();
+            return $base;
         }
 
         $scopeIds = in_array($role, self::LEAD_SELF_ONLY_ROLES, true)
             ? [$user->id]
             : $user->getAllSubordinates()->pluck('id')->push($user->id)->unique()->values()->all();
 
-        return Lead::query()->where(function ($q) use ($scopeIds) {
+        return $base->where(function ($q) use ($scopeIds) {
             $q->whereIn('owner_id', $scopeIds)
                 ->orWhereIn('assigned_consultant_id', $scopeIds)
                 ->orWhere(fn ($p) => $p->availableInPool())
                 ->orWhere(fn ($p) => $p->unowned());
         });
+    }
+
+    private function withoutWithdrawnLeads($query)
+    {
+        $store = app(MidaFragmentStore::class);
+        $leadIds = $store->pendingWithdrawalLeadIds();
+        $processIds = $store->withdrawnProcessIds();
+        if ($leadIds !== []) {
+            $query->whereNotIn('leads.id', $leadIds);
+        }
+        if ($processIds !== []) {
+            $query->where(fn ($q) => $q->whereNull('leads.proposal_id')->orWhereNotIn('leads.proposal_id', $processIds));
+        }
+
+        return $query;
+    }
+
+    private function leadSourceAvailable(Lead $lead): bool
+    {
+        return in_array((int) $lead->id, $this->currentLeadIds(collect([$lead])), true);
+    }
+
+    private function notificationLeadsAvailable(array $data): bool
+    {
+        $ids = self::notificationLeadIds($data);
+        if ($ids === []) {
+            return true;
+        }
+        $leads = Lead::whereKey($ids)->with(['assignedConsultant:id,name', 'owner:id,name'])->get();
+
+        return array_diff($ids, $this->currentLeadIds($leads)) === [];
+    }
+
+    /** Validate the actual returned row against autocommit, even after its purge plan is cleared. */
+    private function currentLeadIds($records): array
+    {
+        if ($records->isEmpty()) {
+            return [];
+        }
+        $store = app(MidaFragmentStore::class);
+        $pending = $store->pendingWithdrawalLeadIds();
+        $ids = $records->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $gate = DB::connection()->getDriverName() === 'mysql' ? DB::connection('mida_lifecycle_gate') : DB::connection();
+
+        return MidaPrivateQueries::run(fn () => MidaPrivateQueries::run(function () use ($gate, $records, $ids, $pending, $store): array {
+            $current = Lead::on($gate->getName())->whereKey($ids)->with(['assignedConsultant:id,name', 'owner:id,name'])->get()->keyBy('id');
+            $missing = array_values(array_diff($ids, $current->keys()->map(fn ($id) => (int) $id)->all()));
+            if ($missing !== []) {
+                // A caller can own new, uncommitted leads invisible to autocommit.
+                // A CURRENT read only for missing IDs distinguishes its own rows
+                // from deleted rows surviving solely in an old RR snapshot.
+                $own = Lead::whereKey($missing)->lockForUpdate()->with(['assignedConsultant:id,name', 'owner:id,name'])->get()->keyBy('id');
+                $current = $current->union($own);
+            }
+            $processIds = $current->pluck('proposal_id')->filter()->map(fn ($id) => (int) $id)->unique()->all();
+            $withdrawn = $processIds === [] ? [] : $store->withdrawnProcessIds($processIds);
+            $valid = [];
+            foreach ($records as $record) {
+                $row = $current[$record->id] ?? null;
+                if (! $row || in_array((int) $record->id, $pending, true)
+                    || ($row->proposal_id && in_array((int) $row->proposal_id, $withdrawn, true))
+                    || (int) $row->proposal_id !== (int) $record->proposal_id
+                    || (int) $row->owner_id !== (int) $record->owner_id
+                    || (int) $row->assigned_consultant_id !== (int) $record->assigned_consultant_id) {
+                    continue;
+                }
+                if ($this->leadReadRow($row) === $this->leadReadRow($record)) {
+                    $valid[] = (int) $record->id;
+                }
+            }
+
+            return $valid;
+        }, $gate));
     }
 
     /**
@@ -3015,6 +3302,9 @@ class MidaToolRegistry
      */
     private function ownsLead(Lead $lead, User $user): bool
     {
+        if (! $this->withoutWithdrawnLeads(Lead::query())->whereKey($lead->id)->exists()) {
+            return false;
+        }
         $role = $user->getRoleNames()->first();
 
         if (in_array($role, self::LEAD_COMPANY_WIDE_ROLES, true)) {

@@ -130,7 +130,6 @@ class RgpdRetentionInventoryTest extends TestCase
      */
     private const WITHDRAWAL_STEPS = [
         'deleteMarketingConsents',
-        'purgeMidaMessages',
         'anonymiseAllConsents',
         'anonymiseEmailLogs',
         'anonymiseAccountHolders',
@@ -161,7 +160,7 @@ class RgpdRetentionInventoryTest extends TestCase
 
     /** Tabela => porquê não há nada a expurgar (uma linha). */
     private const ALLOWLIST = [
-        'mida_process_lifecycles' => 'durable revocation/version metadata without customer text; retained to reject stale writers (policy: docs/mida-f01-lifecycle.md)',
+        'mida_process_lifecycles' => 'durable revocation/version metadata and SHA-256 hashes of randomized encrypted receipts (revoked_receipts), without customer text/query/name/value; retained to reject stale writers and late provider turns (policy: docs/mida-f01-lifecycle.md)',
         'mida_memory_lifecycles' => 'durable memory source revocation/version metadata without private key/value; retained to reject stale writers (policy: docs/mida-f01-lifecycle.md)',
         // --- ligadas ao processo, sem dados do titular ---
         'mida_message_proposals'  => 'metadados de proveniência mensagem→processo, sem texto do cliente; links mantidos até o expurgo completo terminar, depois apagados explicitamente',
@@ -797,7 +796,7 @@ class RgpdRetentionInventoryTest extends TestCase
         $start = strpos($source, 'DB::transaction(');
         $this->assertNotFalse($start, 'o withdraw() já não corre dentro de uma transação.');
 
-        $end = strpos($source, "\n        });", $start);
+        $end = strpos($source, "\n        }, 3);", $start);
         $this->assertNotFalse($end, 'não foi possível delimitar o corpo da transação do withdraw().');
 
         $body = substr($source, $start, $end - $start);
@@ -809,6 +808,12 @@ class RgpdRetentionInventoryTest extends TestCase
                 "O passo `{$step}()` deixou de ser chamado dentro da transação da retirada de consentimento.",
             );
         }
+        // MIDA revocation is synchronous; advisory-lock-dependent physical
+        // cleanup is deliberately outside the withdrawal transaction (MED-1).
+        $this->assertStringContainsString('->beginWithdrawal(', $body);
+        $this->assertStringNotContainsString('self::purgeMidaMessages(', $body);
+        $this->assertStringNotContainsString('->retryWithdrawalPurge(', $body);
+        $this->assertStringContainsString('->retryWithdrawalPurge(', substr($source, $end));
     }
 
     /**
@@ -825,7 +830,7 @@ class RgpdRetentionInventoryTest extends TestCase
 
         $start = strpos($source, 'DB::transaction(');
         $this->assertNotFalse($start);
-        $body = substr($source, $start, strpos($source, "\n        });", $start) - $start);
+        $body = substr($source, $start, strpos($source, "\n        }, 3);", $start) - $start);
 
         $lock = strpos($body, 'Proposal::whereKey($proposal->id)->lockForUpdate()');
         $this->assertNotFalse($lock, 'o withdraw() tem de bloquear a linha do processo dentro da transação');

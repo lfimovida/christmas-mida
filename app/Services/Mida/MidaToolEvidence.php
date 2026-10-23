@@ -82,7 +82,8 @@ final class MidaToolEvidence
 
         return Crypt::encryptString(json_encode(['tool' => $tool, 'kind' => 'row', 'row_id' => (string) $row['id'],
             'owner' => (int) $user->id, 'role' => MidaProvenance::roleFingerprint($user),
-            'process_ids' => array_map('intval', $processIds), 'lead_ids' => $tool === 'list_leads' ? [(int) $row['id']] : [],
+            'process_ids' => array_map('intval', $processIds), 'lead_ids' => $tool === 'list_leads' ? [(int) $row['id']]
+                : MidaToolRegistry::notificationLeadIds((array) ($row['data'] ?? [])),
             'digest' => hash('sha256', json_encode($row, JSON_THROW_ON_ERROR))], JSON_THROW_ON_ERROR));
     }
 
@@ -160,9 +161,14 @@ final class MidaToolEvidence
             try {
                 $payload = json_decode(Crypt::decryptString($receipt), true, flags: JSON_THROW_ON_ERROR);
                 $registry = app(MidaToolRegistry::class);
+                $store = app(MidaFragmentStore::class);
+                $processIds = array_map('intval', $payload['process_ids'] ?? []);
                 if ((int) ($payload['owner'] ?? 0) !== (int) $user->id
                     || ! hash_equals($payload['role'], MidaProvenance::roleFingerprint($user))
                     || ! $registry->mayUseTool($payload['tool'], $user)
+                    || ($processIds !== [] && $store->withdrawnProcessIds($processIds) !== [])
+                    || array_intersect(array_map('intval', $payload['lead_ids'] ?? []), $store->pendingWithdrawalLeadIds()) !== []
+                    || in_array(hash('sha256', $receipt), $store->pendingWithdrawalReceiptHashes(), true)
                     || ! hash_equals($payload['digest'], $this->currentDigest($payload, $user))) {
                     return false;
                 }
@@ -175,6 +181,123 @@ final class MidaToolEvidence
         }
 
         return true;
+    }
+
+    /** Discover private search arguments even when their query found no record. */
+    public function argumentPurgePlan(#[SensitiveParameter] array $terms): array
+    {
+        $terms = array_values(array_filter(array_map(static fn ($term) => trim((string) $term), $terms)));
+        $ids = [];
+        $hashes = [];
+        if ($terms === []) {
+            return ['argument_message_ids' => [], 'argument_receipts' => []];
+        }
+        MidaPrivateQueries::run(function () use ($terms, &$ids, &$hashes): void {
+            DB::table('mida_messages')->whereNotNull('tool_calls')->orderBy('id')->chunkById(100, function ($messages) use ($terms, &$ids, &$hashes): void {
+                foreach ($messages as $message) {
+                    $metadata = json_decode((string) $message->tool_calls, true) ?: [];
+                    foreach ($this->receipts($metadata) as $receipt) {
+                        try {
+                            $payload = json_decode(Crypt::decryptString($receipt), true, flags: JSON_THROW_ON_ERROR);
+                            if (! empty($payload['process_ids']) || ! empty($payload['lead_ids']) || empty($payload['args'])) {
+                                continue;
+                            }
+                            $arguments = json_encode($payload['args'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+                            foreach ($terms as $term) {
+                                if (preg_match('/(?<![\pL\pN])'.preg_quote($term, '/').'(?![\pL\pN])/iu', $arguments)) {
+                                    $ids[] = (int) $message->id;
+                                    $hashes[] = hash('sha256', $receipt);
+                                    break;
+                                }
+                            }
+                        } catch (\Throwable) {
+                            // An unreadable receipt remains unusable; never log its bytes.
+                        }
+                    }
+                }
+            });
+        });
+
+        return ['argument_message_ids' => array_values(array_unique($ids)), 'argument_receipts' => array_values(array_unique($hashes))];
+    }
+
+    /** Find copies committed after discovery without persisting private arguments. */
+    public function argumentMessageIdsForHashes(array $receiptHashes): array
+    {
+        if ($receiptHashes === []) {
+            return [];
+        }
+        $ids = [];
+        // Own uncommitted writes and committed copies from another owner both count.
+        foreach ([DB::connection(), DB::connection('mida_lifecycle_gate')] as $connection) {
+            $connection->table('mida_messages')->whereNotNull('tool_calls')->chunkById(100, function ($messages) use ($receiptHashes, &$ids): void {
+                foreach ($messages as $message) {
+                    $metadata = json_decode((string) $message->tool_calls, true) ?: [];
+                    foreach ($this->receipts($metadata) as $receipt) {
+                        if (in_array(hash('sha256', $receipt), $receiptHashes, true)) {
+                            $ids[] = (int) $message->id;
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+
+        return array_values(array_unique($ids));
+    }
+
+    /** Erase only the matched ciphertext and the fragments derived from it. */
+    public function purgeArguments(array $messageIds, array $receiptHashes): void
+    {
+        if ($messageIds === [] || $receiptHashes === []) {
+            return;
+        }
+        $owners = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
+            ->whereIn('mida_messages.id', $messageIds)->pluck('mida_conversations.user_id', 'mida_messages.id');
+        foreach ($owners->groupBy(static fn ($owner) => (int) $owner)->sortKeys() as $owner => $unused) {
+            app(MidaFragmentStore::class)->withOwnerLock((int) $owner, function () use ($owners, $owner, $messageIds, $receiptHashes): void {
+                $ownedIds = $owners->filter(static fn ($id) => (int) $id === (int) $owner)->keys()->all();
+                foreach (DB::table('mida_messages')->whereIn('id', array_intersect($messageIds, $ownedIds))->get() as $message) {
+                    $metadata = json_decode((string) $message->tool_calls, true) ?: [];
+                    $matches = static fn ($receipt) => is_string($receipt) && in_array(hash('sha256', $receipt), $receiptHashes, true);
+                    if (array_filter($this->receipts($metadata), $matches) === []) {
+                        continue;
+                    }
+                    if ($message->content_format !== 'fragments') {
+                        DB::table('mida_messages')->where('id', $message->id)->update(['content' => 'Removido', 'tool_calls' => null]);
+
+                        continue;
+                    }
+                    $positions = [];
+                    foreach ($metadata['fragment_sources'] ?? [] as $position => $source) {
+                        if (array_filter((array) ($source['tool_evidence'] ?? $metadata['tool_evidence'] ?? []), $matches) !== []) {
+                            $positions[] = (int) $position;
+                            $metadata['fragment_sources'][$position]['tool_evidence'] = [];
+                        }
+                    }
+                    // Older messages without partition provenance are indivisible.
+                    $parts = DB::table('mida_message_fragments')->where('message_id', $message->id);
+                    if (empty($metadata['fragment_sources'])) {
+                        $parts->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
+                    } elseif ($positions !== []) {
+                        $parts->whereIn('position', $positions)->update(['content' => null, 'state' => 'purged', 'updated_at' => now()]);
+                    }
+                    $metadata['tool_evidence'] = array_values(array_filter((array) ($metadata['tool_evidence'] ?? []), static fn ($receipt) => ! $matches($receipt)));
+                    $metadata['tool_lead_ids'] = $this->leadIds($metadata['tool_evidence']);
+                    DB::table('mida_messages')->where('id', $message->id)->update(['tool_calls' => json_encode($metadata, JSON_THROW_ON_ERROR)]);
+                }
+            });
+        }
+    }
+
+    private function receipts(array $metadata): array
+    {
+        $receipts = (array) ($metadata['tool_evidence'] ?? []);
+        foreach ($metadata['fragment_sources'] ?? [] as $source) {
+            $receipts = array_merge($receipts, (array) ($source['tool_evidence'] ?? []));
+        }
+
+        return array_values(array_unique(array_filter($receipts, 'is_string')));
     }
 
     private function currentDigest(#[SensitiveParameter] array $payload, User $user): string

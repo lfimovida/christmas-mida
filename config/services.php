@@ -134,6 +134,9 @@ return [
 
     'mida' => [
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
+        // One approved window for conversations and opaque memory quarantine.
+        // Andre approved 90 days on 22/10/2026; explicit overrides remain validated.
+        'retention_days' => EnvDefault::get('MIDA_CONVERSATION_RETENTION_DAYS', 90),
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
         'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),
         // When on, Mida knows her own origin story (created by Francisco with
