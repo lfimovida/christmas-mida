@@ -605,7 +605,8 @@ class FundingDocumentRequestService
      * already submitted or approved, the process is outside "Documentos
      * requisitados", or the financing type asks for no documents. Otherwise
      * returns ['blocker' => ?string]: null means the action can run; a string
-     * is the reason it cannot yet, worded for the credit manager.
+     * is the reason it cannot yet, worded for the credit manager. When the
+     * reason is missing documents, 'missing' carries every label.
      *
      * LF-1516 — a missing required document is a blocker, not "not on offer":
      * hiding the button there left a credit manager who had filed everything
@@ -629,19 +630,27 @@ class FundingDocumentRequestService
             return null;
         }
 
+        if ($proposal->documentsBlockedByPendingRgpd()) {
+            return ['blocker' => 'Falta a assinatura do RGPD de ' . implode(', ', $proposal->pendingRgpdHolderNames()) . '.'];
+        }
+
+        // LF-1516 — slots with no file at all, the client's uploads still
+        // waiting for his "Submeter" included: those are not asked for again
+        // here, the next check covers them. The full list travels with the
+        // blocker because the panel hides empty categories before the client
+        // submits, so «e mais N» would otherwise point at nothing on screen.
+        $missing = array_column($proposal->fundingMissingDocumentSlots(false), 'label');
+        if ($missing !== []) {
+            return ['blocker' => self::missingDocumentsBlocker($missing), 'missing' => $missing];
+        }
+
         return ['blocker' => self::staffAdvanceBlocker($proposal)];
     }
 
     private static function staffAdvanceBlocker(Proposal $proposal): ?string
     {
-        if ($proposal->documentsBlockedByPendingRgpd()) {
-            return 'Falta a assinatura do RGPD de ' . implode(', ', $proposal->pendingRgpdHolderNames()) . '.';
-        }
-
         // Client uploads not yet published: they only reach the team when he
-        // presses "Submeter documentos" (submitForReview). Checked before the
-        // missing slots, which count only published files: a document waiting
-        // here must not be asked for again.
+        // presses "Submeter documentos" (submitForReview).
         $unsubmitted = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
             ->outsidePropertySlots() // LF-1460
@@ -652,13 +661,6 @@ class FundingDocumentRequestService
             return $unsubmitted === 1
                 ? 'O cliente tem 1 documento carregado no link por submeter — pede-lhe para carregar em «Submeter documentos».'
                 : "O cliente tem {$unsubmitted} documentos carregados no link por submeter — pede-lhe para carregar em «Submeter documentos».";
-        }
-
-        // Before the CC sides, so a CC that is missing altogether is listed
-        // with the rest; the sides check still catches a lone front or back.
-        $missing = array_column($proposal->fundingMissingDocumentSlots(true), 'label');
-        if ($missing !== []) {
-            return self::missingDocumentsBlocker($missing);
         }
 
         if (!$proposal->ccRequirementMet()) {
@@ -674,8 +676,8 @@ class FundingDocumentRequestService
 
     /**
      * LF-1516 — what is still missing, in the reminder email's labels: up to
-     * three named, the rest counted (L&F, 23/10/2026). The full list is in the
-     * «Lembrar cliente» dialog. The last sentence covers the likeliest way of
+     * three named, the rest counted (L&F, 23/10/2026); the panel expands the
+     * full list from 'missing'. The last sentence covers the likeliest way of
      * believing everything was filed: an upload to «Outros Documentos» with no
      * category fills no slot.
      *
@@ -781,7 +783,7 @@ class FundingDocumentRequestService
             $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
             $state = $locked ? self::staffAdvanceState($locked) : null;
             if ($state === null) {
-                return 'A documentação já não está à espera do cliente.';
+                return 'Esta ação só está disponível com o processo em «Documentos requisitados», antes de o cliente submeter.';
             }
             if ($state['blocker'] !== null) {
                 return $state['blocker'];

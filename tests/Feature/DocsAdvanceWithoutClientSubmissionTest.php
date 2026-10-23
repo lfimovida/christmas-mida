@@ -305,7 +305,7 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         $this->staffFillsTheRest($proposal, skipTitle: 'Extratos bancários');
 
         $this->assertSame(
-            ['blocker' => 'Falta: Extratos bancários. ' . self::UNCATEGORISED_HINT],
+            ['blocker' => 'Falta: Extratos bancários. ' . self::UNCATEGORISED_HINT, 'missing' => ['Extratos bancários']],
             FundingDocumentRequestService::staffAdvanceState($proposal)
         );
 
@@ -323,10 +323,14 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         $this->assertGreaterThan(3, count($labels), 'the fixture must owe more than three documents');
         $this->assertSame('Cartão de Cidadão', $labels[0], 'a missing CC is listed with the rest');
 
+        $state = FundingDocumentRequestService::staffAdvanceState($proposal);
         $this->assertSame(
             'Faltam: ' . implode(', ', array_slice($labels, 0, 3)) . ' e mais ' . (count($labels) - 3) . '. ' . self::UNCATEGORISED_HINT,
-            FundingDocumentRequestService::staffAdvanceState($proposal)['blocker']
+            $state['blocker']
         );
+        // The panel hides empty categories before submission: the rest of the
+        // list has to come with the blocker.
+        $this->assertSame($labels, $state['missing']);
     }
 
     public function test_two_or_three_missing_are_all_named(): void
@@ -377,9 +381,28 @@ class DocsAdvanceWithoutClientSubmissionTest extends TestCase
         $this->staffFillsTheRest($proposal, skipTitle: 'Extratos bancários');
         $this->slotUpload($proposal, $this->requirement('Extratos bancários'), createdBy: null, submitted: false);
 
-        $blocker = (string) FundingDocumentRequestService::staffAdvanceState($proposal)['blocker'];
-        $this->assertStringContainsString('1 documento carregado no link por submeter', $blocker);
-        $this->assertStringNotContainsString('Falta', $blocker);
+        $state = FundingDocumentRequestService::staffAdvanceState($proposal);
+        $this->assertStringContainsString('1 documento carregado no link por submeter', (string) $state['blocker']);
+        $this->assertArrayNotHasKey('missing', $state);
+    }
+
+    public function test_a_pending_client_upload_does_not_hide_the_other_missing_documents(): void
+    {
+        // One file waits for «Submeter», two other slots hold nothing: the
+        // credit manager must still be told about those two.
+        $proposal = $this->makeProcess();
+        $this->giveIdentityCc($proposal);
+        FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+            ->where('is_required', true)
+            ->whereNotIn('title', ['Cartão de Cidadão', 'Extratos bancários', 'Recibos de vencimento', 'Declaração de efetividade'])
+            ->get()
+            ->each(fn ($req) => $this->slotUpload($proposal, $req, $this->creditManager->id));
+        $this->slotUpload($proposal, $this->requirement('Extratos bancários'), createdBy: null, submitted: false);
+
+        $state = FundingDocumentRequestService::staffAdvanceState($proposal);
+        $this->assertStringStartsWith('Faltam: ', (string) $state['blocker']);
+        $this->assertNotContains('Extratos bancários', $state['missing']);
+        $this->assertCount(2, $state['missing']);
     }
 
     public function test_the_detail_page_hands_the_disabled_action_to_the_panel(): void

@@ -975,10 +975,27 @@ export default function ClientSubmittedDocsCard({
             ✓ Avançar para Documentos Aprovados
         </button>
     );
+    // A nota nomeia até 3 em falta; o resto abre aqui, porque antes da
+    // submissão as categorias vazias não aparecem no painel.
+    const staffAdvanceMissing = staffAdvance?.missing || [];
     const staffAdvanceNote = staffAdvance && (
-        <p className={`mt-2 text-xs text-right ${staffAdvance.blocker ? 'text-amber-700' : 'text-neutral-600'}`}>
-            {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
-        </p>
+        <div className="mt-2 text-xs text-right">
+            <p className={staffAdvance.blocker ? 'text-amber-700' : 'text-neutral-600'}>
+                {staffAdvance.blocker || 'Todos os documentos obrigatórios estão carregados — não é preciso esperar pela submissão do cliente.'}
+            </p>
+            {staffAdvanceMissing.length > 3 && (
+                <details className="mt-1 text-neutral-700">
+                    <summary className="cursor-pointer font-semibold text-amber-700 hover:underline">
+                        Ver os {staffAdvanceMissing.length} documentos em falta
+                    </summary>
+                    <ul className="mt-1 space-y-0.5">
+                        {staffAdvanceMissing.map((label, i) => (
+                            <li key={i}>• {label}</li>
+                        ))}
+                    </ul>
+                </details>
+            )}
+        </div>
     );
 
     return (
@@ -1119,8 +1136,9 @@ export default function ClientSubmittedDocsCard({
                                 sinal nenhum dele. Sem seleção envia o conjunto
                                 todo; marcar documentos restringe o envio a
                                 esses. */}
-                            {/* LF-100442 — devolvida ao cliente, mas a equipa já
-                                substituiu o que ele tinha de corrigir. */}
+                            {/* LF-100442 — devolvida ao cliente: a equipa pode
+                                substituir o que ele tinha de corrigir e avançar.
+                                LF-1516: até lá fica desativado, com o motivo. */}
                             {staffAdvance && staffAdvanceButton}
                             {canSendToBanks && (
                                 <button
