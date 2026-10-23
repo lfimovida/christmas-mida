@@ -23,7 +23,7 @@ import { fieldClass } from '@/lib/fieldStyles';
 import { cn } from '@/lib/utils';
 import { Button } from "@/Components/ui/button";
 
-const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId, readOnly, allowedRoleNames, canEditRole = false, showInlineSubmit = false, processing = false }) => {
+const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId, readOnly, allowedRoleNames, canEditRole = false, canManageRoleHistory = true, showInlineSubmit = false, processing = false }) => {
     const roleLocked = readOnly && !canEditRole;
     // LF-100429: a recusa de passar a Designer 3D com apólices ativas chega
     // pelo formulário (useForm) ou pelos pedidos do popup/histórico (router).
@@ -72,7 +72,8 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
                 </div>
             )}
 
-            <RoleHistorySection roleHistory={roleHistory} userId={userId} readOnly={roleLocked} allowedRoleNames={allowedRoleNames} />
+            {/* LF-1506 — o Coordenador Nacional muda o cargo mas não edita o histórico (canManageRoleHistory). */}
+            <RoleHistorySection roleHistory={roleHistory} userId={userId} readOnly={roleLocked || !canManageRoleHistory} allowedRoleNames={allowedRoleNames} />
         </div>
     );
 };
@@ -798,7 +799,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
     );
 };
 
-export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, readOnly = false, teamSize = 0, demotingRoleIds = [] }) {
+export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, canManageRoleHistory = true, readOnly = false, teamSize = 0, demotingRoleIds = [] }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -988,6 +989,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                     readOnly={readOnly}
                     allowedRoleNames={allowedRoleNames}
                     canEditRole={canEditRole}
+                    canManageRoleHistory={canManageRoleHistory}
                     showInlineSubmit={canEditRole && readOnly}
                     processing={processing}
                 />

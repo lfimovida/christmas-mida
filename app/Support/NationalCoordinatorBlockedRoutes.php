@@ -11,8 +11,9 @@ use App\Models\User;
  * and «Geral» areas; hiding the buttons alone left every page behind their
  * cards one typed URL away. Those pages are refused here (the ones the other
  * roles' guards did not already refuse): Análise, Contratos, Ranking,
- * Documentos, Calendário and Leads. «Rever Propostas» and the post-training
- * follow-up refuse the role in their own role lists instead.
+ * Documentos, Calendário and Leads. The post-training follow-up refuses the
+ * role in its own role list instead. «Rever Propostas» is open to the role
+ * again (LF-1503, André 22/10: the whole network), see ReviewProposalsAccess.
  *
  * ONE list for both ends: the `national-coordinator.blocked` middleware sends
  * the user home from these routes, and HandleInertiaRequests shares the same

@@ -3342,8 +3342,14 @@ class ProcessManagementController extends Controller
         $selfScopedRoles = ['Consultant', 'AdministrativeCoordinator', 'Trainee'];
         $seesOnlyOwn = in_array(Auth::user()?->getRoleNames()->first(), $selfScopedRoles, true);
 
-        $consultant = ($request->filled('consultant_id') && !$seesOnlyOwn)
-            ? User::select('id', 'name')->find($request->consultant_id)
+        // LF-100290 — o nome só se resolve para quem o âmbito de quem vê
+        // alcança (ProcessManagementAccess::peopleInScope). Um id de fora dá a
+        // mesma resposta que um id que não existe: sem chip. Sem isto, um
+        // Diretor de Equipa lia «A mostrar apenas <alguém de outra equipa>»
+        // por cima de um quadro a 0 — os processos não vazavam, o nome sim.
+        $consultant = ($request->filled('consultant_id') && !$seesOnlyOwn
+                && ProcessManagementAccess::peopleInScope(Auth::user(), [$request->consultant_id]) !== [])
+            ? User::select('id', 'name')->find((int) $request->consultant_id)
             : null;
 
         // A narrowing to several people has no single name to show. Saying "a
@@ -3357,7 +3363,9 @@ class ProcessManagementController extends Controller
             )))
             : [];
 
-        $teamIds = $idList($request->input('consultant_ids'));
+        // Same rule as the single chip: the label names people, so only the
+        // ones this viewer's scope reaches (LF-100290).
+        $teamIds = ProcessManagementAccess::peopleInScope(Auth::user(), $idList($request->input('consultant_ids')));
 
         // LF-1374 — o caminho do marcador de rede.
         //
@@ -3411,7 +3419,7 @@ class ProcessManagementController extends Controller
                         . "esta lista mostra só os {$noun} da tua estrutura, não os da rede toda.",
                 ];
             } else {
-                $teamIds = $this->networkScopeIds($request) ?? [];
+                $teamIds = ProcessManagementAccess::peopleInScope(Auth::user(), $this->networkScopeIds($request) ?? []);
             }
         }
 
@@ -6384,7 +6392,7 @@ class ProcessManagementController extends Controller
             try {
                 $send();
             } catch (\Throwable $e) {
-                Log::warning('Aviso interno de etapa falhou depois da resposta', [
+                Log::warning('Aviso interno falhou depois da resposta', [
                     'type' => $typeKey,
                     'proposal_id' => $proposalId,
                     'error' => get_class($e),
@@ -7421,30 +7429,37 @@ class ProcessManagementController extends Controller
         // Load the user relationship
         $processNote->load('user');
 
-        // Send email + in-app notification to CreditManager(s), excluding the note author
-        try {
-            $proposal->loadProposalDetails();
+        // Send email + in-app notification to CreditManager(s), excluding the note author.
+        // LF-100515: corre DEPOIS da resposta (agendado com o sino LF-332, mais
+        // abaixo) — com o servidor de email em baixo, gravar uma nota interna
+        // esperava o timeout SMTP (~15 s) antes de responder.
+        $authorId = Auth::id();
+        $managedNotice = function () use ($proposal, $processNote, $authorId) {
+            try {
+                $proposal->loadProposalDetails();
 
-            // LF-100516: sem o nome do cliente — o sino e o email à equipa levam
-            // o número do processo e o autor (o nome ficava na lista de
-            // notificações, até depois de o processo ser eliminado).
-            \App\Services\EmailNotificationService::send(
-                'process_note_added',
-                [
-                    'proposal_id' => $proposal->id,
-                    'proposal_number' => $proposal->number,
-                    'author_name' => $processNote->user->name,
-                    'note' => $processNote->note,
-                    // LF-100453: identifica a nota no sino gerido (ver o LF-332 abaixo).
-                    'note_id' => $processNote->id,
-                ],
-                $proposal,
-                null,
-                Auth::id()
-            );
-        } catch (\Exception $e) {
-            Log::warning('Failed to send process note added notification: ' . $e->getMessage());
-        }
+                // LF-100516: sem o nome do cliente — o sino e o email à equipa levam
+                // o número do processo e o autor (o nome ficava na lista de
+                // notificações, até depois de o processo ser eliminado).
+                \App\Services\EmailNotificationService::send(
+                    'process_note_added',
+                    [
+                        'proposal_id' => $proposal->id,
+                        'proposal_number' => $proposal->number,
+                        'author_name' => $processNote->user->name,
+                        'note' => $processNote->note,
+                        // LF-100453: identifica a nota no sino gerido (ver o LF-332 abaixo).
+                        'note_id' => $processNote->id,
+                    ],
+                    $proposal,
+                    null,
+                    $authorId
+                );
+            } catch (\Throwable $e) {
+                // Throwable, not Exception: an \Error here must not skip the LF-332 bell that runs next.
+                Log::warning('Failed to send process note added notification: ' . $e->getMessage());
+            }
+        };
 
         // Alerta por email ao(s) destinatário(s) escolhido(s) — Gestor(a) de
         // Crédito (o responsável pelo processo) / cliente / Parceiro(a) de
@@ -7855,7 +7870,10 @@ class ProcessManagementController extends Controller
         // compositor. O email continua a respeitar os canais/destinatários
         // escolhidos (envio explícito); o sino é a notificação natural in-app
         // para o dono do processo, que antes não chegava a ser gerada.
-        {
+        //
+        // LF-100515: decide-se DEPOIS da cópia gerida, no mesmo trabalho pós-
+        // resposta — o «um sino por nota» (LF-100453) lê o sino que ela gravou.
+        $siteAlert = function () use ($proposal, $processNote, $authorIsConsultant, $authorId) {
             try {
                 $proposal->loadMissing('creator', 'assignee');
                 // Mesmo destinatário do canal Email: o consultor responsável é o
@@ -7866,7 +7884,7 @@ class ProcessManagementController extends Controller
                     ? ($proposal->creditManager()->first() ?? $proposal->creator)
                     : ($proposal->assignee ?? $proposal->creator);
                 if ($internal
-                    && (int) $internal->id !== (int) Auth::id()
+                    && (int) $internal->id !== (int) $authorId
                     // LF-100453: um sino por nota e por utilizador — quem já
                     // recebeu o da cópia gerida não recebe este. Decide-se pelo
                     // sino que FOI gravado (desde o LF-100506 o sino vai antes
@@ -7889,7 +7907,11 @@ class ProcessManagementController extends Controller
             } catch (\Throwable $e) {
                 Log::warning('Failed to send process note site alert: ' . $e->getMessage());
             }
-        }
+        };
+        $this->sendInternalAfterResponse('process_note_added', $proposal, function () use ($managedNotice, $siteAlert) {
+            $managedNotice();
+            $siteAlert();
+        });
 
         // Quem escolheu o canal "Email" tem de saber se o email saiu. A nota é
         // sempre guardada (por isso não é um erro de validação), mas um "Nota
@@ -8411,8 +8433,8 @@ class ProcessManagementController extends Controller
         ?string $subjectOverride = null
     ): array {
         // Bank mail obeys Admin → Definições de Email like everything else. The
-        // recipients are not configurable there (they are the banks chosen on
-        // the process), but the switch is.
+        // banks themselves are chosen on the process; the page holds the switch
+        // and who gets an internal copy (LF-100188, sendBankEmailCopies()).
         if (!\App\Services\EmailNotificationService::isEnabled('documents_sent_to_bank')) {
             // Nothing will go out, so the parked files have no future.
             self::deleteBankEmailAttachments($attachments);
@@ -8539,7 +8561,7 @@ class ProcessManagementController extends Controller
                 // more from the financing mailbox (and logs whose mailbox to
                 // fix) — a sent Mailable keeps the first attempt's recipients
                 // and Message-ID callback, so it cannot be reused.
-                $sendToBank = function (?array $from) use ($r, $note, $processNumber, $clientName, $zip, $alreadySentDocuments, $bankIdentity, $resolvedAttachments, $subject, $messageId) {
+                $buildMail = function (?array $from, ?string $messageId) use ($r, $note, $processNumber, $clientName, $zip, $alreadySentDocuments, $bankIdentity, $resolvedAttachments, $subject) {
                     $mail = new \App\Mail\ProcessDocumentsToBanksMail(
                         bankName: $r['bank_name'],
                         noteText: $note,
@@ -8560,7 +8582,11 @@ class ProcessManagementController extends Controller
                     if ($from) {
                         $mail->from($from['address'], $from['name'])->replyTo($from['address'], $from['name']);
                     }
-                    \Illuminate\Support\Facades\Mail::to($r['email'])->send($mail);
+
+                    return $mail;
+                };
+                $sendToBank = function (?array $from) use ($r, $buildMail, $messageId) {
+                    \Illuminate\Support\Facades\Mail::to($r['email'])->send($buildMail($from, $messageId));
                 };
                 \App\Support\GcSenderFallback::send(
                     $senderEmail ? ['address' => $senderEmail, 'name' => $gc->name] : null,
@@ -8602,6 +8628,19 @@ class ProcessManagementController extends Controller
                         )),
                     ],
                 ], $messageId);
+
+                // LF-100188: as cópias internas que Admin → Definições de Email
+                // pedir para este tipo (por omissão, nenhuma). Só depois do
+                // registo: o banco já recebeu, e uma cópia que fique pendurada
+                // até ao limite de tempo do PHP não pode levar consigo a linha
+                // do histórico que a cadência de lembretes lê.
+                self::sendBankEmailCopies(
+                    $proposal,
+                    'documents_sent_to_bank',
+                    $r['email'],
+                    fn () => $buildMail(null, null),
+                    ['bank' => $r['bank_name']]
+                );
             } catch (\Throwable $e) {
                 $failed[] = $r['bank_name'];
                 $reason = self::bankSenderRejectionMessage($e, $senderEmail);
@@ -8767,6 +8806,39 @@ class ProcessManagementController extends Controller
         return 'O servidor de email rejeitou o remetente ' . $senderEmail
             . ' — a mailbox da Gestora não existe ou está inválida. '
             . 'Corrige o email da Gestora (ou cria a mailbox) e tenta de novo.';
+    }
+
+    /**
+     * LF-100188 — cópias internas de um email a um banco. O banco é o
+     * destinatário principal e é escolhido no processo; quem recebe cópia é o
+     * que Admin → Definições de Email configura para o tipo ($typeKey), lido
+     * por EmailNotificationService::copyRecipients(). Cada cópia é um email
+     * próprio, sem o Message-ID de correlação (é o do banco que uma resposta
+     * cita) e do remetente por omissão. Uma cópia que falhe fica no log e não
+     * mexe no estado do banco: o banco recebeu. A cópia não leva anexos
+     * (André, 23/10): o corpo diz que os documentos foram ao banco e estão no
+     * processo.
+     *
+     * @param  callable(): \App\Mail\ProcessDocumentsToBanksMail  $build  um Mailable novo por cópia
+     * @return int quantas cópias saíram
+     */
+    public static function sendBankEmailCopies(Proposal $proposal, string $typeKey, string $bankEmail, callable $build, array $context = []): int
+    {
+        $sent = 0;
+        foreach (\App\Services\EmailNotificationService::copyRecipients($typeKey, $proposal, [$bankEmail]) as $copy) {
+            try {
+                \Illuminate\Support\Facades\Mail::to($copy['email'])->send($build()->asInternalCopy());
+                $sent++;
+            } catch (\Throwable $e) {
+                Log::warning('Falha ao enviar cópia interna de email ao banco', $context + [
+                    'proposal_id' => $proposal->id,
+                    'email'       => $typeKey,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $sent;
     }
 
     /**
@@ -10946,7 +11018,11 @@ class ProcessManagementController extends Controller
             // user_related = criador) APENAS nesta chamada (em memória; não é
             // gravado na config) e ficamos só com funções + emails específicos.
             $wantSuperior = (bool) $reportSetting->include_supervisor;
-            $wantConsultant = !empty($reportSetting->user_related_field)
+            // LF-100188: só nos tipos de destinatário que lêem o campo — com
+            // «Por Funções» ou «Por Emails Específicos» a página esconde-o, e um
+            // valor antigo lá gravado não pode juntar uma cópia que não se vê.
+            $wantConsultant = in_array($reportSetting->recipient_type, ['user_related', 'mixed'], true)
+                && !empty($reportSetting->user_related_field)
                 && $reportSetting->user_related_field !== 'form_email';
             $origSupervisor = $reportSetting->include_supervisor;
             $origField = $reportSetting->user_related_field;
