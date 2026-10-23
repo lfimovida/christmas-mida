@@ -5223,6 +5223,8 @@ class ProcessManagementController extends Controller
                             || \App\Models\Proposal::STAGE_TO_PENDING_SIDE[$p->stage] !== null)
                         ->map(fn ($p) => [
                             'id'     => $p->id,
+                            // LF-100373: a chave do URL (número cru); 'number' é só a etiqueta.
+                            'key'    => $p->detailKey(),
                             'number' => $p->number ? ('N° GC ' . $p->number) : ('#' . $p->id),
                             'stage'  => $p->stage,
                         ])->values()->all();

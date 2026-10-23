@@ -14,3 +14,9 @@ test('Detail passa a chave do URL à ProcessTimeline', () => {
 test('ProcessTimeline pede a rota process.timeline pela chave, com o id só de recurso', () => {
     assert.match(timeline, /route\("process\.timeline", \{ processId: detailKey \|\| proposalId \}\)/);
 });
+
+test('as ligações «mesmo telefone, outros processos» usam a chave crua, não a etiqueta', () => {
+    const links = detail.match(/creditRoute\("process\.detail", \{ processId: [^}]*\}\)/g) || [];
+    assert.equal(links.filter((l) => l.includes('p.key')).length, 2);
+    assert.ok(!links.some((l) => l.includes('p.number')), 'p.number é a etiqueta «N° GC …»');
+});

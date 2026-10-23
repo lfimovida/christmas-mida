@@ -6344,7 +6344,7 @@ function WhatsAppSamePhoneNotice({ meta = null }) {
             {others.map((p, i) => (
                 <span key={p.id}>
                     {i > 0 && ", "}
-                    <a href={creditRoute("process.detail", { processId: p.number || p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
+                    <a href={creditRoute("process.detail", { processId: p.key || p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
                     ({p.stage})
                 </span>
             ))}
@@ -6419,7 +6419,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, userId = n
                     {meta.other_processes_same_phone.map((p, i) => (
                         <span key={p.id}>
                             {i > 0 && ", "}
-                            <a href={creditRoute("process.detail", { processId: p.number || p.id })} className="font-bold underline underline-offset-2">
+                            <a href={creditRoute("process.detail", { processId: p.key || p.id })} className="font-bold underline underline-offset-2">
                                 {p.number}
                             </a>{" "}
                             ({p.stage})
