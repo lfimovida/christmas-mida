@@ -29,9 +29,14 @@ final class ReviewProposalsAccess
     public const ROLES = [
         'CEO',
         'Coordinator',
-        // NationalCoordinator is out: the role has no «Área Administrativa»
-        // (where this card lives) and may not open the page by URL either —
-        // see NationalCoordinatorBlockedRoutes.
+        // LF-1503 (André 22/10, ticket TK-3) — o Coordenador Nacional volta a
+        // entrar, com a rede toda (o mesmo ramo do Coordenador no
+        // controlador, menos a produção pessoal do CEO: ProductionScope).
+        // Tinha saído a 24/09 (3d690f25c, LF-100322) e, depois de emitir, era
+        // mandado para esta página e levava um 404. Sem «Área Administrativa»,
+        // o cartão chega-lhe pela página inicial do Coordenador
+        // (Pages/Homepage/NationalCoordinator.jsx).
+        'NationalCoordinator',
         'FinancialDirector',
         'AdministrativeCoordinator',
         'TeamDirector',

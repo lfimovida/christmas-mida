@@ -3337,8 +3337,14 @@ class ProcessManagementController extends Controller
         $selfScopedRoles = ['Consultant', 'AdministrativeCoordinator', 'Trainee'];
         $seesOnlyOwn = in_array(Auth::user()?->getRoleNames()->first(), $selfScopedRoles, true);
 
-        $consultant = ($request->filled('consultant_id') && !$seesOnlyOwn)
-            ? User::select('id', 'name')->find($request->consultant_id)
+        // LF-100290 — o nome só se resolve para quem o âmbito de quem vê
+        // alcança (ProcessManagementAccess::peopleInScope). Um id de fora dá a
+        // mesma resposta que um id que não existe: sem chip. Sem isto, um
+        // Diretor de Equipa lia «A mostrar apenas <alguém de outra equipa>»
+        // por cima de um quadro a 0 — os processos não vazavam, o nome sim.
+        $consultant = ($request->filled('consultant_id') && !$seesOnlyOwn
+                && ProcessManagementAccess::peopleInScope(Auth::user(), [$request->consultant_id]) !== [])
+            ? User::select('id', 'name')->find((int) $request->consultant_id)
             : null;
 
         // A narrowing to several people has no single name to show. Saying "a
@@ -3352,7 +3358,9 @@ class ProcessManagementController extends Controller
             )))
             : [];
 
-        $teamIds = $idList($request->input('consultant_ids'));
+        // Same rule as the single chip: the label names people, so only the
+        // ones this viewer's scope reaches (LF-100290).
+        $teamIds = ProcessManagementAccess::peopleInScope(Auth::user(), $idList($request->input('consultant_ids')));
 
         // LF-1374 — o caminho do marcador de rede.
         //
@@ -3406,7 +3414,7 @@ class ProcessManagementController extends Controller
                         . "esta lista mostra só os {$noun} da tua estrutura, não os da rede toda.",
                 ];
             } else {
-                $teamIds = $this->networkScopeIds($request) ?? [];
+                $teamIds = ProcessManagementAccess::peopleInScope(Auth::user(), $this->networkScopeIds($request) ?? []);
             }
         }
 

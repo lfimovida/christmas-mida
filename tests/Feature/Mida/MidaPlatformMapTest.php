@@ -158,7 +158,8 @@ class MidaPlatformMapTest extends TestCase
 
         $this->assertStringContainsString('/proposta/revisao', $prompt('Consultant'));
         $this->assertStringContainsString('/proposta/revisao', $prompt('Coordinator'));
-        $this->assertStringNotContainsString('/proposta/revisao', $prompt('NationalCoordinator'));
+        // LF-1503 — o Coordenador Nacional voltou a «Rever Propostas».
+        $this->assertStringContainsString('/proposta/revisao', $prompt('NationalCoordinator'));
         $this->assertStringNotContainsString('/proposta/revisao', $prompt('OperationsDirector'));
         $this->assertStringNotContainsString('/proposta/revisao', $prompt('Consultant', false));
         $this->assertStringNotContainsString('/propostas/rever', $prompt('Consultant'));
@@ -167,7 +168,7 @@ class MidaPlatformMapTest extends TestCase
         // pode chegar a quem a rota recusa. A âncora é o Consultant.
         $alias = '#(?<![\w-])/apolices(?![\w/-])#';
         $this->assertMatchesRegularExpression($alias, $prompt('Consultant'));
-        $this->assertDoesNotMatchRegularExpression($alias, $prompt('NationalCoordinator'));
+        $this->assertMatchesRegularExpression($alias, $prompt('NationalCoordinator'));
         $this->assertDoesNotMatchRegularExpression($alias, $prompt('OperationsDirector'));
         $this->assertDoesNotMatchRegularExpression($alias, $prompt('Consultant', false));
     }

@@ -245,13 +245,11 @@ class PublicEndpointOwnershipTest extends TestCase
     {
         $this->simulation();
 
-        // Feature-test requests do not carry a session cookie forward, so every
-        // call lands in a fresh session bucket and the 10/min session limit
-        // never fires here. What this pins down is the deliberately slack
-        // hammer bucket (300/min): request->ip() is the Traefik container IP
-        // for every visitor (see the LF-100138 note in AppServiceProvider), so
-        // this is the ceiling a scripted enumeration actually meets today.
-        for ($i = 0; $i < 300; $i++) {
+        // Feature-test requests carry no session cookie: this is the
+        // cookieless enumerator. Before LF-100138 each call opened a fresh
+        // session bucket and only the 300/min per-IP ceiling stopped it; now
+        // the client bucket falls back to the IP and the 11th call is refused.
+        for ($i = 0; $i < 10; $i++) {
             $this->postJson('/publico/simulacoes', ['phone' => '912345678'])->assertOk();
         }
 
@@ -323,15 +321,9 @@ class PublicEndpointOwnershipTest extends TestCase
     {
         $house = $this->house(['agent_id' => null]);
 
-        // Same shape as the lookup test above: feature-test requests do not
-        // carry the session cookie forward, so each call lands in a fresh
-        // session bucket and the 10/min per-session limit never fires here.
-        // What this pins is the deliberately slack hammer bucket (300/min),
-        // which is the ceiling a scripted flood actually meets today — while
-        // request->ip() is Traefik's container IP for every visitor, that IP
-        // bucket IS the global one (see the LF-100143 note in
-        // AppServiceProvider for why it is slack on purpose).
-        for ($i = 0; $i < 300; $i++) {
+        // Same shape as the lookup test above: no session cookie, so the
+        // client bucket is the IP (LF-100138) and the 11th call is refused.
+        for ($i = 0; $i < 10; $i++) {
             $this->postJson('/api/real-estate/leads', ['house_id' => $house->id])->assertCreated();
         }
 

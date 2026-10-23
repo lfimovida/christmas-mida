@@ -183,6 +183,38 @@ function OrgNode({ node, depth = 0, authUserId, dnd }) {
     );
 }
 
+// LF-1505 — quem não tem supervisor também se arrasta para cima de um nó da
+// árvore, pelo MESMO mecanismo e pelo mesmo endpoint (organograma.update-supervisor)
+// que os nós; quem decide é o servidor (EDIT_ROLES / âmbito). Sem `dnd` (papel
+// sem edição) é só texto, como antes.
+export function UnlinkedUser({ user, dnd }) {
+    const canEdit = dnd?.canEdit;
+    const beingDragged = dnd?.dragId === user.id;
+    const dragProps = canEdit
+        ? {
+              draggable: true,
+              onDragStart: (e) => {
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", String(user.id));
+                  dnd.onDragStart(user.id);
+              },
+              onDragEnd: () => dnd.onDragEnd(),
+          }
+        : {};
+
+    return (
+        <div
+            {...dragProps}
+            className={`text-xs text-neutral-600 py-1 ${
+                canEdit ? "cursor-grab active:cursor-grabbing rounded-lg px-2 hover:bg-neutral-50" : ""
+            } ${beingDragged ? "opacity-40" : ""}`}
+        >
+            <span className="font-medium text-neutral-800">{user.name}</span>
+            <span className="ml-1">· {ROLE_LABELS[user.role] || user.role}</span>
+        </div>
+    );
+}
+
 const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 1.4;
 const ZOOM_STEP = 0.1;
@@ -217,7 +249,15 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
     const [pending, setPending] = useState(null); // { dragId, targetId }
     const [saving, setSaving] = useState(false);
 
-    const { subtree, names } = useMemo(() => buildSubtreeIndex(tree), [tree]);
+    const { subtree, names } = useMemo(() => {
+        const index = buildSubtreeIndex(tree);
+        // Quem não tem supervisor não está na árvore: o diálogo precisa do nome.
+        // Não tem subárvore (senão seria raiz), por isso não há ciclo a evitar.
+        unlinked.forEach((u) => {
+            if (!(u.id in index.names)) index.names[u.id] = u.name;
+        });
+        return index;
+    }, [tree, unlinked]);
 
     const countNodes = (nodes) =>
         nodes.reduce((sum, n) => sum + 1 + countNodes(n.children || []), 0);
@@ -355,10 +395,7 @@ export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false,
                             <div className="border-t border-neutral-50 p-4">
                                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
                                     {unlinked.map((u) => (
-                                        <div key={u.id} className="text-xs text-neutral-600 py-1">
-                                            <span className="font-medium text-neutral-800">{u.name}</span>
-                                            <span className="ml-1">· {ROLE_LABELS[u.role] || u.role}</span>
-                                        </div>
+                                        <UnlinkedUser key={u.id} user={u} dnd={dnd} />
                                     ))}
                                 </div>
                             </div>

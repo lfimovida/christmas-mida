@@ -106,8 +106,8 @@ class CheckExpiredRgpdConsents extends Command
                 EmailNotificationService::send(
                     'rgpd_consent_expired',
                     [
-                        'client_name' => $consent->client_name,
-                        'client_email' => $consent->client_email,
+                        // LF-100504: o aviso à equipa leva o número do processo e
+                        // ids, nunca o nome nem o email do titular (o sino fica).
                         'proposal_id' => $consent->proposal_id,
                         'proposal_number' => $consent->proposal?->number,
                         'sent_at' => optional($consent->sent_at)->format('Y-m-d H:i'),
