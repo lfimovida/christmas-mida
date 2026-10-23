@@ -115,19 +115,22 @@ check('TeamDirector: só um cartão leva à lista de candidatos', () => {
     assert.ok(!html.includes('Candidatos<br/>à Academia'), 'o cartão «Candidatos à Academia» ainda está no DE');
 });
 
-// Quem não recruta continua em «em breve».
+// Quem não recruta não vê o cartão: o destino dele seria «em breve», e
+// desde o LF-100369 (G7) um cartão que só leva a «em breve» não se desenha.
 for (const role of ['Consultant', 'FinancialDirector', 'Trainee']) {
-    check(`Cartão: ${role} continua em «em breve»`, () => {
+    check(`Cartão: ${role} não vê o cartão (nem lista, nem «em breve»)`, () => {
+        const withList = renderToStaticMarkup(React.createElement(mod.Card, { user: { roles: ['TeamDirector'] } }));
+        assert.ok(withList.includes(CANDIDATES), 'âncora: quem recruta vê o cartão');
         const html = renderToStaticMarkup(React.createElement(mod.Card, { user: { roles: [role] } }));
-        assert.ok(html.includes(COMING_SOON), `esperava «em breve» em:\n${html}`);
-        assert.ok(!html.includes(CANDIDATES), 'não devia ligar à lista de candidatos');
+        assert.equal(html, '', `esperava nada em:\n${html}`);
     });
 }
 
 // Sem utilizador nenhum (nem por prop nem por usePage) não se abre a lista.
-check('Cartão: sem utilizador fica em «em breve»', () => {
+check('Cartão: sem utilizador não aparece', () => {
     const html = renderToStaticMarkup(React.createElement(mod.Card, {}));
-    assert.ok(html.includes(COMING_SOON));
+    assert.ok(!html.includes(CANDIDATES));
+    assert.ok(!html.includes(COMING_SOON));
 });
 
 if (failures) {

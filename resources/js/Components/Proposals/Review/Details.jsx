@@ -2,6 +2,7 @@ import DetailModal from "@/Components/Proposals/Review/Modal/DetailModal";
 import { useState } from "react";
 import OptionsReadOnly from "./OptionsReadOnly";
 import InputReadOnly from "./InputReadOnly";
+import { Button } from "@/Components/ui/button";
 
 export default function DetailsProposal({ proposal, isCoordinator = false }) {
     const [isModalOpen, setIsModalOpen] = useState(false);
@@ -11,16 +12,16 @@ export default function DetailsProposal({ proposal, isCoordinator = false }) {
 
     return (
         <div className={`relative ${isModalOpen ? "overflow-hidden" : ""}`}>
-            <p className="uppercase text-sm text-accent">
+            <p className="uppercase text-sm text-accent-ink">
                 Detalhes da Proposta
             </p>
-            <p className="uppercase font-black text-lg text-accent">
+            <p className="uppercase font-black text-lg text-accent-ink">
                 Nº {proposal.id}
             </p>
             <h2 className="uppercase mb-6 mt-6 font-black text-2xl md:text-3xl lg:text-4xl xl:text-5xl text-primary break-words">
                 Revisão da Proposta
             </h2>
-            <div className="bg-primary text-white p-8 rounded-3xl">
+            <div className="bg-primary text-white p-8 rounded-2xl">
                 <div className="space-y-6">
                     <InputReadOnly
                         title="NOME DE AGENTE"
@@ -96,15 +97,14 @@ export default function DetailsProposal({ proposal, isCoordinator = false }) {
                 {/* Hide "Ver mais" button for Coordinators - they only see basic info */}
                 {!isCoordinator && (
                     <div className="mt-6 flex justify-center">
-                        <button
+                        <Button variant="primary"
                             onClick={(e) => {
                                 e.target.blur();
                                 openModal();
                             }}
-                            className="px-6 py-2 text-white font-bold rounded-full bg-accent transition"
                         >
                             Ver mais
-                        </button>
+                        </Button>
                     </div>
                 )}
             </div>

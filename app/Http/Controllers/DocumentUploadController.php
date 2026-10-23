@@ -109,24 +109,21 @@ class DocumentUploadController extends Controller
             abort(404);
         }
 
-        $firstHolder = $details->accountHolders()->where('first_holder', true)->first()
-            ?? $details->accountHolders()->first();
-        $secondHolder = $details->accountHolders()->where('first_holder', false)->first();
-        $holders = collect([$firstHolder, $secondHolder])->filter()->values();
+        // Every holder, first holder first: a private process has at most two,
+        // a company process (LF-1494) as many managing partners as it has.
+        $holders = $details->accountHolders()->orderByDesc('first_holder')->orderBy('id')->get()->values();
+        $firstHolder = $holders->first();
+        $isCompany = \App\Support\FinancingType::isCompany($details->financing_type);
+        $holderLabels = \App\Support\HolderLabel::forHolders($holders, $isCompany, 'title');
 
         $financingType = $details->financing_type ?? '';
-        $requiredDocs = FundingRequiredDocument::forType($financingType)->get();
-
-        // Fallback: legacy or partially-filled proposals can reach this page
-        // without a financing_type set, which would yield zero slots and leave
-        // the client staring at an empty page. Default to "Crédito Pessoal"
-        // (which all four seeded types share in v1) so the upload UI is always
-        // usable. Staff can correct the financing_type on the detail page.
-        if ($requiredDocs->isEmpty()) {
-            $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
-            if (empty($financingType)) {
-                $financingType = 'Análise de Crédito';
-            }
+        // The list the type is served on Documentos Exigidos. A legacy or
+        // partially-filled proposal with no financing_type gets the «Crédito
+        // Pessoal» list, so the page is never empty; staff can correct the
+        // type on the detail page.
+        $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
+        if (empty($financingType)) {
+            $financingType = 'Análise de Crédito';
         }
 
         // Existing uploads grouped by required-doc id + holder id. Includes
@@ -218,7 +215,7 @@ class DocumentUploadController extends Controller
             'staff_upload'  => $d->created_by !== null,
         ])->values()->all();
 
-        $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
+        $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $holderLabels, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
             $isIdentityReq = $req->isCcSlot();
             $slots = [];
             if ($req->is_per_holder) {
@@ -249,7 +246,7 @@ class DocumentUploadController extends Controller
                     $slots[] = [
                         'holder_id'   => $holder->id,
                         'holder_name' => $holder->name,
-                        'holder_label' => $holder->first_holder ? '1º Titular' : '2º Titular',
+                        'holder_label' => $holderLabels[$holder->id] ?? ($holder->first_holder ? '1º Titular' : '2º Titular'),
                         'uploaded'    => $uploaded,
                         'on_file'     => null,
                     ];
@@ -303,7 +300,12 @@ class DocumentUploadController extends Controller
                 'id'   => $firstHolder->id,
                 'name' => $firstHolder->name,
             ] : null,
-            'hasSecondHolder' => $secondHolder !== null,
+            'hasSecondHolder' => $holders->count() > 1,
+            'holderCount'    => $holders->count(),
+            // «titular» or «sócio-gerente», for the page's own copy.
+            'holderNouns'    => $isCompany
+                ? ['one' => 'sócio-gerente', 'many' => 'sócios-gerentes']
+                : ['one' => 'titular', 'many' => 'titulares'],
             'requiredDocuments' => $requiredDocsPayload,
             // LF-1460 — secção «Imóvel»: só existe depois de o pedido sair.
             'propertyRequest' => self::propertyRequestPayload($proposal, $viewUrl),
@@ -479,10 +481,7 @@ class DocumentUploadController extends Controller
         // exige o titular. Antes aceitava-se um slot de outro tipo (o ficheiro
         // ficava arquivado fora do ciclo de validação) ou um CC sem titular.
         $financingType = (string) ($proposal->proposalDetails?->financing_type ?? '');
-        $slotIds = FundingRequiredDocument::forType($financingType)->pluck('id');
-        if ($slotIds->isEmpty()) {
-            $slotIds = FundingRequiredDocument::forType('Crédito Pessoal')->pluck('id');
-        }
+        $slotIds = \App\Support\FundingDocumentsMode::rowsQuery($financingType)->pluck('id');
         if (! $slotIds->contains($requiredDoc->id)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'required_document_id' => 'Este documento não faz parte do pedido deste processo.',

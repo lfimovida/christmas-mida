@@ -13,7 +13,7 @@ export default function CardObjective({ title, route, backgroundColor, fullHeigh
                 dark smear glued to two edges of the card instead of elevation. */}
             <div
                 className={
-                    `flex w-full ${fullHeight ? 'h-full min-h-[7rem] sm:min-h-[8rem] xl:min-h-0' : 'h-20 sm:w-24 sm:h-28'} items-center justify-center rounded-2xl bg-white text-accent hover:bg-primary hover:text-white hover:shadow-lg flex-shrink-0 shadow-md transition-shadow ${backgroundColor || ''}`
+                    `flex w-full ${fullHeight ? 'h-full min-h-[7rem] sm:min-h-[8rem] xl:min-h-0' : 'h-20 sm:w-24 sm:h-28'} items-center justify-center rounded-2xl bg-white text-accent-ink hover:bg-primary hover:text-white hover:shadow-lg flex-shrink-0 shadow-sm transition-shadow ${backgroundColor || ''}`
                 }
             >
                 <span className={"font-black text-xs sm:text-sm text-center px-1 break-words"}>

@@ -69,7 +69,8 @@ class VisualDesignerAccessTest extends TestCase
             // identificacao', LF-100170): sem ela o URI não casava com a rota,
             // dava 404 do router e o middleware nem chegava a ser medido.
             $firstAlternative = $pattern !== null ? explode('|', $pattern)[0] : null;
-            foreach (array_filter(['1', 'bust', 'abc', 'a', $firstAlternative]) as $candidate) {
+            // LF-100512: um uuid para as rotas com ->whereUuid() (reuniões da Mida).
+            foreach (array_filter(['1', 'bust', 'abc', 'a', '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d', $firstAlternative]) as $candidate) {
                 if ($pattern === null || preg_match('#^(?:'.$pattern.')$#', $candidate)) {
                     return $candidate;
                 }
@@ -121,7 +122,13 @@ class VisualDesignerAccessTest extends TestCase
         // de leads e comissões da api.
         $this->assertGreaterThan(500, $checked);
         $this->assertSame([], $notRefused);
-        $this->assertSame(['up'], $outsideGroups);
+        // LF-100512: os callbacks do worker das reuniões vivem fora dos grupos
+        // (routes/mida_meet_callbacks.php): sem sessão nem utilizador, com o
+        // token da reunião — não há designer que os possa chamar.
+        sort($outsideGroups);
+        $this->assertSame([
+            'api/mida-meet/{uuid}/events', 'api/mida-meet/{uuid}/minutes', 'api/mida-meet/{uuid}/state', 'up',
+        ], $outsideGroups);
 
         $allowed = array_values(array_unique($allowed));
         sort($allowed);

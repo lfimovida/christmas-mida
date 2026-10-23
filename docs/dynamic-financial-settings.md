@@ -75,6 +75,17 @@ reuse the existing proposal and notification. A changed baseline can create a ne
 proposal without reviving the old one. Manual credit and housing forms also check
 their submitted version under the settings lock.
 
+Housing uses a persisted `general_settings.vh_euribor_revision`, incremented under
+the row lock only when its stored value changes. Proposals capture that number in
+`current_revision`; both revision and opaque form token are checked while locked.
+An A→B→A sequence is stale even with a frozen clock. The token includes the row ID
+and revision, not the value or timestamp. The manual form and human approval use
+the same transactional writer. No-op saves and rejection do not increment it.
+Approval compares value, revision and token from the locked VH row; a plain
+read after waiting for the lock could still see an earlier REPEATABLE READ snapshot.
+Legacy proposals without a provable revision fail closed as stale on approval;
+their history remains available, and they can still be rejected with an audit.
+
 Audit includes the original setting value, proposed/applied value, provider,
 source URL/identifier, reference/publication dates, fetched timestamp, actor,
 decision timestamp, status and note. Credit retains its existing setting audit;
@@ -98,12 +109,27 @@ when any table required for its transaction is missing or not InnoDB. No MIDA
 table, process tool, process link, customer document or process data is introduced.
 Both tables are classified as configuration in the RGPD retention inventory.
 
+The additive `2026_10_23_120000_add_vh_euribor_revision.php` adds the two numeric
+revision columns without rewriting financial values or decision history. Existing
+settings start at revision zero; this is an installation boundary, not an inferred
+history. Old forms are invalidated. Apply the migration before the new code in a
+coordinated window without old writers: mixed code versions cannot safely maintain
+the counter. Inspect table size/engine and DDL locking requirements before any
+production migration. No production migration is performed by local validation.
+Schema rollback refuses to erase used or captured revisions, including revision
+zero, to prevent token reuse. Retain the columns for a code rollback; never use the
+old vulnerable approval writer as a security rollback.
+
 ## Validation
 
 Focused PHP coverage includes BPstat fixtures/errors, all three Euribor settings,
 housing rounding and independence, stale/manual writes, decisions, notification
 ownership, DRE review-only behavior and scheduler locks/failure isolation.
 Concurrency coverage uses a second process on the isolated test database.
+Readiness tests consume cumulative process output: Symfony's `waitUntil()` can
+miss a READY event already drained by `isRunning()`, particularly on Windows.
+The test-only helper handles consumed/split markers and reports premature exits;
+it does not retry the operation or extend the existing process deadline.
 
 Destructive tests require `APP_ENV=testing`, `DB_CONNECTION=mysql`,
 `DB_DATABASE=test_lf_seguros`, and confirmation of `SELECT DATABASE()` before the

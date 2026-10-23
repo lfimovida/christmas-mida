@@ -55,7 +55,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
         return (
             <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
                 <h3 className="text-lg font-semibold mb-2">Contrato de Consultor</h3>
-                <p className="text-sm text-gray-600">
+                <p className="text-sm text-neutral-600">
                     Ainda não foi gerado. A minuta pré-preenchida é criada automaticamente quando o formando conclui com aproveitamento os testes de avaliação de todos os módulos.
                 </p>
             </div>
@@ -91,22 +91,22 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
                 <h3 className="text-lg font-semibold">Contrato de Consultor</h3>
-                <span className={`px-3 py-1 rounded-full text-xs font-semibold ${statusBadge?.color || 'bg-gray-100 text-gray-800'}`}>
+                <span className={`px-3 py-1 rounded-full text-xs font-semibold ${statusBadge?.color || 'bg-neutral-100 text-neutral-800'}`}>
                     {statusBadge?.label || contract.status}
                 </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-sm mb-4">
                 <div>
-                    <p className="text-gray-500">Minuta gerada</p>
+                    <p className="text-neutral-500">Minuta gerada</p>
                     <p className="font-medium">{formatDate(contract.generated_at)}</p>
                 </div>
                 <div>
-                    <p className="text-gray-500">Entrega do formando</p>
+                    <p className="text-neutral-500">Entrega do formando</p>
                     <p className="font-medium">{formatDate(contract.submitted_at)}</p>
                 </div>
                 <div>
-                    <p className="text-gray-500">Decisão</p>
+                    <p className="text-neutral-500">Decisão</p>
                     {contract.status === 'validated' && (
                         <p className="font-medium text-green-800">Validado em {formatDate(contract.validated_at)}{contract.validator?.name ? ` por ${contract.validator.name}` : ''}{contract.target_role ? ` → ${roleLabels[contract.target_role] || contract.target_role}` : ''}</p>
                     )}
@@ -134,7 +134,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                         <SecondaryButton type="button">Ver contrato assinado</SecondaryButton>
                     </a>
                 ) : (
-                    <span className="text-xs text-gray-500 self-center">
+                    <span className="text-xs text-neutral-500 self-center">
                         {contract.contract_purged_at ? 'Contrato assinado: eliminado (retenção)' : 'Contrato assinado: ainda não entregue'}
                     </span>
                 )}
@@ -144,18 +144,18 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                     </a>
                 )}
                 {!contract.has_id_document && !contract.id_document_purged_at && (
-                    <span className="text-xs text-gray-500 self-center">BI/CC: ainda não entregue</span>
+                    <span className="text-xs text-neutral-500 self-center">BI/CC: ainda não entregue</span>
                 )}
             </div>
 
             {/* LF-1159 — o contrato de quem nunca foi convertido não fica sem prazo. */}
             {contract.contract_purged_at && (
-                <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm text-gray-700 mb-4">
-                    <p className="font-medium text-gray-900">
+                <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-3 text-sm text-neutral-700 mb-4">
+                    <p className="font-medium text-neutral-900">
                         Contrato eliminado em {formatDay(contract.contract_purged_at)}
                         {contractPurgeReasonLabel(contract.contract_purge_reason) ? ` — ${contractPurgeReasonLabel(contract.contract_purge_reason)}` : ''}.
                     </p>
-                    <p className="mt-1 text-xs text-gray-500">
+                    <p className="mt-1 text-xs text-neutral-500">
                         A minuta e o contrato assinado guardam NIF, número de CC, morada e IBAN; sem conversão em consultor não há
                         finalidade que justifique guardá-los (RGPD, LF-1159). Para retomar, o formando tem de voltar a ser aprovado num teste da Academia: é essa aprovação que gera a minuta nova.
                     </p>
@@ -163,8 +163,8 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
             )}
 
             {contract.id_document_purged_at && (
-                <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm text-gray-700 mb-4">
-                    <p className="font-medium text-gray-900">
+                <div className="bg-neutral-50 border border-neutral-200 rounded-lg p-3 text-sm text-neutral-700 mb-4">
+                    <p className="font-medium text-neutral-900">
                         Cópia do BI/CC eliminada em {formatDay(contract.id_document_purged_at)}
                         {purgeReasonLabel(contract.id_document_purge_reason) ? ` — ${purgeReasonLabel(contract.id_document_purge_reason)}` : ''}.
                     </p>
@@ -183,7 +183,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                             A entrega já não pode ser validada nem rejeitada sem a cópia do BI/CC: peça ao formando uma nova entrega.
                         </p>
                     )}
-                    <p className="mt-1 text-xs text-gray-500">
+                    <p className="mt-1 text-xs text-neutral-500">
                         O documento de identificação só é guardado para conferir a assinatura do contrato (RGPD, LF-100185). {signedContractFootnote(!! contract.contract_purged_at)}
                     </p>
                 </div>
@@ -198,14 +198,14 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                     <button
                         type="button"
                         onClick={() => setMode('validate')}
-                        className="inline-flex items-center justify-center px-4 py-2 bg-green-600 hover:bg-green-700 border border-transparent rounded-3xl font-semibold text-white text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 transition"
+                        className="inline-flex items-center justify-center px-4 py-2 bg-green-600 hover:bg-green-700 border border-transparent rounded-2xl font-semibold text-white text-sm focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 transition"
                     >
                         Validar assinatura e converter
                     </button>
                     <button
                         type="button"
                         onClick={() => setMode('reject')}
-                        className="inline-flex items-center justify-center px-4 py-2 bg-red-600 hover:bg-red-700 border border-transparent rounded-3xl font-semibold text-white text-sm focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition"
+                        className="inline-flex items-center justify-center px-4 py-2 bg-red-600 hover:bg-red-700 border border-transparent rounded-2xl font-semibold text-white text-sm focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2 transition"
                     >
                         Rejeitar
                     </button>
@@ -219,8 +219,8 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">Cargo de destino</label>
-                            <select value={targetRole} onChange={(e) => setTargetRole(e.target.value)} className="w-full border-gray-300 rounded-md shadow-sm text-sm">
+                            <label className="block text-sm font-medium text-neutral-700 mb-1">Cargo de destino</label>
+                            <select value={targetRole} onChange={(e) => setTargetRole(e.target.value)} className="w-full border-neutral-300 rounded-lg shadow-sm text-sm">
                                 {Object.entries(roleLabels).map(([value, label]) => (
                                     <option key={value} value={value}>{label}</option>
                                 ))}
@@ -228,8 +228,8 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                             {errors?.target_role && <p className="text-xs text-red-600 mt-1">{errors.target_role}</p>}
                         </div>
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">Código de agente</label>
-                            <input type="text" value={agentCode} onChange={(e) => setAgentCode(e.target.value)} className="w-full border-gray-300 rounded-md shadow-sm text-sm" maxLength={50} />
+                            <label className="block text-sm font-medium text-neutral-700 mb-1">Código de agente</label>
+                            <input type="text" value={agentCode} onChange={(e) => setAgentCode(e.target.value)} className="w-full border-neutral-300 rounded-lg shadow-sm text-sm" maxLength={50} />
                             {errors?.agent_code && <p className="text-xs text-red-600 mt-1">{errors.agent_code}</p>}
                         </div>
                     </div>
@@ -244,15 +244,15 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
 
             {awaitsDecision && mode === 'reject' && (
                 <div className="border border-red-200 bg-red-50 rounded-lg p-4">
-                    <label className="block text-sm font-medium text-gray-700 mb-1">Motivo da rejeição (o formando recebe este texto)</label>
-                    <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} className="w-full border-gray-300 rounded-md shadow-sm text-sm" placeholder="Ex.: a assinatura não corresponde ao BI; falta a última página do contrato; cópia do BI ilegível." />
+                    <label className="block text-sm font-medium text-neutral-700 mb-1">Motivo da rejeição (o formando recebe este texto)</label>
+                    <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} className="w-full border-neutral-300 rounded-lg shadow-sm text-sm" placeholder="Ex.: a assinatura não corresponde ao BI; falta a última página do contrato; cópia do BI ilegível." />
                     {errors?.reason && <p className="text-xs text-red-600 mt-1">{errors.reason}</p>}
                     <div className="mt-4 flex flex-wrap gap-2">
                         <button
                             type="button"
                             onClick={reject}
                             disabled={busy || reason.trim().length < 5}
-                            className="inline-flex items-center justify-center px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 border border-transparent rounded-3xl font-semibold text-white text-sm transition"
+                            className="inline-flex items-center justify-center px-4 py-2 bg-red-600 hover:bg-red-700 disabled:opacity-50 border border-transparent rounded-2xl font-semibold text-white text-sm transition"
                         >
                             {busy ? 'A rejeitar…' : 'Confirmar rejeição'}
                         </button>
@@ -262,7 +262,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
             )}
 
             {contract.status === 'generated' && (
-                <p className="text-sm text-gray-600">À espera de o formando devolver o contrato assinado e a cópia do BI/CC pela sua área.</p>
+                <p className="text-sm text-neutral-600">À espera de o formando devolver o contrato assinado e a cópia do BI/CC pela sua área.</p>
             )}
         </div>
     );

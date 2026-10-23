@@ -11,6 +11,7 @@ class DynamicSettingChangeProposal extends Model
 
     protected $casts = [
         'current_value' => 'json', 'applied_value' => 'json', 'decided_at' => 'datetime',
+        'current_revision' => 'integer',
     ];
 
     public function observation(): BelongsTo

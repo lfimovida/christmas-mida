@@ -323,36 +323,53 @@ class RgpdConsentWithdrawalService
             return;
         }
         ProposalRgpdConsent::where('proposal_id', $proposal->id)->each(function ($c) {
-            $changes = [
-                'client_name'        => self::PURGED_PLACEHOLDER,
-                'client_email'       => self::PURGED_PLACEHOLDER,
-                'client_nif'         => null,
-                'client_phone'       => null,
-                'signed_user_agent'  => null,
-            ];
-
-            // A full Art. 17 withdrawal revokes every consent, including the
-            // optional marketing one — otherwise the proof would keep asserting
-            // "Autorizado" for a withdrawn titular.
-            //
-            // But ONLY a granted consent is demoted. A `null` means the titular
-            // was never asked (the consent predates the granular-marketing
-            // feature), and writing `false` there would make the proof print
-            // "Não Autorizado" — an answer nobody ever gave. That fabricated
-            // value is the very thing this column exists to remove, and today
-            // `null` is the common case, not the exception.
-            //
-            // And `marketing_consent_at` is NOT touched: it is the Art. 7 record
-            // of WHEN the consent was given. Overwriting it with the withdrawal
-            // time destroys it, whereas signed_at/rejected_at/the IPs are kept
-            // above precisely because they are legal proof. The withdrawal has
-            // its own stamp in `rejected_at`.
-            if ($c->marketing_consent === true) {
-                $changes['marketing_consent'] = false;
-            }
-
-            $c->update($changes);
+            $c->update(self::consentAnonymisationChanges($c));
         });
+    }
+
+    /**
+     * Os valores que a retirada escreve numa linha de consentimento. Público
+     * para o rgpd:backfill-purged-consents (LF-100502) deixar as linhas
+     * purgadas antes de 31/08 iguais às de hoje sem copiar a lista.
+     *
+     * @return array<string, mixed>
+     */
+    public static function consentAnonymisationChanges(ProposalRgpdConsent $c): array
+    {
+        $changes = [
+            'client_name'        => self::PURGED_PLACEHOLDER,
+            'client_email'       => self::PURGED_PLACEHOLDER,
+            'client_nif'         => null,
+            'client_phone'       => null,
+            'signed_user_agent'  => null,
+            // LF-1494: the company a managing partner signed for. On a small
+            // company its email is often the partner's own address.
+            'company_name'       => $c->company_name !== null ? self::PURGED_PLACEHOLDER : null,
+            'company_nif'        => null,
+            'company_email'      => null,
+        ];
+
+        // A full Art. 17 withdrawal revokes every consent, including the
+        // optional marketing one — otherwise the proof would keep asserting
+        // "Autorizado" for a withdrawn titular.
+        //
+        // But ONLY a granted consent is demoted. A `null` means the titular
+        // was never asked (the consent predates the granular-marketing
+        // feature), and writing `false` there would make the proof print
+        // "Não Autorizado" — an answer nobody ever gave. That fabricated
+        // value is the very thing this column exists to remove, and today
+        // `null` is the common case, not the exception.
+        //
+        // And `marketing_consent_at` is NOT touched: it is the Art. 7 record
+        // of WHEN the consent was given. Overwriting it with the withdrawal
+        // time destroys it, whereas signed_at/rejected_at/the IPs are kept
+        // above precisely because they are legal proof. The withdrawal has
+        // its own stamp in `rejected_at`.
+        if ($c->marketing_consent === true) {
+            $changes['marketing_consent'] = false;
+        }
+
+        return $changes;
     }
 
     /**
@@ -364,6 +381,14 @@ class RgpdConsentWithdrawalService
     {
         if (!$proposal || !$proposal->proposalDetails) {
             return;
+        }
+        // LF-1494: the company of a company-type process goes with its partners.
+        if ($proposal->proposalDetails->company_name !== null) {
+            $proposal->proposalDetails->forceFill([
+                'company_name'  => self::PURGED_PLACEHOLDER,
+                'company_nif'   => null,
+                'company_email' => null,
+            ])->save();
         }
         AccountHolder::where('funding_proposal_id', $proposal->proposalDetails->id)
             ->each(function ($holder) {

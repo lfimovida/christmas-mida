@@ -2,6 +2,7 @@ import UserAvatar from "../UserAvatar";
 import { IoPeople } from "react-icons/io5";
 import InfoTip from "@/Components/InfoTip";
 import { structureChip } from "./structureChip";
+import { formatMoneyPt, formatNumberPt } from "@/lib/formatPt";
 
 /**
  * The team, ordered by production — a sub-section of the counter block it lives
@@ -94,13 +95,13 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                 </span>
                 <InfoTip
                     label={`Como é feita "${title}"`}
-                    className="text-gray-400 hover:text-accent transition-colors shrink-0"
+                    className="text-neutral-600 hover:text-accent-ink transition-colors shrink-0"
                 >
                     {hint}
                 </InfoTip>
                 {chip && (
-                    <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-primary shrink-0">
-                        <IoPeople size={10} className="text-accent" />
+                    <span className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-primary shrink-0">
+                        <IoPeople size={10} className="text-accent-ink" />
                         {chip}
                     </span>
                 )}
@@ -110,7 +111,7 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                 blocks of a sector have independent pickers and this one follows
                 only the first. */}
             {periodLabel && (
-                <span className="mt-0.5 block text-xs text-gray-500">
+                <span className="mt-0.5 block text-xs text-neutral-600">
                     {sourceBlock} · {periodLabel}
                 </span>
             )}
@@ -121,16 +122,16 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                         {rows.map((row, index) => (
                             <li
                                 key={`${row.name}-${index}`}
-                                className="flex items-center gap-2 sm:gap-3 py-2 border-b border-gray-100 last:border-b-0"
+                                className="flex items-center gap-2 sm:gap-3 py-2 border-b border-neutral-50 last:border-b-0"
                             >
-                                <span className="w-4 shrink-0 text-xs font-bold text-gray-400 tabular-nums">
+                                <span className="w-4 shrink-0 text-xs font-bold text-neutral-600 tabular-nums">
                                     {index + 1}
                                 </span>
                                 <UserAvatar
                                     photo={row.avatar}
                                     name={row.name}
                                     size="w-8 h-8 shrink-0"
-                                    textClass="text-[11px]"
+                                    textClass="text-xs"
                                 />
                                 {/* min-w-0 lets the name truncate instead of
                                     pushing the value out of the column: at lg
@@ -138,18 +139,14 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                                 <span className="min-w-0 flex-1 text-xs sm:text-sm text-primary font-semibold truncate">
                                     {row.name}
                                 </span>
-                                <span className="shrink-0 text-xs sm:text-sm font-bold text-accent tabular-nums whitespace-nowrap">
-                                    {(row.value ?? 0).toLocaleString("de-DE", {
-                                        minimumFractionDigits: 2,
-                                        maximumFractionDigits: 2,
-                                    })}{" "}
-                                    {unit}
+                                <span className="shrink-0 text-xs sm:text-sm font-bold text-accent-ink tabular-nums whitespace-nowrap">
+                                    {isFunding ? formatMoneyPt(row.value ?? 0) : `${formatNumberPt(row.value ?? 0, { min: 2, max: 2 })} ${unit}`}
                                 </span>
                             </li>
                         ))}
                     </ol>
                 ) : (
-                    <p className="text-xs text-gray-400">
+                    <p className="text-xs text-neutral-600">
                         Ninguém da equipa registou produção neste período.
                     </p>
                 )}
@@ -159,7 +156,7 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                     that matters. Says why the list is short before saying who is
                     missing; the team's size is already in the carousel above. */}
                 {idle > 0 && rows.length > 0 && (
-                    <p className="mt-3 text-xs text-gray-400">
+                    <p className="mt-3 text-xs text-neutral-600">
                         Esta lista mostra apenas quem produziu.{" "}
                         {idle === 1
                             ? `Outro ${memberSingular} não teve produção neste período.`
@@ -171,7 +168,7 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                     even for a team with credit under way. Saying how much is in
                     flight stops it reading as "nobody is doing anything". */}
                 {isFunding && inProgress > 0 && rows.length === 0 && (
-                    <p className="mt-1 text-xs text-gray-400">
+                    <p className="mt-1 text-xs text-neutral-600">
                         {inProgress === 1
                             ? "Há 1 processo de crédito em curso, ainda por escriturar."
                             : `Há ${inProgress} processos de crédito em curso, ainda por escriturar.`}

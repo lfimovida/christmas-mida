@@ -97,7 +97,12 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         // Only send database notifications to User models
         // Email addresses (strings) only get email notifications
         if ($notifiable instanceof \App\Models\User) {
-            $channels = ['mail', 'database'];
+            // LF-100506: o sininho ANTES do email. Com a fila sync cada canal é
+            // um envio à vez; se o email falhar (servidor em baixo, disjuntor)
+            // a excepção pára os canais seguintes — com o email primeiro o
+            // sininho perdia-se. A excepção continua a chegar a quem chamou
+            // (EmailNotificationService conta-a como falha).
+            $channels = ['database', 'mail'];
             // LF-1468: push em último, para nunca atrasar email nem sininho.
             if ($this->pushEnabledForType()) {
                 $channels[] = \App\Notifications\Channels\OneSignalChannel::class;

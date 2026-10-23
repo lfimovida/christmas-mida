@@ -24,11 +24,11 @@ use Tests\TestCase;
  * fetches a CSRF token and sends 21 requests a minute — trading a dirty CRM
  * (visible, recoverable) for silently lost leads (invisible, revenue-affecting).
  *
- * So the route carries the named limiter `public-real-estate-lead` (session
- * 10/min + IP 300/min + global 600/min), the same shape as the two public
- * simulation surfaces in #246. These tests pin the registration and the slack
- * ceiling, not a specific per-IP number that a future change should feel free
- * to move.
+ * So the route carries the named limiter `public-real-estate-lead` (client
+ * 10/min + IP 60/min + global 600/min), the same shape as the two public
+ * simulation surfaces in #246. Since LF-1129 (#241) request->ip() is the real
+ * client, and since LF-100138 the client bucket is the session only when the
+ * request brought its cookie — the IP otherwise (see PublicSimulatorThrottleTest).
  */
 class PublicLeadThrottleTest extends TestCase
 {
@@ -84,14 +84,11 @@ class PublicLeadThrottleTest extends TestCase
     {
         $house = $this->house(['agent_id' => null]);
 
-        // Feature-test requests do not carry the session cookie forward, so
-        // each call lands in a fresh session bucket and the 10/min per-session
-        // limit never fires here. What this pins is the deliberately slack
-        // hammer bucket (300/min), which is the ceiling a scripted flood
-        // actually meets today — while request->ip() is Traefik's container IP
-        // for every visitor, that IP bucket IS the global one (see the
-        // LF-100143 note in AppServiceProvider for why it is slack on purpose).
-        for ($i = 0; $i < 300; $i++) {
+        // Feature-test requests carry no session cookie, i.e. this is the
+        // cookieless bot: before LF-100138 each call landed in a fresh session
+        // bucket and only the 300/min per-IP ceiling stopped it. Now the
+        // client bucket falls back to the IP and the 11th request is refused.
+        for ($i = 0; $i < 10; $i++) {
             $this->postJson('/api/real-estate/leads', ['house_id' => $house->id])->assertCreated();
         }
 

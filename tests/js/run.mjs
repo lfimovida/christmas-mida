@@ -61,12 +61,20 @@ const HELPERS = new Set([
     // (a forma «contentor `min-h-screen` com a acção no fundo»). É material do
     // teste, não um teste: quem a corre é o avisoCookiesReservaEspaco.
     'fixtures/cookieNoticePage.jsx',
+    // LF-100361 — stubs que o homepageRoleCards troca pelo layout e pelo botão
+    // de responsabilidade (opção replaceModules do renderPage). Material do
+    // teste, não testes.
+    'stubs/HomepageLayoutStub.jsx',
+    'stubs/ResponsibilityButtonStub.jsx',
     // LF-100298 — idem para os elementos fixos ao fundo (Mida, toasts); quem
     // a corre é o avisoCookiesFixosAoFundo.
     'fixtures/cookieNoticeFixedPage.jsx',
     // LF-100411 — os casos da regra «esta FINE ainda é desta coluna?», corridos
     // pelo fineOrphanBelongsToColumn e pelo FineBelongsToColumnParityTest (PHP).
     'fixtures/fineBelongsToColumn.json',
+    // LF-100369 (merge com o main de 19/10) — as violações da paleta em código
+    // do main posterior a 07/10, que o designTokensGuard desconta.
+    'fixtures/designTokensGuard.main-baseline.json',
     // LF-100327 — a página real das notificações com o aviso por cima, e o
     // stub do Inertia para páginas montadas no browser; quem as corre é o
     // sininhoAvisoCookies.
@@ -75,6 +83,9 @@ const HELPERS = new Set([
     // LF-100387 — a página das notificações do imobiliário (o sininho que abre
     // o processo); quem a corre é o realEstateNotificationsClick.
     'fixtures/realEstateNotificationsPage.jsx',
+    // LF-100369 B4 — um modal migrado real, montado no browser; quem a corre é
+    // o modalA11y.
+    'fixtures/modalA11yPage.jsx',
 ]);
 
 const SUFFIX = '.test.mjs';

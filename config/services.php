@@ -101,6 +101,27 @@ return [
     // Mida — internal AI agent for LF Seguros staff. Backed by Azure OpenAI.
     // Disabled unless explicitly enabled AND a provider key/endpoint is set, so
     // the widget never renders in environments that aren't wired up.
+    // LF-100512 — o worker Node das reuniões da Mida (Recall, Azure STT/TTS,
+    // avatar). URL e token vazios por omissão: sem URL o painel diz «worker
+    // não configurado» e não cria reuniões. O token é o mesmo nos dois
+    // sentidos do contrato; as chaves da Recall/Azure vivem só no worker.
+    'mida_meet' => [
+        'worker_url' => EnvDefault::get('MIDA_MEET_WORKER_URL', ''),
+        'worker_token' => EnvDefault::get('MIDA_MEET_WORKER_TOKEN', ''),
+        'timeout' => (int) EnvDefault::get('MIDA_MEET_WORKER_TIMEOUT', 15),
+        // O POST de criação: o worker responde 202 enquanto a Recall cria o bot
+        // (até ~5 min) e a plataforma repete; corre fora do pedido do ecrã.
+        // Desistir ao fim de `create_give_up_minutes` sem bot.
+        'create_timeout' => (int) EnvDefault::get('MIDA_MEET_CREATE_TIMEOUT', 120),
+        'create_give_up_minutes' => (int) EnvDefault::get('MIDA_MEET_CREATE_GIVE_UP_MINUTES', 15),
+        // Retenção (dias depois do fim da reunião) — mida-meetings:purge. A ata
+        // não tem prazo (André, 09/10): fica enquanto a reunião existir.
+        'retention' => [
+            'recording_days' => (int) EnvDefault::get('MIDA_MEET_RECORDING_DAYS', 30),
+            'transcript_days' => (int) EnvDefault::get('MIDA_MEET_TRANSCRIPT_DAYS', 90),
+        ],
+    ],
+
     // LF-100391 — cada ticket da plataforma cria (e acompanha) um card no
     // ProjectsTasks. Inerte enquanto o URL ou o segredo estiverem vazios: sem
     // eles nada sai da plataforma. O segredo é o TICKETS_INGEST_SECRET do
@@ -389,6 +410,13 @@ return [
     'whatsapp' => [
         'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
         'token' => env('WHATSAPP_TOKEN'),
+        // LF-1473: outside production on lfimovida.pt (DEV, stagings) a message
+        // only leaves to these numbers (comma list, E.164); anything else is
+        // recorded as «não enviado (ambiente de testes)». Optional override:
+        // every other number is redirected to that single one instead (the
+        // WhatsApp twin of MAIL_OVERRIDE_RECIPIENT). Inert in production.
+        'dev_allowed_recipients' => EnvDefault::get('WHATSAPP_DEV_ALLOWED_RECIPIENTS'),
+        'dev_override_recipient' => EnvDefault::get('WHATSAPP_DEV_OVERRIDE_RECIPIENT'),
         'api_version' => env('WHATSAPP_API_VERSION', 'v21.0'),
         // Locale of the Meta-approved templates (templates are per-locale).
         'language' => env('WHATSAPP_TEMPLATE_LANGUAGE', 'pt_PT'),

@@ -78,6 +78,8 @@ final class WhatsAppSource extends TimelineSource
 
         $typeNames = EmailNotificationType::whereIn('key', $rows->pluck('type_key')->filter()->unique())->pluck('name', 'key');
         $holders = AccountHolder::whereIn('id', $rows->pluck('account_holder_id')->filter()->unique())->get()->keyBy('id');
+        // LF-1494: «Sócio-gerente N» on a company process, «1.º/2.º titular» otherwise.
+        $holderLabelMap = \App\Support\HolderLabel::map(\App\Models\FundingProposal::where('proposal_id', $c->proposal->id)->first());
         $users = \App\Models\User::whereIn('id', $rows->pluck('user_id')->filter()->unique())->pluck('name', 'id');
         $liveSaved = Document::with('fundingRequiredDocument:id,title')
             ->whereIn('id', $rows->pluck('media_document_id')->filter()->unique())
@@ -87,12 +89,13 @@ final class WhatsAppSource extends TimelineSource
         $statusLabels = [
             'queued' => ['Em fila', 'neutral'], 'sent' => ['Enviado', 'info'], 'delivered' => ['Entregue', 'ok'],
             'read' => ['Lido', 'ok'], 'failed' => ['Falhou', 'danger'],
+            'not_sent_test' => ['Não enviado (ambiente de testes)', 'neutral'],
         ];
 
-        return $rows->map(function (WhatsAppMessage $m) use ($c, $typeNames, $holders, $users, $liveSaved, $holderLabels, $statusLabels) {
+        return $rows->map(function (WhatsAppMessage $m) use ($c, $typeNames, $holders, $users, $liveSaved, $holderLabels, $statusLabels, $holderLabelMap) {
             $inbound = $m->direction === 'inbound';
             $holder = $holders->get($m->account_holder_id);
-            $who = $holder ? ($holder->first_holder ? '1.º titular' : '2.º titular') : null;
+            $who = $holder ? ($holderLabelMap[$holder->id] ?? ($holder->first_holder ? '1.º titular' : '2.º titular')) : null;
             // Coordenadores: nem telefone nem nome do titular (como no cartão antigo).
             $name = $inbound
                 ? ($who ?: 'Cliente')
@@ -111,6 +114,7 @@ final class WhatsAppSource extends TimelineSource
                     'kind' => $inbound ? 'client' : ($m->user_id ? 'staff' : 'system'),
                 ],
                 'title'   => $inbound ? 'Mensagem do cliente' : ($template ?: 'Mensagem enviada'),
+                'channel' => ['kind' => 'whatsapp', 'label' => $inbound ? 'Recebido por WhatsApp' : ($m->user_id ? 'Por WhatsApp, pelo número da plataforma' : 'Por WhatsApp, automático')],
                 'preview' => $body ? self::preview($body) : ($media ? 'Ficheiro' : ($inbound ? 'Mensagem sem texto' : 'Modelo: ' . ($template ?: ''))),
                 'body'    => (string) $body,
                 'status'  => $inbound ? null : ['key' => $m->status, 'label' => $statusLabel, 'tone' => $tone],

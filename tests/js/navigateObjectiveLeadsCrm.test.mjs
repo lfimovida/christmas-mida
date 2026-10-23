@@ -30,7 +30,9 @@ test('a profile outside the Lead Centre audience does not get «Leads (CRM)», a
     const html = renderPage(Navigate, personal);
     assert.ok(!html.includes(leadsCrm));
     assert.ok(html.includes('href="/__route__/reminders.at-risk"'));
-    assert.ok(html.includes('href="/__route__/calendar"'));
+    // LF-100369 G7 — «Calendário» saiu do catálogo (a página só diz «em breve»):
+    // o lugar livre não vai para ele.
+    assert.ok(!html.includes('href="/__route__/calendar"'));
 });
 
 test('an earned «Leads (CRM)» shortcut is hidden too', () => {

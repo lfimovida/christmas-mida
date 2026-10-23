@@ -54,7 +54,7 @@ const PURGED_DELIVERY_COLOR = 'bg-amber-100 text-amber-800';
  * disco ninguém está à espera de validar nada, e dizer «aguarda validação» é
  * mandar a Academia procurar um documento que a própria retenção apagou.
  */
-const CONTRACT_PURGED_BADGE = { label: 'Contrato eliminado — entrega encerrada', color: 'bg-gray-200 text-gray-700' };
+const CONTRACT_PURGED_BADGE = { label: 'Contrato eliminado — entrega encerrada', color: 'bg-neutral-200 text-neutral-700' };
 
 /**
  * Há mesmo alguém à espera de validar esta entrega? Só quando a entrega existe

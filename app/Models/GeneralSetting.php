@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 class GeneralSetting extends Model
 {
@@ -11,13 +13,23 @@ class GeneralSetting extends Model
 
     public const VH_EURIBOR_RULE = 'nullable|numeric|min:0|max:5';
 
+    protected $casts = ['vh_euribor_revision' => 'integer'];
+
+    public static function vhEuriborRevision(?self $setting): int
+    {
+        $revision = $setting?->getAttribute('vh_euribor_revision');
+        if (! is_int($revision) || $revision < 0) {
+            throw new RuntimeException('A revisão VH requer a migration e uma linha válida.');
+        }
+
+        return $revision;
+    }
+
     /** Version of the same row snapshot shown by the form or locked by a writer. */
     public static function vhEuriborVersion(?self $setting): string
     {
         return hash('sha256', json_encode([
-            'vh_default_euribor',
-            self::castValue($setting?->value, $setting?->type ?? 'string'),
-            $setting?->value, $setting?->type, $setting?->updated_at?->toISOString(),
+            'vh-revision-v1', $setting?->id, self::vhEuriborRevision($setting),
         ], JSON_THROW_ON_ERROR));
     }
 
@@ -66,6 +78,29 @@ class GeneralSetting extends Model
             $value = $value ? 'true' : 'false';
         } elseif (is_array($value)) {
             $value = json_encode($value);
+        }
+
+        if ($key === 'vh_default_euribor') {
+            $engine = DB::table('information_schema.TABLES')->where('TABLE_SCHEMA', DB::getDatabaseName())
+                ->where('TABLE_NAME', 'general_settings')->value('ENGINE');
+            if (strtolower((string) $engine) !== 'innodb') {
+                throw new RuntimeException('A revisão VH requer general_settings em InnoDB.');
+            }
+
+            return DB::transaction(function () use ($key, $value) {
+                $row = self::where('key', $key)->lockForUpdate()->firstOrFail();
+                $revision = self::vhEuriborRevision($row);
+                if ($row->value === (string) $value) {
+                    return true;
+                }
+                if ($revision === PHP_INT_MAX) {
+                    throw new RuntimeException('A revisão VH atingiu o limite suportado.');
+                }
+                $row->value = (string) $value;
+                $row->vh_euribor_revision = $revision + 1;
+
+                return $row->saveOrFail();
+            });
         }
 
         $setting->value = (string) $value;

@@ -3,11 +3,13 @@ import { useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import Modal from "@/Components/Modal";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
 import { hasHousingManagementAccess } from "@/Utils/permissions";
 import { roomCountLabel } from "@/lib/propertyDisplay";
+import { Button } from "@/Components/ui/button";
 
 export default function HousesIndex({ auth, houses: initialHouses, agents }) {
     const [activeTab, setActiveTab] = useState("ativas"); // "ativas", "inativas", or "pendentes"
@@ -163,7 +165,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Gerir Casas
                     </h2>
                 }
@@ -172,19 +174,17 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                     <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
                         <div className="mb-6 flex justify-between items-center">
                             <h1 className="text-3xl font-bold text-primary">Casas</h1>
-                            <Link href={route("admin.houses.create")}>
-                                <PrimaryButton>Criar Nova Casa</PrimaryButton>
-                            </Link>
+                            <PrimaryButton href={route("admin.houses.create")}>Criar Nova Casa</PrimaryButton>
                         </div>
 
                         {/* Tabs */}
-                        <div className="mb-6 flex gap-2 border-b border-gray-200">
+                        <div className="mb-6 flex gap-2 border-b border-neutral-100">
                             <button
                                 onClick={() => setActiveTab("ativas")}
                                 className={`px-4 py-2 font-medium transition-colors ${
                                     activeTab === "ativas"
                                         ? "border-b-2 border-primary text-primary"
-                                        : "text-gray-600 hover:text-gray-900"
+                                        : "text-neutral-700 hover:text-neutral-900"
                                 }`}
                             >
                                 Ativas ({
@@ -199,7 +199,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                 className={`px-4 py-2 font-medium transition-colors ${
                                     activeTab === "inativas"
                                         ? "border-b-2 border-primary text-primary"
-                                        : "text-gray-600 hover:text-gray-900"
+                                        : "text-neutral-700 hover:text-neutral-900"
                                 }`}
                             >
                                 Inativas ({
@@ -215,7 +215,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                     className={`px-4 py-2 font-medium transition-colors ${
                                         activeTab === "pendentes"
                                             ? "border-b-2 border-primary text-primary"
-                                            : "text-gray-600 hover:text-gray-900"
+                                            : "text-neutral-700 hover:text-neutral-900"
                                     }`}
                                 >
                                     Pendentes ({
@@ -265,7 +265,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                         {filteredHouses.map((house) => (
                                             <div
                                                 key={house.id}
-                                                className="border-2 border-gray-200 rounded-lg p-4 hover:border-primary transition-colors"
+                                                className="border-2 border-neutral-100 rounded-lg p-4 hover:border-primary transition-colors"
                                             >
                                                 <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                                                     <Link
@@ -277,35 +277,35 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 <img
                                                                     src={house.main_image}
                                                                     alt={house.location}
-                                                                    className="w-20 h-20 object-cover rounded"
+                                                                    className="w-20 h-20 object-cover rounded-lg"
                                                                     onError={(e) => {
                                                                         e.target.style.display = 'none';
                                                                     }}
                                                                 />
                                                             )}
                                                             <div className="flex-1">
-                                                                <h3 className="font-bold text-lg text-primary hover:text-accent transition-colors">
+                                                                <h3 className="font-bold text-lg text-primary hover:text-accent-ink transition-colors">
                                                                     {house.location}
                                                                 </h3>
                                                                 {house.title && (
-                                                                    <p className="text-sm text-gray-600">{house.title}</p>
+                                                                    <p className="text-sm text-neutral-700">{house.title}</p>
                                                                 )}
                                                             </div>
-                                                            <span className="px-2 py-1 rounded text-xs font-semibold bg-blue-100 text-blue-800">
+                                                            <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-blue-100 text-blue-800">
                                                                 {getListingTypeLabel(house.listing_type)}
                                                             </span>
                                                             {house.is_highlighted && (
-                                                                <span className="px-2 py-1 rounded text-xs font-semibold bg-accent text-white">
+                                                                <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-accent text-accent-foreground">
                                                                     {house.highlight_message || "Destaque"}
                                                                 </span>
                                                             )}
                                                             {house.status && (
-                                                                <span className={`px-2 py-1 rounded text-xs font-semibold ${
+                                                                <span className={`px-2 py-1 rounded-lg text-xs font-semibold ${
                                                                     house.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
                                                                     house.status === 'pending_changes' ? 'bg-orange-100 text-orange-800' :
                                                                     house.status === 'approved' ? 'bg-green-100 text-green-800' :
                                                                     house.status === 'rejected' ? 'bg-red-100 text-red-800' :
-                                                                    'bg-gray-100 text-gray-800'
+                                                                    'bg-neutral-50 text-neutral-900'
                                                                 }`}>
                                                                     {house.status === 'pending' ? 'Pendente' :
                                                                      house.status === 'pending_changes' ? 'Alterações Pendentes' :
@@ -314,7 +314,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 </span>
                                                             )}
                                                         </div>
-                                                        <div className="flex flex-wrap gap-4 text-sm text-gray-600 mb-2">
+                                                        <div className="flex flex-wrap gap-4 text-sm text-neutral-700 mb-2">
                                                             <span>{house.property_type}</span>
                                                             {/* Sem preço o acessor devolve null (LF-100295): sem isto
                                                                 a célula ficava em branco, indistinguível de um preço
@@ -338,7 +338,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                                 ? <span>{roomCountLabel(house.bathrooms)} casas de banho</span>
                                                                 : <span className="italic text-amber-600">Casas de banho não definidas</span>}
                                                         </div>
-                                                        <div className="flex flex-wrap gap-4 text-xs text-gray-500">
+                                                        <div className="flex flex-wrap gap-4 text-xs text-neutral-600">
                                                             {house.agent_name && (
                                                                 <span>Agente: {house.agent_name}</span>
                                                             )}
@@ -349,23 +349,21 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         {/* Only MarketingDirector and RealEstateManager can approve/reject */}
                                                         {canApproveReject && (house.status === 'pending' || house.status === 'pending_changes') && (
                                                             <>
-                                                                <button
+                                                                <Button variant="primary"
                                                                     onClick={() => handleApprove(house.id)}
-                                                                    className="bg-green-500 hover:bg-green-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
                                                                     Aprovar
-                                                                </button>
-                                                                <button
+                                                                </Button>
+                                                                <Button variant="danger"
                                                                     onClick={() => handleReject(house.id)}
-                                                                    className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                                 >
                                                                     Rejeitar
-                                                                </button>
+                                                                </Button>
                                                             </>
                                                         )}
                                                         <Link
                                                             href={route("admin.houses.edit", house.id)}
-                                                            className="bg-accent hover:bg-accent-dark text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
+                                                            className="bg-accent hover:bg-accent-dark text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                         >
                                                             Editar
                                                         </Link>
@@ -384,12 +382,11 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         )}
                                                         {/* RealEstateAgent cannot delete houses */}
                                                         {!isRealEstateAgent && (
-                                                            <button
+                                                            <Button variant="danger"
                                                                 onClick={() => handleDelete(house.id, house.location)}
-                                                                className="bg-red-500 hover:bg-red-600 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm"
                                                             >
                                                                 Eliminar
-                                                            </button>
+                                                            </Button>
                                                         )}
                                                     </div>
                                                 </div>
@@ -398,7 +395,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                     </div>
                                 ) : (
                                     <div className="text-center py-12">
-                                        <p className="text-gray-500 text-lg">
+                                        <p className="text-neutral-600 text-lg">
                                             {activeTab === "ativas"
                                                 ? "Não há casas ativas com os filtros selecionados."
                                                 : activeTab === "inativas"
@@ -426,18 +423,27 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                 </div>
             </AuthenticatedLayout>
 
-            {/* Reject Modal */}
-            {showRejectModal && (
-                <div className="fixed inset-0 bg-gray-600 bg-opacity-50 overflow-y-auto h-full w-full z-50">
-                    <div className="relative top-20 mx-auto p-5 border w-96 shadow-lg rounded-md bg-white">
-                        <div className="mt-3">
-                            <h3 className="text-lg font-bold text-primary mb-4">Rejeitar Casa</h3>
+            {/* Reject Modal — Modal partilhado (LF-100369 B4); Esc e clique fora = Cancelar */}
+            <Modal
+                show={showRejectModal}
+                onClose={() => {
+                    setShowRejectModal(false);
+                    setRejectingHouseId(null);
+                    resetReject();
+                }}
+                maxWidth="sm"
+                closeable={!rejecting}
+                labelledBy="reject-house-title"
+                panelClassName="mb-0 p-6"
+            >
+                            <h3 id="reject-house-title" className="text-lg font-bold text-primary mb-4">Rejeitar Casa</h3>
                             <form onSubmit={submitReject}>
                                 <div className="mb-4">
-                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                    <label htmlFor="reject-house-reason" className="block text-sm font-medium text-neutral-700 mb-2">
                                         Motivo da Rejeição *
                                     </label>
                                     <TextAreaInput
+                                        id="reject-house-reason"
                                         value={rejectData.rejection_reason}
                                         onChange={(e) => setRejectData('rejection_reason', e.target.value)}
                                         rows={4}
@@ -460,10 +466,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                     </PrimaryButton>
                                 </div>
                             </form>
-                        </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </>
     );
 }

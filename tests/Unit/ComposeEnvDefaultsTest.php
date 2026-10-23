@@ -151,7 +151,9 @@ class ComposeEnvDefaultsTest extends TestCase
     {
         $strings = self::bootTranslations(array_fill_keys(self::composeVariables(), ''));
 
-        $this->assertSame('Utilizador ou password errados.', $strings['auth.failed']);
+        // O texto vem do ficheiro pt (LF-100369 reescreveu-o: «palavra-passe»), não de um
+        // literal daqui: o que se prova é que sai o português, seja qual for a redação.
+        $this->assertSame((require dirname(__DIR__, 2).'/lang/pt/auth.php')['failed'], $strings['auth.failed']);
         $this->assertSame('O campo "nome" é obrigatório.', $strings['validation.required']);
         $this->assertNotSame('These credentials do not match our records.', $strings['auth.failed']);
     }

@@ -43,6 +43,7 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         'deleteDocument'       => 'apaga; não traz dados novos do cliente',
         'showDetail'           => 'leitura',
         'timeline'             => 'LF-100452 (#512): leitura da timeline; o canEditProposal() só decide se a página oferece o upload; a única escrita é markOwnEmailsRead(), que marca como lidos os emails do PRÓPRIO utilizador (read_at: estado da equipa, não dado do titular). Isenção decidida pelo André a 07/10',
+        'processBankRecipients' => 'LF-1469 (#575): leitura; só calcula a lista de bancos do processo que o utilizador pode escolher no «Enviar email» (bancos já contactados, com contacto por processo ou que responderam); não escreve. Isenção decidida pelo André a 07/10',
         'quoteLifeInsurance'   => 'simula e devolve o resultado; não escreve no processo',
         'resendDocsRequest'    => 'já recusa pelo rgpdFullyAccepted(), que é falso depois de uma retirada',
         'sendDocsReminder'     => 'sai no rgpdFullyAccepted() antes de qualquer escrita (o consentimento retirado tem rejected_at); se lá chegasse, ESCREVIA — o envio deixa uma linha em proposal_email_logs pelo listener do NotificationSent',
@@ -124,14 +125,15 @@ class RgpdWithdrawnProcessLockTest extends TestCase
      * que NÃO adere continua a mostrar a genérica.
      *
      * É o teste que faltava. O do `spatie` abaixo prende um tipo de exceção; não
-     * prova nada sobre os 60 `abort(403, …)` da própria aplicação cuja mensagem
-     * ainda está em inglês (LF-100226) — e era por aí que o inglês chegava a um
-     * ecrã pt-PT. Aqui usa-se exatamente a forma que esses têm.
+     * prova nada sobre os `abort(403, …)` da própria aplicação — e era por aí que
+     * o inglês chegava a um ecrã pt-PT antes do LF-100226 (hoje estão em pt-PT,
+     * com um teste-guarda). Aqui usa-se exatamente a forma que esses têm, com
+     * um texto em inglês sintético para provar que não passa.
      */
     public function test_a_refusal_that_does_not_opt_in_keeps_the_generic_message(): void
     {
         \Illuminate\Support\Facades\Route::get('/__teste-403-sem-adesao', function () {
-            // A forma literal de 60 chamadas em app/ (LF-100226).
+            // A forma literal das chamadas em app/ (texto inglês sintético, LF-100226).
             abort(403, 'Only financial role can mark commissions as paid');
         })->middleware('web');
 

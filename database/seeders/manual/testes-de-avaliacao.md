@@ -21,5 +21,7 @@ Na Página Inicial, na área **Academia**, abra o cartão "Testes de Avaliação
 
 ## Dicas
 
+- Um teste **só de escolha múltipla** fica avaliado logo que o formando o entrega: a nota e o resultado aparecem de imediato. Um teste com perguntas de resposta aberta aguarda a correção do formador.
+- Um teste entregue só se repete se voltar a ser atribuído ao formando.
 - Cada teste está ligado a um módulo, o que determina a que formação se aplica.
 - Guarde como rascunho os testes que ainda estão a ser preparados e publique-os quando estiverem completos.

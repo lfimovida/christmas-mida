@@ -8,7 +8,9 @@ import MonetaryInput from "@/Components/MonetaryInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
-import { FINANCING_TYPES } from "@/lib/financingTypes";
+import { financingTypesFor } from "@/lib/financingTypes";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 export default function FundingDetails({ auth, stepData, previousRoute }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -69,7 +71,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                     </div>
 
                     <div>
-                        <label htmlFor="financing_type" className="block text-sm font-medium text-gray-700 mb-1">
+                        <label htmlFor="financing_type" className="block text-sm font-medium text-neutral-800 mb-1">
                             Tipo de Financiamento
                         </label>
                         <select
@@ -77,10 +79,10 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                             name="financing_type"
                             value={data.financing_type}
                             onChange={(e) => setData("financing_type", e.target.value)}
-                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm"
+                            className={cn(fieldClass(), "pr-10 mt-1 w-full")}
                         >
                             <option value="">— Selecionar —</option>
-                            {FINANCING_TYPES.map((t) => (
+                            {financingTypesFor().map((t) => (
                                 <option key={t.value} value={t.value}>{t.label}</option>
                             ))}
                         </select>
@@ -108,7 +110,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                     />
 
                     <div>
-                        <label htmlFor="notes" className="block text-sm font-medium text-gray-700 mb-1">
+                        <label htmlFor="notes" className="block text-sm font-medium text-neutral-800 mb-1">
                             Notas sobre o processo
                         </label>
                         <textarea
@@ -117,7 +119,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                             value={data.notes}
                             onChange={(e) => setData("notes", e.target.value)}
                             rows={4}
-                            className="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-primary focus:ring-primary sm:text-sm resize-none"
+                            className={cn(fieldClass({ multiline: true }), "mt-1 w-full resize-none")}
                             placeholder="Opcional"
                         />
                         {errors.notes && (

@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import UserAvatar from "../UserAvatar";
+import { formatMoneyPt, formatNumberPt } from "@/lib/formatPt";
 
 export default function RankingTeam({ itens = [], onItemClick = null }) {
     const [expandedUser, setExpandedUser] = useState(null);
@@ -19,9 +20,9 @@ export default function RankingTeam({ itens = [], onItemClick = null }) {
             {itens.map((item, index) => {
                 const isExpanded = expandedUser === item.id;
                 return (
-                    <div key={item.id || index} className="border border-gray-200 rounded-lg p-3 sm:p-4">
+                    <div key={item.id || index} className="border border-neutral-100 rounded-lg p-3 sm:p-4">
                         <div 
-                            className={`flex items-center gap-2 sm:gap-3 md:gap-4 min-w-0 cursor-pointer ${onItemClick ? 'hover:bg-gray-50 transition-colors' : ''}`}
+                            className={`flex items-center gap-2 sm:gap-3 md:gap-4 min-w-0 cursor-pointer ${onItemClick ? 'hover:bg-neutral-50 transition-colors' : ''}`}
                             onClick={() => handleItemClick(item.id, item.name)}
                         >
                             <div className="flex-shrink-0">
@@ -34,11 +35,11 @@ export default function RankingTeam({ itens = [], onItemClick = null }) {
                             <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-2 md:gap-3 overflow-hidden">
                                 <div className="text-primary text-xs sm:text-sm font-bold truncate min-w-0">{item.name}</div>
                                 {item.email && (
-                                    <div className="text-neutral-500 text-xs sm:text-sm truncate min-w-0 break-all sm:break-normal">{item.email}</div>
+                                    <div className="text-neutral-600 text-xs sm:text-sm truncate min-w-0 break-all sm:break-normal">{item.email}</div>
                                 )}
                             </div>
                             <div className="flex-shrink-0 text-primary text-xs sm:text-sm font-bold whitespace-nowrap">
-                                {item.value?.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} {onItemClick ? '€' : 'API'}
+                                {onItemClick ? formatMoneyPt(item.value ?? 0) : `${formatNumberPt(item.value ?? 0, { min: 2, max: 2 })} API`}
                             </div>
                             {!onItemClick && (
                                 <div className="flex-shrink-0 text-primary">
@@ -48,27 +49,27 @@ export default function RankingTeam({ itens = [], onItemClick = null }) {
                         </div>
                         
                         {isExpanded && !onItemClick && (
-                            <div className="mt-3 pt-3 border-t border-gray-200 grid grid-cols-2 gap-3 sm:gap-4">
+                            <div className="mt-3 pt-3 border-t border-neutral-100 grid grid-cols-2 gap-3 sm:gap-4">
                                 <div className="bg-neutral-50 rounded-lg p-2 sm:p-3">
-                                    <div className="text-xs text-gray-600 mb-1">Apólices Aprovadas</div>
+                                    <div className="text-xs text-neutral-700 mb-1">Apólices Aprovadas</div>
                                     <div className="text-lg sm:text-xl font-bold text-primary">{item.policies_approved ?? 0}</div>
                                 </div>
                                 <div className="bg-neutral-50 rounded-lg p-2 sm:p-3">
-                                    <div className="text-xs text-gray-600 mb-1">Apólices Canceladas</div>
+                                    <div className="text-xs text-neutral-700 mb-1">Apólices Canceladas</div>
                                     <div className="text-lg sm:text-xl font-bold text-primary">{item.policies_cancelled ?? 0}</div>
                                 </div>
                                 <div className="bg-neutral-50 rounded-lg p-2 sm:p-3">
-                                    <div className="text-xs text-gray-600 mb-1">Propostas Negadas</div>
+                                    <div className="text-xs text-neutral-700 mb-1">Propostas Negadas</div>
                                     <div className="text-lg sm:text-xl font-bold text-primary">{item.proposals_denied ?? 0}</div>
                                 </div>
                                 <div className="bg-neutral-50 rounded-lg p-2 sm:p-3">
-                                    <div className="text-xs text-gray-600 mb-1">Propostas Pendentes</div>
+                                    <div className="text-xs text-neutral-700 mb-1">Propostas Pendentes</div>
                                     <div className="text-lg sm:text-xl font-bold text-primary">{item.proposals_pending ?? 0}</div>
                                 </div>
                                 <div className="bg-neutral-50 rounded-lg p-2 sm:p-3 col-span-2">
-                                    <div className="text-xs text-gray-600 mb-1">Total Financiamentos</div>
+                                    <div className="text-xs text-neutral-700 mb-1">Total Financiamentos</div>
                                     <div className="text-lg sm:text-xl font-bold text-primary">
-                                        {item.fundings_total?.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) ?? '0,00'}€
+                                        {formatMoneyPt(item.fundings_total ?? 0)}
                                     </div>
                                 </div>
                             </div>

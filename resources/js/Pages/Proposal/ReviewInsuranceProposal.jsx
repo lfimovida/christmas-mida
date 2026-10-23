@@ -17,6 +17,9 @@ import CCUploader from "@/Components/Proposals/CCUploader";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from "@/Components/ui/dialog";
 import { Button } from "@/Components/ui/button";
+import Modal from "@/Components/Modal";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 import { FaSpinner } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
 import AssignmentCard from "@/Components/AssignmentCard";
@@ -468,11 +471,11 @@ export default function ReviewInsuranceProposal({
                         </DialogTitle>
                     </DialogHeader>
                     <div className="py-4 space-y-4">
-                        <DialogDescription className="text-base text-gray-700">
+                        <DialogDescription className="text-base text-neutral-800">
                             Tem a certeza que deseja cancelar a proposta <strong>{proposal.number || `#${proposal.id}`}</strong>? A proposta ficará como "Cancelada" e poderá ser reativada posteriormente se necessário.
                         </DialogDescription>
                         <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1">
+                            <label className="block text-sm font-medium text-neutral-800 mb-1">
                                 Motivo (opcional)
                             </label>
                             <textarea
@@ -481,23 +484,21 @@ export default function ReviewInsuranceProposal({
                                 placeholder="Indique o motivo do cancelamento..."
                                 rows={3}
                                 maxLength={1000}
-                                className="w-full rounded-lg border border-gray-300 p-3 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-red-400 resize-none"
+                                className={cn(fieldClass({ multiline: true }), "w-full resize-none")}
                                 disabled={isProcessingAction}
                             />
                         </div>
                     </div>
                     <DialogFooter>
-                        <Button
+                        <Button variant="secondary"
                             type="button"
-                            variant="outline"
                             onClick={() => { setIsCancelProposalDialogOpen(false); setCancelProposalReason(''); }}
                             disabled={isProcessingAction}
                         >
                             Voltar
                         </Button>
-                        <Button
+                        <Button variant="dark"
                             type="button"
-                            className="bg-primary hover:bg-primary-hover text-white"
                             onClick={handleCancelProposal}
                             disabled={isProcessingAction}
                         >
@@ -518,22 +519,20 @@ export default function ReviewInsuranceProposal({
                         </DialogTitle>
                     </DialogHeader>
                     <div className="py-4">
-                        <DialogDescription className="text-base text-gray-700">
+                        <DialogDescription className="text-base text-neutral-800">
                             Tem a certeza que deseja reativar a proposta <strong>{proposal.number || `#${proposal.id}`}</strong>? O estado será reposto para o valor anterior ao cancelamento.
                         </DialogDescription>
                     </div>
                     <DialogFooter>
-                        <Button
+                        <Button variant="secondary"
                             type="button"
-                            variant="outline"
                             onClick={() => setIsReactivateProposalDialogOpen(false)}
                             disabled={isProcessingAction}
                         >
                             Voltar
                         </Button>
-                        <Button
+                        <Button variant="primary"
                             type="button"
-                            className="bg-green-600 hover:bg-green-700 text-white"
                             onClick={handleReactivateProposal}
                             disabled={isProcessingAction}
                         >
@@ -546,88 +545,92 @@ export default function ReviewInsuranceProposal({
             </Dialog>
 
             {/* Edit policy number modal */}
-            {isEditNumberOpen && policy && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
-                    onClick={() => !savingNumber && setIsEditNumberOpen(false)}
-                >
-                    <div
-                        className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <h3 className="text-lg font-semibold text-accent mb-1">Editar número da apólice</h3>
-                        <p className="text-xs text-gray-500 mb-4">
+            {/* Modal partilhado (LF-100369 B4): Esc e clique fora = Cancelar, nunca a meio do pedido */}
+            <Modal
+                show={Boolean(isEditNumberOpen && policy)}
+                onClose={() => setIsEditNumberOpen(false)}
+                closeable={!savingNumber}
+                maxWidth="md"
+                labelledBy="edit-policy-number-title"
+                panelClassName="mb-0 p-6"
+            >
+                {policy && (
+                    <>
+                        <h3 id="edit-policy-number-title" className="text-lg font-semibold text-accent-ink mb-1">Editar número da apólice</h3>
+                        <p className="text-xs text-neutral-600 mb-4">
                             A alteração também atualiza as comissões existentes ligadas a este número e fica registada no histórico.
                         </p>
                         <form onSubmit={submitNumberEdit} className="space-y-3">
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1">Número actual</label>
-                                <div className="text-sm text-gray-800">{policy.number || "—"}</div>
+                                <p className="block text-xs font-medium text-neutral-700 mb-1">Número actual</p>
+                                <div className="text-sm text-neutral-800">{policy.number || "—"}</div>
                             </div>
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-new-number">Novo número</label>
+                                <label className="block text-xs font-medium text-neutral-700 mb-1" htmlFor="policy-new-number">Novo número</label>
                                 <input
                                     id="policy-new-number"
                                     type="text"
                                     value={newNumber}
                                     onChange={(e) => setNewNumber(e.target.value)}
                                     autoFocus
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                    data-autofocus
+                                    className={cn(fieldClass(), "w-full")}
                                 />
                             </div>
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-edit-reason">Motivo (opcional)</label>
+                                <label className="block text-xs font-medium text-neutral-700 mb-1" htmlFor="policy-edit-reason">Motivo (opcional)</label>
                                 <input
                                     id="policy-edit-reason"
                                     type="text"
                                     value={editReason}
                                     onChange={(e) => setEditReason(e.target.value)}
                                     placeholder="Ex.: correção de erro na importação, renumeração da seguradora"
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                    className={cn(fieldClass(), "w-full")}
                                 />
                             </div>
                             {editNumberError && (
-                                <div className="text-sm text-red-600">{editNumberError}</div>
+                                <div role="alert" className="text-sm text-danger">{editNumberError}</div>
                             )}
                             <div className="flex justify-end gap-2 pt-2">
-                                <button
+                                <Button variant="secondary"
                                     type="button"
                                     onClick={() => setIsEditNumberOpen(false)}
                                     disabled={savingNumber}
-                                    className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
                                 >
                                     Cancelar
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                     type="submit"
+                                    variant="primary"
                                     disabled={savingNumber}
-                                    className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent/90 disabled:opacity-60"
                                 >
                                     {savingNumber ? "A guardar..." : "Guardar"}
-                                </button>
+                                </Button>
                             </div>
                         </form>
-                    </div>
-                </div>
-            )}
+                    </>
+                )}
+            </Modal>
 
             {/* Edit policy API modal (CEO / AdministrativeCoordinator) */}
-            {isEditApiOpen && policy && (
-                <div
-                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
-                    onClick={() => !savingApi && setIsEditApiOpen(false)}
-                >
-                    <div
-                        className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <h3 className="text-lg font-semibold text-accent mb-1">Editar API da apólice</h3>
-                        <p className="text-xs text-gray-500 mb-4">
+            {/* Modal partilhado (LF-100369 B4): Esc e clique fora = Cancelar, nunca a meio do pedido */}
+            <Modal
+                show={Boolean(isEditApiOpen && policy)}
+                onClose={() => setIsEditApiOpen(false)}
+                closeable={!savingApi}
+                maxWidth="md"
+                labelledBy="edit-policy-api-title"
+                panelClassName="mb-0 p-6"
+            >
+                {policy && (
+                    <>
+                        <h3 id="edit-policy-api-title" className="text-lg font-semibold text-accent-ink mb-1">Editar API da apólice</h3>
+                        <p className="text-xs text-neutral-600 mb-4">
                             A alteração fica registada no histórico de preços da apólice.
                         </p>
                         <form onSubmit={submitApiEdit} className="space-y-3">
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-new-base-api">API Base (€)</label>
+                                <label className="block text-xs font-medium text-neutral-700 mb-1" htmlFor="policy-new-base-api">API Base (€)</label>
                                 <input
                                     id="policy-new-base-api"
                                     type="text"
@@ -635,11 +638,12 @@ export default function ReviewInsuranceProposal({
                                     value={newBaseApi}
                                     onChange={(e) => setNewBaseApi(e.target.value)}
                                     autoFocus
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                    data-autofocus
+                                    className={cn(fieldClass(), "w-full")}
                                 />
                             </div>
                             <div>
-                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-new-comp-api">API Complementar (€)</label>
+                                <label className="block text-xs font-medium text-neutral-700 mb-1" htmlFor="policy-new-comp-api">API Complementar (€)</label>
                                 <input
                                     id="policy-new-comp-api"
                                     type="text"
@@ -647,33 +651,32 @@ export default function ReviewInsuranceProposal({
                                     value={newCompApi}
                                     onChange={(e) => setNewCompApi(e.target.value)}
                                     placeholder="0"
-                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                    className={cn(fieldClass(), "w-full")}
                                 />
                             </div>
                             {editApiError && (
-                                <div className="text-sm text-red-600">{editApiError}</div>
+                                <div role="alert" className="text-sm text-danger">{editApiError}</div>
                             )}
                             <div className="flex justify-end gap-2 pt-2">
-                                <button
+                                <Button variant="secondary"
                                     type="button"
                                     onClick={() => setIsEditApiOpen(false)}
                                     disabled={savingApi}
-                                    className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
                                 >
                                     Cancelar
-                                </button>
-                                <button
+                                </Button>
+                                <Button
                                     type="submit"
+                                    variant="primary"
                                     disabled={savingApi}
-                                    className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent/90 disabled:opacity-60"
                                 >
                                     {savingApi ? "A guardar..." : "Guardar"}
-                                </button>
+                                </Button>
                             </div>
                         </form>
-                    </div>
-                </div>
-            )}
+                    </>
+                )}
+            </Modal>
 
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
                 {/* Mock Mode Banner */}
@@ -692,41 +695,38 @@ export default function ReviewInsuranceProposal({
                 )}
                 {/* Page Header */}
                 <div className="flex justify-between items-center mb-6">
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Rever Proposta
                     </h2>
                     {!isMock && (
                         <div className="flex items-center gap-2">
                             {canEdit && !policy && (
                                 !isCancelled ? (
-                                    <button
+                                    <Button variant="dark" className="flex"
                                         type="button"
                                         onClick={() => setIsCancelProposalDialogOpen(true)}
-                                        className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white font-semibold rounded-full transition-colors"
                                         disabled={isProcessingAction}
                                     >
                                         Cancelar Proposta
-                                    </button>
+                                    </Button>
                                 ) : (
-                                    <button
+                                    <Button variant="primary" className="flex"
                                         type="button"
                                         onClick={() => setIsReactivateProposalDialogOpen(true)}
-                                        className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white font-semibold rounded-full transition-colors"
                                         disabled={isProcessingAction}
                                     >
                                         Reativar Proposta
-                                    </button>
+                                    </Button>
                                 )
                             )}
                             {isCEO && (
-                                <button
+                                <Button variant="danger" className="flex"
                                     type="button"
                                     onClick={() => setIsDeleteDialogOpen(true)}
-                                    className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
                                 >
                                     <Trash2 size={18} />
                                     {policy ? "Eliminar Proposta e Apólice" : "Eliminar Proposta"}
-                                </button>
+                                </Button>
                             )}
                         </div>
                     )}
@@ -755,9 +755,9 @@ export default function ReviewInsuranceProposal({
 
                         {/* CC Documents Section - Hide for Coordinator */}
                         {!isCoordinator && (
-                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-3xl">
+                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-2xl">
                                 <h2 className="text-xl font-bold text-primary mb-6 uppercase">
-                                    Cartões de Cidadão
+                                    Documentos de Identificação
                                 </h2>
 
                                 {/* Show upload interface when user can edit - it will display existing files with view/download buttons */}
@@ -786,7 +786,7 @@ export default function ReviewInsuranceProposal({
                                             ))}
                                         </div>
                                     ) : (
-                                        <p className="text-gray-500">A carregar dados...</p>
+                                        <p className="text-neutral-600">A carregar dados...</p>
                                     )
                                 ) : ccDocuments && ccDocuments.length > 0 ? (
                                     // Show display only if user can't edit
@@ -803,7 +803,7 @@ export default function ReviewInsuranceProposal({
                                         ))}
                                     </div>
                                 ) : (
-                                    <p className="text-gray-500">Nenhum cartão de cidadão carregado para esta proposta.</p>
+                                    <p className="text-neutral-600">Nenhum cartão de cidadão carregado para esta proposta.</p>
                                 )}
                             </div>
                         )}
@@ -812,7 +812,7 @@ export default function ReviewInsuranceProposal({
                             aparece quando existe (secção opcional na emissão), e
                             fica escondido do Coordenador como os cartões de cidadão. */}
                         {!isCoordinator && importantDocuments.length > 0 && (
-                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-3xl">
+                            <div className="bg-white p-4 sm:p-6 lg:p-8 rounded-2xl">
                                 <h2 className="text-xl font-bold text-primary mb-6 uppercase">
                                     Documento Importante
                                 </h2>
@@ -820,16 +820,16 @@ export default function ReviewInsuranceProposal({
                                     {importantDocuments.map((doc) => (
                                         <div
                                             key={doc.id}
-                                            className="flex items-center gap-3 rounded-xl border border-gray-100 px-4 py-3"
+                                            className="flex items-center gap-3 rounded-2xl border border-neutral-50 px-4 py-3"
                                         >
-                                            <span className="flex-1 min-w-0 truncate text-sm text-gray-700" title={doc.name}>
+                                            <span className="flex-1 min-w-0 truncate text-sm text-neutral-800" title={doc.name}>
                                                 {doc.name}
                                             </span>
                                             <a
                                                 href={route('documents.view', doc.id)}
                                                 target="_blank"
                                                 rel="noreferrer"
-                                                className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                                                className="inline-flex items-center gap-1.5 rounded-full border border-neutral-100 bg-white px-3 py-1.5 text-xs font-semibold text-neutral-800 hover:bg-neutral-50 shrink-0"
                                             >
                                                 Visualizar
                                             </a>
@@ -862,7 +862,7 @@ export default function ReviewInsuranceProposal({
                         )}
                     </div>
 
-                    <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-3xl bg-white flex flex-col">
+                    <div className="w-full lg:w-1/2 p-4 sm:p-6 lg:p-8 rounded-2xl bg-white flex flex-col">
                         {/* Policy Information Section - Show on right side when policy exists */}
                         {policy && (
                             <div className="mb-6">
@@ -879,18 +879,17 @@ export default function ReviewInsuranceProposal({
                                                 type="text"
                                                 value={policy.number || "N/A"}
                                                 disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                             />
                                             {canEditNumber && (
-                                                <button
+                                                <Button variant="secondary" size="sm" className="mt-2 gap-1.5"
                                                     type="button"
                                                     onClick={() => { setNewNumber(policy.number || ""); setEditNumberError(""); setIsEditNumberOpen(true); }}
                                                     title="Editar número da apólice"
-                                                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
                                                 >
                                                     <Pencil size={14} />
                                                     Editar número
-                                                </button>
+                                                </Button>
                                             )}
                                         </div>
                                         <div>
@@ -901,7 +900,7 @@ export default function ReviewInsuranceProposal({
                                                 type="text"
                                                 value={policy.policy_status?.name || "N/A"}
                                                 disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                             />
                                         </div>
                                     </div>
@@ -918,7 +917,7 @@ export default function ReviewInsuranceProposal({
                                                         : "N/A"
                                                 }
                                                 disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                             />
                                         </div>
                                         {policy.cancel_date && (
@@ -930,7 +929,7 @@ export default function ReviewInsuranceProposal({
                                                     type="text"
                                                     value={new Date(policy.cancel_date).toLocaleDateString("pt-PT")}
                                                     disabled
-                                                    className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                    className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                                 />
                                             </div>
                                         )}
@@ -944,7 +943,7 @@ export default function ReviewInsuranceProposal({
                                                 type="text"
                                                 value={`€ ${parseFloat(policy.base_api || 0).toFixed(2)}`}
                                                 disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                             />
                                         </div>
                                         <div>
@@ -955,12 +954,12 @@ export default function ReviewInsuranceProposal({
                                                 type="text"
                                                 value={`€ ${parseFloat(policy.complementary_api || 0).toFixed(2)}`}
                                                 disabled
-                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
+                                                className="mt-2 w-full rounded-lg bg-primary-light text-accent-ink p-3 border-none font-semibold"
                                             />
                                         </div>
                                     </div>
                                     {canEditApi && (
-                                        <button
+                                        <Button variant="secondary" size="sm" className="gap-1.5"
                                             type="button"
                                             onClick={() => {
                                                 setNewBaseApi(String(policy.base_api ?? ""));
@@ -969,11 +968,10 @@ export default function ReviewInsuranceProposal({
                                                 setIsEditApiOpen(true);
                                             }}
                                             title="Editar valores de API da apólice"
-                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
                                         >
                                             <Pencil size={14} />
                                             Editar API
-                                        </button>
+                                        </Button>
                                     )}
                                     <PolicyPriceHistory priceHistory={policy.price_history} />
                                     <PolicyNumberHistory numberHistory={numberHistory} />
@@ -983,26 +981,24 @@ export default function ReviewInsuranceProposal({
 
                         {/* Cancel/Reactivate Policy Buttons - AdministrativeCoordinator and CEO only */}
                         {policy && canManagePolicy && (
-                            <div className="mt-6 p-4 bg-gray-50 rounded-lg">
+                            <div className="mt-6 p-4 bg-neutral-50 rounded-lg">
                                 <div className="flex flex-col sm:flex-row gap-3 justify-end">
                                     {!policy.cancel_date ? (
-                                        <button
+                                        <Button variant="danger"
                                             type="button"
                                             onClick={() => setIsCancelDialogOpen(true)}
-                                            className="px-6 py-2 bg-red-500 text-white font-bold rounded-full hover:bg-red-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
                                             disabled={isProcessingAction}
                                         >
                                             Cancelar Apólice
-                                        </button>
+                                        </Button>
                                     ) : (
-                                        <button
+                                        <Button variant="primary"
                                             type="button"
                                             onClick={() => setIsReactivateDialogOpen(true)}
-                                            className="px-6 py-2 bg-green-500 text-white font-bold rounded-full hover:bg-green-600 transition disabled:opacity-50 disabled:cursor-not-allowed"
                                             disabled={isProcessingAction}
                                         >
                                             Reativar Apólice
-                                        </button>
+                                        </Button>
                                     )}
                                 </div>
                             </div>
@@ -1012,7 +1008,7 @@ export default function ReviewInsuranceProposal({
                             <div className="flex flex-col">
                                 <button
                                     type="button"
-                                    className="cursor-pointer text-accent font-semibold text-xs underline text-end"
+                                    className="cursor-pointer text-accent-ink font-semibold text-xs underline text-end"
                                     onClick={() => setIsModalOpen(true)}
                                 >
                                     Ver atualizações de estado
@@ -1042,7 +1038,7 @@ export default function ReviewInsuranceProposal({
                                                     statusHistory[0]?.description ??
                                                     "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
                                                 }
-                                                className="mt-2 rounded-lg bg-gray-100 "
+                                                className="mt-2 rounded-lg bg-neutral-50 "
                                                 onChange={(e) =>
                                                     setData("notes", e.target.value)
                                                 }
@@ -1138,22 +1134,21 @@ export default function ReviewInsuranceProposal({
 
                                             <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-0 p-4">
                                                 <Link href={route("proposal.review")}>
-                                                    <button className="w-full sm:w-auto px-6 py-2 bg-accent text-white font-bold rounded-full hover:bg-accent transition">
+                                                    <Button variant="primary" className="w-full sm:w-auto">
                                                         Voltar
-                                                    </button>
+                                                    </Button>
                                                 </Link>
 
                                                 {!isReadOnly && (
-                                                    <button
+                                                    <Button variant="dark" className="w-full sm:w-auto sm:ml-2"
                                                         type="submit"
                                                         disabled={processing}
-                                                        className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition disabled:opacity-50 disabled:cursor-not-allowed"
                                                     >
                                                         CONFIRMAR
-                                                    </button>
+                                                    </Button>
                                                 )}
                                                 {isReadOnly && (
-                                                    <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-gray-300 text-gray-500 font-bold rounded-full cursor-not-allowed text-center">
+                                                    <div className="w-full sm:w-auto sm:ml-2 px-6 py-2 bg-neutral-200 text-neutral-600 font-bold rounded-full cursor-not-allowed text-center">
                                                         {policy ? "Apólice já criada - Edição bloqueada" : "Apenas visualização"}
                                                     </div>
                                                 )}
@@ -1170,7 +1165,7 @@ export default function ReviewInsuranceProposal({
                                                 statusHistory[0]?.description ??
                                                 "SE TENS ALGO A ACRESCENTAR, FÁ-LO AQUI..."
                                             }
-                                            className="mt-2 rounded-lg bg-gray-100 "
+                                            className="mt-2 rounded-lg bg-neutral-50 "
                                             onChange={(e) =>
                                                 setData("notes", e.target.value)
                                             }
@@ -1188,7 +1183,7 @@ export default function ReviewInsuranceProposal({
                                                 <label className="uppercase text-xs font-bold text-primary">
                                                     ENVIAR DOCUMENTOS
                                                 </label>
-                                                <div className="uppercase bg-gray-100 p-5 rounded-2xl mt-2 text-primary">
+                                                <div className="uppercase bg-neutral-50 p-5 rounded-2xl mt-2 text-primary">
                                                     Estás a enviar e-mail para
                                                     <br />
                                                     <b>Cliente@email.com</b> com
@@ -1199,12 +1194,12 @@ export default function ReviewInsuranceProposal({
                                                     </b>{" "}
                                                     podes alterar os dados de
                                                     envio{" "}
-                                                    <b className="text-accent cursor-pointer">
+                                                    <b className="text-accent-ink cursor-pointer">
                                                         AQUI
                                                     </b>
                                                 </div>
                                             </div>
-                                            <div className="flex items-center space-x-2 text-gray-700">
+                                            <div className="flex items-center space-x-2 text-neutral-800">
                                                 {/* Ícone de Upload */}
                                                 <IoMdDownload
                                                     className="text-blue-500"
@@ -1217,12 +1212,11 @@ export default function ReviewInsuranceProposal({
                                                 </span>
                                             </div>
                                             <div className="flex justify-end p-4">
-                                                <button
-                                                    className="px-6 py-2 bg-primary text-white font-bold rounded-full hover:bg-accent transition"
+                                                <Button variant="dark"
                                                     disabled
                                                 >
                                                     ENVIAR E-MAIL
-                                                </button>
+                                                </Button>
                                             </div>
                                         </>
                                     )}

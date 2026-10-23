@@ -10,7 +10,7 @@ Na Página Inicial, dentro da área **Gestão Financeira**, abra o cartão **Pag
 
 ## Passo a passo
 1. Use a caixa **Procure uma pessoa ou número interno** para localizar rapidamente um colaborador pelo nome ou pelo número interno.
-2. Na secção **Selecionar Internos**, percorra a lista de colaboradores, apresentada com as iniciais, o nome e a respetiva função (por exemplo CEO, Diretor(a) Financeiro, Diretor(a) de Marketing).
+2. Na secção **Selecionar**, percorra a lista de colaboradores, apresentada com as iniciais, o nome e a respetiva função (por exemplo CEO, Diretor(a) Financeiro, Diretor(a) de Marketing).
 3. Selecione a pessoa pretendida para aceder aos pagamentos internos correspondentes.
 
 ## Dicas

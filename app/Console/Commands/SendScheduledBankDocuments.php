@@ -28,7 +28,16 @@ class SendScheduledBankDocuments extends Command
             return self::SUCCESS;
         }
 
+        $postponed = [];
         foreach ($due as $send) {
+            // LF-100506: servidor de email em baixo (disjuntor armado, também
+            // por um envio desta corrida) — o agendamento fica «pending» e sai
+            // na próxima corrida, em vez de ficar «failed» sem ter sido tentado.
+            if (\App\Support\MailCircuitBreaker::shouldPostpone()) {
+                $postponed[] = $send->id;
+                continue;
+            }
+
             $proposal = Proposal::find($send->proposal_id);
             if (!$proposal) {
                 // The parked files belong to this send and nothing will ever
@@ -139,6 +148,12 @@ class SendScheduledBankDocuments extends Command
                 ]);
                 Log::error('Falha no envio agendado aos bancos', ['scheduled_id' => $send->id, 'error' => $e->getMessage()]);
             }
+        }
+
+        if ($postponed !== []) {
+            Log::warning('Envios agendados aos bancos adiados para a próxima corrida: ' . \App\Support\MailCircuitBreaker::reason() . '.', [
+                'scheduled_ids' => $postponed,
+            ]);
         }
 
         return self::SUCCESS;

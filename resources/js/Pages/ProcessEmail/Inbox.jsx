@@ -1,16 +1,27 @@
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Head, Link, router, useForm } from "@inertiajs/react";
 import axios from "axios";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { handleToast, toastFlash } from "@/Components/toast";
 import ReconnectBanner from "@/Components/ProcessEmail/ReconnectBanner";
+import { parseRecipients, invalidRecipients, splitQuoted } from "@/lib/processEmail";
+import { FOLDERS, composeBody, composeDefaults, composeSubject, updatedAgo } from "@/lib/mailbox";
 
-// LF-100372 + LF-100393 — a caixa inteligente da gestora: ligar a SUA caixa
-// @lfimovida.pt e ver, por dia e por processo, os emails dos processos dela,
-// com um resumo por IA quando está ligado. Só os emails ligados a processos
-// chegam aqui; o resto da caixa nunca sai do servidor de email.
+// LF-100454 — a caixa de email da gestora dentro da app: todos os emails da
+// caixa ligada (entrada e enviados), pesquisa, leitura, responder / responder
+// a todos / encaminhar / escrever pela caixa dela, e «Ligar a um processo»
+// num email que não é de nenhum. A leitura da caixa é do scheduler (a cada
+// poucos minutos): a página só mostra «atualizado há X» e recarrega a lista
+// sozinha; «Atualizar agora» antecipa a vez da caixa.
 
-function MailboxPanel({ mailbox }) {
+const REFRESH_MS = 60 * 1000;
+
+const firstError = (e, fallback) => {
+    const errors = e?.response?.data?.errors;
+    return (errors && Object.values(errors)[0]?.[0]) || e?.response?.data?.message || fallback;
+};
+
+function MailboxPanel({ mailbox, now }) {
     const [editing, setEditing] = useState(!mailbox.connected || !!mailbox.needs_reconnect);
     const [syncing, setSyncing] = useState(false);
     const form = useForm({ password: "" });
@@ -30,7 +41,7 @@ function MailboxPanel({ mailbox }) {
     };
 
     const disconnect = () => {
-        if (!window.confirm("Desligar a caixa? A palavra-passe é apagada da plataforma e os emails deixam de ser lidos. Os emails já ligados aos processos ficam.")) return;
+        if (!window.confirm("Desligar a caixa? A palavra-passe é apagada da plataforma e os emails que não estão ligados a um processo deixam de aparecer aqui. Os emails dos processos ficam.")) return;
         router.delete(route("process-email.disconnect"), {
             preserveScroll: true,
             onSuccess: (page) => toastFlash(page, "Caixa de email desligada."),
@@ -41,76 +52,75 @@ function MailboxPanel({ mailbox }) {
         setSyncing(true);
         router.post(route("process-email.sync"), {}, {
             preserveScroll: true,
-            // O servidor diz o que aconteceu (emails novos, leitura em curso,
-            // espera depois de uma falha): sem isto o botão voltava ao normal
-            // sem dizer nada.
-            onSuccess: (page) => toastFlash(page, "Caixa lida."),
-            onError: (errors) => handleToast({ message: errors.sync || "Não foi possível ler a caixa agora.", type: "error" }),
+            onSuccess: (page) => toastFlash(page, "A caixa vai ser lida dentro de um minuto."),
+            onError: (errors) => handleToast({ message: errors.sync || "Não foi possível pedir a leitura agora.", type: "error" }),
             onFinish: () => setSyncing(false),
         });
     };
 
     const failed = mailbox.status === "auth_failed";
+    const ago = updatedAgo(mailbox.last_success_iso, now);
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below mb-6">
-            <h2 className="text-primary font-extrabold text-base sm:text-lg mb-2">A tua caixa de email</h2>
+        <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-sm mb-4">
+            <h2 className="text-primary font-extrabold text-base sm:text-lg mb-1">A tua caixa de email</h2>
             {mailbox.connected ? (
-                <div className="text-sm text-gray-700 space-y-1">
-                    <p>
-                        <strong>{mailbox.email}</strong>{" "}
-                        {failed ? (
-                            <span className="font-bold text-red-700">— deixou de aceitar a palavra-passe. Volta a ligá-la.</span>
-                        ) : (
-                            <span className="text-emerald-700 font-semibold">— ligada</span>
-                        )}
-                    </p>
-                    <p className="text-xs text-gray-500">
-                        {mailbox.last_success_at ? `Última leitura: ${mailbox.last_success_at}.` : "À espera da primeira leitura (até um minuto)."}
-                        {mailbox.last_error && !failed ? ` Última tentativa falhou: ${mailbox.last_error}.` : ""}
-                    </p>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-gray-700">
+                    <strong className="break-all">{mailbox.email}</strong>
+                    {failed ? (
+                        <span className="font-bold text-red-700">deixou de aceitar a palavra-passe</span>
+                    ) : (
+                        <span className="text-xs text-gray-500" data-testid="updated-ago">
+                            {ago || "à espera da primeira leitura (até um minuto)"}
+                            {mailbox.refresh_pending ? " · a ler a caixa…" : ""}
+                            {mailbox.last_error && !failed ? ` · última tentativa falhou: ${mailbox.last_error}` : ""}
+                        </span>
+                    )}
                 </div>
             ) : (
-                <p className="text-sm text-gray-700">
-                    Liga a tua caixa <strong>{mailbox.email}</strong> para veres e responderes aos emails dos teus processos aqui.
-                </p>
+                <div className="text-sm text-gray-700 space-y-1" data-testid="connect-screen">
+                    <p>
+                        Liga a tua caixa <strong>{mailbox.email}</strong> para veres, responderes e escreveres os teus emails aqui, na plataforma.
+                    </p>
+                    <p className="text-xs text-gray-500">Só se faz uma vez: depois a caixa é lida sozinha de poucos em poucos minutos.</p>
+                </div>
             )}
 
             {editing ? (
                 <form onSubmit={connect} className="mt-3 max-w-md">
-                    <label className="block text-xs font-bold text-gray-600">
+                    <label className="block text-xs font-bold text-neutral-700">
                         Palavra-passe do email ({mailbox.email})
                         <input
                             type="password"
                             autoComplete="off"
                             value={form.data.password}
                             onChange={(e) => form.setData("password", e.target.value)}
-                            className="mt-1 block w-full rounded-lg border-gray-300 text-sm"
+                            className="mt-1 block w-full rounded-lg border-neutral-200 text-sm"
                         />
                     </label>
                     {form.errors.password && <p className="mt-1 text-xs font-semibold text-red-700" role="alert">{form.errors.password}</p>}
-                    <p className="mt-2 text-xs text-gray-500">
+                    <p className="mt-2 text-xs text-neutral-600">
                         A ligação é testada no servidor de email ({mailbox.imap_host}) antes de ser guardada. A palavra-passe fica cifrada e nunca volta a ser mostrada;
-                        ao desligar, é apagada. Só entram na plataforma os emails com o token <strong>[LF-…]</strong> de um processo teu no assunto e as respostas
-                        aos emails dos processos — o resto da caixa nem é descarregado.
+                        ao desligar, é apagada. Os emails com o token <strong>[LF-…]</strong> de um processo teu, e as respostas aos emails dos processos, ficam ligados
+                        ao processo; os outros só tu os vês aqui.
                     </p>
                     <div className="mt-3 flex gap-2">
                         <button type="submit" disabled={form.processing || !form.data.password} className="bg-primary text-white px-5 py-2 rounded-lg text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
                             {form.processing ? "A testar a ligação…" : mailbox.connected ? "Guardar a palavra-passe nova" : "Ligar a caixa"}
                         </button>
                         {mailbox.connected && (
-                            <button type="button" onClick={() => setEditing(false)} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 text-sm">Cancelar</button>
+                            <button type="button" onClick={() => setEditing(false)} className="px-5 py-2 rounded-lg border border-neutral-200 text-neutral-700 font-bold hover:bg-neutral-50 text-sm">Cancelar</button>
                         )}
                     </div>
                 </form>
             ) : (
                 <div className="mt-3 flex flex-wrap gap-2">
                     {!failed && (
-                        <button type="button" onClick={sync} disabled={syncing} className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50 disabled:opacity-60">
-                            {syncing ? "A ler a caixa…" : "Sincronizar agora"}
+                        <button type="button" onClick={sync} disabled={syncing} className="text-xs font-bold text-neutral-700 border border-neutral-200 rounded-full px-3 py-1.5 hover:bg-neutral-50 disabled:opacity-60">
+                            {syncing ? "A pedir…" : "Atualizar agora"}
                         </button>
                     )}
-                    <button type="button" onClick={() => setEditing(true)} className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50">
+                    <button type="button" onClick={() => setEditing(true)} className="text-xs font-bold text-neutral-700 border border-neutral-200 rounded-full px-3 py-1.5 hover:bg-neutral-50">
                         {failed ? "Voltar a ligar" : "Mudar a palavra-passe"}
                     </button>
                     <button type="button" onClick={disconnect} className="text-xs font-bold text-red-700 border border-red-200 rounded-full px-3 py-1.5 hover:bg-red-50">
@@ -122,131 +132,418 @@ function MailboxPanel({ mailbox }) {
     );
 }
 
-function ProcessDayCard({ process, day, aiEnabled, aiNotice }) {
-    const [loading, setLoading] = useState(false);
-
-    const summarize = async () => {
-        setLoading(true);
-        try {
-            await axios.post(route("process.email.summarize", { id: process.proposal_id }), { day });
-            router.reload({ only: ["days"], preserveScroll: true });
-        } catch (e) {
-            const errors = e?.response?.data?.errors;
-            const msg = (errors && Object.values(errors)[0]?.[0]) || e?.response?.data?.message || "Não foi possível resumir os emails.";
-            handleToast({ message: msg, type: "error" });
-        } finally {
-            setLoading(false);
-        }
+function Toolbar({ filters, onCompose, canCompose }) {
+    const [q, setQ] = useState(filters.q || "");
+    const [since, setSince] = useState(filters.desde || "");
+    const [until, setUntil] = useState(filters.ate || "");
+    const search = (e) => {
+        e.preventDefault();
+        router.get(route("process-email.inbox"), { pasta: filters.pasta, q: q || undefined, desde: since || undefined, ate: until || undefined }, { preserveState: true, preserveScroll: true });
     };
-
-    return (
-        <div className="rounded-xl border border-gray-200 p-3 sm:p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <a href={process.url} className="font-bold text-primary hover:underline">
-                    Processo {process.number}{process.holder ? ` — ${process.holder}` : ""}
-                </a>
-                {process.unread_count > 0 && (
-                    <span className="rounded-full bg-accent px-2 py-0.5 text-xs font-bold text-white">{process.unread_count} por ler</span>
-                )}
-            </div>
-
-            {(process.summary || aiEnabled) && (
-                <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                    {process.summary && (
-                        <>
-                            <p className="font-bold">Resumo (IA){process.summary.stale ? " — há emails novos desde este resumo" : ""}</p>
-                            <p className="mt-1 whitespace-pre-wrap">{process.summary.text}</p>
-                        </>
-                    )}
-                    {aiEnabled && (!process.summary || process.summary.stale) && (
-                        <button type="button" onClick={summarize} disabled={loading} className="mt-1 font-bold underline disabled:opacity-60" title={aiNotice}>
-                            {loading ? "A resumir…" : process.summary ? "Resumir de novo" : "Resumir os emails deste dia"}
-                        </button>
-                    )}
-                </div>
-            )}
-
-            <ul className="mt-2 divide-y divide-gray-100">
-                {process.emails.map((e) => (
-                    <li key={e.id} className="text-sm">
-                        <a href={`${process.url.split("#")[0]}#email-${e.id}`} className="-mx-2 block rounded-lg px-2 py-2 hover:bg-gray-50 focus:bg-gray-50 focus:outline-none" title="Abrir no processo">
-                            <div className="flex flex-wrap items-baseline gap-x-2">
-                                <span className="text-xs text-gray-500">{e.time}</span>
-                                <span className={`font-semibold ${e.unread ? "text-gray-900" : "text-gray-600"}`}>
-                                    {e.unread && <span className="mr-1 inline-block h-2 w-2 rounded-full bg-accent" aria-label="por ler" />}
-                                    {e.direction === "out" ? "Tu" : e.from}
-                                </span>
-                                {e.bank_name && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] text-amber-800">{e.bank_name}</span>}
-                                {e.attachments_count > 0 && <span className="text-[11px] text-gray-500">📎 {e.attachments_count}</span>}
-                            </div>
-                            <p className="text-gray-800 break-words">{e.subject}</p>
-                            {e.snippet && <p className="text-xs text-gray-500 break-words">{e.snippet}</p>}
-                        </a>
-                    </li>
-                ))}
-            </ul>
-        </div>
-    );
-}
-
-export default function Inbox({ auth, mailbox, days, onlyUnread, aiEnabled, aiNotice, inboxDays }) {
     const markAllRead = () => router.post(route("process-email.read-all"), {}, {
         preserveScroll: true,
         onSuccess: (page) => toastFlash(page, "Emails marcados como lidos."),
     });
 
     return (
+        <div className="mb-3 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <nav className="flex flex-wrap gap-1.5 text-sm" aria-label="Pastas">
+                    {FOLDERS.map((f) => (
+                        <Link
+                            key={f.key}
+                            href={route("process-email.inbox", { pasta: f.key, q: filters.q || undefined })}
+                            preserveState
+                            className={`rounded-full px-3 py-1 font-bold ${filters.pasta === f.key ? "bg-primary text-white" : "border border-gray-300 text-gray-600"}`}
+                        >
+                            {f.label}
+                        </Link>
+                    ))}
+                </nav>
+                <div className="flex gap-2">
+                    <button type="button" onClick={markAllRead} className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50">
+                        Marcar tudo como lido
+                    </button>
+                    <button type="button" onClick={onCompose} disabled={!canCompose} className="bg-primary text-white px-4 py-1.5 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
+                        Escrever
+                    </button>
+                </div>
+            </div>
+            <form onSubmit={search} role="search" className="flex flex-wrap gap-2">
+                <input
+                    type="search"
+                    value={q}
+                    onChange={(e) => setQ(e.target.value)}
+                    placeholder="Pesquisar por assunto ou remetente"
+                    className="block min-w-0 flex-1 rounded-lg border-gray-300 text-sm"
+                    aria-label="Pesquisar emails"
+                />
+                <label className="flex items-center gap-1 text-xs text-gray-600">Desde
+                    <input type="date" value={since} onChange={(e) => setSince(e.target.value)} className="rounded-lg border-gray-300 text-sm" />
+                </label>
+                <label className="flex items-center gap-1 text-xs text-gray-600">Até
+                    <input type="date" value={until} onChange={(e) => setUntil(e.target.value)} className="rounded-lg border-gray-300 text-sm" />
+                </label>
+                <button type="submit" className="px-4 rounded-lg border border-gray-300 text-sm font-bold text-gray-600 hover:bg-gray-50">Pesquisar</button>
+            </form>
+            <p className="text-xs text-gray-500" data-testid="search-scope">
+                A pesquisa procura no assunto, no remetente e na data. O texto dos emails que não são de um processo não fica guardado na plataforma: é lido do teu servidor de email quando abres o email.
+            </p>
+        </div>
+    );
+}
+
+function EmailList({ emails, filters, selectedId }) {
+    if (!emails.data.length) {
+        return (
+            <div className="bg-white rounded-2xl p-6 shadow-below text-sm text-gray-500" data-testid="empty-list">
+                {filters.q || filters.desde || filters.ate ? "Nenhum email encontrado." : filters.pasta === "por_ler" ? "Não há emails por ler." : "Ainda não há emails nesta pasta."}
+            </div>
+        );
+    }
+
+    return (
+        <div className="bg-white rounded-2xl shadow-below overflow-hidden">
+            <ul className="divide-y divide-gray-100" data-testid="email-list">
+                {emails.data.map((e) => (
+                    <li key={e.id}>
+                        <Link
+                            href={route("process-email.inbox", { pasta: filters.pasta, q: filters.q || undefined, page: emails.current_page > 1 ? emails.current_page : undefined, email: e.id })}
+                            preserveState
+                            preserveScroll
+                            className={`block px-3 sm:px-4 py-3 hover:bg-gray-50 focus:bg-gray-50 focus:outline-none ${selectedId === e.id ? "bg-amber-50" : ""}`}
+                        >
+                            <div className="flex items-baseline justify-between gap-2">
+                                <span className={`truncate text-sm ${e.unread ? "font-extrabold text-gray-900" : "font-semibold text-gray-600"}`}>
+                                    {e.unread && <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-accent" aria-label="por ler" />}
+                                    {e.direction === "out" ? `Para: ${e.to.join(", ") || "—"}` : e.from}
+                                </span>
+                                <span className="shrink-0 text-xs text-gray-500">{e.sent_label}</span>
+                            </div>
+                            <p className={`truncate text-sm ${e.unread ? "font-bold text-gray-900" : "text-gray-800"}`}>{e.subject || "(sem assunto)"}</p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                {e.process && <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-bold text-primary">Processo {e.process.number}</span>}
+                                {e.has_attachments && <span className="text-[11px] text-gray-500" aria-label="tem anexos">📎{e.attachments_count > 0 ? ` ${e.attachments_count}` : ""}</span>}
+                                {e.snippet && <span className="truncate text-xs text-gray-500">{e.snippet}</span>}
+                            </div>
+                        </Link>
+                    </li>
+                ))}
+            </ul>
+            {emails.last_page > 1 && (
+                <div className="flex items-center justify-between border-t border-gray-100 px-4 py-2 text-sm">
+                    {emails.prev_url ? <Link href={emails.prev_url} preserveState className="font-bold text-primary">← Anteriores</Link> : <span />}
+                    <span className="text-xs text-gray-500">Página {emails.current_page} de {emails.last_page} · {emails.total} emails</span>
+                    {emails.next_url ? <Link href={emails.next_url} preserveState className="font-bold text-primary">Seguintes →</Link> : <span />}
+                </div>
+            )}
+        </div>
+    );
+}
+
+function LinkToProcess({ email }) {
+    const [open, setOpen] = useState(false);
+    const [q, setQ] = useState("");
+    const [results, setResults] = useState(null);
+    const [busy, setBusy] = useState(false);
+
+    const search = async (e) => {
+        e?.preventDefault();
+        setBusy(true);
+        try {
+            const { data } = await axios.get(route("process-email.processes"), { params: { q } });
+            setResults(data.processes || []);
+        } catch (err) {
+            handleToast({ message: firstError(err, "Não foi possível procurar os processos."), type: "error" });
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const link = (process) => {
+        if (!window.confirm(`Ligar este email ao processo ${process.number}? Passa a aparecer no processo, para quem o gere.`)) return;
+        router.post(route("process-email.link", { emailId: email.id }), { proposal_id: process.id }, {
+            preserveScroll: true,
+            onSuccess: (page) => { setOpen(false); toastFlash(page, "Email ligado ao processo."); },
+            onError: (errors) => handleToast({ message: errors.proposal_id || "Não foi possível ligar o email.", type: "error" }),
+        });
+    };
+
+    if (!open) {
+        return (
+            <button type="button" onClick={() => { setOpen(true); search(); }} className="text-xs font-bold text-primary border border-primary/30 rounded-full px-3 py-1 hover:bg-primary/5" data-testid="link-to-process">
+                Ligar a um processo
+            </button>
+        );
+    }
+
+    return (
+        <div className="mt-2 rounded-xl border border-gray-200 p-3" data-testid="process-picker">
+            <form onSubmit={search} className="flex gap-2">
+                <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Número do processo ou nome do titular" className="block w-full rounded-lg border-gray-300 text-sm" aria-label="Procurar processo" autoFocus />
+                <button type="submit" disabled={busy} className="px-3 rounded-lg border border-gray-300 text-sm font-bold text-gray-600 disabled:opacity-60">Procurar</button>
+                <button type="button" onClick={() => setOpen(false)} className="px-3 rounded-lg text-sm text-gray-500">Fechar</button>
+            </form>
+            {results && (
+                results.length === 0 ? (
+                    <p className="mt-2 text-xs text-gray-500">Nenhum dos teus processos corresponde.</p>
+                ) : (
+                    <ul className="mt-2 max-h-56 overflow-y-auto divide-y divide-gray-100">
+                        {results.map((p) => (
+                            <li key={p.id}>
+                                <button type="button" onClick={() => link(p)} className="w-full text-left px-2 py-2 text-sm hover:bg-gray-50">
+                                    <span className="font-bold text-primary">Processo {p.number}</span>
+                                    {p.holder ? ` — ${p.holder}` : ""}
+                                    {p.stage ? <span className="ml-1 text-xs text-gray-500">({p.stage})</span> : null}
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                )
+            )}
+        </div>
+    );
+}
+
+function UnlinkFromProcess({ email }) {
+    const unlink = () => {
+        if (!window.confirm("Desligar este email do processo? O texto e os anexos guardados no processo são apagados da plataforma; o email continua no teu servidor de email.")) return;
+        router.post(route("process-email.unlink", { emailId: email.id }), {}, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, "Email desligado do processo."),
+            onError: (errors) => handleToast({ message: errors.proposal_id || "Não foi possível desligar o email.", type: "error" }),
+        });
+    };
+    return (
+        <button type="button" onClick={unlink} className="mt-2 text-xs font-bold text-gray-500 underline hover:text-gray-700" data-testid="unlink-from-process">
+            Desligar do processo
+        </button>
+    );
+}
+
+function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
+    // O servidor diz por onde a resposta a ESTE email sai (pelo processo ou
+    // pela caixa) e se esse interruptor está ligado.
+    const send = email.send || pageSend;
+    const [showQuoted, setShowQuoted] = useState(false);
+    const { own, quoted } = useMemo(() => splitQuoted(email.body), [email.body]);
+    const refused = email.attachments.filter((a) => a.status !== "stored").length;
+
+    return (
+        <article className="bg-white rounded-2xl p-4 sm:p-5 shadow-below" data-testid="email-detail">
+            <Link href={backHref} preserveState className="md:hidden mb-2 inline-block text-sm font-bold text-primary">← Voltar à lista</Link>
+            <h2 className="text-lg font-extrabold text-gray-900 break-words">{email.subject || "(sem assunto)"}</h2>
+            <dl className="mt-2 grid grid-cols-[auto,1fr] gap-x-2 gap-y-0.5 text-xs text-gray-600">
+                <dt className="font-bold">De</dt>
+                <dd className="break-all">{email.direction === "out" ? `Tu (${send.from || ""})` : `${email.from_name ? `${email.from_name} ` : ""}<${email.from_email || ""}>`}</dd>
+                <dt className="font-bold">Para</dt>
+                <dd className="break-all">{email.to_emails.join(", ") || "—"}</dd>
+                {email.cc_emails.length > 0 && (<><dt className="font-bold">Cc</dt><dd className="break-all">{email.cc_emails.join(", ")}</dd></>)}
+                <dt className="font-bold">Data</dt>
+                <dd>{email.date_label}</dd>
+            </dl>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+                {email.process ? (
+                    <a href={email.process.url} className="rounded-full bg-primary/10 px-3 py-1 text-xs font-bold text-primary hover:underline" data-testid="process-link">
+                        Processo {email.process.number} — abrir
+                    </a>
+                ) : email.can_link ? (
+                    <LinkToProcess email={email} />
+                ) : email.live ? null : (
+                    <span className="text-xs text-gray-500">Ligado a um processo que já não geres.</span>
+                )}
+            </div>
+
+            {email.can_unlink && <UnlinkFromProcess email={email} />}
+            {email.live && !email.live_error && <p className="mt-2 text-[11px] text-gray-400">Lido agora do teu servidor de email (não fica guardado na plataforma).</p>}
+            {email.live_error && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-800" role="alert" data-testid="live-error">{email.live_error}</p>}
+            {email.truncated && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">Email grande de mais: guardado só com o cabeçalho. Abre-o no teu programa de email.</p>}
+
+            <div className="mt-4 whitespace-pre-wrap break-words text-sm text-gray-900">{own}</div>
+            {quoted && (
+                <div className="mt-2">
+                    <button type="button" onClick={() => setShowQuoted((v) => !v)} className="text-xs font-bold text-gray-500 hover:text-gray-700">
+                        {showQuoted ? "Esconder texto citado" : "Mostrar texto citado"}
+                    </button>
+                    {showQuoted && <div className="mt-1 whitespace-pre-wrap break-words border-l-2 border-gray-200 pl-3 text-xs text-gray-500">{quoted}</div>}
+                </div>
+            )}
+
+            {email.attachments.length > 0 && (
+                <ul className="mt-4 space-y-1 text-sm" aria-label="Anexos">
+                    {email.attachments.map((a) => (
+                        <li key={a.id} className="flex flex-wrap items-center gap-2">
+                            <span aria-hidden>📎</span>
+                            {a.url ? (
+                                <>
+                                    <a href={a.url} target="_blank" rel="noopener noreferrer" className="font-semibold text-primary hover:underline break-all">{a.name}</a>
+                                    <a href={a.download_url} className="text-xs text-gray-500 hover:underline">descarregar</a>
+                                </>
+                            ) : (
+                                <span className="text-gray-600 break-all">{a.name} <span className="text-xs text-gray-500">— {a.refusal || "não guardado"}</span></span>
+                            )}
+                            {a.size_label && <span className="text-xs text-gray-400">{a.size_label}</span>}
+                        </li>
+                    ))}
+                </ul>
+            )}
+
+            <div className="mt-5 flex flex-wrap gap-2 border-t border-gray-100 pt-3">
+                {email.can_reply && send.allowed ? (
+                    <>
+                        <button type="button" onClick={() => onCompose("reply")} className="bg-primary text-white px-4 py-1.5 rounded-full text-sm font-bold hover:bg-primary/90">Responder</button>
+                        <button type="button" onClick={() => onCompose("reply_all")} className="px-4 py-1.5 rounded-full border border-gray-300 text-sm font-bold text-gray-700 hover:bg-gray-50">Responder a todos</button>
+                        <button type="button" onClick={() => onCompose("forward")} className="px-4 py-1.5 rounded-full border border-gray-300 text-sm font-bold text-gray-700 hover:bg-gray-50">Encaminhar</button>
+                        {refused > 0 && <span className="self-center text-xs text-gray-500">Ao encaminhar, só seguem os anexos guardados (PDF/JPG/PNG).</span>}
+                    </>
+                ) : (
+                    <p className="text-xs text-gray-500">{send.reason || "Não é possível responder a este email."}</p>
+                )}
+            </div>
+        </article>
+    );
+}
+
+function Composer({ mode, email, send, onClose }) {
+    const defaults = composeDefaults(mode, email, send.from);
+    const [to, setTo] = useState(defaults.to.join(", "));
+    const [cc, setCc] = useState(defaults.cc.join(", "));
+    const [subject, setSubject] = useState("");
+    const [body, setBody] = useState(composeBody(mode, email));
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState(null);
+
+    const title = { new: "Novo email", reply: "Responder", reply_all: "Responder a todos", forward: "Encaminhar" }[mode];
+
+    const submit = async (e) => {
+        e.preventDefault();
+        const toList = parseRecipients(to);
+        const ccList = parseRecipients(cc);
+        const bad = invalidRecipients([...toList, ...ccList]);
+        if (!toList.length) return setError("Indica pelo menos um destinatário.");
+        if (bad.length) return setError(`Endereço inválido: ${bad.join(", ")}`);
+        if (mode === "new" && !subject.trim()) return setError("Escreve o assunto.");
+        setBusy(true);
+        setError(null);
+        try {
+            const { data } = await axios.post(route("process-email.send"), {
+                mode,
+                email_id: email?.id ?? null,
+                to: toList,
+                cc: ccList,
+                subject: mode === "new" ? subject : null,
+                body,
+            });
+            handleToast({ message: data.message || "Email enviado.", type: "success" });
+            onClose();
+            router.reload({ only: ["emails", "selected", "unread"], preserveScroll: true });
+        } catch (err) {
+            setError(firstError(err, "Não foi possível enviar o email."));
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40 p-0 sm:p-4" role="dialog" aria-modal="true" aria-label={title}>
+            <form onSubmit={submit} className="w-full sm:max-w-2xl max-h-[95vh] overflow-y-auto bg-white rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 shadow-xl" data-testid="composer">
+                <div className="flex items-center justify-between">
+                    <h2 className="text-lg font-extrabold text-primary">{title}</h2>
+                    <button type="button" onClick={onClose} className="text-sm text-gray-500" aria-label="Fechar">✕</button>
+                </div>
+                <p className="mt-1 text-xs text-gray-500">Sai da tua caixa <strong>{send.from}</strong>{email?.process ? `, no processo ${email.process.number} (com o token no assunto)` : ""}.</p>
+                <label className="mt-3 block text-xs font-bold text-gray-600">Para
+                    <input value={to} onChange={(e) => setTo(e.target.value)} className="mt-1 block w-full rounded-lg border-gray-300 text-sm" placeholder="nome@exemplo.pt, outro@exemplo.pt" />
+                </label>
+                <label className="mt-2 block text-xs font-bold text-gray-600">Cc
+                    <input value={cc} onChange={(e) => setCc(e.target.value)} className="mt-1 block w-full rounded-lg border-gray-300 text-sm" />
+                </label>
+                {mode === "new" ? (
+                    <label className="mt-2 block text-xs font-bold text-gray-600">Assunto
+                        <input value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} className="mt-1 block w-full rounded-lg border-gray-300 text-sm" />
+                    </label>
+                ) : (
+                    <p className="mt-2 text-xs text-gray-600"><span className="font-bold">Assunto:</span> {composeSubject(mode, email)}</p>
+                )}
+                {mode === "forward" && email.attachments.some((a) => a.url) && (
+                    <p className="mt-2 text-xs text-gray-600">Anexos: {email.attachments.filter((a) => a.url).map((a) => a.name).join(", ")}</p>
+                )}
+                <label className="mt-2 block text-xs font-bold text-gray-600">Mensagem
+                    <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={12} className="mt-1 block w-full rounded-lg border-gray-300 text-sm" autoFocus />
+                </label>
+                {error && <p className="mt-2 text-xs font-semibold text-red-700" role="alert">{error}</p>}
+                <div className="mt-3 flex justify-end gap-2">
+                    <button type="button" onClick={onClose} className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-bold text-gray-600">Cancelar</button>
+                    <button type="submit" disabled={busy} className="bg-primary text-white px-5 py-2 rounded-lg text-sm font-bold hover:bg-primary/90 disabled:opacity-60">{busy ? "A enviar…" : "Enviar"}</button>
+                </div>
+            </form>
+        </div>
+    );
+}
+
+export default function Inbox({ auth, mailbox, emails, selected, filters, unread, send }) {
+    const [composer, setComposer] = useState(null);
+    const [now, setNow] = useState(() => Date.now());
+
+    // O envelope do topo acompanha a página (abrir um email é lê-lo).
+    useEffect(() => {
+        window.dispatchEvent(new CustomEvent("process-email:unread", { detail: unread }));
+    }, [unread]);
+
+    // A caixa é lida pelo scheduler: a lista recarrega-se sozinha (sem mexer
+    // num email a ser escrito), e «atualizado há X» acompanha o relógio.
+    useEffect(() => {
+        if (!mailbox.connected) return undefined;
+        const timer = setInterval(() => {
+            setNow(Date.now());
+            if (document.visibilityState === "visible" && !composer) {
+                router.reload({ only: ["emails", "mailbox", "unread"], preserveScroll: true, preserveState: true });
+            }
+        }, REFRESH_MS);
+        return () => clearInterval(timer);
+    }, [mailbox.connected, composer]);
+
+    const backHref = route("process-email.inbox", { pasta: filters.pasta, q: filters.q || undefined });
+
+    return (
         <>
-            <Head title="Email dos processos" />
+            <Head title="Email" />
             <AuthenticatedLayout user={auth.user} news={false}>
-                <div className="py-8 px-4 sm:px-6 lg:px-8">
-                    <div className="max-w-4xl mx-auto">
-                        <h1 className="text-2xl sm:text-3xl font-bold text-primary mb-1">Email dos processos</h1>
-                        <p className="text-sm text-gray-500 mb-6">
-                            Os emails dos teus processos dos últimos {inboxDays} dias, por dia e por processo. Para responder, abre o processo.
-                        </p>
+                <div className="py-6 sm:py-8 px-4 sm:px-6 lg:px-8">
+                    <div className="max-w-6xl mx-auto">
+                        <h1 className="text-2xl sm:text-3xl font-bold text-primary mb-1">Email</h1>
+                        <p className="text-sm text-neutral-600 mb-4">Os teus emails dentro da plataforma: recebidos e enviados, com os emails dos processos ligados a cada processo.</p>
 
                         <ReconnectBanner mailbox={mailbox} />
-                        <MailboxPanel mailbox={mailbox} />
+                        <MailboxPanel mailbox={mailbox} now={now} />
 
-                        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                            <div className="flex gap-2 text-sm">
-                                <Link href={route("process-email.inbox")} className={`rounded-full px-3 py-1 font-bold ${!onlyUnread ? "bg-primary text-white" : "border border-gray-300 text-gray-600"}`}>Todos</Link>
-                                <Link href={route("process-email.inbox", { por_ler: 1 })} className={`rounded-full px-3 py-1 font-bold ${onlyUnread ? "bg-primary text-white" : "border border-gray-300 text-gray-600"}`}>Só por ler</Link>
-                            </div>
-                            <button type="button" onClick={markAllRead} className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50">
-                                Marcar tudo como lido
-                            </button>
-                        </div>
-
-                        {aiEnabled && (
-                            <details className="mb-4 text-xs text-gray-500">
-                                <summary className="inline-flex min-h-[32px] sm:min-h-0 cursor-pointer select-none items-center gap-1 font-semibold text-gray-600 hover:text-gray-800">ⓘ O que vai para a IA</summary>
-                                <p className="mt-1">{aiNotice}</p>
-                            </details>
-                        )}
-
-                        {days.length === 0 ? (
-                            <div className="bg-white rounded-2xl p-6 shadow-below text-sm text-gray-500">
-                                {onlyUnread ? "Não há emails por ler." : "Ainda não há emails dos teus processos."}
-                            </div>
-                        ) : (
-                            <div className="space-y-6">
-                                {days.map((d) => (
-                                    <section key={d.day} className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-                                        <h2 className="text-primary font-extrabold text-base mb-3">{d.label}</h2>
-                                        <div className="space-y-3">
-                                            {d.processes.map((p) => (
-                                                <ProcessDayCard key={p.proposal_id} process={p} day={d.day} aiEnabled={aiEnabled} aiNotice={aiNotice} />
-                                            ))}
-                                        </div>
-                                    </section>
-                                ))}
-                            </div>
+                        {emails && (
+                            <>
+                                <Toolbar filters={filters} canCompose={send.allowed} onCompose={() => setComposer({ mode: "new", email: null })} />
+                                {!send.allowed && send.reason && <p className="mb-3 text-xs text-gray-500">{send.reason}</p>}
+                                <div className="grid gap-4 md:grid-cols-5">
+                                    <div className={`md:col-span-2 ${selected ? "hidden md:block" : ""}`}>
+                                        <EmailList emails={emails} filters={filters} selectedId={selected?.id} />
+                                    </div>
+                                    <div className={`md:col-span-3 ${selected ? "" : "hidden md:block"}`}>
+                                        {selected ? (
+                                            <EmailDetail email={selected} send={send} backHref={backHref} onCompose={(mode) => setComposer({ mode, email: selected })} />
+                                        ) : (
+                                            <div className="bg-white rounded-2xl p-6 shadow-below text-sm text-gray-500">Escolhe um email da lista para o leres.</div>
+                                        )}
+                                    </div>
+                                </div>
+                            </>
                         )}
                     </div>
                 </div>
+                {composer && <Composer key={`${composer.mode}-${composer.email?.id ?? "new"}`} mode={composer.mode} email={composer.email} send={composer.email?.send || send} onClose={() => setComposer(null)} />}
             </AuthenticatedLayout>
         </>
     );
 }
+
+// Para os testes de render (tests/js/mailboxInbox.test.mjs): o compositor só
+// aparece depois de um clique, que um render estático não faz.
+export { Composer, EmailDetail, MailboxPanel };

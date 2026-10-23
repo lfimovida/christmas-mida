@@ -175,6 +175,31 @@ class ProposalRgpdConsent extends Model
     }
 
     /**
+     * The company a managing partner signs for (LF-1494), or null when the
+     * process is not a company type. A signed consent answers with what was
+     * frozen at signing (company_* on the row); otherwise the process's current
+     * company. Shape: ['name' => ?string, 'nif' => ?string, 'email' => ?string].
+     */
+    public static function companyFor(?\App\Models\Proposal $proposal, ?self $consent = null): ?array
+    {
+        if ($consent && $consent->company_name !== null) {
+            return ['name' => $consent->company_name, 'nif' => $consent->company_nif, 'email' => $consent->company_email];
+        }
+        if (!$proposal) {
+            return null;
+        }
+        if (!$proposal->relationLoaded('proposalDetails')) {
+            $proposal->loadProposalDetails();
+        }
+        $details = $proposal->proposalDetails;
+        if (!$details || !\App\Support\FinancingType::isCompany($details->financing_type)) {
+            return null;
+        }
+
+        return ['name' => $details->company_name, 'nif' => $details->company_nif, 'email' => $details->company_email];
+    }
+
+    /**
      * Create (or refresh) the active consent for ONE holder and put the RGPD
      * request in their inbox. Returns the consent row; `sent_at` is null when
      * the email did not leave the system, which is what the detail page reads
@@ -283,6 +308,8 @@ class ProposalRgpdConsent extends Model
                 'client_nif'         => $consent->client_nif,
                 'client_phone'       => $consent->client_phone,
                 'scope_documents'    => \App\Support\ConsentDocumentScope::forProposal($proposal),
+                // LF-1494: the company the managing partner is signing for.
+                'company'            => self::companyFor($proposal, $consent),
             ],
             $proposal,
             $consent->client_email

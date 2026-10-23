@@ -11,7 +11,7 @@ export default function NewsShow({ auth, news }) {
                 user={auth.user}
                 news={true}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Notícia
                     </h2>
                 }
@@ -20,7 +20,7 @@ export default function NewsShow({ auth, news }) {
                     <div className="max-w-4xl mx-auto sm:px-6 lg:px-8">
                         <Link
                             href={route("homepage")}
-                            className="inline-flex items-center text-primary hover:text-accent mb-6"
+                            className="inline-flex items-center text-primary hover:text-accent-ink mb-6"
                         >
                             <FaArrowLeft className="mr-2" />
                             Voltar
@@ -50,12 +50,12 @@ export default function NewsShow({ auth, news }) {
                             </h1>
 
                             {news.excerpt && (
-                                <p className="text-lg text-gray-600 mb-6 italic">
+                                <p className="text-lg text-neutral-700 mb-6 italic">
                                     {news.excerpt}
                                 </p>
                             )}
 
-                            <div className="flex flex-wrap items-center gap-4 text-sm text-gray-500 mb-6 pb-6 border-b">
+                            <div className="flex flex-wrap items-center gap-4 text-sm text-neutral-600 mb-6 pb-6 border-b">
                                 {news.author && (
                                     <span>Por: <strong>{news.author}</strong></span>
                                 )}

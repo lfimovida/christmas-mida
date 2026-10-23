@@ -6,8 +6,21 @@ import Modal from "@/Components/Modal";
 import SelectInput from "@/Components/SelectInput";
 import TextInput from "@/Components/TextInput";
 import { useState, useEffect } from "react";
+import {
+    initialExpandedFor,
+    openType,
+    toggleCategory as toggleCategoryState,
+    toggleType as toggleTypeState,
+    isFiltering,
+    isCategoryOpen,
+    isTypeOpen,
+    categoryOf,
+} from "@/lib/emailSettingsExpanded";
 import { handleToast } from "@/Components/toast";
 import { reachesFormEmail, keepClientRecipient, keepClientRecipients } from "@/lib/emailSettingsClientFacing";
+import { Button } from "@/Components/ui/button";
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 // Notifications whose look changes by day: the "Testar Email (customizado)"
 // modal shows a variant picker so the client can preview each version with
@@ -27,7 +40,15 @@ const TEST_VARIANTS = {
 
 export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories, whatsapp }) {
     const { flash } = usePage().props;
-    const [expandedCategories, setExpandedCategories] = useState({});
+    const [expanded, setExpanded] = useState(() =>
+        initialExpandedFor(
+            notificationTypes,
+            (t) =>
+                t.is_client_facing &&
+                (t.setting?.is_enabled ?? false) &&
+                !reachesFormEmail(t.setting?.recipient_type ?? "roles", t.setting?.user_related_field ?? null)
+        )
+    );
     const [searchTerm, setSearchTerm] = useState("");
     const [selectedCategory, setSelectedCategory] = useState("all");
     const [settings, setSettings] = useState({});
@@ -123,21 +144,10 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         }
     }, [flash]);
 
-    // Expand all categories by default
-    useEffect(() => {
-        const expanded = {};
-        categories.forEach((cat) => {
-            expanded[cat] = true;
-        });
-        setExpandedCategories(expanded);
-    }, [categories]);
-
-    const toggleCategory = (category) => {
-        setExpandedCategories((prev) => ({
-            ...prev,
-            [category]: !prev[category],
-        }));
-    };
+    // LF-1406: categorias e tipos abrem colapsados; cada caixa abre/fecha por si.
+    const toggleCategory = (category) => setExpanded((prev) => toggleCategoryState(prev, category));
+    const toggleTypeBox = (typeId) => setExpanded((prev) => toggleTypeState(prev, typeId));
+    const filtering = isFiltering(searchTerm, selectedCategory);
 
     const updateSetting = (typeId, field, value) => {
         setSettings((prev) => ({
@@ -182,7 +192,9 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         if (!hasChanges) return;
         
         setSaving(true);
-        const settingsToSave = Object.keys(settings).map((typeId) => ({
+        const settingsToSave = Object.keys(settings)
+            .filter((typeId) => notificationTypes.find((type) => type.id === Number(typeId))?.key !== "mida_finance_alert")
+            .map((typeId) => ({
             id: parseInt(typeId),
             is_enabled: settings[typeId].is_enabled,
             channel: settings[typeId].channel,
@@ -273,7 +285,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         >
             <span className={`h-2 w-2 rounded-full ${whatsapp?.enabled ? "bg-emerald-500" : "bg-red-500"}`}></span>
             {whatsapp?.enabled ? "WhatsApp ligado" : "WhatsApp desligado"}
-            <span className="text-gray-400">·</span>
+            <span className="text-neutral-600">·</span>
             <span className="underline">Alterar</span>
         </button>
     );
@@ -288,7 +300,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         <Modal show={whatsAppModalOpen} onClose={() => setWhatsAppModalOpen(false)} maxWidth="lg">
             <div className="p-6 space-y-4">
                 <div className="flex items-center justify-between gap-4">
-                    <h2 className="text-lg font-semibold text-gray-900">Envio por WhatsApp</h2>
+                    <h2 className="text-lg font-semibold text-neutral-900">Envio por WhatsApp</h2>
                     <label className="relative inline-flex items-center cursor-pointer">
                         <input
                             type="checkbox"
@@ -297,13 +309,13 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                             onChange={(e) => toggleWhatsApp(e.target.checked)}
                             className="sr-only peer"
                         />
-                        <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
-                        <span className="ml-3 text-sm font-medium text-gray-700">
+                        <div className="w-11 h-6 bg-neutral-100 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-neutral-200 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+                        <span className="ml-3 text-sm font-medium text-neutral-800">
                             {whatsapp?.enabled ? "Ligado" : "Desligado"}
                         </span>
                     </label>
                 </div>
-                <div className="text-gray-600 text-sm space-y-3">
+                <div className="text-neutral-700 text-sm space-y-3">
                     <p>
                         Este é o interruptor geral do canal. <strong>Ao ligar</strong>, {whatsappCapableCount}
                         {" "}avisos ao cliente passam automaticamente a «Email + WhatsApp» — são todos os que têm
@@ -321,28 +333,28 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                         que muda". Altura limitada com scroll para o diálogo
                         continuar a ser um diálogo quando isto passar de 8 para 20. */}
                     {whatsappCapableCount > 0 && (
-                        <div className="rounded-lg border border-gray-200 overflow-hidden">
-                            <p className="px-3 py-2 bg-gray-50 text-xs font-semibold text-gray-600 border-b border-gray-200">
+                        <div className="rounded-lg border border-neutral-100 overflow-hidden">
+                            <p className="px-3 py-2 bg-neutral-50 text-xs font-semibold text-neutral-700 border-b border-neutral-100">
                                 Avisos afetados ({whatsappCapableCount}) · estado atual
                             </p>
                             {/* O nome NÃO é truncado: era a informação principal a ser
                                 sacrificada pela etiqueta, e "Documentação Rejeitada
                                 (Notificação ao Cli…" pode ser o aviso ao cliente ou ao
                                 consultor. Envolve em duas linhas quando precisa. */}
-                            <ul className="max-h-52 overflow-y-auto divide-y divide-gray-100">
+                            <ul className="max-h-52 overflow-y-auto divide-y divide-neutral-50">
                                 {whatsappCapableTypes.map((type) => {
                                     const viaWhatsApp = (type.setting?.channel ?? "email") !== "email";
                                     return (
                                         <li key={type.id} className="flex items-start justify-between gap-3 px-3 py-2">
-                                            <span className="text-sm text-gray-700 leading-snug">{type.name}</span>
+                                            <span className="text-sm text-neutral-800 leading-snug">{type.name}</span>
                                             <span
-                                                className={`mt-0.5 shrink-0 inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                                className={`mt-0.5 shrink-0 inline-flex items-center gap-1 text-xs font-semibold px-2 py-0.5 rounded-full ${
                                                     viaWhatsApp
                                                         ? "bg-green-100 text-green-700"
-                                                        : "bg-gray-100 text-gray-500"
+                                                        : "bg-neutral-50 text-neutral-600"
                                                 }`}
                                             >
-                                                <span className={`w-1.5 h-1.5 rounded-full ${viaWhatsApp ? "bg-green-500" : "bg-gray-400"}`} />
+                                                <span className={`w-1.5 h-1.5 rounded-full ${viaWhatsApp ? "bg-green-500" : "bg-neutral-400"}`} />
                                                 {viaWhatsApp ? "WhatsApp" : "Só email"}
                                             </span>
                                         </li>
@@ -358,7 +370,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                     </p>
                 </div>
                 {whatsapp?.changed_by_name && whatsapp?.changed_at && (
-                    <p className="text-xs text-gray-500">
+                    <p className="text-xs text-neutral-600">
                         Última alteração por {whatsapp.changed_by_name}, em {whatsapp.changed_at}
                     </p>
                 )}
@@ -447,15 +459,16 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         const matchesSearch =
             type.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
             type.description?.toLowerCase().includes(searchTerm.toLowerCase());
-        const matchesCategory = selectedCategory === "all" || type.category === selectedCategory;
+        const matchesCategory = selectedCategory === "all" || categoryOf(type.category) === selectedCategory;
         return matchesSearch && matchesCategory;
     });
 
     const groupedTypes = filteredTypes.reduce((acc, type) => {
-        if (!acc[type.category]) {
-            acc[type.category] = [];
+        const category = categoryOf(type.category);
+        if (!acc[category]) {
+            acc[category] = [];
         }
-        acc[type.category].push(type);
+        acc[category].push(type);
         return acc;
     }, {});
 
@@ -467,6 +480,8 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             real_estate: "Imobiliário",
             policies: "Apólices",
             commissions: "Comissões",
+            academy: "Academia",
+            reminders: "Lembretes",
             system: "Sistema",
             general: "Geral",
         };
@@ -480,7 +495,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                 user={auth.user}
                 news={true}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Configurações de Email e Notificações
                     </h2>
                 }
@@ -494,7 +509,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                 </h1>
                                 {whatsAppBadge}
                             </div>
-                            <p className="text-gray-600">
+                            <p className="text-neutral-700">
                                 Configure quais emails são enviados e para quem. Pode configurar por funções, emails
                                 específicos ou utilizadores relacionados (ex: criador da proposta).
                             </p>
@@ -509,16 +524,16 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                         placeholder="Pesquisar emails..."
                                         value={searchTerm}
                                         onChange={(e) => setSearchTerm(e.target.value)}
-                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                        className={cn(fieldClass(), "w-full")}
                                     />
                                 </div>
                                 <select
                                     value={selectedCategory}
                                     onChange={(e) => setSelectedCategory(e.target.value)}
-                                    className="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                    className={cn(fieldClass(), "pr-10 md:w-64")}
                                 >
                                     <option value="all">Todas as Categorias</option>
-                                    {categories.map((cat) => (
+                                    {[...new Set(categories.map(categoryOf))].map((cat) => (
                                         <option key={cat} value={cat}>
                                             {getCategoryLabel(cat)}
                                         </option>
@@ -531,22 +546,23 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                         <div className="space-y-4">
                             {Object.keys(groupedTypes).map((category) => (
                                 <div key={category} className="bg-white rounded-lg shadow-sm overflow-hidden">
-                                    <button
+                                    <Button variant="dark" size="lg" className="w-full rounded-none text-left flex justify-between disabled:cursor-default disabled:opacity-100"
                                         onClick={() => toggleCategory(category)}
-                                        className="w-full px-6 py-4 bg-primary text-white font-bold text-left flex items-center justify-between hover:bg-accent transition-colors"
+                                        disabled={filtering}
                                     >
                                         <span>{getCategoryLabel(category)}</span>
-                                        <span>{expandedCategories[category] ? "−" : "+"}</span>
-                                    </button>
+                                        {!filtering && <span>{isCategoryOpen(expanded, category, filtering) ? "−" : "+"}</span>}
+                                    </Button>
 
-                                    {expandedCategories[category] && (
+                                    {isCategoryOpen(expanded, category, filtering) && (
                                         <div className="p-6 space-y-6">
                                             {groupedTypes[category].map((type) => {
+                                                const financeAlert = type.key === "mida_finance_alert";
                                                 const setting = settings[type.id] || {};
                                                 return (
                                                     <div
                                                         key={type.id}
-                                                        className="border-2 border-gray-200 rounded-lg p-6 hover:border-primary transition-colors"
+                                                        className="border-2 border-neutral-100 rounded-lg p-6 hover:border-primary transition-colors"
                                                     >
                                                         <div className="flex items-start justify-between mb-4">
                                                             <div className="flex-1">
@@ -562,45 +578,59 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                             Enviada ao cliente
                                                                         </span>
                                                                     )}
-                                                                    <label className="relative inline-flex items-center cursor-pointer">
+                                                                    <label className={`relative inline-flex items-center ${financeAlert ? "cursor-not-allowed opacity-60" : "cursor-pointer"}`}>
                                                                         <input
                                                                             type="checkbox"
-                                                                            checked={setting.is_enabled || false}
+                                                                            disabled={financeAlert}
+                                                                            checked={!financeAlert && (setting.is_enabled || false)}
                                                                             onChange={(e) => {
                                                                                 updateSetting(
                                                                                     type.id,
                                                                                     "is_enabled",
                                                                                     e.target.checked
                                                                                 );
+                                                                                if (e.target.checked) {
+                                                                                    setExpanded((prev) => openType(prev, type.id));
+                                                                                }
                                                                             }}
                                                                             className="sr-only peer"
                                                                         />
-                                                                        <div className="w-11 h-6 bg-gray-200 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
-                                                                        <span className="ml-3 text-sm font-medium text-gray-700">
-                                                                            {setting.is_enabled ? "Ativo" : "Inativo"}
+                                                                        <div className="w-11 h-6 bg-neutral-100 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-primary/20 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-neutral-200 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-primary"></div>
+                                                                        <span className="ml-3 text-sm font-medium text-neutral-800">
+                                                                            {!financeAlert && setting.is_enabled ? "Ativo" : "Inativo"}
                                                                         </span>
                                                                     </label>
                                                                 </div>
-                                                                <p className="text-gray-600 text-sm">{type.description}</p>
+                                                                <p className="text-neutral-700 text-sm">{type.description}</p>
                                                             </div>
                                                             <div className="flex gap-2 ml-4">
-                                                                <SecondaryButton
+                                                                {!financeAlert && setting.is_enabled && !filtering && (
+                                                                    <SecondaryButton
+                                                                        onClick={() => toggleTypeBox(type.id)}
+                                                                        aria-expanded={isTypeOpen(expanded, type.id, filtering)}
+                                                                        className="text-xs"
+                                                                    >
+                                                                        {isTypeOpen(expanded, type.id, filtering) ? "Esconder destinatários" : "Destinatários"}
+                                                                    </SecondaryButton>
+                                                                )}
+                                                                {!financeAlert && <SecondaryButton
                                                                     onClick={() => sendTestEmail(type.id)}
                                                                     disabled={sendingTest[type.id]}
                                                                 >
                                                                     {sendingTest[type.id] ? "A enviar..." : "Testar Email"}
-                                                                </SecondaryButton>
-                                                                <SecondaryButton
+                                                                </SecondaryButton>}
+                                                                {!financeAlert && <SecondaryButton
                                                                     onClick={() => openTestModal(type)}
                                                                     disabled={sendingTest[type.id]}
                                                                     className="text-xs"
                                                                 >
                                                                     {sendingTest[type.id] ? "A enviar..." : "Testar Email (customizado)"}
-                                                                </SecondaryButton>
+                                                                </SecondaryButton>}
+                                                                {financeAlert && <span className="px-3 py-2 text-xs text-amber-700">A aguardar aprovação operacional</span>}
                                                             </div>
                                                         </div>
 
-                                                        {setting.is_enabled && (
+                                                        {!financeAlert && setting.is_enabled && isTypeOpen(expanded, type.id, filtering) && (
                                                             <div className="mt-4 space-y-4 border-t pt-4">
                                                                 {/* LF-100152: linha gravada sem o cliente (antes desta correcção) */}
                                                                 {type.is_client_facing &&
@@ -631,7 +661,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                     escolhesse para deixar de enviar emails. */}
                                                                 {type.has_whatsapp_template && (
                                                                     <div>
-                                                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                        <label className="block text-sm font-medium text-neutral-800 mb-2">
                                                                             Canal de Envio
                                                                         </label>
                                                                         <select
@@ -643,13 +673,13 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                     e.target.value
                                                                                 );
                                                                             }}
-                                                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                                                            className={cn(fieldClass(), "pr-10 w-full")}
                                                                         >
                                                                             <option value="email">Email</option>
                                                                             <option value="both">Email + WhatsApp</option>
                                                                         </select>
                                                                         {setting.channel !== "email" && (
-                                                                            <p className="mt-1 text-xs text-gray-500">
+                                                                            <p className="mt-1 text-xs text-neutral-600">
                                                                                 O WhatsApp é enviado além do email, e só a clientes com consentimento, quando o envio por WhatsApp está ligado (no topo desta página, ao lado do título) e configurado.
                                                                                 {type.key.startsWith("rgpd_") &&
                                                                                     " No RGPD, só chega por WhatsApp a quem a equipa já registou a autorização no cartão do titular — o cliente só a pode dar ele próprio ao assinar."}
@@ -660,7 +690,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                                                                 {/* Recipient Type */}
                                                                 <div>
-                                                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                    <label className="block text-sm font-medium text-neutral-800 mb-2">
                                                                         Tipo de Destinatário
                                                                     </label>
                                                                     <select
@@ -672,7 +702,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                 e.target.value
                                                                             );
                                                                         }}
-                                                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                                                        className={cn(fieldClass(), "pr-10 w-full")}
                                                                     >
                                                                         {type.is_client_facing ? (
                                                                             // LF-100152: só as opções que lêem o campo form_email.
@@ -690,7 +720,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         )}
                                                                     </select>
                                                                     {type.is_client_facing && (
-                                                                        <p className="mt-1 text-xs text-gray-500">
+                                                                        <p className="mt-1 text-xs text-neutral-600">
                                                                             Esta notificação é enviada ao cliente; as funções e emails configurados recebem uma cópia.
                                                                         </p>
                                                                     )}
@@ -700,14 +730,14 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 {(setting.recipient_type === "roles" ||
                                                                     setting.recipient_type === "mixed") && (
                                                                     <div>
-                                                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                        <label className="block text-sm font-medium text-neutral-800 mb-2">
                                                                             Funções
                                                                         </label>
                                                                         <div className="flex flex-wrap gap-2">
                                                                             {roles.map((role) => (
                                                                                 <label
                                                                                     key={role.name}
-                                                                                    className="flex items-center px-3 py-1 border rounded-lg cursor-pointer hover:bg-gray-50"
+                                                                                    className="flex items-center px-3 py-1 border rounded-lg cursor-pointer hover:bg-neutral-50"
                                                                                 >
                                                                                     <input
                                                                                         type="checkbox"
@@ -730,7 +760,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 {(setting.recipient_type === "emails" ||
                                                                     setting.recipient_type === "mixed") && (
                                                                     <div>
-                                                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                        <label className="block text-sm font-medium text-neutral-800 mb-2">
                                                                             Emails Específicos
                                                                         </label>
                                                                         <div className="flex flex-wrap gap-2 mb-2">
@@ -751,7 +781,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         </div>
                                                                         <button
                                                                             onClick={() => addRecipientEmail(type.id)}
-                                                                            className="text-primary hover:text-accent text-sm font-medium"
+                                                                            className="text-primary hover:text-accent-ink text-sm font-medium"
                                                                         >
                                                                             + Adicionar Email
                                                                         </button>
@@ -761,19 +791,19 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 {/* User Related Field — fixo nos tipos que servem o cliente (LF-100152) */}
                                                                 {type.is_client_facing ? (
                                                                     <div>
-                                                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                        <label className="block text-sm font-medium text-neutral-800 mb-2">
                                                                             Campo do Utilizador Relacionado
                                                                         </label>
-                                                                        <div className="w-full px-4 py-2 border border-gray-200 rounded-lg bg-gray-50 text-gray-700 flex items-center justify-between">
+                                                                        <div className="w-full px-4 py-2 border border-neutral-100 rounded-lg bg-neutral-50 text-neutral-800 flex items-center justify-between">
                                                                             <span>{userRelatedFields.form_email}</span>
-                                                                            <span className="text-xs text-gray-500">fixo</span>
+                                                                            <span className="text-xs text-neutral-600">fixo</span>
                                                                         </div>
                                                                     </div>
                                                                 ) : (setting.recipient_type === "user_related" ||
                                                                     setting.recipient_type === "mixed" ||
                                                                     setting.user_related_field === "form_email") && (
                                                                     <div>
-                                                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                        <label className="block text-sm font-medium text-neutral-800 mb-2">
                                                                             Campo do Utilizador Relacionado
                                                                         </label>
                                                                         <select
@@ -785,7 +815,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                     e.target.value || null
                                                                                 );
                                                                             }}
-                                                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                                                            className={cn(fieldClass(), "pr-10 w-full")}
                                                                         >
                                                                             <option value="">Selecione um campo...</option>
                                                                             {Object.entries(userRelatedFields).map(([key, label]) => {
@@ -808,7 +838,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 {["financing", "proposals", "policies", "real_estate"].includes(type.category) && (
                                                                     setting.user_related_field === "form_email" ? (
                                                                     <div className="border-t pt-4">
-                                                                        <p className="text-xs text-gray-500 italic">
+                                                                        <p className="text-xs text-neutral-600 italic">
                                                                             Esta notificação é enviada ao cliente, por isso a opção de incluir o responsável hierárquico não está disponível.
                                                                         </p>
                                                                     </div>
@@ -828,10 +858,10 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                 className="mt-1"
                                                                             />
                                                                             <span>
-                                                                                <span className="block text-sm font-medium text-gray-700">
+                                                                                <span className="block text-sm font-medium text-neutral-800">
                                                                                     Incluir responsável hierárquico
                                                                                 </span>
-                                                                                <span className="block text-xs text-gray-500">
+                                                                                <span className="block text-xs text-neutral-600">
                                                                                     Notifica também o superior direto do responsável pelo processo.
                                                                                 </span>
                                                                             </span>
@@ -856,10 +886,10 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                 className="mt-1"
                                                                             />
                                                                             <span>
-                                                                                <span className="block text-sm font-medium text-gray-700">
+                                                                                <span className="block text-sm font-medium text-neutral-800">
                                                                                     Incluir responsável atribuído
                                                                                 </span>
-                                                                                <span className="block text-xs text-gray-500">
+                                                                                <span className="block text-xs text-neutral-600">
                                                                                     Notifica também o utilizador a quem o processo está atribuído.
                                                                                 </span>
                                                                             </span>
@@ -870,7 +900,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                                                                 {/* LF-1462 — o email da mensagem de WhatsApp do cliente pode
                                                                     ser desligado, ficando só o sino. Só este tipo lê o campo. */}
-                                                                {type.key === "whatsapp_client_replied" && (
+                                                                {(type.key === "whatsapp_client_replied" || type.key === "mailbox_new_email") && (
                                                                     <div className="border-t pt-4">
                                                                         <label className="flex items-start gap-3 cursor-pointer">
                                                                             <input
@@ -882,11 +912,13 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                 className="mt-1"
                                                                             />
                                                                             <span>
-                                                                                <span className="block text-sm font-medium text-gray-700">
+                                                                                <span className="block text-sm font-medium text-neutral-800">
                                                                                     Enviar também por email
                                                                                 </span>
-                                                                                <span className="block text-xs text-gray-500">
-                                                                                    Desligado, o aviso só aparece no sino (sem o texto do cliente). Com o tipo desligado não sai nada, nem sino nem email. Só utilizadores com acesso ao processo recebem este aviso: emails específicos sem utilizador com acesso são ignorados.
+                                                                                <span className="block text-xs text-neutral-600">
+                                                                                    {type.key === "mailbox_new_email"
+                                                                                        ? "Desligado (por omissão), o aviso de email novo só aparece no sino da própria gestora (remetente e assunto, nunca o texto). Ligado, recebe também um email com o resumo de cada leitura da caixa. Com o tipo desligado não sai nada."
+                                                                                        : "Desligado, o aviso só aparece no sino (sem o texto do cliente). Com o tipo desligado não sai nada, nem sino nem email. Só utilizadores com acesso ao processo recebem este aviso: emails específicos sem utilizador com acesso são ignorados."}
                                                                                 </span>
                                                                             </span>
                                                                         </label>
@@ -907,10 +939,10 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                             className="mt-1"
                                                                         />
                                                                         <span>
-                                                                            <span className="block text-sm font-medium text-gray-700">
+                                                                            <span className="block text-sm font-medium text-neutral-700">
                                                                                 Push (app móvel)
                                                                             </span>
-                                                                            <span className="block text-xs text-gray-500">
+                                                                            <span className="block text-xs text-neutral-500">
                                                                                 Envia também uma notificação para o telemóvel dos utilizadores da plataforma que têm a app instalada. Só o tipo de aviso e o número do processo, nunca dados do cliente. Emails externos não recebem push.
                                                                             </span>
                                                                         </span>
@@ -918,7 +950,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                 </div>
 
                                                                 {/* LF-100473 — Gestora de Crédito atribuída ao processo (só financiamentos) */}
-                                                                {type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_connection_failed$/.test(type.key) && setting.user_related_field !== "form_email" && (
+                                                                {type.category === "financing" && !/lead|^rgpd_consent_|^credit_simulation_sent$|^mailbox_/.test(type.key) && setting.user_related_field !== "form_email" && (
                                                                     <div className="border-t pt-4">
                                                                         <label className="flex items-start gap-3 cursor-pointer">
                                                                             <input
@@ -934,10 +966,10 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                                 className="mt-1"
                                                                             />
                                                                             <span>
-                                                                                <span className="block text-sm font-medium text-gray-700">
+                                                                                <span className="block text-sm font-medium text-neutral-800">
                                                                                     Gestora de Crédito atribuída ao processo
                                                                                 </span>
-                                                                                <span className="block text-xs text-gray-500">
+                                                                                <span className="block text-xs text-neutral-600">
                                                                                     Notifica também a Gestora de Crédito atribuída ao processo, além dos destinatários acima.
                                                                                 </span>
                                                                             </span>
@@ -957,7 +989,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                         {Object.keys(groupedTypes).length === 0 && (
                             <div className="bg-white rounded-lg shadow-sm p-12 text-center">
-                                <p className="text-gray-500 text-lg">
+                                <p className="text-neutral-600 text-lg">
                                     Nenhum tipo de email encontrado com os filtros selecionados.
                                 </p>
                             </div>
@@ -968,16 +1000,16 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                 {/* Fixed Save Button at Bottom */}
                 {hasChanges && (
                     <div
-                        className="fixed lf-lift-above-cookies left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-50"
+                        className="fixed lf-lift-above-cookies left-0 right-0 bg-white border-t border-neutral-100 shadow-lg z-50"
                         // Colada ao fundo (base 0); a regra soma-lhe a altura do aviso de cookies.
                         style={{ "--lf-lift-base": "0px" }}
                     >
                         <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
                             <div>
-                                <p className="text-sm font-medium text-gray-700">
+                                <p className="text-sm font-medium text-neutral-800">
                                     Tem alterações não guardadas
                                 </p>
-                                <p className="text-xs text-gray-500">
+                                <p className="text-xs text-neutral-600">
                                     Não se esqueça de guardar as suas alterações
                                 </p>
                             </div>
@@ -1015,10 +1047,10 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                 <Modal show={testModal.open} onClose={closeTestModal} maxWidth="md">
                     <div className="p-6 space-y-4">
-                        <h2 className="text-lg font-semibold text-gray-900">
+                        <h2 className="text-lg font-semibold text-neutral-900">
                             Enviar email de teste
                         </h2>
-                        <p className="text-sm text-gray-600">
+                        <p className="text-sm text-neutral-700">
                             O email será enviado para o endereço indicado, com dados de exemplo.
                         </p>
 

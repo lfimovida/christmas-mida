@@ -200,7 +200,9 @@ class AcademyDocumentsController extends Controller
             ];
         });
 
-        return $trainees->merge($trainers)->unique('id')->values();
+        // map() sobre uma Eloquent\Collection vazia devolve uma Eloquent\Collection, e o
+        // merge() dela chama getKey() em cada array: passar a coleção base.
+        return $trainees->toBase()->merge($trainers->toBase())->unique('id')->values();
     }
 
     public function store(Request $request)

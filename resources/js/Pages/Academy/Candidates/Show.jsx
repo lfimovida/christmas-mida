@@ -14,6 +14,8 @@ import { handleToast } from '@/Components/toast';
 import { maybeCompressImage } from '@/lib/compressImage';
 import { isValidPhoneNumber } from 'libphonenumber-js';
 import PhoneInput from '@/Components/PhoneInput';
+import { fieldClass } from "@/lib/fieldStyles";
+import { cn } from "@/lib/utils";
 
 const DOCUMENT_TYPES = [
     { key: 'cc_frente', label: 'CC Frente', required: true },
@@ -452,20 +454,18 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                 <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
                     {/* Page Header */}
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-6">
-                        <h2 className="font-semibold text-2xl text-gray-800 leading-tight">Detalhes do Candidato</h2>
+                        <h2 className="font-semibold text-2xl text-neutral-900 leading-tight">Detalhes do Candidato</h2>
                         <div className="flex gap-2">
                             {!isEditing && !isReadOnly && (
                                 <PrimaryButton onClick={() => setIsEditing(true)}>Editar</PrimaryButton>
                             )}
-                            <Link href={(() => {
+                            <SecondaryButton href={(() => {
                                 const params = new URLSearchParams(window.location.search);
                                 if (params.get('from') === 'trainee' && params.get('trainee_id')) {
                                     return route('academy.trainees.show', params.get('trainee_id'));
                                 }
                                 return route('academy.candidates.index');
-                            })()}>
-                                <SecondaryButton>Voltar</SecondaryButton>
-                            </Link>
+                            })()}>Voltar</SecondaryButton>
                         </div>
                     </div>
                     {isEditing ? (
@@ -772,19 +772,19 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                 <h3 className="text-lg font-semibold mb-4">Informações Básicas</h3>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                     <div>
-                                        <p className="text-sm text-gray-500">Nome Completo</p>
+                                        <p className="text-sm text-neutral-600">Nome Completo</p>
                                         <p className="font-medium">{candidate.nome_completo}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Email</p>
+                                        <p className="text-sm text-neutral-600">Email</p>
                                         <p className="font-medium">{candidate.email}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Contacto Telefónico</p>
+                                        <p className="text-sm text-neutral-600">Contacto Telefónico</p>
                                         <p className="font-medium">{candidate.contacto || '-'}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Data de Nascimento</p>
+                                        <p className="text-sm text-neutral-600">Data de Nascimento</p>
                                         <p className="font-medium">
                                             {candidate.data_nascimento
                                                 ? new Date(candidate.data_nascimento).toLocaleDateString('pt-PT')
@@ -792,15 +792,15 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         </p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">NIF</p>
+                                        <p className="text-sm text-neutral-600">NIF</p>
                                         <p className="font-medium">{candidate.nif || '-'}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Número CC</p>
+                                        <p className="text-sm text-neutral-600">Número CC</p>
                                         <p className="font-medium">{candidate.numero_cc || '-'}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Validade CC</p>
+                                        <p className="text-sm text-neutral-600">Validade CC</p>
                                         <p className="font-medium">
                                             {candidate.validade_cc
                                                 ? new Date(candidate.validade_cc).toLocaleDateString('pt-PT')
@@ -808,20 +808,20 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         </p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Estado</p>
+                                        <p className="text-sm text-neutral-600">Estado</p>
                                         <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium ${
                                             candidate.status === 'pending' ? 'bg-yellow-100 text-yellow-800' :
                                             candidate.status === 'registered' ? 'bg-blue-100 text-blue-800' :
                                             candidate.status === 'rejected' ? 'bg-red-100 text-red-800' :
                                             candidate.status === 'in_training' ? 'bg-purple-100 text-purple-800' :
                                             candidate.status === 'completed' ? 'bg-green-100 text-green-800' :
-                                            'bg-gray-100 text-gray-800'
+                                            'bg-neutral-50 text-neutral-900'
                                         }`}>
                                             {getStatusLabel(candidate.status)}
                                         </span>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Referenciador (Agente)</p>
+                                        <p className="text-sm text-neutral-600">Referenciador (Agente)</p>
                                         <p className="font-medium">{candidate.referrer?.name || '-'}</p>
                                     </div>
                                 </div>
@@ -831,15 +831,15 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                 <h3 className="text-lg font-semibold mb-4">Morada</h3>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                     <div className="sm:col-span-2 lg:col-span-3">
-                                        <p className="text-sm text-gray-500">Morada</p>
+                                        <p className="text-sm text-neutral-600">Morada</p>
                                         <p className="font-medium">{candidate.morada || '-'}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Código Postal</p>
+                                        <p className="text-sm text-neutral-600">Código Postal</p>
                                         <p className="font-medium">{candidate.codigo_postal || '-'}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Localidade</p>
+                                        <p className="text-sm text-neutral-600">Localidade</p>
                                         <p className="font-medium">{candidate.localidade || '-'}</p>
                                     </div>
                                 </div>
@@ -849,19 +849,19 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                 <h3 className="text-lg font-semibold mb-4">Informações Profissionais</h3>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                                     <div>
-                                        <p className="text-sm text-gray-500">Cargo Pretendido</p>
+                                        <p className="text-sm text-neutral-600">Cargo Pretendido</p>
                                         <p className="font-medium">{candidate.cargo_pretendido || '-'}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Nome do DE</p>
+                                        <p className="text-sm text-neutral-600">Nome do DE</p>
                                         <p className="font-medium">{candidate.nome_de || '-'}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Nome do DDJ</p>
+                                        <p className="text-sm text-neutral-600">Nome do DDJ</p>
                                         <p className="font-medium">{candidate.nome_ddj || '-'}</p>
                                     </div>
                                     <div>
-                                        <p className="text-sm text-gray-500">Nome do Coordenador</p>
+                                        <p className="text-sm text-neutral-600">Nome do Coordenador</p>
                                         <p className="font-medium">{candidate.nome_coordenador || '-'}</p>
                                     </div>
                                 </div>
@@ -893,7 +893,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         <PrimaryButton onClick={handleRegister}>Inscrever Candidato</PrimaryButton>
                                         <button
                                             onClick={handleReject}
-                                            className="inline-flex items-center justify-center px-4 py-2 bg-orange-600 hover:bg-orange-500 hover:scale-105 border border-transparent rounded-3xl font-semibold text-white focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2 transition-all duration-500 ease-in-out"
+                                            className="inline-flex items-center justify-center px-4 py-2 bg-orange-600 hover:bg-orange-500 hover:scale-105 border border-transparent rounded-full font-semibold text-white focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2 transition-all duration-500 ease-in-out"
                                         >
                                             Recusar
                                         </button>
@@ -908,7 +908,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                             {candidate.status === 'pending' && recruitmentStages.length > 0 && (
                                 <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
                                     <h3 className="text-lg font-semibold mb-1">Etapa de recrutamento</h3>
-                                    <p className="text-sm text-gray-500 mb-4">
+                                    <p className="text-sm text-neutral-600 mb-4">
                                         Percurso do candidato até passar a formando (a inscrição final é feita pela Academia).
                                     </p>
                                     <div className="flex flex-wrap items-center gap-2">
@@ -923,7 +923,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                             className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
                                                                 isCurrent
                                                                     ? 'bg-primary text-white'
-                                                                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                                                    : 'bg-neutral-50 text-neutral-800 hover:bg-neutral-100'
                                                             }`}
                                                         >
                                                             {index + 1}. {RECRUITMENT_STAGE_LABELS[stage] || stage}
@@ -931,14 +931,14 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                     ) : (
                                                         <span
                                                             className={`px-3 py-1.5 rounded-full text-xs font-semibold ${
-                                                                isCurrent ? 'bg-primary text-white' : 'bg-gray-100 text-gray-500'
+                                                                isCurrent ? 'bg-primary text-white' : 'bg-neutral-50 text-neutral-600'
                                                             }`}
                                                         >
                                                             {index + 1}. {RECRUITMENT_STAGE_LABELS[stage] || stage}
                                                         </span>
                                                     )}
                                                     {index < recruitmentStages.length - 1 && (
-                                                        <span className="text-gray-300">→</span>
+                                                        <span className="text-neutral-600">→</span>
                                                     )}
                                                 </React.Fragment>
                                             );
@@ -965,12 +965,12 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                         ? 'border-green-300 bg-green-50'
                                                         : isMissingRequired && !isReadOnly
                                                             ? 'border-red-300 bg-red-50 hover:border-red-400'
-                                                            : 'border-gray-200'
+                                                            : 'border-neutral-100'
                                                 }`}
                                             >
                                                 <div className="flex items-center justify-between mb-2">
                                                     <div className="flex items-center gap-1">
-                                                        <span className="text-sm font-medium text-gray-700">{docType.label}</span>
+                                                        <span className="text-sm font-medium text-neutral-800">{docType.label}</span>
                                                         {docType.required && !existingDoc && !isReadOnly && (
                                                             <span className="text-red-500 text-xs font-bold">*</span>
                                                         )}
@@ -991,7 +991,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                         </a>
                                                         {!isReadOnly && (
                                                             <div className="flex gap-2">
-                                                                <label className="cursor-pointer text-xs bg-gray-100 hover:bg-gray-200 px-2 py-1 rounded inline-flex items-center">
+                                                                <label className="cursor-pointer text-xs bg-neutral-50 hover:bg-neutral-100 px-2 py-1 rounded-lg inline-flex items-center">
                                                                     <input
                                                                         type="file"
                                                                         className="hidden"
@@ -1005,9 +1005,9 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                         )}
                                                     </div>
                                                 ) : isReadOnly ? (
-                                                    <span className="text-xs text-gray-400 italic">Sem documento</span>
+                                                    <span className="text-xs text-neutral-600 italic">Sem documento</span>
                                                 ) : (
-                                                    <label className="cursor-pointer flex flex-col items-center justify-center p-4 border-2 border-dashed border-gray-300 rounded-lg hover:border-primary transition-colors">
+                                                    <label className="cursor-pointer flex flex-col items-center justify-center p-4 border-2 border-dashed border-neutral-200 rounded-lg hover:border-primary transition-colors">
                                                         <input
                                                             type="file"
                                                             className="hidden"
@@ -1016,11 +1016,11 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                             disabled={isUploading}
                                                         />
                                                         {isUploading ? (
-                                                            <span className="text-xs text-gray-500">A carregar...</span>
+                                                            <span className="text-xs text-neutral-600">A carregar...</span>
                                                         ) : (
                                                             <>
-                                                                <MdOutlineFileUpload className="text-gray-400 mb-1" size={24} />
-                                                                <span className="text-xs text-gray-500">Carregar</span>
+                                                                <MdOutlineFileUpload className="text-neutral-600 mb-1" size={24} />
+                                                                <span className="text-xs text-neutral-600">Carregar</span>
                                                             </>
                                                         )}
                                                     </label>
@@ -1037,12 +1037,12 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                 {/* Other documents */}
                                 {candidate.documents?.filter(doc => !DOCUMENT_TYPES.find(dt => dt.key === doc.document_type)).length > 0 && (
                                     <div className="mt-6">
-                                        <h4 className="text-sm font-semibold text-gray-700 mb-2">Outros Documentos</h4>
+                                        <h4 className="text-sm font-semibold text-neutral-800 mb-2">Outros Documentos</h4>
                                         <ul className="space-y-2">
                                             {candidate.documents
                                                 .filter(doc => !DOCUMENT_TYPES.find(dt => dt.key === doc.document_type))
                                                 .map((doc) => (
-                                                    <li key={doc.id} className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 p-2 bg-gray-50 rounded">
+                                                    <li key={doc.id} className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 p-2 bg-neutral-50 rounded-lg">
                                                         <span className="text-sm">{doc.name || doc.document_type}</span>
                                                         <a
                                                             href={route('documents.download', doc.id)}
@@ -1071,7 +1071,7 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                                 value={newNote}
                                                 onChange={(e) => setNewNote(e.target.value)}
                                                 placeholder="Escreva uma nota sobre este candidato..."
-                                                className="w-full border border-gray-300 rounded-lg p-3 text-sm resize-none focus:ring-primary focus:border-primary"
+                                                className={cn(fieldClass({ multiline: true }), "w-full resize-none")}
                                                 rows={3}
                                             />
                                             <div className="flex justify-end">
@@ -1089,24 +1089,24 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                 {/* Notes List */}
                                 <div className="space-y-4 max-h-96 overflow-y-auto">
                                     {notes.length === 0 ? (
-                                        <p className="text-sm text-gray-500 text-center py-4">
+                                        <p className="text-sm text-neutral-600 text-center py-4">
                                             Ainda não existem notas para este candidato.
                                         </p>
                                     ) : (
                                         notes.map((note) => (
                                             <div
                                                 key={note.id}
-                                                className="bg-gray-50 rounded-lg p-4 border border-gray-200"
+                                                className="bg-neutral-50 rounded-lg p-4 border border-neutral-100"
                                             >
                                                 <div className="flex justify-between items-start mb-2">
                                                     <span className="text-sm font-semibold text-primary">
                                                         {note.user?.name || 'Utilizador'}
                                                     </span>
-                                                    <span className="text-xs text-gray-500">
+                                                    <span className="text-xs text-neutral-600">
                                                         {note.created_at_formatted || formatNoteDate(note.created_at)}
                                                     </span>
                                                 </div>
-                                                <p className="text-sm text-gray-700 whitespace-pre-wrap">
+                                                <p className="text-sm text-neutral-800 whitespace-pre-wrap">
                                                     {note.note}
                                                 </p>
                                             </div>
@@ -1123,8 +1123,8 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
             <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
                 {confirmState && (
                     <div className="p-6">
-                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
-                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <h3 className="text-lg font-semibold text-neutral-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-neutral-700 mb-6">{confirmState.message}</p>
                         <div className="flex justify-end gap-4">
                             <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
                             {confirmState.danger ? (

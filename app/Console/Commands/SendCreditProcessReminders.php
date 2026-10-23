@@ -136,6 +136,7 @@ class SendCreditProcessReminders extends Command
                         'client_nif'        => $consent->client_nif,
                         'client_phone'      => $consent->client_phone,
                         'scope_documents'   => \App\Support\ConsentDocumentScope::forProposal($proposal),
+                        'company'           => \App\Models\ProposalRgpdConsent::companyFor($proposal, $consent),
                     ],
                     $proposal,
                     $consent->client_email

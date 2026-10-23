@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { Button } from "@/Components/ui/button";
 
 export default function NotificationsIndex({ auth, notifications, highlightId = null }) {
     const { unreadNotificationsCount = 0 } = usePage().props;
@@ -63,6 +64,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'process_note_added': 'Nova Nota no Processo',
             'whatsapp_client_replied': 'Mensagem de WhatsApp',
             'mailbox_connection_failed': 'Caixa de Email Desligada',
+            'mailbox_new_email': 'Email Novo',
             'policy_created': 'Apólice Criada',
             'policy_status_changed': 'Estado da Apólice Alterado',
             'funding_created': 'Financiamento Escriturado',
@@ -80,7 +82,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'rgpd_consent_expired': 'Consentimento RGPD Expirado',
             'rgpd_consent_confirmed': 'Consentimento RGPD Aceite',
             'rgpd_consent_rejected': 'Consentimento RGPD Recusado',
-            'funding_rgpd_signed': 'RGPD Assinado por Todos os Titulares',
+            'funding_rgpd_signed': 'RGPD Assinado por Todos',
             'funding_documents_request': 'Pedido de Documentos',
             'funding_documents_reminder': 'Lembrete de Documentos',
             'funding_documents_submitted': 'Documentos em validação',
@@ -164,8 +166,15 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'process_note_added': {
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
                 const author = data.author_name ? ` por ${data.author_name}` : '';
-                const forClient = data.client_name ? ` — ${data.client_name}` : '';
-                return `Nova nota no processo ${processRef}${author}${forClient}`;
+                // LF-100516: nunca o nome do cliente (as linhas antigas ainda o têm no data).
+                return `Nova nota no processo ${processRef}${author}`;
+            }
+            case 'mailbox_new_email': {
+                // LF-100454 — remetente e assunto (dados da caixa dela), nunca
+                // o texto do email. Vários do mesmo remetente/assunto = UMA
+                // entrada (count).
+                const many = Number(data.count) > 1 ? ` (${data.count} emails)` : '';
+                return `Novo email de ${data.from || 'remetente desconhecido'}${data.subject ? ` — ${data.subject}` : ''}${many}`;
             }
             case 'mailbox_connection_failed':
                 // LF-100372 — a caixa ligada deixou de aceitar a palavra-passe.
@@ -562,6 +571,11 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 router.visit(route('process-email.inbox'));
                 break;
 
+            case 'mailbox_new_email':
+                // O email mais recente do grupo (caminho relativo do servidor).
+                router.visit(data.url || route('process-email.inbox'));
+                break;
+
             case 'policy_payment_at_risk':
                 // A apólice (quando é só uma) ou «Apólices em Risco» — o destino
                 // vem do servidor, como caminho relativo (LF-100307).
@@ -638,7 +652,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 user={auth.user}
                 news={false}
                 header={
-                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                    <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
                         Notificações
                     </h2>
                 }
@@ -660,25 +674,24 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                         </div>
                                     </div>
                                 ) : (
-                                    <p className="text-gray-500 text-sm">
+                                    <p className="text-neutral-600 text-sm">
                                         Todas as notificações foram lidas
                                     </p>
                                 )}
                             </div>
                             {unreadCount > 0 && (
-                                <button
+                                <Button variant="dark"
                                     type="button"
                                     onClick={handleMarkAllAsRead}
-                                    className="inline-flex items-center gap-2 px-4 py-2 bg-primary text-white text-sm font-medium rounded-lg hover:bg-primary/90 transition-colors"
                                 >
                                     Marcar todas como lidas
-                                </button>
+                                </Button>
                             )}
                         </div>
 
                         <div className="bg-white rounded-lg shadow-sm overflow-hidden">
                             {notifications.data && notifications.data.length > 0 ? (
-                                <div className="divide-y divide-gray-200">
+                                <div className="divide-y divide-neutral-100">
                                     {/* Unread notifications first */}
                                     {unreadNotifications.map((notification) => (
                                         <div
@@ -689,15 +702,15 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                                 notification.id === highlightId ? 'ring-2 ring-inset ring-primary ' : ''
                                             }${
                                                 !notification.read_at
-                                                    ? 'bg-gradient-to-r from-blue-50 to-white !border-primary hover:from-blue-100 hover:shadow-md'
-                                                    : 'bg-white border-transparent hover:bg-gray-50 hover:border-gray-200'
+                                                    ? 'bg-gradient-to-r from-blue-50 to-white !border-primary hover:from-blue-100 hover:shadow-lg'
+                                                    : 'bg-white border-transparent hover:bg-neutral-50 hover:border-neutral-100'
                                             }`}
                                         >
                                             <div className="flex items-start justify-between">
                                                 <div className="flex-1">
                                                     <div className="flex items-center gap-3 mb-2">
                                                         <h3 className={`text-lg font-semibold ${
-                                                            !notification.read_at ? 'text-primary' : 'text-gray-800'
+                                                            !notification.read_at ? 'text-primary' : 'text-neutral-900'
                                                         }`}>
                                                             {getNotificationTitle(notification)}
                                                         </h3>
@@ -709,12 +722,12 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                                         )}
                                                     </div>
                                                     <p className={`mb-2 ${
-                                                        !notification.read_at ? 'text-gray-800' : 'text-gray-600'
+                                                        !notification.read_at ? 'text-neutral-900' : 'text-neutral-700'
                                                     }`}>
                                                         {getNotificationMessage(notification)}
                                                     </p>
                                                     <div className="flex items-center justify-between">
-                                                        <p className="text-sm text-gray-500">
+                                                        <p className="text-sm text-neutral-600">
                                                             {formatDate(notification.created_at)}
                                                         </p>
                                                         {/* {!notification.read_at && (
@@ -730,13 +743,13 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
                                     {/* Separator between unread and read notifications */}
                                     {hasBothTypes && (
-                                        <div className="px-6 py-3 bg-gray-50 border-t border-gray-200">
+                                        <div className="px-6 py-3 bg-neutral-50 border-t border-neutral-100">
                                             <div className="flex items-center gap-3">
-                                                <div className="flex-1 h-px bg-gray-300"></div>
-                                                <span className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+                                                <div className="flex-1 h-px bg-neutral-200"></div>
+                                                <span className="text-xs font-medium text-neutral-600 uppercase tracking-wide">
                                                     Notificações Anteriores
                                                 </span>
-                                                <div className="flex-1 h-px bg-gray-300"></div>
+                                                <div className="flex-1 h-px bg-neutral-200"></div>
                                             </div>
                                         </div>
                                     )}
@@ -747,22 +760,22 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                             key={notification.id}
                                             id={`notification-${notification.id}`}
                                             onClick={() => handleNotificationClick(notification)}
-                                            className={`p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-gray-50 hover:border-gray-200${
+                                            className={`p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-neutral-50 hover:border-neutral-100${
                                                 notification.id === highlightId ? ' ring-2 ring-inset ring-primary' : ''
                                             }`}
                                         >
                                             <div className="flex items-start justify-between">
                                                 <div className="flex-1">
                                                     <div className="flex items-center gap-3 mb-2">
-                                                        <h3 className="text-lg font-semibold text-gray-800">
+                                                        <h3 className="text-lg font-semibold text-neutral-900">
                                                             {getNotificationTitle(notification)}
                                                         </h3>
                                                     </div>
-                                                    <p className="text-gray-600 mb-2">
+                                                    <p className="text-neutral-700 mb-2">
                                                         {getNotificationMessage(notification)}
                                                     </p>
                                                     <div className="flex items-center justify-between">
-                                                        <p className="text-sm text-gray-500">
+                                                        <p className="text-sm text-neutral-600">
                                                             {formatDate(notification.created_at)}
                                                         </p>
                                                     </div>
@@ -773,17 +786,17 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
                                     {/* Pagination */}
                                     {notifications.links && notifications.links.length > 3 && (
-                                        <div className="px-6 py-4 border-t border-gray-200 flex justify-center gap-2">
+                                        <div className="px-6 py-4 border-t border-neutral-100 flex justify-center gap-2">
                                             {notifications.links.map((link, index) => (
                                                 <Link
                                                     key={index}
                                                     href={link.url || '#'}
-                                                    className={`px-3 py-1 rounded ${
+                                                    className={`px-3 py-1 rounded-full ${
                                                         link.active
                                                             ? 'bg-primary text-white'
                                                             : link.url
-                                                            ? 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                                                            : 'bg-gray-50 text-gray-400 cursor-not-allowed'
+                                                            ? 'bg-neutral-50 text-neutral-800 hover:bg-neutral-100'
+                                                            : 'bg-neutral-50 text-neutral-600 cursor-not-allowed'
                                                     }`}
                                                     dangerouslySetInnerHTML={{ __html: link.label }}
                                                 />
@@ -793,17 +806,17 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                 </div>
                             ) : (
                                 <div className="p-16 text-center">
-                                    <div className="mx-auto w-24 h-24 bg-gray-100 rounded-full flex items-center justify-center mb-4">
-                                        <svg className="w-12 h-12 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <div className="mx-auto w-24 h-24 bg-neutral-50 rounded-full flex items-center justify-center mb-4">
+                                        <svg className="w-12 h-12 text-neutral-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M15 17h5l-5 5v-5z"></path>
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M15 7v5l-5 5V7h5z"></path>
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" d="M12 2a10 10 0 100 20 10 10 0 000-20z"></path>
                                         </svg>
                                     </div>
-                                    <h3 className="text-lg font-medium text-gray-900 mb-1">
+                                    <h3 className="text-lg font-medium text-neutral-900 mb-1">
                                         Sem notificações
                                     </h3>
-                                    <p className="text-gray-500">
+                                    <p className="text-neutral-600">
                                         Não tem notificações neste momento.
                                     </p>
                                 </div>

@@ -17,6 +17,11 @@ import PhotoUpload from "@/Components/PhotoUpload";
 import { format } from 'date-fns';
 import { useState, useEffect } from 'react';
 import { Pencil, Trash2, Check, X, Plus, History } from 'lucide-react';
+import * as PopoverPrimitive from '@radix-ui/react-popover';
+import Modal from '@/Components/Modal';
+import { fieldClass } from '@/lib/fieldStyles';
+import { cn } from '@/lib/utils';
+import { Button } from "@/Components/ui/button";
 
 const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId, readOnly, allowedRoleNames, canEditRole = false, showInlineSubmit = false, processing = false }) => {
     const roleLocked = readOnly && !canEditRole;
@@ -253,41 +258,47 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
     };
 
     return (
+        // LF-100369 B4 — popover do Radix em vez da camada de ecrã inteiro feita
+        // à mão: Esc e clique fora fecham, o foco entra no painel e volta ao ícone.
+        // Sem Portal, de propósito: o painel fica dentro do <form> da página, como antes.
+        <PopoverPrimitive.Root open={isOpen} onOpenChange={setIsOpen}>
         <div className="relative inline-block ml-2">
-            <button
-                type="button"
-                onClick={() => setIsOpen(!isOpen)}
-                className="text-gray-500 hover:text-gray-700 transition-colors"
-                title="Ver histórico de alterações"
-            >
-                <History size={18} />
-            </button>
+            <PopoverPrimitive.Trigger asChild>
+                <button
+                    type="button"
+                    className="rounded-full text-neutral-600 hover:text-neutral-800 transition-colors motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800"
+                    title="Ver histórico de alterações"
+                    aria-label="Ver histórico de alterações"
+                >
+                    <History size={18} aria-hidden="true" />
+                </button>
+            </PopoverPrimitive.Trigger>
 
-            {isOpen && (
-                <>
-                    <div 
-                        className="fixed inset-0 z-10" 
-                        onClick={() => setIsOpen(false)}
-                    />
-                    <div className="absolute right-0 mt-2 w-[90vw] max-w-[450px] bg-white rounded-lg shadow-lg border border-gray-200 z-20 p-4">
-                        <div className="flex justify-between items-center mb-3 pb-2 border-b">
-                            <h3 className="font-semibold text-gray-900">Histórico de Alterações</h3>
+                    <PopoverPrimitive.Content
+                        align="end"
+                        sideOffset={8}
+                        aria-labelledby="wallet-threshold-history-title"
+                        className="w-[90vw] max-w-[450px] bg-white rounded-2xl shadow-lg border border-neutral-200 z-20 p-4 outline-none"
+                    >
+                        <div className="flex justify-between items-center mb-3 pb-2 border-b border-neutral-200">
+                            <h3 id="wallet-threshold-history-title" className="font-semibold text-neutral-900">Histórico de Alterações</h3>
                             <button
                                 type="button"
                                 onClick={() => setIsOpen(false)}
-                                className="text-gray-400 hover:text-gray-600"
+                                aria-label="Fechar"
+                                className="rounded-full text-neutral-600 hover:text-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800"
                             >
-                                <X size={18} />
+                                <X size={18} aria-hidden="true" />
                             </button>
                         </div>
                         
                         <div className="max-h-80 overflow-y-auto">
                             {thresholdHistory.length === 0 ? (
-                                <p className="text-gray-500 text-sm">Sem histórico de alterações</p>
+                                <p className="text-neutral-600 text-sm">Sem histórico de alterações</p>
                             ) : (
                                 <div className="space-y-3">
                                     {thresholdHistory.map((entry, index) => (
-                                        <div key={entry.id || index} className={`text-sm border-b border-gray-100 pb-2 last:border-0 ${editingId === entry.id ? 'bg-yellow-50 p-2 rounded' : ''}`}>
+                                        <div key={entry.id || index} className={`text-sm border-b border-neutral-100 pb-2 last:border-0 ${editingId === entry.id ? 'bg-accent-light p-2 rounded-lg' : ''}`}>
                                             {editingId === entry.id ? (
                                                 <>
                                                     <div className="flex items-center gap-2 mb-2">
@@ -296,31 +307,35 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
                                                             value={editData.old_value}
                                                             onChange={(e) => setEditData({ ...editData, old_value: e.target.value })}
                                                             placeholder="Valor antigo"
-                                                            className="w-full border rounded px-2 py-1 text-sm"
+                                                            aria-label="Valor antigo"
+                                                            className={cn(fieldClass(), "w-full h-8 px-3 text-sm")}
                                                         />
-                                                        <span className="text-gray-400">→</span>
+                                                        <span className="text-neutral-600">→</span>
                                                         <input
                                                             type="number"
                                                             value={editData.new_value}
                                                             onChange={(e) => setEditData({ ...editData, new_value: e.target.value })}
                                                             placeholder="Valor novo"
-                                                            className="w-full border rounded px-2 py-1 text-sm"
+                                                            aria-label="Valor novo"
+                                                            className={cn(fieldClass(), "w-full h-8 px-3 text-sm")}
                                                         />
                                                     </div>
                                                     <div className="flex gap-2 justify-end">
                                                         <button
                                                             type="button"
                                                             onClick={() => handleSave(entry.id)}
-                                                            className="text-green-600 hover:text-green-800"
+                                                            className="rounded-full text-success hover:text-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800"
                                                             title="Guardar"
+                                                            aria-label="Guardar"
                                                         >
                                                             <Check size={16} />
                                                         </button>
                                                         <button
                                                             type="button"
                                                             onClick={handleCancel}
-                                                            className="text-red-600 hover:text-red-800"
+                                                            className="rounded-full text-danger hover:text-danger-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800"
                                                             title="Cancelar"
+                                                            aria-label="Cancelar"
                                                         >
                                                             <X size={16} />
                                                         </button>
@@ -330,11 +345,11 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
                                                 <>
                                                     <div className="flex items-center justify-between">
                                                         <div className="flex items-center gap-2 mb-1">
-                                                            <span className="font-medium text-gray-700">
+                                                            <span className="font-medium text-neutral-700">
                                                                 {entry.old_value ? `€${parseFloat(entry.old_value).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Padrão'}
                                                             </span>
-                                                            <span className="text-gray-400">→</span>
-                                                            <span className="font-medium text-gray-700">
+                                                            <span className="text-neutral-600">→</span>
+                                                            <span className="font-medium text-neutral-700">
                                                                 {entry.new_value ? `€${parseFloat(entry.new_value).toLocaleString('pt-PT', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : 'Padrão'}
                                                             </span>
                                                         </div>
@@ -343,26 +358,28 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => handleEdit(entry)}
-                                                                    className="text-blue-600 hover:text-blue-800"
+                                                                    className="rounded-full text-info hover:text-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800"
                                                                     title="Editar"
+                                                                    aria-label="Editar"
                                                                 >
                                                                     <Pencil size={14} />
                                                                 </button>
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => handleDelete(entry.id)}
-                                                                    className="text-red-600 hover:text-red-800"
+                                                                    className="rounded-full text-danger hover:text-danger-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800"
                                                                     title="Remover"
+                                                                    aria-label="Remover"
                                                                 >
                                                                     <Trash2 size={14} />
                                                                 </button>
                                                             </div>
                                                         )}
                                                     </div>
-                                                    <div className="text-xs text-gray-500">
+                                                    <div className="text-xs text-neutral-600">
                                                         Alterado por <span className="font-medium">{entry.changed_by}</span>
                                                     </div>
-                                                    <div className="text-xs text-gray-400">
+                                                    <div className="text-xs text-neutral-600">
                                                         {format(new Date(entry.created_at), "dd/MM/yyyy 'às' HH:mm")}
                                                     </div>
                                                 </>
@@ -372,10 +389,9 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
                                 </div>
                             )}
                         </div>
-                    </div>
-                </>
-            )}
+                    </PopoverPrimitive.Content>
         </div>
+        </PopoverPrimitive.Root>
     );
 };
 
@@ -416,7 +432,7 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
             )}
 
             {canOverrideWallet && (data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id)) && data.wallet_personal_unlock_threshold && (
-                <p className="text-xs text-gray-500 -mt-3">
+                <p className="text-xs text-neutral-600 -mt-3">
                     Padrão: €{data.role === String(roles.find(r => r.name === 'Consultant')?.id) ? '20.000' : '55.000'}
                 </p>
             )}
@@ -435,7 +451,7 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                         errorMessage={errors.credit_gc_process_fee}
                         optional={true}
                     />
-                    <p className="text-xs text-gray-500 mt-1">
+                    <p className="text-xs text-neutral-600 mt-1">
                         Padrão: {creditGcProcessFee.default}%. Deixar vazio para usar o valor padrão.
                     </p>
                 </div>
@@ -484,7 +500,7 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                     disabled={readOnly}
                     errorMessage={errors.default_credit_manager}
                 />
-                <p className="text-xs text-gray-500 mt-1">
+                <p className="text-xs text-neutral-600 mt-1">
                     Os processos de crédito criados por este agente ficam automaticamente atribuídos a esta Gestor(a) de Crédito. Não altera processos já existentes.
                 </p>
             </div>
@@ -603,23 +619,22 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
             <div className="flex justify-between items-center">
                 <span className="text-primary text-lg font-black">Histórico de Cargos</span>
                 {!readOnly && (
-                    <button
+                    <Button variant="dark" className="flex"
                         type="button"
                         onClick={() => {
                             setAddingNew(true);
                             setEditData({ role_name: '', start_date: '', end_date: '', notes: '' });
                         }}
-                        className="flex items-center gap-2 px-4 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition"
                     >
                         <Plus size={16} />
                         Adicionar
-                    </button>
+                    </Button>
                 )}
             </div>
 
             <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
-                    <thead className="text-xs text-gray-700 uppercase bg-gray-50">
+                    <thead className="text-xs text-neutral-800 uppercase bg-neutral-50">
                         <tr>
                             <th className="px-4 py-3">Cargo</th>
                             <th className="px-4 py-3">Data Início</th>
@@ -635,7 +650,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                     <select
                                         value={editData.role_name || ''}
                                         onChange={(e) => setEditData({ ...editData, role_name: e.target.value })}
-                                        className="w-full border rounded px-2 py-1"
+                                        className={cn(fieldClass(), "pr-10 w-full")}
                                     >
                                         <option value="">Selecione...</option>
                                         {roleOptions.map(opt => (
@@ -648,7 +663,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                         type="date"
                                         value={editData.start_date || ''}
                                         onChange={(e) => setEditData({ ...editData, start_date: e.target.value })}
-                                        className="w-full border rounded px-2 py-1"
+                                        className={cn(fieldClass(), "w-full")}
                                     />
                                 </td>
                                 <td className="px-4 py-3">
@@ -656,7 +671,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                         type="date"
                                         value={editData.end_date || ''}
                                         onChange={(e) => setEditData({ ...editData, end_date: e.target.value })}
-                                        className="w-full border rounded px-2 py-1"
+                                        className={cn(fieldClass(), "w-full")}
                                         placeholder="Deixe vazio se atual"
                                     />
                                 </td>
@@ -691,7 +706,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                             <select
                                                 value={editData.role_name || ''}
                                                 onChange={(e) => setEditData({ ...editData, role_name: e.target.value })}
-                                                className="w-full border rounded px-2 py-1"
+                                                className={cn(fieldClass(), "pr-10 w-full")}
                                             >
                                                 {roleOptions.map(opt => (
                                                     <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -703,7 +718,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                                 type="date"
                                                 value={editData.start_date || ''}
                                                 onChange={(e) => setEditData({ ...editData, start_date: e.target.value })}
-                                                className="w-full border rounded px-2 py-1"
+                                                className={cn(fieldClass(), "w-full")}
                                             />
                                         </td>
                                         <td className="px-4 py-3">
@@ -711,7 +726,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
                                                 type="date"
                                                 value={editData.end_date || ''}
                                                 onChange={(e) => setEditData({ ...editData, end_date: e.target.value })}
-                                                className="w-full border rounded px-2 py-1"
+                                                className={cn(fieldClass(), "w-full")}
                                             />
                                         </td>
                                         <td className="px-4 py-3">{entry.changed_by || '-'}</td>
@@ -1018,7 +1033,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                             <span className="text-primary text-lg font-black">Histórico de Supervisão</span>
                         </div>
                         <table className="w-full text-sm">
-                            <thead className="text-xs text-gray-500 uppercase bg-gray-50 border-b">
+                            <thead className="text-xs text-neutral-600 uppercase bg-neutral-50 border-b">
                                 <tr>
                                     <th className="px-4 py-2 text-left">Supervisor</th>
                                     <th className="px-4 py-2 text-left">Data Início</th>
@@ -1026,21 +1041,21 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                                     <th className="px-4 py-2 text-left">Estado</th>
                                 </tr>
                             </thead>
-                            <tbody className="divide-y divide-gray-100">
+                            <tbody className="divide-y divide-neutral-50">
                                 {supervisionHistory.map((entry) => (
-                                    <tr key={entry.id} className="hover:bg-gray-50">
+                                    <tr key={entry.id} className="hover:bg-neutral-50">
                                         <td className="px-4 py-2 font-medium">{entry.supervisor_name}</td>
-                                        <td className="px-4 py-2 text-gray-600">
+                                        <td className="px-4 py-2 text-neutral-700">
                                             {entry.start_date ? new Date(entry.start_date).toLocaleDateString('pt-PT') : '—'}
                                         </td>
-                                        <td className="px-4 py-2 text-gray-600">
+                                        <td className="px-4 py-2 text-neutral-700">
                                             {entry.end_date ? new Date(entry.end_date).toLocaleDateString('pt-PT') : '—'}
                                         </td>
                                         <td className="px-4 py-2">
                                             {entry.is_current ? (
                                                 <span className="px-2 py-1 rounded-full text-xs font-medium bg-green-100 text-green-800">Atual</span>
                                             ) : (
-                                                <span className="px-2 py-1 rounded-full text-xs font-medium bg-gray-100 text-gray-600">Anterior</span>
+                                                <span className="px-2 py-1 rounded-full text-xs font-medium bg-neutral-50 text-neutral-700">Anterior</span>
                                             )}
                                         </td>
                                     </tr>
@@ -1069,13 +1084,21 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                     </div>
                 )}
 
-                {/* Supervisor confirmation popup (shown when the agent's role changes) */}
-                {supervisorModalOpen && (
-                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-                        <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-8 flex flex-col gap-y-5">
+                {/* Supervisor confirmation popup (shown when the agent's role changes).
+                    Modal partilhado (LF-100369 B4): Esc e clique fora = Cancelar (repõe o
+                    cargo), nunca a meio do pedido. Os botões são type="button" com onClick,
+                    por isso o portal fora do <form> não muda nada. */}
+                <Modal
+                    show={supervisorModalOpen}
+                    onClose={cancelSupervisor}
+                    closeable={!processing}
+                    maxWidth="md"
+                    labelledBy="supervisor-confirm-title"
+                    panelClassName="mb-0 p-8 flex flex-col gap-y-5"
+                >
                             <div className="flex flex-col gap-y-2">
-                                <span className="text-primary text-lg font-black">Confirmar Supervisor</span>
-                                <p className="text-sm text-gray-600">
+                                <h2 id="supervisor-confirm-title" className="text-primary text-lg font-black">Confirmar Supervisor</h2>
+                                <p className="text-sm text-neutral-600">
                                     Alterou o cargo deste agente
                                     {pendingRoleName ? <> para <span className="font-semibold">{pendingRoleName}</span></> : ''}.
                                     Confirme quem é o seu supervisor — ao confirmar, as alterações são guardadas.
@@ -1083,7 +1106,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                             </div>
 
                             {willDetachTeam && (
-                                <div className="rounded-xl bg-red-50 border border-red-200 p-4">
+                                <div className="rounded-2xl bg-red-50 border border-red-200 p-4">
                                     <p className="text-sm text-red-800">
                                         <span className="font-semibold">Esta despromoção desfaz a equipa.</span>{' '}
                                         {teamSize === 1
@@ -1097,11 +1120,12 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                             )}
 
                             <div className="flex flex-col">
-                                <span className="text-sm text-gray-700 mb-1">Supervisor</span>
+                                <label htmlFor="supervisor-confirm-select" className="text-sm text-neutral-700 mb-1">Supervisor</label>
                                 <select
+                                    id="supervisor-confirm-select"
                                     value={pendingSupervisor}
                                     onChange={(e) => setPendingSupervisor(e.target.value)}
-                                    className="border-none focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-primary-light text-black"
+                                    className={cn(fieldClass(), "mt-1 w-full")}
                                 >
                                     {/* Same wording as the Supervisor selector above,
                                         so the confirmation modal and the form do not
@@ -1126,9 +1150,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                                     {processing ? 'A guardar...' : 'Confirmar e Guardar'}
                                 </PrimaryButton>
                             </div>
-                        </div>
-                    </div>
-                )}
+                </Modal>
             </form>
         </GenericResponsibilityLayout>
     );

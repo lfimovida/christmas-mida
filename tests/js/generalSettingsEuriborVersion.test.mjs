@@ -14,8 +14,9 @@ const inertia = join(dir, 'inertia.mjs');
 const layout = join(dir, 'layout.mjs');
 const toast = join(dir, 'toast.mjs');
 writeFileSync(inertia, `
-import { useState } from 'react';
+import React, { useState } from 'react';
 export const Head = () => null;
+export const Link = ({ children, ...props }) => React.createElement('a', props, children);
 export const usePage = () => ({ props: { flash: {} } });
 export function useForm(initial) {
     const [data, setData] = useState(initial);

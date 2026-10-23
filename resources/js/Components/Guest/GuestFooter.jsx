@@ -54,7 +54,7 @@ export default function GuestFooter({ variant = "default" }) {
                 {/* Bloco único: empresa + contacto — sem espaços vazios */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6 lg:gap-8">
                     <div className="lg:col-span-2">
-                        <p className="text-accent font-semibold text-[10px] sm:text-xs uppercase tracking-wider mb-2">
+                        <p className="text-accent font-semibold text-xs uppercase tracking-wider mb-2">
                             Identificação Legal
                         </p>
                         <p className="font-bold text-white text-sm sm:text-base leading-tight">
@@ -123,7 +123,7 @@ export default function GuestFooter({ variant = "default" }) {
                 </div>
 
                 {/* Aviso legal */}
-                <div className="pt-4 border-t border-white/10 text-[11px] sm:text-xs text-white/50 leading-relaxed">
+                <div className="pt-4 border-t border-white/10 text-xs text-white/50 leading-relaxed">
                     {isRealEstate && <p>{rem.disclosure}</p>}
                     {!isCredit && !isRealEstate && (
                         <>

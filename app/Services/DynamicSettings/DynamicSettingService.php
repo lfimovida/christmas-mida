@@ -93,6 +93,8 @@ class DynamicSettingService
                 'observation_id' => $observation->id, 'current_version' => $this->variableVersion($data['variable_key']),
             ], [
                 'current_value' => $current,
+                'current_revision' => $data['variable_key'] === 'vh_default_euribor'
+                    ? GeneralSetting::vhEuriborRevision(GeneralSetting::where('key', 'vh_default_euribor')->first()) : null,
                 'status' => 'pending',
             ]);
             if ($proposal->status === 'pending') {
@@ -114,9 +116,10 @@ class DynamicSettingService
             $proposal = DynamicSettingChangeProposal::with('observation')->lockForUpdate()->findOrFail($id);
             abort_unless($proposal->status === 'pending', 409, 'Esta proposta já foi decidida.');
             $observation = $proposal->observation;
+            $vhSetting = null;
             if ($observation->variable_key === 'vh_default_euribor') {
                 $this->assertTransactionalTables($observation->variable_key);
-                $this->lockSettings($observation->variable_key);
+                $vhSetting = $this->lockSettings($observation->variable_key);
             }
             $status = 'rejected';
             if ($action === 'approve') {
@@ -127,7 +130,12 @@ class DynamicSettingService
                 $this->validateObservation($data);
                 abort_unless(config('dynamic_financial_settings.euribor_frequency') === 'monthly_average', 422,
                     'Confirme a frequência da Euribor antes de aplicar uma observação.');
-                $current = $this->currentValue($observation->variable_key);
+                // A plain SELECT here can return a REPEATABLE READ snapshot
+                // created before the VH lock wait. Use the locked current row.
+                $current = $vhSetting ? $vhSetting->value : $this->currentValue($observation->variable_key);
+                if ($vhSetting && ! is_numeric($current)) {
+                    throw new RuntimeException('Não foi possível ler a Euribor de Vida Habitação.');
+                }
                 $newer = ExternalSettingObservation::where('variable_key', $observation->variable_key)
                     ->where('provider', 'bpstat')
                     ->where(function ($query) use ($observation) {
@@ -137,7 +145,12 @@ class DynamicSettingService
                                     ->where('id', '>', $observation->id);
                             });
                     })->exists();
-                if ($newer || ! hash_equals($proposal->current_version, $this->variableVersion($observation->variable_key))
+                $revisionChanged = $observation->variable_key === 'vh_default_euribor'
+                    && ($proposal->current_revision === null || $proposal->current_revision !== GeneralSetting::vhEuriborRevision(
+                        $vhSetting
+                    ));
+                $version = $vhSetting ? GeneralSetting::vhEuriborVersion($vhSetting) : $this->variableVersion($observation->variable_key);
+                if ($newer || $revisionChanged || ! hash_equals($proposal->current_version, $version)
                     || ! $this->sameRate($current, $proposal->current_value, $observation->variable_key)) {
                     $status = 'stale';
                 } else {
@@ -191,12 +204,14 @@ class DynamicSettingService
         ], JSON_THROW_ON_ERROR));
     }
 
-    private function lockSettings(?string $key = null): void
+    private function lockSettings(?string $key = null): ?GeneralSetting
     {
         CreditSimulatorSetting::whereIn('key', CreditSimulatorSettings::KEYS)->orderBy('key')->lockForUpdate()->get();
         if ($key === 'vh_default_euribor') {
-            GeneralSetting::where('key', $key)->lockForUpdate()->firstOrFail();
+            return GeneralSetting::where('key', $key)->lockForUpdate()->firstOrFail();
         }
+
+        return null;
     }
 
     private function notify(DynamicSettingChangeProposal $proposal): void

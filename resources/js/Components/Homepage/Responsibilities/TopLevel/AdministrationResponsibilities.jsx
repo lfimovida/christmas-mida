@@ -14,6 +14,7 @@ import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
 import ResponsibilityCard from "../../ResponsibilityCard";
 import { FaCube } from "react-icons/fa";
 import { usePage } from "@inertiajs/react";
+import MidaMeetingsCard from "../../ResponsibilityCards/MidaMeetings";
 
 export default function AdministrationResponsibilities({ isOpen, user, userRole }) {
     const { canManageMidaVisualAssets = false } = usePage().props;
@@ -37,6 +38,7 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
 
     return (
         <ResponsibilityContainer isOpen={isOpen}>
+            <MidaMeetingsCard />
             {<DashboardCard
                 title={getAdministrationDashboardTile()}
                 specificRoute="dashboard.analyse"

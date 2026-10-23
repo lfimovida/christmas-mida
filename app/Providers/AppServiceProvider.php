@@ -10,6 +10,7 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\Event;
+use App\Support\Capabilities\CapabilityCatalogue;
 use App\Support\MarketingTagsGuard;
 use App\Support\QueueWorkerGuard;
 use Illuminate\Foundation\Console\AboutCommand;
@@ -22,6 +23,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
+        $this->app->singleton(
+            \App\Services\MidaMeet\Finance\FinancialAlertDelivery::class,
+            \App\Services\MidaMeet\Finance\EmailSettingsFinancialAlertDelivery::class,
+        );
         // O canal `mail` das notificações com o reenvio dos financiamentos
         // quando o relay recusa a GC como remetente (GcSenderFallback). O
         // ChannelManager resolve o MailChannel pelo container, por isso o
@@ -30,6 +35,33 @@ class AppServiceProvider extends ServiceProvider
             \Illuminate\Notifications\Channels\MailChannel::class,
             \App\Notifications\Channels\GcFallbackMailChannel::class,
         );
+
+        // LF-100153 — everything that goes to the log passes through
+        // RedactClientData, on every channel (the NIF, email and SQL values of
+        // a QueryException reach neither laravel.log nor the `sentry` log
+        // channel; Sentry's own exception integration and breadcrumbs are
+        // outside Monolog and not covered). `extend`, like mail.manager below:
+        // it also applies if `log` was resolved before this provider — and then
+        // the Log facade cached the old one, so forget it (measured: without
+        // this, Log::error() kept writing through the unprocessed LogManager).
+        $this->app->extend('log', function ($manager, $app) {
+            if ($manager instanceof \App\Logging\RedactingLogManager) {
+                return $manager;
+            }
+            \Illuminate\Support\Facades\Log::clearResolvedInstance('log');
+
+            return \App\Logging\RedactingLogManager::replacing($manager, $app);
+        });
+
+        // LF-100506 — disjuntor do servidor de email: o MailManager passa a
+        // envolver o transporte de cada mailer configurado (BreakerMailManager).
+        // `extend` e não `singleton`: o MailServiceProvider é diferido e, ao
+        // carregar, voltaria a registar o seu; o extender sobrevive a isso. Um
+        // Mail::fake() troca a instância e fica como está.
+        $this->app->extend('mail.manager', fn ($manager, $app) => $manager instanceof \Illuminate\Mail\MailManager
+            && ! $manager instanceof \App\Mail\BreakerMailManager
+                ? new \App\Mail\BreakerMailManager($app)
+                : $manager);
 
         // Mida AI agent: resolve the chat provider from config. Only Azure
         // OpenAI is wired today; the contract keeps room for more providers.
@@ -42,9 +74,10 @@ class AppServiceProvider extends ServiceProvider
 
         // LF-100372 — as caixas de email das gestoras lêem-se por IMAP; os
         // testes do poller trocam o conector por um falso.
+        // LF-100519: inside the global cap on failed logins per mail host.
         $this->app->bind(
             \App\Services\ProcessEmail\MailboxConnector::class,
-            \App\Services\ProcessEmail\ImapConnector::class
+            fn ($app) => new \App\Services\ProcessEmail\GuardedMailboxConnector($app->make(\App\Services\ProcessEmail\ImapConnector::class))
         );
 
         // LF-1165 — a extração da FINE partilha o provider da Mida mas NÃO o
@@ -138,56 +171,52 @@ class AppServiceProvider extends ServiceProvider
         // trivialmente scriptáveis. A consulta aceita um telemóvel, e o espaço
         // dos 9 dígitos dos telemóveis PT é enumerável.
         //
-        // SOBRE A CHAVE DOS BALDES (LF-100138) — e isto MUDOU, leia-se antes de
-        // mexer nos números.
+        // SOBRE A CHAVE DOS BALDES (LF-100138).
         //
-        // Estes valores foram escolhidos num mundo em que request->ip() devolvia
-        // o IP do contentor do Traefik, igual para todos os visitantes do
-        // planeta: o boot() chamava Request::setTrustedProxies(['*'], ...) e o
-        // '*' do Symfony é lido como um IP/CIDR literal, não como wildcard
-        // (IpUtils::checkIp('203.0.113.9', '*') === false), pelo que não se
-        // confiava em proxy nenhum. Um balde "por IP" apertado não era então uma
-        // proteção por cliente, era um balde único global — com 60/min, o 11.º
-        // visitante legítimo do mundo levava 429. Daí os 300/600, folgados de
-        // propósito.
-        //
-        // O LF-1129 (#241) ATERROU: a configuração dos proxies passou para
-        // bootstrap/app.php (trustProxies) e request->ip() é hoje o IP real do
-        // cliente. Ou seja, o balde por IP tornou-se pela primeira vez o que o
-        // nome diz. Os números abaixo continuam os do mundo antigo e estão, por
-        // isso, folgados de mais — apertá-los é trabalho do LF-100138, que
-        // estava à espera exatamente disto e ficou desbloqueado. Não é para
-        // fazer de passagem: mexer aqui muda quem leva 429 numa página pública.
+        // Os números antigos (sessão 10 + IP 300 + global 600) foram escolhidos
+        // quando request->ip() era o IP do contentor do Traefik para todos os
+        // visitantes (o '*' do Request::setTrustedProxies é lido pelo Symfony
+        // como IP literal, não como wildcard): um balde "por IP" apertado era
+        // um balde GLOBAL, e o 11.º visitante do mundo levava 429. Com o
+        // LF-1129 (#241) a configuração passou para bootstrap/app.php e
+        // request->ip() é o IP real do cliente — o balde por IP passa a ser o
+        // controlo principal e o global o teto de recurso.
         //
         // Os três baldes, então:
-        //  - SESSÃO (10/min): é o que molda o utilizador real e o atacante que
-        //    guarda cookies. Contorna-se simplesmente não guardando cookies —
-        //    é essa a lacuna que o LF-100138 vai fechar, agora que pode.
-        //  - IP (300/min): já é mesmo por cliente. Herdado do mundo antigo,
-        //    onde coincidia com o balde global; a rever no LF-100138.
+        //  - CLIENTE (10/min): a sessão, mas SÓ quando o pedido a trouxe no
+        //    cookie (sessão retomada). Um cliente sem cookies recebe uma sessão
+        //    nova a cada pedido, e com ela um balde novo — era assim que um
+        //    robô sem cookies passava ao lado deste teto. Sem cookie, o balde
+        //    passa a ser o IP: o robô leva 429 ao 11.º pedido. Quem está no
+        //    browser carrega a página antes de submeter e traz sempre o cookie.
+        //  - IP (30-90/min, por superfície): o teto de um IP inteiro, com
+        //    cookies ou sem eles. Folgado o suficiente para um escritório atrás
+        //    de um NAT (a L&F tem várias pessoas no mesmo IP), cada uma com o
+        //    seu balde de cliente; apertado o suficiente para um robô que
+        //    rode sessões não chegar às centenas.
         //  - GLOBAL (600/min): chave constante, logo o único que um enumerador
-        //    não consegue rodar. É o teto de verdade, posto ACIMA do balde por
-        //    IP para que — agora que o LF-1129 aterrou — seja o martelo por
-        //    cliente a bater primeiro e o global a apanhar só varreduras
-        //    distribuídas.
+        //    com muitos IPs não consegue rodar. Fica ACIMA da soma de alguns
+        //    IPs, para apanhar só varreduras distribuídas.
         //
         // Nota de proporção: depois da projeção explícita em
         // publicSimulations(), enumerar telemóveis já quase não paga — a
-        // resposta deixou de levar public_token, form_data e api_response. Estes
-        // limites são defesa em profundidade, não o controlo principal, e é por
-        // isso que se erra para o lado da disponibilidade.
-        $sessionBucket = fn (Request $request, string $prefix) => $prefix.':'.
-            ($request->hasSession() ? $request->session()->getId() : $request->ip());
+        // resposta deixou de levar public_token, form_data e api_response.
+        $clientBucket = function (Request $request, string $prefix): string {
+            $resumed = $request->hasSession()
+                && $request->cookies->get(config('session.cookie')) === $request->session()->getId();
+
+            return $prefix.':'.($resumed ? $request->session()->getId() : 'ip:'.$request->ip());
+        };
 
         RateLimiter::for('public-simulation-lookup', fn (Request $request) => [
-            Limit::perMinute(10)->by($sessionBucket($request, 'sim-lookup')),
-            Limit::perMinute(300)->by('sim-lookup-ip:'.$request->ip()),
+            Limit::perMinute(10)->by($clientBucket($request, 'sim-lookup')),
+            Limit::perMinute(60)->by('sim-lookup-ip:'.$request->ip()),
             Limit::perMinute(600)->by('sim-lookup-global'),
         ]);
 
         RateLimiter::for('public-simulation-contact', fn (Request $request) => [
-            Limit::perMinute(10)->by($sessionBucket($request, 'sim-contact')),
-            Limit::perMinute(300)->by('sim-contact-ip:'.$request->ip()),
+            Limit::perMinute(10)->by($clientBucket($request, 'sim-contact')),
+            Limit::perMinute(30)->by('sim-contact-ip:'.$request->ip()),
             Limit::perMinute(600)->by('sim-contact-global'),
         ]);
 
@@ -213,8 +242,8 @@ class AppServiceProvider extends ServiceProvider
         // perdidas (invisíveis).
         //
         // Com o LF-1129 (#241) aterrado, request->ip() já é o IP do cliente e
-        // esse risco deixou de existir nesta forma — os tetos podem ser
-        // revistos, no LF-100138 e não aqui.
+        // esse risco deixou de existir nesta forma: o LF-100138 apertou o
+        // balde por IP para 60/min (a definição está mais abaixo).
         // LF-100244 — a proposta de compra pelo link público é a porta mais
         // aberta da F5: escrita anónima, num link feito para circular com o
         // anúncio. DOIS baldes, pelas mesmas razões do `marketing-consent`:
@@ -254,8 +283,8 @@ class AppServiceProvider extends ServiceProvider
         ]);
 
         RateLimiter::for('public-real-estate-lead', fn (Request $request) => [
-            Limit::perMinute(10)->by($sessionBucket($request, 'lead')),
-            Limit::perMinute(300)->by('lead-ip:'.$request->ip()),
+            Limit::perMinute(10)->by($clientBucket($request, 'lead')),
+            Limit::perMinute(60)->by('lead-ip:'.$request->ip()),
             Limit::perMinute(600)->by('lead-global'),
         ]);
 
@@ -264,34 +293,39 @@ class AppServiceProvider extends ServiceProvider
         // timeout, num worker PHP-FPM), por isso as duas superfícies são
         // limitadas.
         //
-        // Chave: a SESSÃO, não o IP — escolha feita quando os trusted proxies
-        // ainda não estavam corrigidos e request->ip() devolvia o IP do
-        // contentor do Traefik para TODOS os visitantes, o que fazia de um balde
-        // por IP um balde global onde a 11.ª pessoa do mundo levava 429. O teto
-        // por IP ficou cá, deliberadamente folgado, só para apanhar um martelo.
-        //
-        // O LF-1129 (#241) já aterrou e request->ip() é agora o IP real do
-        // cliente, portanto estes números estão folgados de mais — a revisão é
-        // do LF-100138, junto com as três superfícies públicas acima, e não
-        // deve ser feita a solo neste bloco.
+        // Chave (LF-100138): o balde de cliente acima — sessão retomada, ou o
+        // IP quando o pedido não traz cookie — mais um teto por IP de 30/min
+        // (submissões) e 90/min (resultados). Um robô sem cookies deixa de
+        // ter um balde novo a cada pedido; um escritório atrás de um NAT
+        // continua a ter um balde de 10 por pessoa, até 30 por minuto no IP.
         RateLimiter::for('credit-simulator-store', fn (Request $request) => [
-            Limit::perMinute(10)->by($sessionBucket($request, 'cs-store')),
-            Limit::perMinute(300)->by('cs-store-ip:'.$request->ip()),
+            Limit::perMinute(10)->by($clientBucket($request, 'cs-store')),
+            Limit::perMinute(30)->by('cs-store-ip:'.$request->ip()),
         ]);
 
         RateLimiter::for('credit-simulator-results', fn (Request $request) => [
             // B-1 (defesa em profundidade): as cotações — sucessos E falhas — já
             // ficam em sessão, por isso um refresh não chega ao segurador; este
             // teto é o que impede um dedo no F5 de consumir workers na mesma.
-            Limit::perMinute(30)->by($sessionBucket($request, 'cs-results')),
-            Limit::perMinute(600)->by('cs-results-ip:'.$request->ip()),
+            Limit::perMinute(30)->by($clientBucket($request, 'cs-results')),
+            Limit::perMinute(90)->by('cs-results-ip:'.$request->ip()),
+        ]);
+
+        // LF-100512 — callbacks do worker das reuniões da Mida (sem sessão). O
+        // balde é por TOKEN apresentado (o worker manda lotes de poucos em
+        // poucos segundos; 120/min chega com folga), não por uuid: quem conhece
+        // um uuid mas não o token não esgota o balde do worker verdadeiro. Por
+        // IP, um teto para quem tente adivinhar tokens.
+        RateLimiter::for('mida-meet-callback', fn (Request $request) => [
+            Limit::perMinute(120)->by('mida-meet-token:'.hash('sha256', (string) $request->bearerToken())),
+            Limit::perMinute(600)->by('mida-meet-ip:'.$request->ip()),
         ]);
 
         // M-5 — o simulador interno também cota o seguro (SOAP de 12 s por
         // cenário). Aqui há utilizador autenticado, portanto o balde é mesmo
         // por pessoa.
         RateLimiter::for('credit-simulator-internal', fn (Request $request) => Limit::perMinute(20)
-            ->by('cs-internal:'.($request->user()?->id ?: $sessionBucket($request, 'guest'))));
+            ->by('cs-internal:'.($request->user()?->id ?: $clientBucket($request, 'guest'))));
 
         // LF-100482 — um `throttle:N,M` sem nome usa a mesma chave (user id, ou
         // IP em visitantes) em TODAS as rotas, logo partilha UM contador: os
@@ -317,14 +351,28 @@ class AppServiceProvider extends ServiceProvider
             'academy-video-progress' => 40,
             'email-verification-verify' => 6,
             'email-verification-send' => 6,
+            // LF-100512 — enviar a Mida a uma reunião e os botões do painel.
+            'mida-meetings-store' => 10,
+            'mida-meetings-action' => 30,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));
         }
 
-        // Implicitly grant "Super Admin" role all permissions
-        // This works in the app by using gate-related functions like auth()->user->can() and @can()
+        // O SuperAdmin passa em todas as habilidades FORA do catálogo de
+        // capacidades (policies: AcademyCandidatePolicy, HousePolicy;
+        // «manage mida visual assets»), como sempre passou.
+        //
+        // LF-100495 (decisão do André, 07/10): nas capacidades do catálogo
+        // responde pela sua matriz, como qualquer outro papel. O CapabilitiesSeeder
+        // dá-lhe o que as rotas lhe dão hoje; sem esta exceção, trocar um
+        // `role:CEO|FinancialDirector` por `can:` abria-lhe comissões,
+        // processos, o painel da equipa…
         Gate::before(function ($user, $ability) {
+            if (CapabilityCatalogue::describe((string) $ability) !== null) {
+                return null;
+            }
+
             return $user->hasRole('SuperAdmin') ? true : null;
         });
 

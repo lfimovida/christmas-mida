@@ -86,7 +86,7 @@ export default function MidaInlinePanel({ context = null }) {
     return (
         <div className="flex flex-col h-96">
             <div
-                className="rounded-t-xl"
+                className="rounded-t-2xl"
                 style={{ background: "linear-gradient(135deg, #e2a90c 0%, #f3c552 100%)" }}
             >
                 <MidaAvatar state={loading ? "thinking" : "idle"} height={140} static={!midaAvatar} assetUrls={midaVisualAssets} />
@@ -106,7 +106,7 @@ export default function MidaInlinePanel({ context = null }) {
 
                 {loading && (
                     <div className="flex justify-start">
-                        <div className="bg-white border border-neutral-200 rounded-2xl rounded-bl-sm px-3 py-2 shadow-sm">
+                        <div className="bg-white border border-neutral-200 rounded-2xl rounded-bl-lg px-3 py-2 shadow-sm">
                             <span className="flex gap-1">
                                 <span className="h-2 w-2 bg-neutral-400 rounded-full animate-bounce [animation-delay:-0.3s]" />
                                 <span className="h-2 w-2 bg-neutral-400 rounded-full animate-bounce [animation-delay:-0.15s]" />
@@ -122,7 +122,7 @@ export default function MidaInlinePanel({ context = null }) {
                     e.preventDefault();
                     send();
                 }}
-                className="border-t p-2 flex items-end gap-2 bg-white rounded-b-xl"
+                className="border-t p-2 flex items-end gap-2 bg-white rounded-b-2xl"
             >
                 <textarea
                     data-lf-draft

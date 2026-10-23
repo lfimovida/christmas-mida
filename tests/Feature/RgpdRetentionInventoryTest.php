@@ -235,6 +235,12 @@ class RgpdRetentionInventoryTest extends TestCase
         'fine_extractions.raw_response'            => self::PURGED_TEXT . ' (purgeFines)',
         'fine_extractions.scenarios'               => self::PURGED_TEXT . ' (purgeFines)',
         'funding_proposals.notes'                  => self::PURGED_TEXT . ' (anonymiseProcessFreeText)',
+        // LF-1494: the company a «Crédito Empresarial (Hipotecário)» process is for. A company's name/NIF/email are not a natural
+        // person's data in themselves, but on a small company the email is often the managing partner's own address and the name
+        // can carry a surname: the withdrawal purges the three (name → placeholder, NIF/email → null), with the account holders.
+        'funding_proposals.company_name'           => self::PURGED_TEXT . ' (anonymiseAccountHolders)',
+        'funding_proposals.company_nif'            => self::PURGED_TEXT . ' (anonymiseAccountHolders)',
+        'funding_proposals.company_email'          => self::PURGED_TEXT . ' (anonymiseAccountHolders)',
         'lead_activities.meta'                     => 'mantida SEM as chaves da pessoa: saem birth_date_1/2 e submitted_contacts das submissões do simulador (anonymiseOriginatingLeads, LEAD_ACTIVITY_PERSONAL_META_KEYS); ficam estados, origem, ids/nomes da equipa, montantes e número da proposta',
         'mida_memories.value'                      => 'linha apagada (deleteMidaMemories) quando cita o número do processo, ou o nome completo de um titular nas memórias de quem teve conversas do processo',
         'mida_memories.key'                        => 'linha apagada com o value (deleteMidaMemories)',
@@ -359,6 +365,10 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposal_rgpd_consents.client_email'        => 'expurgada (anonymiseAllConsents)',
         'proposal_rgpd_consents.client_nif'          => 'expurgada (anonymiseAllConsents)',
         'proposal_rgpd_consents.client_phone'        => 'expurgada (anonymiseAllConsents)',
+        // LF-1494: the company frozen on each managing partner's consent at signing; purged with the partner's own data.
+        'proposal_rgpd_consents.company_name'        => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.company_nif'         => 'expurgada (anonymiseAllConsents)',
+        'proposal_rgpd_consents.company_email'       => 'expurgada (anonymiseAllConsents)',
         'proposal_rgpd_consents.signed_user_agent'   => 'expurgada (anonymiseAllConsents)',
         'proposal_rgpd_consents.signed_ip'           => 'mantida: prova legal de que a aceitação aconteceu (Art. 7)',
         'proposal_rgpd_consents.rejected_ip'         => 'mantida: prova legal de que a RETIRADA aconteceu',
@@ -422,7 +432,7 @@ class RgpdRetentionInventoryTest extends TestCase
 
         // --- LF-100372 / LF-100393: email dos processos ---
         'process_emails.subject'                     => self::PURGED_TEXT . ' (purgeProcessEmails)',
-        'process_emails.body_text'                   => self::PURGED_TEXT . ' (purgeProcessEmails)',
+        'process_emails.body_text'                   => self::PURGED_TEXT . ' (purgeProcessEmails); sem processo (LF-100454): nunca guardada (só índice) — ::MAILBOX_RETENTION',
         'process_emails.from_name'                   => self::PURGED_TEXT . ' (purgeProcessEmails)',
         'process_emails.from_email'                  => self::PURGED_TEXT . ' (purgeProcessEmails) num email recebido; fica quando é de um banco (contacto profissional) ou num enviado (a própria gestora)',
         'process_emails.to'                          => self::PURGED_TEXT . ' (purgeProcessEmails)',
@@ -436,7 +446,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_emails.matched_by'                  => 'mantida: como foi ligado ao processo (token/resposta/plataforma)',
         'process_emails.bank_name'                   => 'mantida: que banco escreveu',
         'process_email_attachments.original_name'    => self::PURGED_TEXT . ' (purgeProcessEmails)',
-        'process_email_attachments.path'             => self::PURGED_TEXT . ' (purgeProcessEmails: o ficheiro sai do disco com a pasta do processo)',
+        'process_email_attachments.path'             => self::PURGED_TEXT . ' (purgeProcessEmails: o ficheiro sai do disco com a pasta do processo); sem processo (LF-100454): nunca guardado — ::MAILBOX_RETENTION',
         'process_email_attachments.sha256'           => self::PURGED_TEXT . ' (purgeProcessEmails)',
         'process_email_attachments.mime'             => 'mantida: que tipo de ficheiro era',
         'process_email_attachments.status'           => 'mantida: fica «purged»',
@@ -449,6 +459,10 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_client_emails.status'                               => 'mantida: sending/sent/failed, o facto do envio',
         'process_client_emails.error'                                => 'expurgada (purgeFor): passa a NULL (o erro do SMTP pode citar o endereço)',
         'process_client_emails.message_id'                           => 'mantida: identificador técnico (lf.{processo}.{aleatório}@domínio), sem dados da pessoa — só serve para uma resposta antiga voltar ao processo',
+        // LF-1469: por onde saiu e de que remetente — o endereço e o nome de quem trabalha na L&F, nunca do cliente.
+        'process_client_emails.sent_via'                             => 'mantida: mailbox/platform, o canal do envio',
+        'process_client_emails.sent_from'                            => 'mantida: o endereço @lfimovida.pt (ou dos financiamentos) que ficou no From — da equipa, não do titular',
+        'process_client_emails.sent_from_name'                       => 'mantida: o nome da pessoa da equipa em cujo nome saiu — não do titular',
         'process_client_email_links.recipient_email'                 => self::PURGED_TEXT . ' (purgeFor)',
         'process_client_email_links.recipient_name'                  => self::PURGED_TEXT . ' (purgeFor)',
         'process_client_email_links.status'                          => 'mantida: sending/sent/failed, o facto do envio',
@@ -477,9 +491,27 @@ class RgpdRetentionInventoryTest extends TestCase
     private const IMOBILIARIO = 'setor Imobiliário (proprietário/imóvel, LF-1148); a retirada de consentimento é do processo de crédito — retenção do imobiliário = LF-100135';
     private const MIDA_VISUAL = 'versões dos modelos 3D da Mida (ficheiros, cena, notas internas), sem titulares (LF-1437)';
     private const REFERENCIA_LEGAL = 'documentos públicos de referência da Mida (DRE, entidades oficiais), sem pessoas';
+    /**
+     * LF-100512 — as reuniões da Mida não pertencem a um processo (a retirada de
+     * consentimento por processo não as alcança): têm retenção própria, por
+     * tempo, garantida pelo mida-meetings:purge diário — ver
+     * ::MIDA_MEETINGS_RETENTION. A transcrição pode ouvir um nome de cliente
+     * dito na reunião; por isso dura 90 dias. A ata não tem prazo (André,
+     * 09/10): é o registo de negócio da reunião e fica enquanto a reunião
+     * existir (só sai à mão, com a reunião).
+     */
+    private const MIDA_REUNIOES = 'reuniões da Mida (LF-100512): retenção própria pelo mida-meetings:purge diário — gravação 30 d, transcrição/eventos/participantes/link 90 d; a ata é o registo de negócio da reunião e fica enquanto a reunião existir (apagada só à mão)';
+
+    private const MAIL_GUARD = 'travão de logins de email (LF-100521): dados pessoais pseudonimizados das contas de email da equipa (sha256 sem sal do endereço na chave; valores: horas, ids aleatórios, pool), nunca de um titular; expurgo por expiração (contagens 1 h, versões 400 dias) e pelo mail-guard:prune diário';
 
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
+        // LF-100521 — o travão de logins de email e o disjuntor (MailGuardStore).
+        // Dados pessoais PSEUDONIMIZADOS: as chaves levam um sha256 sem sal do
+        // endereço de cada conta (quem tem a lista de endereços reverte-o);
+        // nenhum endereço em claro. Não há titular de crédito; saem por tempo.
+        'mail_guard_state'                    => self::MAIL_GUARD,
+        'mail_guard_locks'                    => self::MAIL_GUARD,
         // LF-1437 — releases dos modelos 3D da Mida: metadados dos ficheiros GLB,
         // configuração da cena e notas/motivos da equipa sobre a versão.
         'mida_visual_releases'                => self::MIDA_VISUAL,
@@ -570,6 +602,15 @@ class RgpdRetentionInventoryTest extends TestCase
         'wallet_threshold_history'              => 'dados de colaboradores da L&F, não de titulares',
         // --- reconciliação com o main (28/09) ---
         'lead_deletions'                        => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado',
+        'mida_meetings'                         => self::MIDA_REUNIOES,
+        'mida_meeting_events'                   => self::MIDA_REUNIOES,
+        'mida_meeting_quotes'                   => self::MIDA_REUNIOES . ' (métricas e snapshots técnicos, sem transcrição; limpeza explícita ao eliminar a reunião)',
+        'mida_tariffs'                          => self::SITE . ' (referência de tarifas e proveniência, sem dados de clientes/processos)',
+        'mida_finance_imports'                  => 'LF-100513: importações exclusivamente sintéticas e normalizadas, sem documento bruto/transcrição; fora do expurgo por processo. Reclassificar antes de aceitar documentos reais do fornecedor',
+        'mida_finance_records'                  => 'LF-100513: métricas, IDs técnicos, períodos e valores financeiros sintéticos; payload limitado pelo importador, sem dados de clientes/processos',
+        'mida_finance_reconciliations'          => 'LF-100513: snapshots de reconciliação financeira por período, sem conteúdo das reuniões ou dados de clientes/processos',
+        'mida_finance_alerts'                   => 'LF-100513: avaliação financeira e identidade dos limites/eventos, sem conteúdo das reuniões; entrega desativada',
+        'mida_finance_alert_attempts'           => 'LF-100513: IDs de utilizadores internos autorizados e erros técnicos enumerados de preparação, sem emails de clientes, conteúdo das reuniões ou envio real',
         'mida_dre_document_chunks'              => self::REFERENCIA_LEGAL,
         'mida_dre_documents'                    => self::REFERENCIA_LEGAL,
         'mida_external_document_chunks'         => self::REFERENCIA_LEGAL,
@@ -845,6 +886,78 @@ class RgpdRetentionInventoryTest extends TestCase
                 $this->assertNotSame('', trim((string) $reason), "`{$table}` está classificada sem motivo.");
             }
         }
+    }
+
+    /**
+     * LF-100454 — a OUTRA retenção de process_emails: as linhas de ÍNDICE da
+     * caixa da gestora (proposal_id NULL). Regra do André (07/10): a
+     * plataforma não é uma cópia da caixa — um email sem processo guarda só
+     * pasta, UID, hash do Message-ID, remetente, destinatários, data, assunto,
+     * lido, tem anexos e tamanho; nunca texto nem anexos (esses vêm do
+     * servidor de email quando ela o abre). Um email que aponta para um
+     * processo retirado ou apagado nem índice deixa (refusedForRgpd). O índice:
+     *  - 90 dias (mailbox_retention_days), ou até ela desligar a caixa, ou até
+     *    perder o acesso; as entradas do sino desses emails vão com ele;
+     *  - só linhas de índice (sem texto, sem expurgo): nada que outro fluxo ou
+     *    o expurgo RGPD tenha deixado;
+     *  - garantido pela limpeza DIÁRIA, para todas as caixas, em qualquer estado.
+     * Marcador => ficheiro onde tem de estar.
+     */
+    private const MAILBOX_RETENTION = [
+        "return \$query->whereNull('proposal_id')->whereNull('body_text')->whereNull('purged_at');" => 'app/Models/ProcessEmail.php',
+        "->indexOnly()->where('sent_at','<',now()->subDays(\$days))" => 'app/Services/ProcessEmail/MailboxRetention.php',
+        "->whereIn('data->data->email_id',\$gone)->delete();" => 'app/Services/ProcessEmail/MailboxRetention.php',
+        'if(!ProcessEmailAccess::eligible($user)){' => 'app/Services/ProcessEmail/MailboxRetention.php',
+        "Schedule::command('process-email:sweep-mailboxes')->dailyAt(" => 'routes/console.php',
+        'MailboxRetention::forgetMailbox((int)$user->id);' => 'app/Http/Controllers/ProcessEmailController.php',
+        '$this->matcher->refusedForRgpd($headerMap)' => 'app/Services/ProcessEmail/MailboxPoller.php',
+        // O índice nunca leva texto nem anexos.
+        "returnProcessEmail::create(\$index+['proposal_id'=>null,'matched_by'=>null]);" => 'app/Services/ProcessEmail/ProcessEmailRecorder.php',
+    ];
+
+    public function test_the_mailbox_copy_has_its_own_retention_and_it_is_scheduled(): void
+    {
+        foreach (self::MAILBOX_RETENTION as $marker => $file) {
+            $flat = preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                $flat,
+                "A retenção do índice da caixa (LF-100454) perdeu um passo em {$file}: {$marker}",
+            );
+        }
+    }
+
+    /**
+     * LF-100512 — a retenção das reuniões da Mida, passo a passo. Marcador =>
+     * ficheiro onde tem de estar. Os comportamentos estão provados em
+     * MidaMeetingsTest (test_the_purge_command_respects_each_retention); isto garante que o comando continua agendado e que
+     * nenhum passo desaparece em silêncio.
+     */
+    private const MIDA_MEETINGS_RETENTION = [
+        "Schedule::command('mida-meetings:purge')->dailyAt(" => 'routes/console.php',
+        "\$endedBefore(\$finished(),\$recordingCutoff)" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        "\$artifacts->deleteCopies(\$m, 'recording')" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        "\$artifacts->deleteCopies(\$m, 'transcript')" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        "\$endedBefore(\$finished(),\$transcriptCutoff)" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        "\$counts['events']+=\$events->delete();" => 'app/Console/Commands/PurgeMidaMeetings.php',
+    ];
+
+    public function test_mida_meetings_have_their_own_retention_and_it_is_scheduled(): void
+    {
+        foreach (self::MIDA_MEETINGS_RETENTION as $marker => $file) {
+            $flat = preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                $flat,
+                "A retenção das reuniões da Mida (LF-100512) perdeu um passo em {$file}: {$marker}",
+            );
+        }
+
+        // E a ata nunca é tocada pelo expurgo (decisão do André, 09/10).
+        $purge = file_get_contents(base_path('app/Console/Commands/PurgeMidaMeetings.php'));
+        $code = preg_replace('#/\*.*?\*/|//[^\n]*#s', '', $purge);
+        $this->assertStringNotContainsString("'minutes'", $code, 'o mida-meetings:purge não pode mexer na ata');
+        $this->assertStringNotContainsString('->delete()', str_replace('$events->delete()', '', $code), 'o mida-meetings:purge só apaga eventos, nunca a reunião');
     }
 
     /**

@@ -1,6 +1,7 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router, usePage } from "@inertiajs/react";
 import { useState } from "react";
+import Modal from "@/Components/Modal";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/Components/ui/tabs";
 import RankingList from "@/Components/Ranking/RankingList";
 import UserAvatar from "@/Components/UserAvatar";
@@ -53,7 +54,7 @@ const formatValue = (value, unit) => {
 
 // Native <select> with an explicit chevron (see original for rationale).
 const SELECT_CLASS =
-    "appearance-none rounded-lg border border-gray-300 bg-white text-sm pl-3 pr-8 py-1.5 bg-no-repeat focus:outline-none focus:ring-2 focus:ring-accent";
+    "appearance-none rounded-lg border border-neutral-200 bg-white text-sm pl-3 pr-8 py-1.5 bg-no-repeat focus:outline-none focus:ring-2 focus:ring-accent";
 const SELECT_STYLE = {
     backgroundImage:
         "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='m6 8 4 4 4-4'/%3E%3C/svg%3E\")",
@@ -63,7 +64,7 @@ const SELECT_STYLE = {
 
 const RANK_BADGE = {
     1: "bg-amber-400 text-white",
-    2: "bg-gray-300 text-gray-800",
+    2: "bg-neutral-200 text-neutral-900",
     3: "bg-orange-300 text-white",
 };
 
@@ -156,7 +157,7 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                 <div className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
                     <div className="min-w-0">
                         <h1 className="text-2xl sm:text-3xl font-black text-primary">Ranking Nacional</h1>
-                        <p className="text-sm text-gray-500 mt-1">
+                        <p className="text-sm text-neutral-600 mt-1">
                             Produção de {sectorLabel} · {periodLabel} · Top 3
                         </p>
                     </div>
@@ -166,7 +167,7 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                         to. */}
                     <button
                         onClick={openHistory}
-                        className="text-sm font-medium text-accent hover:underline whitespace-nowrap shrink-0"
+                        className="text-sm font-medium text-accent-ink hover:underline whitespace-nowrap shrink-0"
                     >
                         Meses anteriores »
                     </button>
@@ -249,7 +250,7 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                         state a dashboard link puts the page in, so
                                         the reader did not choose it. */}
                                     {basis === "individual" && (
-                                        <span className="text-xs text-gray-500">
+                                        <span className="text-xs text-neutral-600">
                                             A mesma base do Top 3 da tua dashboard.
                                         </span>
                                     )}
@@ -277,11 +278,11 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                     facts. */}
                                 {viewer?.tab === t.value && (rankings[t.value] || []).length > 0 && (
                                     viewerRank === null ? (
-                                        <p className="mt-4 text-sm text-gray-500">
+                                        <p className="mt-4 text-sm text-neutral-600">
                                             Ainda não tens produção registada neste período.
                                         </p>
                                     ) : viewerRank > 3 ? (
-                                        <div className="mt-4 pt-4 border-t border-dashed border-gray-300">
+                                        <div className="mt-4 pt-4 border-t border-dashed border-neutral-200">
                                             <RankingList
                                                 items={[viewer.row]}
                                                 unit={unit}
@@ -298,19 +299,18 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
             </div>
 
             {/* History modal (Top 3 of the previous 12 months) */}
-            {historyOpen && (
-                <div
-                    className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 overflow-y-auto"
-                    onClick={() => setHistoryOpen(false)}
-                >
-                    <div
-                        className="bg-white rounded-2xl shadow-xl w-full max-w-2xl my-8"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+            {/* Modal partilhado (LF-100369 B4) */}
+            <Modal
+                show={historyOpen}
+                onClose={() => setHistoryOpen(false)}
+                maxWidth="2xl"
+                labelledBy="ranking-history-title"
+                panelClassName="mb-0"
+            >
+                        <div className="flex items-center justify-between border-b border-neutral-200 px-5 py-4">
                             <div>
-                                <h2 className="text-lg font-black text-primary">Histórico de Rankings</h2>
-                                <p className="text-xs text-gray-500 mt-0.5">
+                                <h2 id="ranking-history-title" className="text-lg font-black text-primary">Histórico de Rankings</h2>
+                                <p className="text-xs text-neutral-600 mt-0.5">
                                     Top 3 · {tabLabel} · {sectorLabel} · últimos 12 meses
                                 </p>
                                 {/* buildHistory() is given the basis and ranks all
@@ -322,14 +322,15 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                     never rolled up, so there it changes nothing. */}
                                 {showBasis && (
                                     <p className="text-xs font-medium text-primary mt-1 inline-flex items-center gap-1">
-                                        <BasisIcon size={10} className="text-accent" />
+                                        <BasisIcon size={10} className="text-accent-ink" />
                                         {basisLabel}
                                     </p>
                                 )}
                             </div>
                             <button
+                                type="button"
                                 onClick={() => setHistoryOpen(false)}
-                                className="text-gray-400 hover:text-gray-700 text-2xl leading-none"
+                                className="rounded-full px-2 text-neutral-600 hover:text-neutral-800 text-2xl leading-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-800"
                                 aria-label="Fechar"
                             >
                                 ×
@@ -338,9 +339,9 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
 
                         <div className="px-5 py-4 max-h-[70vh] overflow-y-auto">
                             {historyLoading || history === null ? (
-                                <div className="py-12 text-center text-sm text-gray-400">A carregar histórico…</div>
+                                <div className="py-12 text-center text-sm text-neutral-600">A carregar histórico…</div>
                             ) : history.length === 0 ? (
-                                <div className="py-12 text-center text-sm text-gray-400">Sem histórico disponível.</div>
+                                <div className="py-12 text-center text-sm text-neutral-600">Sem histórico disponível.</div>
                             ) : (
                                 <div className="flex flex-col gap-5">
                                     {history.map((m) => {
@@ -349,22 +350,22 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                             <div key={`${m.year}-${m.month}`}>
                                                 <h3 className="text-sm font-bold text-primary mb-2">{m.label}</h3>
                                                 {top3.length === 0 ? (
-                                                    <p className="text-xs text-gray-400 pl-1">Sem produção registada.</p>
+                                                    <p className="text-xs text-neutral-600 pl-1">Sem produção registada.</p>
                                                 ) : (
                                                     <div className="flex flex-col gap-1.5">
                                                         {top3.map((item) => (
                                                             <div
                                                                 key={item.id}
-                                                                className="flex items-center gap-3 rounded-lg border border-gray-100 bg-gray-50/60 px-3 py-2"
+                                                                className="flex items-center gap-3 rounded-lg border border-neutral-100 bg-neutral-50 px-3 py-2"
                                                             >
                                                                 <div className={`flex-shrink-0 flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold ${RANK_BADGE[item.rank] || "bg-primary text-white"}`}>
                                                                     {item.rank}
                                                                 </div>
-                                                                <UserAvatar photo={item.avatar} name={item.name} size="w-10 h-10" textClass="text-[11px]" />
+                                                                <UserAvatar photo={item.avatar} name={item.name} size="w-10 h-10" textClass="text-xs" />
                                                                 <div className="flex-1 min-w-0">
                                                                     <div className="text-primary text-xs font-bold truncate">{item.name}</div>
                                                                     {item.email && (
-                                                                        <div className="text-lf-light-blue text-[10px] truncate">{item.email}</div>
+                                                                        <div className="text-neutral-600 text-xs truncate">{item.email}</div>
                                                                     )}
                                                                 </div>
                                                                 {!hideValues && (
@@ -382,9 +383,7 @@ export default function RankingIndex({ general = {}, history = null, allowedTabs
                                 </div>
                             )}
                         </div>
-                    </div>
-                </div>
-            )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

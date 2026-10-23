@@ -15,6 +15,12 @@ abstract class TestCase extends BaseTestCase
 
         $this->guardTestingDatabase($app);
 
+        if (getenv('LF_LOCAL_SYNTHETIC_ONLY') === '1') {
+            // The isolated LF-100512 runner permits synthetic providers only.
+            $app['config']->set('mail.default', 'array');
+            \Illuminate\Support\Facades\Http::preventStrayRequests();
+        }
+
         // LF-100406: sem credenciais o simulador já não chama a Real Vida. Os
         // testes que fingem a seguradora (Http::fake) precisam de credenciais
         // quaisquer; estas nunca saem daqui, porque nenhum teste fala com a
@@ -25,6 +31,16 @@ abstract class TestCase extends BaseTestCase
                 "services.real_vida.{$set}.password" => 'rv-teste-pass',
             ]);
         }
+
+        // LF-1473: a suite corre como APP_ENV=testing, onde a guarda do WhatsApp
+        // não deixaria sair nada. Desliga-se aqui; WhatsAppSandboxGuardTest liga-a.
+        $app['config']->set('services.whatsapp.dev_guard', false);
+
+        // LF-100521: the mail guard's own store (MailGuardStore) is a database
+        // store in the app; in the suite it lives in memory, fresh for every
+        // test, like the default array cache. MailGuardStoreTest puts it back
+        // on its tables.
+        $app['config']->set('cache.stores.mail_guard', ['driver' => 'array', 'serialize' => false]);
 
         return $app;
     }

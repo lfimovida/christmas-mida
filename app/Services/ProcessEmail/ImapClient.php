@@ -24,8 +24,12 @@ class ImapClient implements MailboxSession
     /** Nomes comuns da pasta dos enviados, quando o servidor não a marca (\Sent). */
     private const SENT_NAMES = ['sent', 'sent items', 'sent messages', 'enviados', 'itens enviados', 'mensagens enviadas', 'elementos enviados'];
 
-    /** Os cabeçalhos que se pedem para decidir se um email é de um processo. */
-    public const MATCH_HEADERS = 'SUBJECT FROM MESSAGE-ID IN-REPLY-TO REFERENCES DATE AUTO-SUBMITTED PRECEDENCE CONTENT-TYPE X-AUTOREPLY';
+    /**
+     * Os cabeçalhos que se pedem para decidir se um email é de um processo e,
+     * desde o LF-100454, para a linha de índice da caixa (TO; CONTENT-TYPE diz
+     * se tem anexos).
+     */
+    public const MATCH_HEADERS = 'SUBJECT FROM TO MESSAGE-ID IN-REPLY-TO REFERENCES DATE AUTO-SUBMITTED PRECEDENCE CONTENT-TYPE X-AUTOREPLY';
 
     /** @var resource|null */
     private $stream;
@@ -40,6 +44,10 @@ class ImapClient implements MailboxSession
         private readonly bool $verifyTls,
         private readonly int $timeout,
         private readonly int $maxLiteralBytes,
+        // LF-100454: hora-limite (microtime) da sessão INTEIRA — a leitura na
+        // hora de um email do índice não pode passar dela, mesmo com um
+        // servidor que manda um byte de cada vez (o timeout acima é por leitura).
+        private readonly ?float $deadline = null,
     ) {
     }
 
@@ -65,7 +73,7 @@ class ImapClient implements MailboxSession
             'ssl://' . $this->host . ':' . $this->port,
             $errno,
             $errstr,
-            $this->timeout,
+            $this->deadline !== null ? max(0.1, min($this->timeout, $this->deadline - microtime(true))) : $this->timeout,
             STREAM_CLIENT_CONNECT,
             $context
         );
@@ -129,18 +137,22 @@ class ImapClient implements MailboxSession
     private ?array $capabilityCache = null;
 
     /**
-     * Um NO ao login é uma palavra-passe recusada SÓ quando o servidor o diz
+     * Um NO ao login é uma palavra-passe recusada quando o servidor o diz
      * ([AUTHENTICATIONFAILED]/[AUTHORIZATIONFAILED]/[EXPIRED], RFC 5530) ou não
-     * diz nada. [UNAVAILABLE] («Temporary authentication failure» do Dovecot
-     * com o backend de autenticação em baixo), [SERVERBUG], [INUSE], [LIMIT]
-     * são falhas do servidor: contá-las como palavra-passe errada desligava
-     * TODAS as caixas ao fim de três tentativas e mandava a cada gestora um
-     * aviso falso.
+     * diz nada. [SERVERBUG], [INUSE], [LIMIT] são falhas do servidor: contá-las
+     * como palavra-passe errada desligava TODAS as caixas e mandava a cada
+     * gestora um aviso falso.
+     *
+     * LF-100519: [UNAVAILABLE] (Dovecot's «Temporary authentication failure»)
+     * counts as a refused login. That is the answer the poller kept retrying
+     * in October 2026 until the mail host banned the IP: to the server's
+     * fail2ban it is a failed login like any other, and treating it as a
+     * connection failure (never giving up) is what must not happen again.
      */
     public static function loginFailureKind(string $status): string
     {
         if (preg_match('/^(NO|BAD)\s+\[([A-Z-]+)/i', $status, $m)) {
-            return in_array(strtoupper($m[2]), ['AUTHENTICATIONFAILED', 'AUTHORIZATIONFAILED', 'EXPIRED'], true)
+            return in_array(strtoupper($m[2]), ['AUTHENTICATIONFAILED', 'AUTHORIZATIONFAILED', 'EXPIRED', 'UNAVAILABLE'], true)
                 ? MailboxException::AUTH
                 : MailboxException::CONNECTION;
         }
@@ -442,6 +454,7 @@ class ImapClient implements MailboxSession
         if (! is_resource($this->stream)) {
             throw new MailboxException(MailboxException::CONNECTION, 'Sem ligação IMAP.');
         }
+        $this->checkDeadline();
 
         $line = @fgets($this->stream);
         if ($line === false) {
@@ -453,6 +466,24 @@ class ImapClient implements MailboxSession
         return $line;
     }
 
+    /**
+     * Passada a hora-limite da sessão, pára; antes dela, cada leitura espera
+     * no máximo o que falta.
+     */
+    private function checkDeadline(): void
+    {
+        if ($this->deadline === null) {
+            return;
+        }
+        $left = $this->deadline - microtime(true);
+        if ($left <= 0) {
+            throw new MailboxException(MailboxException::CONNECTION, 'Tempo esgotado a falar com o servidor de email.');
+        }
+        if (is_resource($this->stream)) {
+            stream_set_timeout($this->stream, (int) floor(min($this->timeout, $left)), (int) ((min($this->timeout, $left) - floor(min($this->timeout, $left))) * 1000000));
+        }
+    }
+
     private function readBytes(int $length): string
     {
         if ($length > $this->maxLiteralBytes) {
@@ -461,6 +492,7 @@ class ImapClient implements MailboxSession
 
         $buffer = '';
         while (strlen($buffer) < $length) {
+            $this->checkDeadline();
             $chunk = @fread($this->stream, min(1024 * 1024, $length - strlen($buffer)));
             if ($chunk === false || $chunk === '') {
                 $this->failIfTimedOut();

@@ -28,11 +28,32 @@ export const Link = () => null;
 export const Head = () => null;
 `;
 
+// LF-100369 B4: o pop-up é o `@/Components/Modal` (Headless UI), que monta num
+// portal e sem DOM não desenha nada. Aqui entra um duplo que cumpre o CONTRATO
+// do Modal — `show` falso = nada; role="dialog" + aria-modal com o nome do
+// `labelledBy`; Esc → `onClose` (ou `onEscape` se não for `closeable`);
+// `initialFocus` recebe o foco ao abrir. O que se testa é o pop-up.
+const MODAL_STUB = `
+import React, { useEffect } from 'react';
+export default function Modal({ show = false, children, closeable = true, onClose = () => {}, onEscape, labelledBy, initialFocus }) {
+    useEffect(() => {
+        if (!show || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return undefined;
+        const onKey = (e) => { if (e.key === 'Escape') { if (closeable) onClose(); else if (onEscape) onEscape(); } };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [show, closeable, onClose, onEscape]);
+    useEffect(() => { if (show) initialFocus?.current?.focus?.(); }, [show]);
+    return show ? React.createElement('div', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': labelledBy }, children) : null;
+}
+`;
+
 globalThis.route = (name) => '/__route__/' + name;
 
 const dir = bundleDir('atrisk-a11y-');
 const stub = join(dir, 'inertia-stub.js');
 writeFileSync(stub, INERTIA_STUB);
+const modalStub = join(dir, 'modal-stub.jsx');
+writeFileSync(modalStub, MODAL_STUB);
 const out = join(dir, 'popup.mjs');
 
 await build({
@@ -45,7 +66,7 @@ await build({
     logLevel: 'silent',
     define: { 'import.meta.env': '{}' },
     external: ['react', 'react-dom', 'react/jsx-runtime'],
-    alias: { '@': join(root, 'resources/js'), '@inertiajs/react': stub },
+    alias: { '@': join(root, 'resources/js'), '@inertiajs/react': stub, '@/Components/Modal': modalStub },
     loader: { '.jsx': 'jsx', '.js': 'jsx' },
 });
 

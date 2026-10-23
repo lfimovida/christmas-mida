@@ -52,7 +52,7 @@ export default forwardRef(function FileInput({ id, file, onChange, disabled = fa
             >
                 {buttonLabel}
             </button>
-            <span id={nameId} className={`min-w-0 break-all text-sm ${name ? "text-gray-800" : "text-gray-500"}`}>
+            <span id={nameId} className={`min-w-0 break-all text-sm ${name ? "text-neutral-900" : "text-neutral-600"}`}>
                 {name || "Nenhum ficheiro escolhido"}
             </span>
         </div>
