@@ -136,17 +136,22 @@ class FundingStatusChangeWithoutNotesTest extends TestCase
         // Nem "notes" nem "deed_date" — as duas leituras sem guarda do método.
         $payload = ['new_status' => $deeded->id];
 
-        $threw = false;
+        // LF-100157 — a chave em falta é agora recusada pela validação (antes
+        // era um 500 por `Undefined array key`), antes de qualquer escrita.
+        $errors = null;
         try {
             $this->actingAs($this->creditManager())->post(
                 route('proposal.review-funding-specific-post', ['id' => $proposal->id]),
                 $payload
             );
-        } catch (\Throwable $e) {
-            $threw = true;
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $errors = $e->errors();
         }
 
-        $this->assertTrue($threw, 'A chave "deed_date" em falta continua a rebentar — é a validação que tem de a apanhar.');
+        $this->assertNotNull($errors, 'As chaves em falta numa escritura têm de ser recusadas pela validação.');
+        foreach (['number', 'deed_amount', 'deed_date', 'bank'] as $key) {
+            $this->assertArrayHasKey($key, $errors, $key);
+        }
 
         $fresh = $proposal->fresh();
 

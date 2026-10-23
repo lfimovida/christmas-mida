@@ -1022,7 +1022,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                                 mensagem e a Mida responde.
                             </SheetDescription>
 
-                            <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full" lipSync={speech} static={!avatar} assetUrls={currentVisualAssets} />
+                            <MidaAvatar ref={avatarRef} state={avatarState} height={compact ? 150 : 220} className="w-full lf-avatar-shrink" lipSync={speech} static={!avatar} assetUrls={currentVisualAssets} />
                             {voiceTier.error && (
                                 <p role="status" className="relative z-10 text-xs text-red-900/80 bg-white/60 rounded-lg px-2 py-0.5 w-fit">
                                     {voiceTier.error}

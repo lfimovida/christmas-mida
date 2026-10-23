@@ -113,7 +113,7 @@ export default function Modal({ show = false, children, labelledBy, maxWidth = '
 }
 `;
 
-async function loadEntry(entryPoint, { inertiaStub = INERTIA_STUB, stubModal = false } = {}) {
+async function loadEntry(entryPoint, { inertiaStub = INERTIA_STUB, stubModal = false, aliases = {}, replaceModules = {} } = {}) {
     // O bundle fica DENTRO do projeto (node_modules/.cache): em /tmp o `import`
     // do node não conseguia resolver o `react` que deixámos externo. A pasta
     // apaga-se sozinha no fim do processo (bundleDir, LF-100431).
@@ -148,11 +148,28 @@ async function loadEntry(entryPoint, { inertiaStub = INERTIA_STUB, stubModal = f
             '@': join(root, 'resources/js'),
             '@inertiajs/react': stub,
             ...(stubModal ? { '@/Components/Modal': modalStub } : {}),
+            // Duplos extra (alias → ficheiro absoluto), p.ex. um layout que só passa os filhos.
+            ...aliases,
         },
         // Preferir a build ESM de cada pacote: a CJS do lucide-react faz
         // `require('react')`, e o react fica externo — um require dinâmico que
         // o bundle ESM não sabe resolver (segunda instância do React, hooks a falhar).
         mainFields: ['module', 'main'],
+        // Substitui um módulo qualquer do projeto, também quando é importado por
+        // caminho relativo (os aliases só apanham `@/...`): chave = caminho
+        // relativo a resources/js sem extensão, valor = ficheiro absoluto do duplo.
+        plugins: Object.keys(replaceModules).length === 0 ? [] : [{
+            name: 'replace-modules',
+            setup(b) {
+                b.onResolve({ filter: /^[.@]/ }, (args) => {
+                    const abs = args.path.startsWith('@/')
+                        ? join(root, 'resources/js', args.path.slice(2))
+                        : resolve(args.resolveDir, args.path);
+                    const rel = abs.slice((join(root, 'resources/js') + '/').length).replace(/\.(jsx?|mjs)$/, '');
+                    return replaceModules[rel] ? { path: replaceModules[rel] } : undefined;
+                });
+            },
+        }],
         loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
     });
 

@@ -588,14 +588,22 @@ class User extends Authenticatable
     /**
      * Get all subordinates in hierarchy (recursive)
      */
-    public function getAllSubordinates()
+    public function getAllSubordinates(array &$visited = [])
     {
+        // LF-1506 (revisão) — um ciclo em supervisor_id (A→B→A, dados à mão ou
+        // importados) fazia esta recursão nunca acabar. Cada pessoa entra uma
+        // vez; o próprio utilizador nunca é seu subordinado.
+        $visited[$this->id] = true;
+
         $subordinates = collect();
         $directSubs = $this->getDirectSubordinates();
 
         foreach ($directSubs as $subordinate) {
+            if (isset($visited[$subordinate->id])) {
+                continue;
+            }
             $subordinates->push($subordinate);
-            $subordinates = $subordinates->merge($subordinate->getAllSubordinates());
+            $subordinates = $subordinates->merge($subordinate->getAllSubordinates($visited));
         }
 
         return $subordinates;

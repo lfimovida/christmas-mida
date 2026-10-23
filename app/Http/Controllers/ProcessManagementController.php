@@ -596,7 +596,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canEditProposal($proposal, 'edit_holder')) {
             abort(403, 'Não tens permissão para esta acção nesta proposta.');
         }
@@ -700,7 +700,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canEditProposal($proposal, 'edit_holder')) {
             abort(403, 'Não tens permissão para esta acção nesta proposta.');
         }
@@ -1040,7 +1040,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
         }
@@ -1155,7 +1155,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode reenviar a devolução.');
         }
@@ -1214,7 +1214,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode pedir os documentos do imóvel.');
         }
@@ -1251,7 +1251,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode enviar lembretes ao cliente.');
         }
@@ -1289,7 +1289,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode marcar a avaliação.');
         }
@@ -1328,7 +1328,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode carregar documentos do imóvel.');
         }
@@ -1370,7 +1370,7 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode enviar lembretes ao cliente.');
         }
@@ -1550,7 +1550,7 @@ class ProcessManagementController extends Controller
     public function approveSelectedDocs(Request $request, $proposalId)
     {
         $this->checkAccess();
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
         }
@@ -1579,7 +1579,7 @@ class ProcessManagementController extends Controller
     public function rejectSelectedDocs(Request $request, $proposalId)
     {
         $this->checkAccess();
-        $proposal = Proposal::findOrFail($proposalId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
         }
@@ -3013,7 +3013,7 @@ class ProcessManagementController extends Controller
             $teamMemberIds[] = $user->id;
 
             if (!in_array($issuerUser->id, $teamMemberIds)) {
-                abort(403, 'You can only view processos from your team');
+                abort(403, 'Só pode ver processos da sua equipa.');
             }
         }
 
@@ -3337,8 +3337,14 @@ class ProcessManagementController extends Controller
         $selfScopedRoles = ['Consultant', 'AdministrativeCoordinator', 'Trainee'];
         $seesOnlyOwn = in_array(Auth::user()?->getRoleNames()->first(), $selfScopedRoles, true);
 
-        $consultant = ($request->filled('consultant_id') && !$seesOnlyOwn)
-            ? User::select('id', 'name')->find($request->consultant_id)
+        // LF-100290 — o nome só se resolve para quem o âmbito de quem vê
+        // alcança (ProcessManagementAccess::peopleInScope). Um id de fora dá a
+        // mesma resposta que um id que não existe: sem chip. Sem isto, um
+        // Diretor de Equipa lia «A mostrar apenas <alguém de outra equipa>»
+        // por cima de um quadro a 0 — os processos não vazavam, o nome sim.
+        $consultant = ($request->filled('consultant_id') && !$seesOnlyOwn
+                && ProcessManagementAccess::peopleInScope(Auth::user(), [$request->consultant_id]) !== [])
+            ? User::select('id', 'name')->find((int) $request->consultant_id)
             : null;
 
         // A narrowing to several people has no single name to show. Saying "a
@@ -3352,7 +3358,9 @@ class ProcessManagementController extends Controller
             )))
             : [];
 
-        $teamIds = $idList($request->input('consultant_ids'));
+        // Same rule as the single chip: the label names people, so only the
+        // ones this viewer's scope reaches (LF-100290).
+        $teamIds = ProcessManagementAccess::peopleInScope(Auth::user(), $idList($request->input('consultant_ids')));
 
         // LF-1374 — o caminho do marcador de rede.
         //
@@ -3406,7 +3414,7 @@ class ProcessManagementController extends Controller
                         . "esta lista mostra só os {$noun} da tua estrutura, não os da rede toda.",
                 ];
             } else {
-                $teamIds = $this->networkScopeIds($request) ?? [];
+                $teamIds = ProcessManagementAccess::peopleInScope(Auth::user(), $this->networkScopeIds($request) ?? []);
             }
         }
 
@@ -5766,7 +5774,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit priority
         if (!$this->canEditProposal($proposal, 'priority')) {
-            abort(403, 'You do not have permission to change priority');
+            abort(403, 'Não tem permissão para alterar a prioridade.');
         }
 
         $proposal->priority = $validated['priority'];
@@ -5888,7 +5896,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit stage
         if (!$this->canEditProposal($proposal, 'stage')) {
-            abort(403, 'You do not have permission to change stage');
+            abort(403, 'Não tem permissão para alterar a etapa.');
         }
 
         $oldStage = $proposal->stage;
@@ -6113,7 +6121,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit stage
         if (!$this->canEditProposal($proposal, 'stage')) {
-            abort(403, 'You do not have permission to change stage');
+            abort(403, 'Não tem permissão para alterar a etapa.');
         }
 
         $oldStage = $proposal->stage;
@@ -6631,7 +6639,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit account holder
         if (!$this->canEditProposal($proposal, 'account_holder')) {
-            abort(403, 'You do not have permission to edit account holder information');
+            abort(403, 'Não tem permissão para editar os dados do titular.');
         }
 
         $proposal->loadProposalDetails();
@@ -6919,7 +6927,7 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
 
         if (!$this->canEditProposal($proposal, 'upload_document')) {
-            abort(403, 'You do not have permission to upload documents to this process');
+            abort(403, 'Não tem permissão para carregar documentos neste processo.');
         }
 
         // O holder_id tem de pertencer a ESTE processo. A regra
@@ -7134,7 +7142,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can delete documents (Consultants cannot delete)
         if (!$this->canEditProposal($proposal, 'delete_document')) {
-            abort(403, 'You do not have permission to delete documents');
+            abort(403, 'Não tem permissão para eliminar documentos.');
         }
 
         // LF-100415: apagar o Cartão de Cidadão do cliente segue a regra de
@@ -7266,7 +7274,7 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
         if (!$this->canEditProposal($proposal, 'add_note')) {
-            abort(403, 'You do not have permission to add notes to this process');
+            abort(403, 'Não tem permissão para adicionar notas a este processo.');
         }
 
         $name = Auth::user()->name;
@@ -7346,7 +7354,7 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
         if (!$this->canEditProposal($proposal, 'add_note')) {
-            abort(403, 'You do not have permission to add notes to this process');
+            abort(403, 'Não tem permissão para adicionar notas a este processo.');
         }
 
         // LF-100467: destinatário explícito da cópia ao cliente. Um titular de
@@ -9701,9 +9709,10 @@ class ProcessManagementController extends Controller
      * NOSSA — é o que autoriza o handler de erros a mostrá-la ao utilizador.
      *
      * A passagem da mensagem é por ADESÃO e não por omissão: o handler apanha
-     * todos os 403 da aplicação, e 51 das 118 mensagens distintas de `abort(403,
-     * …)` ainda estão em inglês (LF-100226). Sem o cabeçalho, uma dessas
-     * chegava a um ecrã pt-PT — e era o contrário do que esta mudança quer.
+     * todos os 403 da aplicação, e as mensagens de `abort(403, …)` eram 51 de
+     * 118 em inglês até ao LF-100226 (hoje estão em pt-PT). Sem o cabeçalho,
+     * uma mensagem não decidida chegava ao ecrã — o contrário do que esta
+     * mudança quer.
      * Assim, uma mensagem só chega ao utilizador quando quem a escreveu o
      * decidiu.
      */
@@ -11537,7 +11546,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit funding details
         if (!$this->canEditProposal($proposal, 'funding_details')) {
-            abort(403, 'You do not have permission to edit funding details');
+            abort(403, 'Não tem permissão para editar os dados de financiamento.');
         }
 
         $proposal->loadProposalDetails();
@@ -11688,7 +11697,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit simulation map
         if (!$this->canEditProposal($proposal, 'simulation_map')) {
-            abort(403, 'You do not have permission to edit simulation maps');
+            abort(403, 'Não tem permissão para editar mapas de simulação.');
         }
 
         // New payload: scenarios[] ("multiopções"). Legacy payload: a flat banks[]
@@ -12473,7 +12482,7 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
         if (! $this->canEditProposal($proposal, 'simulation_map')) {
-            abort(403, 'You do not have permission to edit simulation maps');
+            abort(403, 'Não tem permissão para editar mapas de simulação.');
         }
 
         $validated = $request->validate([
@@ -13066,7 +13075,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit pending side
         if (!$this->canEditProposal($proposal, 'pending_side')) {
-            abort(403, 'You do not have permission to change pending side');
+            abort(403, 'Não tem permissão para alterar o lado da pendência.');
         }
 
         if ($validated['pending_side'] === 'Auto') {
@@ -13190,7 +13199,7 @@ class ProcessManagementController extends Controller
         $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
 
         if (!$canCreateProcesso) {
-            abort(403, 'You do not have permission to create credit processes');
+            abort(403, 'Não tem permissão para criar processos de crédito.');
         }
 
         $request->merge([
@@ -13571,7 +13580,7 @@ class ProcessManagementController extends Controller
 
         // Check permission using service
         if (!ProcessAssignmentService::canReassign($user, ProcessAssignmentService::SECTOR_CREDIT)) {
-            abort(403, 'You do not have permission to reassign processes');
+            abort(403, 'Não tem permissão para reatribuir processos.');
         }
 
         $validated = $request->validate([
@@ -13582,7 +13591,7 @@ class ProcessManagementController extends Controller
 
         // Check if user can edit this proposal
         if (!$this->canEditProposal($proposal)) {
-            abort(403, 'You do not have permission to edit this process');
+            abort(403, 'Não tem permissão para editar este processo.');
         }
 
         // Check if already assigned to the same user (only if already assigned)
@@ -13599,7 +13608,7 @@ class ProcessManagementController extends Controller
 
         // Re-validate assignee is still valid (fixes race condition)
         if (!ProcessAssignmentService::isValidAssignee($user, (int) $validated['assigned_id'], ProcessAssignmentService::SECTOR_CREDIT)) {
-            abort(403, 'You cannot assign to this user');
+            abort(403, 'Não pode atribuir a este utilizador.');
         }
 
         // Update the assigned_id and track assignment timestamp (creator_id stays as original submitter)
