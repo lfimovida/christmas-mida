@@ -14,6 +14,7 @@ import {
     simDeedTaxApply,
     simDeedTaxAutoTargets,
     simDeedTaxLedger,
+    simFinancingTypeHasDeed,
     simScenarioIsFilled,
     simTaxCopyToOthers,
 } from "../../resources/js/lib/simulationMap.js";
@@ -174,6 +175,16 @@ const offerTab = (banks, type, { emptyTaxCol = null } = {}) => {
     const fresh = offerTab(["SANTANDER"], "fixa", { emptyTaxCol: 0 });
     assert(eq(ledger.pending(fresh).map(t => t.col), [0]), "um separador novo é calculado");
     assert(fresh[SIM_TAB_UID] != null && fresh[SIM_TAB_UID] !== echo[0][SIM_TAB_UID], "com identidade própria");
+}
+
+// André, 23/10: o Crédito Pessoal não tem escritura — o editor não calcula
+// impostos de escritura nesse tipo; os outros continuam a calcular.
+{
+    assert(simFinancingTypeHasDeed("Crédito Pessoal") === false, "Crédito Pessoal: sem escritura");
+    assert(simFinancingTypeHasDeed(" Crédito Pessoal ") === false, "Crédito Pessoal com espaços: sem escritura");
+    for (const t of ["Nova Aquisição", "Transferência", "Financiamento a 100%", "Crédito Empresarial", "", null]) {
+        assert(simFinancingTypeHasDeed(t) === true, `${JSON.stringify(t)}: com escritura`);
+    }
 }
 
 if (failures) {

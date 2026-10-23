@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\ProcessManagementController;
 use App\Models\AccountHolder;
 use App\Models\BusinessSector;
 use App\Models\FundingProposal;
@@ -144,6 +145,52 @@ class SimMapDeedTaxesTest extends TestCase
             'loan_amount' => '150000',
             'duracao' => '25',
         ])->assertOk()->assertJson(['imt' => 0, 'selo_aquisicao' => 0, 'selo_credito' => 900.0, 'total' => 900.0]);
+    }
+
+    /**
+     * André, 23/10: o «Financiamento a 100%» do processo é a «Medida 100%» do
+     * simulador (LF-14) — sem IMT nem Selo da aquisição, com o Selo do crédito.
+     */
+    public function test_financing_at_100_percent_gets_the_simulators_medida_100_taxes(): void
+    {
+        $response = $this->quote($this->makeProcess('Financiamento a 100%'), [
+            'valor_aquisicao' => '250.000,00€',
+            'loan_amount' => '250.000,00€',
+            'duracao' => '30',
+        ])->assertOk()->assertJson([
+            'success' => true,
+            'imt' => 0,
+            'selo_aquisicao' => 0,
+            'selo_credito' => 1500.0,
+            'total' => 1500.0,
+        ]);
+
+        $simulator = CreditSimulatorService::deedTaxesBreakdown(250000.0, 250000.0, 30, CreditSimulatorService::FINANCING_MEASURE_100);
+        $this->assertSame(round($simulator['imt'], 2), (float) $response->json('imt'));
+        $this->assertSame(round($simulator['selo_aquisicao'], 2), (float) $response->json('selo_aquisicao'));
+        $this->assertSame(round($simulator['selo_credito'], 2), (float) $response->json('selo_credito'));
+        $this->assertSame(
+            CreditSimulatorService::deedTaxes(250000.0, 250000.0, 30, CreditSimulatorService::FINANCING_MEASURE_100),
+            (float) $response->json('total')
+        );
+        $this->assertSame(CreditSimulatorService::FINANCING_MEASURE_100, ProcessManagementController::deedTaxFinancingType('Financiamento a 100%'));
+    }
+
+    /** André, 23/10: num Crédito Pessoal não há escritura — nem IMT nem Selo da aquisição. */
+    public function test_a_personal_credit_gets_no_deed_taxes_even_with_an_acquisition_value(): void
+    {
+        $response = $this->quote($this->makeProcess('Crédito Pessoal'), [
+            'valor_aquisicao' => '250000',
+            'loan_amount' => '20000',
+            'duracao' => '7',
+        ])->assertStatus(422)->assertJson(['success' => false, 'no_deed' => true]);
+
+        $this->assertNull($response->json('imt'));
+        $this->assertNull($response->json('selo_aquisicao'));
+        $this->assertNull($response->json('value'));
+        $this->assertNull(ProcessManagementController::deedTaxFinancingType('Crédito Pessoal'));
+        $this->assertSame(CreditSimulatorService::FINANCING_ACQUISITION, ProcessManagementController::deedTaxFinancingType('Nova Aquisição'));
+        $this->assertSame(CreditSimulatorService::FINANCING_TRANSFER, ProcessManagementController::deedTaxFinancingType('Transferência BBVA'));
     }
 
     public function test_a_loan_shorter_than_five_years_uses_the_short_term_rate(): void

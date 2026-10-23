@@ -538,7 +538,10 @@ class CreditSimulatorService
         $creditPct = $years >= 5 ? $selo['credito_pct_5_ou_mais_anos'] : $selo['credito_pct_ate_5_anos'];
 
         $assumptions = [];
-        if (! self::paysAcquisitionTaxes($financingType)) {
+        if ($financingType === self::FINANCING_MEASURE_100) {
+            // Há compra, mas a decisão da L&F (LF-14) tira-lhe os dois impostos.
+            $assumptions[] = self::financingTypeLabel($financingType) . ': sem IMT nem Imposto do Selo da aquisição, só o Imposto do Selo sobre o crédito.';
+        } elseif (! self::paysAcquisitionTaxes($financingType)) {
             $assumptions[] = self::financingTypeLabel($financingType) . ': sem compra a tributar, só o Imposto do Selo sobre o crédito.';
         } elseif ($acquisitionValue === null || $acquisitionValue <= 0) {
             $assumptions[] = 'Sem valor de aquisição: só o Imposto do Selo sobre o crédito.';

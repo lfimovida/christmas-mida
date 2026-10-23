@@ -77,6 +77,7 @@ import {
     // LF-1163 — IMT + Imposto do Selo calculados por coluna (simulador de crédito).
     SIM_TAX_SOURCE_KEY,
     SIM_TAX_SOURCE_CALCULATED,
+    simFinancingTypeHasDeed,
     simDeedTaxAutoTargets,
     simDeedTaxApply,
     simDeedTaxLedger,
@@ -4307,11 +4308,13 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
         info?.estimated ? 'Tabela ainda por confirmar pela L&F: é uma estimativa.' : null,
         'Pode escrever outro valor por cima.',
     ].filter(Boolean).join(' ');
-    const deedTaxAutoKey = canEdit && proposalId
+    // Crédito Pessoal: sem escritura, nada a calcular (nem sozinho, nem na célula).
+    const deedTaxApplies = simFinancingTypeHasDeed(financingType);
+    const deedTaxAutoKey = canEdit && proposalId && deedTaxApplies
         ? JSON.stringify(simDeedTaxAutoTargets(activeScenario).map(t => [t.col, t.key]))
         : '[]';
     useEffect(() => {
-        if (!canEdit || !proposalId || !activeScenario) return undefined;
+        if (!canEdit || !proposalId || !activeScenario || !deedTaxApplies) return undefined;
         // Por identidade do separador: apagar um separador já não faz o
         // seguinte herdar os pedidos (e as lacunas) da posição dele.
         const pending = deedTaxLedger.current.pending(activeScenario);
@@ -5144,7 +5147,16 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                     )}
                                     {/* LF-1163: o valor calculado diz que o é (e com que
                                         pressupostos); senão, a ação para o calcular. */}
-                                    {expense.key === SIM_TAX_KEY && proposalId && !simBankIsCurrentLoan(bank) && (
+                                    {expense.key === SIM_TAX_KEY && proposalId && !simBankIsCurrentLoan(bank) && !deedTaxApplies && (
+                                        <span
+                                            className="text-xs text-neutral-500 text-center"
+                                            title="Num Crédito Pessoal não há escritura de imóvel: os impostos de escritura não se calculam."
+                                            data-testid="deed-tax-no-deed"
+                                        >
+                                            sem escritura
+                                        </span>
+                                    )}
+                                    {expense.key === SIM_TAX_KEY && proposalId && !simBankIsCurrentLoan(bank) && deedTaxApplies && (
                                         activeScenario.expenses[SIM_TAX_SOURCE_KEY]?.[bankIndex] === SIM_TAX_SOURCE_CALCULATED ? (
                                             <span
                                                 className="text-xs text-success bg-green-50 rounded-lg px-1.5 py-0.5 text-center"

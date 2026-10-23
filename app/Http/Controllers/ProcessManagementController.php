@@ -12632,6 +12632,20 @@ class ProcessManagementController extends Controller
             'duracao' => 'required|string|max:64',
         ]);
 
+        $proposal->loadProposalDetails();
+        $financingType = self::deedTaxFinancingType($proposal->proposalDetails?->financing_type);
+
+        // Crédito Pessoal (André, 23/10): não há escritura de imóvel, logo não
+        // há impostos de escritura a calcular — nem os da compra, com valor de
+        // aquisição preenchido ou não. A célula fica para a GC.
+        if ($financingType === null) {
+            return response()->json([
+                'success' => false,
+                'no_deed' => true,
+                'message' => 'Num Crédito Pessoal não há escritura de imóvel: os impostos de escritura não se calculam.',
+            ], 422);
+        }
+
         $loan = \App\Services\Fine\FineFieldMapper::parseMoney($validated['loan_amount']);
         $acquisition = \App\Services\Fine\FineFieldMapper::parseMoney($validated['valor_aquisicao'] ?? null);
         $years = \App\Services\Fine\FineFieldMapper::durationToYears($validated['duracao']);
@@ -12642,9 +12656,6 @@ class ProcessManagementController extends Controller
                 'message' => 'Para calcular os impostos a coluna precisa do Valor do empréstimo e da Duração.',
             ], 422);
         }
-
-        $proposal->loadProposalDetails();
-        $financingType = self::deedTaxFinancingType($proposal->proposalDetails?->financing_type);
 
         $quote = \App\Services\CreditSimulatorService::deedTaxesQuote($loan, $acquisition, $years, $financingType);
 
@@ -12657,15 +12668,26 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * O tipo de financiamento do processo, na linguagem do simulador. Só a
-     * Transferência muda o cálculo (sem IMT nem Selo da aquisição); os textos
-     * livres antigos («Transferência BBVA») contam como Transferência.
+     * O tipo de financiamento do processo, na linguagem do simulador (André,
+     * 23/10):
+     *  - Transferência: sem compra a tributar, só o Selo do crédito; os textos
+     *    livres antigos («Transferência BBVA») contam como Transferência;
+     *  - Financiamento a 100%: é a «Medida 100%» do simulador (LF-14 / LF-100235:
+     *    ficam de fora exatamente o IMT e o Selo da aquisição, o Selo do crédito
+     *    mantém-se);
+     *  - Crédito Pessoal: sem escritura de imóvel — `null`, nada a calcular;
+     *  - o resto é aquisição.
      */
-    public static function deedTaxFinancingType(?string $processFinancingType): string
+    public static function deedTaxFinancingType(?string $processFinancingType): ?string
     {
-        return str_starts_with(mb_strtolower(trim((string) $processFinancingType)), 'transfer')
-            ? \App\Services\CreditSimulatorService::FINANCING_TRANSFER
-            : \App\Services\CreditSimulatorService::FINANCING_ACQUISITION;
+        $type = mb_strtolower(trim((string) $processFinancingType));
+
+        return match (true) {
+            str_starts_with($type, 'transfer') => \App\Services\CreditSimulatorService::FINANCING_TRANSFER,
+            $type === 'financiamento a 100%' => \App\Services\CreditSimulatorService::FINANCING_MEASURE_100,
+            $type === 'crédito pessoal' => null,
+            default => \App\Services\CreditSimulatorService::FINANCING_ACQUISITION,
+        };
     }
 
     /**
