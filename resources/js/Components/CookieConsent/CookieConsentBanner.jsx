@@ -68,16 +68,29 @@ const COMPACT_WIDE_SHORT_TEXT = '[@media(min-width:1024px)_and_(max-height:800px
 const NOTICE_HEIGHT_VAR = '--lf-cookie-notice-height';
 
 /**
- * LF-100354 — marca a acção (ou o conteúdo) que não pode ficar por baixo do
- * aviso em repouso: o bloco do botão «Entrar», a 1.ª notificação. A reserva de
- * espaço acima só dá ao documento a folga para descer; quem decide se o
- * visitante tem de descer é a altura REAL do aviso contra a altura REAL da
- * janela, que nenhum limiar fixo de CSS acompanha (o aviso muda de altura com
- * a largura e com «Personalizar»). Por isso, enquanto o aviso está à vista, a
- * página desce o mínimo para o elemento marcado ficar acima dele.
+ * LF-100354 — marca o bloco que não pode nascer por baixo do aviso: o
+ * formulário de início de sessão inteiro (campos e «Entrar»), a 1.ª
+ * notificação. A reserva de espaço acima só dá ao documento a folga para
+ * descer; quem decide se o visitante tem de descer é a altura REAL do aviso
+ * contra a altura REAL da janela, que nenhum limiar fixo de CSS acompanha (o
+ * aviso muda de altura com a largura e com «Personalizar»). Por isso, quando
+ * a página aparece com o aviso à vista, desce o mínimo para o bloco marcado
+ * ficar acima dele — e nunca mais do que o topo do bloco: onde bloco e aviso
+ * não cabem juntos, o topo do bloco (o 1.º campo) fica à vista e o resto
+ * alcança-se a deslizar (a reserva garante que dá).
+ *
+ * Só se desce enquanto o visitante não mexeu na página: ao aparecer, 300 ms
+ * depois (a página assenta), a cada página nova do Inertia e quando o próprio
+ * aviso muda de altura. Nunca com um campo em foco (o teclado do telemóvel
+ * encolhe a janela, e descer tirava o campo da vista), e nunca mais depois de
+ * o visitante deslizar, rodar a roda, tocar, clicar ou teclar fora do aviso.
  */
 const KEEP_ABOVE_SELECTOR = '[data-lf-keep-above-cookies]';
 const KEEP_ABOVE_GAP = 8;
+/** O que é escrever: com isto em foco a página não se mexe sozinha. */
+const TYPING_SELECTOR = 'input, textarea, select, [contenteditable]:not([contenteditable="false"])';
+/** Quanto tempo, depois de a página aparecer, um scroll alheio ainda é o Inertia a repor o topo (e não o visitante). */
+const KEEP_ABOVE_SETTLE_MS = 300;
 /**
  * LF-100418 (resto da LF-100327) — no telemóvel (< 640 px) o aviso media ~377
  * px a 390×844 e tapava a 1.ª notificação de /notificacoes, mesmo com o herói
@@ -183,62 +196,129 @@ export default function CookieConsentBanner() {
             root.classList.add(NOTICE_OPEN_CLASS);
         };
 
-        // Desce o mínimo para o elemento marcado ficar acima do aviso. Nunca
-        // sobe a página, e nunca desce mais do que o elemento tem acima do
-        // seu topo (um elemento mais alto que a faixa livre fica com o topo à
-        // vista).
-        const keepAbove = () => {
+        // Desce o mínimo para o elemento marcado ficar acima do aviso, e nunca
+        // para lá do topo do elemento (um elemento mais alto que a faixa
+        // livre fica com o topo à vista). Só sobe com `reveal` (um envio com
+        // erros) e só até o topo do elemento — a mensagem de erro — voltar à
+        // vista: noutra altura subir desfazia o scroll que o browser repõe
+        // ao voltar atrás.
+        let stopped = false;
+        let settledAt = 0;
+        let ownScrollY = null;
+
+        const keepAbove = (reveal = false) => {
             const panel = panelRef.current;
             const target = document.querySelector(KEEP_ABOVE_SELECTOR);
+            const focused = document.activeElement;
 
-            if (!panel || !target) {
+            if (stopped || !panel || !target) {
+                return;
+            }
+
+            if (focused && !panel.contains(focused) && focused.matches?.(TYPING_SELECTOR)) {
                 return;
             }
 
             const limit = panel.getBoundingClientRect().top - KEEP_ABOVE_GAP;
             const rect = target.getBoundingClientRect();
-            const delta = Math.min(rect.bottom - limit, rect.top);
+            const delta =
+                reveal && rect.top < KEEP_ABOVE_GAP
+                    ? rect.top - KEEP_ABOVE_GAP
+                    : Math.min(rect.bottom - limit, rect.top - KEEP_ABOVE_GAP);
 
-            if (delta > 0) {
+            if (delta > 0 || (reveal && delta < 0)) {
                 window.scrollBy({ top: delta, behavior: 'instant' });
+                ownScrollY = window.scrollY;
             }
         };
 
-        const publishAndKeep = () => {
-            publish();
-            keepAbove();
+        // Uma página nova (a primeira, uma visita do Inertia, um envio com
+        // erros) volta a armar a descida. O Inertia repõe o scroll a 0 depois
+        // de pintar a página, e isso desfazia a descida acabada de fazer
+        // (medido: scrollY 153 → 0 a 800×600): repete-se uma vez depois de a
+        // página assentar.
+        let settle = null;
+        const arm = (reveal = false) => {
+            stopped = false;
+            settledAt = Date.now() + KEEP_ABOVE_SETTLE_MS;
+            keepAbove(reveal);
+            window.clearTimeout(settle);
+            settle = window.setTimeout(() => keepAbove(reveal), KEEP_ABOVE_SETTLE_MS);
+        };
+        const armOnPage = () => arm();
+        const armOnErrors = () => arm(true);
+
+        // O visitante mexeu: a página passa a ser dele. O que se faz dentro
+        // do próprio aviso («Personalizar», as categorias) não conta.
+        const stop = (event) => {
+            if (!panelRef.current?.contains(event.target)) {
+                stopped = true;
+            }
         };
 
-        publishAndKeep();
+        // Um scroll que não foi o nosso: depois de a página assentar, é o
+        // visitante (barra de deslocamento, uma âncora, a janela a mudar).
+        const onScroll = () => {
+            if (ownScrollY !== null && Math.abs(window.scrollY - ownScrollY) <= 1) {
+                return;
+            }
 
-        // O Inertia repõe o scroll a 0 depois da primeira pintura da página, e
-        // isso desfazia a descida acabada de fazer (medido: scrollY 153 → 0 a
-        // 800×600). Repete-se uma vez, depois de a página assentar.
-        const settle = window.setTimeout(keepAbove, 300);
+            ownScrollY = null;
+
+            if (Date.now() >= settledAt) {
+                stopped = true;
+            }
+        };
+
+        const INTERACTION_EVENTS = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown'];
+
+        publish();
+        armOnPage();
 
         // The height is not a constant: the text wraps differently with the
         // width, and "Personalizar" adds the category list. Measure, never
         // assume — a hard-coded strip is wrong on the very first line wrap.
+        // Só a mudança do PRÓPRIO aviso volta a descer a página: o corpo e a
+        // janela mudam com o teclado e a barra do endereço do telemóvel, e
+        // descer aí arrancava o visitante de onde ele estava.
         const observer =
             typeof ResizeObserver === 'undefined'
                 ? null
-                : new ResizeObserver(publishAndKeep);
+                : new ResizeObserver(() => {
+                      publish();
+                      keepAbove();
+                  });
 
         if (observer && panelRef.current) {
             observer.observe(panelRef.current);
-            // O conteúdo também muda (uma mensagem de erro empurra o botão
-            // para baixo) e o aviso não se mexe: observa-se o corpo.
-            observer.observe(document.body);
         }
 
         // Fallback for browsers without ResizeObserver, where a width change
         // is the common reason the height moves.
-        window.addEventListener('resize', publishAndKeep);
+        window.addEventListener('resize', publish);
+        window.addEventListener('scroll', onScroll, { passive: true });
+        document.addEventListener('inertia:navigate', armOnPage);
+        // Um envio recusado (palavra-passe errada) volta a pintar o formulário
+        // com as mensagens de erro, que o fazem crescer: é o visitante a pedir
+        // uma página nova, por isso arma-se como numa visita. Com o campo em
+        // foco (enviou com Enter) nada se mexe; sem ele o formulário volta a
+        // caber acima do aviso ou, se não cabe, o topo (com a mensagem) volta
+        // à vista.
+        document.addEventListener('inertia:error', armOnErrors);
+        INTERACTION_EVENTS.forEach((type) =>
+            window.addEventListener(type, stop, { capture: true, passive: true }),
+        );
 
         return () => {
             window.clearTimeout(settle);
             observer?.disconnect();
-            window.removeEventListener('resize', publishAndKeep);
+            window.removeEventListener('resize', publish);
+            window.removeEventListener('scroll', onScroll);
+            document.removeEventListener('inertia:navigate', armOnPage);
+            document.removeEventListener('inertia:error', armOnErrors);
+            INTERACTION_EVENTS.forEach((type) =>
+                window.removeEventListener(type, stop, { capture: true }),
+            );
             clear();
         };
     }, [visible]);

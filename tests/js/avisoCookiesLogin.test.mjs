@@ -10,6 +10,15 @@
 // e o CSS compilado do projeto. Mede o que o cartão mediu: `elementFromPoint`
 // no centro e nos cantos do botão, em repouso, a 1366×681 e 1366×768.
 //
+// Ronda 3 (revisão do #720): o aviso desce a página até o FORMULÁRIO inteiro
+// ficar acima dele, e nunca para lá do topo do formulário — os campos nunca
+// saem pelo cimo (a 844×390 a ronda 2 deixava o email em −95). Onde formulário
+// e aviso não cabem juntos, o topo fica à vista e «Entrar» alcança-se a
+// deslizar. E a página é do visitante: depois de ele deslizar (ou com um campo
+// em foco) uma mudança de altura da janela já não a mexe. Também aqui: a 1.ª
+// notificação de /notificacoes (página real) e uma página sem marca, que fica
+// em scrollY 0.
+//
 // Correr: `node tests/js/avisoCookiesLogin.test.mjs`
 import assert from 'node:assert';
 import { build } from 'esbuild';
@@ -46,14 +55,17 @@ writeFileSync(
     entry,
     `import { createRoot } from 'react-dom/client';
      import Login from '${join(root, 'resources/js/Pages/Auth/Login.jsx')}';
+     import Notificacoes from '${join(root, 'tests/js/fixtures/notificationsPage.jsx')}';
      import CookieConsentBanner from '${join(root, 'resources/js/Components/CookieConsent/CookieConsentBanner.jsx')}';
      window.route = (name) => '/__route__/' + name;
-     createRoot(document.getElementById('app')).render(
-         <>
-             <Login canResetPassword />
-             <CookieConsentBanner />
-         </>
-     );`,
+     const paginas = {
+         '/': () => <><Login canResetPassword /><CookieConsentBanner /></>,
+         '/notificacoes': () => <Notificacoes />,
+         // Uma página comprida sem nada marcado: o aviso não a pode mexer.
+         '/sem-marca': () => <><div style={{ height: '2000px' }}>Conteúdo</div><CookieConsentBanner /></>,
+     };
+     const Pagina = paginas[location.pathname];
+     createRoot(document.getElementById('app')).render(<Pagina />);`,
 );
 
 const bundle = join(dir, 'bundle.js');
@@ -80,7 +92,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8">
 // Por HTTP: sem origem não há `document.cookie`, e é o cookie de consentimento
 // que decide se o aviso aparece.
 const servidor = createServer((req, res) => {
-    if (req.url === '/') {
+    if (['/', '/notificacoes', '/sem-marca'].includes(req.url)) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(html);
         return;
@@ -113,26 +125,53 @@ if (!browser) {
 }
 
 let passed = 0;
+const AVISO = '[role="dialog"][aria-labelledby="cookie-consent-title"]';
+const GAP = 8; // KEEP_ABOVE_GAP do CookieConsentBanner
+
+async function abrir(largura, altura, caminho = '/') {
+    const page = await browser.newPage({ viewport: { width: largura, height: altura } });
+    await page.goto(urlBase + caminho.slice(1), { waitUntil: 'load' });
+    await page.waitForSelector(AVISO);
+    // Assentar: a descida repete-se 300 ms depois de o aviso aparecer.
+    await page.waitForTimeout(500);
+
+    return page;
+}
+
+const scrollY = (page) => page.evaluate(() => Math.round(window.scrollY));
 
 try {
-    // Janelas do cartão (681, 768) e as que a revisão apanhou: 821–880 de
-    // altura (o aviso volta a ser alto fora da janela estreita de 800 px, e um
-    // limiar de CSS acabava em 820), larguras de 640–1023 e telemóvel baixo.
+    // Janelas do cartão (681, 768) e as das duas revisões: 821–880 de altura
+    // (o aviso volta a ser alto fora da janela estreita de 800 px), larguras
+    // de 640–1023, telemóvel e telemóvel deitado (onde formulário e aviso não
+    // cabem juntos).
     const JANELAS = [
         [1366, 681], [1366, 768], [1280, 720], [1440, 800], [1024, 768], [1440, 900], [1920, 900],
-        [1366, 821], [1366, 860], [1280, 850], [1536, 864], [1470, 835], [1512, 860], [1024, 821], [1366, 880],
-        [800, 600], [640, 700], [390, 664], [360, 640],
+        [1366, 821], [1366, 850], [1366, 860], [1280, 850], [1536, 864], [1470, 835], [1512, 860], [1024, 821], [1366, 880],
+        [800, 600], [640, 700], [390, 664], [375, 667], [360, 640],
+        [844, 390], [740, 360], [667, 375], [390, 480],
     ];
 
-    // Mede o bloco do botão: «Esqueci-me…» e «Entrar», centro e cantos.
+    // Mede os campos e o bloco do botão: centro e cantos de cada um.
     const medir = (page) =>
         page.evaluate(() => {
             const aviso = document.querySelector('[role="dialog"][aria-labelledby="cookie-consent-title"]');
+            const form = document.querySelector('form');
             const alvos = {
+                email: document.querySelector('#email'),
+                palavraPasse: document.querySelector('#password'),
                 botao: document.querySelector('button[type="submit"]'),
                 ligacao: [...document.querySelectorAll('a')].find((a) => /Esqueci/.test(a.textContent)),
             };
-            const resultado = { avisoTopo: Math.round(aviso.getBoundingClientRect().top), tapado: [] };
+            const avisoTopo = aviso.getBoundingClientRect().top;
+            const f = form.getBoundingClientRect();
+            const resultado = {
+                avisoTopo: Math.round(avisoTopo),
+                formTopo: Math.round(f.top),
+                formAltura: Math.round(f.height),
+                marcado: form.hasAttribute('data-lf-keep-above-cookies'),
+                tapado: {},
+            };
             for (const [nome, el] of Object.entries(alvos)) {
                 const r = el.getBoundingClientRect();
                 // 6 px para dentro: o botão é uma pílula e o canto geométrico
@@ -143,9 +182,10 @@ try {
                     cimaDir: [r.right - 6, r.top + 6],
                     baixoMeio: [r.left + r.width / 2, r.bottom - 2],
                 };
+                resultado.tapado[nome] = [];
                 for (const [ponto, [x, y]] of Object.entries(pontos)) {
                     const e = document.elementFromPoint(x, y);
-                    if (!e || aviso.contains(e)) resultado.tapado.push(`${nome}/${ponto}`);
+                    if (!e || aviso.contains(e)) resultado.tapado[nome].push(ponto);
                 }
                 resultado[nome] = [Math.round(r.top), Math.round(r.bottom)];
             }
@@ -159,56 +199,143 @@ try {
         // livre por cima de que se possa falar, e é uma escolha explícita do
         // visitante. Mede-se nas janelas de 1024 px de largura ou mais.
         for (const personalizar of largura >= 1024 ? [false, true] : [false]) {
-            const page = await browser.newPage({ viewport: { width: largura, height: altura } });
-            await page.goto(urlBase, { waitUntil: 'load' });
-            await page.waitForSelector('[role="dialog"][aria-labelledby="cookie-consent-title"]');
+            const page = await abrir(largura, altura);
             if (personalizar) {
                 await page.getByRole('button', { name: 'Personalizar' }).click();
+                await page.waitForTimeout(300);
             }
-            // Assentar: o Inertia repõe o scroll a 0 depois da 1.ª pintura.
-            await page.waitForTimeout(500);
 
             const medida = await medir(page);
             const rotulo = `${largura}×${altura}${personalizar ? ' com «Personalizar»' : ''}`;
+            const cabe = medida.formAltura <= medida.avisoTopo - 2 * GAP;
 
-            console.log(`     ${rotulo}: botão ${medida.botao}, aviso ${medida.avisoTopo}`);
-            assert.deepStrictEqual(
-                medida.tapado,
-                [],
-                `a ${rotulo} o elementFromPoint devolve o aviso (ou nada) em: ${medida.tapado.join(', ')}`,
+            console.log(
+                `     ${rotulo}: scrollY ${await scrollY(page)}, email ${medida.email}, botão ${medida.botao}, ` +
+                    `aviso ${medida.avisoTopo}, formulário ${medida.formAltura} px (${cabe ? 'cabe' : 'não cabe'})`,
             );
+            assert.ok(medida.marcado, 'o formulário inteiro leva a marca data-lf-keep-above-cookies');
 
-            passed++;
-            console.log(`  ok - «Entrar» e «Esqueci-me…» livres em repouso a ${rotulo}`);
+            // Os campos nunca saem pelo cimo nem ficam por baixo do aviso.
+            assert.ok(medida.email[0] >= 0, `a ${rotulo} o email saiu pelo cimo (topo ${medida.email[0]})`);
+            assert.deepStrictEqual(medida.tapado.email, [], `a ${rotulo} o email está tapado em: ${medida.tapado.email}`);
+            if (cabe) {
+                for (const nome of ['palavraPasse', 'botao', 'ligacao']) {
+                    assert.deepStrictEqual(medida.tapado[nome], [], `a ${rotulo} ${nome} está tapado em: ${medida.tapado[nome]}`);
+                }
+                passed++;
+                console.log(`  ok - campos, «Entrar» e «Esqueci-me…» livres em repouso a ${rotulo}`);
+            } else {
+                // Não cabe: o topo do formulário fica à vista (no máximo a
+                // GAP px do cimo) e «Entrar» alcança-se a deslizar.
+                assert.ok(medida.formTopo >= 0 && medida.formTopo <= GAP, `a ${rotulo} o topo do formulário devia estar no cimo (veio ${medida.formTopo})`);
+                await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+                const noFundo = await medir(page);
+                assert.deepStrictEqual(noFundo.tapado.botao, [], `a ${rotulo}, no fundo da página, «Entrar» continua tapado: ${noFundo.tapado.botao}`);
+                passed++;
+                console.log(`  ok - a ${rotulo} o email fica à vista e «Entrar» alcança-se a deslizar`);
+            }
             await page.close();
         }
+    }
+
+    // Depois de o visitante deslizar a página é dele: a barra do endereço do
+    // telemóvel (56 px) e uma mudança no conteúdo não a mexem (a ronda 2
+    // levava o /notificacoes de 0 a 153 e de 0 a 97).
+    for (const [caminho, largura, altura] of [['/', 390, 664], ['/', 844, 390], ['/notificacoes', 390, 664]]) {
+        for (const como of ['roda', 'barra']) {
+            const page = await abrir(largura, altura, caminho);
+            assert.ok((await scrollY(page)) > 0, `a ${largura}×${altura} em ${caminho} o aviso devia ter descido a página`);
+            if (como === 'roda') {
+                await page.mouse.move(largura / 2, 30);
+                await page.mouse.wheel(0, -2000);
+            } else {
+                // Barra de deslocamento, âncora: um scroll sem roda nem toque.
+                await page.evaluate(() => window.scrollTo(0, 0));
+            }
+            await page.waitForTimeout(300);
+            assert.strictEqual(await scrollY(page), 0, 'o visitante voltou ao topo');
+            await page.setViewportSize({ width: largura, height: altura - 56 });
+            await page.waitForTimeout(400);
+            assert.strictEqual(await scrollY(page), 0, `a barra do endereço (−56 px) mexeu a página (${caminho}, ${como})`);
+            await page.setViewportSize({ width: largura, height: altura });
+            await page.evaluate(() => {
+                const d = document.createElement('div');
+                d.style.height = '5px';
+                document.querySelector('#app').prepend(d);
+            });
+            await page.waitForTimeout(400);
+            assert.strictEqual(await scrollY(page), 0, `5 px de conteúdo novo mexeram a página (${caminho}, ${como})`);
+            passed++;
+            console.log(`  ok - ${caminho} a ${largura}×${altura}: depois de o visitante deslizar (${como}) nada a mexe`);
+            await page.close();
+        }
+    }
+
+    // Um campo em foco (o teclado do telemóvel encolhe a janela): a página não
+    // se mexe e o campo não sai pelo cimo (a ronda 2 levava o email a −129).
+    for (const [largura, altura, teclado] of [[390, 664, 300], [390, 844, 330], [844, 390, 150]]) {
+        const page = await abrir(largura, altura);
+        await page.focus('#email'); // sem rato: só o foco
+        const antes = await scrollY(page);
+        await page.setViewportSize({ width: largura, height: altura - teclado });
+        await page.waitForTimeout(400);
+        const depois = await scrollY(page);
+        const topo = await page.evaluate(() => Math.round(document.querySelector('#email').getBoundingClientRect().top));
+        assert.ok(depois <= antes, `com o email em foco a página desceu (${antes} → ${depois})`);
+        assert.ok(topo >= 0, `com o email em foco ele saiu pelo cimo (topo ${topo})`);
+        passed++;
+        console.log(`  ok - ${largura}×${altura} com o email em foco e −${teclado} px: scrollY ${antes} → ${depois}, email a ${topo}`);
+        await page.close();
+    }
+
+    // /notificacoes (página real, AuthenticatedLayout real): a 1.ª notificação
+    // fica acima do aviso e recebe o elementFromPoint.
+    for (const [largura, altura] of [[390, 664], [375, 667], [360, 640], [390, 844], [1366, 681], [844, 390]]) {
+        const page = await abrir(largura, altura, '/notificacoes');
+        const m = await page.evaluate((AVISO) => {
+            const linha = document.querySelector('[data-lf-keep-above-cookies]');
+            const aviso = document.querySelector(AVISO);
+            const r = linha.getBoundingClientRect();
+            const livre = (x, y) => linha.contains(document.elementFromPoint(x, y));
+            return {
+                topo: Math.round(r.top),
+                fundo: Math.round(r.bottom),
+                avisoTopo: Math.round(aviso.getBoundingClientRect().top),
+                centro: livre(r.left + r.width / 2, r.top + r.height / 2),
+                cima: livre(r.left + 12, r.top + 6),
+                baixo: livre(r.left + r.width / 2, r.bottom - 3),
+            };
+        }, AVISO);
+        console.log(`     /notificacoes ${largura}×${altura}: scrollY ${await scrollY(page)}, 1.ª ${m.topo}–${m.fundo}, aviso ${m.avisoTopo}`);
+        assert.ok(m.topo >= 0, `a 1.ª notificação saiu pelo cimo (${m.topo})`);
+        assert.ok(m.centro && m.cima && m.baixo, `a ${largura}×${altura} a 1.ª notificação está tapada pelo aviso`);
+        passed++;
+        console.log(`  ok - /notificacoes a ${largura}×${altura}: a 1.ª notificação está acima do aviso`);
+        await page.close();
+    }
+
+    // Sem marca o aviso não mexe na página.
+    for (const [largura, altura] of [[390, 664], [800, 600], [1366, 681]]) {
+        const page = await abrir(largura, altura, '/sem-marca');
+        assert.strictEqual(await scrollY(page), 0, `a ${largura}×${altura} uma página sem marca desceu`);
+        passed++;
+        console.log(`  ok - página sem marca a ${largura}×${altura} fica em scrollY 0`);
+        await page.close();
     }
 
     // Sem aviso a página volta ao seu espaçamento normal: nada de compactação
     // permanente.
     const page = await browser.newPage({ viewport: { width: 1366, height: 681 } });
     await page.goto(urlBase, { waitUntil: 'load' });
-    await page.waitForSelector('[role="dialog"][aria-labelledby="cookie-consent-title"]');
+    await page.waitForSelector(AVISO);
     await page.getByRole('button', { name: 'Rejeitar não essenciais' }).click();
-    await page.waitForSelector('[role="dialog"][aria-labelledby="cookie-consent-title"]', { state: 'detached' });
+    await page.waitForSelector(AVISO, { state: 'detached' });
     const topoSemAviso = await page.evaluate(() => document.querySelector('.lf-login-compact-above-cookies').getBoundingClientRect().top
         + parseFloat(getComputedStyle(document.querySelector('.lf-login-compact-above-cookies')).paddingTop));
     assert.strictEqual(topoSemAviso, 80, `com a escolha feita o recuo de cima volta a 80 px (veio ${topoSemAviso})`);
     passed++;
     console.log('  ok - dispensado o aviso, o recuo de cima volta ao normal');
     await page.close();
-    // /notificacoes: a 1.ª notificação mostrada leva a marca que o aviso usa para
-    // descer a página até ela ficar acima dele (medido em Chrome a 390×664,
-    // 375×667 e 360×640 na aplicação; a página real precisa do layout
-    // autenticado, por isso aqui só se guarda a marca).
-    const fonteNotificacoes = readFileSync(join(root, 'resources/js/Pages/Notifications/Index.jsx'), 'utf8');
-    assert.ok(
-        /notification\.id === firstShownId \? '' : undefined/.test(fonteNotificacoes) &&
-            fonteNotificacoes.split('data-lf-keep-above-cookies').length - 1 === 2,
-        'as notificações por ler e as lidas marcam a 1.ª mostrada com data-lf-keep-above-cookies',
-    );
-    passed++;
-    console.log('  ok - /notificacoes marca a 1.ª notificação mostrada');
 } finally {
     await browser.close();
     servidor.close();
