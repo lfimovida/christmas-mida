@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { router } from '@inertiajs/react';
 import {
     ACCEPT_ALL,
     CONSENT_OPEN_EVENT,
@@ -248,7 +249,11 @@ export default function CookieConsentBanner() {
         // elemento marcado da página anterior se o componente mudou.
         let settle = null;
         let frame = null;
-        let component = null;
+        // A página que já está pintada: o `inertia:navigate` do primeiro
+        // carregamento chega muitas vezes DEPOIS de o aviso aparecer, e não é
+        // uma mudança de página (sem isto o formulário real passava por
+        // «elemento da página anterior» e o login ficava por descer).
+        let component = router.page?.component ?? null;
         const arm = ({ reveal = false, afterPaint = false, stale = null } = {}) => {
             stopped = false;
             settledAt = Date.now() + KEEP_ABOVE_SETTLE_MS;

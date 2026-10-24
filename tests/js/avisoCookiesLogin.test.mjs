@@ -65,6 +65,7 @@ writeFileSync(
      const notificacoes = { data: [{ id: 'n1', read_at: null, created_at: new Date().toISOString(), data: { type: 'policy_payment_at_risk', data: { count: 3 } } }], links: [] };
      function Visitas() {
          const [pagina, setPagina] = useState(new URLSearchParams(location.search).get('de'));
+         window.__INERTIA_PAGE__ = { component: pagina };
          // \`pintura\`: quando o React pinta a página nova depois do evento —
          // 'logo' (tarefa seguinte), 'frame' (depois da 1.ª pintura do browser,
          // antes da 2.ª), 'tarde' (100 ms: depois das duas pinturas) e
@@ -72,7 +73,10 @@ writeFileSync(
          window.__visitar = (componente, pintura = 'logo') => {
              window.scrollTo(0, 0);
              document.dispatchEvent(new CustomEvent('inertia:navigate', { detail: { page: { component: componente } } }));
-             const pintar = () => setPagina(componente);
+             const pintar = () => {
+                 window.__INERTIA_PAGE__ = { component: componente };
+                 setPagina(componente);
+             };
              if (pintura === 'frame') requestAnimationFrame(pintar);
              else if (pintura === 'tarde') setTimeout(pintar, 100);
              else if (pintura === 'muito-tarde') setTimeout(pintar, 400);
@@ -375,6 +379,28 @@ try {
             assert.ok((await scrollY(page)) > 0, `de volta a ${de} a ${largura}×${altura} o aviso devia descer outra vez`);
             passed++;
             console.log(`  ok - ${de} → página inicial a ${largura}×${altura} (pintura ${pintura}) fica em scrollY 0, e de volta desce`);
+            await page.close();
+        }
+    }
+
+    // O 1.º carregamento: o Inertia repõe o scroll a 0 e dispara
+    // inertia:navigate para a página que JÁ está pintada, muitas vezes depois
+    // de o aviso aparecer. Não é uma mudança de página: o formulário tem de
+    // descer na mesma (medido na ronda 5: sem isto o login a 390×664 ficava em
+    // 0 em 3 de 4 carregamentos).
+    for (const de of ['Auth/Login', 'Notifications/Index']) {
+        for (const [largura, altura] of [[390, 664], [844, 390]]) {
+            const page = await browser.newPage({ viewport: { width: largura, height: altura } });
+            await page.goto(`${urlBase}visitas?de=${de}`, { waitUntil: 'load' });
+            await page.waitForSelector(AVISO);
+            await page.evaluate((de) => {
+                window.scrollTo(0, 0);
+                document.dispatchEvent(new CustomEvent('inertia:navigate', { detail: { page: { component: de } } }));
+            }, de);
+            await page.waitForTimeout(600);
+            assert.ok((await scrollY(page)) > 0, `${de} a ${largura}×${altura}: o navigate do 1.º carregamento deixou a página por descer`);
+            passed++;
+            console.log(`  ok - ${de} a ${largura}×${altura}: o navigate do 1.º carregamento não impede a descida`);
             await page.close();
         }
     }

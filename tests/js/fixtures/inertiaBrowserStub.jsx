@@ -16,6 +16,11 @@ export const router = {
     on() {
         return () => {};
     },
+    // LF-100354 — a página que o «Inertia» tem pintada (o aviso de cookies
+    // lê o componente). Quem não a define fica com undefined, como antes.
+    get page() {
+        return window.__INERTIA_PAGE__;
+    },
 };
 export const usePage = () => ({ props: window.__PAGE_PROPS__ || {}, url: location.pathname });
 export const Head = () => null;
