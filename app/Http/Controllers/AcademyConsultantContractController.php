@@ -6,6 +6,7 @@ use App\Models\AcademyConsultantContract;
 use App\Models\AcademyTrainee;
 use App\Services\Academy\AcademyConsultantContractService;
 use App\Support\ConsultantContractAccess;
+use App\Support\PortugueseIds;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -90,7 +91,17 @@ class AcademyConsultantContractController extends Controller
             $contract->loadMissing(['validator:id,name', 'rejecter:id,name']);
         }
 
+        // LF-1509 — antes da minuta, o formando confirma os dados quando falta
+        // algum ou algum foi lido do Cartão de Cidadão. A leitura do CC (se
+        // ligada) corre aqui, uma vez por contrato, e só preenche o que falta.
+        $confirmation = null;
+        if (!$readOnly && $this->service->needsConfirmation($contract, $trainee)) {
+            $this->service->prefillFromCitizenCard($trainee, $contract);
+            $confirmation = $this->service->confirmationForm($trainee, $contract);
+        }
+
         return Inertia::render('Academy/Trainee/Contract', [
+            'confirmation' => $confirmation,
             'trainee' => $trainee ? [
                 'id' => $trainee->id,
                 'status' => $trainee->status,
@@ -122,7 +133,92 @@ class AcademyConsultantContractController extends Controller
             abort(404);
         }
 
+        // LF-1509 — a minuta só sai depois de o formando confirmar os dados.
+        if ($kind === AcademyConsultantContractService::KIND_MINUTA && !$readOnly
+            && $this->service->needsConfirmation($contract, $access[0])) {
+            return redirect()->route('academy.trainee.contract')
+                ->withErrors(['error' => 'Antes de descarregar a minuta, confirme os seus dados no formulário desta página.']);
+        }
+
         return $this->service->fileResponse($contract, $kind);
+    }
+
+    /**
+     * LF-1509 — o formando confirma ou completa os dados da minuta. Só os SEUS:
+     * o formando e o contrato vêm da sessão (ownContract), nunca do pedido.
+     */
+    public function confirmData(Request $request)
+    {
+        [$trainee, $contract] = $this->ownContract();
+        if (!$contract || !$trainee) {
+            abort(404, 'Ainda não há contrato disponível.');
+        }
+
+        if (!$this->service->needsConfirmation($contract, $trainee)) {
+            return redirect()->route('academy.trainee.contract')
+                ->withErrors(['error' => 'Os dados deste contrato já não podem ser alterados aqui. Fale com a Academia se algum estiver errado.']);
+        }
+
+        $trainee->loadMissing('user');
+        $ibanEditable = trim((string) $trainee->user?->iban) === '';
+
+        $request->merge([
+            'nif' => preg_replace('/\s+/', '', (string) $request->input('nif')),
+            'iban' => strtoupper(preg_replace('/\s+/', '', (string) $request->input('iban'))),
+        ]);
+
+        $validated = $request->validate([
+            'nome_completo' => 'required|string|max:150',
+            'data_nascimento' => 'required|date_format:Y-m-d|before:today',
+            'nif' => ['required', 'string', function ($attribute, $value, $fail) {
+                if (PortugueseIds::nif($value) === null) {
+                    $fail('O NIF não é válido. Confirme os 9 algarismos.');
+                }
+            }],
+            'numero_cc' => ['required', 'string', 'max:20', 'regex:/^[0-9A-Za-z][0-9A-Za-z \-]{5,19}$/'],
+            'validade_cc' => 'required|date_format:Y-m-d|after:today',
+            'morada' => 'required|string|max:255',
+            'codigo_postal' => ['required', 'regex:/^\d{4}-\d{3}$/'],
+            'localidade' => 'required|string|max:100',
+            'email' => 'required|email|max:255',
+            'telemovel' => ['required', 'string', 'max:20', 'regex:/^\+?[0-9 ]{9,19}$/'],
+            'iban' => $ibanEditable ? ['required', 'regex:/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/'] : ['nullable'],
+        ], [
+            'nome_completo.required' => 'Indique o nome completo.',
+            'data_nascimento.required' => 'Indique a data de nascimento.',
+            'data_nascimento.before' => 'A data de nascimento tem de ser anterior a hoje.',
+            'data_nascimento.date_format' => 'Indique a data de nascimento.',
+            'nif.required' => 'Indique o NIF.',
+            'numero_cc.required' => 'Indique o n.º do Cartão de Cidadão.',
+            'numero_cc.regex' => 'O n.º do Cartão de Cidadão tem um formato inválido.',
+            'numero_cc.max' => 'O n.º do Cartão de Cidadão tem um formato inválido.',
+            'validade_cc.required' => 'Indique a validade do Cartão de Cidadão.',
+            'validade_cc.date_format' => 'Indique a validade do Cartão de Cidadão.',
+            'validade_cc.after' => 'O Cartão de Cidadão tem de estar dentro da validade.',
+            'morada.required' => 'Indique a morada.',
+            'codigo_postal.required' => 'Indique o código postal.',
+            'codigo_postal.regex' => 'O código postal tem de ter o formato 0000-000.',
+            'localidade.required' => 'Indique a localidade.',
+            'email.required' => 'Indique o email.',
+            'email.email' => 'O email não é válido.',
+            'telemovel.required' => 'Indique o telemóvel.',
+            'telemovel.regex' => 'O telemóvel não é válido.',
+            'iban.required' => 'Indique o IBAN.',
+            'iban.regex' => 'O IBAN não é válido.',
+        ]);
+
+        $validated['nif'] = PortugueseIds::nif($validated['nif']);
+        // Um n.º de CC com o formato e o dígito de controlo certos fica como vem impresso.
+        $validated['numero_cc'] = PortugueseIds::citizenCardNumber($validated['numero_cc']) ?? trim($validated['numero_cc']);
+        $validated = array_map(fn ($v) => is_string($v) ? trim($v) : $v, $validated);
+        if (!$ibanEditable) {
+            unset($validated['iban']);
+        }
+
+        $this->service->confirmData($trainee, $contract, $validated);
+
+        return redirect()->route('academy.trainee.contract')
+            ->with('success', 'Dados confirmados. A minuta foi atualizada e já a pode descarregar.');
     }
 
     public function submit(Request $request)
