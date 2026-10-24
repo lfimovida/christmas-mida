@@ -264,7 +264,9 @@ class AcademyConsultantContractService
         $c = $trainee->candidate;
         $u = $trainee->user;
 
-        $birth = $c?->data_nascimento ?? $u?->birth_date;
+        // A candidatura ganha quando tem valor; um valor só com espaços conta
+        // como em falta e cai para o utilizador (só campos que existem nos dois).
+        $birth = $c?->data_nascimento ?: $u?->birth_date;
         if ($birth && !$birth instanceof Carbon) {
             try {
                 $birth = Carbon::parse($birth);
@@ -276,21 +278,37 @@ class AcademyConsultantContractService
         $ccValidity = $c?->validade_cc;
         $codigoPostal = trim((string) ($c?->codigo_postal ?? ''));
         $localidade = trim((string) ($c?->localidade ?? ''));
+        $issued = now()->locale('pt_PT');
 
         return [
-            'nome' => $c?->nome_completo ?: ($u?->name ?? ''),
+            'nome' => $this->firstFilled($c?->nome_completo, $u?->name),
             'data_nascimento' => $birth?->format('d/m/Y') ?? '',
-            'nif' => $c?->nif ?: ($u?->taxpayer_number ?? ''),
-            'numero_cc' => $c?->numero_cc ?? '',
+            'nif' => $this->firstFilled($c?->nif, $u?->taxpayer_number),
+            'numero_cc' => $this->firstFilled($c?->numero_cc),
             'validade_cc' => $ccValidity?->format('d/m/Y') ?? '',
-            'morada' => $c?->morada ?: ($u?->morada ?? ''),
+            'morada' => $this->firstFilled($c?->morada, $u?->morada),
             'codigo_postal_localidade' => trim($codigoPostal . ' ' . $localidade),
-            'email' => $c?->email ?: ($u?->email ?? ''),
-            'telemovel' => $c?->telemovel ?: ($c?->contacto ?: ($u?->phone_number ?? '')),
-            'iban' => $u?->iban ?? '',
-            'cargo' => $c?->cargo_pretendido ?: 'Consultor',
-            'data_emissao' => now()->format('d/m/Y'),
+            'email' => $this->firstFilled($c?->email, $u?->email),
+            'telemovel' => $this->firstFilled($c?->telemovel, $c?->contacto, $u?->phone_number),
+            'iban' => $this->firstFilled($u?->iban),
+            'cargo' => $this->firstFilled($c?->cargo_pretendido) ?: 'Consultor',
+            'data_emissao' => $issued->format('d/m/Y'),
+            'data_emissao_extenso' => $issued->isoFormat('D [de] MMMM [de] YYYY'),
+            'local_celebracao' => trim((string) config('academy.contract_place', '')),
         ];
+    }
+
+    /** O primeiro valor não vazio (depois de aparar), ou '' — nunca null. */
+    private function firstFilled(mixed ...$values): string
+    {
+        foreach ($values as $value) {
+            $value = trim((string) $value);
+            if ($value !== '') {
+                return $value;
+            }
+        }
+
+        return '';
     }
 
     // ------------------------------------------------------------------
