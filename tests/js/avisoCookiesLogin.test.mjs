@@ -115,47 +115,73 @@ if (!browser) {
 let passed = 0;
 
 try {
-    for (const altura of [681, 768]) {
-        const page = await browser.newPage({ viewport: { width: 1366, height: altura } });
-        await page.goto(urlBase, { waitUntil: 'load' });
-        await page.waitForSelector('[role="dialog"][aria-labelledby="cookie-consent-title"]');
-        await page.waitForTimeout(150);
+    // Janelas do cartão (681, 768) e as que a revisão apanhou: 821–880 de
+    // altura (o aviso volta a ser alto fora da janela estreita de 800 px, e um
+    // limiar de CSS acabava em 820), larguras de 640–1023 e telemóvel baixo.
+    const JANELAS = [
+        [1366, 681], [1366, 768], [1280, 720], [1440, 800], [1024, 768], [1440, 900], [1920, 900],
+        [1366, 821], [1366, 860], [1280, 850], [1536, 864], [1470, 835], [1512, 860], [1024, 821], [1366, 880],
+        [800, 600], [640, 700], [390, 664], [360, 640],
+    ];
 
-        const medida = await page.evaluate(() => {
-            const botao = document.querySelector('button[type="submit"]');
+    // Mede o bloco do botão: «Esqueci-me…» e «Entrar», centro e cantos.
+    const medir = (page) =>
+        page.evaluate(() => {
             const aviso = document.querySelector('[role="dialog"][aria-labelledby="cookie-consent-title"]');
-            const r = botao.getBoundingClientRect();
-            // 6 px para dentro: o botão é uma pílula e o canto geométrico
-            // exacto cai fora da forma, no fundo da página.
-            const pontos = {
-                centro: [r.left + r.width / 2, r.top + r.height / 2],
-                cimaEsq: [r.left + 6, r.top + 6],
-                baixoEsq: [r.left + 6, r.bottom - 6],
-                baixoMeio: [r.left + r.width / 2, r.bottom - 2],
+            const alvos = {
+                botao: document.querySelector('button[type="submit"]'),
+                ligacao: [...document.querySelectorAll('a')].find((a) => /Esqueci/.test(a.textContent)),
             };
-            const tapado = {};
-            for (const [nome, [x, y]] of Object.entries(pontos)) {
-                const e = document.elementFromPoint(x, y);
-                tapado[nome] = !e || aviso.contains(e);
+            const resultado = { avisoTopo: Math.round(aviso.getBoundingClientRect().top), tapado: [] };
+            for (const [nome, el] of Object.entries(alvos)) {
+                const r = el.getBoundingClientRect();
+                // 6 px para dentro: o botão é uma pílula e o canto geométrico
+                // exacto cai fora da forma, no fundo da página.
+                const pontos = {
+                    centro: [r.left + r.width / 2, r.top + r.height / 2],
+                    cimaEsq: [r.left + 6, r.top + 6],
+                    cimaDir: [r.right - 6, r.top + 6],
+                    baixoMeio: [r.left + r.width / 2, r.bottom - 2],
+                };
+                for (const [ponto, [x, y]] of Object.entries(pontos)) {
+                    const e = document.elementFromPoint(x, y);
+                    if (!e || aviso.contains(e)) resultado.tapado.push(`${nome}/${ponto}`);
+                }
+                resultado[nome] = [Math.round(r.top), Math.round(r.bottom)];
             }
 
-            return { topo: Math.round(r.top), fundo: Math.round(r.bottom), avisoTopo: Math.round(aviso.getBoundingClientRect().top), tapado };
+            return resultado;
         });
 
-        console.log(`     ${altura} px: botão ${medida.topo}–${medida.fundo}, aviso ${medida.avisoTopo}`);
+    for (const [largura, altura] of JANELAS) {
+        // «Personalizar» abre as categorias e o aviso chega a ocupar quase a
+        // janela toda (a 800×600 o topo dele fica a 32 px, a 640×700 a 65 px): aí não há faixa
+        // livre por cima de que se possa falar, e é uma escolha explícita do
+        // visitante. Mede-se nas janelas de 1024 px de largura ou mais.
+        for (const personalizar of largura >= 1024 ? [false, true] : [false]) {
+            const page = await browser.newPage({ viewport: { width: largura, height: altura } });
+            await page.goto(urlBase, { waitUntil: 'load' });
+            await page.waitForSelector('[role="dialog"][aria-labelledby="cookie-consent-title"]');
+            if (personalizar) {
+                await page.getByRole('button', { name: 'Personalizar' }).click();
+            }
+            // Assentar: o Inertia repõe o scroll a 0 depois da 1.ª pintura.
+            await page.waitForTimeout(500);
 
-        assert.ok(medida.topo >= 0, `a ${altura} px o botão começa fora do ecrã (${medida.topo})`);
-        assert.ok(
-            medida.fundo <= medida.avisoTopo,
-            `a ${altura} px o botão (${medida.topo}–${medida.fundo}) acaba por baixo do topo do aviso (${medida.avisoTopo})`,
-        );
-        for (const [nome, tapado] of Object.entries(medida.tapado)) {
-            assert.ok(!tapado, `a ${altura} px o ponto «${nome}» do botão devolve o aviso (ou nada) no elementFromPoint`);
+            const medida = await medir(page);
+            const rotulo = `${largura}×${altura}${personalizar ? ' com «Personalizar»' : ''}`;
+
+            console.log(`     ${rotulo}: botão ${medida.botao}, aviso ${medida.avisoTopo}`);
+            assert.deepStrictEqual(
+                medida.tapado,
+                [],
+                `a ${rotulo} o elementFromPoint devolve o aviso (ou nada) em: ${medida.tapado.join(', ')}`,
+            );
+
+            passed++;
+            console.log(`  ok - «Entrar» e «Esqueci-me…» livres em repouso a ${rotulo}`);
+            await page.close();
         }
-
-        passed++;
-        console.log(`  ok - botão «Entrar» livre em repouso a 1366×${altura}`);
-        await page.close();
     }
 
     // Sem aviso a página volta ao seu espaçamento normal: nada de compactação
@@ -171,6 +197,18 @@ try {
     passed++;
     console.log('  ok - dispensado o aviso, o recuo de cima volta ao normal');
     await page.close();
+    // /notificacoes: a 1.ª notificação mostrada leva a marca que o aviso usa para
+    // descer a página até ela ficar acima dele (medido em Chrome a 390×664,
+    // 375×667 e 360×640 na aplicação; a página real precisa do layout
+    // autenticado, por isso aqui só se guarda a marca).
+    const fonteNotificacoes = readFileSync(join(root, 'resources/js/Pages/Notifications/Index.jsx'), 'utf8');
+    assert.ok(
+        /notification\.id === firstShownId \? '' : undefined/.test(fonteNotificacoes) &&
+            fonteNotificacoes.split('data-lf-keep-above-cookies').length - 1 === 2,
+        'as notificações por ler e as lidas marcam a 1.ª mostrada com data-lf-keep-above-cookies',
+    );
+    passed++;
+    console.log('  ok - /notificacoes marca a 1.ª notificação mostrada');
 } finally {
     await browser.close();
     servidor.close();

@@ -77,7 +77,7 @@ export default function Login({ status, canResetPassword }) {
                         />
                     </div>
 
-                    <div className="flex-col mt-8">
+                    <div data-lf-keep-above-cookies className="flex-col mt-8">
                         <label className="flex items-center justify-center">
                             <Checkbox
                                 name="remember"

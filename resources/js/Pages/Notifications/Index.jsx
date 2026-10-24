@@ -634,6 +634,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
     // Separate unread and read notifications for better visual organization
     const unreadNotifications = notifications.data?.filter(n => !n.read_at) || [];
     const readNotifications = notifications.data?.filter(n => n.read_at) || [];
+    // LF-100354 — a 1.ª notificação mostrada (as por ler vêm primeiro) não pode
+    // ficar por baixo do aviso de cookies em repouso (CookieConsentBanner).
+    const firstShownId = (unreadNotifications[0] ?? readNotifications[0])?.id;
     const hasBothTypes = unreadNotifications.length > 0 && readNotifications.length > 0;
 
     return (
@@ -688,6 +691,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                         <div
                                             key={notification.id}
                                             id={`notification-${notification.id}`}
+                                            data-lf-keep-above-cookies={notification.id === firstShownId ? '' : undefined}
                                             onClick={() => handleNotificationClick(notification)}
                                             className={`p-6 transition-all duration-200 cursor-pointer border-l-4 ${
                                                 notification.id === highlightId ? 'ring-2 ring-inset ring-primary ' : ''
@@ -750,6 +754,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                         <div
                                             key={notification.id}
                                             id={`notification-${notification.id}`}
+                                            data-lf-keep-above-cookies={notification.id === firstShownId ? '' : undefined}
                                             onClick={() => handleNotificationClick(notification)}
                                             className={`p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-neutral-50 hover:border-neutral-100${
                                                 notification.id === highlightId ? ' ring-2 ring-inset ring-primary' : ''

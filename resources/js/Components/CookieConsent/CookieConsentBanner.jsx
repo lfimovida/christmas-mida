@@ -66,6 +66,18 @@ const COMPACT_WIDE_SHORT_ACTIONS =
 /** Na mesma forma compacta o texto passa a `text-sm` (o tamanho que já tem no telemóvel), para a linha caber ao lado dos botões inteiros. */
 const COMPACT_WIDE_SHORT_TEXT = '[@media(min-width:1024px)_and_(max-height:800px)]:text-sm';
 const NOTICE_HEIGHT_VAR = '--lf-cookie-notice-height';
+
+/**
+ * LF-100354 — marca a acção (ou o conteúdo) que não pode ficar por baixo do
+ * aviso em repouso: o bloco do botão «Entrar», a 1.ª notificação. A reserva de
+ * espaço acima só dá ao documento a folga para descer; quem decide se o
+ * visitante tem de descer é a altura REAL do aviso contra a altura REAL da
+ * janela, que nenhum limiar fixo de CSS acompanha (o aviso muda de altura com
+ * a largura e com «Personalizar»). Por isso, enquanto o aviso está à vista, a
+ * página desce o mínimo para o elemento marcado ficar acima dele.
+ */
+const KEEP_ABOVE_SELECTOR = '[data-lf-keep-above-cookies]';
+const KEEP_ABOVE_GAP = 8;
 /**
  * LF-100418 (resto da LF-100327) — no telemóvel (< 640 px) o aviso media ~377
  * px a 390×844 e tapava a 1.ª notificação de /notificacoes, mesmo com o herói
@@ -171,7 +183,38 @@ export default function CookieConsentBanner() {
             root.classList.add(NOTICE_OPEN_CLASS);
         };
 
-        publish();
+        // Desce o mínimo para o elemento marcado ficar acima do aviso. Nunca
+        // sobe a página, e nunca desce mais do que o elemento tem acima do
+        // seu topo (um elemento mais alto que a faixa livre fica com o topo à
+        // vista).
+        const keepAbove = () => {
+            const panel = panelRef.current;
+            const target = document.querySelector(KEEP_ABOVE_SELECTOR);
+
+            if (!panel || !target) {
+                return;
+            }
+
+            const limit = panel.getBoundingClientRect().top - KEEP_ABOVE_GAP;
+            const rect = target.getBoundingClientRect();
+            const delta = Math.min(rect.bottom - limit, rect.top);
+
+            if (delta > 0) {
+                window.scrollBy({ top: delta, behavior: 'instant' });
+            }
+        };
+
+        const publishAndKeep = () => {
+            publish();
+            keepAbove();
+        };
+
+        publishAndKeep();
+
+        // O Inertia repõe o scroll a 0 depois da primeira pintura da página, e
+        // isso desfazia a descida acabada de fazer (medido: scrollY 153 → 0 a
+        // 800×600). Repete-se uma vez, depois de a página assentar.
+        const settle = window.setTimeout(keepAbove, 300);
 
         // The height is not a constant: the text wraps differently with the
         // width, and "Personalizar" adds the category list. Measure, never
@@ -179,19 +222,23 @@ export default function CookieConsentBanner() {
         const observer =
             typeof ResizeObserver === 'undefined'
                 ? null
-                : new ResizeObserver(publish);
+                : new ResizeObserver(publishAndKeep);
 
         if (observer && panelRef.current) {
             observer.observe(panelRef.current);
+            // O conteúdo também muda (uma mensagem de erro empurra o botão
+            // para baixo) e o aviso não se mexe: observa-se o corpo.
+            observer.observe(document.body);
         }
 
         // Fallback for browsers without ResizeObserver, where a width change
         // is the common reason the height moves.
-        window.addEventListener('resize', publish);
+        window.addEventListener('resize', publishAndKeep);
 
         return () => {
+            window.clearTimeout(settle);
             observer?.disconnect();
-            window.removeEventListener('resize', publish);
+            window.removeEventListener('resize', publishAndKeep);
             clear();
         };
     }, [visible]);
