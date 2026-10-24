@@ -716,10 +716,12 @@ class HouseController extends Controller
                 $updates[$key] = $change['new'];
             }
             $house->update($updates);
+            // LF-100365: o `is_active` das pendentes (ex.: o agente pediu para
+            // desactivar) já foi aplicado acima; não se força a casa de volta
+            // para o ar. Só a aprovação de uma casa nova a activa.
             $house->update([
                 'pending_changes' => null,
                 'status' => 'approved',
-                'is_active' => true
             ]);
         } else {
             // Approve new house
