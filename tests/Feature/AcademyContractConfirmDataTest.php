@@ -448,6 +448,15 @@ class AcademyContractConfirmDataTest extends TestCase
             ->assertSessionHasNoErrors();
     }
 
+    public function test_a_blank_email_alone_does_not_ask_for_a_form_that_cannot_fix_it(): void
+    {
+        $t = $this->trainee(['email' => ''], ['email' => '']);
+        $this->contract($t);
+
+        $this->assertNotContains('email', $this->service()->missingContractFields($t));
+        $this->assertNull($this->props($t->user)['confirmation'], 'o email não se escreve no formulário: não o pede');
+    }
+
     public function test_the_reader_makes_one_short_attempt_without_waiting_out_a_429(): void
     {
         config(['services.mida.provider' => 'azure', 'services.mida.azure' => [
@@ -524,7 +533,8 @@ class AcademyContractConfirmDataTest extends TestCase
         $this->ccPhoto($t);
         $contract = $this->contract($t);
         // Outro pedido já marcou a leitura; este ainda tem o contrato antigo em memória.
-        AcademyConsultantContract::whereKey($contract->id)->update(['cc_read_at' => now()]);
+        // (Um minuto antes: o MySQL não conta como alterada uma linha que fica igual.)
+        AcademyConsultantContract::whereKey($contract->id)->update(['cc_read_at' => now()->subMinute()]);
 
         $this->service()->prefillFromCitizenCard($t, $contract);
 
