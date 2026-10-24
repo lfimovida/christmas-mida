@@ -261,7 +261,9 @@ export default function CookieConsentBanner() {
                 keepAbove(reveal);
             }
             window.clearTimeout(settle);
-            settle = window.setTimeout(() => keepAbove(reveal), KEEP_ABOVE_SETTLE_MS);
+            // A repetição também ignora o elemento da página anterior: se o React
+            // ainda não pintou a página nova ao fim de 300 ms, não se mede a velha.
+            settle = window.setTimeout(() => keepAbove(reveal, stale), KEEP_ABOVE_SETTLE_MS);
         };
         const armOnPage = (event) => {
             const next = event.detail?.page?.component ?? null;

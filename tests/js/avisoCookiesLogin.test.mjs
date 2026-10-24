@@ -65,10 +65,18 @@ writeFileSync(
      const notificacoes = { data: [{ id: 'n1', read_at: null, created_at: new Date().toISOString(), data: { type: 'policy_payment_at_risk', data: { count: 3 } } }], links: [] };
      function Visitas() {
          const [pagina, setPagina] = useState(new URLSearchParams(location.search).get('de'));
-         window.__visitar = (componente) => {
+         // \`pintura\`: quando o React pinta a página nova depois do evento —
+         // 'logo' (tarefa seguinte), 'frame' (depois da 1.ª pintura do browser,
+         // antes da 2.ª), 'tarde' (100 ms: depois das duas pinturas) e
+         // 'muito-tarde' (400 ms: depois da repetição dos 300 ms).
+         window.__visitar = (componente, pintura = 'logo') => {
              window.scrollTo(0, 0);
              document.dispatchEvent(new CustomEvent('inertia:navigate', { detail: { page: { component: componente } } }));
-             setPagina(componente);
+             const pintar = () => setPagina(componente);
+             if (pintura === 'frame') requestAnimationFrame(pintar);
+             else if (pintura === 'tarde') setTimeout(pintar, 100);
+             else if (pintura === 'muito-tarde') setTimeout(pintar, 400);
+             else pintar();
          };
          return (
              <>
@@ -347,6 +355,10 @@ try {
     // com sucesso → /pagina-inicial, /notificacoes → /pagina-inicial): a
     // página nova nasce em scrollY 0 (a ronda 3 descia-a 209 px a 390×664 a
     // medir o formulário que se estava a deixar).
+    // A pintura chega em alturas diferentes: com ela depois da 1.ª pintura do
+    // browser, uma só espera de um frame mede a página velha; com ela depois
+    // das duas (ou dos 300 ms), só o teste do elemento antigo a salva.
+    for (const pintura of ['logo', 'frame', 'tarde', 'muito-tarde'])
     for (const de of ['Auth/Login', 'Notifications/Index']) {
         for (const [largura, altura] of [[390, 664], [800, 600], [844, 390]]) {
             const page = await browser.newPage({ viewport: { width: largura, height: altura } });
@@ -354,15 +366,15 @@ try {
             await page.waitForSelector(AVISO);
             await page.waitForTimeout(500);
             assert.ok((await scrollY(page)) > 0, `a ${largura}×${altura} ${de} devia ter descido (âncora)`);
-            await page.evaluate(() => window.__visitar('Homepage'));
-            await page.waitForTimeout(500);
-            assert.strictEqual(await scrollY(page), 0, `${de} → página inicial a ${largura}×${altura} nasceu descida`);
+            await page.evaluate((pintura) => window.__visitar('Homepage', pintura), pintura);
+            await page.waitForTimeout(700);
+            assert.strictEqual(await scrollY(page), 0, `${de} → página inicial a ${largura}×${altura} (pintura ${pintura}) nasceu descida`);
             // E de volta a uma página marcada: desce outra vez.
             await page.evaluate((de) => window.__visitar(de), de);
             await page.waitForTimeout(500);
             assert.ok((await scrollY(page)) > 0, `de volta a ${de} a ${largura}×${altura} o aviso devia descer outra vez`);
             passed++;
-            console.log(`  ok - ${de} → página inicial a ${largura}×${altura} fica em scrollY 0, e de volta desce`);
+            console.log(`  ok - ${de} → página inicial a ${largura}×${altura} (pintura ${pintura}) fica em scrollY 0, e de volta desce`);
             await page.close();
         }
     }
