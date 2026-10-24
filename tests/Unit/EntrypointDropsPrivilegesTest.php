@@ -35,6 +35,13 @@ class EntrypointDropsPrivilegesTest extends TestCase
         );
     }
 
+    /** O setpriv mantém o ambiente: o HOME do root (/root) não é gravável pelo www-data. */
+    public function test_home_points_somewhere_www_data_can_write(): void
+    {
+        $this->assertSame('/tmp', self::homeAfter(['php', 'artisan', 'schedule:work']));
+        $this->assertSame('/root', self::homeAfter(['apache2-foreground']));
+    }
+
     /** O apache tem de arrancar como root (porta 80); desce sozinho para www-data. */
     public function test_apache_keeps_starting_as_root(): void
     {
@@ -63,21 +70,32 @@ class EntrypointDropsPrivilegesTest extends TestCase
 
         $this->assertNotFalse($drop, 'O bloco que desce para www-data desapareceu do entrypoint.sh.');
         $this->assertGreaterThan($chown, $drop, 'A descida de privilégios tem de vir depois do último chown.');
-        $this->assertSame('exec "$@"', $lines[$drop + 3], 'Entre a descida e o `exec "$@"` não pode haver mais nada.');
+        $this->assertSame('exec "$@"', $lines[$drop + 4], 'Entre a descida e o `exec "$@"` não pode haver mais nada.');
     }
 
     /** @return list<string> */
     private static function finalCommand(array $args, string $uid = '0'): array
     {
+        return explode("\n", rtrim(self::runBlock($args, $uid, "printf '%s\\n' \"\$@\""), "\n"));
+    }
+
+    /** Corre o bloco do entrypoint.sh e depois $probe, no mesmo bash. */
+    private static function runBlock(array $args, string $uid, string $probe): string
+    {
         $source = file_get_contents(self::entrypoint());
         preg_match('/^# >>> drop-privileges\n(.*?)^# <<< drop-privileges$/ms', $source, $m);
         self::assertNotEmpty($m, 'Os marcadores «# >>> drop-privileges» / «# <<< drop-privileges» desapareceram do entrypoint.sh.');
 
-        $script = "id() { echo {$uid}; }\n".$m[1]."printf '%s\\n' \"\$@\"\n";
-        $process = new Process(['bash', '-c', $script, 'entrypoint', ...$args]);
+        $script = "id() { echo {$uid}; }\n".$m[1].$probe."\n";
+        $process = new Process(['bash', '-c', $script, 'entrypoint', ...$args], env: ['HOME' => '/root']);
         $process->mustRun();
 
-        return explode("\n", rtrim($process->getOutput(), "\n"));
+        return $process->getOutput();
+    }
+
+    private static function homeAfter(array $args): string
+    {
+        return trim(self::runBlock($args, '0', 'printf \'%s\' "$HOME"'));
     }
 
     private static function entrypoint(): string

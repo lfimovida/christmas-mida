@@ -192,8 +192,12 @@ chown -R www-data:www-data storage bootstrap/cache
 # chown: «File must be readable» (500), or a silent 404 when the directory is
 # root's too. setpriv (util-linux, always in the base image) exec()s in place —
 # no extra process between tini and the scheduler, so signals still arrive.
+# It keeps the environment, HOME included, and www-data cannot write /root
+# (psysh/tinker died on /root/.config/psysh when tried); its passwd home
+# /var/www belongs to root, so point HOME at /tmp instead.
 # >>> drop-privileges
 if [ "$(id -u)" = "0" ] && [ "${1:-}" != "apache2-foreground" ]; then
+    export HOME=/tmp
     set -- setpriv --reuid=www-data --regid=www-data --init-groups -- "$@"
 fi
 # <<< drop-privileges
