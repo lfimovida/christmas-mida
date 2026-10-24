@@ -653,6 +653,16 @@ class LeadController extends Controller
         $role = $this->currentRole($user);
         $lead = $this->findOwnedLead((int) $id, $user, $role);
 
+        // LF-100376: a lead de um processo «Recusado RGPD» foi expurgada pela
+        // retirada (RgpdConsentWithdrawalService::anonymiseOriginatingLeads).
+        // Editá-la voltava a escrever o nome, o email e o telefone da pessoa que
+        // pediu para ser esquecida — e o dedupe da captura voltava a colar-lhe a
+        // próxima lead. Mesma tranca do processo (canEditProposal). As notas
+        // internas (addNote) continuam, como no processo (LF-100472).
+        if ($lead->proposal_id && $lead->proposal?->rgpdRefusedWriteRefusal() !== null) {
+            abort(403, 'O titular retirou o consentimento RGPD (Recusado RGPD): os dados desta lead foram expurgados e já não podem ser editados.', ['X-Refusal-Reason' => '1']);
+        }
+
         $request->merge(['email' => $request->email ? Str::lower($request->email) : null]);
 
         $validated = $request->validate([
