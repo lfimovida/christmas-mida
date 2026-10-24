@@ -23,7 +23,7 @@ export default function Login({ status, canResetPassword }) {
         <LoginLayout>
             <Head title="Iniciar sessão" />
 
-            <h1 className="flex flex-col items-center space-y-2 sm:mt-20 mt-10">
+            <h1 className="lf-login-compact-title flex flex-col items-center space-y-2 sm:mt-20 mt-10">
                 <span className="sm:text-5xl text-3xl font-black uppercase text-white">
                     Olá,
                 </span>

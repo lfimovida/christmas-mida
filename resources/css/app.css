@@ -263,6 +263,30 @@ html.lf-cookie-notice-open .min-h-screen {
     }
 }
 
+/* LF-100354 — a página de início de sessão não é curta: o botão «Entrar» fica
+   em 640–686 px e o documento passa os 681 px de uma janela de portátil, por
+   isso o `min-h-screen` encolhido da regra de cima não o sobe (o conteúdo é
+   que manda na altura) e em repouso o botão nascia por baixo do aviso (a
+   572 px) e meio fora do ecrã. Descer resolvia, mas um clique sem descer caía
+   no aviso. Enquanto o aviso está aberto, e só em janelas baixas e largas
+   (de 640 px para cima; no telemóvel o aviso é demasiado alto para qualquer
+   compactação chegar, e aí desce-se), a página tira ao topo o que a
+   decoração gasta: o recuo de cima, o logótipo e o intervalo antes do título.
+   Cerca de 130 px — chega para o botão ficar acima do aviso (109 px a 1366). */
+@media (min-width: 640px) and (max-height: 820px) {
+    html.lf-cookie-notice-open .lf-login-compact-above-cookies {
+        padding-top: 1rem;
+    }
+
+    html.lf-cookie-notice-open .lf-login-compact-logo img {
+        height: 3rem;
+    }
+
+    html.lf-cookie-notice-open .lf-login-compact-title {
+        margin-top: 1rem;
+    }
+}
+
 /* LF-100298 — o que a reserva de cima NÃO alcança: elementos `position: fixed`
    ancorados ao fundo (o botão da Mida, os toasts, a barra «Guardar» das
    definições, o botão do WhatsApp). São posicionados contra a JANELA, não
