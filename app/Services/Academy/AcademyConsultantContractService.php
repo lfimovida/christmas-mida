@@ -343,6 +343,16 @@ class AcademyConsultantContractService
         'iban' => ['IBAN', 'iban'],
     ];
 
+    /**
+     * Campos que o formulário mostra mas não deixa mudar. O email da
+     * candidatura é a chave que liga um utilizador à candidatura
+     * (AcademyTrainee::registerFromUser procura-a por email, e o email não é
+     * único): escrevê-lo aqui deixava um formando apontar a sua candidatura
+     * ao email de outra pessoa, que ao registar-se ficaria ligada a ela (NIF,
+     * n.º do CC, morada). O telemóvel não liga nada a nada e fica editável.
+     */
+    public const READ_ONLY_FIELDS = ['email'];
+
     /** Origem de um campo preenchido pela leitura do CC e ainda por confirmar. */
     public const SOURCE_CC = 'cc';
     /** Lido do CC e confirmado sem alteração pelo formando. */
@@ -350,7 +360,10 @@ class AcademyConsultantContractService
     /** Escrito ou corrigido pelo formando no formulário. */
     public const SOURCE_TRAINEE = 'formando';
 
-    /** Os campos do formulário que sairiam em branco na minuta. */
+    /**
+     * Os campos do formulário que sairiam em branco na minuta e que o formando
+     * pode preencher (os de READ_ONLY_FIELDS não contam: o formulário não os muda).
+     */
     public function missingContractFields(AcademyTrainee $trainee): array
     {
         $trainee->loadMissing(['candidate', 'user']);
@@ -358,6 +371,9 @@ class AcademyConsultantContractService
         $c = $trainee->candidate;
 
         return array_keys(array_filter(self::CONFIRM_FIELDS, function ($field, $column) use ($data, $c) {
+            if (in_array($column, self::READ_ONLY_FIELDS, true)) {
+                return false;
+            }
             $value = $field[1] !== null ? $data[$field[1]] : trim((string) ($c?->{$column} ?? ''));
 
             return $value === '';
@@ -369,11 +385,21 @@ class AcademyConsultantContractService
      * algum campo sairia em branco ou foi lido do CC. Uma minuta já entregue,
      * validada ou expurgada não volta atrás; quem já confirmou não confirma de
      * novo. Sem formulário quando tudo foi escrito por ele.
+     *
+     * Um formando sem candidatura (órfão: o registo desapareceu, possível nas
+     * tabelas MyISAM do dev/prod, sem cascata) não tem onde gravar os dados:
+     * fica sem formulário e a minuta descarrega-se como antes do LF-1509, em
+     * vez de ficar presa atrás de um formulário que não pode gravar.
      */
     public function needsConfirmation(?AcademyConsultantContract $contract, ?AcademyTrainee $trainee): bool
     {
         if (!$contract || !$trainee || $contract->contractPurged() || $contract->data_confirmed_at
             || !in_array($contract->status, [AcademyConsultantContract::STATUS_GENERATED, AcademyConsultantContract::STATUS_REJECTED], true)) {
+            return false;
+        }
+
+        $trainee->loadMissing('candidate');
+        if (!$trainee->candidate) {
             return false;
         }
 
@@ -389,10 +415,16 @@ class AcademyConsultantContractService
 
     /**
      * Antes de mostrar o formulário: lê a cópia do CC da candidatura UMA vez
-     * por contrato (a marca cc_read_at é escrita antes da leitura, por isso uma
-     * falha também conta) e preenche só os campos da candidatura que estão
-     * vazios e que a minuta imprimiria em branco. Cada campo preenchido fica
-     * marcado com a origem `cc` até o formando o confirmar.
+     * por contrato (a marca cc_read_at é escrita antes da leitura, numa escrita
+     * condicional: dois pedidos ao mesmo tempo não chamam o Azure os dois, e
+     * uma falha também conta) e preenche só os campos da candidatura que
+     * continuam vazios NA BASE DE DADOS no fim da leitura. A escrita final
+     * corre com o contrato e a candidatura trancados (lockForUpdate, a mesma
+     * ordem de confirmData) e não faz nada se, entretanto, o formando já
+     * confirmou os dados ou o contrato mudou de estado: a leitura demora até
+     * ~20 s e uma confirmação nesse intervalo ganha sempre. Cada campo
+     * preenchido fica marcado com a origem `cc` até o formando o confirmar;
+     * as outras origens já registadas ficam como estavam.
      */
     public function prefillFromCitizenCard(AcademyTrainee $trainee, AcademyConsultantContract $contract): void
     {
@@ -406,7 +438,7 @@ class AcademyConsultantContractService
             return;
         }
 
-        $missing = array_intersect($this->missingContractFields($trainee), CitizenCardReader::FIELDS);
+        $missing = array_values(array_intersect($this->missingContractFields($trainee), CitizenCardReader::FIELDS));
         if ($missing === []) {
             return;
         }
@@ -416,32 +448,46 @@ class AcademyConsultantContractService
         if ($claimed === 0) {
             return;
         }
-        $contract->refresh();
 
-        $read = app(CitizenCardReader::class)->read($trainee);
+        $read = array_intersect_key(app(CitizenCardReader::class)->read($trainee), array_flip($missing));
 
-        $sources = (array) $contract->contract_data_sources;
-        foreach ($missing as $column) {
-            if (isset($read[$column]) && trim((string) $candidate->{$column}) === '') {
-                $candidate->{$column} = $read[$column];
-                $sources[$column] = self::SOURCE_CC;
-            }
-        }
+        if ($read !== []) {
+            DB::transaction(function () use ($contract, $candidate, $read) {
+                $row = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+                if (!$row || $row->data_confirmed_at || $row->contractPurged()
+                    || !in_array($row->status, [AcademyConsultantContract::STATUS_GENERATED, AcademyConsultantContract::STATUS_REJECTED], true)) {
+                    return;
+                }
+                $fresh = $candidate->newQuery()->whereKey($candidate->getKey())->lockForUpdate()->first();
+                if (!$fresh) {
+                    return;
+                }
 
-        if ($candidate->isDirty()) {
-            DB::transaction(function () use ($candidate, $contract, $sources) {
-                $candidate->save();
-                $contract->forceFill(['contract_data_sources' => $sources])->save();
+                $sources = (array) $row->contract_data_sources;
+                foreach ($read as $column => $value) {
+                    if (trim((string) $fresh->getRawOriginal($column)) === '') {
+                        $fresh->{$column} = $value;
+                        $sources[$column] = self::SOURCE_CC;
+                    }
+                }
+
+                if ($fresh->isDirty()) {
+                    $fresh->save();
+                    $row->forceFill(['contract_data_sources' => $sources])->save();
+                }
             });
-            $trainee->setRelation('candidate', $candidate);
         }
+
+        $contract->refresh();
+        $trainee->load(['candidate', 'user']);
     }
 
     /**
      * O formulário: cada campo com o valor que a minuta usaria (a candidatura,
      * ou o utilizador como recurso), a origem e se é editável. O IBAN é o do
      * utilizador e só se escreve aqui quando ainda não existe: mudar a conta
-     * para onde vão as comissões não é coisa deste formulário.
+     * para onde vão as comissões não é coisa deste formulário. O email só se
+     * mostra (READ_ONLY_FIELDS).
      */
     public function confirmationForm(AcademyTrainee $trainee, AcademyConsultantContract $contract): array
     {
@@ -484,7 +530,7 @@ class AcademyConsultantContractService
                 'value' => $values[$column],
                 'from_cc' => ($sources[$column] ?? null) === self::SOURCE_CC,
                 'missing' => in_array($column, $missing, true),
-                'editable' => $column !== 'iban' || $values['iban'] === '',
+                'editable' => !in_array($column, self::READ_ONLY_FIELDS, true) && ($column !== 'iban' || $values['iban'] === ''),
             ];
         }
 
@@ -501,15 +547,26 @@ class AcademyConsultantContractService
     public function confirmData(AcademyTrainee $trainee, AcademyConsultantContract $contract, array $values): AcademyConsultantContract
     {
         $trainee->loadMissing(['candidate', 'user']);
-        $candidate = $trainee->candidate;
         $user = $trainee->user;
+        if (!$trainee->candidate) {
+            throw new \RuntimeException('LF-1509: formando sem candidatura, nada onde gravar os dados.');
+        }
 
-        DB::transaction(function () use ($candidate, $user, $contract, $values) {
+        $confirmed = DB::transaction(function () use ($trainee, $user, $contract, $values) {
+            // Contrato primeiro, candidatura depois: a mesma ordem da leitura do CC.
             $row = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
-            $sources = (array) $row?->contract_data_sources;
+            if (!$row || $row->data_confirmed_at) {
+                return false;
+            }
+            $candidate = $trainee->candidate->newQuery()->whereKey($trainee->candidate_id)->lockForUpdate()->first();
+            if (!$candidate) {
+                return false;
+            }
+            $sources = (array) $row->contract_data_sources;
 
             foreach (array_keys(self::CONFIRM_FIELDS) as $column) {
-                if ($column === 'iban' || !array_key_exists($column, $values)) {
+                // O IBAN é do utilizador (abaixo); o email liga a candidatura ao utilizador e nunca se escreve aqui.
+                if ($column === 'iban' || in_array($column, self::READ_ONLY_FIELDS, true) || !array_key_exists($column, $values)) {
                     continue;
                 }
                 $before = $candidate->{$column} instanceof Carbon ? $candidate->{$column}->toDateString() : trim((string) $candidate->{$column});
@@ -525,11 +582,19 @@ class AcademyConsultantContractService
                 $sources['iban'] = self::SOURCE_TRAINEE;
             }
 
-            $contract->forceFill([
+            $row->forceFill([
                 'contract_data_sources' => $sources,
                 'data_confirmed_at' => now(),
             ])->save();
+
+            return true;
         });
+
+        $contract->refresh();
+        // Dois envios ao mesmo tempo: o segundo encontra os dados já confirmados e não regrava.
+        if (!$confirmed) {
+            return $contract;
+        }
 
         $trainee->load(['candidate', 'user']);
 

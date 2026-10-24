@@ -52,17 +52,21 @@ class AcademyContractConfirmDataTest extends TestCase
         config(['academy.contract_cc_reading_enabled' => true]);
     }
 
-    private function fakeModel(array $answer): void
+    /** @param (callable(): void)|null $during corre DENTRO da chamada ao modelo (o que acontece enquanto o Azure pensa) */
+    private function fakeModel(array $answer, ?callable $during = null): void
     {
         $test = $this;
-        $provider = new class($answer, $test) implements MidaProvider {
-            public function __construct(private array $answer, private $test)
+        $provider = new class($answer, $test, $during) implements MidaProvider {
+            public function __construct(private array $answer, private $test, private $during)
             {
             }
 
             public function chat(array $messages, array $tools = []): array
             {
                 $this->test->recordCall($messages);
+                if ($this->during) {
+                    ($this->during)();
+                }
 
                 return ['content' => json_encode($this->answer), 'tool_calls' => [], 'finish_reason' => 'stop',
                     'prompt_tokens' => 1, 'completion_tokens' => 1, 'total_tokens' => 2];
@@ -328,7 +332,7 @@ class AcademyContractConfirmDataTest extends TestCase
         $this->assertSame('Rua Confirmada, 2', $c->morada);
         $this->assertSame(self::CC, $c->numero_cc, 'normalizado como vem impresso');
         $this->assertSame('4000-002', $c->codigo_postal);
-        $this->assertSame('confirmado@example.test', $c->email);
+        $this->assertSame("cand-lf1509b-{$this->seq}@example.test", $c->email, 'o email nunca se escreve aqui');
         $this->assertSame('PT50000201231234567890154', $t->user->fresh()->iban);
 
         $contract->refresh();
@@ -404,6 +408,160 @@ class AcademyContractConfirmDataTest extends TestCase
             ->post(route('academy.trainee.contract.confirm'), $this->confirmPayload())
             ->assertSessionHasErrors('error');
         $this->assertNull($t->candidate->fresh()->morada);
+    }
+
+    // ------------------------------------------------------- revisão (ronda 2)
+
+    public function test_a_posted_email_is_ignored_and_linking_is_unaffected(): void
+    {
+        $t = $this->trainee(['morada' => null]);
+        $this->contract($t);
+        $original = $t->candidate->email;
+
+        $byKey = collect($this->props($t->user)['confirmation']['fields'])->keyBy('key');
+        $this->assertFalse($byKey['email']['editable'], 'o email só se mostra');
+        $this->assertFalse($byKey['email']['missing']);
+
+        $victimEmail = 'outra.pessoa-lf1509@example.test';
+        $this->actingAs($t->user)
+            ->post(route('academy.trainee.contract.confirm'), $this->confirmPayload(['email' => $victimEmail]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame($original, $t->candidate->fresh()->email);
+        $this->assertArrayNotHasKey('email', (array) AcademyConsultantContract::where('trainee_id', $t->id)->first()?->contract_data_sources);
+
+        // Quem se registar com esse email não fica ligado à candidatura deste formando.
+        $victim = User::factory()->create(['email' => $victimEmail]);
+        $linked = AcademyTrainee::ensureRecordFor($victim);
+        $this->assertNotSame($t->candidate_id, $linked->candidate_id);
+
+        // Nem o serviço o escreve, venha de onde vier.
+        $t3 = $this->trainee(['morada' => null]);
+        $this->service()->confirmData($t3, $this->contract($t3), $this->confirmPayload(['email' => $victimEmail]));
+        $this->assertNotSame($victimEmail, $t3->candidate->fresh()->email);
+
+        // Um email inválido também não é motivo de recusa: nem é lido.
+        $t2 = $this->trainee(['morada' => null]);
+        $this->contract($t2);
+        $this->actingAs($t2->user)
+            ->post(route('academy.trainee.contract.confirm'), $this->confirmPayload(['email' => 'não é email']))
+            ->assertSessionHasNoErrors();
+    }
+
+    public function test_the_reader_makes_one_short_attempt_without_waiting_out_a_429(): void
+    {
+        config(['services.mida.provider' => 'azure', 'services.mida.azure' => [
+            'endpoint' => 'https://lf1509-fake.openai.azure.com', 'api_key' => 'k', 'deployment' => 'd', 'api_version' => '2024-10-21',
+        ]]);
+        Http::fake(['*' => Http::response(['error' => ['code' => '429']], 429, ['Retry-After' => '30'])]);
+
+        $reader = app(CitizenCardReader::class);
+        $provider = (new \ReflectionProperty($reader, 'provider'))->getValue($reader);
+        $this->assertSame(20, (new \ReflectionProperty($provider, 'requestTimeoutSeconds'))->getValue($provider));
+        $this->assertSame(1, (new \ReflectionProperty($provider, 'rateLimitMaxAttempts'))->getValue($provider));
+
+        $t = $this->trainee(['numero_cc' => null]);
+        $this->ccPhoto($t);
+        $contract = $this->contract($t);
+
+        $started = microtime(true);
+        $props = $this->props($t->user);
+        $this->assertLessThan(5, microtime(true) - $started, 'sem esperar o Retry-After');
+
+        Http::assertSentCount(1);
+        $this->assertNotNull($props['confirmation'], 'a falha só deixa o formulário a pedir o que falta');
+        $this->assertNotNull($contract->fresh()->cc_read_at);
+        $this->assertNull($t->candidate->fresh()->numero_cc);
+    }
+
+    public function test_a_confirmation_during_the_reading_wins(): void
+    {
+        $t = null;
+        $contract = null;
+        $this->fakeModel($this->goodAnswer(), function () use (&$t, &$contract) {
+            // O formando (noutro separador) confirma enquanto o Azure lê.
+            $t->candidate->newQuery()->whereKey($t->candidate_id)->update(['numero_cc' => '11111111 1 ZZ1']);
+            AcademyConsultantContract::whereKey($contract->id)->update([
+                'data_confirmed_at' => now(), 'contract_data_sources' => json_encode(['numero_cc' => 'formando']),
+            ]);
+        });
+        $t = $this->trainee(['numero_cc' => null, 'validade_cc' => null]);
+        $this->ccPhoto($t);
+        $contract = $this->contract($t);
+
+        $this->service()->prefillFromCitizenCard($t, $contract);
+
+        $c = $t->candidate->fresh();
+        $this->assertSame('11111111 1 ZZ1', $c->numero_cc, 'o que o formando confirmou fica');
+        $this->assertNull($c->validade_cc, 'depois de confirmado, a leitura não toca em nada');
+        $this->assertSame(['numero_cc' => 'formando'], $contract->fresh()->contract_data_sources);
+        $this->assertCount(1, $this->calls);
+    }
+
+    public function test_the_reading_fills_only_what_is_still_empty_in_the_database_and_keeps_other_sources(): void
+    {
+        $t = null;
+        $this->fakeModel($this->goodAnswer(), function () use (&$t) {
+            $t->candidate->newQuery()->whereKey($t->candidate_id)->update(['numero_cc' => '11111111 1 ZZ1']);
+        });
+        $t = $this->trainee(['numero_cc' => null, 'validade_cc' => null]);
+        $this->ccPhoto($t);
+        $contract = $this->contract($t, ['contract_data_sources' => ['morada' => 'formando']]);
+
+        $this->service()->prefillFromCitizenCard($t, $contract);
+
+        $c = $t->candidate->fresh();
+        $this->assertSame('11111111 1 ZZ1', $c->numero_cc, 'escrito entretanto: a leitura não o pisa');
+        $this->assertNotNull($c->validade_cc);
+        $this->assertSame(['morada' => 'formando', 'validade_cc' => 'cc'], $contract->fresh()->contract_data_sources);
+        $this->assertSame(['morada' => 'formando', 'validade_cc' => 'cc'], $contract->contract_data_sources, 'o objeto do pedido também');
+    }
+
+    public function test_a_stale_contract_does_not_read_the_cc_twice(): void
+    {
+        $this->fakeModel($this->goodAnswer());
+        $t = $this->trainee(['numero_cc' => null]);
+        $this->ccPhoto($t);
+        $contract = $this->contract($t);
+        // Outro pedido já marcou a leitura; este ainda tem o contrato antigo em memória.
+        AcademyConsultantContract::whereKey($contract->id)->update(['cc_read_at' => now()]);
+
+        $this->service()->prefillFromCitizenCard($t, $contract);
+
+        $this->assertCount(0, $this->calls);
+        $this->assertNull($t->candidate->fresh()->numero_cc);
+    }
+
+    public function test_a_second_confirmation_does_not_overwrite_the_first(): void
+    {
+        $t = $this->trainee(['morada' => null]);
+        $contract = $this->contract($t);
+        $stale = $contract->replicate()->forceFill(['id' => $contract->id]);
+        $stale->exists = true;
+
+        $this->service()->confirmData($t, $contract, $this->confirmPayload(['morada' => 'Primeira, 1']));
+        $this->service()->confirmData($t->fresh(['candidate', 'user']), $stale, $this->confirmPayload(['morada' => 'Segunda, 2']));
+
+        $this->assertSame('Primeira, 1', $t->candidate->fresh()->morada);
+    }
+
+    public function test_a_trainee_without_an_application_is_not_blocked_and_gets_no_500(): void
+    {
+        $t = $this->trainee(['morada' => null]);
+        $this->contract($t);
+        // Órfão: a candidatura desapareceu sem cascata (MyISAM no dev/prod).
+        \Illuminate\Support\Facades\Schema::disableForeignKeyConstraints();
+        \Illuminate\Support\Facades\DB::table('academy_candidates')->where('id', $t->candidate_id)->delete();
+        \Illuminate\Support\Facades\Schema::enableForeignKeyConstraints();
+        $this->assertNotNull(AcademyTrainee::find($t->id));
+
+        $this->assertNull($this->props($t->user)['confirmation'], 'sem candidatura não há onde gravar: sem formulário');
+        $this->actingAs($t->user)->get(route('academy.trainee.contract.file', 'minuta'))->assertOk();
+
+        $this->actingAs($t->user)
+            ->post(route('academy.trainee.contract.confirm'), $this->confirmPayload())
+            ->assertRedirect(route('academy.trainee.contract'))
+            ->assertSessionHasErrors(['error' => 'Não foi possível guardar os dados: a sua inscrição na Academia não foi encontrada. Fale com a Academia.']);
     }
 
     // ------------------------------------------------------------------ RGPD

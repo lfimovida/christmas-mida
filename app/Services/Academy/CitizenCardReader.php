@@ -33,6 +33,13 @@ class CitizenCardReader
     public const FIELDS = ['numero_cc', 'validade_cc', 'nif', 'nome_completo', 'data_nascimento'];
 
     /** Imagens maiores do que isto não se enviam (uma fotografia do CC tem centenas de KB). */
+    /**
+     * Tempo máximo do pedido ao Azure. A leitura corre no GET da página do
+     * contrato: mais do que isto e o formando fica a olhar para uma página
+     * que não abre (e um worker do Apache fica preso).
+     */
+    public const REQUEST_TIMEOUT_SECONDS = 20;
+
     private const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
     private const IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
@@ -213,7 +220,8 @@ class CitizenCardReader
                 (string) config('services.fine.pdftoppm_bin', 'pdftoppm') ?: 'pdftoppm',
                 '-scale-to', '1600', '-jpeg', '-singlefile', '-f', '1', '-l', '1', $dir . '/cc.pdf', $dir . '/cc',
             ]);
-            $process->setTimeout(30);
+            // Corre no GET da página do contrato: uma página de CC converte-se em menos de 1 s.
+            $process->setTimeout(10);
             $process->run();
 
             return $process->isSuccessful() && is_file($dir . '/cc.jpg') ? file_get_contents($dir . '/cc.jpg') : null;

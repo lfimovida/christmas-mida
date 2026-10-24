@@ -154,6 +154,12 @@ class AcademyConsultantContractController extends Controller
             abort(404, 'Ainda não há contrato disponível.');
         }
 
+        // Sem candidatura não há onde gravar (needsConfirmation já não mostra o formulário).
+        if (!$trainee->candidate) {
+            return redirect()->route('academy.trainee.contract')
+                ->withErrors(['error' => 'Não foi possível guardar os dados: a sua inscrição na Academia não foi encontrada. Fale com a Academia.']);
+        }
+
         if (!$this->service->needsConfirmation($contract, $trainee)) {
             return redirect()->route('academy.trainee.contract')
                 ->withErrors(['error' => 'Os dados deste contrato já não podem ser alterados aqui. Fale com a Academia se algum estiver errado.']);
@@ -180,7 +186,6 @@ class AcademyConsultantContractController extends Controller
             'morada' => 'required|string|max:255',
             'codigo_postal' => ['required', 'regex:/^\d{4}-\d{3}$/'],
             'localidade' => 'required|string|max:100',
-            'email' => 'required|email|max:255',
             'telemovel' => ['required', 'string', 'max:20', 'regex:/^\+?[0-9 ]{9,19}$/'],
             'iban' => $ibanEditable ? ['required', 'regex:/^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/'] : ['nullable'],
         ], [
@@ -199,14 +204,14 @@ class AcademyConsultantContractController extends Controller
             'codigo_postal.required' => 'Indique o código postal.',
             'codigo_postal.regex' => 'O código postal tem de ter o formato 0000-000.',
             'localidade.required' => 'Indique a localidade.',
-            'email.required' => 'Indique o email.',
-            'email.email' => 'O email não é válido.',
             'telemovel.required' => 'Indique o telemóvel.',
             'telemovel.regex' => 'O telemóvel não é válido.',
             'iban.required' => 'Indique o IBAN.',
             'iban.regex' => 'O IBAN não é válido.',
         ]);
 
+        // LF-1509 — o email não entra: liga a candidatura ao utilizador
+        // (READ_ONLY_FIELDS) e um email enviado no pedido é ignorado.
         $validated['nif'] = PortugueseIds::nif($validated['nif']);
         // Um n.º de CC com o formato e o dígito de controlo certos fica como vem impresso.
         $validated['numero_cc'] = PortugueseIds::citizenCardNumber($validated['numero_cc']) ?? trim($validated['numero_cc']);

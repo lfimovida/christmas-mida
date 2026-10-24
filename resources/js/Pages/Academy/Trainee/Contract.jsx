@@ -61,6 +61,13 @@ function Step({ number, title, done, active }) {
 // LF-1509 — tipo do campo no formulário de confirmação.
 const INPUT_TYPES = { data_nascimento: 'date', validade_cc: 'date', email: 'email', telemovel: 'tel' };
 
+// LF-1509 — porque é que um campo só se mostra. O email liga a inscrição à
+// conta do formando: o servidor ignora-o sempre, mesmo que venha no pedido.
+const READ_ONLY_HINTS = {
+    email: 'É o email da sua inscrição. Para o alterar, contacte a Academia.',
+    iban: 'Para alterar o IBAN, contacte a Academia.',
+};
+
 /**
  * LF-1509 (parte 2) — antes de descarregar a minuta, o formando confirma os
  * dados que ela vai levar. Só aparece quando falta algum campo ou algum foi
@@ -75,6 +82,8 @@ export function ConfirmContractData({ confirmation }) {
 
     const submit = (e) => {
         e.preventDefault();
+        const editable = new Set(fields.filter((f) => f.editable).map((f) => f.key));
+        form.transform((data) => Object.fromEntries(Object.entries(data).filter(([key]) => editable.has(key))));
         form.post(route('academy.trainee.contract.confirm'), { preserveScroll: true });
     };
 
@@ -105,8 +114,8 @@ export function ConfirmContractData({ confirmation }) {
                         {f.from_cc && (
                             <p id={`confirm-${f.key}-cc`} className="text-xs text-amber-800 mt-1">Lido do Cartão de Cidadão — confirme.</p>
                         )}
-                        {!f.editable && (
-                            <p className="text-xs text-neutral-500 mt-1">Para alterar o IBAN, contacte a Academia.</p>
+                        {!f.editable && READ_ONLY_HINTS[f.key] && (
+                            <p className="text-xs text-neutral-500 mt-1">{READ_ONLY_HINTS[f.key]}</p>
                         )}
                     </div>
                 ))}
