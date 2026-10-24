@@ -89,6 +89,8 @@ const APAGADOS_POR_CAMINHO = [
     "Components/Homepage/ResponsibilityCards/Candidates.jsx",
     "Components/Homepage/ResponsibilityCards/Payments.jsx",
     "Components/Homepage/ResponsibilityCards/Performance.jsx",
+    "Components/Homepage/ResponsibilityCards/Clients.jsx",
+    "Components/Homepage/ResponsibilityCards/SimulationComparison.jsx",
 ];
 // Especificadores de import que deixaram de ter destino — nas três formas:
 // `from "…"`, `import "…"` (só efeito) e `import("…")` (dinâmico, lazy).
@@ -146,13 +148,21 @@ function resolver(spec, de) {
     return null;
 }
 
+// Um `// import X` ou `/* import X */` não liga nada: tira-se antes de procurar
+// imports (senão um import comentado mantinha vivo um ficheiro morto). Só conta
+// `//` no início da linha e `/*` depois de espaço, `{` ou início — nunca dentro
+// de um URL ou de uma glob como 'Pages/**/*.jsx'.
+const semComentarios = (t) => t
+    .replace(/(^|[\s{])\/\*[\s\S]*?\*\//g, "$1")
+    .replace(/^\s*\/\/.*$/gm, "");
+
 function alcancaveis() {
     const raizes = todos.filter((f) => f === join(JS_ROOT, "app.jsx") || relative(JS_ROOT, f).split(sep)[0] === "Pages");
     const vistos = new Set(raizes);
     const pilha = [...raizes];
     while (pilha.length) {
         const f = pilha.pop();
-        for (const m of readFileSync(f, "utf8").matchAll(IMPORT)) {
+        for (const m of semComentarios(readFileSync(f, "utf8")).matchAll(IMPORT)) {
             const destino = resolver(m[1], f);
             if (destino && !vistos.has(destino)) { vistos.add(destino); pilha.push(destino); }
         }
@@ -182,4 +192,10 @@ test("alcançabilidade: a âncora segue imports e dinâmicos, e não sobra códi
         assert.ok(rel.has(r), `${r} já não existe — tirar da lista de permitidos`);
         assert.ok(!vivos.has(join(JS_ROOT, r)), `${r} passou a ser alcançável — tirar da lista de permitidos`);
     }
+});
+
+test("alcançabilidade: um import comentado não liga nada", () => {
+    const txt = '// import X from "@/Utils/orfao";\n/* import Y from "@/Utils/orfao2"; */\n{/* import Z from "@/Utils/orfao3" */}\nimport W from "@/Utils/real";\nconst g = import.meta.glob("./Pages/**/*.jsx"); import V from "@/Utils/real2";';
+    const specs = [...semComentarios(txt).matchAll(IMPORT)].map((m) => m[1]);
+    assert.deepEqual(specs, ["@/Utils/real", "@/Utils/real2"]);
 });
