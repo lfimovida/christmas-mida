@@ -102,50 +102,14 @@ class ProposalEmissionController extends Controller
         return redirect()->route('proposal.first-holder');
     }
 
-    public function selectCreatorPost(Request $request)
-    {
-        $validated = $request->validate([
-            'creator_id' => 'required|integer|exists:users,id',
-        ]);
-
-        $this->assertCanIssueAs((int) $validated['creator_id']);
-
-        // Store creator_id in session
-        session()->put('proposal.creator_id', $validated['creator_id']);
-        session()->save(); // Ensure session is saved
-        
-        // Clear any existing proposal session
-        if (session()->has('proposal')) {
-            session()->forget('proposal');
-        }
-        
-        // Initialize proposal session
-        $proposal = [
-            'steps' => [],
-            'current_route' => 'proposal.business-sector',
-            'previous_route' => null,
-            'creator_id' => $validated['creator_id']
-        ];
-        session()->put('proposal', $proposal);
-        session()->save(); // Ensure session is saved
-        
-        // Use Inertia location redirect to force full page reload and ensure session is read
-        if ($request->header('X-Inertia')) {
-            return Inertia::location(route('proposal.business-sector'));
-        }
-        
-        // Redirect to business sector selection
-        return redirect()->route('proposal.business-sector');
-    }
-
     /**
      * Quem pode emitir uma proposta EM NOME DE outra pessoa.
      *
      * Revisão adversarial do LF-100159 (06/09) — a mesma forma do LF-100158,
      * dois passos irmãos que escrevem a MESMA chave e só um a proteger:
      * `businessSectorPost()` só aceita `creator_id` a um cargo de coordenação,
-     * mas `selectCreatorPost()` aceitava-o de qualquer utilizador autenticado,
-     * para qualquer id que existisse em `users`. A chave
+     * mas o antigo `selectCreatorPost()` (removido no LF-100357) aceitava-o de qualquer
+     * utilizador autenticado, para qualquer id que existisse em `users`. A chave
      * `proposal.creator_id` é lida por
      * FundingProposalEmissionController::emitPost e
      * InsuranceProposalEmissionController ao criar a proposta
@@ -312,7 +276,7 @@ class ProposalEmissionController extends Controller
 
         // LF-100159 (revisão dupla do merge-train) — o rascunho vem do
         // localStorage do browser, logo do cliente: o `creator_id` que traz
-        // decide a autoria (e a comissão) tal como no selectCreatorPost(), por
+        // decide a autoria (e a comissão) tal como no antigo selectCreatorPost(), por
         // isso passa pela mesma regra. Um rascunho do próprio passa sempre.
         // Normaliza ANTES de verificar e grava o valor normalizado: um "5.9"
         // passava o (int) como 5 e o MySQL gravava-o como 6 (revisão 3).
