@@ -206,12 +206,14 @@ export default function CookieConsentBanner() {
         let settledAt = 0;
         let ownScrollY = null;
 
-        const keepAbove = (reveal = false) => {
+        const keepAbove = (reveal = false, stale = null) => {
             const panel = panelRef.current;
             const target = document.querySelector(KEEP_ABOVE_SELECTOR);
             const focused = document.activeElement;
 
-            if (stopped || !panel || !target) {
+            // `stale`: o elemento marcado da página que se está a deixar. Se
+            // ainda é ele que está no DOM, a página nova ainda não foi pintada.
+            if (stopped || !panel || !target || target === stale) {
                 return;
             }
 
@@ -237,16 +239,37 @@ export default function CookieConsentBanner() {
         // de pintar a página, e isso desfazia a descida acabada de fazer
         // (medido: scrollY 153 → 0 a 800×600): repete-se uma vez depois de a
         // página assentar.
+        //
+        // Revisão da ronda 3: o Inertia dispara `inertia:navigate` (e
+        // `inertia:error`) ANTES de o React pintar a página nova. Descer logo
+        // aí media o formulário do login que se estava a deixar e levava a
+        // /pagina-inicial a nascer em scrollY 209 (390×664). Depois de uma
+        // visita a 1.ª descida espera por duas pinturas, e não conta com o
+        // elemento marcado da página anterior se o componente mudou.
         let settle = null;
-        const arm = (reveal = false) => {
+        let frame = null;
+        let component = null;
+        const arm = ({ reveal = false, afterPaint = false, stale = null } = {}) => {
             stopped = false;
             settledAt = Date.now() + KEEP_ABOVE_SETTLE_MS;
-            keepAbove(reveal);
+            window.cancelAnimationFrame(frame);
+            if (afterPaint) {
+                frame = window.requestAnimationFrame(() => {
+                    frame = window.requestAnimationFrame(() => keepAbove(reveal, stale));
+                });
+            } else {
+                keepAbove(reveal);
+            }
             window.clearTimeout(settle);
             settle = window.setTimeout(() => keepAbove(reveal), KEEP_ABOVE_SETTLE_MS);
         };
-        const armOnPage = () => arm();
-        const armOnErrors = () => arm(true);
+        const armOnPage = (event) => {
+            const next = event.detail?.page?.component ?? null;
+            const stale = next !== component ? document.querySelector(KEEP_ABOVE_SELECTOR) : null;
+            component = next;
+            arm({ afterPaint: true, stale });
+        };
+        const armOnErrors = () => arm({ reveal: true, afterPaint: true });
 
         // O visitante mexeu: a página passa a ser dele. O que se faz dentro
         // do próprio aviso («Personalizar», as categorias) não conta.
@@ -273,7 +296,7 @@ export default function CookieConsentBanner() {
         const INTERACTION_EVENTS = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown'];
 
         publish();
-        armOnPage();
+        arm();
 
         // The height is not a constant: the text wraps differently with the
         // width, and "Personalizar" adds the category list. Measure, never
@@ -311,6 +334,7 @@ export default function CookieConsentBanner() {
 
         return () => {
             window.clearTimeout(settle);
+            window.cancelAnimationFrame(frame);
             observer?.disconnect();
             window.removeEventListener('resize', publish);
             window.removeEventListener('scroll', onScroll);

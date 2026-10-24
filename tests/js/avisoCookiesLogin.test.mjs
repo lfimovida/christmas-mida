@@ -58,7 +58,29 @@ writeFileSync(
      import Notificacoes from '${join(root, 'tests/js/fixtures/notificationsPage.jsx')}';
      import CookieConsentBanner from '${join(root, 'resources/js/Components/CookieConsent/CookieConsentBanner.jsx')}';
      window.route = (name) => '/__route__/' + name;
+     // Uma visita do Inertia, pela ordem do Inertia 1.2: repõe o scroll a 0,
+     // dispara inertia:navigate e só depois o React pinta a página nova.
+     import { useState } from 'react';
+     import NotificationsIndex from '${join(root, 'resources/js/Pages/Notifications/Index.jsx')}';
+     const notificacoes = { data: [{ id: 'n1', read_at: null, created_at: new Date().toISOString(), data: { type: 'policy_payment_at_risk', data: { count: 3 } } }], links: [] };
+     function Visitas() {
+         const [pagina, setPagina] = useState(new URLSearchParams(location.search).get('de'));
+         window.__visitar = (componente) => {
+             window.scrollTo(0, 0);
+             document.dispatchEvent(new CustomEvent('inertia:navigate', { detail: { page: { component: componente } } }));
+             setPagina(componente);
+         };
+         return (
+             <>
+                 {pagina === 'Auth/Login' && <Login canResetPassword />}
+                 {pagina === 'Notifications/Index' && <NotificationsIndex auth={{ user: { name: 'Utilizador Teste', roles: ['Consultant'] } }} notifications={notificacoes} />}
+                 {pagina === 'Homepage' && <div style={{ height: '2000px' }}>Página inicial, sem marca</div>}
+                 <CookieConsentBanner />
+             </>
+         );
+     }
      const paginas = {
+         '/visitas': () => <Visitas />,
          '/': () => <><Login canResetPassword /><CookieConsentBanner /></>,
          '/notificacoes': () => <Notificacoes />,
          // Uma página comprida sem nada marcado: o aviso não a pode mexer.
@@ -92,7 +114,7 @@ const html = `<!doctype html><html><head><meta charset="utf-8">
 // Por HTTP: sem origem não há `document.cookie`, e é o cookie de consentimento
 // que decide se o aviso aparece.
 const servidor = createServer((req, res) => {
-    if (['/', '/notificacoes', '/sem-marca'].includes(req.url)) {
+    if (['/', '/notificacoes', '/sem-marca'].includes(req.url.split('?')[0]) || req.url.startsWith('/visitas?')) {
         res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
         res.end(html);
         return;
@@ -265,6 +287,13 @@ try {
             });
             await page.waitForTimeout(400);
             assert.strictEqual(await scrollY(page), 0, `5 px de conteúdo novo mexeram a página (${caminho}, ${como})`);
+            // O que desceria a página se ela ainda fosse do aviso: o aviso a
+            // mudar de altura («Personalizar» — dentro do aviso, por isso o
+            // clique não conta como mexer na página). Sem a paragem (roda ou
+            // scroll alheio) isto descia.
+            await page.getByRole('button', { name: 'Personalizar' }).click();
+            await page.waitForTimeout(400);
+            assert.strictEqual(await scrollY(page), 0, `«Personalizar» depois de o visitante deslizar mexeu a página (${caminho}, ${como})`);
             passed++;
             console.log(`  ok - ${caminho} a ${largura}×${altura}: depois de o visitante deslizar (${como}) nada a mexe`);
             await page.close();
@@ -312,6 +341,30 @@ try {
         passed++;
         console.log(`  ok - /notificacoes a ${largura}×${altura}: a 1.ª notificação está acima do aviso`);
         await page.close();
+    }
+
+    // Uma visita do Inertia de uma página marcada para uma sem marca (login
+    // com sucesso → /pagina-inicial, /notificacoes → /pagina-inicial): a
+    // página nova nasce em scrollY 0 (a ronda 3 descia-a 209 px a 390×664 a
+    // medir o formulário que se estava a deixar).
+    for (const de of ['Auth/Login', 'Notifications/Index']) {
+        for (const [largura, altura] of [[390, 664], [800, 600], [844, 390]]) {
+            const page = await browser.newPage({ viewport: { width: largura, height: altura } });
+            await page.goto(`${urlBase}visitas?de=${de}`, { waitUntil: 'load' });
+            await page.waitForSelector(AVISO);
+            await page.waitForTimeout(500);
+            assert.ok((await scrollY(page)) > 0, `a ${largura}×${altura} ${de} devia ter descido (âncora)`);
+            await page.evaluate(() => window.__visitar('Homepage'));
+            await page.waitForTimeout(500);
+            assert.strictEqual(await scrollY(page), 0, `${de} → página inicial a ${largura}×${altura} nasceu descida`);
+            // E de volta a uma página marcada: desce outra vez.
+            await page.evaluate((de) => window.__visitar(de), de);
+            await page.waitForTimeout(500);
+            assert.ok((await scrollY(page)) > 0, `de volta a ${de} a ${largura}×${altura} o aviso devia descer outra vez`);
+            passed++;
+            console.log(`  ok - ${de} → página inicial a ${largura}×${altura} fica em scrollY 0, e de volta desce`);
+            await page.close();
+        }
     }
 
     // Sem marca o aviso não mexe na página.
