@@ -487,6 +487,7 @@ class HouseController extends Controller
         // directamente». O mesmo com as casas anteriores à aprovação
         // (30/12/2025), que ficaram `pending` + activas. Directo só numa casa
         // que nunca foi revista e está fora do site (rascunho ou rejeitada).
+        $sentForApproval = false;
         $needsApproval = ! $isManager
             && ($house->status === 'approved' || $house->is_active || $house->hasPendingChanges());
 
@@ -509,7 +510,9 @@ class HouseController extends Controller
                     'pending_changes' => $pendingChanges,
                     'status' => 'pending'
                 ]);
-                return redirect()->route('admin.houses.index')->with('success', 'Alterações enviadas para aprovação.');
+                // LF-100365: não sair já — as fotografias do pedido aplicam-se
+                // abaixo (como hoje, sem aprovação) em vez de se perderem.
+                $sentForApproval = true;
             }
         } else {
             $house->update($houseData);
@@ -567,6 +570,10 @@ class HouseController extends Controller
             foreach ($request->file('images') as $index => $image) {
                 HouseImage::storeFor($house, $image, $maxOrder + $index + 1);
             }
+        }
+
+        if ($sentForApproval) {
+            return redirect()->route('admin.houses.index')->with('success', 'Alterações enviadas para aprovação.');
         }
 
         return redirect()->route('admin.houses.index')->with('success', 'Casa atualizada com sucesso.');

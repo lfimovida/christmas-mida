@@ -6,6 +6,8 @@ use App\Models\House;
 use App\Models\User;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 /**
@@ -73,5 +75,28 @@ class HouseApproveKeepsRequestedDeactivationTest extends TestCase
         $this->actingAs($manager)->post(route('admin.houses.approve', $house->id))->assertRedirect();
 
         $this->assertTrue($house->refresh()->is_active);
+    }
+
+    public function test_photo_sent_with_text_changes_on_a_live_house_is_kept_and_text_stays_pending(): void
+    {
+        Storage::fake('public');
+        $this->seed(RolesSeeder::class);
+        $agent = User::factory()->create(['email_verified_at' => now()]);
+        $agent->assignRole('RealEstateAgent');
+        $house = $this->house(['status' => 'approved', 'agent_id' => $agent->id]);
+
+        $this->actingAs($agent)->post(route('admin.houses.update', $house->id), [
+            '_method' => 'PUT',
+            'title' => 'Titulo novo',
+            'listing_type' => 'buy', 'location' => 'Rua 1', 'city' => 'Tomar',
+            'property_type' => 'apartment', 'price' => 1000, 'bedrooms' => 1,
+            'bathrooms' => 1, 'area' => 50,
+            'images' => [UploadedFile::fake()->image('sala.jpg')],
+        ])->assertRedirect();
+
+        $house->refresh();
+        $this->assertSame('Casa', $house->title);
+        $this->assertSame('Titulo novo', $house->pending_changes['title']['new']);
+        $this->assertSame(1, $house->images()->count());
     }
 }
