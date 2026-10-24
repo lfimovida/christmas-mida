@@ -379,6 +379,14 @@ return [
         // Hard ceilings on the agentic tool loop (mirrors TheCalendar guardrails).
         'max_tool_iterations' => (int) env('MIDA_MAX_TOOL_ITERATIONS', 6),
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
+        // LF-100363 — orçamento de tokens do HISTÓRICO enviado ao modelo em cada
+        // turno (estimado por caracteres, ver MidaChatService::withinBudget). Sem
+        // ele a conversa inteira ia sempre: com mensagens de 4000 caracteres e
+        // respostas de 2048 tokens, ~35 turnos passavam a janela de 128k do
+        // gpt-4o (o deployment de DEV) e todos os pedidos seguintes davam 400.
+        // 16000 deixa folga para o prompt de sistema + ferramentas (~9–12k
+        // medidos em DEV) dentro dos 30k TPM do deployment de DEV. Vazio → omisso.
+        'history_max_tokens' => max(1000, (int) EnvDefault::get('MIDA_HISTORY_MAX_TOKENS', 16000)),
     ],
 
     // LF-1468 — push para a app móvel (OneSignal, app «Grupo L&F App»). A app
