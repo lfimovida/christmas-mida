@@ -182,5 +182,21 @@ php artisan cache:clear
 # them 404s after the deploy while the migration itself reports success.
 chown -R www-data:www-data storage bootstrap/cache
 
-# Hand control to apache.
+# LF-100550 — everything above needs root (chown, storage:link, migrations);
+# the long-running process itself must NOT keep it. Apache is the exception:
+# it has to start as root to bind :80 and drops its children to www-data on its
+# own. Anything else this image runs — `php artisan schedule:work` in the
+# scheduler service, a future `queue:work` — would otherwise run as root for
+# the whole life of the container, and every file it writes on the private disk
+# (0600 files / 0700 dirs) stays unreadable to apache until the NEXT boot's
+# chown: «File must be readable» (500), or a silent 404 when the directory is
+# root's too. setpriv (util-linux, always in the base image) exec()s in place —
+# no extra process between tini and the scheduler, so signals still arrive.
+# >>> drop-privileges
+if [ "$(id -u)" = "0" ] && [ "${1:-}" != "apache2-foreground" ]; then
+    set -- setpriv --reuid=www-data --regid=www-data --init-groups -- "$@"
+fi
+# <<< drop-privileges
+
+# Hand control to apache (or, as www-data, to the service's command).
 exec "$@"
