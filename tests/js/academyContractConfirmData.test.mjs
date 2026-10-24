@@ -68,6 +68,14 @@ test('o IBAN que já existe não se muda aqui', () => {
     assert.ok(plain(raw).includes('Para alterar o IBAN, contacte a Academia.'));
 });
 
+test('o email só se mostra: liga a inscrição à conta e não se muda aqui', () => {
+    const raw = html({ confirmation: { fields: [field('email', 'Email', { value: 'formando@example.test', editable: false })] } });
+
+    assert.match(raw, /<input[^>]*id="confirm-email"[^>]*disabled=""|<input[^>]*disabled=""[^>]*id="confirm-email"/);
+    assert.ok(plain(raw).includes('É o email da sua inscrição. Para o alterar, contacte a Academia.'));
+    assert.ok(!plain(raw).includes('Para alterar o IBAN'), 'cada campo com o seu aviso');
+});
+
 test('em leitura (já convertido) o formulário nunca aparece', () => {
     const out = plain(html({ confirmation, readOnly: true, contract: { ...contract, status: 'validated' } }));
 
