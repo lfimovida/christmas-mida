@@ -403,6 +403,10 @@ class Lead extends Model
      *   'pending'   — carregou na caixa mas nunca confirmou o duplo opt-in;
      *   'withdrawn' — retirou, pelo link de cancelamento ou pelo painel;
      *   'declined'  — respondeu que não;
+     *   'no_email'  — carregou na caixa mas a lead só tem telefone
+     *                 (LF-100180): o duplo opt-in é por email, por isso não
+     *                 há confirmação possível. Não autoriza envio nenhum e
+     *                 não fica «pendente» para sempre;
      *   'unknown'   — nunca foi perguntado (lead sem passo de contacto do
      *                 simulador e sem linha no registo).
      *
@@ -411,7 +415,7 @@ class Lead extends Model
      * congela a submissão e não acompanha nem a confirmação nem a retirada.
      * Sem email (lead só com telefone) ou sem linha no registo, a caixa da
      * simulação é a única prova: um «sim» sem confirmação vale «por
-     * confirmar», nunca «Sim».
+     * confirmar», nunca «Sim» — e, sem email, «sem email para confirmar».
      */
     public function marketingState(): string
     {
@@ -421,7 +425,7 @@ class Lead extends Model
 
         $email = mb_strtolower(trim((string) $this->email));
         if ($email === '') {
-            return $fromFlag;
+            return $fromFlag === 'pending' ? 'no_email' : $fromFlag;
         }
 
         $consent = MarketingConsent::latestFor($email);
@@ -446,6 +450,7 @@ class Lead extends Model
         return match ($state) {
             'confirmed' => 'Sim (confirmado)',
             'pending' => 'Pendente de confirmação',
+            'no_email' => 'Sem email para confirmar',
             'withdrawn' => 'Retirado',
             'declined' => 'Não',
             default => 'Sem registo',
