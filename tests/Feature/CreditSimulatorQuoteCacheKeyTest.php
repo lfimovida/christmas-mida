@@ -94,4 +94,20 @@ class CreditSimulatorQuoteCacheKeyTest extends TestCase
 
         $this->assertGreaterThan($before, count($this->calls), 'spread alterado: a cotação tem de ser refeita');
     }
+
+    public function test_the_quote_is_redone_after_midnight_but_not_within_the_same_day(): void
+    {
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-10-25 10:00:00'));
+        $this->openSimulation();
+        $this->get(route('credit-simulator.public.results'))->assertOk();
+        $first = count($this->calls);
+
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-10-25 23:30:00'));
+        $this->get(route('credit-simulator.public.results'))->assertOk();
+        $this->assertCount($first, $this->calls, 'no mesmo dia não volta ao segurador');
+
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-10-26 00:10:00'));
+        $this->get(route('credit-simulator.public.results'))->assertOk();
+        $this->assertGreaterThan($first, count($this->calls), 'depois da meia-noite a data de início mudou: refaz a cotação');
+    }
 }

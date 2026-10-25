@@ -1590,6 +1590,9 @@ class CreditSimulatorController extends Controller
             $inputs['loan_amount'] ?? null,
             $inputs['term_years'] ?? null,
             $rates,
+            // A data de início que vai para o segurador (amanhã): uma sessão
+            // aberta além da meia-noite não pode ficar com a cotação de ontem.
+            RealVidaHabitacaoSimulator::futureStartDate(null),
         ]));
     }
 
