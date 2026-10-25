@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\BusinessSector;
 use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
+use App\Models\Policy;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\User;
@@ -46,6 +47,22 @@ class BirthdayReminderApprovedProposalTest extends TestCase
 
     private function approveProposalWithBirthDate(string $birthDate, string $nif = '123456789'): Proposal
     {
+        $proposal = $this->proposalWithBirthDate($birthDate, $nif);
+
+        $reviewer = tap(User::factory()->create(['can_access_insurance' => true]))->assignRole('CEO');
+        $this->actingAs($reviewer)->post(route('proposal.review-insurance-specific-post', ['id' => $proposal->id]), [
+            'new_status' => ProposalStatus::where('slug', 'insurance-approved')->value('id'),
+            'base_api' => 100, 'complementary_api' => 0, 'number' => (string) random_int(100000, 999999),
+            'notes' => 'Aprovada em teste.',
+        ])->assertRedirect();
+        $this->assertDatabaseHas('policies', ['proposal_id' => $proposal->id]);
+
+        return $proposal;
+    }
+
+    /** A proposal (no policy) left in $status, with its policyholder. */
+    private function proposalWithBirthDate(string $birthDate, string $nif = '123456789', string $status = 'insurance-pending-validation'): Proposal
+    {
         DB::table('policy_statuses')->insertOrIgnore(['name' => 'Ativa', 'slug' => 'active']);
         $insuranceTypeId = DB::table('insurance_types')->where('rv_code', 'RV01')->value('id')
             ?? DB::table('insurance_types')->insertGetId([
@@ -55,7 +72,7 @@ class BirthdayReminderApprovedProposalTest extends TestCase
             ?? DB::table('payment_splittings')->insertGetId(['name' => 'Mensal', 'order' => 0, 'rv_code' => 77]);
         $genderId = DB::table('genders')->where('name', 'Feminino')->value('id')
             ?? DB::table('genders')->insertGetId(['name' => 'Feminino']);
-        foreach ([['insurance-pending-validation', 'Pendente'], ['insurance-approved', 'Aprovada']] as [$slug, $name]) {
+        foreach ([['insurance-pending-validation', 'Pendente'], ['insurance-approved', 'Aprovada'], ['insurance-refused', 'Recusada'], ['insurance-cancelled', 'Cancelada']] as [$slug, $name]) {
             if (! ProposalStatus::where('slug', $slug)->exists()) {
                 (new ProposalStatus())->forceFill(['slug' => $slug, 'name' => $name, 'business_sector_id' => 1])->save();
             }
@@ -65,7 +82,7 @@ class BirthdayReminderApprovedProposalTest extends TestCase
 
         $proposal = Proposal::create([
             'business_sector_id' => 1,
-            'proposal_status_id' => ProposalStatus::where('slug', 'insurance-pending-validation')->value('id'),
+            'proposal_status_id' => ProposalStatus::where('slug', $status)->value('id'),
             'creator_id' => $this->consultant->id, 'stage' => 'Novo', 'priority' => 'media',
         ]);
         $detailsId = DB::table('insurance_proposals')->insertGetId([
@@ -82,15 +99,22 @@ class BirthdayReminderApprovedProposalTest extends TestCase
             'insurance_proposal_id' => $detailsId, 'created_at' => now(), 'updated_at' => now(),
         ]);
 
-        $reviewer = tap(User::factory()->create(['can_access_insurance' => true]))->assignRole('CEO');
-        $this->actingAs($reviewer)->post(route('proposal.review-insurance-specific-post', ['id' => $proposal->id]), [
-            'new_status' => ProposalStatus::where('slug', 'insurance-approved')->value('id'),
-            'base_api' => 100, 'complementary_api' => 0, 'number' => (string) random_int(100000, 999999),
-            'notes' => 'Aprovada em teste.',
-        ])->assertRedirect();
-        $this->assertDatabaseHas('policies', ['proposal_id' => $proposal->id]);
-
         return $proposal;
+    }
+
+    /** A policy imported from the RVS book: no proposal, only the NIF. */
+    private function importedPolicy(string $nif): void
+    {
+        DB::table('policy_statuses')->insertOrIgnore(['name' => 'Ativa', 'slug' => 'active']);
+        $this->consultant ??= tap(User::factory()->create(['can_access_insurance' => true]))->assignRole('Consultant');
+
+        (new Policy())->forceFill([
+            'number' => 'RV01/' . random_int(100000, 999999), 'start_date' => now(), 'base_api' => 100,
+            'complementary_api' => 0, 'taxpayer_number' => $nif,
+            'insurance_type_id' => DB::table('insurance_types')->where('rv_code', 'RV01')->value('id'),
+            'policy_status_id' => DB::table('policy_statuses')->where('slug', 'active')->value('id'),
+            'user_id' => $this->consultant->id,
+        ])->save();
     }
 
     /**
@@ -154,5 +178,61 @@ class BirthdayReminderApprovedProposalTest extends TestCase
         Notification::fake();
         $this->artisan('reminders:send-birthdays', ['--date' => '2026-07-16'])->assertSuccessful();
         Notification::assertSentToTimes($this->consultant, ClientBirthdayUpcomingNotification::class, 1);
+    }
+
+    /**
+     * Uma proposta posterior com o mesmo NIF, abandonada (pendente) ou
+     * recusada, com outra data: a apólice ativa continua a usar a data da sua
+     * própria proposta.
+     */
+    public function test_a_later_abandoned_or_refused_proposal_does_not_move_an_active_policys_birthday(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-07-01 10:00', 'Europe/Lisbon'));
+        $this->approveProposalWithBirthDate('1980-07-16');
+
+        Carbon::setTestNow(Carbon::parse('2026-07-10 10:00', 'Europe/Lisbon'));
+        $this->proposalWithBirthDate('1975-03-03');
+        $this->proposalWithBirthDate('1990-12-24', '123456789', 'insurance-refused');
+
+        Carbon::setTestNow(Carbon::parse('2026-07-15 10:00', 'Europe/Lisbon'));
+        $service = app(BirthdayReminderService::class);
+        $this->assertSame(['1980-07-16'], $service->clients()->pluck('birth_date')->all());
+
+        Notification::fake();
+        $this->artisan('reminders:send-birthdays', ['--date' => '2026-07-16'])->assertSuccessful();
+        Notification::assertSentToTimes($this->consultant, ClientBirthdayUpcomingNotification::class, 1);
+    }
+
+    /**
+     * Apólice importada (só NIF): uma proposta recusada ou cancelada mais
+     * recente não conta; conta o tomador válido anterior.
+     */
+    public function test_an_imported_policy_ignores_refused_and_cancelled_proposals_on_its_nif(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-07-01 10:00', 'Europe/Lisbon'));
+        $this->proposalWithBirthDate('1980-07-16', '987654321');
+        Carbon::setTestNow(Carbon::parse('2026-07-10 10:00', 'Europe/Lisbon'));
+        $this->proposalWithBirthDate('1975-03-03', '987654321', 'insurance-refused');
+        $this->proposalWithBirthDate('1977-04-04', '987654321', 'insurance-cancelled');
+        $this->importedPolicy('987654321');
+
+        $this->assertSame(['1980-07-16'], app(BirthdayReminderService::class)->clients()->pluck('birth_date')->all());
+    }
+
+    /**
+     * O registo mais recente tem uma data ilegível: o cliente não desaparece,
+     * vale o registo válido anterior.
+     */
+    public function test_an_unparsable_newest_date_falls_back_to_the_previous_valid_one(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2026-07-01 10:00', 'Europe/Lisbon'));
+        $this->proposalWithBirthDate('1980-07-16', '555555555');
+        Carbon::setTestNow(Carbon::parse('2026-07-10 10:00', 'Europe/Lisbon'));
+        $this->proposalWithBirthDate('desconhecida', '555555555');
+        $this->importedPolicy('555555555');
+
+        $service = app(BirthdayReminderService::class);
+        $this->assertSame(['1980-07-16'], $service->clients()->pluck('birth_date')->all());
+        $this->assertSame(['2026-07-16'], $service->upcoming(null, Carbon::parse('2026-07-15'))->pluck('next_birthday')->all());
     }
 }
