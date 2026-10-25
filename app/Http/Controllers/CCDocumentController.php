@@ -215,7 +215,7 @@ class CCDocumentController extends Controller
 
             // Delete temp file
             $ccData = $proposal['cc_documents'][$key];
-            if (isset($ccData['temp_path'])) {
+            if (isset($ccData['temp_path']) && self::isSafeTempPath($ccData['temp_path'], self::CC_TEMP_DIR, 'cc-delete')) {
                 Storage::disk('local')->delete($ccData['temp_path']);
             }
 
@@ -281,7 +281,8 @@ class CCDocumentController extends Controller
             $isTrainee = $user->getRoleNames()->first() == 'Trainee' && MockModeService::isMockModeEnabled();
 
             // Single slot: replacing drops the previous temp file first.
-            if (!empty($proposal['important_document']['temp_path'])) {
+            if (!empty($proposal['important_document']['temp_path'])
+                && self::isSafeTempPath($proposal['important_document']['temp_path'], self::IMPORTANT_TEMP_DIR, 'important-replace')) {
                 Storage::disk('local')->delete($proposal['important_document']['temp_path']);
             }
 
@@ -327,7 +328,8 @@ class CCDocumentController extends Controller
                 return response()->json(['success' => false, 'message' => 'No proposal session found'], 400);
             }
 
-            if (!empty($proposal['important_document']['temp_path'])) {
+            if (!empty($proposal['important_document']['temp_path'])
+                && self::isSafeTempPath($proposal['important_document']['temp_path'], self::IMPORTANT_TEMP_DIR, 'important-delete')) {
                 Storage::disk('local')->delete($proposal['important_document']['temp_path']);
             }
             unset($proposal['important_document']);
@@ -351,6 +353,29 @@ class CCDocumentController extends Controller
      * processo (document_type='important'). Chamado na submissão de qualquer
      * produto (funding/insurance). Best-effort: nunca faz falhar a emissão.
      */
+    public const CC_TEMP_DIR = 'temp/identity-documents';
+    public const IMPORTANT_TEMP_DIR = 'temp/important-documents';
+
+    /**
+     * LF-100554 hotfix — a temp_path read back from the emission session is
+     * only ever deleted or copied when it sits under the wizard's own temp
+     * folder: relative, no "..", no backslash. Refusals are logged (ids only).
+     */
+    public static function isSafeTempPath(mixed $path, string $dir, string $context): bool
+    {
+        $ok = is_string($path)
+            && str_starts_with($path, $dir . '/')
+            && !str_contains($path, '..')
+            && !str_contains($path, '\\')
+            && !str_contains($path, "\0");
+
+        if (!$ok) {
+            Log::warning('LF-100554: temp file path refused', ['context' => $context, 'user_id' => Auth::id()]);
+        }
+
+        return $ok;
+    }
+
     public static function persistImportantDocumentFromSession(Proposal $proposal, array $proposalSession): void
     {
         if (MockModeService::isMockModeEnabled()) {
@@ -358,6 +383,9 @@ class CCDocumentController extends Controller
         }
         $data = $proposalSession['important_document'] ?? null;
         if (!$data || empty($data['temp_path'])) {
+            return;
+        }
+        if (!self::isSafeTempPath($data['temp_path'], self::IMPORTANT_TEMP_DIR, 'important-submit')) {
             return;
         }
         if (!Storage::disk('local')->exists($data['temp_path'])) {
