@@ -11,6 +11,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use libphonenumber\PhoneNumberUtil;
 use libphonenumber\NumberParseException;
@@ -81,6 +82,11 @@ class RecrutamentoController extends Controller
         $zip->close();
 
         return $isWord;
+    }
+
+    public static function emailBucket(string $email): string
+    {
+        return 'recruitment-form-email:' . sha1(Str::lower(trim($email)));
     }
 
     public function store(Request $request)
@@ -164,6 +170,19 @@ class RecrutamentoController extends Controller
         // Public, unauthenticated route: the body is a candidate's name, email
         // and phone number, so only the shape of the submission is logged. The
         // candidate row created below is the record of what was submitted.
+        // Per-email allowance (the per-IP one is the recruitment-form middleware).
+        // Checked here, after validation, and spent only once a candidacy is
+        // stored: invalid submissions with someone else's address cost nothing.
+        $emailBucket = self::emailBucket($validated['email']);
+        $perEmail = max(1, (int) config('academy.recruitment_form_per_email_per_day'));
+        if (RateLimiter::tooManyAttempts($emailBucket, $perEmail)) {
+            Log::notice('Recruitment form refused: per-email daily cap reached');
+
+            return back()->withErrors([
+                'email' => 'Recebemos várias candidaturas num curto espaço de tempo. Por favor, tente novamente mais tarde.',
+            ])->withInput($request->except('curriculo'));
+        }
+
         Log::info('Recruitment form submitted', [
             'fields' => array_keys($validated),
         ]);
@@ -215,6 +234,8 @@ class RecrutamentoController extends Controller
 
                     return $candidate;
                 });
+
+                RateLimiter::hit($emailBucket, 86400);
             } catch (\Throwable $e) {
                 // The rows rolled back; the bytes on disk did not.
                 DocumentStorageService::deleteFile($cvPath);

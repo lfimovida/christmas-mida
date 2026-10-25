@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\RecrutamentoController;
 use App\Models\AcademyCandidate;
+use App\Models\AcademyTrainee;
 use App\Models\Document;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -80,7 +81,9 @@ class RecruitmentFormCvTest extends TestCase
             $zip->addFromString('word/document.xml', '<?xml version="1.0"?><w:document/>');
             $zip->close();
 
-            return UploadedFile::fake()->createWithContent($clientName, file_get_contents($tmp));
+            // A real UploadedFile, not fake(): the fake guesses its extension
+            // from the NAME, which would hide the .zip this case is about.
+            return new UploadedFile($tmp, $clientName, null, null, true);
         }
         $zip->addFromString('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
         $zip->addFromString('_rels/.rels', '<?xml version="1.0"?><Relationships/>');
@@ -243,21 +246,22 @@ class RecruitmentFormCvTest extends TestCase
 
     // ---- Limite do formulário ------------------------------------------------
 
-    public function test_the_form_takes_three_submissions_per_hour_per_ip(): void
+    public function test_the_ip_limit_counts_every_submission(): void
     {
         config(['academy.recruitment_form_per_ip_per_hour' => 3]);
 
-        foreach (range(1, 3) as $i) {
-            $this->submit(['email' => "ip.limit.{$i}@gmail.com"])->assertSessionHasNoErrors();
-        }
+        // Invalid ones count too: this limit is what protects the disk.
+        $this->submit(['email' => 'ip.limit.1@gmail.com', 'localidade' => ''])->assertSessionHasErrors('localidade');
+        $this->submit(['email' => 'ip.limit.2@gmail.com'])->assertSessionHasNoErrors();
+        $this->submit(['email' => 'ip.limit.3@gmail.com'])->assertSessionHasNoErrors();
 
         $this->submit(['email' => 'ip.limit.4@gmail.com'])->assertSessionHasErrors('email');
 
-        $this->assertSame(3, AcademyCandidate::count());
-        $this->assertCount(3, Storage::disk('private')->allFiles());
+        $this->assertSame(2, AcademyCandidate::count());
+        $this->assertCount(2, Storage::disk('private')->allFiles());
     }
 
-    public function test_the_form_takes_three_submissions_per_day_per_email_from_any_ip(): void
+    public function test_the_email_allowance_is_three_stored_candidacies_a_day_from_any_ip(): void
     {
         config(['academy.recruitment_form_per_email_per_day' => 3]);
 
@@ -267,9 +271,28 @@ class RecruitmentFormCvTest extends TestCase
         }
 
         $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.9'])
-            ->submit(['email' => 'same.person@gmail.com'])->assertSessionHasErrors('email');
+            ->submit(['email' => 'same.person@gmail.com'])
+            ->assertSessionHasErrors(['email' => 'Recebemos várias candidaturas num curto espaço de tempo. Por favor, tente novamente mais tarde.']);
 
         $this->assertSame(3, AcademyCandidate::count());
+        $this->assertCount(3, Storage::disk('private')->allFiles());
+    }
+
+    public function test_invalid_submissions_do_not_spend_the_email_allowance(): void
+    {
+        config(['academy.recruitment_form_per_email_per_day' => 3]);
+
+        // Someone who knows the address sends junk with it: the candidate is not locked out.
+        foreach (range(1, 5) as $i) {
+            $this->withServerVariables(['REMOTE_ADDR' => "10.0.1.{$i}"])
+                ->submit(['email' => 'victim@gmail.com', 'curriculo' => UploadedFile::fake()->createWithContent('cv.pdf', 'not a pdf')])
+                ->assertSessionHasErrors('curriculo');
+        }
+
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.1.99'])
+            ->submit(['email' => 'victim@gmail.com'])->assertSessionHasNoErrors();
+
+        $this->assertSame(1, AcademyCandidate::count());
     }
 
     // ---- Leitura -------------------------------------------------------------
@@ -340,6 +363,25 @@ class RecruitmentFormCvTest extends TestCase
 
         // The candidate record itself stays.
         $this->assertSame(6, AcademyCandidate::count());
+    }
+
+    public function test_the_sweep_keeps_the_cv_of_a_pending_candidate_who_has_a_trainee(): void
+    {
+        config(['academy.candidate_cv_retention_days' => 180]);
+
+        // Status out of step with the trainee row: the trainee is what counts.
+        [$candidate, $cv] = $this->candidateWithCv('pending', 200);
+        AcademyTrainee::create([
+            'candidate_id' => $candidate->id,
+            'user_id' => User::factory()->create()->id,
+            'registration_date' => now(),
+            'status' => 'registered',
+        ]);
+
+        $this->artisan('academy:purge-candidate-cvs')->assertSuccessful();
+
+        $this->assertNotNull(Document::find($cv->id));
+        Storage::disk('private')->assertExists($cv->path);
     }
 
     public function test_the_sweep_dry_run_deletes_nothing(): void

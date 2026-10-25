@@ -145,10 +145,12 @@ return [
     /*
     | Recrutamento — limite do formulário público (LF-319). Cada envio guarda até
     | 5 MB no disco privado; o `public-forms` (20/min por IP) deixava encher o
-    | disco. Por omissão 3 envios por hora por IP e 3 por dia por email.
+    | disco. Por IP (middleware, conta todos os envios): 10 por hora. Por email
+    | (no controlador, conta só candidaturas guardadas, para um terceiro que
+    | saiba o email não bloquear o candidato com envios inválidos): 3 por dia.
     */
 
-    'recruitment_form_per_ip_per_hour' => (int) EnvDefault::get('RECRUITMENT_FORM_PER_IP_PER_HOUR', 3),
+    'recruitment_form_per_ip_per_hour' => (int) EnvDefault::get('RECRUITMENT_FORM_PER_IP_PER_HOUR', 10),
 
     'recruitment_form_per_email_per_day' => (int) EnvDefault::get('RECRUITMENT_FORM_PER_EMAIL_PER_DAY', 3),
 
