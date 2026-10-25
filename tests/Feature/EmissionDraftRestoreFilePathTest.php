@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\GeneralSetting;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
@@ -255,5 +256,35 @@ class EmissionDraftRestoreFilePathTest extends TestCase
         $this->post(route('proposal.funding-emit-post'))->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame(2, DB::table('proposals')->count());
         $this->assertVictimUntouched();
+    }
+
+    public function test_replacing_the_important_document_never_deletes_a_path_outside_its_folder(): void
+    {
+        foreach ($this->forgedPaths() as $forged) {
+            $this->actingAs($this->consultant)->withSession(['proposal' => [
+                'steps' => [],
+                'important_document' => ['temp_path' => $forged, 'original_name' => 'x.pdf'],
+            ]]);
+
+            $this->post(route('proposal.upload-important-doc'), [
+                'file' => UploadedFile::fake()->create('escritura.pdf', 20, 'application/pdf'),
+            ])->assertSessionHasNoErrors();
+
+            $this->assertVictimUntouched();
+        }
+    }
+
+    public function test_deleting_the_important_document_never_deletes_a_path_outside_its_folder(): void
+    {
+        foreach ($this->forgedPaths() as $forged) {
+            $this->actingAs($this->consultant)->withSession(['proposal' => [
+                'steps' => [],
+                'important_document' => ['temp_path' => $forged, 'original_name' => 'x.pdf'],
+            ]]);
+
+            $this->delete(route('proposal.delete-important-doc'));
+
+            $this->assertVictimUntouched();
+        }
     }
 }
