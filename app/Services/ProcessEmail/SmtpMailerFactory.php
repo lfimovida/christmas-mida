@@ -2,6 +2,7 @@
 
 namespace App\Services\ProcessEmail;
 
+use App\Mail\Transport\CircuitBreakerTransport;
 use App\Mail\Transport\LoginGuardTransport;
 use App\Mail\Transport\MailLoginsExhausted;
 use Illuminate\Contracts\Mail\Mailer;
@@ -31,6 +32,13 @@ class SmtpMailerFactory
         $transport = $this->make($email, $password)->getSymfonyTransport();
 
         try {
+            // LF-100510: behind her server's breaker — with it down the test
+            // does not connect (and a connection failure here arms it).
+            if ($transport instanceof CircuitBreakerTransport) {
+                $transport->probe();
+
+                return;
+            }
             // LF-100519: the test login counts for the hourly cap like any other.
             if ($transport instanceof LoginGuardTransport) {
                 $transport->probe();
