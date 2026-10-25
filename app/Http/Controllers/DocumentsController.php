@@ -323,6 +323,8 @@ class DocumentsController extends Controller
             // preview keeps it, and the UTF-8 fallback covers accented names.
             $filePath = DocumentStorageService::absolutePath($document);
             if ($filePath) {
+                $this->abortIfUnreadable($document, $filePath);
+
                 return response()->file($filePath, [
                     'Content-Type' => DocumentStorageService::mimeFor($document),
                     'Content-Disposition' => $this->inlineDisposition($document),
@@ -375,6 +377,8 @@ class DocumentsController extends Controller
             // Everything else is served straight off whichever disk holds it.
             $disk = DocumentStorageService::diskFor($document->path);
             if ($disk) {
+                $this->abortIfUnreadable($document, Storage::disk($disk)->path($document->path));
+
                 return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
             }
 
@@ -840,6 +844,29 @@ class DocumentsController extends Controller
      * filename the client picked; otherwise the original filename. Extension is
      * always appended. See Document::presentationFilename().
      */
+    /**
+     * A file that exists but the web user cannot read (typically written by
+     * root through artisan) used to fail inside the streamed response, after
+     * this controller's try/catch, as an unlogged 500. Say what is wrong in the
+     * log (ids and mode only, never the name) and answer 404 like a missing file.
+     */
+    private function abortIfUnreadable(Document $document, string $absolutePath): void
+    {
+        if (is_readable($absolutePath)) {
+            return;
+        }
+
+        Log::error('Document file exists but is not readable by the web user', [
+            'document_id' => $document->id,
+            'user_id' => Auth::id(),
+            'mode' => substr(sprintf('%o', @fileperms($absolutePath) ?: 0), -4),
+            'owner_uid' => @fileowner($absolutePath),
+            'process_uid' => function_exists('posix_geteuid') ? posix_geteuid() : null,
+        ]);
+
+        abort(404, 'Ficheiro não encontrado.');
+    }
+
     private function friendlyDownloadName(Document $document): string
     {
         return $document->presentationFilename();

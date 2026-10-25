@@ -255,6 +255,51 @@ class DocumentsPrivateDiskTest extends TestCase
     }
 
     /**
+     * LF-251 (CEO download error). A library row whose file is gone is a clean
+     * 404 for the CEO on both routes, never the 500 the old catch-all produced;
+     * the unreadable case (root-written file) is logged and answered the same.
+     */
+    public function test_a_library_document_without_its_file_is_a_404_for_the_ceo_not_a_500(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $ceo = $this->makeUser('CEO');
+        $document = Document::create([
+            'name' => 'Sem ficheiro', 'path' => 'documents/desaparecido.pdf', 'size' => 10, 'is_public' => false,
+        ]);
+
+        $this->actingAs($ceo)->get(route('documents.download', $document->id))->assertNotFound();
+        $this->actingAs($ceo)->get(route('documents.view', $document->id))->assertNotFound();
+    }
+
+    public function test_an_unreadable_library_file_is_logged_and_a_404_not_an_unlogged_500(): void
+    {
+        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
+            $this->markTestSkipped('root reads any file; chmod 000 cannot simulate the www-data case.');
+        }
+
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $ceo = $this->makeUser('CEO');
+        Storage::disk('private')->put('documents/root.pdf', '%PDF-1.4');
+        chmod(Storage::disk('private')->path('documents/root.pdf'), 0000);
+        $document = Document::create([
+            'name' => 'Ilegivel', 'path' => 'documents/root.pdf', 'size' => 8, 'is_public' => false,
+        ]);
+
+        \Illuminate\Support\Facades\Log::spy();
+
+        $this->actingAs($ceo)->get(route('documents.download', $document->id))->assertNotFound();
+        $this->actingAs($ceo)->get(route('documents.view', $document->id))->assertNotFound();
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')
+            ->with('Document file exists but is not readable by the web user', \Mockery::type('array'))
+            ->twice();
+    }
+
+    /**
      * The client-facing side of this: an imóvel's brochure is flagged is_public
      * and is served without a login. That flag — not the disk — is the
      * authorization, so the page keeps working while its non-public siblings
