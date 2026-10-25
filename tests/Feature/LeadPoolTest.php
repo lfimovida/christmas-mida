@@ -259,17 +259,49 @@ class LeadPoolTest extends TestCase
 
     /**
      * LF-100503 — o artigo «Centro de Leads» do manual (que a Mida também lê)
-     * explica quem distribui; tem de chegar a todos esses papéis.
+     * manda abrir o cartão «Centro de Leads»: chega exatamente a quem a
+     * plataforma oferece esse cartão (LF-100250, HomepageNavigationAccess::
+     * leadCentre). Os distribuidores sem cartão (Coordenadora Administrativa,
+     * Diretora Financeira, Super Gestor(a) de Crédito) ficam de fora de
+     * propósito. Calculado papel a papel, para não derivarem outra vez.
      */
-    public function test_manual_article_reaches_every_distributor_role(): void
+    public function test_manual_article_audience_is_the_lead_centre_card_audience(): void
     {
+        Role::findOrCreate('SuperAdmin', 'web');
         $this->seed(\Database\Seeders\ManualArticlesSeeder::class);
 
-        $distributors = (new \ReflectionClassConstant(\App\Http\Controllers\LeadController::class, 'DISTRIBUTOR_ROLES'))->getValue();
         $articleRoles = \App\Models\ManualArticle::where('seed_slug', 'centro-de-leads')->firstOrFail()
-            ->roles()->pluck('name')->all();
+            ->roles()->pluck('name')->sort()->values()->all();
 
-        $this->assertSame([], array_values(array_diff($distributors, $articleRoles)));
+        $offered = Role::pluck('name')
+            ->filter(function ($role) {
+                $user = User::factory()->create();
+                $user->assignRole($role);
+
+                return \App\Support\HomepageNavigationAccess::leadCentre($user);
+            })
+            ->sort()->values()->all();
+
+        $this->assertNotEmpty($offered);
+        $this->assertSame($offered, $articleRoles);
+    }
+
+    /**
+     * LF-100503 — [Consultor + Diretor de Equipa] vê a estrutura, não só as
+     * suas: basta um papel que não seja «só as suas».
+     */
+    public function test_consultant_who_is_also_team_director_sees_the_structure(): void
+    {
+        $multi = User::factory()->create();
+        $multi->assignRole('Consultant');
+        $multi->assignRole('TeamDirector');
+        $sub = User::factory()->create(['supervisor_id' => $multi->id]);
+        $sub->assignRole('Consultant');
+
+        $scope = Lead::visibleScopeIds($multi);
+
+        $this->assertNotNull($scope);
+        $this->assertEqualsCanonicalizing([$multi->id, $sub->id], $scope);
     }
 
     // --- 1ª tentativa / não atendeu / resgatada -------------------------

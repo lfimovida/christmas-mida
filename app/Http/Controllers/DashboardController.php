@@ -769,35 +769,15 @@ class DashboardController extends Controller
      * the Leads CRM still shows them every lead. The CRM is not governed by
      * that setting; the gap is recorded on the PR as an open decision.
      */
-    private function leadsScopeIds(User $user, string $role): ?array
+    private function leadsScopeIds(User $user): ?array
     {
-        $companyWideRoles = [
-            'CEO',
-            'AdministrativeCoordinator',
-            'Coordinator',
-            'NationalCoordinator',
-            'OperationsDirector',
-            'FinancialDirector',
-            'MarketingDirector',
-            'CreditManager',
-        ];
+        // LF-100503 — a regra é a do Centro de Leads (Lead::visibleScopeIds,
+        // pela união dos papéis), não uma cópia que lia só o primeiro papel.
+        $scopeIds = Lead::visibleScopeIds($user);
 
-        if (in_array($role, $companyWideRoles, true)) {
-            // null for every company-wide role except a Diretor de Operações
-            // restricted to their own structure (LF-1380).
-            return $this->structureScopeIds($user);
-        }
-
-        if (in_array($role, ['Consultant', 'Trainee', 'RealEstateAgent'], true)) {
-            return [$user->id];
-        }
-
-        return $user->getAllSubordinates()
-            ->pluck('id')
-            ->push($user->id)
-            ->unique()
-            ->values()
-            ->all();
+        // null for every company-wide role except a Diretor de Operações
+        // restricted to their own structure (LF-1380).
+        return $scopeIds === null ? $this->structureScopeIds($user) : $scopeIds;
     }
 
     /** Portuguese label for a lead interest (mirrors LeadController). */
@@ -898,7 +878,7 @@ class DashboardController extends Controller
         // leadsScopeIds() (same visibility as the Leads CRM board/report). Every
         // count below goes through $leads() so the scope, interest filter and
         // period can never be forgotten on one of them.
-        $scopeIds = $this->leadsScopeIds($user, $user_role);
+        $scopeIds = $this->leadsScopeIds($user);
 
         // Interest filter maps to the lead's `interest`
         // (seguro / financiamento / imobiliário). Empty = all interests.
