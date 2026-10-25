@@ -493,17 +493,24 @@ class AcademyQuizAttemptsController extends Controller
 
         // LF-1147 — a avaliação pode ser gravada outra vez (duplo clique, correção
         // da nota): o aviso de reprovação só sai na passagem para «reprovado», não
-        // em cada gravação. Medido ANTES do update, com a nota anterior.
-        $wasReproved = $attempt->status === 'graded'
-            && $this->isReproved($attempt, (float) $attempt->score);
+        // em cada gravação. Duas gravações em paralelo leriam ambas o estado
+        // antigo, por isso o estado anterior é lido com a linha bloqueada e a
+        // gravação é feita na mesma transação: a segunda espera e já vê a nota
+        // da primeira.
+        $wasReproved = \Illuminate\Support\Facades\DB::transaction(function () use ($attempt, $validated, $user) {
+            $locked = AcademyQuizAttempt::whereKey($attempt->id)->lockForUpdate()->first();
+            $was = $locked->status === 'graded'
+                && $this->isReproved($attempt, (float) $locked->score);
 
-        // Update final score
-        $attempt->update([
-            'score' => $validated['final_score'],
-            'status' => 'graded',
-            'evaluated_by' => $user->id,
-            'evaluated_at' => now(),
-        ]);
+            $attempt->update([
+                'score' => $validated['final_score'],
+                'status' => 'graded',
+                'evaluated_by' => $user->id,
+                'evaluated_at' => now(),
+            ]);
+
+            return $was;
+        });
 
         // Create module evaluation if not exists (only if trainee has an enrollment)
         if ($attempt->enrollment_id) {

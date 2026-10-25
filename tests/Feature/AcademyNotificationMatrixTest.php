@@ -214,4 +214,56 @@ class AcademyNotificationMatrixTest extends TestCase
 
         $this->assertSame(0, $this->da->fresh()->unreadNotifications()->count());
     }
+
+    private function gradePayload(AcademyQuizAttemptAnswer $answer, float $score): array
+    {
+        return [
+            'answers' => [['answer_id' => $answer->id, 'pontuacao_obtida' => $score]],
+            'final_score' => $score,
+        ];
+    }
+
+    public function test_correction_from_passed_to_failed_alerts_once(): void
+    {
+        $attempt = $this->newAttempt();
+        $attempt->update(['status' => 'graded', 'completed_at' => now(), 'score' => 10]);
+        $answer = AcademyQuizAttemptAnswer::create([
+            'attempt_id' => $attempt->id,
+            'question_id' => $this->question->id,
+            'selected_option_id' => $this->right->id,
+            'is_correct' => true,
+            'pontuacao_obtida' => 10,
+        ]);
+
+        Notification::fake();
+        // Já estava «graded» e aprovado: corrigir para reprovado TEM de avisar,
+        // e repetir a mesma gravação não volta a avisar.
+        $this->actingAs($this->da)->post(route('academy.quiz-attempts.grade', $attempt->id), $this->gradePayload($answer, 0))->assertRedirect();
+        $this->actingAs($this->da)->post(route('academy.quiz-attempts.grade', $attempt->id), $this->gradePayload($answer, 0))->assertRedirect();
+
+        Notification::assertSentToTimes($this->fd, TraineeReprovedNotification::class, 1);
+    }
+
+    public function test_second_grade_after_first_committed_sees_the_new_state(): void
+    {
+        // PHPUnit não corre dois pedidos em paralelo: prova-se a metade que
+        // depende do bloqueio — a segunda gravação lê o estado já confirmado
+        // pela primeira (lockForUpdate serializa-as em produção).
+        $attempt = $this->newAttempt();
+        $attempt->update(['status' => 'completed', 'completed_at' => now()]);
+        $answer = AcademyQuizAttemptAnswer::create([
+            'attempt_id' => $attempt->id,
+            'question_id' => $this->question->id,
+            'selected_option_id' => $this->wrong->id,
+            'is_correct' => false,
+            'pontuacao_obtida' => 0,
+        ]);
+
+        Notification::fake();
+        $this->actingAs($this->da)->post(route('academy.quiz-attempts.grade', $attempt->id), $this->gradePayload($answer, 0));
+        $this->assertSame('graded', $attempt->fresh()->status);
+        $this->actingAs($this->da)->post(route('academy.quiz-attempts.grade', $attempt->id), $this->gradePayload($answer, 0));
+
+        Notification::assertSentToTimes($this->fd, TraineeReprovedNotification::class, 1);
+    }
 }
