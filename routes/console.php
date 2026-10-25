@@ -99,6 +99,17 @@ Schedule::command('process-email:dev-autolink')
     ->withoutOverlapping()
     ->when(fn () => (bool) config('process_email.dev_autolink'));
 
+// LF-1409 — lembrete mensal (dia 1, 08:30 de Lisboa) para rever a Euribor, a
+// TAEG e o Imposto do Selo dos simuladores. Liga-se, desliga-se e escolhe-se
+// quem recebe em Definições de Email («Lembrete Mensal — Euribor, TAEG e
+// Imposto do Selo»). 08:30 e não de madrugada: é um pedido a uma pessoa, e
+// fica longe das limpezas das 06:30-06:55 e dos lembretes das 07:00-07:25.
+Schedule::command('reminders:simulator-rates')
+    ->monthlyOn(1, '08:30')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // Envios agendados de documentos aos bancos. Corre a cada minuto para respeitar
 // a hora escolhida pela GC; só processa agendamentos "pending" já vencidos.
 Schedule::command('banks:send-scheduled')
