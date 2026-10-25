@@ -9,6 +9,7 @@ use App\Models\LeadPerson;
 use App\Services\CreditSimulatorService;
 use App\Services\CreditSimulatorSettings;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
+use App\Services\Rvs\RvsOutageAlerter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -1521,6 +1522,10 @@ class CreditSimulatorController extends Controller
                 $monthly = $quote['monthly'] ?? null;
                 $quotes[$type] = is_numeric($monthly) && $monthly > 0 ? (float) $monthly : false;
                 $insurerDown = $quotes[$type] === false;
+                if (! $insurerDown) {
+                    // LF-100261: a Real Vida respondeu.
+                    RvsOutageAlerter::success('VH');
+                }
             } catch (\RuntimeException $e) {
                 // Validação nossa ou recusa de negócio explicada pelo segurador.
                 Log::info('Simulador de crédito: seguro de vida indisponível', [
@@ -1530,6 +1535,11 @@ class CreditSimulatorController extends Controller
                 $quotes[$type] = false;
                 $insurerDown = true;
             } catch (\Throwable $e) {
+                // LF-100261: só a avaria DELES (5xx / 401 / sem resposta) conta.
+                $status = $e instanceof \App\Exceptions\InsurerHttpException ? $e->status : null;
+                if ($e instanceof \Illuminate\Http\Client\ConnectionException || ($status !== null && ($status >= 500 || $status === 401))) {
+                    RvsOutageAlerter::failure('VH', $status, $e);
+                }
                 // M-6 — falha de transporte: a mensagem traz o CORPO da resposta
                 // do segurador (páginas de erro, SOAP faults, hostnames
                 // internos) e este é um caminho PÚBLICO, sem autenticação. Vai

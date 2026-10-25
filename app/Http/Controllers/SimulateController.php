@@ -1332,14 +1332,14 @@ class SimulateController extends Controller
             throw $this->insurerUnavailable('VH', null, null, $e);
         }
 
-        RvsOutageAlerter::success('VH');
-
         // parseSoapResponse() answers ['error' => …] instead of throwing when
         // the XML cannot be read; that is not a quote and must not be saved
         // or shown as one (LF-1153).
         if (isset($result['error']) && ! isset($result['sucesso'])) {
             throw new \RuntimeException('VH API answer could not be parsed: ' . $result['error']);
         }
+
+        RvsOutageAlerter::success('VH');
 
         return $result;
     }

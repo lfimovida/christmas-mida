@@ -76,38 +76,98 @@ class RvsOutageDiscordAlertTest extends TestCase
             ->values()->all();
     }
 
-    public function test_down_then_repeated_failures_then_recovery_post_exactly_two_messages(): void
+    private function rvsDown(int $times = 1): void
     {
         $this->rvs['up'] = false;
-        $this->simulate();
-        $this->assertCount(1, $this->discordPosts());
-
-        foreach (range(1, 9) as $_) {
+        foreach (range(1, $times) as $_) {
             $this->simulate();
         }
+    }
+
+    private function rvsUp(int $times = 1): void
+    {
+        $this->rvs['up'] = true;
+        foreach (range(1, $times) as $_) {
+            $this->simulate();
+        }
+    }
+
+    public function test_down_needs_two_failures_then_stays_quiet_and_recovery_needs_three_successes(): void
+    {
+        $this->rvsDown(1);
+        $this->assertCount(0, $this->discordPosts(), 'Uma falha isolada avisou.');
+
+        $this->rvsDown(9);
         $this->assertCount(1, $this->discordPosts(), 'Repetiu o aviso enquanto continua em baixo.');
 
-        $this->rvs['up'] = true;
-        $this->simulate();
+        $this->rvsUp(2);
+        $this->assertCount(1, $this->discordPosts());
+        $this->rvsUp(1);
         $posts = $this->discordPosts();
         $this->assertCount(2, $posts);
         $this->assertStringContainsString('indisponível', $posts[0]);
         $this->assertStringContainsString('HTTP 503', $posts[0]);
         $this->assertStringContainsString('recuperada', $posts[1]);
         $this->assertStringContainsString('10 simulações', $posts[1]);
+        $this->assertMatchesRegularExpression('/última falha às \d\d:\d\d/', $posts[1]);
 
-        $this->simulate();
+        $this->rvsUp(2);
         $this->assertCount(2, $this->discordPosts(), 'Avisou a retoma duas vezes.');
+    }
+
+    public function test_a_single_failure_followed_by_a_success_posts_nothing(): void
+    {
+        $this->rvsDown(1);
+        $this->rvsUp(3);
+
+        $this->assertSame([], $this->discordPosts());
+    }
+
+    public function test_flapping_produces_at_most_one_pair(): void
+    {
+        $this->rvsDown(2);      // em baixo
+        $this->rvsUp(1);
+        $this->rvsDown(1);      // a série de sucessos recomeça
+        $this->rvsUp(2);
+        $this->rvsDown(1);
+        $this->rvsUp(3);   // recuperada
+        $this->rvsDown(1);      // uma falha isolada depois não volta a avisar
+
+        $this->assertCount(2, $this->discordPosts());
+    }
+
+    public function test_ten_quiet_minutes_also_recover_on_the_next_success(): void
+    {
+        $this->rvsDown(2);
+        $this->travel(11)->minutes();
+        $this->rvsUp(1);
+
+        $this->assertCount(2, $this->discordPosts());
+    }
+
+    public function test_a_failed_down_post_is_retried_on_the_next_failure(): void
+    {
+        $this->discordDown = true;
+        $this->rvsDown(2);
+        $this->assertCount(0, $this->discordPosts(), 'O Discord estava em baixo: nada foi entregue.');
+
+        $this->discordDown = false;
+        $this->travel(31)->seconds();
+        $this->rvsDown(1);
+        $this->assertCount(1, $this->discordPosts());
+
+        $this->rvsDown(3);
+        $this->assertCount(1, $this->discordPosts(), 'Depois de entregue não se repete.');
     }
 
     public function test_the_messages_carry_no_client_data_or_url(): void
     {
-        $this->rvs['up'] = false;
-        $this->simulate();
-        $this->rvs['up'] = true;
-        $this->simulate();
+        $this->rvsDown(2);
+        $this->rvsUp(3);
 
-        foreach ($this->discordPosts() as $text) {
+        $posts = $this->discordPosts();
+        $this->assertCount(2, $posts);
+        foreach ($posts as $text) {
             $this->assertStringNotContainsString('secreto', $text);
             $this->assertStringNotContainsString('912345678', $text);
             $this->assertStringNotContainsString('discord.invalid', $text);

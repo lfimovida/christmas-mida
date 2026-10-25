@@ -599,6 +599,12 @@ return [
     // volta. Vazio = desligado (dev e stagings não enviam nada).
     'rvs_alerts' => [
         'discord_webhook' => (string) EnvDefault::get('DISCORD_ALERTS_WEBHOOK', ''),
+        // Histerese: «em baixo» só com N falhas na janela; «recuperada» só com
+        // N sucessos seguidos ou X segundos sem falhas desde a última.
+        'down_failures' => max(1, (int) EnvDefault::get('RVS_ALERT_DOWN_FAILURES', 2)),
+        'down_window_seconds' => max(1, (int) EnvDefault::get('RVS_ALERT_DOWN_WINDOW_SECONDS', 300)),
+        'recover_successes' => max(1, (int) EnvDefault::get('RVS_ALERT_RECOVER_SUCCESSES', 3)),
+        'recover_quiet_seconds' => max(1, (int) EnvDefault::get('RVS_ALERT_RECOVER_QUIET_SECONDS', 600)),
     ],
 
 ];
