@@ -221,6 +221,33 @@ class ManagerSmtpBreakerTest extends TestCase
         $this->assertFalse(MailCircuitBreaker::isDown());
     }
 
+    /**
+     * Review of #730: through the platform, with the global breaker armed by
+     * a refused authentication (one hour), the 422 gives the breaker's own
+     * reason — not «indisponível… dentro de instantes».
+     */
+    public function test_through_the_platform_with_the_breaker_armed_by_a_535_the_refusal_gives_that_reason(): void
+    {
+        $p = $this->process(); // no mailbox: the platform mailer
+        // Undo setUp's Mail::fake(): the platform's real (breaker) mail manager.
+        $manager = new \App\Mail\BreakerMailManager($this->app);
+        $this->app->instance('mail.manager', $manager);
+        Mail::swap($manager);
+        $transport = new BreakerTestTransport();
+        Mail::extend('lf_breaker_test', fn () => $transport);
+        config(['mail.mailers.lf_breaker_test' => ['transport' => 'lf_breaker_test'], 'mail.default' => 'lf_breaker_test']);
+        Mail::forgetMailers();
+        MailCircuitBreaker::tripAuth(new TransportException('Failed to authenticate on SMTP server', 535));
+
+        $message = (string) $this->send($p)->assertStatus(422)->json('errors.send.0');
+
+        $this->assertSame(0, $transport->calls, 'the armed breaker does not connect');
+        $this->assertStringContainsString('NÃO foi enviado', $message);
+        $this->assertStringContainsString(MailCircuitBreaker::REASON_AUTH, $message);
+        $this->assertStringNotContainsString(MailCircuitBreaker::REASON, $message);
+        $this->assertStringNotContainsString('dentro de instantes', $message);
+    }
+
     public function test_the_connect_test_does_not_connect_while_her_host_is_down(): void
     {
         MailCircuitBreaker::trip(new TransportException('Connection to "smtp.caixa.test:465" timed out.'), ['host' => self::HOST], self::HOST);
