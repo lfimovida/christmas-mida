@@ -297,6 +297,18 @@ class FundingProposalEmissionController extends Controller
             return response()->json(['error' => $message], 422);
         }
 
+        // LF-100554 — the mandatory check below counts session entries: drop
+        // the ones whose file this session did not upload, and say so.
+        [$proposal, $discarded] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
+        session()->put('proposal', $proposal);
+        if (!empty($discarded)) {
+            $message = CCDocumentController::discardedIdentityDocumentsMessage($discarded);
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['general' => $message, 'cc_documents' => $message]);
+            }
+            return response()->json(['error' => $message], 422);
+        }
+
         // Validate CC document uploads when mandatory (funding-specific flag).
         if (\App\Models\GeneralSetting::isCCUploadMandatoryFunding()) {
             $ccDocuments = $proposal['cc_documents'] ?? [];
@@ -663,6 +675,10 @@ class FundingProposalEmissionController extends Controller
             ];
         }
 
+        // LF-100554 — never show as uploaded a file this session did not upload.
+        [$proposal, $discardedIdentityDocuments] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
+        session()->put('proposal', $proposal);
+
         $existingDocuments = collect($proposal['cc_documents'] ?? [])->map(fn($doc) => [
             'titular_type' => $doc['titular_type'],
             'titular_index' => $doc['titular_index'],
@@ -683,6 +699,7 @@ class FundingProposalEmissionController extends Controller
             'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatoryFunding(),
             'existingDocuments' => $existingDocuments,
             'importantDocument' => $importantDocument,
+            'discardedIdentityDocuments' => $discardedIdentityDocuments,
         ]);
     }
 

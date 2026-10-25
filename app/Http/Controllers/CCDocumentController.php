@@ -792,11 +792,66 @@ class CCDocumentController extends Controller
         return "{$dir}/{$owner}";
     }
 
+    /**
+     * A session CC entry whose file this session really uploaded: its temp
+     * file is in this session's folder, or — only while mock mode is on,
+     * where trainees upload no bytes — it has none. An entry with no file
+     * outside mock mode (e.g. «is_mock» planted through a draft) is not.
+     */
+    private static function sessionFileIsOurs(array $entry, string $context): bool
+    {
+        if (empty($entry['temp_path'])) {
+            return MockModeService::isMockModeEnabled();
+        }
+
+        return self::ownedTempPath($entry['temp_path'], self::CC_TEMP_DIR, $context) !== null;
+    }
+
+    /**
+     * LF-100554 — the funding wizard's counterpart of
+     * reconcileInsuranceSessionDocuments(), for what the funding wizard can
+     * check: an account_holder entry whose file this session did not upload
+     * (foreign or forged path, old layout, no file outside mock mode) is
+     * dropped, so the page shows it as missing and the mandatory check counts
+     * it as missing. Nothing is deleted: the file is not ours.
+     *
+     * @return array{0: array, 1: list<string>}
+     */
+    public static function reconcileFundingSessionDocuments(array $proposal): array
+    {
+        $steps = $proposal['steps'] ?? [];
+        $kept = [];
+        $discarded = [];
+        foreach ($proposal['cc_documents'] ?? [] as $key => $entry) {
+            if (is_array($entry) && ($entry['titular_type'] ?? null) !== 'account_holder') {
+                $kept[$key] = $entry;
+                continue;
+            }
+            if (is_array($entry) && self::sessionFileIsOurs($entry, 'funding-reconcile')) {
+                $kept[$key] = $entry;
+                continue;
+            }
+            $index = is_array($entry) ? (int) ($entry['titular_index'] ?? 0) : 0;
+            $step = $index === 0 ? 'proposal.first-holder' : 'proposal.second-holder';
+            $name = $steps[$step]['name'] ?? null;
+            $name = is_string($name) && $name !== '' ? $name : 'Titular ' . ($index + 1);
+            if (!in_array($name, $discarded, true)) {
+                $discarded[] = $name;
+            }
+        }
+
+        if (isset($proposal['cc_documents'])) {
+            $proposal['cc_documents'] = $kept;
+        }
+
+        return [$proposal, $discarded];
+    }
+
     /** What the user reads when reconcileInsuranceSessionDocuments() discarded files. */
     public static function discardedIdentityDocumentsMessage(array $names): string
     {
         return 'Os documentos de identificação carregados para ' . implode(', ', $names)
-            . ' foram removidos porque os dados das pessoas da proposta mudaram. Carregue-os de novo.';
+            . ' foram removidos porque já não correspondem às pessoas desta proposta. Carregue-os de novo.';
     }
 
     /**
@@ -850,9 +905,7 @@ class CCDocumentController extends Controller
 
             $step = is_string($entry['titular_step'] ?? null) ? $entry['titular_step'] : null;
             $slot = $step !== null ? ($slotByStep[$step] ?? null) : null;
-            $fileIsOurs = empty($entry['temp_path'])
-                ? !empty($entry['is_mock'])
-                : self::ownedTempPath($entry['temp_path'], self::CC_TEMP_DIR, 'cc-reconcile') !== null;
+            $fileIsOurs = self::sessionFileIsOurs($entry, 'cc-reconcile');
             $samePerson = $slot !== null
                 && $fileIsOurs
                 && hash_equals((string) ($entry['titular_fingerprint'] ?? ''), self::insuranceTitularToken($step, $steps[$step] ?? null))

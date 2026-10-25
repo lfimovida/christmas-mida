@@ -146,7 +146,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                     {discardedIdentityDocuments.length > 0 && (
                         <div role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning">
                             Os documentos de identificação carregados para {discardedIdentityDocuments.join(', ')} foram
-                            removidos porque os dados das pessoas da proposta mudaram. Carregue-os de novo.
+                            removidos porque já não correspondem às pessoas desta proposta. Carregue-os de novo.
                         </div>
                     )}
 

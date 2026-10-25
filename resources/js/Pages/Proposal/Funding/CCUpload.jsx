@@ -9,7 +9,7 @@ import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null }) {
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null, discardedIdentityDocuments = [] }) {
     const [uploadedFiles, setUploadedFiles] = useState(() => {
         const initial = {};
         existingDocuments.forEach(doc => {
@@ -155,6 +155,14 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                             )}
                         </p>
                     </div>
+
+                    {/* LF-100554 — session files this session did not upload are dropped. */}
+                    {discardedIdentityDocuments.length > 0 && (
+                        <div role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning">
+                            Os documentos de identificação carregados para {discardedIdentityDocuments.join(', ')} foram
+                            removidos porque já não correspondem às pessoas desta proposta. Carregue-os de novo.
+                        </div>
+                    )}
 
                     {titulars.length === 0 ? (
                         <div className="text-center py-8 text-neutral-600">
