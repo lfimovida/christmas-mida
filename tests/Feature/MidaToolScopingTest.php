@@ -307,6 +307,14 @@ class MidaToolScopingTest extends TestCase
      */
     public function test_multi_role_distributor_counts_agree_on_leads_dashboard_and_mida(): void
     {
+        // /leads lista os responsáveis possíveis por papel (User::role exige que existam).
+        foreach ([
+            'JuniorDistrictDirector', 'Coordinator', 'OperationsDirector', 'NationalCoordinator',
+            'AdministrativeCoordinator', 'MarketingDirector', 'AcademyDirector', 'CreditTeamManager',
+            'NorthCoordinator', 'SouthCoordinator', 'Trainer', 'Trainee', 'RealEstateManager', 'RealEstateAgent',
+        ] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
         $multi = User::factory()->create(['name' => 'Consultor e Gestora']);
         $multi->assignRole('Consultant');
         $multi->assignRole('CreditManager');
