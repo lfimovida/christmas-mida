@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\CCDocumentController;
 use App\Models\Document;
 use App\Models\GeneralSetting;
 use App\Models\InsuredPerson;
@@ -109,9 +110,25 @@ class InsuranceEmissionCcToggleChangeTest extends TestCase
         ]]);
     }
 
-    /** Front and back of a CC, through the real upload endpoint. */
-    private function upload(string $type, int $index, string $who): void
+    /** The token the CC upload page renders for a slot (the page reconciles first). */
+    private function pageToken(string $type, int $index): ?string
     {
+        $titulars = $this->get(route('proposal.insurance-cc-upload'))->assertOk()
+            ->viewData('page')['props']['titulars'];
+        foreach ($titulars as $titular) {
+            if ($titular['type'] === $type && $titular['index'] === $index) {
+                return $titular['token'];
+            }
+        }
+
+        return null;
+    }
+
+    /** Front and back of a CC, through the real upload endpoint, as the page sends them. */
+    private function upload(string $type, int $index, string $who, ?string $token = null): void
+    {
+        $token ??= $this->pageToken($type, $index);
+        $this->assertNotNull($token, "the page shows no {$type}/{$index}");
         foreach (['front', 'back'] as $side) {
             $this->post(route('proposal.upload-cc'), [
                 'file' => UploadedFile::fake()->image("cc_{$who}_{$side}.jpg"),
@@ -119,6 +136,7 @@ class InsuranceEmissionCcToggleChangeTest extends TestCase
                 'titular_index' => $index,
                 'document_type' => 'cc',
                 'side' => $side,
+                'titular_token' => $token,
             ])->assertOk()->assertJson(['success' => true]);
         }
     }
@@ -172,6 +190,59 @@ class InsuranceEmissionCcToggleChangeTest extends TestCase
     private function tempFiles(): array
     {
         return Storage::disk('local')->allFiles('temp/identity-documents');
+    }
+
+    private const OWNER = 'Lf100554OwnerOwnerOwnerOwnerOwnerOwner00';
+
+    /** A wizard session whose temp folder id is known, with these CC entries. */
+    private function startWizardWith(bool $firstInsured, array $ccDocuments): void
+    {
+        $this->actingAs($this->consultant)->withSession([
+            'emission_temp_owner' => self::OWNER,
+            'proposal' => [
+                'steps' => $this->steps($firstInsured),
+                'cc_documents' => $ccDocuments,
+                'current_route' => 'proposal.insurance-cc-upload',
+                'previous_route' => 'proposal.full-life-insurance-step-1',
+            ],
+        ]);
+    }
+
+    /** A session entry for "{type}_{index}_cc_{side}", optionally stamped with its person. */
+    private function entry(string $type, int $index, string $side, string $tempPath, ?string $step, ?string $name = null): array
+    {
+        $entry = [
+            'temp_path' => $tempPath,
+            'original_name' => basename($tempPath),
+            'size' => 10,
+            'mime_type' => 'image/jpeg',
+            'titular_type' => $type,
+            'titular_index' => $index,
+            'document_type' => 'cc',
+            'side' => $side,
+            'is_mock' => false,
+        ];
+        if ($step !== null) {
+            $entry += [
+                'titular_step' => $step,
+                'titular_fingerprint' => CCDocumentController::insuranceTitularToken($step, $this->steps(false)[$step]),
+                'titular_name' => $name,
+            ];
+        }
+
+        return $entry;
+    }
+
+    /** A file the wizard must never touch, and paths that try to reach it. */
+    private function victimPaths(): array
+    {
+        Storage::disk('local')->put('private/proposals/x.pdf', 'someone else\'s document');
+
+        return [
+            'private/proposals/x.pdf',
+            'temp/identity-documents/' . self::OWNER . '/../../../private/proposals/x.pdf',
+            'temp/identity-documents/../private/proposals/x.pdf',
+        ];
     }
 
     public function test_turning_the_toggle_on_files_dianas_cc_on_her_and_discards_tiagos(): void
@@ -286,5 +357,131 @@ class InsuranceEmissionCcToggleChangeTest extends TestCase
             'insured:Eduardo Segundo' => ['cc_eduardo_back.jpg', 'cc_eduardo_front.jpg'],
             'policyholder:Tiago Tomador' => ['cc_tiago_back.jpg', 'cc_tiago_front.jpg'],
         ], $this->filedDocuments());
+    }
+
+    public function test_forged_temp_path_is_never_deleted_by_the_delete_endpoint(): void
+    {
+        foreach ($this->victimPaths() as $forged) {
+            $this->startWizardWith(false, [
+                'insured_person_0_cc_front' => $this->entry('insured_person', 0, 'front', $forged, 'proposal.first-insured-person', 'Diana Primeira'),
+            ]);
+
+            $this->delete(route('proposal.delete-cc'), [
+                'titular_type' => 'insured_person',
+                'titular_index' => 0,
+                'document_type' => 'cc',
+                'side' => 'front',
+            ])->assertOk();
+
+            Storage::disk('local')->assertExists('private/proposals/x.pdf');
+        }
+    }
+
+    public function test_forged_temp_path_is_discarded_by_the_page_without_touching_the_file(): void
+    {
+        foreach ($this->victimPaths() as $forged) {
+            $this->startWizardWith(false, [
+                'insured_person_0_cc_front' => $this->entry('insured_person', 0, 'front', $forged, 'proposal.first-insured-person', 'Diana Primeira'),
+            ]);
+
+            $this->get(route('proposal.insurance-cc-upload'))
+                ->assertInertia(fn ($page) => $page
+                    ->where('titulars.1.existingFront', null)
+                    ->where('discardedIdentityDocuments', ['Diana Primeira']));
+
+            Storage::disk('local')->assertExists('private/proposals/x.pdf');
+            $this->assertSame([], session('proposal')['cc_documents']);
+        }
+    }
+
+    public function test_forged_temp_path_is_neither_copied_nor_deleted_on_submit(): void
+    {
+        GeneralSetting::setValue('cc_upload_mandatory', false);
+
+        foreach ($this->victimPaths() as $forged) {
+            $this->startWizardWith(false, [
+                'insured_person_0_cc_front' => $this->entry('insured_person', 0, 'front', $forged, 'proposal.first-insured-person', 'Diana Primeira'),
+            ]);
+
+            $this->post(route('proposal.insurance-submit'))->assertStatus(422);
+
+            Storage::disk('local')->assertExists('private/proposals/x.pdf');
+            $this->assertSame(0, DB::table('proposals')->count());
+            $this->assertSame(0, Document::query()->count());
+        }
+    }
+
+    public function test_submit_refuses_a_document_of_someone_no_longer_in_its_slot_without_visiting_the_page(): void
+    {
+        GeneralSetting::setValue('cc_upload_mandatory', false);
+        $owned = 'temp/identity-documents/' . self::OWNER . '/tiago_front.jpg';
+        Storage::disk('local')->put($owned, 'tiago');
+
+        // Tiago's file, uploaded while he was the separate policyholder; the
+        // session now says the first insured person is the policyholder.
+        $this->startWizardWith(true, [
+            'policyholder_0_cc_front' => $this->entry('policyholder', 0, 'front', $owned, 'proposal.policyholder', 'Tiago Tomador'),
+        ]);
+
+        $this->post(route('proposal.insurance-submit'))
+            ->assertStatus(422)
+            ->assertExactJson(['error' => CCDocumentController::discardedIdentityDocumentsMessage(['Tiago Tomador'])]);
+
+        $this->assertSame(0, DB::table('proposals')->count());
+        $this->assertSame(0, Document::query()->count());
+        Storage::disk('local')->assertMissing($owned);
+    }
+
+    public function test_an_old_format_entry_without_its_person_is_discarded(): void
+    {
+        $owned = 'temp/identity-documents/' . self::OWNER . '/old_front.jpg';
+        Storage::disk('local')->put($owned, 'old');
+
+        // e.g. a localStorage draft saved before LF-100554 and restored later.
+        $this->startWizardWith(false, [
+            'policyholder_0_cc_front' => $this->entry('policyholder', 0, 'front', $owned, null),
+        ]);
+
+        $this->get(route('proposal.insurance-cc-upload'))
+            ->assertInertia(fn ($page) => $page
+                ->where('titulars.0.existingFront', null)
+                ->where('discardedIdentityDocuments', ['Tomador']));
+
+        Storage::disk('local')->assertMissing($owned);
+        $this->assertSame([], session('proposal')['cc_documents']);
+    }
+
+    public function test_an_upload_from_a_page_left_open_while_the_people_changed_is_refused(): void
+    {
+        $this->startWizard(false);
+        $tiagosToken = $this->pageToken('policyholder', 0);
+
+        // Another tab turns the option on: policyholder/0 is Diana now.
+        $this->answerToggle(true);
+
+        $this->post(route('proposal.upload-cc'), [
+            'file' => UploadedFile::fake()->image('cc_tiago_front.jpg'),
+            'titular_type' => 'policyholder',
+            'titular_index' => 0,
+            'document_type' => 'cc',
+            'side' => 'front',
+            'titular_token' => $tiagosToken,
+        ])->assertStatus(409)->assertJson([
+            'success' => false,
+            'message' => 'A página está desatualizada: as pessoas da proposta mudaram. Recarregue a página e carregue o documento de novo.',
+        ]);
+
+        $this->assertSame([], session('proposal')['cc_documents'] ?? []);
+        $this->assertSame([], $this->tempFiles());
+
+        // Without a token at all, too.
+        $this->post(route('proposal.upload-cc'), [
+            'file' => UploadedFile::fake()->image('cc_x_front.jpg'),
+            'titular_type' => 'policyholder',
+            'titular_index' => 0,
+            'document_type' => 'cc',
+            'side' => 'front',
+        ])->assertStatus(409);
+        $this->assertSame([], $this->tempFiles());
     }
 }

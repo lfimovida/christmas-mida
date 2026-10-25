@@ -35,6 +35,7 @@ class CCDocumentController extends Controller
             'titular_index' => 'required|integer|min:0',
             'document_type' => 'required|in:' . implode(',', IdentityDocumentTypeEnum::values()),
             'side' => 'nullable|in:front,back,single',
+            'titular_token' => 'nullable|string|max:128',
         ], [
             'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
@@ -95,6 +96,22 @@ class CCDocumentController extends Controller
                 ], 400);
             }
 
+            // LF-100554 — an insurance upload names the person the page showed
+            // (titular_token). If the session holds someone else in that slot
+            // now (another tab changed the people), refuse instead of filing
+            // the file on whoever sits there.
+            $titularStep = self::insuranceTitularStep($validated['titular_type'], (int) $validated['titular_index'], $proposal['steps'] ?? []);
+            if ($titularStep !== null) {
+                $expected = self::insuranceTitularToken($titularStep, $titularData);
+                if (!hash_equals($expected, (string) ($validated['titular_token'] ?? ''))) {
+                    $message = 'A página está desatualizada: as pessoas da proposta mudaram. Recarregue a página e carregue o documento de novo.';
+                    if ($request->header('X-Inertia')) {
+                        return redirect()->back()->withErrors(['file' => $message]);
+                    }
+                    return response()->json(['success' => false, 'message' => $message], 409);
+                }
+            }
+
             $file = $request->file('file');
             $user = Auth::user();
             $user_role = $user->getRoleNames()->first();
@@ -104,8 +121,9 @@ class CCDocumentController extends Controller
                 // Don't store the file, just store metadata in session
                 $tempPath = null; // No file storage for trainees
             } else {
-                // Store file temporarily in session for real users
-                $tempPath = $file->store('temp/identity-documents', 'local');
+                // Store file temporarily in session for real users, in this
+                // session's own folder (see ownedTempPath()).
+                $tempPath = $file->store(self::sessionTempDir(self::CC_TEMP_DIR), 'local');
             }
             
             // Store metadata in session
@@ -119,7 +137,7 @@ class CCDocumentController extends Controller
             // copy instead of leaving it orphaned on disk (LF-100554).
             $previousPath = $proposal['cc_documents'][$key]['temp_path'] ?? null;
             if ($previousPath && $previousPath !== $tempPath) {
-                Storage::disk('local')->delete($previousPath);
+                self::deleteOwnedTemp($previousPath, 'cc-upload-replace');
             }
 
             $proposal['cc_documents'][$key] = [
@@ -137,11 +155,10 @@ class CCDocumentController extends Controller
             // LF-100554 — insurance slots move when «o tomador é a primeira
             // pessoa segura» changes: remember who the file was uploaded for,
             // so reconcileInsuranceSessionDocuments() can follow that person.
-            $titularStep = self::insuranceTitularStep($validated['titular_type'], (int) $validated['titular_index'], $proposal['steps'] ?? []);
             if ($titularStep !== null) {
                 $proposal['cc_documents'][$key] += [
                     'titular_step' => $titularStep,
-                    'titular_fingerprint' => self::insuranceTitularFingerprint($titularData),
+                    'titular_fingerprint' => self::insuranceTitularToken($titularStep, $titularData),
                     'titular_name' => $titularData['name'] ?? null,
                 ];
             }
@@ -236,7 +253,7 @@ class CCDocumentController extends Controller
             // Delete temp file
             $ccData = $proposal['cc_documents'][$key];
             if (isset($ccData['temp_path'])) {
-                Storage::disk('local')->delete($ccData['temp_path']);
+                self::deleteOwnedTemp($ccData['temp_path'], 'cc-delete');
             }
 
             // Remove from session
@@ -302,10 +319,10 @@ class CCDocumentController extends Controller
 
             // Single slot: replacing drops the previous temp file first.
             if (!empty($proposal['important_document']['temp_path'])) {
-                Storage::disk('local')->delete($proposal['important_document']['temp_path']);
+                self::deleteOwnedTemp($proposal['important_document']['temp_path'], 'important-replace', self::IMPORTANT_TEMP_DIR);
             }
 
-            $tempPath = $isTrainee ? null : $file->store('temp/important-documents', 'local');
+            $tempPath = $isTrainee ? null : $file->store(self::sessionTempDir(self::IMPORTANT_TEMP_DIR), 'local');
 
             $proposal['important_document'] = [
                 'temp_path' => $tempPath,
@@ -348,7 +365,7 @@ class CCDocumentController extends Controller
             }
 
             if (!empty($proposal['important_document']['temp_path'])) {
-                Storage::disk('local')->delete($proposal['important_document']['temp_path']);
+                self::deleteOwnedTemp($proposal['important_document']['temp_path'], 'important-delete', self::IMPORTANT_TEMP_DIR);
             }
             unset($proposal['important_document']);
             session()->put('proposal', $proposal);
@@ -380,7 +397,8 @@ class CCDocumentController extends Controller
         if (!$data || empty($data['temp_path'])) {
             return;
         }
-        if (!Storage::disk('local')->exists($data['temp_path'])) {
+        $tempPath = self::ownedTempPath($data['temp_path'], self::IMPORTANT_TEMP_DIR, 'important-submit');
+        if ($tempPath === null || !Storage::disk('local')->exists($tempPath)) {
             return;
         }
 
@@ -389,7 +407,7 @@ class CCDocumentController extends Controller
             // processo) — nunca no disco público, para não ficar acessível por URL
             // sem autenticação. É servido via documents.view/documents.download
             // (ramo do disco privado, que desencripta), com controlo de acesso.
-            $tempFullPath = Storage::disk('local')->path($data['temp_path']);
+            $tempFullPath = Storage::disk('local')->path($tempPath);
             $contents = file_get_contents($tempFullPath);
             $ext = strtolower(pathinfo($data['original_name'] ?? 'documento', PATHINFO_EXTENSION)) ?: 'dat';
             $path = "proposals/{$proposal->id}/important/" . now()->format('YmdHis') . '_' . \Illuminate\Support\Str::random(8) . '.' . $ext;
@@ -421,7 +439,7 @@ class CCDocumentController extends Controller
                 'encrypted' => true,
             ]);
 
-            Storage::disk('local')->delete($data['temp_path']);
+            self::deleteOwnedTemp($tempPath, 'important-submit', self::IMPORTANT_TEMP_DIR);
         } catch (\Throwable $e) {
             Log::error('Failed to persist important document: ' . $e->getMessage());
         }
@@ -694,16 +712,84 @@ class CCDocumentController extends Controller
 
     /**
      * Who a step describes, for telling "the same person" from "someone else
-     * filled into the same step". Identity fields only, hashed: the session
-     * already holds the raw values, this copy does not need to.
+     * filled into the same step" — and the token the CC upload page renders
+     * for each titular and posts back. Keyed with the app key: the page can
+     * carry it without exposing the document number or NIF behind it.
      */
-    private static function insuranceTitularFingerprint(?array $stepData): string
+    public static function insuranceTitularToken(string $step, ?array $stepData): string
     {
-        return hash('sha256', json_encode([
+        return hash_hmac('sha256', json_encode([
+            $step,
             (string) ($stepData['identity_document_type'] ?? 'cc'),
             (string) ($stepData['citizen_card'] ?? ''),
             (string) ($stepData['taxpayer_number'] ?? ''),
-        ]));
+        ]), (string) config('app.key'));
+    }
+
+    public const CC_TEMP_DIR = 'temp/identity-documents';
+    public const IMPORTANT_TEMP_DIR = 'temp/important-documents';
+    private const TEMP_OWNER_SESSION_KEY = 'emission_temp_owner';
+
+    /**
+     * LF-100554 — temp_path comes back from the session, and the session's
+     * proposal can be restored from a client-side draft (restoreDraft), so it
+     * is client input. Every consumer that deletes or copies a temp file goes
+     * through here: the path must sit in THIS session's own folder
+     * ("{dir}/{owner}/{file}", owner = a random id kept outside 'proposal'),
+     * one plain file name, no "..", no backslashes. Anything else is refused
+     * and logged (ids only).
+     */
+    public static function ownedTempPath(mixed $path, string $dir = self::CC_TEMP_DIR, string $context = 'temp'): ?string
+    {
+        if ($path === null || $path === '') {
+            return null;
+        }
+
+        $owner = session()->get(self::TEMP_OWNER_SESSION_KEY);
+        $ok = is_string($path)
+            && is_string($owner) && preg_match('/^[A-Za-z0-9]{40}$/', $owner)
+            && preg_match('#^' . preg_quote("{$dir}/{$owner}/", '#') . '([A-Za-z0-9_-][A-Za-z0-9._-]*)$#', $path, $m)
+            && !str_contains($m[1], '..');
+
+        if (!$ok) {
+            Log::warning('LF-100554: temp file path refused', [
+                'context' => $context,
+                'user_id' => Auth::id(),
+            ]);
+            return null;
+        }
+
+        return $path;
+    }
+
+    /** Delete a session temp file, only when ownedTempPath() accepts it. */
+    public static function deleteOwnedTemp(mixed $path, string $context, string $dir = self::CC_TEMP_DIR): bool
+    {
+        $safe = self::ownedTempPath($path, $dir, $context);
+        if ($safe === null) {
+            return false;
+        }
+        if (!Storage::disk('local')->delete($safe)) {
+            Log::warning('LF-100554: temp file delete failed', [
+                'context' => $context,
+                'user_id' => Auth::id(),
+            ]);
+            return false;
+        }
+
+        return true;
+    }
+
+    /** This session's temp folder under $dir, creating its owner id once. */
+    private static function sessionTempDir(string $dir): string
+    {
+        $owner = session()->get(self::TEMP_OWNER_SESSION_KEY);
+        if (!is_string($owner) || !preg_match('/^[A-Za-z0-9]{40}$/', $owner)) {
+            $owner = \Illuminate\Support\Str::random(40);
+            session()->put(self::TEMP_OWNER_SESSION_KEY, $owner);
+        }
+
+        return "{$dir}/{$owner}";
     }
 
     /** What the user reads when reconcileInsuranceSessionDocuments() discarded files. */
@@ -722,8 +808,10 @@ class CCDocumentController extends Controller
      * hands in another kind of document, the file is discarded: temp copy
      * deleted, the person's name returned so the page can ask for a new one.
      *
-     * Entries without 'titular_step' (uploaded before this change) and the
-     * funding wizard's account_holder entries are left as they are.
+     * Entries without 'titular_step' (uploaded before this change, or from an
+     * old localStorage draft) are discarded too, as is any entry whose file is
+     * not in this session's temp folder. The funding wizard's account_holder
+     * entries are left as they are.
      *
      * @return array{0: array, 1: list<string>} the proposal session, and the
      *         names whose documents were discarded
@@ -755,15 +843,19 @@ class CCDocumentController extends Controller
         $kept = [];
         $discarded = [];
         foreach ($documents as $key => $entry) {
-            if (!isset($entry['titular_step'])) {
+            if (!is_array($entry) || !in_array($entry['titular_type'] ?? null, ['policyholder', 'insured_person'], true)) {
                 $kept[$key] = $entry;
                 continue;
             }
 
-            $step = $entry['titular_step'];
-            $slot = $slotByStep[$step] ?? null;
+            $step = is_string($entry['titular_step'] ?? null) ? $entry['titular_step'] : null;
+            $slot = $step !== null ? ($slotByStep[$step] ?? null) : null;
+            $fileIsOurs = empty($entry['temp_path'])
+                ? !empty($entry['is_mock'])
+                : self::ownedTempPath($entry['temp_path'], self::CC_TEMP_DIR, 'cc-reconcile') !== null;
             $samePerson = $slot !== null
-                && hash_equals((string) ($entry['titular_fingerprint'] ?? ''), self::insuranceTitularFingerprint($steps[$step] ?? null))
+                && $fileIsOurs
+                && hash_equals((string) ($entry['titular_fingerprint'] ?? ''), self::insuranceTitularToken($step, $steps[$step] ?? null))
                 && ($steps[$step]['identity_document_type'] ?? 'cc') === ($entry['document_type'] ?? 'cc');
 
             if ($samePerson) {
@@ -772,7 +864,7 @@ class CCDocumentController extends Controller
                 if (isset($kept[$newKey])) {
                     // The same side of the same person twice: one is enough.
                     if (!empty($entry['temp_path']) && $entry['temp_path'] !== ($kept[$newKey]['temp_path'] ?? null)) {
-                        Storage::disk('local')->delete($entry['temp_path']);
+                        self::deleteOwnedTemp($entry['temp_path'], 'cc-reconcile');
                     }
                     continue;
                 }
@@ -780,10 +872,10 @@ class CCDocumentController extends Controller
                 continue;
             }
 
-            if (!empty($entry['temp_path'])) {
-                Storage::disk('local')->delete($entry['temp_path']);
+            if ($fileIsOurs && !empty($entry['temp_path'])) {
+                self::deleteOwnedTemp($entry['temp_path'], 'cc-reconcile');
             }
-            $name = $entry['titular_name'] ?? null;
+            $name = is_string($entry['titular_name'] ?? null) ? $entry['titular_name'] : null;
             $name = $name ?: ($entry['titular_type'] === 'policyholder' ? 'Tomador' : 'Pessoa Segura');
             if (!in_array($name, $discarded, true)) {
                 $discarded[] = $name;

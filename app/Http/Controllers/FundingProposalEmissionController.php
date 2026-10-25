@@ -720,8 +720,10 @@ class FundingProposalEmissionController extends Controller
                 }
 
                 // Get file from temp storage
-                $tempPath = $ccData['temp_path'];
-                if (!Storage::disk('local')->exists($tempPath)) {
+                // LF-100554 — temp_path is client-controllable (restoreDraft):
+                // only a file in this session's own temp folder is copied.
+                $tempPath = CCDocumentController::ownedTempPath($ccData['temp_path'] ?? null, CCDocumentController::CC_TEMP_DIR, 'funding-submit');
+                if ($tempPath === null || !Storage::disk('local')->exists($tempPath)) {
                     continue; // Skip if file not found
                 }
 
@@ -746,7 +748,7 @@ class FundingProposalEmissionController extends Controller
                 );
 
                 // Delete temp file
-                Storage::disk('local')->delete($tempPath);
+                CCDocumentController::deleteOwnedTemp($tempPath, 'funding-submit');
 
             } catch (\Exception $e) {
                 // Log error but don't fail the entire proposal creation
