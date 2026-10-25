@@ -304,6 +304,43 @@ class LeadPoolTest extends TestCase
         $this->assertEqualsCanonicalizing([$multi->id, $sub->id], $scope);
     }
 
+    /**
+     * LF-100503 (revisão 2) — um [Consultor + Diretor de Operações em
+     * `propria_estrutura`] fica na sua estrutura no separador Leads (LF-1380),
+     * seja qual for o papel que sai primeiro. Aqui o Consultant tem o id mais
+     * baixo (setUp), por isso é o primeiro de `getRoleNames()`.
+     */
+    public function test_restricted_operations_director_with_consultant_first_sees_only_the_structure(): void
+    {
+        $current = \App\Support\VisibilityScope::settings();
+        $current['OperationsDirector'] = \App\Support\VisibilityScope::OWN_STRUCTURE;
+        \App\Models\GeneralSetting::updateOrCreate(
+            ['key' => \App\Support\VisibilityScope::SETTING_KEY],
+            ['value' => json_encode($current), 'type' => 'json']
+        );
+
+        $od = User::factory()->create(['is_interno' => true]);
+        $od->assignRole('Consultant');
+        $od->assignRole('OperationsDirector');
+        $this->assertSame('Consultant', $od->getRoleNames()->first());
+
+        $sub = User::factory()->create(['supervisor_id' => $od->id]);
+        $sub->assignRole('Consultant');
+        $foreign = $this->makeUser('Consultant');
+        foreach ([$od, $sub, $foreign] as $i => $owner) {
+            $this->poolLead(['source' => 'pessoal', 'pool_state' => 'none', 'owner_id' => $owner->id, 'phone' => '91000010' . $i]);
+        }
+
+        $this->assertFalse(\App\Http\Controllers\DashboardController::readsWholeNetwork($od));
+
+        $this->actingAs($od)
+            ->get(route('dashboard.leads'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('resultados.kpis.total', 2)
+                ->where('resultados.scope_label', 'Tu e a tua equipa (2 pessoas)'));
+    }
+
     // --- 1ª tentativa / não atendeu / resgatada -------------------------
 
     public function test_first_attempt_is_stamped(): void
