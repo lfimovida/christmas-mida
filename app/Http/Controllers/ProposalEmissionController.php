@@ -45,7 +45,10 @@ class ProposalEmissionController extends Controller
             'steps' => $proposal['steps'] ?? [],
             'current_route' => Route::currentRouteName(),
             'previous_route' => $proposal['previous_route'] ?? null,
-            'creator_id' => $finalCreatorId
+            'creator_id' => $finalCreatorId,
+            // LF-100312 — a lead convertida acompanha os passos guardados.
+            'lead_id' => $proposal['lead_id'] ?? null,
+            'lead_prefill' => $proposal['lead_prefill'] ?? null,
         ];
         session()->put('proposal', $proposal);
         

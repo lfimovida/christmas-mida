@@ -985,9 +985,10 @@ class LeadController extends Controller
      * prefilled with the lead's contact data (a first AccountHolder), the lead
      * moves to "proposta" and the user lands on the credit process detail to
      * finish it. Insurance (seguro → sector 1) is a session-driven emission
-     * wizard that builds its own proposal, so there we hand off to the simulator
-     * with the lead data pre-filled rather than persist a hollow shell. Both
-     * paths are idempotent: a lead already carrying a proposal just reopens it.
+     * wizard that builds its own proposal, so there we seed that wizard with the
+     * lead's product and contacts rather than persist a hollow shell, and the
+     * lead is linked when the proposal is submitted (LF-100312). Both paths are
+     * idempotent: a lead already carrying a proposal just reopens it.
      */
     public function convertToProposal(Request $request, $id)
     {
@@ -996,8 +997,12 @@ class LeadController extends Controller
         $lead = $this->findOwnedLead((int) $id, $user, $role);
 
         // Already converted → reopen the existing proposal instead of duplicating.
+        // An insurance proposal (sector 1) has no process detail: it reopens
+        // on its review page (LF-100312).
         if ($lead->proposal_id) {
-            return redirect()->route('process.detail', $lead->proposal_id)
+            $isInsuranceProposal = (int) $lead->proposal?->business_sector_id === 1;
+
+            return redirect()->route($isInsuranceProposal ? 'proposal.review-insurance-specific' : 'process.detail', $lead->proposal_id)
                 ->with('success', 'Esta lead já tem uma proposta associada.');
         }
 
@@ -1012,27 +1017,28 @@ class LeadController extends Controller
             return back()->withErrors(['convert' => 'A lead precisa de pelo menos um contacto (telefone ou email) para gerar uma proposta.']);
         }
 
-        // Insurance: hand off to the emission wizard (it creates its own proposal).
+        // Insurance: hand off to the emission wizard (it creates its own
+        // proposal), seeded with the lead's product and contacts (LF-100312).
         if ($lead->interest === 'seguro') {
-            // Idempotent: the insurance proposal is built later by the simulator,
-            // so there is no proposal_id to key on yet — guard on the conversion
-            // event instead so re-clicking just re-hands-off to the simulator
-            // without a duplicate stage move / timeline entry.
-            if (! $lead->activities()->where('event', 'converted')->exists()) {
-                $this->moveToProposta($lead, $user);
-                $lead->logActivity('converted', $user->id, 'Conversão em proposta de seguro — encaminhado para o simulador.');
+            // A credit-only account has no insurance side (CanAccessInsurance
+            // 404s it): refuse before moving the lead anywhere.
+            if ($user->can_access_insurance === false) {
+                return back()->withErrors(['convert' => 'A sua conta não tem acesso aos seguros. Peça a um colega dos seguros que converta esta lead.']);
             }
 
-            session()->flash('lead_prefill', [
-                'lead_id' => $lead->id,
-                'name' => $lead->name,
-                'email' => $lead->email,
-                'phone' => $lead->phone,
-                'interest' => $lead->interest,
-            ]);
+            // Idempotent: the insurance proposal only exists once the wizard is
+            // submitted, so there is no proposal_id to key on yet — guard on
+            // this user's conversion event instead, so re-clicking just reopens
+            // the wizard without a duplicate stage move / timeline entry. The
+            // event is per user because the wizard links the lead back only for
+            // whoever converted it (linkLeadToEmittedProposal).
+            if (! $lead->activities()->where('event', 'converted')->where('author_id', $user->id)->exists()) {
+                $this->moveToProposta($lead, $user);
+                $lead->logActivity('converted', $user->id, 'Conversão em proposta de seguro — aberta a emissão com os dados da lead.');
+            }
 
-            return redirect()->route('simulate')
-                ->with('success', 'Lead pronta para conversão. Complete a simulação para gerar a proposta de seguro.');
+            return redirect()->to(InsuranceProposalEmissionController::startFromLead($lead, $user))
+                ->with('success', 'Lead pronta para conversão. Complete a emissão para gerar a proposta de seguro.');
         }
 
         // Credit (financiamento / imobiliário) → real funding proposal draft.

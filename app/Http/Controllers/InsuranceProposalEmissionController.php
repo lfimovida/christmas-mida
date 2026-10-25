@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\FamilyRelationship;
 use App\Models\Gender;
 use App\Models\InsuranceType;
+use App\Models\Lead;
+use App\Models\User;
 use App\Models\InsuredPerson;
 use App\Models\PaymentSplitting;
 use App\Models\Policyholder;
@@ -35,6 +37,123 @@ use App\Enums\IdentityDocumentTypeEnum;
 
 class InsuranceProposalEmissionController extends Controller
 {
+    /**
+     * LF-100312 — o tipo de seguro que a lead já traz, pelo slug de
+     * InsuranceType: o simulador público que a criou (Simulation::simulation_type)
+     * ou o cartão de seguro do microsite (a chave de MicrositeController::PRODUCTS,
+     * escrita como 1.ª linha «Produto: …» das notas). O «Seguro Crédito
+     * Habitação» do microsite fica de fora: entra como lead de financiamento.
+     */
+    private const LEAD_SIMULATION_TYPE_SLUGS = [
+        'health' => 'health-hospitalization',
+        'vh' => 'home-life',
+        'personal-accidents' => 'personal-accidents',
+        'vp' => 'full-life',
+    ];
+
+    private const LEAD_MICROSITE_PRODUCT_SLUGS = [
+        'saude' => 'health-hospitalization',
+        'acidentes_pessoais' => 'personal-accidents',
+        'vida_pleno' => 'full-life',
+    ];
+
+    /**
+     * LF-100312 — «Converter em proposta» de uma lead de seguro: semeia a sessão
+     * do assistente de emissão (como o startFunding() e a Mida fazem) e devolve
+     * o URL do passo seguinte. Com o tipo de seguro conhecido salta para a
+     * pergunta do tomador; sem ele, para a escolha do tipo. Os contactos da lead
+     * ficam em `lead_prefill` e só preenchem o formulário do tomador (o
+     * formulário guardado de um passo ganha sempre). A ligação lead → proposta
+     * faz-se na submissão (linkLeadToEmittedProposal).
+     */
+    public static function startFromLead(Lead $lead, User $user): string
+    {
+        $type = self::insuranceTypeForLead($lead);
+
+        $name = trim((string) $lead->name);
+        $prefill = array_filter([
+            'name' => $name === Lead::PLACEHOLDER_NAME ? '' : $name,
+            'email' => trim((string) $lead->email),
+            'phone_number' => trim((string) $lead->phone),
+        ], fn ($value) => $value !== '');
+
+        $steps = ['proposal.business-sector' => ['business_sector' => 1]];
+        if ($type) {
+            $steps['proposal.insurance-type'] = ['insurance' => $type->id];
+        }
+
+        session()->put('proposal', [
+            'steps' => $steps,
+            'current_route' => $type ? 'proposal.insurance-type' : 'proposal.business-sector',
+            'previous_route' => null,
+            'creator_id' => $user->id,
+            'lead_id' => $lead->id,
+            'lead_prefill' => $prefill,
+        ]);
+
+        return route($type ? 'proposal.policyholder-question' : 'proposal.insurance-type');
+    }
+
+    /** O tipo de seguro da lead, ou null quando ela não o diz. */
+    public static function insuranceTypeForLead(Lead $lead): ?InsuranceType
+    {
+        $slug = null;
+
+        $simulationType = $lead->simulations()->value('simulation_type');
+        if ($simulationType !== null) {
+            $slug = self::LEAD_SIMULATION_TYPE_SLUGS[$simulationType] ?? null;
+        }
+
+        if (! $slug && $lead->source === 'microsite') {
+            $firstLine = trim(strtok((string) $lead->notes, "\n") ?: '');
+            foreach (self::LEAD_MICROSITE_PRODUCT_SLUGS as $product => $productSlug) {
+                if ($firstLine === 'Produto: ' . MicrositeController::PRODUCTS[$product]['label']) {
+                    $slug = $productSlug;
+                    break;
+                }
+            }
+        }
+
+        return $slug ? InsuranceType::where('slug', $slug)->first() : null;
+    }
+
+    /**
+     * LF-100312 — liga a lead convertida à proposta de seguro acabada de emitir.
+     *
+     * A sessão do assistente pode vir de um rascunho do browser
+     * (ProposalEmissionController::restoreDraft), por isso o `lead_id` é um dado
+     * do cliente: só se liga uma lead de seguro que este utilizador converteu
+     * (o convertToProposal verificou então o findOwnedLead) e que ainda não
+     * tem proposta. Melhor esforço: a proposta já está gravada.
+     */
+    private function linkLeadToEmittedProposal(array $proposalSession, Proposal $proposalDB): void
+    {
+        $leadId = filter_var($proposalSession['lead_id'] ?? null, FILTER_VALIDATE_INT);
+        if (! $leadId) {
+            return;
+        }
+
+        try {
+            $lead = Lead::find($leadId);
+            if (! $lead || $lead->interest !== 'seguro') {
+                return;
+            }
+            if (! $lead->activities()->where('event', 'converted')->where('author_id', Auth::id())->exists()) {
+                return;
+            }
+            if (! Lead::whereKey($lead->id)->whereNull('proposal_id')->update(['proposal_id' => $proposalDB->id])) {
+                return;
+            }
+
+            $lead->logActivity('converted', Auth::id(), 'Proposta de seguro ' . ($proposalDB->number ?: ('#' . $proposalDB->id)) . ' emitida a partir da lead.', [
+                'proposal_id' => $proposalDB->id,
+                'proposal_number' => $proposalDB->number,
+            ]);
+        } catch (\Throwable $e) {
+            \Log::warning('Lead ' . $leadId . ': failed to link emitted insurance proposal ' . $proposalDB->id . ': ' . $e->getMessage());
+        }
+    }
+
     private function getInsuranceIDFromProposal()
     {
         $proposal = session()->get('proposal');
@@ -168,6 +287,14 @@ class InsuranceProposalEmissionController extends Controller
     }
 
 
+    /** LF-100312 — os contactos da lead convertida (startFromLead), ou null. */
+    private function leadPrefill(?array $proposal): ?array
+    {
+        $prefill = $proposal['lead_prefill'] ?? null;
+
+        return is_array($prefill) && $prefill !== [] ? $prefill : null;
+    }
+
     private function getStepStoredData()
     {
         $proposal = session()->get('proposal');
@@ -247,7 +374,7 @@ class InsuranceProposalEmissionController extends Controller
         return Inertia::render('Proposal/Insurances/PersonForm', [
             'genders' => Gender::all(),
             'isPolicyHolder' => true,
-            'stepData' => $this->getStepStoredData(),
+            'stepData' => $this->getStepStoredData() ?? $this->leadPrefill($proposal),
             'previousRoute' => $proposal['previous_route'],
             'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
         ]);
@@ -277,7 +404,9 @@ class InsuranceProposalEmissionController extends Controller
 
         return Inertia::render('Proposal/Insurances/PersonForm', [
             'genders' => Gender::all(),
-            'stepData' => $this->getStepStoredData(),
+            // A lead convertida é o tomador: só preenche a 1.ª pessoa segura
+            // quando o tomador é essa pessoa.
+            'stepData' => $this->getStepStoredData() ?? ($policyHolderIsAnInsuredPerson ? $this->leadPrefill($proposal) : null),
             'previousRoute' => $proposal['previous_route'],
             'currentInsuredPerson' => 1,
             'allowMoreInsuredPersons' => true,
@@ -968,6 +1097,8 @@ class InsuranceProposalEmissionController extends Controller
             }
 
             $proposalDB = $this->storeProposalInformationOnDatabase();
+
+            $this->linkLeadToEmittedProposal($proposal, $proposalDB);
 
             // Clear session after successful submission
             session()->forget('proposal');
