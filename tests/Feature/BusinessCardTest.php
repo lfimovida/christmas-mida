@@ -131,7 +131,11 @@ class BusinessCardTest extends TestCase
         $this->actingAs($this->de)->get($url)->assertOk();            // DE da equipa
         $this->actingAs($this->ceo)->get($url)->assertOk();
         $this->actingAs($this->person('CreditTeamManager'))->get($url)->assertForbidden();
-        $this->actingAs($this->person('SuperAdmin'))->get($url)->assertOk();
+        $ctmDe = $this->person('CreditTeamManager');
+        $ctmDe->assignRole('TeamDirector');
+        $this->mine->forceFill(['supervisor_id' => $ctmDe->id])->save();
+        $this->actingAs($ctmDe)->get($url)->assertForbidden();        // CTM+DE: a ficha também lhe está fechada
+        $this->actingAs($this->person('SuperAdmin'))->get($url)->assertForbidden(); // sem papel de gestão não abre a ficha
         auth()->logout();
         $this->get($url)->assertRedirect();                          // anónimo
     }

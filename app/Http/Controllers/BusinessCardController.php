@@ -38,19 +38,8 @@ class BusinessCardController extends Controller
         if ($viewer->is($target)) {
             return true;
         }
-        // SuperAdmin gere (canManage), logo também vê.
-        if ($viewer->hasRole('SuperAdmin')) {
-            return true;
-        }
-        // Mesma porta da ficha (staff.access): o Gestor de Crédito só abre a
-        // listagem, nunca uma ficha — StaffManagementAccess redireciona-o.
-        $ficha = array_diff(StaffManagementAccess::ROLES, ['CreditTeamManager']);
-        if (! $viewer->hasAnyRole($ficha)) {
-            return false;
-        }
-
-        return ! app(StaffController::class)->isTeamRestricted($viewer)
-            || $viewer->getTeamMembers()->contains('id', $target->id);
+        // Uma só regra com a ficha (staff.access + equipa do DE/DDJ).
+        return StaffManagementAccess::canOpenRecord($viewer, $target);
     }
 
     public static function canManage(User $actor, User $target): bool
