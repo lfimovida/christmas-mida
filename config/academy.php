@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\EnvDefault;
+
 return [
 
     /*
@@ -119,5 +121,27 @@ return [
     */
 
     'unconverted_contract_retention_days' => (int) env('ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS', 180),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Recrutamento — retenção do currículo (LF-319)
+    |--------------------------------------------------------------------------
+    |
+    | O formulário público de recrutamento recebe o currículo do candidato. O
+    | currículo serve para UM fim: decidir a candidatura. De quem é inscrito na
+    | Academia, passa a fazer parte da relação com a L&F e fica. De quem fica
+    | pendente ou é recusado, o comando agendado academy:purge-candidate-cvs
+    | apaga-o (ficheiro e linha) passados N dias sobre o envio. N é este valor.
+    |
+    | Por defeito 180 dias (6 meses), que é também o prazo que o formulário
+    | anuncia ao candidato: a página lê este mesmo valor. ⚠️ Decisão da L&F em
+    | aberto; muda-se por ACADEMY_CANDIDATE_CV_RETENTION_DAYS sem tocar em
+    | código. Lido por EnvDefault::get: a Coolify passa uma variável vazia como
+    | "" e "" tem de valer o defeito, nunca 0. Um valor <= 0 é inválido e o
+    | comando recusa-se a correr (não apaga nada).
+    |
+    */
+
+    'candidate_cv_retention_days' => (int) EnvDefault::get('ACADEMY_CANDIDATE_CV_RETENTION_DAYS', 180),
 
 ];

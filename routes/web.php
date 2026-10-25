@@ -135,7 +135,7 @@ Route::get('/sitemap.xml', function () {
 })->name('sitemap');
 
 Route::get('/recrutamento', function () {
-    return Inertia::render('Recrutamento');
+    return Inertia::render('Recrutamento', RecrutamentoController::pageProps());
 })->name('recrutamento');
 
 Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->middleware('throttle:public-forms')->name('recrutamento.store');

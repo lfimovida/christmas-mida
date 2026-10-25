@@ -1,0 +1,313 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Controllers\RecrutamentoController;
+use App\Models\AcademyCandidate;
+use App\Models\Document;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-319 — o formulário público de recrutamento pede a localidade e o currículo.
+ *
+ * O currículo chega por uma rota PÚBLICA: guarda-se como os outros documentos do
+ * candidato (disco privado, cifrado, nome aleatório), só entra PDF/DOC/DOCX cujo
+ * conteúdo bate com a extensão, só o lê quem já vê os documentos do candidato, e
+ * é apagado ao fim da janela de retenção se a candidatura não avançar.
+ */
+class RecruitmentFormCvTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const PDF_BYTES = "%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n";
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // recrutamento.store valida o email com `dns`.
+        if (!checkdnsrr('gmail.com', 'MX')) {
+            $this->markTestSkipped('recrutamento.store validates email with `dns`, and DNS is not resolving here.');
+        }
+
+        foreach (['CEO', 'AcademyDirector', 'Consultant', 'Trainee'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+
+        Storage::fake('private');
+        Storage::fake('public');
+    }
+
+    private function payload(array $overrides = []): array
+    {
+        return array_merge([
+            'nomeCompleto' => 'Ana Candidata',
+            'email' => 'ana.candidata@gmail.com',
+            'contacto' => '+351912345678',
+            'localidade' => 'Viseu',
+            'curriculo' => $this->pdf(),
+        ], $overrides);
+    }
+
+    private function pdf(string $clientName = 'CV Ana Candidata.pdf'): UploadedFile
+    {
+        return UploadedFile::fake()->createWithContent($clientName, self::PDF_BYTES);
+    }
+
+    private function docx(string $clientName = 'cv.docx', bool $word = true): UploadedFile
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'cv');
+        $zip = new \ZipArchive();
+        $zip->open($tmp, \ZipArchive::OVERWRITE);
+        $zip->addFromString('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+        $zip->addFromString('_rels/.rels', '<?xml version="1.0"?><Relationships/>');
+        $zip->addFromString($word ? 'word/document.xml' : 'other/file.xml', '<?xml version="1.0"?><w:document/>');
+        $zip->close();
+
+        return UploadedFile::fake()->createWithContent($clientName, file_get_contents($tmp));
+    }
+
+    private function userWithRole(string $role): User
+    {
+        $user = User::factory()->create();
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function submit(array $overrides = [])
+    {
+        return $this->post(route('recrutamento.store'), $this->payload($overrides));
+    }
+
+    private function cvOf(AcademyCandidate $candidate): ?Document
+    {
+        return Document::where('candidate_id', $candidate->id)
+            ->where('document_type', RecrutamentoController::CV_DOCUMENT_TYPE)
+            ->first();
+    }
+
+    // ---- Envio ---------------------------------------------------------------
+
+    public function test_localidade_and_cv_are_stored_private_encrypted_and_under_a_random_name(): void
+    {
+        $this->submit()->assertSessionHasNoErrors()->assertRedirect(route('recrutamento'));
+
+        $candidate = AcademyCandidate::where('email', 'ana.candidata@gmail.com')->firstOrFail();
+        $this->assertSame('Viseu', $candidate->localidade);
+
+        $cv = $this->cvOf($candidate);
+        $this->assertNotNull($cv, 'The CV did not create a candidate document.');
+        $this->assertTrue((bool) $cv->encrypted);
+        $this->assertFalse((bool) $cv->is_public);
+        $this->assertNull($cv->url);
+        $this->assertSame('Currículo.pdf', $cv->name);
+
+        // Random name, never the client's.
+        $this->assertStringStartsWith('academy/candidates/' . $candidate->id . '/', $cv->path);
+        $this->assertStringNotContainsString('Ana', $cv->path);
+        $this->assertMatchesRegularExpression('#/[A-Za-z0-9]{40}\.pdf$#', $cv->path);
+
+        Storage::disk('private')->assertExists($cv->path);
+        Storage::disk('public')->assertMissing($cv->path);
+        $onDisk = Storage::disk('private')->get($cv->path);
+        $this->assertStringNotContainsString('%PDF', $onDisk, 'The CV is stored in clear.');
+        $this->assertSame(self::PDF_BYTES, Crypt::decrypt($onDisk));
+    }
+
+    public function test_a_real_docx_is_accepted_even_when_reported_as_a_zip(): void
+    {
+        $this->submit(['curriculo' => $this->docx()])->assertSessionHasNoErrors();
+
+        $cv = $this->cvOf(AcademyCandidate::firstOrFail());
+        $this->assertNotNull($cv);
+        $this->assertStringEndsWith('.docx', $cv->path);
+    }
+
+    public function test_localidade_and_cv_are_required(): void
+    {
+        $this->submit(['localidade' => '', 'curriculo' => null])
+            ->assertSessionHasErrors(['localidade', 'curriculo']);
+
+        $this->assertSame(0, AcademyCandidate::count());
+    }
+
+    #[DataProvider('rejectedFiles')]
+    public function test_files_whose_type_or_content_is_not_a_cv_are_rejected(string $name, string $content): void
+    {
+        $this->submit(['curriculo' => UploadedFile::fake()->createWithContent($name, $content)])
+            ->assertSessionHasErrors('curriculo');
+
+        $this->assertSame(0, AcademyCandidate::count());
+        $this->assertSame(0, Document::count());
+        $this->assertSame([], Storage::disk('private')->allFiles());
+    }
+
+    public static function rejectedFiles(): array
+    {
+        return [
+            'script named .pdf' => ['cv.pdf', "<?php echo 'x'; ?>"],
+            'html named .pdf' => ['cv.pdf', '<html><body><script>alert(1)</script></body></html>'],
+            'real pdf named .html' => ['cv.html', self::PDF_BYTES],
+            'image' => ['cv.png', base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/5+hHgAHggJ/PchI7wAAAABJRU5ErkJggg==')],
+            'pdf named .docx' => ['cv.docx', self::PDF_BYTES],
+        ];
+    }
+
+    public function test_a_zip_that_is_not_a_word_document_is_rejected_as_docx(): void
+    {
+        $this->submit(['curriculo' => $this->docx('cv.docx', word: false)])->assertSessionHasErrors('curriculo');
+
+        $this->assertSame(0, AcademyCandidate::count());
+    }
+
+    public function test_a_cv_over_the_size_limit_is_rejected(): void
+    {
+        $big = UploadedFile::fake()->createWithContent(
+            'cv.pdf',
+            self::PDF_BYTES . str_repeat('0', (RecrutamentoController::CV_MAX_KB + 1) * 1024)
+        );
+
+        $this->submit(['curriculo' => $big])->assertSessionHasErrors('curriculo');
+        $this->assertSame(0, AcademyCandidate::count());
+    }
+
+    public function test_a_failure_after_the_file_landed_leaves_neither_rows_nor_bytes(): void
+    {
+        Document::creating(function () {
+            throw new \RuntimeException('simulated failure');
+        });
+
+        $this->submit()->assertSessionHasErrors('email');
+
+        $this->assertSame(0, AcademyCandidate::count());
+        $this->assertSame([], Storage::disk('private')->allFiles(), 'An orphan CV file stayed on the private disk.');
+    }
+
+    public function test_the_staff_email_carries_the_localidade_but_never_the_file(): void
+    {
+        $html = view('emails.notifications.recruitment-form-submitted', [
+            'data' => ['nomeCompleto' => 'Ana', 'email' => 'ana@example.com', 'contacto' => '910000000', 'localidade' => 'Viseu', 'curriculo_recebido' => true],
+        ])->render();
+
+        $this->assertStringContainsString('Viseu', $html);
+        $this->assertStringContainsString('disponível na ficha do candidato', $html);
+    }
+
+    public function test_the_page_announces_the_configured_limit_and_retention(): void
+    {
+        config(['academy.candidate_cv_retention_days' => 90]);
+
+        $this->get(route('recrutamento'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Recrutamento')
+                ->where('cvMaxMb', 5)
+                ->where('cvRetentionDays', 90));
+    }
+
+    // ---- Leitura -------------------------------------------------------------
+
+    public function test_only_roles_that_see_candidate_documents_can_download_the_cv(): void
+    {
+        $this->submit()->assertSessionHasNoErrors();
+        $cv = $this->cvOf(AcademyCandidate::firstOrFail());
+
+        foreach (['CEO', 'AcademyDirector'] as $role) {
+            $response = $this->actingAs($this->userWithRole($role))->get(route('documents.download', $cv->id));
+            $response->assertOk();
+            $this->assertSame(self::PDF_BYTES, $response->streamedContent() ?: $response->getContent(), "{$role} did not get the decrypted CV.");
+        }
+
+        $this->actingAs($this->userWithRole('Consultant'))
+            ->get(route('documents.download', $cv->id))
+            ->assertForbidden();
+
+        $this->actingAs($this->userWithRole('Trainee'))
+            ->get(route('academy.trainee.documents.download', $cv->id))
+            ->assertForbidden();
+    }
+
+    public function test_guests_cannot_download_the_cv(): void
+    {
+        $this->submit()->assertSessionHasNoErrors();
+        $cv = $this->cvOf(AcademyCandidate::firstOrFail());
+
+        auth()->logout();
+        $this->get(route('documents.download', $cv->id))->assertRedirect();
+    }
+
+    // ---- Retenção ------------------------------------------------------------
+
+    private function candidateWithCv(string $status, int $daysAgo): array
+    {
+        $this->submit(['email' => "cand.{$status}.{$daysAgo}@gmail.com"])->assertSessionHasNoErrors();
+        $candidate = AcademyCandidate::where('email', "cand.{$status}.{$daysAgo}@gmail.com")->firstOrFail();
+        $candidate->forceFill(['status' => $status])->save();
+        $cv = $this->cvOf($candidate);
+        $cv->forceFill(['created_at' => now()->subDays($daysAgo)])->save();
+
+        return [$candidate, $cv];
+    }
+
+    public function test_the_sweep_purges_old_cvs_of_candidates_who_were_not_registered(): void
+    {
+        config(['academy.candidate_cv_retention_days' => 180]);
+
+        [, $oldPending] = $this->candidateWithCv('pending', 200);
+        [, $oldRejected] = $this->candidateWithCv('rejected', 181);
+        [, $recentPending] = $this->candidateWithCv('pending', 10);
+        [, $oldRegistered] = $this->candidateWithCv('registered', 400);
+
+        $this->artisan('academy:purge-candidate-cvs')->assertSuccessful();
+
+        foreach ([$oldPending, $oldRejected] as $cv) {
+            $this->assertNull(Document::find($cv->id));
+            Storage::disk('private')->assertMissing($cv->path);
+        }
+        foreach ([$recentPending, $oldRegistered] as $cv) {
+            $this->assertNotNull(Document::find($cv->id));
+            Storage::disk('private')->assertExists($cv->path);
+        }
+
+        // The candidate record itself stays.
+        $this->assertSame(4, AcademyCandidate::count());
+    }
+
+    public function test_the_sweep_dry_run_deletes_nothing(): void
+    {
+        [, $cv] = $this->candidateWithCv('pending', 400);
+
+        $this->artisan('academy:purge-candidate-cvs', ['--dry-run' => true])->assertSuccessful();
+
+        $this->assertNotNull(Document::find($cv->id));
+        Storage::disk('private')->assertExists($cv->path);
+    }
+
+    public function test_the_sweep_refuses_an_invalid_window(): void
+    {
+        [, $cv] = $this->candidateWithCv('pending', 400);
+        config(['academy.candidate_cv_retention_days' => 0]);
+
+        $this->artisan('academy:purge-candidate-cvs')->assertFailed();
+
+        $this->assertNotNull(Document::find($cv->id));
+    }
+
+    public function test_deleting_a_candidate_removes_its_files_from_disk(): void
+    {
+        [$candidate, $cv] = $this->candidateWithCv('pending', 1);
+
+        $candidate->delete();
+
+        $this->assertNull(Document::find($cv->id));
+        Storage::disk('private')->assertMissing($cv->path);
+    }
+}
