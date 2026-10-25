@@ -114,6 +114,14 @@ class CCDocumentController extends Controller
             }
 
             $key = "{$validated['titular_type']}_{$validated['titular_index']}_{$validated['document_type']}_{$validated['side']}";
+
+            // Re-uploading the same slot replaces the file: drop the old temp
+            // copy instead of leaving it orphaned on disk (LF-100554).
+            $previousPath = $proposal['cc_documents'][$key]['temp_path'] ?? null;
+            if ($previousPath && $previousPath !== $tempPath) {
+                Storage::disk('local')->delete($previousPath);
+            }
+
             $proposal['cc_documents'][$key] = [
                 'temp_path' => $tempPath, // null for trainees
                 'original_name' => $file->getClientOriginalName(),
@@ -125,6 +133,18 @@ class CCDocumentController extends Controller
                 'side' => $validated['side'],
                 'is_mock' => ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()),
             ];
+
+            // LF-100554 — insurance slots move when «o tomador é a primeira
+            // pessoa segura» changes: remember who the file was uploaded for,
+            // so reconcileInsuranceSessionDocuments() can follow that person.
+            $titularStep = self::insuranceTitularStep($validated['titular_type'], (int) $validated['titular_index'], $proposal['steps'] ?? []);
+            if ($titularStep !== null) {
+                $proposal['cc_documents'][$key] += [
+                    'titular_step' => $titularStep,
+                    'titular_fingerprint' => self::insuranceTitularFingerprint($titularData),
+                    'titular_name' => $titularData['name'] ?? null,
+                ];
+            }
 
             session()->put('proposal', $proposal);
 
@@ -627,44 +647,152 @@ class CCDocumentController extends Controller
                 } else {
                     return $steps['proposal.second-holder'] ?? null;
                 }
-            
+
             case 'policyholder':
-                // Check if policyholder is first insured
-                $isPolicyholderFirstInsured = $steps['proposal.policyholder-question']['is_first_insured'] ?? false;
-                if ($isPolicyholderFirstInsured) {
-                    // Policyholder is the first insured person
-                    return $steps['proposal.first-insured-person'] ?? null;
-                } else {
-                    // Policyholder is separate
-                    return $steps['proposal.policyholder'] ?? null;
-                }
-            
             case 'insured_person':
-                // Check if policyholder is first insured (if so, skip first-insured-person)
-                $isPolicyholderFirstInsured = $steps['proposal.policyholder-question']['is_first_insured'] ?? false;
-                
-                $keys = array_filter(array_keys($steps), function($key) use ($isPolicyholderFirstInsured) {
-                    if (strpos($key, 'insured-person') === false) {
-                        return false;
-                    }
-                    // If policyholder is first insured, skip first-insured-person
-                    if ($isPolicyholderFirstInsured && $key === 'proposal.first-insured-person') {
-                        return false;
-                    }
-                    return true;
-                });
-                
-                $sortedKeys = array_values($keys);
-                
-                // When policyholder is first insured, frontend assigns insured persons starting at index 1
-                // but our filtered array starts at index 0, so we need to adjust
-                $adjustedIndex = $isPolicyholderFirstInsured ? $index - 1 : $index;
-                
-                $selectedKey = $sortedKeys[$adjustedIndex] ?? '';
-                return $steps[$selectedKey] ?? null;
+                $step = self::insuranceTitularStep($titularType, $index, $steps);
+                return $step !== null ? ($steps[$step] ?? null) : null;
         }
 
         return null;
+    }
+
+    /**
+     * The insurance wizard step holding the person behind a CC upload slot,
+     * numbered the way the CC upload page numbers them: the policyholder is
+     * policyholder/0 (the first insured person's step when «o tomador é a
+     * primeira pessoa segura»), and the insured people start at 1 in that
+     * case, at 0 otherwise.
+     */
+    public static function insuranceTitularStep(string $titularType, int $index, array $steps): ?string
+    {
+        $isPolicyholderFirstInsured = (bool) ($steps['proposal.policyholder-question']['is_first_insured'] ?? false);
+
+        if ($titularType === 'policyholder') {
+            $step = $isPolicyholderFirstInsured ? 'proposal.first-insured-person' : 'proposal.policyholder';
+            return isset($steps[$step]) ? $step : null;
+        }
+
+        if ($titularType !== 'insured_person') {
+            return null;
+        }
+
+        $keys = array_values(array_filter(array_keys($steps), function ($key) use ($isPolicyholderFirstInsured) {
+            if (strpos($key, 'insured-person') === false) {
+                return false;
+            }
+            // If policyholder is first insured, skip first-insured-person
+            return !($isPolicyholderFirstInsured && $key === 'proposal.first-insured-person');
+        }));
+
+        // When policyholder is first insured, frontend assigns insured persons starting at index 1
+        // but our filtered array starts at index 0, so we need to adjust
+        $adjustedIndex = $isPolicyholderFirstInsured ? $index - 1 : $index;
+
+        return $keys[$adjustedIndex] ?? null;
+    }
+
+    /**
+     * Who a step describes, for telling "the same person" from "someone else
+     * filled into the same step". Identity fields only, hashed: the session
+     * already holds the raw values, this copy does not need to.
+     */
+    private static function insuranceTitularFingerprint(?array $stepData): string
+    {
+        return hash('sha256', json_encode([
+            (string) ($stepData['identity_document_type'] ?? 'cc'),
+            (string) ($stepData['citizen_card'] ?? ''),
+            (string) ($stepData['taxpayer_number'] ?? ''),
+        ]));
+    }
+
+    /** What the user reads when reconcileInsuranceSessionDocuments() discarded files. */
+    public static function discardedIdentityDocumentsMessage(array $names): string
+    {
+        return 'Os documentos de identificação carregados para ' . implode(', ', $names)
+            . ' foram removidos porque os dados das pessoas da proposta mudaram. Carregue-os de novo.';
+    }
+
+    /**
+     * LF-100554 — make the insurance identity documents in the session match
+     * the people the wizard holds NOW. A file follows the person it was
+     * uploaded for to that person's current slot (the slot moves when «o
+     * tomador é a primeira pessoa segura» changes). When that person is no
+     * longer a titular, was replaced by someone else in the same step, or now
+     * hands in another kind of document, the file is discarded: temp copy
+     * deleted, the person's name returned so the page can ask for a new one.
+     *
+     * Entries without 'titular_step' (uploaded before this change) and the
+     * funding wizard's account_holder entries are left as they are.
+     *
+     * @return array{0: array, 1: list<string>} the proposal session, and the
+     *         names whose documents were discarded
+     */
+    public static function reconcileInsuranceSessionDocuments(array $proposal): array
+    {
+        $documents = $proposal['cc_documents'] ?? [];
+        if (empty($documents)) {
+            return [$proposal, []];
+        }
+
+        $steps = $proposal['steps'] ?? [];
+
+        // Current slot of every step that hands in a document.
+        $slotByStep = [];
+        $policyholderStep = self::insuranceTitularStep('policyholder', 0, $steps);
+        $policyholderIsCompany = $policyholderStep === 'proposal.policyholder'
+            && ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
+        if ($policyholderStep !== null && !$policyholderIsCompany) {
+            $slotByStep[$policyholderStep] = ['policyholder', 0];
+        }
+        for ($index = 0; $index <= count($steps); $index++) {
+            $step = self::insuranceTitularStep('insured_person', $index, $steps);
+            if ($step !== null && !isset($slotByStep[$step])) {
+                $slotByStep[$step] = ['insured_person', $index];
+            }
+        }
+
+        $kept = [];
+        $discarded = [];
+        foreach ($documents as $key => $entry) {
+            if (!isset($entry['titular_step'])) {
+                $kept[$key] = $entry;
+                continue;
+            }
+
+            $step = $entry['titular_step'];
+            $slot = $slotByStep[$step] ?? null;
+            $samePerson = $slot !== null
+                && hash_equals((string) ($entry['titular_fingerprint'] ?? ''), self::insuranceTitularFingerprint($steps[$step] ?? null))
+                && ($steps[$step]['identity_document_type'] ?? 'cc') === ($entry['document_type'] ?? 'cc');
+
+            if ($samePerson) {
+                [$titularType, $titularIndex] = $slot;
+                $newKey = "{$titularType}_{$titularIndex}_{$entry['document_type']}_{$entry['side']}";
+                if (isset($kept[$newKey])) {
+                    // The same side of the same person twice: one is enough.
+                    if (!empty($entry['temp_path']) && $entry['temp_path'] !== ($kept[$newKey]['temp_path'] ?? null)) {
+                        Storage::disk('local')->delete($entry['temp_path']);
+                    }
+                    continue;
+                }
+                $kept[$newKey] = ['titular_type' => $titularType, 'titular_index' => $titularIndex] + $entry;
+                continue;
+            }
+
+            if (!empty($entry['temp_path'])) {
+                Storage::disk('local')->delete($entry['temp_path']);
+            }
+            $name = $entry['titular_name'] ?? null;
+            $name = $name ?: ($entry['titular_type'] === 'policyholder' ? 'Tomador' : 'Pessoa Segura');
+            if (!in_array($name, $discarded, true)) {
+                $discarded[] = $name;
+            }
+        }
+
+        $proposal['cc_documents'] = $kept;
+
+        return [$proposal, $discarded];
     }
 
     /**

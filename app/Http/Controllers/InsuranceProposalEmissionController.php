@@ -836,6 +836,12 @@ class InsuranceProposalEmissionController extends Controller
             session()->put('proposal', $proposal);
         }
 
+        // LF-100554 — the people may have changed since the files went up
+        // (e.g. «o tomador é a primeira pessoa segura» flipped): each file
+        // follows its person, or is discarded and the page says whose.
+        [$proposal, $discardedIdentityDocuments] = CCDocumentController::reconcileInsuranceSessionDocuments($proposal);
+        session()->put('proposal', $proposal);
+
         // Extract titulars information for display
         $titulars = [];
         $steps = $proposal['steps'] ?? [];
@@ -924,6 +930,7 @@ class InsuranceProposalEmissionController extends Controller
             'titulars' => $titulars,
             'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatory(),
             'importantDocument' => $importantDocument,
+            'discardedIdentityDocuments' => $discardedIdentityDocuments,
         ]);
     }
 
@@ -950,6 +957,22 @@ class InsuranceProposalEmissionController extends Controller
 
             // Fail-safe: Ensure we're NOT in mock mode before database operations
             MockModeService::ensureNotMockMode();
+
+            // LF-100554 — never file a document on a person it was not
+            // uploaded for. The upload page already reconciled; anything
+            // discarded here means the people changed after it was shown.
+            [$proposal, $discarded] = CCDocumentController::reconcileInsuranceSessionDocuments($proposal);
+            session()->put('proposal', $proposal);
+            if (!empty($discarded)) {
+                $message = CCDocumentController::discardedIdentityDocumentsMessage($discarded);
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors([
+                        'general' => $message,
+                        'cc_documents' => $message,
+                    ]);
+                }
+                return response()->json(['error' => $message], 422);
+            }
 
             // Validate CC document uploads when mandatory
             if (\App\Models\GeneralSetting::isCCUploadMandatory()) {
