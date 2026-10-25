@@ -105,7 +105,7 @@ class LeadController extends Controller
      * é outra. A decisão sobre GC / Diretor de Marketing continua em aberto na
      * LF-1131.
      */
-    private const LEAD_ADMIN_ROLES = ['CEO', 'CreditManager'];
+    public const LEAD_ADMIN_ROLES = ['CEO', 'CreditManager'];
 
     /**
      * The user ids whose leads the viewer may see. Null means "no scoping"
@@ -396,6 +396,8 @@ class LeadController extends Controller
             // campanha que já não existe.
             'campaign_id' => $campaign?->id,
             'campaign_name' => $campaign?->name,
+            // LF-1402 — filtro pelo estado de marketing (Lead::marketingState).
+            'marketing' => in_array($request->get('marketing'), Lead::MARKETING_STATES, true) ? $request->get('marketing') : null,
         ];
 
         // Contadores por origem do sub-nav «ORIGEM DA LEAD» — com escopo E
@@ -434,7 +436,15 @@ class LeadController extends Controller
             });
         }
 
-        $leads = $query->get()->map(fn (Lead $lead) => $this->transform($lead));
+        // LF-1402 — o estado de marketing de cada lead (coluna e filtro), com
+        // as linhas do registo lidas de uma vez em vez de uma por lead.
+        $leads = $query->get();
+        $consents = MarketingConsent::latestForEmails($leads->pluck('email'));
+        $leads = $leads->map(function (Lead $lead) use ($consents) {
+            $state = $lead->marketingStateUsing($consents);
+
+            return $this->transform($lead) + ['marketing_state' => $state, 'marketing_state_label' => Lead::marketingStateLabel($state)];
+        })->when($filters['marketing'], fn ($rows, $state) => $rows->where('marketing_state', $state));
 
         // Group into pipeline columns for the board.
         $columns = collect(Lead::STATUSES)->map(fn ($status) => [

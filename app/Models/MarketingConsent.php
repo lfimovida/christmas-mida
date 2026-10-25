@@ -192,6 +192,53 @@ class MarketingConsent extends Model
             ->first();
     }
 
+    /**
+     * LF-1402 — a linha mais recente de cada email, de uma só vez (o critério
+     * do latestFor(), sem uma consulta por lead). Chave: o email em minúsculas.
+     *
+     * @param  iterable<string|null>  $emails
+     * @return \Illuminate\Support\Collection<string, self>
+     */
+    public static function latestForEmails(iterable $emails): \Illuminate\Support\Collection
+    {
+        $emails = collect($emails)
+            ->map(fn ($e) => Str::lower(trim((string) $e)))
+            ->filter(fn ($e) => $e !== '')
+            ->unique()
+            ->values();
+
+        if ($emails->isEmpty()) {
+            return collect();
+        }
+
+        return $emails->chunk(500)->flatMap(function ($chunk) {
+            $latestIds = static::query()
+                ->whereIn('email', $chunk->all())
+                ->groupBy('email')
+                ->selectRaw('MAX(id) as id');
+
+            return static::query()->whereIn('id', $latestIds)->get();
+        })->keyBy('email');
+    }
+
+    /**
+     * LF-1402 — o estado desta linha no vocabulário do Centro de Leads
+     * (Lead::marketingState / Lead::marketingStateLabel). A ordem dos testes
+     * é a do marketingState(): uma recusa nunca passa a «Retirado».
+     */
+    public function leadCentreState(): string
+    {
+        if (! $this->consented) {
+            return 'declined';
+        }
+
+        if ($this->withdrawn_at !== null) {
+            return 'withdrawn';
+        }
+
+        return $this->confirmed_at !== null ? 'confirmed' : 'pending';
+    }
+
     // -----------------------------------------------------------------------
     // Package FF — double opt-in, withdrawal, and the read side that decides
     // whether an address may be marketed to. This is the gate the first send

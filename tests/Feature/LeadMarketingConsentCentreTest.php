@@ -1,0 +1,299 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Lead;
+use App\Models\MarketingConsent;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-1402 — consentimentos de marketing no Centro de Leads: coluna e filtro na
+ * lista, e o separador «Consentimentos» com o escopo da lista
+ * (Lead::visibleScopeIds) e a exportação reservada a quem exporta leads.
+ */
+class LeadMarketingConsentCentreTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // A lista do LeadPoolTest: o Centro de Leads resolve vários papéis
+        // pelo nome (assignableUsers) e falha se algum não existir.
+        foreach ([
+            'CEO', 'SuperAdmin', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator',
+            'OperationsDirector', 'NationalCoordinator', 'FinancialDirector',
+            'AdministrativeCoordinator', 'MarketingDirector', 'AcademyDirector',
+            'CreditManager', 'CreditTeamManager', 'NorthCoordinator', 'SouthCoordinator',
+            'Trainer', 'Trainee', 'RealEstateManager', 'RealEstateAgent', 'Inactive',
+        ] as $roleName) {
+            Role::findOrCreate($roleName, 'web');
+        }
+    }
+
+    private function makeUser(string $role): User
+    {
+        $user = User::factory()->create();
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function lead(string $email, ?User $owner, array $overrides = []): Lead
+    {
+        return Lead::create(array_merge([
+            'source' => 'pessoal',
+            'name' => 'Lead ' . $email,
+            'email' => $email,
+            'interest' => 'seguro',
+            'status' => 'novo',
+            'owner_id' => $owner?->id,
+            'assigned_consultant_id' => $owner?->id,
+        ], $overrides));
+    }
+
+    /** Sem eventos: nem tokens nem email de confirmação (não é isso que se testa). */
+    private function consent(string $email, array $overrides = []): MarketingConsent
+    {
+        return MarketingConsent::createQuietly(array_merge([
+            'email' => $email,
+            'name' => 'Nome no formulário',
+            'source' => MarketingConsent::SOURCE_CONTACT,
+            'consented' => true,
+            'consented_at' => now()->subDay(),
+            'consent_text' => MarketingConsent::CONSENT_TEXT,
+        ], $overrides));
+    }
+
+    // --- Lista de leads: coluna + filtro ---------------------------------
+
+    public function test_lead_list_carries_the_marketing_state_from_the_latest_register_row(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $confirmed = $this->lead('sim@example.test', $consultant);
+        $withdrawn = $this->lead('retirou@example.test', $consultant);
+        $none = $this->lead('nunca@example.test', $consultant);
+
+        $this->consent('sim@example.test', ['confirmed_at' => now()]);
+        // Uma recusa antiga e um sim confirmado depois: vale o mais recente.
+        $this->consent('retirou@example.test', ['confirmed_at' => now()]);
+        $this->consent('retirou@example.test', ['confirmed_at' => now(), 'withdrawn_at' => now()]);
+
+        $this->actingAs($consultant)
+            ->get(route('leads.index', ['view' => 'list']))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Leads/Index')
+                ->where('leads', function ($leads) use ($confirmed, $withdrawn, $none) {
+                    $byId = collect($leads)->keyBy('id');
+
+                    return $byId[$confirmed->id]['marketing_state'] === 'confirmed'
+                        && $byId[$confirmed->id]['marketing_state_label'] === 'Sim (confirmado)'
+                        && $byId[$withdrawn->id]['marketing_state'] === 'withdrawn'
+                        && $byId[$none->id]['marketing_state'] === 'unknown';
+                }));
+    }
+
+    public function test_list_state_matches_the_single_lead_reading(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $leads = [
+            $this->lead('a@example.test', $consultant),
+            $this->lead('B@Example.test', $consultant),
+            $this->lead('c@example.test', $consultant),
+        ];
+        $this->consent('a@example.test', ['consented' => false, 'consented_at' => null]);
+        $this->consent('b@example.test');
+
+        $preloaded = MarketingConsent::latestForEmails(collect($leads)->pluck('email'));
+        foreach ($leads as $lead) {
+            $this->assertSame($lead->marketingState(), $lead->marketingStateUsing($preloaded), $lead->email);
+        }
+    }
+
+    public function test_marketing_filter_keeps_only_leads_in_that_state(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $yes = $this->lead('sim@example.test', $consultant);
+        $pending = $this->lead('pendente@example.test', $consultant);
+        $this->lead('nunca@example.test', $consultant);
+
+        $this->consent('sim@example.test', ['confirmed_at' => now()]);
+        $this->consent('pendente@example.test');
+
+        $this->actingAs($consultant)
+            ->get(route('leads.index', ['marketing' => 'confirmed']))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('filters.marketing', 'confirmed')
+                ->where('leads', fn ($leads) => collect($leads)->pluck('id')->all() === [$yes->id])
+                ->where('columns', fn ($columns) => collect($columns)->sum(fn ($c) => count($c['leads'])) === 1));
+
+        $this->actingAs($consultant)
+            ->get(route('leads.index', ['marketing' => 'pending']))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('leads', fn ($leads) => collect($leads)->pluck('id')->all() === [$pending->id]));
+
+        // Um valor inventado não filtra (nem rebenta).
+        $this->actingAs($consultant)
+            ->get(route('leads.index', ['marketing' => 'xpto']))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('filters.marketing', null)
+                ->has('leads', 3));
+    }
+
+    // --- Separador «Consentimentos»: escopo ----------------------------
+
+    public function test_consultant_sees_only_consents_of_leads_they_see_with_the_lead_name(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $other = $this->makeUser('Consultant');
+        $mine = $this->lead('minha@example.test', $consultant, ['name' => 'Maria Lead']);
+        $this->lead('alheia@example.test', $other);
+
+        $this->consent('minha@example.test', ['name' => 'Nome de outro formulário']);
+        $this->consent('alheia@example.test');
+        $this->consent('candidato@example.test', ['source' => MarketingConsent::SOURCE_RECRUITMENT]);
+
+        $this->actingAs($consultant)
+            ->get(route('leads.consents'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Leads/Consents')
+                ->has('consents.data', 1)
+                ->where('consents.data.0.email', 'minha@example.test')
+                ->where('consents.data.0.name', 'Maria Lead')
+                ->where('consents.data.0.lead_id', $mine->id)
+                ->where('consents.data.0.channel', 'Email')
+                ->where('can.export', false)
+                ->where('can.seeAllConsents', false)
+                ->missing('consents.data.0.ip_address')
+                ->missing('consents.data.0.user_agent')
+                ->missing('consents.data.0.token'));
+    }
+
+    public function test_company_wide_lead_role_without_the_register_sees_only_lead_consents(): void
+    {
+        $creditManager = $this->makeUser('CreditManager');
+        $consultant = $this->makeUser('Consultant');
+        $this->lead('lead@example.test', $consultant);
+        $this->consent('lead@example.test');
+        $this->consent('candidato@example.test', ['source' => MarketingConsent::SOURCE_RECRUITMENT]);
+
+        $this->actingAs($creditManager)
+            ->get(route('leads.consents'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->has('consents.data', 1)
+                ->where('consents.data.0.email', 'lead@example.test')
+                ->where('can.export', true));
+    }
+
+    public function test_register_roles_see_every_consent_including_non_leads(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $this->lead('lead@example.test', $consultant);
+        $this->consent('lead@example.test');
+        $this->consent('candidato@example.test', ['source' => MarketingConsent::SOURCE_RECRUITMENT, 'name' => 'Candidato']);
+
+        foreach (['CEO', 'MarketingDirector'] as $role) {
+            $this->actingAs($this->makeUser($role))
+                ->get(route('leads.consents'))
+                ->assertOk()
+                ->assertInertia(fn (AssertableInertia $page) => $page
+                    ->has('consents.data', 2)
+                    ->where('consents.data.0.email', 'candidato@example.test')
+                    ->where('consents.data.0.name', 'Candidato')
+                    ->where('consents.data.0.lead_id', null)
+                    ->where('consents.data.0.source_label', 'Recrutamento')
+                    ->where('can.seeAllConsents', true));
+        }
+    }
+
+    public function test_state_filter_and_search(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $this->consent('ativo@example.test', ['confirmed_at' => now()]);
+        $this->consent('pendente@example.test');
+        $this->consent('retirado@example.test', ['confirmed_at' => now(), 'withdrawn_at' => now()]);
+        $this->consent('recusou@example.test', ['consented' => false, 'consented_at' => null]);
+
+        $expect = [
+            'confirmed' => 'ativo@example.test',
+            'pending' => 'pendente@example.test',
+            'withdrawn' => 'retirado@example.test',
+            'declined' => 'recusou@example.test',
+        ];
+        foreach ($expect as $state => $email) {
+            $this->actingAs($ceo)
+                ->get(route('leads.consents', ['state' => $state]))
+                ->assertInertia(fn (AssertableInertia $page) => $page
+                    ->has('consents.data', 1)
+                    ->where('consents.data.0.email', $email)
+                    ->where('consents.data.0.state', $state));
+        }
+
+        $this->actingAs($ceo)
+            ->get(route('leads.consents', ['search' => 'pendente']))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->has('consents.data', 1)
+                ->where('consents.data.0.email', 'pendente@example.test'));
+
+        // Um array na pesquisa é ignorado, não um 500.
+        $this->actingAs($ceo)
+            ->get('/leads/consentimentos?search[]=x&state[]=y')
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('consents.data', 4));
+    }
+
+    // --- Exportação ------------------------------------------------------
+
+    public function test_export_is_refused_to_who_cannot_export_leads(): void
+    {
+        foreach (['Consultant', 'MarketingDirector', 'SuperAdmin', 'TeamDirector'] as $role) {
+            $this->actingAs($this->makeUser($role))
+                ->get(route('leads.consents.export'))
+                ->assertForbidden();
+        }
+    }
+
+    public function test_export_carries_exactly_the_rows_of_the_tab(): void
+    {
+        $creditManager = $this->makeUser('CreditManager');
+        $consultant = $this->makeUser('Consultant');
+        $this->lead('lead@example.test', $consultant);
+        $this->consent('lead@example.test', ['name' => '=HYPERLINK("x")', 'confirmed_at' => now()]);
+        $this->consent('candidato@example.test', ['source' => MarketingConsent::SOURCE_RECRUITMENT]);
+
+        $response = $this->actingAs($creditManager)->get(route('leads.consents.export'));
+        $response->assertOk();
+        $csv = $response->streamedContent();
+
+        $this->assertStringStartsWith("\xEF\xBB\xBF", $csv);
+        $this->assertStringContainsString('lead@example.test', $csv);
+        $this->assertStringContainsString('Confirmado', $csv);
+        $this->assertStringNotContainsString('candidato@example.test', $csv);
+        // Sem o registo inteiro, o nome é o da lead e não o do formulário.
+        $this->assertStringNotContainsString('HYPERLINK', $csv);
+
+        $ceo = $this->makeUser('CEO');
+        $csv = $this->actingAs($ceo)->get(route('leads.consents.export', ['state' => 'pending']))->streamedContent();
+        $this->assertStringContainsString('candidato@example.test', $csv);
+        $this->assertStringNotContainsString('lead@example.test', $csv);
+    }
+
+    public function test_ceo_export_neutralises_formula_names(): void
+    {
+        $this->consent('x@example.test', ['name' => '=HYPERLINK("http://evil")']);
+
+        $csv = $this->actingAs($this->makeUser('CEO'))->get(route('leads.consents.export'))->streamedContent();
+
+        $this->assertStringContainsString("'=HYPERLINK", $csv);
+    }
+}
