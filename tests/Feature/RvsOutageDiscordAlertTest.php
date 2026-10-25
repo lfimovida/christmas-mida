@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use App\Services\Rvs\RvsOutageAlerter;
+use App\Support\MailGuardStore;
 use Tests\TestCase;
 
 /**
@@ -23,6 +25,9 @@ class RvsOutageDiscordAlertTest extends TestCase
 
     private bool $discordDown = false;
 
+    /** Corre dentro do pedido ao Discord (para simular o que chega enquanto o aviso segue). */
+    private ?\Closure $onDiscord = null;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -31,7 +36,13 @@ class RvsOutageDiscordAlertTest extends TestCase
 
         Http::fake(function (Request $request) {
             if (str_contains($request->url(), 'discord.invalid')) {
-                if ($this->discordDown) {
+                $down = $this->discordDown;
+                if ($this->onDiscord) {
+                    $hook = $this->onDiscord;
+                    $this->onDiscord = null;
+                    $hook();
+                }
+                if ($down) {
                     throw new \Illuminate\Http\Client\ConnectionException('boom');
                 }
 
@@ -156,6 +167,7 @@ class RvsOutageDiscordAlertTest extends TestCase
         $this->rvsDown(1);
         $this->assertCount(1, $this->discordPosts());
 
+        $this->travel(31)->seconds();
         $this->rvsDown(3);
         $this->assertCount(1, $this->discordPosts(), 'Depois de entregue não se repete.');
     }
@@ -205,5 +217,76 @@ class RvsOutageDiscordAlertTest extends TestCase
         $this->postJson(route('simulate-health-public'), [
             'policyHolderAge' => 47, 'amount' => 25000, 'email' => 'a@example.invalid', 'phone' => '912345678',
         ])->assertStatus(503)->assertJsonPath('success', false);
+    }
+
+    // --- ordem dos posts e estado (chamadas diretas: os callbacks só correm quando se manda) ---
+
+    private function direct(string $what, int $times = 1): void
+    {
+        foreach (range(1, $times) as $_) {
+            $what === 'down'
+                ? RvsOutageAlerter::failure('Health', 503, new \RuntimeException('x'))
+                : RvsOutageAlerter::success('Health');
+        }
+    }
+
+    private function flush(): void
+    {
+        $this->app->terminate();
+        $this->forgetTerminatingCallbacks();
+    }
+
+    private function state(): array
+    {
+        return MailGuardStore::cache()->get('rvs_outage:health');
+    }
+
+    public function test_discord_down_when_the_outage_starts_then_back_and_recovered_posts_nothing(): void
+    {
+        $this->discordDown = true;
+        $this->direct('down', 2);
+        $this->flush();
+        $this->discordDown = false;
+        $this->direct('up', 3);
+        $this->flush();
+
+        $this->assertSame([], $this->discordPosts(), 'Anunciou a retoma de uma queda que nunca anunciou.');
+    }
+
+    public function test_a_down_post_still_queued_when_the_recovery_arrives_is_not_sent(): void
+    {
+        $this->direct('down', 2);   // aviso de queda agendado, ainda não enviado
+        $this->direct('up', 3);     // a retoma chega primeiro
+        $this->flush();
+
+        $this->assertSame([], $this->discordPosts(), 'O aviso de queda saiu depois de a queda acabar.');
+    }
+
+    public function test_a_recovery_arriving_while_the_down_post_is_in_flight_goes_out_after_it(): void
+    {
+        $this->onDiscord = fn () => $this->direct('up', 3);
+        $this->direct('down', 2);
+        $this->flush();
+
+        $posts = $this->discordPosts();
+        $this->assertCount(2, $posts);
+        $this->assertStringContainsString('indisponível', $posts[0]);
+        $this->assertStringContainsString('recuperada', $posts[1]);
+        $this->assertNull(MailGuardStore::cache()->get('rvs_outage:health'));
+    }
+
+    public function test_a_stale_down_post_callback_does_not_mark_the_newer_outage_as_announced(): void
+    {
+        // Enquanto o aviso A segue: retoma e uma queda nova (B); o Discord passa a falhar.
+        $this->onDiscord = function () {
+            $this->direct('up', 3);
+            $this->direct('down', 2);
+            $this->discordDown = true;
+        };
+        $this->direct('down', 2);
+        $this->flush();
+
+        $this->assertCount(1, $this->discordPosts());
+        $this->assertFalse($this->state()['down_posted'], 'O callback de A marcou B como avisado.');
     }
 }

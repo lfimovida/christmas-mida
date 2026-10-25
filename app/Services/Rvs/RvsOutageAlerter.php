@@ -63,6 +63,7 @@ final class RvsOutageAlerter
                 $state['ok_streak'] = 0;
 
                 if (! $state['down']) {
+                    unset($state['recovered']);
                     $state['fails'] = array_values(array_filter($state['fails'], fn ($t) => $t > $now - $window));
                     $state['fails'][] = $now;
                     if (count($state['fails']) < $needed) {
@@ -99,15 +100,27 @@ final class RvsOutageAlerter
                     $post['class'],
                     $post['count'],
                 );
-                self::send($url, $text, function (bool $ok) use ($product, $seq) {
-                    // Só conta como avisado se o estado ainda é este.
-                    self::mutate($product, function (?array $s) use ($ok, $seq) {
-                        if ($ok && is_array($s) && ($s['seq'] ?? null) === $seq) {
-                            $s['down_posted'] = true;
+                self::send($url, $text, function (bool $ok) use ($url, $product, $seq) {
+                    // Só conta se o estado ainda é este (a sequência não mudou).
+                    $late = null;
+                    self::mutate($product, function (?array $s) use ($ok, $seq, &$late) {
+                        if (! $ok || ! is_array($s) || ($s['seq'] ?? null) !== $seq) {
+                            return $s;
                         }
+                        if ($s['down']) {
+                            $s['down_posted'] = true;
 
-                        return $s;
+                            return $s;
+                        }
+                        // A retoma chegou enquanto este aviso seguia: sai agora, depois dele.
+                        $late = $s['recovered'] ?? null;
+                        unset($s['recovered']);
+
+                        return $late === null ? $s : null;
                     });
+                    if ($late !== null) {
+                        self::postRecovery($url, $product, $late, now()->getTimestamp());
+                    }
                 }, fn () => self::stillDown($product, $seq));
             }
         } catch (\Throwable $t) {
@@ -140,27 +153,40 @@ final class RvsOutageAlerter
                 if ($state['ok_streak'] < (int) config('services.rvs_alerts.recover_successes', 3) && ! $quiet) {
                     return $state;
                 }
+                if (! $state['down_posted']) {
+                    // O aviso de queda ainda não saiu (em voo, ou o Discord falhou):
+                    // guarda-se a retoma; se o aviso sair a seguir, sai logo depois.
+                    $state['down'] = false;
+                    $state['fails'] = [];
+                    $state['recovered'] = ['since' => $state['since'], 'last_fail' => $state['last_fail'], 'count' => $state['count']];
+
+                    return $state;
+                }
                 $recovered = $state;
 
                 return null;
             });
 
-            // Sem aviso de queda confirmado não há retoma para anunciar.
-            if ($recovered !== null && $recovered['down_posted']) {
-                $minutes = max(1, (int) round(($now - $recovered['since']) / 60));
-                self::send($url, sprintf(
-                    ":green_circle: **Real Vida recuperada** · %s · %s\nEsteve %d min em baixo (última falha às %s). %d %s afetadas nesse período.",
-                    app()->environment(),
-                    $product,
-                    $minutes,
-                    self::hm($recovered['last_fail']),
-                    $recovered['count'],
-                    $recovered['count'] === 1 ? 'simulação' : 'simulações',
-                ), null, fn () => ! self::stillDown($product, null));
+            if ($recovered !== null) {
+                self::postRecovery($url, $product, $recovered, $now);
             }
         } catch (\Throwable $t) {
             Log::warning('Aviso de retoma da Real Vida não registado', ['exception' => get_class($t)]);
         }
+    }
+
+    private static function postRecovery(string $url, string $product, array $r, int $now): void
+    {
+        $minutes = max(1, (int) round(($now - $r['since']) / 60));
+        self::send($url, sprintf(
+            ":green_circle: **Real Vida recuperada** · %s · %s\nEsteve %d min em baixo (última falha às %s). %d %s afetadas nesse período.",
+            app()->environment(),
+            $product,
+            $minutes,
+            self::hm($r['last_fail']),
+            $r['count'],
+            $r['count'] === 1 ? 'simulação' : 'simulações',
+        ), null, fn () => ! self::stillDown($product, null));
     }
 
     /** Lê-modifica-escreve o estado sob lock; $fn devolve o novo estado (null = apagar). */
