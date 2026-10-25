@@ -1568,14 +1568,28 @@ class CreditSimulatorController extends Controller
         return $clean === '' ? '(sem detalhe)' : Str::limit($clean, 200);
     }
 
-    /** Chave das cotações em cache: mudar um input invalida-as todas. */
+    /**
+     * Chave das cotações em cache: mudar um input OU uma taxa invalida-as todas.
+     *
+     * O prémio depende do par (spread, euribor) de cada cenário (ver
+     * quoteScenarios), e a TAN é recalculada da config a cada pedido. Sem as
+     * taxas na chave, uma Euribor alterada com a simulação aberta mostrava a TAN
+     * nova ao lado de um prémio cotado com a antiga (LF-100555). Os pares saem de
+     * scenarioDefinitions(), os MESMOS que seguem para o segurador.
+     */
     private function quotesKey(array $inputs): string
     {
+        $rates = array_map(
+            fn (array $def) => [$def['type'], $def['spread'] ?? 0, $def['euribor']],
+            CreditSimulatorService::scenarioDefinitions()
+        );
+
         return md5(json_encode([
             $inputs['birth_date_1'] ?? null,
             $inputs['birth_date_2'] ?? null,
             $inputs['loan_amount'] ?? null,
             $inputs['term_years'] ?? null,
+            $rates,
         ]));
     }
 
