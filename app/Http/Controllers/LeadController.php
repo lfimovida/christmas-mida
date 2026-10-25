@@ -275,7 +275,10 @@ class LeadController extends Controller
     public function userMayWorkLead(Lead $lead, User $user): bool
     {
         try {
-            $this->findOwnedLead($lead->id, $user, $this->currentRole($user));
+            // O papel é lido aqui e não por currentRole(): o PR #736 (LF-100503)
+            // tira o currentRole() e o $role do findOwnedLead; o argumento a
+            // mais é então ignorado e isto continua a correr.
+            $this->findOwnedLead($lead->id, $user, $user->getRoleNames()->first() ?? '');
 
             return true;
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {

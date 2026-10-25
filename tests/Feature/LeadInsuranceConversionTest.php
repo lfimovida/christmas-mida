@@ -375,4 +375,46 @@ class LeadInsuranceConversionTest extends TestCase
         $this->assertSame(1, Proposal::count(), 'the proposal itself is still emitted');
         $this->assertNull($lead->fresh()->proposal_id);
     }
+
+    public function test_a_second_tab_emitting_another_client_does_not_link_the_converted_lead(): void
+    {
+        $this->readyToSubmit();
+        $consultant = $this->consultant();
+        $leadX = $this->insuranceLead($consultant);
+        $this->simulation($leadX, 'vp');
+
+        // Tab A converts X; tab B, sharing the session, is filling client Y.
+        $this->actingAs($consultant)->post(route('leads.convert', $leadX->id));
+        $this->completeFullLifeSteps();
+        $proposal = session('proposal');
+        $proposal['steps']['proposal.first-insured-person'] = array_merge($proposal['steps']['proposal.first-insured-person'], [
+            'name' => 'Rui Outro', 'email' => 'rui@example.com', 'phone_number' => '936000000',
+        ]);
+        session()->put('proposal', $proposal);
+
+        $this->post(route('proposal.insurance-submit'))->assertSessionHasNoErrors();
+
+        $this->assertSame(1, Proposal::count(), 'the proposal itself is still emitted');
+        $this->assertNull($leadX->fresh()->proposal_id);
+    }
+
+    public function test_the_policyholder_matches_on_the_name_alone_ignoring_accents_and_case(): void
+    {
+        $this->readyToSubmit();
+        $consultant = $this->consultant();
+        $lead = $this->insuranceLead($consultant, ['name' => 'Carla  Testé']);
+        $this->simulation($lead, 'vp');
+
+        $this->actingAs($consultant)->post(route('leads.convert', $lead->id));
+        $this->completeFullLifeSteps();
+        $proposal = session('proposal');
+        $proposal['steps']['proposal.first-insured-person'] = array_merge($proposal['steps']['proposal.first-insured-person'], [
+            'name' => 'carla teste', 'email' => 'outro@example.com', 'phone_number' => '936000000',
+        ]);
+        session()->put('proposal', $proposal);
+
+        $this->post(route('proposal.insurance-submit'))->assertSessionHasNoErrors();
+
+        $this->assertSame(Proposal::sole()->id, (int) $lead->fresh()->proposal_id);
+    }
 }

@@ -126,6 +126,33 @@ class InsuranceProposalEmissionController extends Controller
      * que ainda pode trabalhar (findOwnedLead, outra vez, agora) e que ainda
      * não tem proposta. Melhor esforço: a proposta já está gravada.
      */
+    /**
+     * LF-100312 — o tomador emitido é a pessoa da lead: o mesmo email, o mesmo
+     * telefone (normalizado) ou o mesmo nome (sem acentos, maiúsculas nem
+     * espaços a mais).
+     */
+    private static function policyholderMatchesLead(array $steps, Lead $lead): bool
+    {
+        $holder = ! empty($steps['proposal.policyholder-question']['is_first_insured'])
+            ? ($steps['proposal.first-insured-person'] ?? [])
+            : ($steps['proposal.policyholder'] ?? []);
+
+        $email = fn ($value) => mb_strtolower(trim((string) $value));
+        if ($email($lead->email) !== '' && $email($lead->email) === $email($holder['email'] ?? null)) {
+            return true;
+        }
+
+        $leadPhone = Lead::normalisePhone($lead->phone);
+        if ($leadPhone && $leadPhone === Lead::normalisePhone($holder['phone_number'] ?? null)) {
+            return true;
+        }
+
+        $name = fn ($value) => \Illuminate\Support\Str::lower(\Illuminate\Support\Str::ascii(\Illuminate\Support\Str::squish((string) $value)));
+        $leadName = $name($lead->name);
+
+        return $leadName !== '' && $leadName !== $name(Lead::PLACEHOLDER_NAME) && $leadName === $name($holder['name'] ?? null);
+    }
+
     private function linkLeadToEmittedProposal(array $proposalSession, Proposal $proposalDB): void
     {
         $leadId = filter_var($proposalSession['lead_id'] ?? null, FILTER_VALIDATE_INT);
@@ -144,6 +171,14 @@ class InsuranceProposalEmissionController extends Controller
             // E ainda a pode trabalhar hoje: a lead pode ter mudado de
             // estrutura desde a conversão (um rascunho antigo).
             if (! app(LeadController::class)->userMayWorkLead($lead, Auth::user())) {
+                return;
+            }
+            // Um URL guardado ou um segundo separador ainda com a sessão da
+            // conversão pode estar a emitir a proposta de outro cliente: só
+            // se liga quando o tomador é a pessoa da lead.
+            if (! self::policyholderMatchesLead($proposalSession['steps'] ?? [], $lead)) {
+                \Log::info('Lead ' . $lead->id . ': not linked to insurance proposal ' . $proposalDB->id . ' (policyholder does not match the lead).');
+
                 return;
             }
             if (! Lead::whereKey($lead->id)->whereNull('proposal_id')->update(['proposal_id' => $proposalDB->id])) {
