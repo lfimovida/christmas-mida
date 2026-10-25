@@ -289,4 +289,19 @@ class RvsOutageDiscordAlertTest extends TestCase
         $this->assertCount(1, $this->discordPosts());
         $this->assertFalse($this->state()['down_posted'], 'O callback de A marcou B como avisado.');
     }
+
+    public function test_an_isolated_failure_after_a_pending_recovery_does_not_cancel_it(): void
+    {
+        // Aviso de queda em voo; chegam 3 sucessos e depois UMA falha isolada.
+        $this->onDiscord = function () {
+            $this->direct('up', 3);
+            $this->direct('down', 1);
+        };
+        $this->direct('down', 2);
+        $this->flush();
+
+        $posts = $this->discordPosts();
+        $this->assertCount(2, $posts, 'O Discord ficou vermelho: a retoma perdeu-se.');
+        $this->assertStringContainsString('recuperada', $posts[1]);
+    }
 }

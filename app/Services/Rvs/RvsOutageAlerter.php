@@ -63,7 +63,6 @@ final class RvsOutageAlerter
                 $state['ok_streak'] = 0;
 
                 if (! $state['down']) {
-                    unset($state['recovered']);
                     $state['fails'] = array_values(array_filter($state['fails'], fn ($t) => $t > $now - $window));
                     $state['fails'][] = $now;
                     if (count($state['fails']) < $needed) {
@@ -77,6 +76,7 @@ final class RvsOutageAlerter
                         'down_posted' => false,
                         'try_at' => 0,
                     ]);
+                    unset($state['recovered']);   // queda nova: a retoma pendente era da anterior
                 } else {
                     $state['count']++;
                 }
