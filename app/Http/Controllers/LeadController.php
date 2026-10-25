@@ -316,7 +316,8 @@ class LeadController extends Controller
     {
         return match ($origin) {
             'pessoais' => $query->where('source', 'pessoal')->whereNull('resgatada_at'),
-            'centro_lf' => $query->where('source', 'centro_lf')->whereNull('resgatada_at'),
+            // LF-100481 — inclui as resgatadas que estão no centro (selo «Resgatada»).
+            'centro_lf' => $query->inLeadCentreTab(),
             'microsite' => $query->where('source', 'microsite')->whereNull('resgatada_at'),
             'simulador' => $query->where('source', Lead::SOURCE_CREDIT_SIMULATOR)->whereNull('resgatada_at'),
             'resgatadas' => $query->whereNotNull('resgatada_at'),

@@ -567,11 +567,18 @@ class Lead extends Model
         return $prefix . ' ' . str_pad((string) $this->id, 4, '0', STR_PAD_LEFT);
     }
 
+    /**
+     * Os `pool_state` de uma lead que está no centro à espera de quem a apanhe.
+     * Uma lista só, para isAvailableInPool(), scopeAvailableInPool() e o
+     * separador Centro LF (scopeInLeadCentreTab) não discordarem (LF-100481).
+     */
+    public const POOL_AVAILABLE_STATES = ['pool', 'resgatada'];
+
     /** True when the lead is available in the central pool for anyone to take. */
     public function isAvailableInPool(): bool
     {
         return $this->assigned_consultant_id === null
-            && in_array($this->pool_state, ['pool', 'resgatada'], true);
+            && in_array($this->pool_state, self::POOL_AVAILABLE_STATES, true);
     }
 
     public function isResgatada(): bool
@@ -617,7 +624,22 @@ class Lead extends Model
     public function scopeAvailableInPool($query)
     {
         return $query->whereNull('assigned_consultant_id')
-            ->whereIn('pool_state', ['pool', 'resgatada']);
+            ->whereIn('pool_state', self::POOL_AVAILABLE_STATES);
+    }
+
+    /**
+     * LF-100481 — o separador «Centro de Leads da L&F»: as leads que vieram do
+     * Centro LF e, de qualquer origem, as resgatadas que estão de volta ao
+     * centro para serem apanhadas. Sem a segunda parte, uma resgatada contava
+     * como disponível (scopeAvailableInPool, «Apanhar») mas só aparecia em
+     * «Todas», e as mensagens do resgate diziam «devolvida ao centro».
+     * O «está no centro» é o MESMO scopeAvailableInPool, não uma cópia.
+     */
+    public function scopeInLeadCentreTab($query)
+    {
+        return $query->where(fn ($q) => $q
+            ->where('source', 'centro_lf')
+            ->orWhere(fn ($r) => $r->whereNotNull('resgatada_at')->availableInPool()));
     }
 
     /**
