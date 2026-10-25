@@ -27,7 +27,7 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        foreach (['CEO', 'Consultant', 'RealEstateAgent'] as $r) {
+        foreach (['CEO', 'Consultant', 'RealEstateAgent', 'Trainee'] as $r) {
             Role::findOrCreate($r, 'web');
         }
         BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'seguros']);
@@ -384,5 +384,108 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
 
         $this->assertStringContainsString('Frente do documento de Joana', session('errors')->first('cc_documents'));
         $this->assertSame(0, Proposal::count());
+    }
+
+    // ---- 3.ª volta: lock no pedido imobiliário, modo mock, página do CC ----
+
+    private function recordsProposalRowLock(): \Closure
+    {
+        $locked = false;
+        \Illuminate\Support\Facades\DB::listen(function ($q) use (&$locked) {
+            if (str_contains($q->sql, '`proposals`') && str_contains(strtolower($q->sql), 'for update')) {
+                $locked = true;
+            }
+        });
+
+        return function () use (&$locked) {
+            return $locked;
+        };
+    }
+
+    public function test_the_real_estate_inquiry_edit_rereads_the_stage_under_the_process_row_lock(): void
+    {
+        $agent = $this->user('RealEstateAgent');
+        $inquiry = $this->realEstateLeadOnProcess('Novo', $agent);
+        $locked = $this->recordsProposalRowLock();
+
+        $this->actingAs($agent)
+            ->put(route('real-estate-agent.leads.update', $inquiry->id), $this->realEstatePayload())
+            ->assertStatus(302);
+
+        $this->assertTrue($locked(), 'a etapa tem de ser relida com lockForUpdate, como na retirada');
+    }
+
+    public function test_a_trainee_in_mock_mode_keeps_the_simulated_cc_and_still_emits(): void
+    {
+        Storage::fake('local');
+        $this->mandatory('cc_upload_mandatory_funding');
+        $trainee = $this->user('Trainee');
+        $mockEntry = ['temp_path' => null, 'is_mock' => true] + $this->ccEntry('account_holder_0_cc_front', '');
+
+        $this->withSession(['proposal' => ['steps' => []]]);
+        $this->actingAs($trainee)->post(route('proposal.restore-draft'), ['draft_data' => [
+            'steps' => [
+                'proposal.business-sector' => ['business_sector' => 2],
+                'proposal.first-holder' => ['name' => 'Joana'],
+                'proposal.funding-cc-upload' => [],
+            ],
+            'cc_documents' => ['account_holder_0_cc_front' => $mockEntry],
+        ]])->assertRedirect();
+
+        // O CC simulado do formando fica, e a página mostra-o como carregado.
+        $this->assertSame(['account_holder_0_cc_front'], array_keys(session('proposal.cc_documents')));
+        $page = $this->actingAs($trainee)->get(route('proposal.funding-cc-upload'))->assertOk();
+        $this->assertCount(1, $page->viewData('page')['props']['existingDocuments']);
+
+        // E a emissão de treino continua a sair.
+        $this->actingAs($trainee)->withHeader('X-Inertia', 'true')
+            ->post(route('proposal.funding-emit-post'))
+            ->assertSessionHasNoErrors();
+        $this->assertSame(0, Proposal::count());
+    }
+
+    private function wizardSessionWithOneSweptSide(string $sector): array
+    {
+        Storage::disk('local')->put('temp/identity-documents/front.jpg', 'CC');
+        $type = $sector === '2' ? 'account_holder' : 'policyholder';
+        $steps = $sector === '2'
+            ? ['proposal.business-sector' => ['business_sector' => '2'], 'proposal.first-holder' => ['name' => 'Joana', 'identity_document_type' => 'cc']]
+            : ['proposal.business-sector' => ['business_sector' => '1'], 'proposal.policyholder-question' => ['is_first_insured' => false],
+               'proposal.policyholder' => ['name' => 'Joana', 'entity_type' => 'individual', 'identity_document_type' => 'cc']];
+
+        return ['proposal' => [
+            'steps' => $steps,
+            'cc_documents' => [
+                "{$type}_0_cc_front" => $this->ccEntry("{$type}_0_cc_front", 'temp/identity-documents/front.jpg'),
+                "{$type}_0_cc_back" => $this->ccEntry("{$type}_0_cc_back", 'temp/identity-documents/swept.jpg'),
+            ],
+            'important_document' => ['temp_path' => 'temp/important-documents/swept.pdf', 'original_name' => 'doc.pdf', 'size' => 10],
+            'current_route' => 'proposal.funding-details',
+        ]];
+    }
+
+    public function test_the_funding_cc_page_shows_only_files_that_still_exist(): void
+    {
+        Storage::fake('local');
+        $consultant = $this->user('Consultant');
+        $this->withSession($this->wizardSessionWithOneSweptSide('2'));
+
+        $props = $this->actingAs($consultant)->get(route('proposal.funding-cc-upload'))->assertOk()->viewData('page')['props'];
+
+        $this->assertSame(['front'], array_column($props['existingDocuments'], 'side'));
+        $this->assertNull($props['importantDocument']);
+    }
+
+    public function test_the_insurance_cc_page_shows_only_files_that_still_exist(): void
+    {
+        Storage::fake('local');
+        $consultant = $this->user('Consultant');
+        $this->withSession($this->wizardSessionWithOneSweptSide('1'));
+
+        $props = $this->actingAs($consultant)->get(route('proposal.insurance-cc-upload'))->assertOk()->viewData('page')['props'];
+
+        $this->assertNotNull($props['titulars'][0]['existingFront']);
+        $this->assertNull($props['titulars'][0]['existingBack']);
+        $this->assertNull($props['importantDocument']);
     }
 }

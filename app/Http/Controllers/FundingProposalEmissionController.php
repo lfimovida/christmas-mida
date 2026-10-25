@@ -665,6 +665,9 @@ class FundingProposalEmissionController extends Controller
             ];
         }
 
+        // LF-100376: só o que a emissão vai contar (o ficheiro ainda existe) —
+        // a página não pode mostrar como carregado um CC que a limpeza já apagou.
+        $proposal = \App\Support\WizardTempUpload::withoutMissingFiles($proposal);
         $existingDocuments = collect($proposal['cc_documents'] ?? [])->map(fn($doc) => [
             'titular_type' => $doc['titular_type'],
             'titular_index' => $doc['titular_index'],
