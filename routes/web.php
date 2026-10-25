@@ -368,8 +368,8 @@ Route::middleware('auth')->group(function () {
     // LF-1493 — cartão de visita: ver (o próprio e a gestão que abre a ficha) e
     // carregar/remover (o próprio; o CEO pelo outro). Ficheiro em disco privado.
     Route::get('/cartao-visita/{user}', [\App\Http\Controllers\BusinessCardController::class, 'show'])->whereNumber('user')->name('business-card.show');
-    Route::post('/cartao-visita/{user}', [\App\Http\Controllers\BusinessCardController::class, 'store'])->whereNumber('user')->middleware('throttle:20,1')->name('business-card.store');
-    Route::delete('/cartao-visita/{user}', [\App\Http\Controllers\BusinessCardController::class, 'destroy'])->whereNumber('user')->name('business-card.destroy');
+    Route::post('/cartao-visita/{user}', [\App\Http\Controllers\BusinessCardController::class, 'store'])->whereNumber('user')->middleware(['throttle:20,1', 'authz:canManage'])->name('business-card.store');
+    Route::delete('/cartao-visita/{user}', [\App\Http\Controllers\BusinessCardController::class, 'destroy'])->whereNumber('user')->middleware('authz:canManage')->name('business-card.destroy');
 
     // Notifications routes
     Route::get('/notificacoes', [\App\Http\Controllers\NotificationsController::class, 'index'])->name('notifications.index');

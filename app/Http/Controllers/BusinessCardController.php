@@ -38,7 +38,14 @@ class BusinessCardController extends Controller
         if ($viewer->is($target)) {
             return true;
         }
-        if (! $viewer->hasAnyRole(StaffManagementAccess::ROLES)) {
+        // SuperAdmin gere (canManage), logo também vê.
+        if ($viewer->hasRole('SuperAdmin')) {
+            return true;
+        }
+        // Mesma porta da ficha (staff.access): o Gestor de Crédito só abre a
+        // listagem, nunca uma ficha — StaffManagementAccess redireciona-o.
+        $ficha = array_diff(StaffManagementAccess::ROLES, ['CreditTeamManager']);
+        if (! $viewer->hasAnyRole($ficha)) {
             return false;
         }
 

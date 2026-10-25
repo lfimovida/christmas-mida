@@ -130,6 +130,8 @@ class BusinessCardTest extends TestCase
         $this->actingAs($this->otherDe)->get($url)->assertForbidden(); // DE de fora da equipa
         $this->actingAs($this->de)->get($url)->assertOk();            // DE da equipa
         $this->actingAs($this->ceo)->get($url)->assertOk();
+        $this->actingAs($this->person('CreditTeamManager'))->get($url)->assertForbidden();
+        $this->actingAs($this->person('SuperAdmin'))->get($url)->assertOk();
         auth()->logout();
         $this->get($url)->assertRedirect();                          // anónimo
     }
