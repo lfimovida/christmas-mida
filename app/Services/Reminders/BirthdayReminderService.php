@@ -173,11 +173,19 @@ class BirthdayReminderService
      */
     protected function buildBirthMaps(): array
     {
+        // LF-190 — the most recent record wins, in both maps. The same NIF shows
+        // up on several policyholders (a second proposal for the same client, a
+        // test repeated with the same NIF); keeping the first row found meant
+        // the oldest birth date answered for every policy of that client, and a
+        // birth date captured — or corrected — on the new proposal was never
+        // seen: the client did not show up on «Aniversários» nor got a reminder.
         // NIF -> birth/name (covers imported policies with no proposal).
         $nifMap = [];
         Policyholder::query()
             ->whereNotNull('birth_date')
             ->where('birth_date', '<>', '')
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
             ->get(['taxpayer_number', 'birth_date', 'name', 'phone_number'])
             ->each(function (Policyholder $ph) use (&$nifMap) {
                 $nif = trim((string) $ph->taxpayer_number);
@@ -195,6 +203,8 @@ class BirthdayReminderService
             ->whereNotNull('policyholders.birth_date')
             ->where('policyholders.birth_date', '<>', '')
             ->whereNotNull('insurance_proposals.proposal_id')
+            ->orderByDesc('policyholders.updated_at')
+            ->orderByDesc('policyholders.id')
             ->get(['insurance_proposals.proposal_id', 'policyholders.birth_date', 'policyholders.name', 'policyholders.phone_number'])
             ->each(function ($row) use (&$proposalMap) {
                 if (isset($proposalMap[$row->proposal_id])) {
