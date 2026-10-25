@@ -135,7 +135,9 @@ class LeadPoolTest extends TestCase
      * não a ordem de atribuição, por isso os dois casos chegam ao controlador
      * com Consultant como «primeiro»: o que provam é que um distribuidor que
      * NÃO é o primeiro papel ganha o direito (a mutação «só primeiro papel»
-     * deixa ambos vermelhos). A ordem real por id fica para LF-100503.
+     * deixa ambos vermelhos). LF-100503: o mesmo par serve ao âmbito — o
+     * Consultant tem o id mais baixo (setUp), e o caso CreditManager é o
+     * replay do revisor do #570.
      *
      * @return array<string, array{0: list<string>}>
      */
@@ -144,6 +146,7 @@ class LeadPoolTest extends TestCase
         return [
             'atribuido Consultant depois FinancialDirector' => [['Consultant', 'FinancialDirector']],
             'atribuido FinancialDirector depois Consultant' => [['FinancialDirector', 'Consultant']],
+            'atribuido Consultant depois CreditManager' => [['Consultant', 'CreditManager']],
         ];
     }
 
@@ -154,16 +157,91 @@ class LeadPoolTest extends TestCase
         foreach ($roles as $role) {
             $multi->assignRole($role);
         }
+        $other = $this->makeUser('Consultant');
         $lead = $this->poolLead();
 
-        // Atribui-se a si próprio: o âmbito de visibilidade (Lead::visibleScopeIds)
-        // ainda olha para o primeiro papel e não é o que este teste mede; o que
-        // se mede é o portão 403 de `canDistribute`.
+        // LF-100503: distribui a OUTRO consultor. Antes o âmbito
+        // (Lead::visibleScopeIds) olhava para o primeiro papel por id — aqui o
+        // Consultant, de id mais baixo — e o POST dava 422 «fora da sua
+        // estrutura» com o painel à vista.
         $this->actingAs($multi)
-            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $multi->id])
+            ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $other->id])
             ->assertRedirect();
 
-        $this->assertSame($multi->id, $lead->fresh()->assigned_consultant_id);
+        $this->assertSame($other->id, $lead->fresh()->assigned_consultant_id);
+    }
+
+    /**
+     * LF-100503 — o âmbito das leads é a UNIÃO dos papéis. O Consultant é
+     * criado no setUp antes do CreditManager/FinancialDirector (id mais baixo),
+     * por isso `getRoleNames()->first()` devolvia sempre o Consultant,
+     * qualquer que fosse a ordem de atribuição.
+     */
+    #[DataProvider('distributorRoleOrders')]
+    public function test_multi_role_distributor_sees_the_whole_company(array $roles): void
+    {
+        $multi = User::factory()->create();
+        foreach ($roles as $role) {
+            $multi->assignRole($role);
+        }
+        $other = $this->makeUser('Consultant');
+        $othersLead = $this->poolLead([
+            'source' => 'pessoal',
+            'pool_state' => 'none',
+            'owner_id' => $other->id,
+            'assigned_consultant_id' => $other->id,
+        ]);
+
+        $this->assertNull(Lead::visibleScopeIds($multi));
+
+        $this->actingAs($multi)
+            ->get(route('leads.index'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('leads', fn ($leads) => collect($leads)->pluck('id')->contains($othersLead->id))
+                ->where('assignableUsers', fn ($users) => collect($users)->pluck('id')->contains($other->id)));
+    }
+
+    public function test_scope_stays_own_only_when_every_role_is_own_only(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $both = User::factory()->create();
+        $both->assignRole('Consultant');
+        $both->assignRole('Trainee');
+
+        $this->assertSame([$consultant->id], Lead::visibleScopeIds($consultant));
+        $this->assertSame([$both->id], Lead::visibleScopeIds($both));
+    }
+
+    /** LF-100503 — auto-atribuição na criação manual: por papel tido, não pelo primeiro. */
+    public function test_consultant_creating_a_lead_is_assigned_to_it(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+
+        $this->actingAs($consultant)->post(route('leads.store'), [
+            'name' => 'Manual', 'phone' => '911111111', 'source' => 'centro_lf', 'interest' => 'seguro',
+        ])->assertRedirect();
+
+        $lead = Lead::where('name', 'Manual')->latest('id')->firstOrFail();
+        $this->assertSame($consultant->id, $lead->assigned_consultant_id);
+        $this->assertSame('distributed', $lead->pool_state);
+    }
+
+    #[DataProvider('distributorRoleOrders')]
+    public function test_consultant_who_also_distributes_leaves_a_created_centre_lead_in_the_pool(array $roles): void
+    {
+        $multi = User::factory()->create();
+        foreach ($roles as $role) {
+            $multi->assignRole($role);
+        }
+
+        $this->actingAs($multi)->post(route('leads.store'), [
+            'name' => 'Manual', 'phone' => '922222222', 'source' => 'centro_lf', 'interest' => 'seguro',
+        ])->assertRedirect();
+
+        $lead = Lead::where('name', 'Manual')->latest('id')->firstOrFail();
+        $this->assertNull($lead->assigned_consultant_id);
+        $this->assertSame('pool', $lead->pool_state);
     }
 
     public function test_user_with_only_non_distributor_roles_still_cannot_distribute(): void
@@ -177,6 +255,21 @@ class LeadPoolTest extends TestCase
         $this->actingAs($multi)
             ->post(route('leads.distribute', $lead->id), ['assigned_consultant_id' => $other->id])
             ->assertStatus(403);
+    }
+
+    /**
+     * LF-100503 — o artigo «Centro de Leads» do manual (que a Mida também lê)
+     * explica quem distribui; tem de chegar a todos esses papéis.
+     */
+    public function test_manual_article_reaches_every_distributor_role(): void
+    {
+        $this->seed(\Database\Seeders\ManualArticlesSeeder::class);
+
+        $distributors = (new \ReflectionClassConstant(\App\Http\Controllers\LeadController::class, 'DISTRIBUTOR_ROLES'))->getValue();
+        $articleRoles = \App\Models\ManualArticle::where('seed_slug', 'centro-de-leads')->firstOrFail()
+            ->roles()->pluck('name')->all();
+
+        $this->assertSame([], array_values(array_diff($distributors, $articleRoles)));
     }
 
     // --- 1ª tentativa / não atendeu / resgatada -------------------------

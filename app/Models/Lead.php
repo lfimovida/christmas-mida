@@ -300,13 +300,19 @@ class Lead extends Model
             return [];
         }
 
-        $role = $user->getRoleNames()->first() ?? '';
+        // LF-100503 — decide pela UNIÃO dos papéis (o `assignRole` acumula),
+        // não pelo primeiro: `getRoleNames()->first()` sai pela ordem do id do
+        // papel, e um [Consultor + Super Gestor(a) de Crédito] ficava só com as
+        // suas. Os três âmbitos estão encaixados (empresa ⊇ estrutura ⊇ o
+        // próprio), por isso a união é o âmbito do papel mais lato: um papel da
+        // empresa chega; só se fica nas suas quando TODOS os papéis são desses.
+        $roles = $user->getRoleNames();
 
-        if (in_array($role, self::COMPANY_WIDE_ROLES, true)) {
+        if ($roles->intersect(self::COMPANY_WIDE_ROLES)->isNotEmpty()) {
             return null;
         }
 
-        if (in_array($role, self::OWN_ONLY_ROLES, true)) {
+        if ($roles->isNotEmpty() && $roles->diff(self::OWN_ONLY_ROLES)->isEmpty()) {
             return [$user->id];
         }
 
