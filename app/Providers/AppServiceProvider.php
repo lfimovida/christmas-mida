@@ -148,6 +148,22 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(20)->by($request->ip());
         });
 
+        // LF-319 — the recruitment form stores a CV (up to 5 MB) per submission:
+        // public-forms alone allowed ~190 GB/day per IP onto the private disk.
+        // The answer is the form's own error, not a bare 429 page.
+        RateLimiter::for('recruitment-form', function (Request $request) {
+            $refuse = fn () => back()->withErrors([
+                'email' => 'Recebemos várias candidaturas num curto espaço de tempo. Por favor, tente novamente mais tarde.',
+            ])->withInput($request->except('curriculo'));
+
+            return [
+                Limit::perHour(max(1, (int) config('academy.recruitment_form_per_ip_per_hour')))
+                    ->by('ip:' . $request->ip())->response($refuse),
+                Limit::perDay(max(1, (int) config('academy.recruitment_form_per_email_per_day')))
+                    ->by('email:' . strtolower(trim((string) $request->input('email'))))->response($refuse),
+            ];
+        });
+
         // Marketing confirm / unsubscribe. TWO buckets, and it needs both.
         //
         // The per-token bucket is the one that protects the person: these are

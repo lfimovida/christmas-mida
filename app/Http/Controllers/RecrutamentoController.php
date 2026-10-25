@@ -190,7 +190,13 @@ class RecrutamentoController extends Controller
                     // file name with the extension taken from the CONTENT. Reads
                     // go through documents.view/download, which authorize on
                     // AcademyCandidatePolicy::viewDocuments.
-                    $cvPath = DocumentStorageService::storeEncryptedPersonalFile($cv, 'academy/candidates/' . $candidate->id);
+                    // The extension isAcceptedCv already matched to the content,
+                    // not guessExtension(): that one names a zip-looking .docx ".zip".
+                    $cvPath = DocumentStorageService::storeEncryptedPersonalFile(
+                        $cv,
+                        'academy/candidates/' . $candidate->id,
+                        strtolower($cv->getClientOriginalExtension())
+                    );
 
                     Document::create([
                         // Never the client's file name: it is free text from a

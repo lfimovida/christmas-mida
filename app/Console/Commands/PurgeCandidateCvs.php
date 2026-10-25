@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Http\Controllers\RecrutamentoController;
 use App\Models\AcademyCandidate;
+use App\Models\AcademyTrainee;
 use App\Models\Document;
 use App\Services\DocumentStorageService;
 use Illuminate\Console\Command;
@@ -12,14 +13,24 @@ use Illuminate\Support\Facades\Log;
 /**
  * LF-319 — retenção do currículo enviado pelo formulário público de recrutamento.
  *
- * O currículo só existe para decidir a candidatura. De quem foi inscrito na
- * Academia (status `registered`) fica. De quem ficou pendente ou foi recusado é
+ * O currículo só existe para decidir a candidatura. De quem avançou para a
+ * Academia (registered, in_training, completed) fica. De quem ficou pendente
+ * ou foi recusado (NOT_ADVANCED) é
  * apagado — ficheiro e linha — passados ACADEMY_CANDIDATE_CV_RETENTION_DAYS dias
  * sobre o envio (o created_at do documento). O candidato em si fica: nome e
  * contacto são outro registo (ver RgpdRetentionInventoryTest).
  */
 class PurgeCandidateCvs extends Command
 {
+    /**
+     * The `academy_candidates.status` enum is pending, registered, rejected,
+     * in_training, completed. Only the first-contact states mean the candidacy
+     * did not move on; registered / in_training / completed all have a trainee
+     * behind them and keep their CV. The no-trainee check backs that up, so a
+     * status that drifts out of step never costs an advanced candidate the CV.
+     */
+    public const NOT_ADVANCED = ['pending', 'rejected'];
+
     protected $signature = 'academy:purge-candidate-cvs {--dry-run : Mostra o que seria apagado sem apagar nada}';
 
     protected $description = 'Retenção do recrutamento: apaga o currículo de candidatos não inscritos ao fim da janela (LF-319).';
@@ -47,7 +58,9 @@ class PurgeCandidateCvs extends Command
             ->where('document_type', RecrutamentoController::CV_DOCUMENT_TYPE)
             ->whereNotNull('candidate_id')
             ->where('created_at', '<=', $cutoff)
-            ->whereIn('candidate_id', AcademyCandidate::where('status', '!=', 'registered')->select('id'))
+            ->whereIn('candidate_id', AcademyCandidate::whereIn('status', PurgeCandidateCvs::NOT_ADVANCED)
+                ->whereNotIn('id', AcademyTrainee::select('candidate_id'))
+                ->select('id'))
             ->orderBy('id')
             ->get(['id', 'candidate_id', 'path', 'created_at']);
 

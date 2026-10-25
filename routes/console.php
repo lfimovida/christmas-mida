@@ -143,8 +143,7 @@ Schedule::command('academy:purge-contract-id-documents')
 
 // LF-319 — retenção do currículo do formulário público de recrutamento: o de
 // candidatos não inscritos é apagado ao fim de ACADEMY_CANDIDATE_CV_RETENTION_DAYS
-// dias (180 por defeito). Como o anterior, em produção tem de ser espelhado num
-// cron direto do artisan. Antes da primeira corrida: `php artisan
+// dias (180 por defeito). Antes da primeira corrida: `php artisan
 // academy:purge-candidate-cvs --dry-run`.
 Schedule::command('academy:purge-candidate-cvs')
     ->dailyAt('07:25')

@@ -43,6 +43,12 @@ class RecruitmentFormCvTest extends TestCase
 
         Storage::fake('private');
         Storage::fake('public');
+
+        // Several submissions per test come from the same IP; the limiter has its own tests.
+        config([
+            'academy.recruitment_form_per_ip_per_hour' => 1000,
+            'academy.recruitment_form_per_email_per_day' => 1000,
+        ]);
     }
 
     private function payload(array $overrides = []): array
@@ -61,11 +67,21 @@ class RecruitmentFormCvTest extends TestCase
         return UploadedFile::fake()->createWithContent($clientName, self::PDF_BYTES);
     }
 
-    private function docx(string $clientName = 'cv.docx', bool $word = true): UploadedFile
+    private function docx(string $clientName = 'cv.docx', bool $word = true, bool $docPropsFirst = false): UploadedFile
     {
         $tmp = tempnam(sys_get_temp_dir(), 'cv');
         $zip = new \ZipArchive();
         $zip->open($tmp, \ZipArchive::OVERWRITE);
+        if ($docPropsFirst) {
+            // docProps/ first and a bare content-types part: libmagic then
+            // reports only application/zip, though Word opens it.
+            $zip->addFromString('docProps/app.xml', '<?xml version="1.0"?><Properties/>');
+            $zip->addFromString('[Content_Types].xml', '<?xml version="1.0"?><Types/>');
+            $zip->addFromString('word/document.xml', '<?xml version="1.0"?><w:document/>');
+            $zip->close();
+
+            return UploadedFile::fake()->createWithContent($clientName, file_get_contents($tmp));
+        }
         $zip->addFromString('[Content_Types].xml', '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
         $zip->addFromString('_rels/.rels', '<?xml version="1.0"?><Relationships/>');
         $zip->addFromString($word ? 'word/document.xml' : 'other/file.xml', '<?xml version="1.0"?><w:document/>');
@@ -129,6 +145,18 @@ class RecruitmentFormCvTest extends TestCase
         $cv = $this->cvOf(AcademyCandidate::firstOrFail());
         $this->assertNotNull($cv);
         $this->assertStringEndsWith('.docx', $cv->path);
+    }
+
+    public function test_a_docx_that_finfo_sees_as_a_zip_is_stored_and_named_as_docx(): void
+    {
+        $file = $this->docx(docPropsFirst: true);
+        $this->assertSame('application/zip', (new \finfo(FILEINFO_MIME_TYPE))->file($file->getRealPath()), 'Fixture no longer reproduces the zip case.');
+
+        $this->submit(['curriculo' => $file])->assertSessionHasNoErrors();
+
+        $cv = $this->cvOf(AcademyCandidate::firstOrFail());
+        $this->assertStringEndsWith('.docx', $cv->path);
+        $this->assertSame('Currículo.docx', $cv->name);
     }
 
     public function test_localidade_and_cv_are_required(): void
@@ -213,6 +241,37 @@ class RecruitmentFormCvTest extends TestCase
                 ->where('cvRetentionDays', 90));
     }
 
+    // ---- Limite do formulário ------------------------------------------------
+
+    public function test_the_form_takes_three_submissions_per_hour_per_ip(): void
+    {
+        config(['academy.recruitment_form_per_ip_per_hour' => 3]);
+
+        foreach (range(1, 3) as $i) {
+            $this->submit(['email' => "ip.limit.{$i}@gmail.com"])->assertSessionHasNoErrors();
+        }
+
+        $this->submit(['email' => 'ip.limit.4@gmail.com'])->assertSessionHasErrors('email');
+
+        $this->assertSame(3, AcademyCandidate::count());
+        $this->assertCount(3, Storage::disk('private')->allFiles());
+    }
+
+    public function test_the_form_takes_three_submissions_per_day_per_email_from_any_ip(): void
+    {
+        config(['academy.recruitment_form_per_email_per_day' => 3]);
+
+        foreach (range(1, 3) as $i) {
+            $this->withServerVariables(['REMOTE_ADDR' => "10.0.0.{$i}"])
+                ->submit(['email' => 'Same.Person@gmail.com'])->assertSessionHasNoErrors();
+        }
+
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.9'])
+            ->submit(['email' => 'same.person@gmail.com'])->assertSessionHasErrors('email');
+
+        $this->assertSame(3, AcademyCandidate::count());
+    }
+
     // ---- Leitura -------------------------------------------------------------
 
     public function test_only_roles_that_see_candidate_documents_can_download_the_cv(): void
@@ -265,6 +324,8 @@ class RecruitmentFormCvTest extends TestCase
         [, $oldRejected] = $this->candidateWithCv('rejected', 181);
         [, $recentPending] = $this->candidateWithCv('pending', 10);
         [, $oldRegistered] = $this->candidateWithCv('registered', 400);
+        [, $oldInTraining] = $this->candidateWithCv('in_training', 200);
+        [, $oldCompleted] = $this->candidateWithCv('completed', 200);
 
         $this->artisan('academy:purge-candidate-cvs')->assertSuccessful();
 
@@ -272,13 +333,13 @@ class RecruitmentFormCvTest extends TestCase
             $this->assertNull(Document::find($cv->id));
             Storage::disk('private')->assertMissing($cv->path);
         }
-        foreach ([$recentPending, $oldRegistered] as $cv) {
+        foreach ([$recentPending, $oldRegistered, $oldInTraining, $oldCompleted] as $cv) {
             $this->assertNotNull(Document::find($cv->id));
             Storage::disk('private')->assertExists($cv->path);
         }
 
         // The candidate record itself stays.
-        $this->assertSame(4, AcademyCandidate::count());
+        $this->assertSame(6, AcademyCandidate::count());
     }
 
     public function test_the_sweep_dry_run_deletes_nothing(): void

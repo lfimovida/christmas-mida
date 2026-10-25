@@ -129,7 +129,7 @@ return [
     |
     | O formulário público de recrutamento recebe o currículo do candidato. O
     | currículo serve para UM fim: decidir a candidatura. De quem é inscrito na
-    | Academia, passa a fazer parte da relação com a L&F e fica. De quem fica
+    | Academia (inscrito, em formação ou concluído), fica. De quem fica
     | pendente ou é recusado, o comando agendado academy:purge-candidate-cvs
     | apaga-o (ficheiro e linha) passados N dias sobre o envio. N é este valor.
     |
@@ -141,6 +141,16 @@ return [
     | comando recusa-se a correr (não apaga nada).
     |
     */
+
+    /*
+    | Recrutamento — limite do formulário público (LF-319). Cada envio guarda até
+    | 5 MB no disco privado; o `public-forms` (20/min por IP) deixava encher o
+    | disco. Por omissão 3 envios por hora por IP e 3 por dia por email.
+    */
+
+    'recruitment_form_per_ip_per_hour' => (int) EnvDefault::get('RECRUITMENT_FORM_PER_IP_PER_HOUR', 3),
+
+    'recruitment_form_per_email_per_day' => (int) EnvDefault::get('RECRUITMENT_FORM_PER_EMAIL_PER_DAY', 3),
 
     'candidate_cv_retention_days' => (int) EnvDefault::get('ACADEMY_CANDIDATE_CV_RETENTION_DAYS', 180),
 
