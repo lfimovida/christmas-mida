@@ -64,6 +64,25 @@
         </td>
     </tr>
 
+    {{-- ============ SIMULADOR DE CRÉDITO (sem página) ============ --}}
+    <tr>
+        <td style="padding: 14px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px;">
+                <tr>
+                    <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
+                        <strong>Simulador de crédito — taxas de mercado</strong><br>
+                        <strong>Euribor 6 meses:</strong> {{ $data['credito_euribor_6m'] ?? $notDefined }}<br>
+                        <strong>Euribor 12 meses:</strong> {{ $data['credito_euribor_12m'] ?? $notDefined }}<br>
+                        <strong>Spread:</strong> {{ $data['credito_spread'] ?? $notDefined }}<br>
+                        <strong>TAN fixa:</strong> {{ $data['credito_tan_fixa'] ?? $notDefined }}<br>
+                        <strong>TAN mista (período fixo{{ !empty($data['credito_mista_anos']) ? ' de ' . $data['credito_mista_anos'] . ' anos' : '' }}):</strong> {{ $data['credito_tan_mista'] ?? $notDefined }}<br>
+                        <span style="color: #555555;">Estes valores não têm página de edição: são alterados pela equipa técnica no servidor. Se algum mudou, peça à equipa técnica que o atualize.</span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+
     @if($canOpen)
         {{-- ============ BOTÕES ============ --}}
         <tr>

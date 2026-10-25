@@ -6,6 +6,7 @@ use App\Console\Commands\SendSimulatorRatesReminder;
 use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
 use App\Models\GeneralSetting;
+use App\Models\ReminderLog;
 use App\Models\User;
 use App\Notifications\SimulatorRatesMonthlyReminderNotification;
 use Database\Seeders\EmailNotificationTypesSeeder;
@@ -180,6 +181,77 @@ class SimulatorRatesReminderTest extends TestCase
         $this->assertStringNotContainsString(route('admin.credit-simulator-settings.index'), $forFinancial);
         $this->assertStringContainsString('comunique-o ao CEO', $forFinancial);
         $this->assertStringContainsString('0,6 %', $forFinancial);
+    }
+
+    public function test_the_email_shows_the_credit_simulator_rates_from_config_and_who_changes_them(): void
+    {
+        config(['credit_simulator.rates' => [
+            'euribor_6m' => 2.123,
+            'euribor_12m' => 2.456,
+            'spread' => 0.85,
+            'mista_tan_fixa' => 3.05,
+            'mista_anos_fixos' => 3,
+            'fixa_tan' => 3.4,
+        ]]);
+        $data = SendSimulatorRatesReminder::currentValues();
+
+        foreach ([$this->ceo, $this->financial] as $user) {
+            $html = (string) (new SimulatorRatesMonthlyReminderNotification($data))->toMail($user)->render();
+
+            $this->assertStringContainsString('Euribor 6 meses:</strong> 2,123 %', $html);
+            $this->assertStringContainsString('Euribor 12 meses:</strong> 2,456 %', $html);
+            $this->assertStringContainsString('Spread:</strong> 0,85 %', $html);
+            $this->assertStringContainsString('TAN fixa:</strong> 3,4 %', $html);
+            $this->assertStringContainsString('período fixo de 3 anos):</strong> 3,05 %', $html);
+            $this->assertStringContainsString('são alterados pela equipa técnica no servidor', $html);
+            // Nada da configuração do servidor além das próprias taxas.
+            $this->assertStringNotContainsString('CREDIT_SIM', $html);
+        }
+    }
+
+    public function test_running_twice_in_the_same_month_sends_one_reminder(): void
+    {
+        Notification::fake();
+        Carbon::setTestNow(Carbon::parse('2026-11-01 08:30:00', 'Europe/Lisbon'));
+
+        $this->artisan('reminders:simulator-rates')->assertSuccessful();
+        $this->artisan('reminders:simulator-rates')->assertSuccessful();
+
+        Notification::assertSentToTimes($this->ceo, SimulatorRatesMonthlyReminderNotification::class, 1);
+        Notification::assertSentToTimes($this->financial, SimulatorRatesMonthlyReminderNotification::class, 1);
+        $this->assertSame(1, ReminderLog::where('reminder_type', SendSimulatorRatesReminder::LEDGER_TYPE)->count());
+
+        // O mês seguinte volta a lembrar.
+        Carbon::setTestNow(Carbon::parse('2026-12-01 08:30:00', 'Europe/Lisbon'));
+        $this->artisan('reminders:simulator-rates')->assertSuccessful();
+        Notification::assertSentToTimes($this->ceo, SimulatorRatesMonthlyReminderNotification::class, 2);
+
+        Carbon::setTestNow();
+    }
+
+    public function test_a_failed_send_does_not_use_up_the_month(): void
+    {
+        Notification::fake();
+        $this->setting()->update(['recipient_roles' => ['MarketingDirector']]);
+        $this->artisan('reminders:simulator-rates')->assertFailed();
+        $this->assertSame(0, ReminderLog::where('reminder_type', SendSimulatorRatesReminder::LEDGER_TYPE)->count());
+
+        $this->setting()->update(['recipient_roles' => ['CEO']]);
+        $this->artisan('reminders:simulator-rates')->assertSuccessful();
+
+        Notification::assertSentToTimes($this->ceo, SimulatorRatesMonthlyReminderNotification::class, 1);
+    }
+
+    public function test_switched_off_does_not_use_up_the_month(): void
+    {
+        Notification::fake();
+        $this->setting()->update(['is_enabled' => false]);
+        $this->artisan('reminders:simulator-rates')->assertSuccessful();
+
+        $this->setting()->update(['is_enabled' => true]);
+        $this->artisan('reminders:simulator-rates')->assertSuccessful();
+
+        Notification::assertSentToTimes($this->ceo, SimulatorRatesMonthlyReminderNotification::class, 1);
     }
 
     private function setting(): EmailNotificationSetting
