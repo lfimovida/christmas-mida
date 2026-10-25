@@ -301,6 +301,8 @@ class DocumentsController extends Controller
                 abort(403, 'Não tem permissão para visualizar este documento.');
             }
 
+            $this->abortIfUnreadable($document);
+
             // Sensitive documents (identity docs + client-submitted required
             // documents) are encrypted — decrypt and stream them inline.
             if ($document->encrypted && DocumentStorageService::diskFor($document->path)) {
@@ -323,8 +325,6 @@ class DocumentsController extends Controller
             // preview keeps it, and the UTF-8 fallback covers accented names.
             $filePath = DocumentStorageService::absolutePath($document);
             if ($filePath) {
-                $this->abortIfUnreadable($document, $filePath);
-
                 return response()->file($filePath, [
                     'Content-Type' => DocumentStorageService::mimeFor($document),
                     'Content-Disposition' => $this->inlineDisposition($document),
@@ -363,6 +363,8 @@ class DocumentsController extends Controller
                 abort(403, 'Não tem permissão para descarregar este documento.');
             }
 
+            $this->abortIfUnreadable($document);
+
             // Sensitive documents are encrypted — decrypt and stream them as a
             // download.
             if ($document->encrypted && DocumentStorageService::diskFor($document->path)) {
@@ -377,8 +379,6 @@ class DocumentsController extends Controller
             // Everything else is served straight off whichever disk holds it.
             $disk = DocumentStorageService::diskFor($document->path);
             if ($disk) {
-                $this->abortIfUnreadable($document, Storage::disk($disk)->path($document->path));
-
                 return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
             }
 
@@ -753,6 +753,7 @@ class DocumentsController extends Controller
     public function publicView($id)
     {
         $document = $this->findPubliclyServableDocument($id);
+        $this->abortIfUnreadable($document);
         // is_public is the authorization; the file itself sits on the private
         // disk (LF-100089) and is streamed from here, so an imóvel's public
         // brochure keeps working while its non-public siblings in the same
@@ -775,6 +776,7 @@ class DocumentsController extends Controller
     public function publicDownload($id)
     {
         $document = $this->findPubliclyServableDocument($id);
+        $this->abortIfUnreadable($document);
         $disk = DocumentStorageService::diskFor($document->path);
         if (!$disk) {
             abort(404, 'Ficheiro não encontrado.');
@@ -839,34 +841,59 @@ class DocumentsController extends Controller
     }
 
     /**
-     * Build the user-facing filename. For documents submitted into a system
-     * slot this is the field name (e.g. "Comprovativo de Morada.pdf"), not the
-     * filename the client picked; otherwise the original filename. Extension is
-     * always appended. See Document::presentationFilename().
+     * A file the web user cannot read (typically written by root through
+     * artisan, or inside a root-owned 0700 folder where exists() says false)
+     * failed after this controller's try/catch: view as a logged 500, download
+     * and the public routes as a 200 dying mid-stream. Missing stays a 404 (the
+     * callers' own check); an existing-but-unreadable file is logged (ids and
+     * mode only, never the name) and answered with the 500 wording of
+     * AcademyConsultantContractService.
      */
-    /**
-     * A file that exists but the web user cannot read (typically written by
-     * root through artisan) used to fail inside the streamed response, after
-     * this controller's try/catch, as an unlogged 500. Say what is wrong in the
-     * log (ids and mode only, never the name) and answer 404 like a missing file.
-     */
-    private function abortIfUnreadable(Document $document, string $absolutePath): void
+    private function abortIfUnreadable(Document $document): void
     {
-        if (is_readable($absolutePath)) {
+        if (!$document->path) {
+            return;
+        }
+
+        $disk = DocumentStorageService::diskFor($document->path);
+        if ($disk) {
+            $target = Storage::disk($disk)->path($document->path);
+        } else {
+            // exists() is false both for a missing file and for one behind a
+            // folder the web user cannot enter: only the second is our problem.
+            $target = dirname(Storage::disk(DocumentStorageService::DISK)->path($document->path));
+            if (!is_dir($target)) {
+                return;
+            }
+        }
+
+        if ($this->isReadableFile($target)) {
             return;
         }
 
         Log::error('Document file exists but is not readable by the web user', [
             'document_id' => $document->id,
             'user_id' => Auth::id(),
-            'mode' => substr(sprintf('%o', @fileperms($absolutePath) ?: 0), -4),
-            'owner_uid' => @fileowner($absolutePath),
+            'mode' => substr(sprintf('%o', @fileperms($target) ?: 0), -4),
+            'owner_uid' => @fileowner($target),
             'process_uid' => function_exists('posix_geteuid') ? posix_geteuid() : null,
         ]);
 
-        abort(404, 'Ficheiro não encontrado.');
+        abort(500, 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.');
     }
 
+    /** Separado para os testes (como root, is_readable() é sempre verdadeiro). */
+    protected function isReadableFile(string $absolutePath): bool
+    {
+        return is_readable($absolutePath);
+    }
+
+    /**
+     * Build the user-facing filename. For documents submitted into a system
+     * slot this is the field name (e.g. "Comprovativo de Morada.pdf"), not the
+     * filename the client picked; otherwise the original filename. Extension is
+     * always appended. See Document::presentationFilename().
+     */
     private function friendlyDownloadName(Document $document): string
     {
         return $document->presentationFilename();

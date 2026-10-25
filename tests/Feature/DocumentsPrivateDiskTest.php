@@ -273,30 +273,79 @@ class DocumentsPrivateDiskTest extends TestCase
         $this->actingAs($ceo)->get(route('documents.view', $document->id))->assertNotFound();
     }
 
-    public function test_an_unreadable_library_file_is_logged_and_a_404_not_an_unlogged_500(): void
+    /**
+     * Como root is_readable() não falha nunca: simula-se o www-data a não ler
+     * (ficheiro escrito por root) pelo ponto de extensão do controlador.
+     */
+    private function bindUnreadableDocumentsController(): void
     {
-        if (function_exists('posix_geteuid') && posix_geteuid() === 0) {
-            $this->markTestSkipped('root reads any file; chmod 000 cannot simulate the www-data case.');
-        }
+        $this->app->bind(\App\Http\Controllers\DocumentsController::class, fn () => new class extends \App\Http\Controllers\DocumentsController {
+            protected function isReadableFile(string $absolutePath): bool
+            {
+                return false;
+            }
+        });
+    }
 
+    public function test_an_unreadable_file_is_logged_and_a_500_with_the_logged_error_wording_on_all_four_routes(): void
+    {
         Storage::fake('private');
         Storage::fake('public');
+        $this->bindUnreadableDocumentsController();
 
         $ceo = $this->makeUser('CEO');
-        Storage::disk('private')->put('documents/root.pdf', '%PDF-1.4');
-        chmod(Storage::disk('private')->path('documents/root.pdf'), 0000);
-        $document = Document::create([
+        $house = $this->makeHouse();
+        $library = Document::create([
             'name' => 'Ilegivel', 'path' => 'documents/root.pdf', 'size' => 8, 'is_public' => false,
+        ]);
+        $brochure = Document::create([
+            'name' => 'Folheto', 'path' => 'documents/folheto.pdf', 'size' => 8, 'is_public' => true, 'house_id' => $house->id,
+        ]);
+        Storage::disk('private')->put($library->path, '%PDF-1.4');
+        Storage::disk('private')->put($brochure->path, '%PDF-1.4');
+
+        \Illuminate\Support\Facades\Log::spy();
+
+        $responses = [
+            $this->actingAs($ceo)->get(route('documents.download', $library->id)),
+            $this->actingAs($ceo)->get(route('documents.view', $library->id)),
+            $this->get(route('documents.public.view', $brochure->id)),
+            $this->get(route('documents.public.download', $brochure->id)),
+        ];
+        foreach ($responses as $response) {
+            $response->assertStatus(500);
+            $this->assertStringNotContainsString('Ficheiro não encontrado', $response->getContent());
+        }
+
+        foreach ([$library, $brochure] as $doc) {
+            \Illuminate\Support\Facades\Log::shouldHaveReceived('error')
+                ->with('Document file exists but is not readable by the web user', \Mockery::on(
+                    fn ($c) => $c['document_id'] === $doc->id && !in_array($doc->path, $c, true) && !in_array($doc->name, $c, true)
+                ))
+                ->twice();
+        }
+    }
+
+    public function test_a_file_behind_a_folder_the_web_user_cannot_enter_is_logged_not_a_silent_404(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+        $this->bindUnreadableDocumentsController();
+
+        $ceo = $this->makeUser('CEO');
+        // Pasta que existe, ficheiro que o exists() não vê (pasta 0700 de root).
+        Storage::disk('private')->makeDirectory('documents');
+        $document = Document::create([
+            'name' => 'Atras da pasta', 'path' => 'documents/escondido.pdf', 'size' => 8, 'is_public' => false,
         ]);
 
         \Illuminate\Support\Facades\Log::spy();
 
-        $this->actingAs($ceo)->get(route('documents.download', $document->id))->assertNotFound();
-        $this->actingAs($ceo)->get(route('documents.view', $document->id))->assertNotFound();
+        $this->actingAs($ceo)->get(route('documents.download', $document->id))->assertStatus(500);
 
         \Illuminate\Support\Facades\Log::shouldHaveReceived('error')
-            ->with('Document file exists but is not readable by the web user', \Mockery::type('array'))
-            ->twice();
+            ->with('Document file exists but is not readable by the web user', \Mockery::on(fn ($c) => $c['document_id'] === $document->id))
+            ->once();
     }
 
     /**
