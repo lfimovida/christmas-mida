@@ -31,9 +31,17 @@ class BreakerMailManager extends MailManager
     /** Transportes que não ligam a um servidor. */
     private const LOCAL_TRANSPORTS = ['array', 'log'];
 
+    /** A configured mailer is being resolved: its build() is not an on-demand one. */
+    private bool $resolving = false;
+
     protected function resolve($name)
     {
-        $mailer = parent::resolve($name);
+        $this->resolving = true;
+        try {
+            $mailer = parent::resolve($name);
+        } finally {
+            $this->resolving = false;
+        }
 
         $transport = $this->getConfig($name)['transport'] ?? $this->app['config']['mail.driver'];
         if (! in_array($transport, self::LOCAL_TRANSPORTS, true)) {
@@ -46,6 +54,11 @@ class BreakerMailManager extends MailManager
     public function build($config)
     {
         $mailer = parent::build($config);
+        // resolve() builds the configured mailers through here too: those get
+        // the platform's breaker there, not one per host.
+        if ($this->resolving) {
+            return $mailer;
+        }
 
         $host = trim((string) ($config['host'] ?? ''));
         if ($host !== '' && ! in_array($config['transport'] ?? null, self::LOCAL_TRANSPORTS, true)) {
