@@ -154,12 +154,14 @@ export default function Index({
                             Relatório
                         </Link>
                         {/* LF-1402 — o registo de consentimentos de marketing, com o escopo desta lista. */}
-                        <Link
-                            href={route("leads.consents")}
-                            className="inline-flex items-center rounded-full border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
-                        >
-                            Consentimentos
-                        </Link>
+                        {can?.consents && (
+                            <Link
+                                href={route("leads.consents")}
+                                className="inline-flex items-center rounded-full border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                            >
+                                Consentimentos
+                            </Link>
+                        )}
                         {/* LF-1137 — exportação CSV da origem/pesquisa (e campanha, LF-100243) ativas (a do
                             LF-1131 para as leads do simulador, agora aqui). */}
                         {can?.export && (

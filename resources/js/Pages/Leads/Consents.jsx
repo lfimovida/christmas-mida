@@ -20,6 +20,10 @@ function formatDate(value) {
 
 export default function Consents({ auth, consents, filters, states = [], can = {} }) {
     const items = consents?.data ?? [];
+    // Sem o registo inteiro, uma linha por lead: só o estado agregado e a data
+    // em que ficou assim — nunca as origens ou datas de outros formulários.
+    const whole = Boolean(can?.seeAllConsents);
+    const columnCount = whole ? 9 : 6;
     const [search, setSearch] = useState(filters?.search ?? "");
 
     const applyFilter = (patch) => {
@@ -50,7 +54,7 @@ export default function Consents({ auth, consents, filters, states = [], can = {
                         <span className="text-xs text-neutral-600">
                             {can?.seeAllConsents
                                 ? "Todos os consentimentos de marketing, incluindo os de quem ainda não é lead."
-                                : "Os consentimentos de marketing das leads que pode ver."}
+                                : "O estado do consentimento de marketing das leads que pode ver."}
                         </span>
                     </div>
                     {can?.export && (
@@ -83,7 +87,7 @@ export default function Consents({ auth, consents, filters, states = [], can = {
                         <TextInput
                             value={search}
                             onChange={(e) => setSearch(e.target.value)}
-                            placeholder="Procurar nome ou email"
+                            placeholder={whole ? "Procurar nome ou email" : "Procurar lead por nome ou email"}
                             aria-label="Procurar consentimentos por nome ou email"
                             className="min-w-0 sm:min-w-[12rem] px-4 py-2"
                         />
@@ -98,11 +102,17 @@ export default function Consents({ auth, consents, filters, states = [], can = {
                                 <th className="text-left px-4 py-3 font-bold">Nome</th>
                                 <th className="text-left px-4 py-3 font-bold">Email</th>
                                 <th className="text-left px-4 py-3 font-bold">Canal</th>
-                                <th className="text-left px-4 py-3 font-bold">Origem</th>
+                                {whole && <th className="text-left px-4 py-3 font-bold">Origem</th>}
                                 <th className="text-left px-4 py-3 font-bold">Estado</th>
-                                <th className="text-left px-4 py-3 font-bold">Consentido em</th>
-                                <th className="text-left px-4 py-3 font-bold">Confirmado em</th>
-                                <th className="text-left px-4 py-3 font-bold">Retirado em</th>
+                                {whole ? (
+                                    <>
+                                        <th className="text-left px-4 py-3 font-bold">Consentido em</th>
+                                        <th className="text-left px-4 py-3 font-bold">Confirmado em</th>
+                                        <th className="text-left px-4 py-3 font-bold">Retirado em</th>
+                                    </>
+                                ) : (
+                                    <th className="text-left px-4 py-3 font-bold">Desde</th>
+                                )}
                                 <th className="text-left px-4 py-3 font-bold">Lead</th>
                             </tr>
                         </thead>
@@ -112,15 +122,21 @@ export default function Consents({ auth, consents, filters, states = [], can = {
                                     <td className="px-4 py-3 text-neutral-900">{c.name || "—"}</td>
                                     <td className="px-4 py-3 text-neutral-700">{c.email}</td>
                                     <td className="px-4 py-3 text-neutral-700">{c.channel}</td>
-                                    <td className="px-4 py-3 text-neutral-700">{c.source_label}</td>
+                                    {whole && <td className="px-4 py-3 text-neutral-700">{c.source_label}</td>}
                                     <td className="px-4 py-3">
                                         <span className={`text-xs font-semibold rounded-full px-2 py-1 ${STATE_BADGE[c.state] || STATE_BADGE.declined}`}>
                                             {c.state_label}
                                         </span>
                                     </td>
-                                    <td className="px-4 py-3 text-neutral-700 whitespace-nowrap">{formatDate(c.consented_at)}</td>
-                                    <td className="px-4 py-3 text-neutral-700 whitespace-nowrap">{formatDate(c.confirmed_at)}</td>
-                                    <td className="px-4 py-3 text-neutral-700 whitespace-nowrap">{formatDate(c.withdrawn_at)}</td>
+                                    {whole ? (
+                                        <>
+                                            <td className="px-4 py-3 text-neutral-700 whitespace-nowrap">{formatDate(c.consented_at)}</td>
+                                            <td className="px-4 py-3 text-neutral-700 whitespace-nowrap">{formatDate(c.confirmed_at)}</td>
+                                            <td className="px-4 py-3 text-neutral-700 whitespace-nowrap">{formatDate(c.withdrawn_at)}</td>
+                                        </>
+                                    ) : (
+                                        <td className="px-4 py-3 text-neutral-700 whitespace-nowrap">{formatDate(c.state_since)}</td>
+                                    )}
                                     <td className="px-4 py-3 whitespace-nowrap">
                                         {c.lead_id ? (
                                             <Link href={route("leads.show", c.lead_id)} className="font-semibold text-primary hover:underline">
@@ -134,7 +150,7 @@ export default function Consents({ auth, consents, filters, states = [], can = {
                             ))}
                             {items.length === 0 && (
                                 <tr>
-                                    <td colSpan={9} className="px-4 py-8 text-center text-neutral-600">
+                                    <td colSpan={columnCount} className="px-4 py-8 text-center text-neutral-600">
                                         Nenhum consentimento encontrado.
                                     </td>
                                 </tr>

@@ -481,6 +481,8 @@ class LeadController extends Controller
                 // origem) e o apagamento RGPD vivem aqui.
                 'export' => $this->canManageLeads($user),
                 'delete' => $this->canManageLeads($user),
+                // LF-1402 — o separador «Consentimentos».
+                'consents' => LeadConsentController::allows($user),
             ],
         ]);
     }

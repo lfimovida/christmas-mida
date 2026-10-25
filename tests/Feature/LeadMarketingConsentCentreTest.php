@@ -148,14 +148,40 @@ class LeadMarketingConsentCentreTest extends TestCase
                 ->has('leads', 3));
     }
 
-    // --- Separador «Consentimentos»: escopo ----------------------------
+    // --- Separador «Consentimentos»: acesso e escopo ---------------------
 
-    public function test_consultant_sees_only_consents_of_leads_they_see_with_the_lead_name(): void
+    public function test_tab_is_refused_outside_the_lead_centre_audience(): void
+    {
+        // LF-100250: a plataforma não leva estes perfis ao Centro de Leads, e
+        // as leads sem dono não lhes abrem o registo.
+        $this->lead('livre@example.test', null);
+        $this->consent('livre@example.test');
+
+        foreach (['Trainer', 'Trainee', 'AcademyDirector', 'RealEstateAgent', 'CreditManager'] as $role) {
+            $user = $this->makeUser($role);
+            $this->actingAs($user)->get(route('leads.consents'))->assertForbidden();
+            $this->actingAs($user)->get(route('leads.consents.export'))->assertForbidden();
+        }
+    }
+
+    public function test_lead_centre_offers_the_tab_link_only_to_its_audience(): void
+    {
+        $this->actingAs($this->makeUser('Consultant'))
+            ->get(route('leads.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('can.consents', true));
+
+        $this->actingAs($this->makeUser('Trainee'))
+            ->get(route('leads.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('can.consents', false));
+    }
+
+    public function test_consultant_sees_one_row_per_visible_lead_with_the_lead_name(): void
     {
         $consultant = $this->makeUser('Consultant');
         $other = $this->makeUser('Consultant');
         $mine = $this->lead('minha@example.test', $consultant, ['name' => 'Maria Lead']);
         $this->lead('alheia@example.test', $other);
+        $this->lead('semregisto@example.test', $consultant);
 
         $this->consent('minha@example.test', ['name' => 'Nome de outro formulário']);
         $this->consent('alheia@example.test');
@@ -170,29 +196,88 @@ class LeadMarketingConsentCentreTest extends TestCase
                 ->where('consents.data.0.email', 'minha@example.test')
                 ->where('consents.data.0.name', 'Maria Lead')
                 ->where('consents.data.0.lead_id', $mine->id)
+                ->where('consents.data.0.state', 'pending')
                 ->where('consents.data.0.channel', 'Email')
                 ->where('can.export', false)
                 ->where('can.seeAllConsents', false)
+                ->missing('consents.data.0.source')
+                ->missing('consents.data.0.source_label')
+                ->missing('consents.data.0.consented_at')
                 ->missing('consents.data.0.ip_address')
-                ->missing('consents.data.0.user_agent')
                 ->missing('consents.data.0.token'));
     }
 
-    public function test_company_wide_lead_role_without_the_register_sees_only_lead_consents(): void
+    public function test_a_planted_email_reveals_only_the_aggregate_state(): void
     {
-        $creditManager = $this->makeUser('CreditManager');
+        // Um consultor cria uma lead com o email de alguém que se candidatou à
+        // L&F e a quem outro consultor abriu um processo de crédito.
+        $consultant = $this->makeUser('Consultant');
+        $this->consent('alvo@example.test', [
+            'source' => MarketingConsent::SOURCE_RECRUITMENT,
+            'name' => 'Candidatura',
+            'consented' => false,
+            'consented_at' => null,
+        ]);
+        $latest = $this->consent('alvo@example.test', [
+            'source' => MarketingConsent::SOURCE_CREDIT_PROCESS,
+            'name' => 'Processo de outro consultor',
+            'confirmed_at' => now()->subDays(2),
+        ]);
+        $planted = $this->lead('alvo@example.test', $consultant, ['name' => 'Plantada']);
+
+        $response = $this->actingAs($consultant)->get(route('leads.consents'));
+        $response->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->has('consents.data', 1)
+                ->where('consents.data.0.lead_id', $planted->id)
+                ->where('consents.data.0.name', 'Plantada')
+                ->where('consents.data.0.state', 'confirmed')
+                ->where('consents.data.0.state_since', $latest->confirmed_at->toIso8601String())
+                ->missing('consents.data.0.source')
+                ->missing('consents.data.0.source_label')
+                ->missing('consents.data.0.consented_at')
+                ->missing('consents.data.0.withdrawn_at'));
+
+        $html = $response->getContent();
+        foreach (['Recrutamento', 'recruitment', 'Candidatura', 'credit_process', 'Processo de crédito', 'Processo de outro consultor'] as $leak) {
+            $this->assertStringNotContainsString($leak, $html, $leak);
+        }
+    }
+
+    public function test_scoped_search_matches_the_lead_never_the_form_name(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $this->lead('pessoa@example.test', $consultant, ['name' => 'Ana Lead']);
+        $this->consent('pessoa@example.test', ['name' => 'Nome Secreto do Formulário']);
+
+        $this->actingAs($consultant)
+            ->get(route('leads.consents', ['search' => 'Secreto']))
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('consents.data', 0));
+
+        $this->actingAs($consultant)
+            ->get(route('leads.consents', ['search' => 'Ana Lead']))
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('consents.data', 1));
+
+        $this->actingAs($consultant)
+            ->get(route('leads.consents', ['search' => 'pessoa@']))
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('consents.data', 1));
+    }
+
+    public function test_company_wide_lead_role_without_the_register_gets_lead_rows_only(): void
+    {
+        $national = $this->makeUser('NationalCoordinator');
         $consultant = $this->makeUser('Consultant');
         $this->lead('lead@example.test', $consultant);
         $this->consent('lead@example.test');
         $this->consent('candidato@example.test', ['source' => MarketingConsent::SOURCE_RECRUITMENT]);
 
-        $this->actingAs($creditManager)
-            ->get(route('leads.consents'))
+        $this->actingAs($national)
+            ->get(route('leads.consents', ['state' => 'pending']))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->has('consents.data', 1)
                 ->where('consents.data.0.email', 'lead@example.test')
-                ->where('can.export', true));
+                ->where('can.seeAllConsents', false));
     }
 
     public function test_register_roles_see_every_consent_including_non_leads(): void
@@ -256,7 +341,7 @@ class LeadMarketingConsentCentreTest extends TestCase
 
     public function test_export_is_refused_to_who_cannot_export_leads(): void
     {
-        foreach (['Consultant', 'MarketingDirector', 'SuperAdmin', 'TeamDirector'] as $role) {
+        foreach (['Consultant', 'MarketingDirector', 'SuperAdmin', 'TeamDirector', 'NationalCoordinator'] as $role) {
             $this->actingAs($this->makeUser($role))
                 ->get(route('leads.consents.export'))
                 ->assertForbidden();
@@ -265,27 +350,39 @@ class LeadMarketingConsentCentreTest extends TestCase
 
     public function test_export_carries_exactly_the_rows_of_the_tab(): void
     {
-        $creditManager = $this->makeUser('CreditManager');
+        $ceo = $this->makeUser('CEO');
         $consultant = $this->makeUser('Consultant');
         $this->lead('lead@example.test', $consultant);
-        $this->consent('lead@example.test', ['name' => '=HYPERLINK("x")', 'confirmed_at' => now()]);
+        $this->consent('lead@example.test', ['confirmed_at' => now()]);
         $this->consent('candidato@example.test', ['source' => MarketingConsent::SOURCE_RECRUITMENT]);
 
-        $response = $this->actingAs($creditManager)->get(route('leads.consents.export'));
+        $response = $this->actingAs($ceo)->get(route('leads.consents.export'));
         $response->assertOk();
         $csv = $response->streamedContent();
 
         $this->assertStringStartsWith("\xEF\xBB\xBF", $csv);
         $this->assertStringContainsString('lead@example.test', $csv);
+        $this->assertStringContainsString('candidato@example.test', $csv);
         $this->assertStringContainsString('Confirmado', $csv);
-        $this->assertStringNotContainsString('candidato@example.test', $csv);
-        // Sem o registo inteiro, o nome é o da lead e não o do formulário.
-        $this->assertStringNotContainsString('HYPERLINK', $csv);
 
-        $ceo = $this->makeUser('CEO');
         $csv = $this->actingAs($ceo)->get(route('leads.consents.export', ['state' => 'pending']))->streamedContent();
         $this->assertStringContainsString('candidato@example.test', $csv);
         $this->assertStringNotContainsString('lead@example.test', $csv);
+    }
+
+    public function test_export_log_never_carries_the_search_term(): void
+    {
+        \Illuminate\Support\Facades\Log::spy();
+
+        $this->actingAs($this->makeUser('CEO'))
+            ->get(route('leads.consents.export', ['search' => 'segredo@example.test']))
+            ->streamedContent();
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('info')
+            ->withArgs(fn ($message, $context = []) => str_starts_with($message, 'LF-1402')
+                && ! str_contains(json_encode($context), 'segredo')
+                && ($context['search_length'] ?? null) === mb_strlen('segredo@example.test'))
+            ->once();
     }
 
     public function test_ceo_export_neutralises_formula_names(): void
