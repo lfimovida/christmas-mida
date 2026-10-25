@@ -491,6 +491,12 @@ class AcademyQuizAttemptsController extends Controller
             }
         }
 
+        // LF-1147 — a avaliação pode ser gravada outra vez (duplo clique, correção
+        // da nota): o aviso de reprovação só sai na passagem para «reprovado», não
+        // em cada gravação. Medido ANTES do update, com a nota anterior.
+        $wasReproved = $attempt->status === 'graded'
+            && $this->isReproved($attempt, (float) $attempt->score);
+
         // Update final score
         $attempt->update([
             'score' => $validated['final_score'],
@@ -517,7 +523,9 @@ class AcademyQuizAttemptsController extends Controller
         }
 
         // Notify FinancialDirector if trainee scored below passing threshold (LF-072)
-        $this->notifyIfReproved($attempt, (float) $validated['final_score']);
+        if (!$wasReproved) {
+            $this->notifyIfReproved($attempt, (float) $validated['final_score']);
+        }
 
         // LF-100170 — a correção manual também pode fechar a Academia com
         // aproveitamento (perguntas de texto / opção "Outra").
@@ -537,16 +545,23 @@ class AcademyQuizAttemptsController extends Controller
      * sem perguntas manuais — que nunca passa pela avaliação do formador e, sem
      * isto, reprovava em silêncio. Best effort: nunca parte a avaliação.
      */
+    private function isReproved(AcademyQuizAttempt $attempt, float $finalScore): bool
+    {
+        $attempt->loadMissing('quiz');
+        $maxScore = $attempt->quiz->pontuacao_maxima ?? 0;
+        $passingThreshold = $attempt->quiz->passing_percentage ?? 0.5;
+
+        return $maxScore > 0 && $finalScore < ($maxScore * $passingThreshold);
+    }
+
     private function notifyIfReproved(AcademyQuizAttempt $attempt, float $finalScore): void
     {
         $attempt->loadMissing(['quiz', 'trainee.user']);
 
         try {
             $maxScore = $attempt->quiz->pontuacao_maxima ?? 0;
-            $passingThreshold = $attempt->quiz->passing_percentage ?? 0.5;
-            $isReproved = $maxScore > 0 && $finalScore < ($maxScore * $passingThreshold);
 
-            if ($isReproved) {
+            if ($this->isReproved($attempt, $finalScore)) {
                 $traineeName = $attempt->trainee->user->name ?? 'Formando desconhecido';
                 \App\Services\EmailNotificationService::send('trainee_reproved', [
                     'attempt_id' => $attempt->id,
