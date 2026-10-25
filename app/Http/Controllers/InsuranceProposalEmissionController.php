@@ -122,9 +122,9 @@ class InsuranceProposalEmissionController extends Controller
      *
      * A sessão do assistente pode vir de um rascunho do browser
      * (ProposalEmissionController::restoreDraft), por isso o `lead_id` é um dado
-     * do cliente: só se liga uma lead de seguro que este utilizador converteu
-     * (o convertToProposal verificou então o findOwnedLead) e que ainda não
-     * tem proposta. Melhor esforço: a proposta já está gravada.
+     * do cliente: só se liga uma lead de seguro que este utilizador converteu,
+     * que ainda pode trabalhar (findOwnedLead, outra vez, agora) e que ainda
+     * não tem proposta. Melhor esforço: a proposta já está gravada.
      */
     private function linkLeadToEmittedProposal(array $proposalSession, Proposal $proposalDB): void
     {
@@ -139,6 +139,11 @@ class InsuranceProposalEmissionController extends Controller
                 return;
             }
             if (! $lead->activities()->where('event', 'converted')->where('author_id', Auth::id())->exists()) {
+                return;
+            }
+            // E ainda a pode trabalhar hoje: a lead pode ter mudado de
+            // estrutura desde a conversão (um rascunho antigo).
+            if (! app(LeadController::class)->userMayWorkLead($lead, Auth::user())) {
                 return;
             }
             if (! Lead::whereKey($lead->id)->whereNull('proposal_id')->update(['proposal_id' => $proposalDB->id])) {

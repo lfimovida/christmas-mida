@@ -312,4 +312,67 @@ class LeadInsuranceConversionTest extends TestCase
         $this->assertNull($foreignLead->fresh()->proposal_id);
         $this->assertNull($ownLead->fresh()->proposal_id);
     }
+
+    public function test_an_abandoned_conversion_does_not_follow_the_next_proposal_from_the_homepage(): void
+    {
+        $this->readyToSubmit();
+        $consultant = $this->consultant();
+        $leadX = $this->insuranceLead($consultant);
+        $this->simulation($leadX, 'vp');
+
+        $this->actingAs($consultant)->post(route('leads.convert', $leadX->id));
+
+        // The user abandons it and opens «Emitir Propostas» on the homepage
+        // for another client (Y): the sector step, not reached via «Anterior».
+        $this->get(route('proposal.business-sector'))->assertOk();
+        $this->assertArrayNotHasKey('lead_id', session('proposal'));
+        $this->assertArrayNotHasKey('lead_prefill', session('proposal'));
+
+        $this->post(route('proposal.business-sector-post'), ['business_sector' => 1]);
+        $this->post(route('proposal.insurance-type-post'), ['insurance' => self::FULL_LIFE]);
+        $this->get(route('proposal.policyholder-question'))->assertOk();
+        $this->post(route('proposal.policyholder-question-post'), ['is_first_insured' => false]);
+        $this->get(route('proposal.policyholder'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('stepData', null));
+
+        $this->completeFullLifeSteps();
+        $this->post(route('proposal.insurance-submit'))->assertSessionHasNoErrors();
+
+        $this->assertSame(1, Proposal::count());
+        $this->assertNull($leadX->fresh()->proposal_id);
+    }
+
+    public function test_going_back_from_the_insurance_type_keeps_the_converted_lead(): void
+    {
+        $consultant = $this->consultant();
+        $lead = $this->insuranceLead($consultant);
+
+        $this->actingAs($consultant)->post(route('leads.convert', $lead->id))->assertRedirect(route('proposal.insurance-type'));
+        $this->get(route('proposal.insurance-type'))->assertOk();
+
+        $this->withHeader('referer', route('proposal.insurance-type'))
+            ->get(route('proposal.business-sector'))->assertOk();
+
+        $this->assertSame($lead->id, session('proposal')['lead_id']);
+        $this->assertSame('Carla Teste', session('proposal')['lead_prefill']['name']);
+    }
+
+    public function test_a_lead_that_changed_hands_after_the_conversion_is_not_linked(): void
+    {
+        $this->readyToSubmit();
+        $consultant = $this->consultant();
+        $lead = $this->insuranceLead($consultant);
+        $this->simulation($lead, 'vp');
+
+        $this->actingAs($consultant)->post(route('leads.convert', $lead->id));
+        $this->completeFullLifeSteps();
+
+        $newOwner = $this->consultant();
+        $lead->update(['owner_id' => $newOwner->id, 'assigned_consultant_id' => $newOwner->id]);
+
+        $this->actingAs($consultant)->post(route('proposal.insurance-submit'))->assertSessionHasNoErrors();
+
+        $this->assertSame(1, Proposal::count(), 'the proposal itself is still emitted');
+        $this->assertNull($lead->fresh()->proposal_id);
+    }
 }

@@ -1934,6 +1934,12 @@ class MidaToolRegistry
             return $this->fail('Lead não encontrada ou fora da sua estrutura.');
         }
         if ($lead->proposal_id) {
+            // LF-100312 — uma proposta de seguro não tem detalhe de processo:
+            // abre-se na revisão.
+            if ((int) $lead->proposal?->business_sector_id === 1) {
+                return $this->fail('Esta lead já tem a proposta de seguro #'.$lead->proposal_id.' associada: /proposta/revisao/proposta/seguros/'.$lead->proposal_id);
+            }
+
             return $this->fail('Esta lead já tem o processo #'.$lead->proposal_id.' associado: /processos/detalhe/'.$lead->proposal_id);
         }
         if (in_array($lead->status, ['perdido', 'ganho'], true)) {
@@ -1971,15 +1977,6 @@ class MidaToolRegistry
                         'process_id' => (int) $matches[1],
                         'url' => '/processos/detalhe/'.(int) $matches[1],
                         'nota' => 'Processo criado a partir da lead, com capital 0 — falta preencher os dados de financiamento.',
-                    ]);
-                }
-
-                if (preg_match('#/revisao/proposta/seguros/(\d+)#', $url, $matches)) {
-                    return $this->ok([
-                        'success' => true,
-                        'proposal_id' => (int) $matches[1],
-                        'url' => '/proposta/revisao/proposta/seguros/'.(int) $matches[1],
-                        'nota' => 'Esta lead já tem uma proposta de seguro associada.',
                     ]);
                 }
 

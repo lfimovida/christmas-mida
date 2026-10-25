@@ -266,6 +266,23 @@ class LeadController extends Controller
      * otherwise a consultant could drag someone else's pool lead to "ganho" or
      * convert it into their own process without ever claiming it.
      */
+    /**
+     * LF-100312 — se o utilizador pode trabalhar esta lead AGORA (a mesma
+     * regra do findOwnedLead). A emissão de seguros chama-o antes de ligar a
+     * lead à proposta: a conversão pode ter sido feita antes de a lead mudar
+     * de mãos.
+     */
+    public function userMayWorkLead(Lead $lead, User $user): bool
+    {
+        try {
+            $this->findOwnedLead($lead->id, $user, $this->currentRole($user));
+
+            return true;
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            return false;
+        }
+    }
+
     private function findOwnedLead(int $id, User $user, string $role): Lead
     {
         $lead = Lead::findOrFail($id);

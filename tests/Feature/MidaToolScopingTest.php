@@ -823,6 +823,25 @@ class MidaToolScopingTest extends TestCase
         $this->assertStringContainsString('ativa', $data['error']);
     }
 
+    /** LF-100312 — uma lead ligada a uma proposta de seguro aponta para a revisão dela, não para um processo. */
+    public function test_convert_lead_points_a_linked_insurance_lead_to_its_proposal_review(): void
+    {
+        $this->seedCreditProcessLookups();
+        $insuranceSector = \App\Models\BusinessSector::where('slug', 'insurances')->firstOrFail();
+        $proposal = new Proposal();
+        $proposal->business_sector_id = $insuranceSector->id;
+        $proposal->creator_id = $this->agent->id;
+        $proposal->proposal_status_id = \App\Models\ProposalStatus::where('business_sector_id', $insuranceSector->id)->firstOrFail()->id;
+        $proposal->save();
+        $lead = $this->leadFor($this->agent, 'Cliente Meu', ['status' => 'proposta', 'phone' => '912345678', 'proposal_id' => $proposal->id]);
+
+        [$ok, $data] = $this->runTool('convert_lead', ['lead_id' => $lead->id, 'dry_run' => true], $this->agent);
+
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('/proposta/revisao/proposta/seguros/'.$proposal->id, $data['error']);
+        $this->assertStringNotContainsString('/processos/detalhe/', $data['error']);
+    }
+
     public function test_convert_lead_previews_then_creates_the_credit_process(): void
     {
         $this->seedCreditProcessLookups();
