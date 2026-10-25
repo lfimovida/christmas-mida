@@ -78,6 +78,61 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
     );
 };
 
+// LF-1411 — «já fez o curso PDEADS». Guarda por conta própria (rota
+// staff.pdeads-course.update), não pelo formulário da ficha: quem gere a equipa
+// marca o curso sem poder editar o resto. Quem só vê, vê o estado.
+const PdeadsCourseSection = ({ userId, course }) => {
+    const [done, setDone] = useState(course.done);
+    const [on, setOn] = useState(course.on ?? '');
+    const [saving, setSaving] = useState(false);
+    const [errors, setErrors] = useState({});
+
+    const save = () => {
+        setSaving(true);
+        router.put(route('staff.pdeads-course.update', { id: userId }), { done, on: done && on ? on : null }, {
+            preserveScroll: true,
+            onSuccess: () => { setErrors({}); handleToast({ message: 'Curso PDEADS atualizado com sucesso!', type: 'success' }); },
+            onError: (errs) => setErrors(errs),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    return (
+        <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+            <span className="text-primary text-lg font-black">Curso PDEADS</span>
+            <CheckboxInput
+                name="pdeads_course_done"
+                labelName="Fez o curso PDEADS"
+                checked={done}
+                disabled={!course.can_edit}
+                onChange={(e) => setDone(e.target.checked)}
+            />
+            {done && (
+                <DateInput
+                    title="Data em que fez o curso (opcional)"
+                    value={on}
+                    maxDate={new Date().toISOString().split('T')[0]}
+                    disabled={!course.can_edit}
+                    onChange={(e) => setOn(e.target.value)}
+                    errorMessage={errors.on}
+                />
+            )}
+            {course.marked_at && (
+                <p className="text-sm text-neutral-700">
+                    Última alteração por {course.marked_by_name ?? 'um utilizador entretanto removido'} em {course.marked_at}.
+                </p>
+            )}
+            {course.can_edit && (
+                <div>
+                    <PrimaryButton type="button" disabled={saving} onClick={save}>
+                        {saving ? 'A guardar...' : 'Guardar curso PDEADS'}
+                    </PrimaryButton>
+                </div>
+            )}
+        </div>
+    );
+};
+
 const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, canEditAgentCode, readOnly, canViewProfessional = true, showInlineSubmit = false, processing = false, isDesigner = false }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
@@ -799,7 +854,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
     );
 };
 
-export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, canManageRoleHistory = true, readOnly = false, teamSize = 0, demotingRoleIds = [] }) {
+export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, canManageRoleHistory = true, readOnly = false, teamSize = 0, demotingRoleIds = [], pdeadsCourse = null }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -1026,6 +1081,8 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                         isDesigner={isDesigner}
                     />
                 )}
+
+                {pdeadsCourse && <PdeadsCourseSection userId={user.id} course={pdeadsCourse} />}
 
                 {/* Supervision History */}
                 {supervisionHistory.length > 0 && (
