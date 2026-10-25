@@ -41,10 +41,15 @@ class BirthdayReminderService
             $nif = trim((string) $policy->taxpayer_number);
             // LF-190 — the policy's own proposal first (as ClientContactResolver):
             // another proposal on the same NIF — abandoned, refused, a typo —
-            // must not move an active policy's birthday. The NIF match is only
-            // for policies with no usable record of their own (RVS imports).
-            $resolved = ($policy->proposal_id ? $this->firstValid($proposalMap[$policy->proposal_id] ?? []) : null)
-                ?? $this->firstValid($nifMap[$nif] ?? []);
+            // must not move an active policy's birthday. Its record counts first
+            // only when it is the policy's holder (same NIF, or no NIF to tell);
+            // a record typed for someone else (spouse, company) comes after the
+            // NIF match, which also covers policies with no proposal (RVS imports).
+            $own = $policy->proposal_id ? ($proposalMap[$policy->proposal_id] ?? []) : [];
+            $sameHolder = fn (array $r) => $nif === '' || $r['nif'] === '' || $r['nif'] === $nif;
+            $resolved = $this->firstValid(array_filter($own, $sameHolder))
+                ?? $this->firstValid($nifMap[$nif] ?? [])
+                ?? $this->firstValid($own);
             if (! $resolved) {
                 continue;
             }
@@ -220,7 +225,9 @@ class BirthdayReminderService
         $proposalMap = [];
 
         foreach ($rows as $row) {
+            $nif = trim((string) $row->taxpayer_number);
             $record = [
+                'nif'        => $nif,
                 'birth_date' => $row->birth_date,
                 'name'       => $row->name,
                 'phone'      => $row->phone_number,
@@ -233,7 +240,6 @@ class BirthdayReminderService
             }
 
             // NIF -> records (covers imported policies with no proposal).
-            $nif = trim((string) $row->taxpayer_number);
             if ($nif !== '' && ! in_array($row->proposal_status, self::DEAD_PROPOSAL_STATUSES, true)) {
                 $nifMap[$nif][] = $record;
             }
