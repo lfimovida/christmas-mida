@@ -61,7 +61,9 @@ return [
 
     'providers' => [
         'users' => [
-            'driver' => 'eloquent',
+            // LF-100486: o Eloquent do Laravel, com o rehash do login feito
+            // por UPDATE direto (App\Auth\RehashingUserProvider).
+            'driver' => 'eloquent-rehash',
             'model' => env('AUTH_MODEL', App\Models\User::class),
         ],
 

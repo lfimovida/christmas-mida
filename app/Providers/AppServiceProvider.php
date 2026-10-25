@@ -126,6 +126,11 @@ class AppServiceProvider extends ServiceProvider
         // em vez de bloquear; ver App\Support\QueueWorkerGuard.
         QueueWorkerGuard::check();
 
+        // LF-100486 — o provider de utilizadores sobe o custo do bcrypt no
+        // login por UPDATE direto, sem alargar a guarda das passwords
+        // (config/auth.php, driver `eloquent-rehash`).
+        \Illuminate\Support\Facades\Auth::provider('eloquent-rehash', fn ($app, array $config) => new \App\Auth\RehashingUserProvider($app['hash'], $config['model']));
+
         // LF-1135 — a simétrica: com os valores por omissão do tracking agora
         // vazios, produção SEM as variáveis definidas fica sem tags nenhumas,
         // em silêncio. Mesmo desenho (log `error` → Sentry, nunca uma exceção).
