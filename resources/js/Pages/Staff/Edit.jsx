@@ -87,7 +87,8 @@ const PdeadsCourseSection = ({ userId, course }) => {
     const [saving, setSaving] = useState(false);
     const [errors, setErrors] = useState({});
 
-    const save = () => {
+    const save = (e) => {
+        e?.preventDefault();
         setSaving(true);
         router.put(route('staff.pdeads-course.update', { id: userId }), { done, on: done && on ? on : null }, {
             preserveScroll: true,
@@ -98,7 +99,7 @@ const PdeadsCourseSection = ({ userId, course }) => {
     };
 
     return (
-        <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+        <form onSubmit={save} className="mt-10 bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <span className="text-primary text-lg font-black">Curso PDEADS</span>
             <CheckboxInput
                 name="pdeads_course_done"
@@ -109,9 +110,10 @@ const PdeadsCourseSection = ({ userId, course }) => {
             />
             {done && (
                 <DateInput
-                    title="Data em que fez o curso (opcional)"
+                    title="Data em que fez o curso"
+                    optional
                     value={on}
-                    maxDate={new Date().toISOString().split('T')[0]}
+                    maxDate={format(new Date(), 'yyyy-MM-dd')}
                     disabled={!course.can_edit}
                     onChange={(e) => setOn(e.target.value)}
                     errorMessage={errors.on}
@@ -124,12 +126,12 @@ const PdeadsCourseSection = ({ userId, course }) => {
             )}
             {course.can_edit && (
                 <div>
-                    <PrimaryButton type="button" disabled={saving} onClick={save}>
+                    <PrimaryButton type="submit" disabled={saving}>
                         {saving ? 'A guardar...' : 'Guardar curso PDEADS'}
                     </PrimaryButton>
                 </div>
             )}
-        </div>
+        </form>
     );
 };
 
@@ -1082,8 +1084,6 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                     />
                 )}
 
-                {pdeadsCourse && <PdeadsCourseSection userId={user.id} course={pdeadsCourse} />}
-
                 {/* Supervision History */}
                 {supervisionHistory.length > 0 && (
                     <div className="bg-white rounded-2xl p-10">
@@ -1211,6 +1211,9 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                             </div>
                 </Modal>
             </form>
+
+            {/* LF-1411 — fora do <form> da ficha (um <form> dentro de outro não é HTML válido): o Enter na data grava o curso, não a ficha. */}
+            {pdeadsCourse && <PdeadsCourseSection userId={user.id} course={pdeadsCourse} />}
         </GenericResponsibilityLayout>
     );
 }
