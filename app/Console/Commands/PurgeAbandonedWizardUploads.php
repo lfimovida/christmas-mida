@@ -19,6 +19,9 @@ use Illuminate\Support\Facades\Storage;
  *
  * Apaga os ficheiros com mais de 24 h (ou mais do que a duração da sessão, se
  * for maior: o caminho só vive na sessão, e uma sessão viva ainda o pode usar).
+ * O caminho também fica no rascunho do browser; o restoreDraft e a emissão só
+ * contam uma entrada cujo ficheiro ainda existe (App\Support\WizardTempUpload),
+ * por isso um rascunho de há dias volta a pedir o CC em vez de emitir sem ele.
  * Também os soltos em temp/ (mapa e simulação do relatório ao cliente, zips
  * de recibos), que o próprio pedido apaga — salvo se ele morrer a meio.
  */

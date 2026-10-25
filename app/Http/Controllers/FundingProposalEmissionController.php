@@ -299,7 +299,9 @@ class FundingProposalEmissionController extends Controller
 
         // Validate CC document uploads when mandatory (funding-specific flag).
         if (\App\Models\GeneralSetting::isCCUploadMandatoryFunding()) {
-            $ccDocuments = $proposal['cc_documents'] ?? [];
+            // LF-100376: conta o ficheiro, não só a chave — um rascunho restaurado
+            // pode trazer o caminho de um ficheiro que a limpeza diária já apagou.
+            $ccDocuments = \App\Support\WizardTempUpload::usableCcDocuments($proposal['cc_documents'] ?? []);
             $missingDocs = [];
 
             foreach ($steps as $stepKey => $step) {

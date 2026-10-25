@@ -1103,7 +1103,8 @@ class InsuranceProposalEmissionController extends Controller
     private function findMissingInsuranceCCDocuments(array $proposal): array
     {
         $steps = $proposal['steps'] ?? [];
-        $ccDocuments = $proposal['cc_documents'] ?? [];
+        // LF-100376: conta o ficheiro, não só a chave (ver WizardTempUpload).
+        $ccDocuments = \App\Support\WizardTempUpload::usableCcDocuments($proposal['cc_documents'] ?? []);
         $isPolicyholderFirstInsured = (bool) ($steps['proposal.policyholder-question']['is_first_insured'] ?? false);
         $policyholderIsCompany = ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
 
