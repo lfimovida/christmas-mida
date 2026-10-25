@@ -454,6 +454,7 @@ class StaffController extends Controller
      * PersonSelectorInput): o resto da ficha (NIF, data de nascimento,
      * telemóvel, morada, email, relação `roles`, …) fica no servidor.
      * `wallet_value` e `candidate_id` são acrescentados depois, por quem pode.
+     * `pdeads_course_done` (LF-1411) é o que o filtro «Curso PDEADS» lê.
      */
     private const MEMBER_LIST_FIELDS = ['id', 'name', 'photo', 'agent_code', 'role', 'wallet_value', 'candidate_id', 'pdeads_course_done'];
 
