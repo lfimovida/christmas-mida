@@ -29,6 +29,7 @@ use App\Services\Insurance\RealVidaCredentials;
 use App\Services\Insurance\ProductLimits;
 use App\Services\LeadCaptureService;
 use App\Services\MockModeService;
+use App\Services\Rvs\RvsOutageAlerter;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 
@@ -384,7 +385,11 @@ class SimulateController extends Controller
             $detail .= ': ' . Str::limit($body, 300);
         }
 
-        return new InsurerUnavailableException("{$api} API indisponível ({$detail})", $status, $previous);
+        $exception = new InsurerUnavailableException("{$api} API indisponível ({$detail})", $status, $previous);
+        // LF-100261: aviso no Discord (uma vez por queda; nunca parte a simulação).
+        RvsOutageAlerter::failure($api, $status, $previous ?? $exception);
+
+        return $exception;
     }
 
     /**
@@ -823,6 +828,8 @@ class SimulateController extends Controller
                     throw new \Exception('Token not found in authentication response');
                 }
 
+                RvsOutageAlerter::success('Authentication');
+
                 return $token;
             }
 
@@ -1028,6 +1035,7 @@ class SimulateController extends Controller
             if ($response->successful()) {
                 $data = $response->json();
                 Log::info("VP API Response", $this->apiResponseLogContext($response, $data));
+                RvsOutageAlerter::success('VP');
                 return $data;
             }
 
@@ -1120,6 +1128,7 @@ class SimulateController extends Controller
             if ($response->successful()) {
                 $data = $response->json();
                 Log::info("Health API Response", $this->apiResponseLogContext($response, $data));
+                RvsOutageAlerter::success('Health');
                 return $data;
             }
 
@@ -1251,6 +1260,7 @@ class SimulateController extends Controller
             if ($response->successful()) {
                 $data = $response->json();
                 Log::info("Personal Accidents API Response", $this->apiResponseLogContext($response, $data));
+                RvsOutageAlerter::success('Personal Accidents');
                 return $data;
             }
 
@@ -1321,6 +1331,8 @@ class SimulateController extends Controller
         } catch (ConnectionException $e) {
             throw $this->insurerUnavailable('VH', null, null, $e);
         }
+
+        RvsOutageAlerter::success('VH');
 
         // parseSoapResponse() answers ['error' => …] instead of throwing when
         // the XML cannot be read; that is not a quote and must not be saved

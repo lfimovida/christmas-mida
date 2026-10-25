@@ -595,4 +595,10 @@ return [
         'ocr_nice' => max(0, min(19, (int) EnvDefault::get('FINE_OCR_NICE', 10))),
     ],
 
+    // LF-100261 — avisos no Discord quando a API da Real Vida cai e quando
+    // volta. Vazio = desligado (dev e stagings não enviam nada).
+    'rvs_alerts' => [
+        'discord_webhook' => (string) EnvDefault::get('DISCORD_ALERTS_WEBHOOK', ''),
+    ],
+
 ];
