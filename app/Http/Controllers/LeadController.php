@@ -509,6 +509,9 @@ class LeadController extends Controller
         ]);
 
         $scopeIds = $this->scopeIds($user, $role);
+        $marketingState = $lead->isFromCreditSimulator()
+            ? LeadConsentController::marketingStates($user, collect([$lead]))[$lead->id]
+            : null;
 
         // LF-1137 (decisão do André, 05/09, tarde) — as OUTRAS leads da mesma
         // pessoa, da mais recente para a mais antiga. Só se liga o que quem
@@ -548,9 +551,12 @@ class LeadController extends Controller
                 'created_by' => $lead->createdBy?->only(['id', 'name']),
                 'proposal' => $lead->proposal ? $lead->proposal->only(['id', 'number']) : null,
                 // LF-1137 — o estado canónico de marketing (duplo opt-in,
-                // retirada) só no detalhe: é uma query por lead.
-                'marketing_state' => $lead->isFromCreditSimulator() ? $lead->marketingState() : null,
-                'marketing_state_label' => $lead->isFromCreditSimulator() ? Lead::marketingStateLabel($lead->marketingState()) : null,
+                // retirada) só no detalhe. LF-1402: com a regra da lista — quem
+                // não tem o registo inteiro lê só as linhas ligadas a esta
+                // lead; por email, trocar o email da lead pelo de outra pessoa
+                // mostrava o consentimento dessa pessoa.
+                'marketing_state' => $marketingState,
+                'marketing_state_label' => $marketingState !== null ? Lead::marketingStateLabel($marketingState) : null,
                 // LF-100249 — the public insurance simulations behind this lead.
                 'simulations' => $lead->simulations->map(fn ($s) => [
                     'id' => $s->id,

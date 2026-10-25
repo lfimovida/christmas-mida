@@ -169,6 +169,35 @@ class LeadMarketingConsentCentreTest extends TestCase
                 ->has('leads', 4));
     }
 
+    public function test_simulator_lead_page_never_shows_a_swapped_in_targets_consent(): void
+    {
+        // O consultor atribuído troca o email da lead do simulador pelo de
+        // alguém que se candidatou à L&F e confirmou o marketing.
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->lead('original@example.test', $consultant, ['source' => Lead::SOURCE_CREDIT_SIMULATOR, 'name' => null]);
+        $this->consent('alvo@example.test', ['source' => MarketingConsent::SOURCE_RECRUITMENT, 'confirmed_at' => now()]);
+        $lead->forceFill(['email' => 'alvo@example.test'])->save();
+
+        $this->actingAs($consultant)
+            ->get(route('leads.show', $lead->id))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Leads/Show')
+                ->where('lead.marketing_state', 'unknown')
+                ->where('lead.marketing_state_label', 'Sem registo'));
+
+        // A linha da própria lead continua a contar.
+        $this->consent('original@example.test', ['consented' => false, 'consented_at' => null] + $this->linkedTo($lead));
+        $this->actingAs($consultant)
+            ->get(route('leads.show', $lead->id))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('lead.marketing_state', 'declined'));
+
+        // O registo inteiro (CEO) continua a ler por email.
+        $this->actingAs($this->makeUser('CEO'))
+            ->get(route('leads.show', $lead->id))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('lead.marketing_state', 'confirmed'));
+    }
+
     // --- Separador «Consentimentos»: acesso e escopo ---------------------
 
     public function test_tab_is_refused_outside_the_lead_centre_audience(): void
