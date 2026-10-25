@@ -13,6 +13,8 @@ use App\Models\User;
 use App\Services\Commissions\BaseCommissionCalculator;
 use App\Services\Commissions\CommissionSummary;
 use App\Services\Commissions\CommissionToDBConverter;
+use App\Models\PolicyStatusHistory;
+use App\Services\Commissions\ConsultantCommission;
 use App\Services\Commissions\CoordinatorCommission;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use ReflectionMethod;
@@ -194,5 +196,64 @@ class CommissionExclusionLineKeyTest extends TestCase
         $summary = (new \ReflectionProperty($calculator, 'commissionsSummary'))->getValue($calculator);
         $keys = $summary->getTeam()->getActivePolicies()->pluck('line_key')->all();
         $this->assertSame(['u12:P', 'u12:T/u30:P'], $keys);
+    }
+
+    /** Consultor com a carteira desbloqueada e a apólice no balde Carteira Pessoal. */
+    private function walletGenerate(User $agent, array $rows): Commission
+    {
+        $s = new CommissionSummary(3, 2026);
+        $s->total_api = 1000;
+        $sum = array_sum(array_map(fn ($r) => $r[0], $rows));
+        $s->gross_commission = $sum;
+        $s->net_amount = $sum;
+        foreach ($rows as [$amount, $key]) {
+            $s->getPersonalWallet()->addActivePolicy(['policy' => $this->policy, 'total_api' => 100, 'total_commission' => $amount, 'line_key' => $key]);
+        }
+        $s->getPersonalWallet()->commission_receivable = $sum;
+        CommissionToDBConverter::saveToDatabase($s, $agent->id);
+
+        return Commission::where('user_id', $agent->id)->where('month', 3)->where('year', 2026)->firstOrFail();
+    }
+
+    public function test_a_wallet_catch_up_exclusion_stays_on_the_catch_up_row_and_is_dropped_when_it_vanishes(): void
+    {
+        $agent = User::factory()->create(['wallet_unlocked' => true]);
+        $agent->assignRole('Consultant');
+
+        // Apólice reativada: a renovação normal (10 €) e a recuperação (25 €).
+        // A DF exclui a recuperação.
+        $gen1 = $this->walletGenerate($agent, [[10.00, 'renewal'], [25.00, 'catchup']]);
+        CommissionPolicy::where('commission_id', $gen1->id)->where('line_key', 'catchup')->firstOrFail()
+            ->update(['excluded_at' => now(), 'excluded_by' => $this->director->id, 'exclusion_reason' => 'teste']);
+
+        // Regenerar com a recuperação à frente: a exclusão fica nela.
+        $gen2 = $this->walletGenerate($agent, [[25.00, 'catchup'], [10.00, 'renewal']]);
+        $this->assertEqualsWithDelta(10.00, (float) $gen2->gross_commission, 0.001);
+        $this->assertSame([[25.00, 'catchup', true], [10.00, 'renewal', false]], $this->rows($gen2));
+
+        // A recuperação desaparece: a exclusão não passa para a renovação, que a
+        // DF nunca excluiu (pela posição, o agente perdia os 10 €).
+        $gen3 = $this->walletGenerate($agent, [[10.00, 'renewal']]);
+        $this->assertEqualsWithDelta(10.00, (float) $gen3->gross_commission, 0.001);
+        $this->assertSame([[10.00, 'renewal', false]], $this->rows($gen3));
+    }
+
+    public function test_the_consultant_wallet_keys_the_renewal_and_the_catch_up_row(): void
+    {
+        $agent = User::factory()->create(['wallet_unlocked' => true]);
+        $agent->assignRole('Consultant');
+        $this->policy->update(['user_id' => $agent->id, 'start_date' => '2024-03-01', 'is_reactivated' => true]);
+        PolicyStatusHistory::create(['policy_id' => $this->policy->id, 'status' => 'cancelled', 'effective_date' => '2025-02-10']);
+        PolicyStatusHistory::create(['policy_id' => $this->policy->id, 'status' => 'reactivated', 'effective_date' => '2025-04-05']);
+
+        // Um tipo com taxa de carteira na config (home-life), senão a recuperação vale 0 € e não sai.
+        $this->policy->insuranceType->forceFill(['slug' => 'home-life'])->save();
+        $this->policy->refresh();
+
+        $calculator = new ConsultantCommission($agent, 3, 2026);
+        $calculator->calculateTotalToReceiveFromWallet();
+        $summary = (new \ReflectionProperty($calculator, 'commissionsSummary'))->getValue($calculator);
+
+        $this->assertSame(['renewal', 'catchup'], $summary->getPersonalWallet()->getActivePolicies()->pluck('line_key')->all());
     }
 }
