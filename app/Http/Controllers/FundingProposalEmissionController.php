@@ -309,6 +309,16 @@ class FundingProposalEmissionController extends Controller
             return response()->json(['error' => $message], 422);
         }
 
+        [$proposal, $importantDropped] = CCDocumentController::reconcileImportantDocument($proposal);
+        session()->put('proposal', $proposal);
+        if ($importantDropped) {
+            $message = CCDocumentController::IMPORTANT_DOCUMENT_DISCARDED_MESSAGE;
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['general' => $message]);
+            }
+            return response()->json(['error' => $message], 422);
+        }
+
         // Validate CC document uploads when mandatory (funding-specific flag).
         if (\App\Models\GeneralSetting::isCCUploadMandatoryFunding()) {
             $ccDocuments = $proposal['cc_documents'] ?? [];
@@ -688,7 +698,10 @@ class FundingProposalEmissionController extends Controller
             'size' => $doc['size'],
         ])->values()->toArray();
 
-        // LF-249 — o "Documento Importante" já carregado nesta sessão (single slot).
+        // LF-249 — o "Documento Importante" já carregado nesta sessão (single slot),
+        // só se foi esta sessão a carregá-lo (LF-100554).
+        [$proposal, $discardedImportantDocument] = CCDocumentController::reconcileImportantDocument($proposal);
+        session()->put('proposal', $proposal);
         $importantDocument = isset($proposal['important_document'])
             ? ['name' => $proposal['important_document']['original_name'] ?? 'Documento', 'size' => $proposal['important_document']['size'] ?? null]
             : null;
@@ -700,6 +713,7 @@ class FundingProposalEmissionController extends Controller
             'existingDocuments' => $existingDocuments,
             'importantDocument' => $importantDocument,
             'discardedIdentityDocuments' => $discardedIdentityDocuments,
+            'discardedImportantDocument' => $discardedImportantDocument,
         ]);
     }
 

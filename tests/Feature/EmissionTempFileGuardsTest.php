@@ -144,7 +144,7 @@ class EmissionTempFileGuardsTest extends TestCase
     {
         $this->actingAs($this->consultant)->withSession([
             'emission_temp_owner' => self::OWNER,
-            'proposal' => ['steps' => $steps, 'current_route' => 'proposal.insurance-cc-upload'] + $extra,
+            'proposal' => ['steps' => $steps, 'current_route' => 'proposal.insurance-cc-upload', 'previous_route' => 'proposal.full-life-insurance-step-1'] + $extra,
         ]);
     }
 
@@ -320,5 +320,57 @@ class EmissionTempFileGuardsTest extends TestCase
         CCDocumentController::persistImportantDocumentFromSession($proposal, $this->forgedImportant());
 
         $this->assertVictimUntouched();
+    }
+
+    // ——— Important document uploaded before the deploy (no session folder) ———
+
+    private function oldLayoutImportant(): array
+    {
+        Storage::disk('local')->put('temp/important-documents/x.pdf', '%PDF-1.4 antigo');
+
+        return ['important_document' => [
+            'temp_path' => 'temp/important-documents/x.pdf',
+            'original_name' => 'Escritura.pdf',
+            'size' => 15,
+            'mime_type' => 'application/pdf',
+        ]];
+    }
+
+    public function test_an_important_document_this_session_did_not_upload_is_dropped_with_a_warning(): void
+    {
+        GeneralSetting::setValue('cc_upload_mandatory', false);
+        GeneralSetting::setValue('cc_upload_mandatory_funding', false);
+
+        foreach ([
+            ['proposal.funding-cc-upload', $this->fundingSteps()],
+            ['proposal.insurance-cc-upload', $this->insuranceSteps()],
+        ] as [$page, $steps]) {
+            $this->wizardSession($steps, $this->oldLayoutImportant());
+
+            $this->get(route($page))
+                ->assertOk()
+                ->assertInertia(fn ($p) => $p
+                    ->where('importantDocument', null)
+                    ->where('discardedImportantDocument', true));
+            $this->assertArrayNotHasKey('important_document', session('proposal'));
+        }
+    }
+
+    public function test_submit_never_skips_an_important_document_silently(): void
+    {
+        GeneralSetting::setValue('cc_upload_mandatory', false);
+        GeneralSetting::setValue('cc_upload_mandatory_funding', false);
+
+        foreach ([
+            ['proposal.funding-emit-post', $this->fundingSteps()],
+            ['proposal.insurance-submit', $this->insuranceSteps()],
+        ] as [$submit, $steps]) {
+            $this->wizardSession($steps, $this->oldLayoutImportant());
+
+            $this->post(route($submit))
+                ->assertStatus(422)
+                ->assertExactJson(['error' => CCDocumentController::IMPORTANT_DOCUMENT_DISCARDED_MESSAGE]);
+            $this->assertSame(0, DB::table('proposals')->count());
+        }
     }
 }

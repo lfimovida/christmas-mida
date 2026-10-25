@@ -847,6 +847,36 @@ class CCDocumentController extends Controller
         return [$proposal, $discarded];
     }
 
+    public const IMPORTANT_DOCUMENT_DISCARDED_MESSAGE = 'O documento importante carregado foi removido porque já não pertence a esta proposta. Carregue-o de novo.';
+
+    /**
+     * LF-100554 — the «Documento Importante» counterpart of the CC reconcile:
+     * a session entry whose file this session did not upload (another
+     * session's, an old layout from before the deploy, a forged path, or no
+     * file outside mock mode) is dropped, so the page no longer lists it and
+     * the submit never skips it silently. Nothing is deleted.
+     *
+     * @return array{0: array, 1: bool} the proposal session, and whether it was dropped
+     */
+    public static function reconcileImportantDocument(array $proposal): array
+    {
+        if (!isset($proposal['important_document'])) {
+            return [$proposal, false];
+        }
+
+        $doc = $proposal['important_document'];
+        $ours = is_array($doc) && (empty($doc['temp_path'])
+            ? MockModeService::isMockModeEnabled()
+            : self::ownedTempPath($doc['temp_path'], self::IMPORTANT_TEMP_DIR, 'important-reconcile') !== null);
+        if ($ours) {
+            return [$proposal, false];
+        }
+
+        unset($proposal['important_document']);
+
+        return [$proposal, true];
+    }
+
     /** What the user reads when reconcileInsuranceSessionDocuments() discarded files. */
     public static function discardedIdentityDocumentsMessage(array $names): string
     {

@@ -926,7 +926,10 @@ class InsuranceProposalEmissionController extends Controller
         }
         unset($titular);
 
-        // LF-249 — o "Documento Importante" já carregado nesta sessão (single slot).
+        // LF-249 — o "Documento Importante" já carregado nesta sessão (single slot),
+        // só se foi esta sessão a carregá-lo (LF-100554).
+        [$proposal, $discardedImportantDocument] = CCDocumentController::reconcileImportantDocument($proposal);
+        session()->put('proposal', $proposal);
         $importantDocument = isset($proposal['important_document'])
             ? ['name' => $proposal['important_document']['original_name'] ?? 'Documento', 'size' => $proposal['important_document']['size'] ?? null]
             : null;
@@ -937,6 +940,7 @@ class InsuranceProposalEmissionController extends Controller
             'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatory(),
             'importantDocument' => $importantDocument,
             'discardedIdentityDocuments' => $discardedIdentityDocuments,
+            'discardedImportantDocument' => $discardedImportantDocument,
         ]);
     }
 
@@ -976,6 +980,16 @@ class InsuranceProposalEmissionController extends Controller
                         'general' => $message,
                         'cc_documents' => $message,
                     ]);
+                }
+                return response()->json(['error' => $message], 422);
+            }
+
+            [$proposal, $importantDropped] = CCDocumentController::reconcileImportantDocument($proposal);
+            session()->put('proposal', $proposal);
+            if ($importantDropped) {
+                $message = CCDocumentController::IMPORTANT_DOCUMENT_DISCARDED_MESSAGE;
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['general' => $message]);
                 }
                 return response()->json(['error' => $message], 422);
             }
