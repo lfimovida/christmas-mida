@@ -222,6 +222,65 @@ class MarketingConsent extends Model
     }
 
     /**
+     * LF-1402 — a linha mais recente LIGADA a cada lead (não ao email): as que
+     * a própria lead gerou — a lead em si (financiamento, simulador de
+     * crédito), as suas simulações, a sua LeadCreditSimulation, e o
+     * consentimento RGPD do processo dessa lead. Uma linha de outro formulário
+     * com o mesmo email (ex.: recrutamento) nunca conta: um email plantado
+     * numa lead não pode revelar o que essa pessoa fez noutro sítio.
+     *
+     * @param  \Illuminate\Support\Collection<int, Lead>  $leads
+     * @return \Illuminate\Support\Collection<int, self>  chave: id da lead
+     */
+    public static function latestLinkedToLeads(\Illuminate\Support\Collection $leads): \Illuminate\Support\Collection
+    {
+        if ($leads->isEmpty()) {
+            return collect();
+        }
+
+        $leadIds = $leads->pluck('id')->all();
+        // [morph class => [consentable id => [lead ids]]]
+        $owners = [(new Lead)->getMorphClass() => collect($leadIds)->mapWithKeys(fn ($id) => [$id => [$id]])->all()];
+
+        $byLeadColumn = [Simulation::class, LeadCreditSimulation::class];
+        foreach ($byLeadColumn as $class) {
+            $owners[(new $class)->getMorphClass()] = $class::query()
+                ->whereIn('lead_id', $leadIds)
+                ->get(['id', 'lead_id'])
+                ->groupBy('id')
+                ->map(fn ($rows) => $rows->pluck('lead_id')->all())
+                ->all();
+        }
+
+        $leadsByProposal = $leads->filter(fn ($l) => $l->proposal_id)->groupBy('proposal_id')->map(fn ($ls) => $ls->pluck('id')->all());
+        $owners[(new ProposalRgpdConsent)->getMorphClass()] = $leadsByProposal->isEmpty() ? [] : ProposalRgpdConsent::query()
+            ->whereIn('proposal_id', $leadsByProposal->keys()->all())
+            ->get(['id', 'proposal_id'])
+            ->mapWithKeys(fn ($c) => [$c->id => $leadsByProposal[$c->proposal_id] ?? []])
+            ->all();
+
+        $rows = static::query()
+            ->where(function ($q) use ($owners) {
+                foreach ($owners as $type => $ids) {
+                    if ($ids !== []) {
+                        $q->orWhere(fn ($w) => $w->where('consentable_type', $type)->whereIn('consentable_id', array_keys($ids)));
+                    }
+                }
+            })
+            ->orderBy('id')
+            ->get();
+
+        $latest = collect();
+        foreach ($rows as $row) {
+            foreach ($owners[$row->consentable_type][$row->consentable_id] ?? [] as $leadId) {
+                $latest->put($leadId, $row); // por id crescente: fica a mais recente
+            }
+        }
+
+        return $latest;
+    }
+
+    /**
      * LF-1402 — o estado desta linha no vocabulário do Centro de Leads
      * (Lead::marketingState / Lead::marketingStateLabel). A ordem dos testes
      * é a do marketingState(): uma recusa nunca passa a «Retirado».

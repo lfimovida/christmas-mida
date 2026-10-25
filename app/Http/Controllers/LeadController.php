@@ -438,10 +438,12 @@ class LeadController extends Controller
 
         // LF-1402 — o estado de marketing de cada lead (coluna e filtro), com
         // as linhas do registo lidas de uma vez em vez de uma por lead.
+        // A regra (registo inteiro por email, ou só as linhas da própria lead)
+        // vive no LeadConsentController, com o separador.
         $leads = $query->get();
-        $consents = MarketingConsent::latestForEmails($leads->pluck('email'));
-        $leads = $leads->map(function (Lead $lead) use ($consents) {
-            $state = $lead->marketingStateUsing($consents);
+        $states = LeadConsentController::marketingStates($user, $leads);
+        $leads = $leads->map(function (Lead $lead) use ($states) {
+            $state = $states[$lead->id];
 
             return $this->transform($lead) + ['marketing_state' => $state, 'marketing_state_label' => Lead::marketingStateLabel($state)];
         })->when($filters['marketing'], fn ($rows, $state) => $rows->where('marketing_state', $state));

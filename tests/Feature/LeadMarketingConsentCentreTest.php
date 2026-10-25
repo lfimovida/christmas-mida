@@ -70,19 +70,25 @@ class LeadMarketingConsentCentreTest extends TestCase
         ], $overrides));
     }
 
+    /** A linha nasceu de um formulário desta lead (morph = a lead). */
+    private function linkedTo(Lead $lead): array
+    {
+        return ['consentable_type' => $lead->getMorphClass(), 'consentable_id' => $lead->id];
+    }
+
     // --- Lista de leads: coluna + filtro ---------------------------------
 
-    public function test_lead_list_carries_the_marketing_state_from_the_latest_register_row(): void
+    public function test_lead_list_carries_the_marketing_state_from_the_leads_own_rows(): void
     {
         $consultant = $this->makeUser('Consultant');
         $confirmed = $this->lead('sim@example.test', $consultant);
         $withdrawn = $this->lead('retirou@example.test', $consultant);
         $none = $this->lead('nunca@example.test', $consultant);
 
-        $this->consent('sim@example.test', ['confirmed_at' => now()]);
-        // Uma recusa antiga e um sim confirmado depois: vale o mais recente.
-        $this->consent('retirou@example.test', ['confirmed_at' => now()]);
-        $this->consent('retirou@example.test', ['confirmed_at' => now(), 'withdrawn_at' => now()]);
+        $this->consent('sim@example.test', ['confirmed_at' => now()] + $this->linkedTo($confirmed));
+        // Um sim confirmado e depois retirado: vale o mais recente.
+        $this->consent('retirou@example.test', ['confirmed_at' => now()] + $this->linkedTo($withdrawn));
+        $this->consent('retirou@example.test', ['confirmed_at' => now(), 'withdrawn_at' => now()] + $this->linkedTo($withdrawn));
 
         $this->actingAs($consultant)
             ->get(route('leads.index', ['view' => 'list']))
@@ -97,6 +103,18 @@ class LeadMarketingConsentCentreTest extends TestCase
                         && $byId[$withdrawn->id]['marketing_state'] === 'withdrawn'
                         && $byId[$none->id]['marketing_state'] === 'unknown';
                 }));
+    }
+
+    public function test_register_role_list_reads_the_register_by_email(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $lead = $this->lead('qualquer@example.test', null);
+        $this->consent('qualquer@example.test', ['confirmed_at' => now(), 'source' => MarketingConsent::SOURCE_CONTACT]);
+
+        $this->actingAs($ceo)
+            ->get(route('leads.index', ['marketing' => 'confirmed']))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('leads', fn ($leads) => collect($leads)->pluck('id')->all() === [$lead->id]));
     }
 
     public function test_list_state_matches_the_single_lead_reading(): void
@@ -122,9 +140,12 @@ class LeadMarketingConsentCentreTest extends TestCase
         $yes = $this->lead('sim@example.test', $consultant);
         $pending = $this->lead('pendente@example.test', $consultant);
         $this->lead('nunca@example.test', $consultant);
+        // Email plantado: a linha confirmada é de outro formulário, não desta lead.
+        $this->lead('plantada@example.test', $consultant);
+        $this->consent('plantada@example.test', ['confirmed_at' => now(), 'source' => MarketingConsent::SOURCE_RECRUITMENT]);
 
-        $this->consent('sim@example.test', ['confirmed_at' => now()]);
-        $this->consent('pendente@example.test');
+        $this->consent('sim@example.test', ['confirmed_at' => now()] + $this->linkedTo($yes));
+        $this->consent('pendente@example.test', $this->linkedTo($pending));
 
         $this->actingAs($consultant)
             ->get(route('leads.index', ['marketing' => 'confirmed']))
@@ -145,7 +166,7 @@ class LeadMarketingConsentCentreTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('filters.marketing', null)
-                ->has('leads', 3));
+                ->has('leads', 4));
     }
 
     // --- Separador «Consentimentos»: acesso e escopo ---------------------
@@ -183,7 +204,7 @@ class LeadMarketingConsentCentreTest extends TestCase
         $this->lead('alheia@example.test', $other);
         $this->lead('semregisto@example.test', $consultant);
 
-        $this->consent('minha@example.test', ['name' => 'Nome de outro formulário']);
+        $this->consent('minha@example.test', ['name' => 'Nome de outro formulário'] + $this->linkedTo($mine));
         $this->consent('alheia@example.test');
         $this->consent('candidato@example.test', ['source' => MarketingConsent::SOURCE_RECRUITMENT]);
 
@@ -192,11 +213,15 @@ class LeadMarketingConsentCentreTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->component('Leads/Consents')
-                ->has('consents.data', 1)
-                ->where('consents.data.0.email', 'minha@example.test')
-                ->where('consents.data.0.name', 'Maria Lead')
-                ->where('consents.data.0.lead_id', $mine->id)
-                ->where('consents.data.0.state', 'pending')
+                // As leads visíveis com email, com ou sem linha (a mais recente primeiro).
+                ->has('consents.data', 2)
+                ->where('consents.data.0.email', 'semregisto@example.test')
+                ->where('consents.data.0.state', 'unknown')
+                ->where('consents.data.0.state_label', 'Sem registo')
+                ->where('consents.data.1.email', 'minha@example.test')
+                ->where('consents.data.1.name', 'Maria Lead')
+                ->where('consents.data.1.lead_id', $mine->id)
+                ->where('consents.data.1.state', 'pending')
                 ->where('consents.data.0.channel', 'Email')
                 ->where('can.export', false)
                 ->where('can.seeAllConsents', false)
@@ -207,7 +232,7 @@ class LeadMarketingConsentCentreTest extends TestCase
                 ->missing('consents.data.0.token'));
     }
 
-    public function test_a_planted_email_reveals_only_the_aggregate_state(): void
+    public function test_a_planted_email_reveals_nothing_from_other_forms(): void
     {
         // Um consultor cria uma lead com o email de alguém que se candidatou à
         // L&F e a quem outro consultor abriu um processo de crédito.
@@ -218,7 +243,7 @@ class LeadMarketingConsentCentreTest extends TestCase
             'consented' => false,
             'consented_at' => null,
         ]);
-        $latest = $this->consent('alvo@example.test', [
+        $this->consent('alvo@example.test', [
             'source' => MarketingConsent::SOURCE_CREDIT_PROCESS,
             'name' => 'Processo de outro consultor',
             'confirmed_at' => now()->subDays(2),
@@ -231,8 +256,10 @@ class LeadMarketingConsentCentreTest extends TestCase
                 ->has('consents.data', 1)
                 ->where('consents.data.0.lead_id', $planted->id)
                 ->where('consents.data.0.name', 'Plantada')
-                ->where('consents.data.0.state', 'confirmed')
-                ->where('consents.data.0.state_since', $latest->confirmed_at->toIso8601String())
+                // Nada ligado a esta lead: «Sem registo» e sem data.
+                ->where('consents.data.0.state', 'unknown')
+                ->where('consents.data.0.state_label', 'Sem registo')
+                ->where('consents.data.0.state_since', null)
                 ->missing('consents.data.0.source')
                 ->missing('consents.data.0.source_label')
                 ->missing('consents.data.0.consented_at')
@@ -267,8 +294,8 @@ class LeadMarketingConsentCentreTest extends TestCase
     {
         $national = $this->makeUser('NationalCoordinator');
         $consultant = $this->makeUser('Consultant');
-        $this->lead('lead@example.test', $consultant);
-        $this->consent('lead@example.test');
+        $lead = $this->lead('lead@example.test', $consultant);
+        $this->consent('lead@example.test', $this->linkedTo($lead));
         $this->consent('candidato@example.test', ['source' => MarketingConsent::SOURCE_RECRUITMENT]);
 
         $this->actingAs($national)

@@ -34,19 +34,21 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  *   - CEO / SuperAdmin / Diretor de Marketing (o registo inteiro): uma linha
  *     por consentimento, com origem e datas — o que já veem em
  *     Admin → Consentimentos de Marketing, agora com a ligação à lead.
- *   - Os restantes: UMA LINHA POR LEAD VISÍVEL (Lead::visibleTo, logo
- *     Lead::visibleScopeIds) cujo email está no registo, com o estado agregado
- *     (o mesmo valor da coluna «Marketing» da lista) e a data em que esse
- *     estado foi fixado. Nunca as linhas, origens ou datas de outros
- *     formulários: qualquer consultor pode criar uma lead com um email
- *     qualquer, e as linhas do registo diriam que essa pessoa se candidatou à
- *     L&F (recrutamento) ou que outro consultor lhe abriu um processo.
- *     A pesquisa é só sobre o email e o nome da lead, nunca sobre o nome
- *     escrito num formulário.
+ *   - Os restantes: UMA LINHA POR LEAD VISÍVEL com email (Lead::visibleTo,
+ *     logo Lead::visibleScopeIds), com o estado e a data lidos SÓ das linhas
+ *     ligadas a essa lead (MarketingConsent::latestLinkedToLeads: a lead, as
+ *     suas simulações, o RGPD do seu processo); sem nenhuma, «Sem registo»
+ *     sem data. Nunca por email: qualquer consultor pode criar uma lead com
+ *     um email qualquer, e uma linha de outro formulário diria que essa
+ *     pessoa se candidatou à L&F (recrutamento) ou que outro consultor lhe
+ *     abriu um processo — até ao segundo. A lista inclui as leads sem linha,
+ *     para que nem a presença da lead no separador denuncie o registo. É a
+ *     mesma regra da coluna «Marketing» da lista (marketingStates()).
+ *     A pesquisa é só sobre o email e o nome da lead.
  *
- * IP, user-agent e tokens nunca saem. A exportação CSV segue a regra da
- * exportação das leads (LeadController::LEAD_ADMIN_ROLES) e leva exatamente as
- * linhas do separador.
+ * IP, user-agent e tokens nunca saem. A exportação CSV é para quem abre o
+ * separador E exporta leads (LeadController::LEAD_ADMIN_ROLES) — hoje, na
+ * prática, só o CEO — e leva exatamente as linhas do separador.
  */
 class LeadConsentController extends Controller
 {
@@ -73,7 +75,30 @@ class LeadConsentController extends Controller
         'declined' => 'Recusado',
     ];
 
+    /** Só no modo por lead: uma lead sem linha ligada. */
+    private const UNKNOWN_LABEL = 'Sem registo';
+
     private const PER_PAGE = 25;
+
+    /**
+     * O estado de marketing de cada lead, por id — a coluna e o filtro da lista
+     * do Centro de Leads. O registo inteiro lê por email (Lead::marketingState);
+     * os restantes só as linhas ligadas à própria lead (ver o docblock da classe).
+     *
+     * @return array<int, string>
+     */
+    public static function marketingStates(User $user, Collection $leads): array
+    {
+        if (self::seesWholeRegister($user)) {
+            $byEmail = MarketingConsent::latestForEmails($leads->pluck('email'));
+
+            return $leads->mapWithKeys(fn (Lead $l) => [$l->id => $l->marketingStateUsing($byEmail)])->all();
+        }
+
+        $linked = MarketingConsent::latestLinkedToLeads($leads);
+
+        return $leads->mapWithKeys(fn (Lead $l) => [$l->id => $l->marketingStateLinked($linked)])->all();
+    }
 
     /** Quem pode abrir o separador (e a quem o Centro de Leads mostra a ligação). */
     public static function allows(?User $user): bool
@@ -87,7 +112,7 @@ class LeadConsentController extends Controller
         $user = Auth::user();
         $this->authorizeTab($user);
         $filters = $this->filters($request);
-        $wholeRegister = $this->seesWholeRegister($user);
+        $wholeRegister = self::seesWholeRegister($user);
 
         if ($wholeRegister) {
             $consents = $this->registerQuery($filters)->paginate(self::PER_PAGE)->withQueryString();
@@ -108,7 +133,8 @@ class LeadConsentController extends Controller
         return Inertia::render('Leads/Consents', [
             'consents' => $consents,
             'filters' => $filters,
-            'states' => collect(self::STATE_LABELS)->map(fn ($name, $id) => ['id' => $id, 'name' => $name])->values(),
+            'states' => collect(self::STATE_LABELS + ($wholeRegister ? [] : ['unknown' => self::UNKNOWN_LABEL]))
+                ->map(fn ($name, $id) => ['id' => $id, 'name' => $name])->values(),
             'can' => [
                 'export' => $this->canExport($user),
                 'seeAllConsents' => $wholeRegister,
@@ -125,7 +151,7 @@ class LeadConsentController extends Controller
         }
 
         $filters = $this->filters($request);
-        $wholeRegister = $this->seesWholeRegister($user);
+        $wholeRegister = self::seesWholeRegister($user);
 
         // O termo pesquisado pode ser um email: no log fica só o tamanho.
         Log::info('LF-1402: exportação CSV de consentimentos de marketing', [
@@ -194,7 +220,8 @@ class LeadConsentController extends Controller
         return [
             // Texto: um array (?search[]=x) é ignorado, não um 500 no trim().
             'search' => is_string($search) ? trim($search) : '',
-            'state' => is_string($state) && array_key_exists($state, self::STATE_LABELS) ? $state : '',
+            // «unknown» só filtra no modo por lead (no registo há sempre linha).
+            'state' => is_string($state) && (array_key_exists($state, self::STATE_LABELS) || $state === 'unknown') ? $state : '',
         ];
     }
 
@@ -270,8 +297,8 @@ class LeadConsentController extends Controller
     // --- Uma linha por lead (todos os outros) ------------------------------
 
     /**
-     * As leads visíveis com linha no registo, com o estado agregado e a data
-     * em que ficou assim. Pesquisa só no email e no nome DA LEAD.
+     * As leads visíveis com email, com o estado e a data lidos só das linhas
+     * ligadas a cada uma. Pesquisa só no email e no nome DA LEAD.
      */
     private function leadRows(User $user, array $filters): Collection
     {
@@ -280,7 +307,6 @@ class LeadConsentController extends Controller
             ->with('creditSimulation')
             ->whereNotNull('email')
             ->where('email', '<>', '')
-            ->whereIn(\Illuminate\Support\Facades\DB::raw('LOWER(TRIM(email))'), MarketingConsent::query()->select('email'))
             ->latest('id');
 
         if ($filters['search'] !== '') {
@@ -292,13 +318,13 @@ class LeadConsentController extends Controller
         }
 
         $leads = $query->get();
-        $latest = MarketingConsent::latestForEmails($leads->pluck('email'));
+        $linked = MarketingConsent::latestLinkedToLeads($leads);
 
         return $leads
-            ->map(function (Lead $lead) use ($latest) {
-                $consent = $latest->get(mb_strtolower(trim((string) $lead->email)));
-                // Sempre há linha (o whereIn acima); o estado é o da coluna da lista.
-                $state = $lead->marketingStateUsing($latest);
+            ->map(function (Lead $lead) use ($linked) {
+                $consent = $linked->get($lead->id);
+                // O mesmo valor da coluna «Marketing» da lista (marketingStates()).
+                $state = $lead->marketingStateLinked($linked);
 
                 return [
                     'id' => 'l' . $lead->id,
@@ -306,7 +332,7 @@ class LeadConsentController extends Controller
                     'name' => $lead->displayName(),
                     'channel' => 'Email',
                     'state' => $state,
-                    'state_label' => self::STATE_LABELS[$state] ?? Lead::marketingStateLabel($state),
+                    'state_label' => self::STATE_LABELS[$state] ?? self::UNKNOWN_LABEL,
                     'state_since' => $consent ? $this->stateSince($consent)?->toIso8601String() : null,
                     'lead_id' => $lead->id,
                     'lead_reference' => $lead->reference(),
@@ -327,13 +353,19 @@ class LeadConsentController extends Controller
         };
     }
 
-    private function seesWholeRegister(User $user): bool
+    public static function seesWholeRegister(User $user): bool
     {
         return $user->hasAnyRole(self::REGISTER_ROLES);
     }
 
+    /**
+     * Abre o separador E exporta leads (LeadController::LEAD_ADMIN_ROLES). Com
+     * os papéis de hoje é só o CEO: o CreditManager não está no público do
+     * Centro de Leads, e SuperAdmin / Diretor de Marketing não exportam leads
+     * (decisão de produto em aberto no LF-1402).
+     */
     private function canExport(User $user): bool
     {
-        return $user->hasAnyRole(LeadController::LEAD_ADMIN_ROLES);
+        return self::allows($user) && $user->hasAnyRole(LeadController::LEAD_ADMIN_ROLES);
     }
 }

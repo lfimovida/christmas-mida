@@ -450,6 +450,17 @@ class Lead extends Model
         );
     }
 
+    /**
+     * LF-1402 — o estado lido só das linhas ligadas a esta lead
+     * (MarketingConsent::latestLinkedToLeads, chave = id da lead). É o que vê
+     * quem não tem o registo inteiro: nada que venha de outro formulário com o
+     * mesmo email.
+     */
+    public function marketingStateLinked(\Illuminate\Support\Collection $linkedByLeadId): string
+    {
+        return self::marketingStateFrom($linkedByLeadId->get($this->id), $this->marketingStateFallback());
+    }
+
     /** O que vale sem linha no registo: a caixa da simulação, ou 'unknown'. */
     private function marketingStateFallback(): string
     {
