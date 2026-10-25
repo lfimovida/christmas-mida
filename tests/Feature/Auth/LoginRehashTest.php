@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Timebox;
 use Tests\TestCase;
 
 /**
@@ -211,5 +212,38 @@ class LoginRehashTest extends TestCase
         Auth::guard('web')->getProvider()->rehashPasswordIfRequired($user, ['password' => self::PLAIN], true);
 
         $this->assertSame($original, $this->storedHash($user));
+    }
+
+    public function test_login_falhado_com_email_existente_ou_inexistente_usa_o_mesmo_timebox(): void
+    {
+        // Com custo 12 a verificação leva ~190 ms: os 200 ms do Laravel não
+        // escondiam a diferença entre «email existe» e «não existe».
+        $this->assertSame(500000, config('auth.timebox_duration'));
+
+        $timebox = new class extends Timebox
+        {
+            public array $calls = [];
+
+            public function call(callable $callback, int $microseconds)
+            {
+                $this->calls[] = $microseconds;
+
+                return $callback($this);
+            }
+        };
+
+        $guard = Auth::guard('web');
+        (fn () => $this->timebox = $timebox)->call($guard);
+
+        $known = $this->userWithHash($this->bcrypt(12));
+
+        $this->post('/iniciar-sessao', ['email' => $known->email, 'password' => 'errada-'.self::PLAIN]);
+        $this->assertGuest();
+        $this->post('/iniciar-sessao', ['email' => 'ninguem-'.$known->id.'@invalid.example', 'password' => 'errada-'.self::PLAIN]);
+        $this->assertGuest();
+
+        // Âncora: o guard do pedido é o mesmo onde o timebox foi trocado.
+        $this->assertSame($guard, Auth::guard('web'));
+        $this->assertSame([500000, 500000], $timebox->calls);
     }
 }

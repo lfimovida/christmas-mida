@@ -29,6 +29,11 @@ use Throwable;
  */
 class RehashingUserProvider extends EloquentUserProvider
 {
+    /**
+     * Pressupõe que $credentials['password'] JÁ foi verificada contra o hash
+     * guardado (o SessionGuard só chama isto depois de validateCredentials).
+     * Não volta a verificar: quem a chamar fora do login tem de o fazer antes.
+     */
     public function rehashPasswordIfRequired(UserContract $user, #[\SensitiveParameter] array $credentials, bool $force = false)
     {
         if ($force) {

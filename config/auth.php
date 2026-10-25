@@ -114,4 +114,14 @@ return [
 
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
+    /*
+    | LF-100486 — tempo mínimo (µs) de uma tentativa de login falhada
+    | (SessionGuard::attempt). O Laravel usa 200 ms; com bcrypt custo 12 a
+    | verificação já leva ~190 ms neste servidor, e num servidor mais lento um
+    | email existente com password errada passava dos 200 ms enquanto um email
+    | inexistente demorava exatamente 200 — o tempo dizia que emails existem.
+    | Um login bem-sucedido não espera (returnEarly).
+    */
+    'timebox_duration' => 500000,
+
 ];
