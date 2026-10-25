@@ -142,6 +142,10 @@ class SimulationHistoryController extends Controller
     /**
      * As duas origens numa só lista: `simulations` (seguros, as que têm autor)
      * e `internal_credit_simulations` (crédito). Colunas iguais nas duas.
+     *
+     * Só as internas (`is_public = false`): uma simulação feita no simulador
+     * PÚBLICO com sessão iniciada também leva user_id (7 no DEV a 25/10), mas é
+     * do site e já entra no Centro de Leads.
      */
     private function rows(array $ids, string $kind, Carbon $from, Carbon $to)
     {
@@ -150,6 +154,7 @@ class SimulationHistoryController extends Controller
                 'id', DB::raw("'insurance' as kind"), 'simulation_type as type', 'user_id', 'created_at',
                 'premium_fractioned as amount', 'capital', DB::raw('NULL as term_years'),
             ])
+            ->where('is_public', false)
             ->whereIn('user_id', $ids)
             ->whereBetween('created_at', [$from, $to]);
 

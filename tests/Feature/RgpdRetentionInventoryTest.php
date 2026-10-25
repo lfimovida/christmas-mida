@@ -542,10 +542,14 @@ class RgpdRetentionInventoryTest extends TestCase
         'commission_settings'                 => self::CONFIG,
         'credit_simulator_setting_audits'     => self::CONFIG,
         'credit_simulator_settings'           => self::CONFIG,
-        // LF-1404 — histórico do simulador de crédito interno: só o resumo
-        // (tipo de financiamento, montante, prazo, titulares) e o consultor;
-        // sem rendimento, nascimento, nome ou contacto do cliente.
-        'internal_credit_simulations'         => 'resumo das simulações internas da equipa, sem dados do cliente',
+        // LF-1404 — histórico do simulador de crédito interno: o consultor e o
+        // resumo (tipo de financiamento, montante, valor do imóvel, prazo,
+        // titulares); sem rendimento, nascimento, nome ou contacto. PSEUDÓNIMO,
+        // não anónimo: montante + data + consultor podem apontar para um
+        // cliente. Retenção: credit-simulator:purge-internal-history
+        // (CREDIT_SIM_INTERNAL_RETENTION_MONTHS; desligada até a LF-100135
+        // fixar o prazo, como as leads do simulador).
+        'internal_credit_simulations'         => 'pseudónimo: resumo das simulações internas da equipa por consultor; retenção em PurgeInternalCreditSimulations',
         'email_notification_settings'         => self::CONFIG . ' (destinatários internos)',
         'email_notification_types'            => self::CONFIG,
         'general_settings'                    => self::CONFIG,

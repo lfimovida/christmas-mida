@@ -260,4 +260,59 @@ class SimulationHistoryTest extends TestCase
 
         $this->assertSame(0, InternalCreditSimulation::count());
     }
+
+    private function mockInsurer(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')->andReturn(['monthly' => 20.0, 'annual' => 240.0, 'raw' => []]);
+        });
+    }
+
+    private const PAYLOAD = [
+        'loan_amount' => 150000,
+        'acquisition_value' => 200000,
+        'term_years' => 25,
+        'birth_date_1' => '1988-01-15',
+    ];
+
+    public function test_a_trainee_in_training_mode_simulates_but_saves_no_history(): void
+    {
+        $this->mockInsurer();
+        Role::findOrCreate('Trainee', 'web');
+        $trainee = $this->user('Trainee', 'Tiago Formando');
+
+        $this->actingAs($trainee)->postJson(route('credit-simulator.internal.simulate'), self::PAYLOAD)
+            ->assertOk()
+            ->assertJsonCount(4, 'scenarios');
+
+        $this->assertSame(0, InternalCreditSimulation::count());
+    }
+
+    public function test_a_failed_history_write_still_returns_the_simulation(): void
+    {
+        $this->mockInsurer();
+        InternalCreditSimulation::creating(function () {
+            throw new \RuntimeException('BD indisponível');
+        });
+
+        $this->actingAs($this->consultant)->postJson(route('credit-simulator.internal.simulate'), self::PAYLOAD)
+            ->assertOk()
+            ->assertJsonCount(4, 'scenarios');
+
+        $this->assertSame(0, InternalCreditSimulation::count());
+    }
+
+    public function test_public_site_simulations_made_while_logged_in_are_not_internal_history(): void
+    {
+        $this->insurance($this->consultant);
+        $public = $this->insurance($this->consultant, '2026-10-12 10:00:00', 'vp');
+        $public->forceFill(['is_public' => true])->save();
+
+        $this->actingAs($this->consultant)->get(route('simulations.history'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->has('simulations.data', 1)
+                ->where('simulations.data.0.type', 'health')
+                ->where('summary.0.insurance', 1)
+            );
+    }
 }
