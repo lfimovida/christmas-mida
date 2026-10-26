@@ -368,6 +368,8 @@ class AppServiceProvider extends ServiceProvider
             // LF-100512 — enviar a Mida a uma reunião e os botões do painel.
             'mida-meetings-store' => 10,
             'mida-meetings-action' => 30,
+            // LF-1493 — carregar o cartão de visita (perfil / ficha).
+            'business-card-upload' => 20,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));

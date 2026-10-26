@@ -196,7 +196,7 @@ class StaffController extends Controller
     }
 
     /** DE/DDJ sem CEO/SuperAdmin acumulado (união de papéis, hasAnyRole). */
-    private function isTeamRestricted(User $authUser): bool
+    public function isTeamRestricted(User $authUser): bool
     {
         return $authUser->hasAnyRole(['JuniorDistrictDirector', 'TeamDirector'])
             && !$authUser->hasAnyRole(['CEO', 'SuperAdmin']);
@@ -1037,6 +1037,10 @@ class StaffController extends Controller
         $this->assertTeamDirectorReachesTarget($user, 'Só pode consultar membros da sua equipa.');
 
         $user->role = $user->getRoleNames()->first();
+        // LF-1493 — a ficha só precisa de saber se há cartão e se o pode gerir;
+        // o ficheiro vai pela rota autenticada.
+        $user->setAttribute('has_business_card', (bool) $user->business_card_path);
+        $user->setAttribute('can_manage_business_card', BusinessCardController::canManage(Auth::user(), $user));
 
         // Get supervisors and responsible persons, excluding the current user
         // Convert $id to integer for proper comparison

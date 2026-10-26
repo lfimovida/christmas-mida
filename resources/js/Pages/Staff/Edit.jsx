@@ -14,6 +14,7 @@ import PersonSelectorInput from "@/Components/PersonSelectorInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import PhotoUpload from "@/Components/PhotoUpload";
+import BusinessCardField from "@/Components/BusinessCardField";
 import { format } from 'date-fns';
 import { useState, useEffect } from 'react';
 import { Pencil, Trash2, Check, X, Plus, History } from 'lucide-react';
@@ -1123,6 +1124,13 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                         </table>
                     </div>
                 )}
+
+                <BusinessCardField
+                    userId={user.id}
+                    has={!!user.has_business_card}
+                    canManage={!!user.can_manage_business_card}
+                    errors={errors}
+                />
 
                 {!readOnly && (
                     <div className="flex justify-between items-center">
