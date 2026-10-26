@@ -616,6 +616,9 @@ class RgpdRetentionInventoryTest extends TestCase
         // (CREDIT_SIM_INTERNAL_RETENTION_MONTHS; desligada até a LF-100135
         // fixar o prazo, como as leads do simulador).
         'internal_credit_simulations'         => 'pseudónimo: resumo das simulações internas da equipa por consultor; retenção em PurgeInternalCreditSimulations',
+        'external_setting_observations'       => self::CONFIG . ' — fontes financeiras/legislativas públicas, sem dados de clientes',
+        'dynamic_setting_change_proposals'    => self::CONFIG . ' — decisões internas sobre settings, com decisor auditável',
+
         'email_notification_settings'         => self::CONFIG . ' (destinatários internos)',
         'email_notification_types'            => self::CONFIG,
         'general_settings'                    => self::CONFIG,

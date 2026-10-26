@@ -9,13 +9,14 @@ import { useEffect } from "react";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 
-export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null }) {
+export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null }) {
     const { flash } = usePage().props;
 
     const { data, setData, post, processing, errors } = useForm({
         cc_upload_mandatory: settings?.cc_upload_mandatory?.value ?? true,
         cc_upload_mandatory_funding: settings?.cc_upload_mandatory_funding?.value ?? false,
         vh_default_euribor: settings?.vh_default_euribor?.value ?? '2.217',
+        vh_euribor_version: vhEuriborVersion,
         // LF-1145 — coberturas do seguro de vida cotado pelo Mapa de Simulações.
         life_quote_itp60: settings?.life_quote_itp60?.value ?? true,
         life_quote_doencas_graves: settings?.life_quote_doencas_graves?.value ?? true,
@@ -98,11 +99,16 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                 ...data,
                 _method: 'PUT'
             },
-            onSuccess: () => {
+            onSuccess: (page) => {
+                setData((previous) => ({
+                    ...previous,
+                    vh_default_euribor: page.props.settings?.vh_default_euribor?.value ?? previous.vh_default_euribor,
+                    vh_euribor_version: page.props.vhEuriborVersion ?? previous.vh_euribor_version,
+                }));
                 handleToast({ message: 'Configurações atualizadas com sucesso!', type: 'success' });
             },
-            onError: () => {
-                handleToast({ message: 'Erro ao atualizar configurações', type: 'error' });
+            onError: (formErrors) => {
+                handleToast({ message: formErrors?.vh_default_euribor || 'Erro ao atualizar configurações', type: 'error' });
             }
         });
     };
@@ -206,8 +212,9 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                 />
                                                 <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.vh_default_euribor?.description ||
-                                                     'Valor padrão da taxa Euribor para o simulador de Vida Habitação. Valor entre 0 e 5%.'}
+                                                      'Valor padrão da taxa Euribor para o simulador de Vida Habitação. Valor entre 0 e 5%.'}
                                                 </p>
+                                                {errors.vh_default_euribor && <p className="text-sm text-red-600 mt-1">{errors.vh_default_euribor}</p>}
                                             </div>
                                         </div>
                                     </div>
@@ -625,4 +632,3 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
         </>
     );
 }
-

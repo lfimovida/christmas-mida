@@ -24,6 +24,10 @@ Schedule::command('mida:prune-private-history')
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA retention cleanup failed; retry required.'));
 
+Schedule::command('settings:detect-external')
+    ->dailyAt('18:30')->timezone('Europe/Lisbon')
+    ->onOneServer()->withoutOverlapping(180);
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote')->hourly();

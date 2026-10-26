@@ -99,6 +99,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'support_ticket_created': 'Novo Ticket',
             'support_ticket_reply': 'Nova Resposta num Ticket',
             'support_ticket_status': 'Estado do Ticket Alterado',
+            'dynamic_financial_setting': 'Alteração de variável financeira',
         };
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
@@ -119,6 +120,11 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         const type = notification.data?.type || '';
 
         switch (type) {
+            case 'dynamic_financial_setting': {
+                const variable = { 'rates.euribor_6m': 'Euribor 6 meses', 'rates.euribor_12m': 'Euribor 12 meses', vh_default_euribor: 'Euribor padrão — Vida Habitação', imt_hpp_continente: 'IMT', selo: 'Imposto do Selo' }[data.variable_key] || 'Variável';
+                const change = data.provider === 'dre' ? 'revisão legislativa necessária' : `${data.current_value ?? '—'}% → ${data.proposed_value ?? '—'}%`;
+                return `${variable}: ${change} (referência ${data.reference_date || 'sem data'}; fonte ${data.provider === 'dre' ? 'DRE' : 'BPstat'})`;
+            }
             case 'new_lead_created':
                 return `Nova simulação ${data.simulation_type || ''} criada${data.email ? ` por ${data.email}` : ''}`;
             case 'lead_wants_contact':
@@ -419,6 +425,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         const data = notification.data?.data || {};
 
         switch (notificationType) {
+            case 'dynamic_financial_setting':
+                router.visit(route('admin.dynamic-settings.index', { proposal: data.proposal_id }));
+                break;
             case 'new_lead_created':
             case 'lead_wants_contact':
                 // Go to simulations page
