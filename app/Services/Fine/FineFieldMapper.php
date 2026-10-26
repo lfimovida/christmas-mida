@@ -123,6 +123,13 @@ class FineFieldMapper
     /** Backward-compatible alias: the flat column map (document + scenario). */
     public const MAP_COLUMNS = self::DOCUMENT_MAP_COLUMNS + self::SCENARIO_MAP_COLUMNS;
 
+    private readonly FineValueChecks $checks;
+
+    public function __construct(?FineValueChecks $checks = null)
+    {
+        $this->checks = $checks ?? new FineValueChecks();
+    }
+
     /**
      * Take the model's decoded JSON and produce normalized extracted values,
      * per-field confidence, the per-scenario prefills and the flat prefill.
@@ -133,9 +140,11 @@ class FineFieldMapper
      *    extraction produced before LF-343).
      *
      * @param  array  $modelFields  Decoded JSON "fields" object from the model.
+     * @param  array  $process  LF-100212 — o que o processo diz (['loan_amount' => …]),
+     *                          para as verificações que comparam com o pedido.
      * @return array{extracted: array, confidence: array, mapped: array, scenarios: array}
      */
-    public function normalize(array $modelFields): array
+    public function normalize(array $modelFields, array $process = []): array
     {
         $rawScenarios = $modelFields['cenarios'] ?? $modelFields['scenarios'] ?? null;
         unset($modelFields['cenarios'], $modelFields['scenarios']);
@@ -153,7 +162,7 @@ class FineFieldMapper
             if (! is_array($rawScenario)) {
                 continue;
             }
-            $scenarios[] = $this->normalizeScenario($rawScenario, $docMapped);
+            $scenarios[] = $this->normalizeScenario($rawScenario, $docMapped, $process);
         }
         $scenarios = $this->dedupeScenarios($scenarios);
 
@@ -174,9 +183,17 @@ class FineFieldMapper
      *
      * @return array{type: ?string, label: ?string, extracted: array, confidence: array, mapped: array}
      */
-    public function normalizeScenario(array $rawScenario, array $documentMapped = []): array
+    public function normalizeScenario(array $rawScenario, array $documentMapped = [], array $process = []): array
     {
         [$extracted, $confidence] = $this->normalizeFields($rawScenario, self::SCENARIO_FIELDS);
+
+        // LF-100212 — a confiança do modelo não chega (responde 1,0 quase
+        // sempre): valores fora do habitual ou incoerentes entre si também vão
+        // para «Rever», com o motivo, pelo mesmo caminho (confiança ≤ 0,5).
+        $review = $this->checks->reasons($extracted, $process);
+        foreach (array_keys($review) as $field) {
+            $confidence[$field] = min($confidence[$field] ?? 0.5, 0.5);
+        }
 
         // The model's own label wins; the bank's wording ("taxa mista") is the
         // fallback, and the indexante only decides when neither says anything.
@@ -193,11 +210,15 @@ class FineFieldMapper
         // one that lasts the whole loan is a fixed rate — no wording needed.
         $type = $this->typeFromRateShape($extracted) ?? $type;
 
-        $mapped = $this->mapColumns($extracted, $confidence, self::SCENARIO_MAP_COLUMNS);
+        $mapped = $this->mapColumns($extracted, $confidence, self::SCENARIO_MAP_COLUMNS, $review);
 
         // D2: the structure of the rate replaces any projected instalment.
         $estrutura = $this->buildRateStructure($type, $extracted);
         if ($estrutura !== null) {
+            // A taxa fixa só chega ao mapa por aqui: os motivos dela vêm junto.
+            if (! empty($review['taxa_fixa_taxa'])) {
+                $estrutura['review'] = $review['taxa_fixa_taxa'];
+            }
             $mapped['estruturaTaxa'] = $estrutura;
         }
 
@@ -207,6 +228,8 @@ class FineFieldMapper
             'extracted' => $extracted,
             'confidence' => $confidence,
             'mapped' => $this->stripNeverMapped($documentMapped + $mapped),
+            // LF-100212 — campo da FINE => motivos do «Rever» (vazio = nada a apontar).
+            'review' => $review,
         ];
     }
 
@@ -322,9 +345,12 @@ class FineFieldMapper
      * yielded a value. Each carries the PT-formatted string, the source field
      * name and the source field's confidence.
      *
-     * @return array<string, array{value: string, source: string, confidence: ?float}>
+     * LF-100212: a cell whose source field failed a FineValueChecks check also
+     * carries `review` — the reasons, in pt-PT, that the review dialog shows.
+     *
+     * @return array<string, array{value: string, source: string, confidence: ?float, review?: list<string>}>
      */
-    private function mapColumns(array $extracted, array $confidence, array $columns): array
+    private function mapColumns(array $extracted, array $confidence, array $columns, array $review = []): array
     {
         $mapped = [];
 
@@ -344,6 +370,9 @@ class FineFieldMapper
                 'source' => $field,
                 'confidence' => $confidence[$field] ?? null,
             ];
+            if (! empty($review[$field])) {
+                $mapped[$column]['review'] = $review[$field];
+            }
         }
 
         return $mapped;

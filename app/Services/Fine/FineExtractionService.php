@@ -62,6 +62,12 @@ class FineExtractionService
     private const OCR_ANCHORS_TO_RETRY = 3;
 
 
+    /**
+     * LF-100212 — o que o processo diz, só durante uma extração: as
+     * verificações do mapper comparam o montante da FINE com o pedido.
+     */
+    private array $process = [];
+
     public function __construct(
         private readonly MidaProvider $provider,
         private readonly FineFieldMapper $mapper,
@@ -69,11 +75,24 @@ class FineExtractionService
     }
 
     /**
+     * @param  array  $process  ['loan_amount' => float|null] — o montante pedido no
+     *                          processo, para o «Rever» do montante (LF-100212).
      * @return array{extracted: array, confidence: array, mapped: array, scenarios: array, raw_response: string}
      *
      * @throws RuntimeException on any unrecoverable failure (caller surfaces it).
      */
-    public function extractFromPdf(string $absolutePath): array
+    public function extractFromPdf(string $absolutePath, array $process = []): array
+    {
+        $this->process = $process;
+        try {
+            return $this->read($absolutePath);
+        } finally {
+            $this->process = [];
+        }
+    }
+
+    /** O caminho de leitura (texto, OCR ou imagens) de extractFromPdf. */
+    private function read(string $absolutePath): array
     {
         if (! is_readable($absolutePath)) {
             throw new RuntimeException('Ficheiro FINE não encontrado ou ilegível.');
@@ -439,7 +458,7 @@ class FineExtractionService
     /** Tudo o que vem depois do modelo: normalizar, exigir uma FINE, registar. */
     private function finish(array $fields, string $raw, array $tokens, array $context): array
     {
-        $normalized = $this->mapper->normalize($fields);
+        $normalized = $this->mapper->normalize($fields, $this->process);
 
         // LF-100211 (S1): um PDF que não é uma FINE (processo 215, stress test
         // de 10/09) voltava como SUCESSO com todos os campos vazios, e o diálogo

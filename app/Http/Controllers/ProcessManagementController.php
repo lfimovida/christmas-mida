@@ -12336,7 +12336,12 @@ class ProcessManagementController extends Controller
 
         try {
             $service = app(\App\Services\Fine\FineExtractionService::class);
-            $result = $service->extractFromPdf(Storage::disk(self::FINE_DISK)->path($storedPath));
+            // LF-100212 — o montante pedido (o mesmo que semeia «Valor do
+            // empréstimo» no mapa): um montante da FINE muito diferente vai para «Rever».
+            $funding = $proposal->proposalDetails instanceof FundingProposal ? $proposal->proposalDetails : null;
+            $result = $service->extractFromPdf(Storage::disk(self::FINE_DISK)->path($storedPath), [
+                'loan_amount' => $funding?->loan_capital ?? $funding?->requested_capital,
+            ]);
 
             // The client can withdraw consent while the model is still reading
             // the PDF (LF-100183). The purge then clears this row and stamps
