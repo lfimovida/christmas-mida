@@ -4,11 +4,14 @@ namespace Tests\Feature\Mida;
 
 use App\Models\User;
 use App\Services\Mida\MidaNavigation;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Fixtures\MidaEvalGrader;
 use Tests\TestCase;
 
 class MidaRoleNavigationTest extends TestCase
 {
+    use RefreshDatabase;
+
     /**
      * The shared eval fixture on purpose: it answers getRoleNames() only, so a
      * guard that reaches for hasRole()/hasAnyRole() (the roles table) shows up
