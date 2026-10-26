@@ -148,6 +148,15 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(20)->by($request->ip());
         });
 
+        // LF-100558 — GET /sessao/utilizador, a pergunta da guarda do botão
+        // Voltar (lib/historyGuard.js). É pública (responde null sem sessão) e
+        // cada pedido de visitante abre uma sessão: com limite, por utilizador
+        // ou por IP. 60/min é muito acima de quem carrega em Voltar; um 429 faz
+        // o browser recarregar a página em vez de mostrar a guardada.
+        RateLimiter::for('session-user', fn (Request $request) => Limit::perMinute(60)->by(
+            $request->user() ? 'session-user:'.$request->user()->id : 'session-user-ip:'.$request->ip()
+        ));
+
         // LF-319 — the recruitment form stores a CV (up to 5 MB) per submission:
         // public-forms alone allowed ~190 GB/day per IP onto the private disk.
         // Per IP only, counting every submission. The per-EMAIL allowance lives in
