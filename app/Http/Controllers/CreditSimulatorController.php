@@ -3,12 +3,14 @@
 namespace App\Http\Controllers;
 
 use App\Models\GeneralSetting;
+use App\Models\InternalCreditSimulation;
 use App\Models\Lead;
 use App\Models\LeadCreditSimulation;
 use App\Models\LeadPerson;
 use App\Services\CreditSimulatorService;
 use App\Services\CreditSimulatorSettings;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
+use App\Services\Rvs\RvsOutageAlerter;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -898,12 +900,46 @@ class CreditSimulatorController extends Controller
     {
         $validated = $request->validate($this->simulationRules($request, includeIncome: true), $this->simulationMessages());
 
-        $result = $this->runSimulation($simulator, $insurer, $this->simulationInputs($validated));
+        $inputs = $this->simulationInputs($validated);
+        $result = $this->runSimulation($simulator, $insurer, $inputs);
+
+        $this->recordInternalSimulation($request, $inputs);
 
         return response()->json([
             'scenarios' => $result['scenarios'],
             'insurance_unavailable' => $result['insurance_unavailable'],
         ]);
+    }
+
+    /**
+     * LF-1404 — o histórico (/simulacoes/historico): uma linha por simulação
+     * interna, com o resumo e sem dados do cliente (nem rendimento, nem datas
+     * de nascimento). Não cria lead: o Centro de Leads é para o site.
+     *
+     * O Formando simula em modo de treino (MockModeService) e as simulações de
+     * seguros dele também não chegam à BD: aqui fica igual. Uma falha a gravar
+     * não tira o resultado a quem simulou; o aviso leva só a classe.
+     */
+    private function recordInternalSimulation(Request $request, array $inputs): void
+    {
+        if (\App\Services\MockModeService::isMockModeEnabled()) {
+            return;
+        }
+
+        try {
+            InternalCreditSimulation::create([
+                'user_id' => $request->user()->id,
+                'financing_type' => (string) $inputs['financing_type'],
+                'loan_amount' => $inputs['loan_amount'],
+                'acquisition_value' => $inputs['acquisition_value'],
+                'term_years' => $inputs['term_years'],
+                'holders' => empty($inputs['birth_date_2']) ? 1 : 2,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Simulador de crédito interno: falha ao gravar o histórico', [
+                'exception' => get_class($e),
+            ]);
+        }
     }
 
     // ---------------------------------------------------------------- interno
@@ -1492,6 +1528,8 @@ class CreditSimulatorController extends Controller
     {
         $quotes = [];
         $insurerDown = false;
+        $liveCalls = 0;
+        $liveFailed = false;
 
         foreach (CreditSimulatorService::scenarioDefinitions() as $def) {
             $type = $def['type'];
@@ -1518,11 +1556,14 @@ class CreditSimulatorController extends Controller
                     'spread' => $def['spread'] ?? 0,
                     'euribor' => $def['euribor'],
                 ]);
+                $liveCalls++;
                 $monthly = $quote['monthly'] ?? null;
                 $quotes[$type] = is_numeric($monthly) && $monthly > 0 ? (float) $monthly : false;
                 $insurerDown = $quotes[$type] === false;
+                $liveFailed = $liveFailed || $insurerDown;
             } catch (\RuntimeException $e) {
                 // Validação nossa ou recusa de negócio explicada pelo segurador.
+                $liveFailed = true;
                 Log::info('Simulador de crédito: seguro de vida indisponível', [
                     'cenario' => $type,
                     'motivo' => self::logSafe($e->getMessage()),
@@ -1530,6 +1571,12 @@ class CreditSimulatorController extends Controller
                 $quotes[$type] = false;
                 $insurerDown = true;
             } catch (\Throwable $e) {
+                // LF-100261: só a avaria DELES (5xx / 401 / sem resposta) conta.
+                $liveFailed = true;
+                $status = $e instanceof \App\Exceptions\InsurerHttpException ? $e->status : null;
+                if ($e instanceof \Illuminate\Http\Client\ConnectionException || ($status !== null && ($status >= 500 || $status === 401))) {
+                    RvsOutageAlerter::failure('VH', $status, $e);
+                }
                 // M-6 — falha de transporte: a mensagem traz o CORPO da resposta
                 // do segurador (páginas de erro, SOAP faults, hostnames
                 // internos) e este é um caminho PÚBLICO, sem autenticação. Vai
@@ -1542,6 +1589,12 @@ class CreditSimulatorController extends Controller
                 $quotes[$type] = false;
                 $insurerDown = true;
             }
+        }
+
+        // LF-100261: no máximo UM sucesso por pedido (quatro cenários bons não
+        // podem valer por si só as «3 seguidas» da retoma).
+        if ($liveCalls > 0 && ! $liveFailed) {
+            RvsOutageAlerter::success('VH');
         }
 
         return $quotes;
@@ -1568,14 +1621,31 @@ class CreditSimulatorController extends Controller
         return $clean === '' ? '(sem detalhe)' : Str::limit($clean, 200);
     }
 
-    /** Chave das cotações em cache: mudar um input invalida-as todas. */
+    /**
+     * Chave das cotações em cache: mudar um input OU uma taxa invalida-as todas.
+     *
+     * O prémio depende do par (spread, euribor) de cada cenário (ver
+     * quoteScenarios), e a TAN é recalculada da config a cada pedido. Sem as
+     * taxas na chave, uma Euribor alterada com a simulação aberta mostrava a TAN
+     * nova ao lado de um prémio cotado com a antiga (LF-100555). Os pares saem de
+     * scenarioDefinitions(), os MESMOS que seguem para o segurador.
+     */
     private function quotesKey(array $inputs): string
     {
+        $rates = array_map(
+            fn (array $def) => [$def['type'], $def['spread'] ?? 0, $def['euribor']],
+            CreditSimulatorService::scenarioDefinitions()
+        );
+
         return md5(json_encode([
             $inputs['birth_date_1'] ?? null,
             $inputs['birth_date_2'] ?? null,
             $inputs['loan_amount'] ?? null,
             $inputs['term_years'] ?? null,
+            $rates,
+            // A data de início que vai para o segurador (amanhã): uma sessão
+            // aberta além da meia-noite não pode ficar com a cotação de ontem.
+            RealVidaHabitacaoSimulator::futureStartDate(null),
         ]));
     }
 
