@@ -729,6 +729,9 @@ class InsuranceProposalEmissionController extends Controller
                 $insuranceProposal->policyHolder()->save($policyholder);
             }
 
+            // The identity documents are linked to these rows by the step they
+            // came from, never by their position in insuredPeople (LF-100218).
+            $insuredPeopleByStep = [];
             foreach ($steps as $key => $step) {
                 if (strpos($key, 'insured-person') !== false) {
                     $data = $steps[$key];
@@ -739,6 +742,7 @@ class InsuranceProposalEmissionController extends Controller
                     }
                     $person = $this->createInsuredPersonObject($data);
                     $insuranceProposal->insuredPeople()->save($person);
+                    $insuredPeopleByStep[$key] = $person;
                 }
             }
 
@@ -748,7 +752,7 @@ class InsuranceProposalEmissionController extends Controller
             $this->storeInformationBasedOnInsurance($proposalDB, $steps);
 
             // Process CC documents from session
-            $this->processCCDocumentsFromSession($proposalDB, $proposal);
+            $this->processCCDocumentsFromSession($proposalDB, $proposal, $insuredPeopleByStep);
 
             // LF-249 — anexar o "Documento Importante" da emissão ao processo.
             CCDocumentController::persistImportantDocumentFromSession($proposalDB, $proposal);
@@ -837,63 +841,7 @@ class InsuranceProposalEmissionController extends Controller
         }
 
         // Extract titulars information for display
-        $titulars = [];
-        $steps = $proposal['steps'] ?? [];
-
-        // Policyholder
-        $isPolicyholderFirstInsured = $steps['proposal.policyholder-question']['is_first_insured'] ?? false;
-        $policyholderIsCompany = ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
-
-        if ($isPolicyholderFirstInsured) {
-            // Policyholder is the first insured person — always singular.
-            if (isset($steps['proposal.first-insured-person'])) {
-                $titulars[] = [
-                    'name' => $steps['proposal.first-insured-person']['name'] ?? 'Tomador',
-                    'type' => 'policyholder',
-                    'index' => 0,
-                    'identity_document_type' => $steps['proposal.first-insured-person']['identity_document_type'] ?? 'cc',
-                ];
-            }
-
-            // Add other insured people (skip first-insured-person as it's already added as policyholder)
-            $insuredPersonIndex = 1;
-            foreach ($steps as $key => $step) {
-                if (strpos($key, 'insured-person') !== false && $key !== 'proposal.first-insured-person') {
-                    $titulars[] = [
-                        'name' => $step['name'] ?? 'Pessoa Segura',
-                        'type' => 'insured_person',
-                        'index' => $insuredPersonIndex,
-                        'identity_document_type' => $step['identity_document_type'] ?? 'cc',
-                    ];
-                    $insuredPersonIndex++;
-                }
-            }
-        } else {
-            // Policyholder is separate from insured people. Skip the policyholder
-            // titular when it's a company — no identity document is required.
-            if (isset($steps['proposal.policyholder']) && !$policyholderIsCompany) {
-                $titulars[] = [
-                    'name' => $steps['proposal.policyholder']['name'] ?? 'Tomador',
-                    'type' => 'policyholder',
-                    'index' => 0,
-                    'identity_document_type' => $steps['proposal.policyholder']['identity_document_type'] ?? 'cc',
-                ];
-            }
-
-            // Add all insured people
-            $insuredPersonIndex = 0;
-            foreach ($steps as $key => $step) {
-                if (strpos($key, 'insured-person') !== false) {
-                    $titulars[] = [
-                        'name' => $step['name'] ?? 'Pessoa Segura',
-                        'type' => 'insured_person',
-                        'index' => $insuredPersonIndex,
-                        'identity_document_type' => $step['identity_document_type'] ?? 'cc',
-                    ];
-                    $insuredPersonIndex++;
-                }
-            }
-        }
+        $titulars = $this->insuranceIdentityTitulars($proposal['steps'] ?? []);
 
         // Re-attach files already uploaded in this session so the user keeps
         // seeing them after navigating Anterior → Seguinte or after a failed
@@ -1100,24 +1048,35 @@ class InsuranceProposalEmissionController extends Controller
         return $details;
     }
 
-    private function findMissingInsuranceCCDocuments(array $proposal): array
+    /**
+     * Who hands in an identity document, numbered the way the CC upload page
+     * shows them. That number is the contract (LF-100218): the page posts it
+     * back as titular_index, CCDocumentController keys the session file
+     * "{type}_{index}_{document}_{side}", findMissingInsuranceCCDocuments
+     * checks it, and processCCDocumentsFromSession resolves it to the person
+     * saved from 'step'. When the policyholder is the first insured person it
+     * takes index 0 as 'policyholder' and the other insured people start at 1.
+     */
+    private function insuranceIdentityTitulars(array $steps): array
     {
-        $steps = $proposal['steps'] ?? [];
-        $ccDocuments = $proposal['cc_documents'] ?? [];
         $isPolicyholderFirstInsured = (bool) ($steps['proposal.policyholder-question']['is_first_insured'] ?? false);
         $policyholderIsCompany = ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
 
         $titulars = [];
 
         if ($isPolicyholderFirstInsured) {
+            // Policyholder is the first insured person — always singular.
             if (isset($steps['proposal.first-insured-person'])) {
                 $titulars[] = [
                     'name' => $steps['proposal.first-insured-person']['name'] ?? 'Tomador',
                     'type' => 'policyholder',
                     'index' => 0,
                     'identity_document_type' => $steps['proposal.first-insured-person']['identity_document_type'] ?? 'cc',
+                    'step' => 'proposal.first-insured-person',
                 ];
             }
+
+            // Add other insured people (skip first-insured-person as it's already added as policyholder)
             $insuredPersonIndex = 1;
             foreach ($steps as $key => $step) {
                 if (strpos($key, 'insured-person') !== false && $key !== 'proposal.first-insured-person') {
@@ -1126,19 +1085,25 @@ class InsuranceProposalEmissionController extends Controller
                         'type' => 'insured_person',
                         'index' => $insuredPersonIndex,
                         'identity_document_type' => $step['identity_document_type'] ?? 'cc',
+                        'step' => $key,
                     ];
                     $insuredPersonIndex++;
                 }
             }
         } else {
+            // Policyholder is separate from insured people. Skip the policyholder
+            // titular when it's a company — no identity document is required.
             if (isset($steps['proposal.policyholder']) && !$policyholderIsCompany) {
                 $titulars[] = [
                     'name' => $steps['proposal.policyholder']['name'] ?? 'Tomador',
                     'type' => 'policyholder',
                     'index' => 0,
                     'identity_document_type' => $steps['proposal.policyholder']['identity_document_type'] ?? 'cc',
+                    'step' => 'proposal.policyholder',
                 ];
             }
+
+            // Add all insured people
             $insuredPersonIndex = 0;
             foreach ($steps as $key => $step) {
                 if (strpos($key, 'insured-person') !== false) {
@@ -1147,11 +1112,20 @@ class InsuranceProposalEmissionController extends Controller
                         'type' => 'insured_person',
                         'index' => $insuredPersonIndex,
                         'identity_document_type' => $step['identity_document_type'] ?? 'cc',
+                        'step' => $key,
                     ];
                     $insuredPersonIndex++;
                 }
             }
         }
+
+        return $titulars;
+    }
+
+    private function findMissingInsuranceCCDocuments(array $proposal): array
+    {
+        $ccDocuments = $proposal['cc_documents'] ?? [];
+        $titulars = $this->insuranceIdentityTitulars($proposal['steps'] ?? []);
 
         $missingDocs = [];
 
@@ -1188,7 +1162,7 @@ class InsuranceProposalEmissionController extends Controller
     /**
      * Process identity documents from session and store them properly
      */
-    private function processCCDocumentsFromSession(Proposal $proposalDB, array $proposalSession)
+    private function processCCDocumentsFromSession(Proposal $proposalDB, array $proposalSession, array $insuredPeopleByStep = [])
     {
         // Skip file processing for Trainee users in mock mode - files are not stored
         if (MockModeService::isMockModeEnabled()) {
@@ -1202,6 +1176,14 @@ class InsuranceProposalEmissionController extends Controller
 
         $insuranceProposal = $proposalDB->proposalDetails;
 
+        // titular_index of an insured person → the row saved from its step,
+        // numbered by the same helper the CC upload page used.
+        $insuredPersonByIndex = [];
+        foreach ($this->insuranceIdentityTitulars($proposalSession['steps'] ?? []) as $entry) {
+            if ($entry['type'] === 'insured_person' && isset($insuredPeopleByStep[$entry['step']])) {
+                $insuredPersonByIndex[$entry['index']] = $insuredPeopleByStep[$entry['step']];
+            }
+        }
 
         foreach ($proposalSession['cc_documents'] as $key => $ccData) {
             try {
@@ -1235,23 +1217,7 @@ class InsuranceProposalEmissionController extends Controller
                 if ($titularType === 'policyholder') {
                     $titular = $insuranceProposal->policyHolder;
                 } elseif ($titularType === 'insured_person') {
-                    // Check if policyholder is first insured (if so, adjust index)
-                    $isPolicyholderFirstInsured = $proposalSession['steps']['proposal.policyholder-question']['is_first_insured'] ?? false;
-
-                    if ($isPolicyholderFirstInsured) {
-                        // When policyholder is first insured:
-                        // - insuredPeople[0] is the policyholder
-                        // - insuredPeople[1] is the second insured person
-                        // - In session, insured_person index starts at 1 (not 0)
-                        // So insured_person index 1 maps to insuredPeople[1]
-                        $insuredPeople = $insuranceProposal->insuredPeople;
-                        $titular = $insuredPeople->get($titularIndex); // titularIndex is already 1-based
-                    } else {
-                        // All insured people are separate from policyholder
-                        // In session, insured_person index starts at 0
-                        $insuredPeople = $insuranceProposal->insuredPeople;
-                        $titular = $insuredPeople->get($titularIndex);
-                    }
+                    $titular = $insuredPersonByIndex[$titularIndex] ?? null;
                 }
 
                 if (!$titular) {
