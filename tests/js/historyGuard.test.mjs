@@ -236,6 +236,7 @@ function guardedBfcache(win, getSessionUserId) {
         reload: () => { ctx.reloads += 1; },
         setHidden: (h) => ctx.hidden.push(h),
     });
+    inertiaListens(win);
     return ctx;
 }
 
@@ -277,6 +278,53 @@ test('bfcache: a mesma pessoa → volta a mostrar, sem recarregar', async () => 
     assert.equal(g.reloads, 0);
     assert.deepEqual(g.hidden, [true, false]);
     g.off();
+});
+
+// Revisão do #754 (MED): o pageshow partilhava o contador do popstate; um
+// Voltar a meio da pergunta deixava o <html> escondido — página em branco.
+test('bfcache: Voltar (popstate) a meio da pergunta não deixa a página escondida', async () => {
+    const win = fakeWindow({ state: page(8, 'Homepage'), href: 'https://lf.test/a' });
+    const pending = [];
+    const g = guardedBfcache(win, () => new Promise((r) => pending.push(r)));
+    pageshow(win, true);
+    await flush();
+    win.location.href = 'https://lf.test/b';
+    popstate(win, page(null, 'Welcome')); // página de visitante: sem pergunta
+    pending.forEach((r) => r(8));
+    await flush();
+    assert.equal(g.hidden.at(-1), false, 'o documento ficou visibility:hidden');
+    assert.equal(g.reloads, 0);
+    g.off();
+});
+
+test('bfcache: Voltar para outra página de B a meio da pergunta — as duas respondem', async () => {
+    const win = fakeWindow({ state: page(8, 'Homepage'), href: 'https://lf.test/a' });
+    const pending = [];
+    const g = guardedBfcache(win, () => new Promise((r) => pending.push(r)));
+    pageshow(win, true);
+    await flush();
+    win.location.href = 'https://lf.test/b';
+    popstate(win, page(8, 'Clients/Index'));
+    await flush();
+    pending.forEach((r) => r(8));
+    await flush();
+    assert.equal(g.hidden.at(-1), false);
+    assert.equal(win.rendered.at(-1).component, 'Clients/Index');
+    assert.equal(g.reloads, 0);
+    g.off();
+});
+
+test('bfcache: servidor sem resposta a tempo → recarrega (não fica escondida)', async () => {
+    const win = fakeWindow({ state: page(8, 'Homepage') });
+    const ctx = { reloads: 0, hidden: [] };
+    const off = installHistoryGuard({
+        win, router: fakeRouter(), getSessionUserId: () => new Promise(() => {}),
+        reload: () => { ctx.reloads += 1; }, setHidden: (h) => ctx.hidden.push(h), pageshowTimeoutMs: 5,
+    });
+    pageshow(win, true);
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(ctx.reloads, 1);
+    off();
 });
 
 test('pageshow de um carregamento normal (persisted false) não pergunta nada', async () => {

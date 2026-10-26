@@ -138,6 +138,7 @@ export async function fetchSessionUserId(fetchImpl = fetch) {
  *   restaurado da bfcache (o Inertia mantém-na no `history.state` da entrada)
  * @param {(hidden: boolean) => void} [deps.setHidden] esconde o documento
  *   restaurado enquanto se pergunta ao servidor
+ * @param {number} [deps.pageshowTimeoutMs] sem resposta neste tempo, recarrega
  * @returns {() => void} cancelamento
  */
 export function installHistoryGuard({
@@ -150,8 +151,10 @@ export function installHistoryGuard({
         const el = win.document?.documentElement;
         if (el) el.style.visibility = hidden ? 'hidden' : '';
     },
+    pageshowTimeoutMs = 5000,
 }) {
     let latest = 0;
+    let shown = 0;
     const replayed = new WeakSet();
 
     const onPopstate = (event) => {
@@ -193,17 +196,27 @@ export function installHistoryGuard({
 
     // bfcache: o documento volta inteiro, sem popstate. Também as páginas de
     // visitante: o documento pode ter começado no login e ter páginas de A.
+    //
+    // Contador PRÓPRIO (`shown`), não o `latest` do popstate: um Voltar a meio
+    // da pergunta não pode deixar o documento escondido (página em branco). A
+    // pergunta do pageshow responde sempre — mostra ou recarrega — e só um
+    // pageshow mais novo a substitui. Com limite de tempo: um servidor lento
+    // recarrega em vez de deixar a página escondida.
     const onPageshow = (event) => {
         if (!event.persisted) return;
-        latest += 1;
-        const ticket = latest;
+        shown += 1;
+        const ticket = shown;
         const page = getCurrentPage();
         setHidden(true);
-        Promise.resolve()
-            .then(() => getSessionUserId())
+        let timer;
+        const timeout = new Promise((_, rejectTimeout) => {
+            timer = setTimeout(() => rejectTimeout(new Error('sessão: sem resposta a tempo')), pageshowTimeoutMs);
+        });
+        Promise.race([Promise.resolve().then(() => getSessionUserId()), timeout])
+            .finally(() => clearTimeout(timer))
             .then(
                 (current) => {
-                    if (ticket !== latest) return;
+                    if (ticket !== shown) return;
                     if (!sameUser(pageUserId(page), current)) {
                         reload();
                         return;
@@ -211,7 +224,7 @@ export function installHistoryGuard({
                     setHidden(false);
                 },
                 () => {
-                    if (ticket === latest) reload();
+                    if (ticket === shown) reload();
                 },
             );
     };
