@@ -546,7 +546,7 @@ class SimulationMapService
         $sentResolved = $sentIndex === null;
         foreach ($filled as $pos => $scenario) {
             if ($sentIndex !== null && $scenario['index'] === $sentIndex) {
-                if ($sentFingerprint === null || $sentFingerprint === self::scenarioFingerprint($scenario)) {
+                if ($sentFingerprint === null || self::fingerprintMatches($sentFingerprint, $scenario)) {
                     $defaultPosition = $pos;
                     $sentResolved = true;
                 }
@@ -588,6 +588,9 @@ class SimulationMapService
         return array_filter($fines, fn ($column) => isset($withValue[(string) $column]), ARRAY_FILTER_USE_KEY);
     }
 
+    /** LF-100522: prefix of the fingerprint of a scenario with no rate type (hash of its name). */
+    public const NAME_FINGERPRINT_PREFIX = 'name#';
+
     /**
      * A stable-enough identity for one scenario: its rate type, or its free
      * name when it has none (the "multiopções" scenarios of LF-303). Stored on
@@ -608,7 +611,27 @@ class SimulationMapService
             return 'type:' . $type . ($key !== '' ? '#' . $key : '');
         }
 
-        return 'name:' . trim((string) ($scenario['name'] ?? ''));
+        // LF-100522: o nome do separador é texto livre e o GC pode pôr-lhe o
+        // nome do cliente. A impressão fica guardada no processo, por isso o
+        // nome nunca entra nela em claro — só o seu hash.
+        return self::NAME_FINGERPRINT_PREFIX . hash('sha256', trim((string) ($scenario['name'] ?? '')));
+    }
+
+    /**
+     * Whether a STORED fingerprint still names this scenario. Besides the
+     * current form it accepts the legacy `name:<free name>` one, so links sent
+     * before LF-100522 (and rows the migration has not reached yet) keep
+     * resolving.
+     */
+    public static function fingerprintMatches(string $stored, array $scenario): bool
+    {
+        if ($stored === self::scenarioFingerprint($scenario)) {
+            return true;
+        }
+
+        $type = trim((string) ($scenario['type'] ?? ''));
+
+        return $type === '' && $stored === 'name:' . trim((string) ($scenario['name'] ?? ''));
     }
 
     /**
@@ -632,7 +655,7 @@ class SimulationMapService
 
         $scenario = collect(self::scenariosFor($proposal))->firstWhere('index', (int) $index);
         $fingerprint = $proposal->bank_selected_scenario_fingerprint;
-        if (! $scenario || ($fingerprint !== null && $fingerprint !== self::scenarioFingerprint($scenario))) {
+        if (! $scenario || ($fingerprint !== null && ! self::fingerprintMatches($fingerprint, $scenario))) {
             return ['index' => null, 'unresolved' => true];
         }
 

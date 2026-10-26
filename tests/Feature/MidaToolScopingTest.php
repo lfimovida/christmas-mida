@@ -71,7 +71,7 @@ class MidaToolScopingTest extends TestCase
         $this->director = User::factory()->create(['name' => 'Diretor de Equipa']);
         $this->director->assignRole('TeamDirector');
 
-        $this->agent = User::factory()->create(['name' => 'Agente Próprio', 'supervisor_id' => $this->director->id]);
+        $this->agent = User::factory()->create(['name' => 'Agente Próprio', 'supervisor_id' => $this->director->id, 'can_access_insurance' => true]);
         $this->agent->assignRole('Consultant');
 
         $this->otherAgent = User::factory()->create(['name' => 'Agente Alheio']);

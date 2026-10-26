@@ -27,6 +27,11 @@ class MidaSystemPrompt
      */
     public static function build(User $user, array $availableWriteTools, string $memoryBlock = ''): string
     {
+        if ($user->getRoleNames()->contains('Inactive')) {
+            return 'Responda em Português Europeu. A conta está inativa e a Mida não está disponível. NÃO tem ferramentas de escrita nem de consulta. '
+                .'Não consulte dados nem execute ações; informe o utilizador de que deve contactar a administração.';
+        }
+
         $role = $user->getRoleNames()->first() ?? 'utilizador';
         $name = $user->name;
         $context = self::userContext($user);

@@ -102,6 +102,8 @@ services:
       RV_PASSWORD_VP: ${RV_PASSWORD_VP}
       # Mida (AI agent) — Azure OpenAI. Values set in Coolify per environment.
       MIDA_ENABLED: ${MIDA_ENABLED}
+      MIDA_CONVERSATION_RETENTION_DAYS: ${MIDA_CONVERSATION_RETENTION_DAYS:-90}
+      MIDA_RETENTION_PURGE_ENABLED: ${MIDA_RETENTION_PURGE_ENABLED:-false}
       # DEV opt-in. Leave false in production; releases are never copied between environments.
       MIDA_VISUAL_ASSETS_ENABLED: ${MIDA_VISUAL_ASSETS_ENABLED:-false}
       MIDA_PROVIDER: ${MIDA_PROVIDER}
@@ -206,6 +208,8 @@ services:
     command: php artisan schedule:work
     environment:
       # Same meeting worker contract as app; recovery/copies run here.
+      MIDA_CONVERSATION_RETENTION_DAYS: ${MIDA_CONVERSATION_RETENTION_DAYS:-90}
+      MIDA_RETENTION_PURGE_ENABLED: ${MIDA_RETENTION_PURGE_ENABLED:-false}
       MIDA_MEET_WORKER_URL: ${MIDA_MEET_WORKER_URL}
       MIDA_MEET_WORKER_TOKEN: ${MIDA_MEET_WORKER_TOKEN}
       # Migrações (LF-100121): quem migra é o contentor `app`. Este espera (com

@@ -133,7 +133,12 @@ return [
     ],
 
     'mida' => [
+        'email_context_enabled' => EnvDefault::get('MIDA_EMAIL_CONTEXT_ENABLED', false),
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
+        // Approved 90-day quarantine window; normal conversation scope is pending.
+        // Keep the effective purge off until scope approval and the first dry-run.
+        'retention_days' => EnvDefault::get('MIDA_CONVERSATION_RETENTION_DAYS', 90),
+        'retention_purge_enabled' => EnvDefault::get('MIDA_RETENTION_PURGE_ENABLED', false),
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
         'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),
         // When on, Mida knows her own origin story (created by Francisco with

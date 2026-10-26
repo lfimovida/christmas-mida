@@ -845,6 +845,12 @@ Route::middleware('auth')->group(function () {
         // os emails da caixa ligada (MailboxController; só os DELA).
         Route::get('/email', [\App\Http\Controllers\MailboxController::class, 'index'])
             ->name('process-email.inbox');
+        Route::post('/email/resumos-ia', [\App\Http\Controllers\EmailAiSummaryController::class, 'store'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:process-email-summarize'])
+            ->name('process-email.ai-summary');
+        Route::get('/email/resumos-ia/{summaryId}', [\App\Http\Controllers\EmailAiSummaryController::class, 'show'])
+            ->whereNumber('summaryId')
+            ->name('process-email.ai-summary-status');
         Route::post('/email/enviar', [\App\Http\Controllers\MailboxController::class, 'send'])
             ->middleware(['authz:assertCanUseMailbox', 'throttle:process-email-send'])
             ->name('process-email.send');

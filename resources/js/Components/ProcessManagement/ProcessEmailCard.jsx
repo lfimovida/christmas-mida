@@ -3,6 +3,7 @@ import axios from "axios";
 import { FaChevronDown, FaEnvelope, FaPaperclip, FaReply } from "react-icons/fa";
 import Modal from "@/Components/Modal";
 import { handleToast } from "@/Components/toast";
+import AiSummary from "@/Components/ProcessEmail/AiSummary";
 import {
     splitQuoted,
     parseRecipients,
@@ -91,7 +92,7 @@ export function AttachmentChip({ attachment, onSave }) {
     );
 }
 
-function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
+function EmailItem({ item, canReply, onReply, onSave, highlighted = false, aiEnabled = false }) {
     if (item.kind === "platform") {
         return (
             <div className="flex justify-end">
@@ -106,6 +107,7 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
                     </p>
                     {item.subject && <p className="text-sm font-semibold text-neutral-800 break-words">{item.subject}</p>}
                     {item.body && <p className="text-xs text-neutral-600 whitespace-pre-wrap break-words line-clamp-4">{item.body}</p>}
+                    {aiEnabled && !item.purged && <AiSummary payload={{ type: "single_email", source_type: "proposal_email_log", source_id: Number(String(item.id).replace(/^log-/, "")) }} label="Resumir com a MIDA" />}
                 </div>
             </div>
         );
@@ -151,6 +153,7 @@ function EmailItem({ item, canReply, onReply, onSave, highlighted = false }) {
                         </button>
                     )}
                 </div>
+                {aiEnabled && item.kind === "email" && !item.purged && <AiSummary payload={{ type: "single_email", source_type: item.source_type || "process_email", source_id: item.id }} label="Resumir com a MIDA" />}
             </div>
         </div>
     );
@@ -330,7 +333,7 @@ function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDone }) {
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
             {summary ? (
                 <>
-                    <p className="font-bold">Resumo do dia (IA){summary.stale ? " — há emails novos desde este resumo" : ""}</p>
+                    <p className="font-bold">Resumo do dia da MIDA{summary.stale ? " — há emails novos desde este resumo" : ""}</p>
                     <p className="mt-1 whitespace-pre-wrap">{summary.text}</p>
                 </>
             ) : null}
@@ -516,6 +519,7 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                                         canReply={canSend}
                                                         onReply={(it) => setComposer({ replyTo: it })}
                                                         onSave={(a) => setSaving(a)}
+                                                        aiEnabled={data.ai_enabled}
                                                     />
                                                 ))}
                                             </div>
