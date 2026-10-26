@@ -342,12 +342,12 @@ test('pageshow de um carregamento normal (persisted false) não pergunta nada', 
 
 test('fetchSessionUserId: GET sem cache ao endpoint, com a sessão', async () => {
     const calls = [];
-    const fetchImpl = async (url, init) => { calls.push({ url, init }); return { ok: true, json: async () => ({ authUserId: 7 }) }; };
+    const fetchImpl = async (url, init) => { calls.push({ url, init }); return { ok: true, json: async () => ({ sessionUserId: 7 }) }; };
     assert.equal(await fetchSessionUserId(fetchImpl), 7);
     assert.equal(calls[0].url, SESSION_USER_URL);
     assert.equal(calls[0].init.cache, 'no-store');
     assert.equal(calls[0].init.credentials, 'same-origin');
-    assert.equal(await fetchSessionUserId(async () => ({ ok: true, json: async () => ({ authUserId: null }) })), null);
+    assert.equal(await fetchSessionUserId(async () => ({ ok: true, json: async () => ({ sessionUserId: null }) })), null);
     await assert.rejects(fetchSessionUserId(async () => ({ ok: false, status: 500 })));
     await assert.rejects(fetchSessionUserId(async () => ({ ok: true, json: async () => ({}) })), 'resposta sem a chave não é «ninguém»');
 });

@@ -117,8 +117,8 @@ export async function fetchSessionUserId(fetchImpl = fetch) {
     });
     if (!response.ok) throw new Error(`sessão: HTTP ${response.status}`);
     const body = await response.json();
-    if (!body || typeof body !== 'object' || !('authUserId' in body)) throw new Error('sessão: resposta sem authUserId');
-    return body.authUserId ?? null;
+    if (!body || typeof body !== 'object' || !('sessionUserId' in body)) throw new Error('sessão: resposta sem sessionUserId');
+    return body.sessionUserId ?? null;
 }
 
 /**

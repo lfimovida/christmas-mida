@@ -71,7 +71,7 @@ class AuthenticatedSessionController extends Controller
     public function current(Request $request): JsonResponse
     {
         return response()
-            ->json(['authUserId' => $request->user()?->id])
+            ->json(['sessionUserId' => $request->user()?->id])
             ->header('Cache-Control', 'no-store, private');
     }
 }

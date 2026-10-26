@@ -129,12 +129,12 @@ class AuthenticatedPagesNoStoreTest extends TestCase
         $this->assertSame('/sessao/utilizador', route('session.user', absolute: false));
 
         $guest = $this->getJson(route('session.user'));
-        $guest->assertOk()->assertExactJson(['authUserId' => null]);
+        $guest->assertOk()->assertExactJson(['sessionUserId' => null]);
         $this->assertNoStore($guest);
 
         $user = User::factory()->create();
         $signedIn = $this->actingAs($user)->getJson(route('session.user'));
-        $signedIn->assertOk()->assertExactJson(['authUserId' => $user->id]);
+        $signedIn->assertOk()->assertExactJson(['sessionUserId' => $user->id]);
         $this->assertNoStore($signedIn);
     }
 
@@ -150,7 +150,7 @@ class AuthenticatedPagesNoStoreTest extends TestCase
 
         // Outro balde: quem tem sessão conta pelo id, não pelo IP dos visitantes.
         $user = User::factory()->create();
-        $this->actingAs($user)->getJson(route('session.user'))->assertOk()->assertExactJson(['authUserId' => $user->id]);
+        $this->actingAs($user)->getJson(route('session.user'))->assertOk()->assertExactJson(['sessionUserId' => $user->id]);
     }
 
     public function test_json_logout_ends_the_session_without_a_redirect(): void
