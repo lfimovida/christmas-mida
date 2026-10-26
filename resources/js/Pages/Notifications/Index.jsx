@@ -100,6 +100,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'support_ticket_reply': 'Nova Resposta num Ticket',
             'support_ticket_status': 'Estado do Ticket Alterado',
             'dynamic_financial_setting': 'Alteração de variável financeira',
+            'support_ticket_escalated': 'Ticket para Suporte Humano',
         };
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
@@ -164,6 +165,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return `Há uma nova resposta no ticket ${data.reference || ''}`.trim();
             case 'support_ticket_status':
                 return `O ticket ${data.reference || ''} passou a «${data.status_label || ''}»`;
+            case 'support_ticket_escalated':
+                return `O ticket ${data.reference || ''} necessita de análise pelo suporte humano`;
             case 'process_note_added': {
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
                 const author = data.author_name ? ` por ${data.author_name}` : '';
@@ -436,7 +439,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
             case 'support_ticket_created':
             case 'support_ticket_reply':
-            case 'support_ticket_status': {
+            case 'support_ticket_status':
+            case 'support_ticket_escalated': {
                 const ticketId = data.ticket_id || notification.data?.related_model_id;
                 router.visit(ticketId ? route('tickets.show', ticketId) : route('tickets.index'));
                 break;

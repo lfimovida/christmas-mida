@@ -1728,6 +1728,8 @@ class RgpdConsentWithdrawalService
         $ids = $tickets->pluck('id');
 
         SupportTicket::whereIn('id', $ids)->update([
+            'mida_suggestion' => null,
+            'mida_automation' => null,
             'title' => self::PURGED_PLACEHOLDER,
             'description' => self::PURGED_DESCRIPTION_NOTE,
             'page_url' => null,
@@ -1738,7 +1740,7 @@ class RgpdConsentWithdrawalService
 
         SupportTicketComment::whereIn('support_ticket_id', $ids)
             ->whereNotNull('body')
-            ->update(['body' => self::PURGED_PLACEHOLDER]);
+            ->update(['body' => self::PURGED_PLACEHOLDER, 'mida_provenance' => null]);
     }
 
     /**

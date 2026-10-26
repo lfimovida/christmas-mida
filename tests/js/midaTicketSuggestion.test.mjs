@@ -1,0 +1,80 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import { renderToStaticMarkup } from 'react-dom/server';
+import React from 'react';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { bundleDir } from './bundleDir.mjs';
+import { act, render } from './reactHarness.mjs';
+
+const root = fileURLToPath(new URL('../..', import.meta.url));
+const calls = [];
+let finish = null;
+
+async function load() {
+    const outfile = join(bundleDir('mida-ticket-suggestion-'), 'bundle.mjs');
+    const stubs = new Map([
+        ['@inertiajs/react', `import React from 'react'; export function useForm(initial) { const [data, setData] = React.useState(initial); const [processing, setProcessing] = React.useState(false); return { data, processing, errors: {}, transform(fn) { this._transform = fn; }, post(url, options) { globalThis.__midaCalls.push({ url, data: this._transform ? this._transform() : data, options }); setProcessing(true); globalThis.__midaFinish = () => { setProcessing(false); options.onFinish?.(); }; } }; }`],
+        ['@/Components/InputError', `export default ({message}) => message ? <p>{message}</p> : null;`],
+        ['@/Components/PrimaryButton', `export default (props) => <button {...props}>{props.children}</button>;`],
+        ['@/Components/toast', `export const toastFlash = () => {};`],
+    ]);
+    const plugin = { name: 'mida-ticket-stubs', setup(b) {
+        b.onResolve({ filter: /.*/ }, ({ path }) => stubs.has(path) ? ({ path, namespace: 'mida-ticket-stub' }) : undefined);
+        b.onLoad({ filter: /.*/, namespace: 'mida-ticket-stub' }, ({ path }) => ({ contents: stubs.get(path), loader: 'jsx' }));
+    } };
+    await build({ entryPoints: [join(root, 'resources/js/Components/Tickets/MidaTicketSuggestion.jsx')], outfile, bundle: true, format: 'esm', platform: 'node', jsx: 'automatic', external: ['react', 'react-dom/server', 'react/jsx-runtime'], logLevel: 'silent', plugins: [plugin] });
+    return (await import(pathToFileURL(outfile).href)).default;
+}
+
+const ticket = { id: 15, status: 'aberto', is_closed: false };
+const suggestion = {
+    status: 'suggested', created_at: '2026-10-15T12:00:00Z', generation_id: '11111111-1111-4111-8111-111111111111',
+    body: 'Pode **guardar** o rascunho e continuar mais tarde.\n\n- Continuar depois\n- Rever os dados\n\n[Manual](/manual/emitir-financiamento)',
+    evidence_quote: 'O manual permite guardar um rascunho.',
+    sources: [{ id: 1, title: 'Emitir Financiamento', url: '/manual/emitir-financiamento' }],
+};
+
+test('renders concise Markdown answer, separate source and collapsed safe excerpt', async () => {
+    const Component = await load();
+    const html = renderToStaticMarkup(React.createElement(Component, { ticket, suggestion }));
+    assert.match(html, /Pode <strong>guardar<\/strong> o rascunho/);
+    assert.match(html, /<strong>guardar<\/strong>/);
+    assert.match(html, /class="list-disc/);
+    assert.match(html, /Emitir Financiamento/);
+    assert.match(html, /<details(?:\s|>)/);
+    assert.match(html, /O manual permite guardar/);
+    assert.doesNotMatch(html, /<img|<script|javascript:|onerror/);
+});
+
+test('filters unsafe and non-authorized links, including malicious source URLs', async () => {
+    const Component = await load();
+    const malicious = { ...suggestion, body: '[safe](/manual/emitir-financiamento) [nested](/manual/a/b) [internal](/admin) [evil](https://evil.test) [proto](//evil.test) [js](javascript:alert(1)) ![x](/manual/x.png) <script>alert(1)</script><iframe src="//evil.test" onload="alert(1)"></iframe><img src="x" onerror="alert(1)">', sources: [{ id: 2, title: 'Valid', url: '/manual/emitir-financiamento' }, { id: 3, title: 'Evil', url: 'javascript:alert(1)' }] };
+    const html = renderToStaticMarkup(React.createElement(Component, { ticket, suggestion: malicious }));
+    assert.match(html, /href="\/manual\/emitir-financiamento"/);
+    assert.doesNotMatch(html, /href="javascript:/);
+    assert.doesNotMatch(html, /href="https:\/\/evil/);
+    assert.doesNotMatch(html, /<img/);
+});
+
+test('coalesces same-tick clicks and sends a fresh token for deliberate reanalysis', async () => {
+    const Component = await load();
+    globalThis.route = (name, id) => `/tickets/${id}/${name}`;
+    calls.length = 0; finish = null; globalThis.__midaCalls = calls;
+    const tree = render(React.createElement(Component, { ticket, suggestion: null }));
+    const button = tree.children.flatMap((node) => node.children || []).find((node) => node.type === 'form')?.children.find((node) => node.type === 'button');
+    assert.ok(button);
+    act(() => { button.props.onClick?.({ preventDefault() {} }); });
+    act(() => { button.props.onClick?.({ preventDefault() {} }); });
+    assert.equal(calls.length, 0, 'button click is handled by form submit');
+    const form = tree.children.find((node) => node.type === 'section').children.find((node) => node.type === 'form');
+    act(() => { form.props.onSubmit({ preventDefault() {} }); form.props.onSubmit({ preventDefault() {} }); });
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].data, { expected_generation: null });
+    act(() => globalThis.__midaFinish?.());
+    const second = render(React.createElement(Component, { ticket, suggestion }));
+    const secondForm = second.children.find((node) => node.type === 'section').children.find((node) => node.type === 'form');
+    act(() => secondForm.props.onSubmit({ preventDefault() {} }));
+    assert.deepEqual(calls.at(-1).data, { expected_generation: suggestion.generation_id });
+});

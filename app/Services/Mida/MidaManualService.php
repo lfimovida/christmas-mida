@@ -132,11 +132,12 @@ class MidaManualService
     /**
      * Return the top-k most relevant manual passages for a query, restricted to
      * articles the user may see (general, or sharing one of $userRoleNames).
+     * Tickets opt into exceptions to distinguish an outage from missing documentation.
      *
      * @param  list<string>  $userRoleNames  Spatie role names of the asking user.
      * @return list<array{title: string, slug: string, content: string, score: float, citation: string}>
      */
-    public function search(string $query, array $userRoleNames = [], ?int $topK = null, ?float $minScore = null): array
+    public function search(string $query, array $userRoleNames = [], ?int $topK = null, ?float $minScore = null, bool $throwOnFailure = false): array
     {
         $query = trim($query);
         if ($query === '' || ! $this->enabled()) {
@@ -145,24 +146,8 @@ class MidaManualService
 
         $topK = $topK ?? (int) config('services.mida.manual.top_k', 4);
         $minScore = $minScore ?? (float) config('services.mida.manual.min_score', 0.25);
-
-        try {
-            $queryVector = $this->embedder->embedOne($query);
-        } catch (Throwable $e) {
-            return [];
-        }
-
-        if ($queryVector === []) {
-            return [];
-        }
-        $queryNorm = $this->norm($queryVector);
-        if ($queryNorm == 0.0) {
-            return [];
-        }
-
         $roleNames = array_values(array_filter($userRoleNames));
-
-        return ManualArticleChunk::with('article.roles')
+        $chunks = ManualArticleChunk::with('article.roles')
             ->whereNotNull('embedding')
             // Defence in depth: never surface a chunk whose article has since
             // been unpublished or excluded (stale rows from before Mida off).
@@ -175,12 +160,35 @@ class MidaManualService
                 if (! $article) {
                     return false;
                 }
-                if ($article->is_general) {
+                if ($article->is_general || array_intersect(ManualArticle::PRIVILEGED_ROLES, $roleNames) !== []) {
                     return true;
                 }
 
                 return array_intersect($article->roles->pluck('name')->all(), $roleNames) !== [];
-            })
+            });
+        if ($chunks->isEmpty()) {
+            return [];
+        }
+
+        try {
+            $queryVector = $this->embedder->embedOne($query);
+        } catch (Throwable $e) {
+            if ($throwOnFailure) {
+                throw $e;
+            }
+
+            return [];
+        }
+
+        if ($queryVector === []) {
+            return [];
+        }
+        $queryNorm = $this->norm($queryVector);
+        if ($queryNorm == 0.0) {
+            return [];
+        }
+
+        return $chunks
             ->map(function (ManualArticleChunk $chunk) use ($queryVector, $queryNorm) {
                 $article = $chunk->article;
                 $score = $this->cosine($queryVector, $queryNorm, $chunk->embedding ?? []);

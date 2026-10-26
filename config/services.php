@@ -141,6 +141,9 @@ return [
         // Keep the effective purge off until scope approval and the first dry-run.
         'retention_days' => EnvDefault::get('MIDA_CONVERSATION_RETENTION_DAYS', 90),
         'retention_purge_enabled' => EnvDefault::get('MIDA_RETENTION_PURGE_ENABLED', false),
+        // LF-100457: manual generation by existing ticket managers; never automatic sending.
+        'ticket_drafts_enabled' => EnvDefault::get('MIDA_TICKET_DRAFTS_ENABLED', false),
+
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
         'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),
         // When on, Mida knows her own origin story (created by Francisco with

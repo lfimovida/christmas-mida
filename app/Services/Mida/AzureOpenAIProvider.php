@@ -86,6 +86,8 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      *                                           (até 30 páginas) demora mais do que um minuto a responder.
      * @param  Closure(float): void|null  $sleeper  Espera em segundos; os testes
      *                                              injetam um que só regista, para não dormirem de verdade.
+     * @param bool $responseFormatFallback Disable retry without JSON format for bounded ticket analyses.
+
      */
     public function __construct(
         private readonly ?int $maxTokens = null,
@@ -95,6 +97,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         private readonly ?array $responseFormat = null,
         ?Closure $sleeper = null,
         private readonly ?int $requestTimeoutSeconds = null,
+        private readonly bool $responseFormatFallback = true,
     ) {
         $this->sleeper = $sleeper ?? static function (float $seconds): void {
             usleep((int) round(max(0.0, $seconds) * 1_000_000));
@@ -214,7 +217,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
 
             // An error body on a streaming request is a normal JSON body; the
             // stream never started, so reading it whole is safe.
-            if ($response->status() === 400 && isset($payload['response_format']) && self::rejectsResponseFormat($response)) {
+            if ($this->responseFormatFallback && $response->status() === 400 && isset($payload['response_format']) && self::rejectsResponseFormat($response)) {
                 Log::warning('Azure OpenAI deployment rejected response_format — retrying once without it', [
                     'deployment' => $azure['deployment'],
                 ]);
