@@ -27,7 +27,7 @@ class BankRemindersEscalationMail extends Mailable
     public function __construct(
         public string $mode, // 'check' | 'stopped'
         public string $processNumber,
-        public int $processId,
+        public string $processId,
         public array $outstandingBanks,
         public int $daysSent,
     ) {}
