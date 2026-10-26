@@ -304,6 +304,11 @@ class LeadPoolTest extends TestCase
         $this->poolLead(['name' => 'Recuperada microsite', 'source' => 'microsite', 'pool_state' => 'resgatada', 'resgatada_at' => now()]);
         // No centro mas não resgatada nem do Centro LF: fica na sua origem.
         $this->poolLead(['name' => 'Microsite no centro', 'source' => 'microsite']);
+        // Resgatada de microsite que voltou a ser apanhada (por este consultor,
+        // para ele a ver): já não está no centro, por isso não entra no
+        // separador nem no número dele. É o availableInPool() que a tira.
+        $this->poolLead(['name' => 'Resgatada reapanhada', 'source' => 'microsite', 'pool_state' => 'distributed',
+            'assigned_consultant_id' => $consultant->id, 'resgatada_at' => now()]);
 
         $expected = ['Ativa', 'Recuperada', 'Recuperada microsite'];
         $names = fn ($leads) => collect($leads)->pluck('name')->sort()->values()->all();
