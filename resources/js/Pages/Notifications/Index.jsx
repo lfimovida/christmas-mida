@@ -464,7 +464,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'new_funding_proposal': {
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }));
+                    router.visit(route('process.detail.by-id', { id: processId }));
                 } else {
                     router.visit(route('processes'));
                 }
@@ -508,7 +508,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 // Navigate to the specific process if we have the ID
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }));
+                    router.visit(route('process.detail.by-id', { id: processId }));
                 } else {
                     router.visit(route('processes'));
                 }
@@ -519,7 +519,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 // LF-1462: directo à conversa, não ao topo do processo.
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }) + '#conversa-whatsapp');
+                    router.visit(route('process.detail.by-id', { id: processId }) + '#conversa-whatsapp');
                 } else {
                     router.visit(route('processes'));
                 }
@@ -634,6 +634,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
     // Separate unread and read notifications for better visual organization
     const unreadNotifications = notifications.data?.filter(n => !n.read_at) || [];
     const readNotifications = notifications.data?.filter(n => n.read_at) || [];
+    // LF-100354 — a 1.ª notificação mostrada (as por ler vêm primeiro) não pode
+    // ficar por baixo do aviso de cookies em repouso (CookieConsentBanner).
+    const firstShownId = (unreadNotifications[0] ?? readNotifications[0])?.id;
     const hasBothTypes = unreadNotifications.length > 0 && readNotifications.length > 0;
 
     return (
@@ -688,6 +691,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                         <div
                                             key={notification.id}
                                             id={`notification-${notification.id}`}
+                                            data-lf-keep-above-cookies={notification.id === firstShownId ? '' : undefined}
                                             onClick={() => handleNotificationClick(notification)}
                                             className={`p-6 transition-all duration-200 cursor-pointer border-l-4 ${
                                                 notification.id === highlightId ? 'ring-2 ring-inset ring-primary ' : ''
@@ -750,6 +754,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                         <div
                                             key={notification.id}
                                             id={`notification-${notification.id}`}
+                                            data-lf-keep-above-cookies={notification.id === firstShownId ? '' : undefined}
                                             onClick={() => handleNotificationClick(notification)}
                                             className={`p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-neutral-50 hover:border-neutral-100${
                                                 notification.id === highlightId ? ' ring-2 ring-inset ring-primary' : ''

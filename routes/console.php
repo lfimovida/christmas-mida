@@ -152,6 +152,16 @@ Schedule::command('academy:purge-contract-id-documents')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-319 — retenção do currículo do formulário público de recrutamento: o de
+// candidatos não inscritos é apagado ao fim de ACADEMY_CANDIDATE_CV_RETENTION_DAYS
+// dias (180 por defeito). Antes da primeira corrida: `php artisan
+// academy:purge-candidate-cvs --dry-run`.
+Schedule::command('academy:purge-candidate-cvs')
+    ->dailyAt('07:25')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // LF-16 — arranque automático das turmas: uma turma "Agendada" passa a "Em
 // Curso" na data de início. Sem isto, a turma ficava presa em "Agendada" mesmo
 // depois de a data de início passar, e o acesso/entrega dos testes na área do
@@ -283,6 +293,26 @@ Schedule::command('mida:sync-impic --limit=5')
 // passagem diária apaga os que têm mais de 24 h e nenhuma FINE submetida usa.
 Schedule::command('fines:purge-abandoned')
     ->dailyAt('06:50')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
+// Ficheiros temporários dos assistentes de criação (LF-100376): o CC dos
+// titulares e o «Documento Importante» ficam em temp/ com o caminho só na
+// sessão; um assistente abandonado deixava-os no disco para sempre. Esta
+// passagem diária apaga os que têm mais de 24 h (ou mais do que a sessão).
+Schedule::command('proposals:purge-abandoned-uploads')
+    ->dailyAt('06:55')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
+// LF-1404 — retenção do histórico do simulador de crédito interno
+// (internal_credit_simulations). Desligado enquanto
+// CREDIT_SIM_INTERNAL_RETENTION_MONTHS não tiver prazo (LF-100135): corre e não
+// apaga nada. Ver PurgeInternalCreditSimulations e RgpdRetentionInventoryTest.
+Schedule::command('credit-simulator:purge-internal-history')
+    ->dailyAt('06:30')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();

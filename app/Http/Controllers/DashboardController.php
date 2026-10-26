@@ -769,35 +769,15 @@ class DashboardController extends Controller
      * the Leads CRM still shows them every lead. The CRM is not governed by
      * that setting; the gap is recorded on the PR as an open decision.
      */
-    private function leadsScopeIds(User $user, string $role): ?array
+    private function leadsScopeIds(User $user): ?array
     {
-        $companyWideRoles = [
-            'CEO',
-            'AdministrativeCoordinator',
-            'Coordinator',
-            'NationalCoordinator',
-            'OperationsDirector',
-            'FinancialDirector',
-            'MarketingDirector',
-            'CreditManager',
-        ];
+        // LF-100503 — a regra é a do Centro de Leads (Lead::visibleScopeIds,
+        // pela união dos papéis), não uma cópia que lia só o primeiro papel.
+        $scopeIds = Lead::visibleScopeIds($user);
 
-        if (in_array($role, $companyWideRoles, true)) {
-            // null for every company-wide role except a Diretor de Operações
-            // restricted to their own structure (LF-1380).
-            return $this->structureScopeIds($user);
-        }
-
-        if (in_array($role, ['Consultant', 'Trainee', 'RealEstateAgent'], true)) {
-            return [$user->id];
-        }
-
-        return $user->getAllSubordinates()
-            ->pluck('id')
-            ->push($user->id)
-            ->unique()
-            ->values()
-            ->all();
+        // null for every company-wide role except a Diretor de Operações
+        // restricted to their own structure (LF-1380).
+        return $scopeIds === null ? $this->structureScopeIds($user) : $scopeIds;
     }
 
     /** Portuguese label for a lead interest (mirrors LeadController). */
@@ -898,7 +878,7 @@ class DashboardController extends Controller
         // leadsScopeIds() (same visibility as the Leads CRM board/report). Every
         // count below goes through $leads() so the scope, interest filter and
         // period can never be forgotten on one of them.
-        $scopeIds = $this->leadsScopeIds($user, $user_role);
+        $scopeIds = $this->leadsScopeIds($user);
 
         // Interest filter maps to the lead's `interest`
         // (seguro / financiamento / imobiliário). Empty = all interests.
@@ -1346,6 +1326,9 @@ class DashboardController extends Controller
         return User::whereIn('id', $this->structure()->directReportIds($user->id))
             ->with('roles')
             ->orderBy('name')
+            // LF-100287 — desempate por id: duas pessoas com o mesmo nome não
+            // têm ordem definida, e members/roots/scope_ids seguem esta.
+            ->orderBy('id')
             ->get();
     }
 
@@ -1443,6 +1426,9 @@ class DashboardController extends Controller
             ->whereHas('roles', fn ($q) => $q->where('name', $role))
             ->with('roles')
             ->orderBy('name')
+            // LF-100287 — desempate por id: duas pessoas com o mesmo nome não
+            // têm ordem definida, e members/roots/scope_ids seguem esta.
+            ->orderBy('id')
             ->get();
     }
 
@@ -1479,6 +1465,9 @@ class DashboardController extends Controller
         return User::whereHas('roles', fn ($q) => $q->where('name', $role))
             ->with('roles')
             ->orderBy('name')
+            // LF-100287 — desempate por id: duas pessoas com o mesmo nome não
+            // têm ordem definida, e members/roots/scope_ids seguem esta.
+            ->orderBy('id')
             ->get();
     }
 
@@ -1525,20 +1514,28 @@ class DashboardController extends Controller
      */
     public static function readsWholeNetwork(?User $user): bool
     {
-        $role = str_replace(' ', '', $user?->getRoleNames()->first() ?? '');
+        // LF-100503 — pela união dos papéis, não pelo primeiro (a mesma regra
+        // encaixada de Lead::visibleScopeIds): um papel da rede chega; senão
+        // decide a definição de cada papel governado que o utilizador tenha.
+        $roles = self::roleNames($user);
 
-        if (in_array($role, self::NETWORK_WIDE_ROLES, true)) {
+        if ($roles->intersect(self::NETWORK_WIDE_ROLES)->isNotEmpty()) {
             return true;
         }
 
         // LF-1380 — para o Diretor de Operações quem decide é a definição de
         // backoffice (VisibilityScope), pela definição DO PAPEL do dashboard,
         // como team() faz para o DE/DDJ. Por omissão `rede_inteira`.
-        if (in_array($role, self::SCOPE_GOVERNED_NETWORK_ROLES, true)) {
-            return VisibilityScope::settingFor($role) === VisibilityScope::WHOLE_NETWORK;
-        }
+        return $roles->intersect(self::SCOPE_GOVERNED_NETWORK_ROLES)
+            ->contains(fn ($role) => VisibilityScope::settingFor($role) === VisibilityScope::WHOLE_NETWORK);
+    }
 
-        return false;
+    /** Os papéis do utilizador, sem espaços (como os nomes das páginas). */
+    private static function roleNames(?User $user): \Illuminate\Support\Collection
+    {
+        return ($user?->getRoleNames() ?? collect())
+            ->map(fn ($role) => str_replace(' ', '', (string) $role))
+            ->values();
     }
 
     /**
@@ -1573,9 +1570,11 @@ class DashboardController extends Controller
      */
     private function structureScopeIds(User $user): ?array
     {
-        $role = str_replace(' ', '', $user->getRoleNames()->first() ?? '');
-
-        if (! in_array($role, self::SCOPE_GOVERNED_NETWORK_ROLES, true) || self::readsWholeNetwork($user)) {
+        // LF-100503 — qualquer papel governado conta, não só o primeiro: um
+        // [Consultor + Diretor de Operações em `propria_estrutura`] ficava sem
+        // limite e o separador Leads mostrava-lhe a empresa toda.
+        if (self::roleNames($user)->intersect(self::SCOPE_GOVERNED_NETWORK_ROLES)->isEmpty()
+            || self::readsWholeNetwork($user)) {
             return null;
         }
 
