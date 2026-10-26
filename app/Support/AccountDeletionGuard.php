@@ -89,6 +89,9 @@ final class AccountDeletionGuard
         'academy_video_questions.user_id' => 'perguntas da própria pessoa nos vídeos (e as respostas a elas)',
         'document_user.user_id' => 'partilha de documentos com a pessoa (o documento fica)',
         'feature_visits.user_id' => 'telemetria de uso',
+        // LF-1404: o resumo das simulações de crédito que a própria pessoa
+        // fez no simulador interno (sem dados do cliente; sem filhos).
+        'internal_credit_simulations.user_id' => 'resumo das simulações de crédito internas da própria pessoa',
         'mida_conversations.user_id' => 'conversas da própria pessoa com a Mida',
         'mida_memories.user_id' => 'memórias da Mida sobre a própria pessoa',
         'notification_preferences.user_id' => 'preferências da própria pessoa',

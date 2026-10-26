@@ -12338,7 +12338,15 @@ class ProcessManagementController extends Controller
 
         try {
             $service = app(\App\Services\Fine\FineExtractionService::class);
-            $result = $service->extractFromPdf(Storage::disk(self::FINE_DISK)->path($storedPath));
+            // LF-100212 — o montante pedido (o mesmo que semeia «Valor do
+            // empréstimo» no mapa): um montante da FINE muito diferente deixa uma nota.
+            $funding = $proposal->proposalDetails instanceof FundingProposal ? $proposal->proposalDetails : null;
+            // Um loan_capital 0 é «não preenchido», não um pedido de 0 €.
+            $result = $service->extractFromPdf(Storage::disk(self::FINE_DISK)->path($storedPath), [
+                'loan_amount' => (float) ($funding?->loan_capital ?? 0) > 0 ? $funding->loan_capital : $funding?->requested_capital,
+                // Os intervalos plausíveis dependem do tipo de crédito.
+                'financing_type' => $funding?->financing_type,
+            ]);
 
             // The client can withdraw consent while the model is still reading
             // the PDF (LF-100183). The purge then clears this row and stamps

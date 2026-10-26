@@ -30,6 +30,9 @@ class InsuranceEmissionIdentityDocumentLinkTest extends TestCase
 
     private User $consultant;
 
+    /** This session's temp folder owner (CCDocumentController, LF-100554). */
+    private const OWNER = 'lf100218ownerAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -85,7 +88,9 @@ class InsuranceEmissionIdentityDocumentLinkTest extends TestCase
         $docs = [];
         foreach ($titulars as [$type, $index]) {
             foreach (['front', 'back'] as $side) {
-                $path = "temp/cc/{$type}_{$index}_{$side}.jpg";
+                // Where CCDocumentController writes this session's uploads: since
+                // LF-100554 (#743) only a file in the session's own folder counts.
+                $path = 'temp/identity-documents/'.self::OWNER."/{$type}_{$index}_{$side}.jpg";
                 Storage::disk('local')->put($path, "{$type}-{$index}-{$side}");
                 $docs["{$type}_{$index}_cc_{$side}"] = [
                     'temp_path' => $path,
@@ -119,8 +124,18 @@ class InsuranceEmissionIdentityDocumentLinkTest extends TestCase
             ],
         ];
 
+        // LF-100554 (#743): each upload records the person it was for; the
+        // submit reconciles the files against the people before filing them.
+        foreach ($ccDocuments as &$doc) {
+            $step = \App\Http\Controllers\CCDocumentController::insuranceTitularStep($doc['titular_type'], $doc['titular_index'], $steps);
+            $doc['titular_step'] = $step;
+            $doc['titular_fingerprint'] = \App\Http\Controllers\CCDocumentController::insuranceTitularToken($step, $steps[$step]);
+            $doc['titular_name'] = $steps[$step]['name'];
+        }
+        unset($doc);
+
         $this->actingAs($this->consultant)
-            ->withSession(['proposal' => [
+            ->withSession(['emission_temp_owner' => self::OWNER, 'proposal' => [
                 'steps' => $steps,
                 'cc_documents' => $ccDocuments,
                 'current_route' => 'proposal.insurance-cc-upload',
