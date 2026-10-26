@@ -470,7 +470,17 @@ export default function Index({
                                         </td>
                                         <td className="px-4 py-3 text-neutral-700">{lead.phone || lead.email || "—"}</td>
                                         <td className="px-4 py-3">{lead.interest_label}</td>
-                                        <td className="px-4 py-3 text-neutral-700">{lead.source_label}</td>
+                                        <td className="px-4 py-3 text-neutral-700">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span>{lead.source_label}</span>
+                                                {/* LF-100481 — explains why a lead from another origin sits in the Centro LF tab. */}
+                                                {lead.is_resgatada && (
+                                                    <span className="text-xs uppercase font-bold bg-yellow-100 text-yellow-800 rounded-full px-2 py-0.5">
+                                                        Resgatada
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
                                         <td className="px-4 py-3">
                                             <span className={`text-xs font-semibold rounded-full px-2 py-1 border ${STATUS_COLORS[lead.status]}`}>
                                                 {lead.status_label}
