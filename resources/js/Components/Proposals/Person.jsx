@@ -73,7 +73,10 @@ const Person = forwardRef(function Person({
                 ? ""
                 : stepData.resides_in_portugal,
         residence_country: stepData?.residence_country || "",
-        add_new_insured_person: null,
+        // LF-100561 — the stored answer, so returning to the step shows it.
+        add_new_insured_person: typeof stepData?.add_new_insured_person === "boolean"
+            ? stepData.add_new_insured_person
+            : null,
     });
 
     // Whether the user has manually picked the entity type. Once true, the NIF
