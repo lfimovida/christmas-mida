@@ -15,6 +15,13 @@ class Lead extends Model
     public const STATUSES = ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido'];
 
     /**
+     * LF-100376: a frase da recusa quando a lead (ou o pedido do site
+     * imobiliário que a trouxe) é de um processo «Recusado RGPD» — a retirada
+     * já a expurgou (RgpdConsentWithdrawalService::anonymiseOriginatingLeads).
+     */
+    public const RGPD_WITHDRAWN_EDIT_REFUSAL = 'O titular retirou o consentimento RGPD (Recusado RGPD): os dados desta lead foram expurgados e já não podem ser editados.';
+
+    /**
      * Estados FECHADOS do pipeline: a lead deixou de ser trabalhada (ganha ou
      * perdida). É o mesmo par que o teto de leads ativas já descontava
      * (activePoolLeadCount); a LF-1137 (decisão do André, 05/09, tarde) usa-o
@@ -351,6 +358,31 @@ class Lead extends Model
     public function proposal()
     {
         return $this->belongsTo(Proposal::class, 'proposal_id');
+    }
+
+    /**
+     * LF-100376: algum destes processos está numa etapa trancada pela retirada
+     * de consentimento (Proposal::WRITE_LOCKED_STAGES)? Com `$lock`, lê a etapa
+     * debaixo do mesmo bloqueio da linha do processo que a retirada usa
+     * (lockForUpdate, dentro da transação de quem chama): uma edição que corra
+     * ao lado da retirada ou vê a etapa nova, ou grava antes de o expurgo a
+     * apagar.
+     *
+     * @param iterable<int|null> $proposalIds
+     */
+    public static function anyProcessRgpdLocked(iterable $proposalIds, bool $lock = false): bool
+    {
+        $ids = collect($proposalIds)->filter()->map(fn ($id) => (int) $id)->unique()->values();
+        if ($ids->isEmpty()) {
+            return false;
+        }
+
+        $query = Proposal::whereIn('id', $ids->all());
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->pluck('stage')->contains(fn ($stage) => in_array($stage, Proposal::WRITE_LOCKED_STAGES, true));
     }
 
     /** LF-100249 — public insurance simulations that created or updated this lead. */

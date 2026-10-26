@@ -306,6 +306,11 @@ class ProposalEmissionController extends Controller
         // act on the temp_path they find there. Files are uploaded again.
         unset($draftData['cc_documents'], $draftData['important_document']);
         $draftData = self::withoutTempPaths($draftData);
+        // LF-100376: o rascunho guarda o caminho dos ficheiros temporários (CC,
+        // documento importante), mas o proposals:purge-abandoned-uploads apaga-os
+        // ao fim de 24 h. Uma entrada sem ficheiro sai da sessão, para o passo de
+        // upload voltar a pedi-la em vez de a emissão seguir sem ela.
+        $draftData = \App\Support\WizardTempUpload::withoutMissingFiles($draftData);
 
         // Restore proposal session
         session()->put('proposal', $draftData);

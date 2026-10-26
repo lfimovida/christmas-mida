@@ -847,6 +847,9 @@ class InsuranceProposalEmissionController extends Controller
         // seeing them after navigating Anterior → Seguinte or after a failed
         // submit. Files live in $proposal['cc_documents'] keyed by
         // "{type}_{index}_{document_type}_{side}".
+        // LF-100376: só o que a emissão vai contar (o ficheiro ainda existe) —
+        // a página não pode mostrar como carregado um CC que a limpeza já apagou.
+        $proposal = \App\Support\WizardTempUpload::withoutMissingFiles($proposal);
         $sessionDocs = $proposal['cc_documents'] ?? [];
         foreach ($titulars as &$titular) {
             $base = "{$titular['type']}_{$titular['index']}_{$titular['identity_document_type']}";
@@ -1124,7 +1127,8 @@ class InsuranceProposalEmissionController extends Controller
 
     private function findMissingInsuranceCCDocuments(array $proposal): array
     {
-        $ccDocuments = $proposal['cc_documents'] ?? [];
+        // LF-100376: conta o ficheiro, não só a chave (ver WizardTempUpload).
+        $ccDocuments = \App\Support\WizardTempUpload::usableCcDocuments($proposal['cc_documents'] ?? []);
         $titulars = $this->insuranceIdentityTitulars($proposal['steps'] ?? []);
 
         $missingDocs = [];

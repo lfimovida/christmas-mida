@@ -85,7 +85,9 @@ class InsuranceEmissionIdentityDocumentLinkTest extends TestCase
         $docs = [];
         foreach ($titulars as [$type, $index]) {
             foreach (['front', 'back'] as $side) {
-                $path = "temp/cc/{$type}_{$index}_{$side}.jpg";
+                // The folder CCDocumentController writes to: #747 and #729 only
+                // accept wizard uploads from there.
+                $path = "temp/identity-documents/{$type}_{$index}_{$side}.jpg";
                 Storage::disk('local')->put($path, "{$type}-{$index}-{$side}");
                 $docs["{$type}_{$index}_cc_{$side}"] = [
                     'temp_path' => $path,

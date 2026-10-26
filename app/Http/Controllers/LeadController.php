@@ -653,6 +653,17 @@ class LeadController extends Controller
         $role = $this->currentRole($user);
         $lead = $this->findOwnedLead((int) $id, $user, $role);
 
+        // LF-100376: a lead de um processo «Recusado RGPD» foi expurgada pela
+        // retirada (RgpdConsentWithdrawalService::anonymiseOriginatingLeads).
+        // Editá-la voltava a escrever o nome, o email e o telefone da pessoa que
+        // pediu para ser esquecida — e o dedupe da captura voltava a colar-lhe a
+        // próxima lead. Mesma tranca do processo (canEditProposal). As notas
+        // internas (addNote) continuam, como no processo (LF-100472).
+        // Relida debaixo do bloqueio antes de gravar (abaixo).
+        if (Lead::anyProcessRgpdLocked([$lead->proposal_id])) {
+            abort(403, Lead::RGPD_WITHDRAWN_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
+        }
+
         $request->merge(['email' => $request->email ? Str::lower($request->email) : null]);
 
         $validated = $request->validate([
@@ -685,7 +696,15 @@ class LeadController extends Controller
             $lead->last_contacted_at = now();
         }
 
-        $lead->save();
+        // A etapa relida debaixo do bloqueio da linha do processo, o mesmo que a
+        // retirada toma: uma retirada a meio desta edição não a deixa gravar
+        // por cima do expurgo.
+        DB::transaction(function () use ($lead) {
+            if (Lead::anyProcessRgpdLocked([$lead->proposal_id], lock: true)) {
+                abort(403, Lead::RGPD_WITHDRAWN_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
+            }
+            $lead->save();
+        });
 
         if ($previousStatus !== $lead->status) {
             $this->logStatusChange($lead, $user, $previousStatus, $lead->status);
