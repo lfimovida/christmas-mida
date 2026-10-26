@@ -371,6 +371,7 @@ class InsuranceEmissionCcToggleChangeTest extends TestCase
                 'titular_index' => 0,
                 'document_type' => 'cc',
                 'side' => 'front',
+                'titular_token' => CCDocumentController::insuranceTitularToken('proposal.first-insured-person', $this->steps(false)['proposal.first-insured-person']),
             ])->assertOk();
 
             Storage::disk('local')->assertExists('private/proposals/x.pdf');
@@ -483,5 +484,43 @@ class InsuranceEmissionCcToggleChangeTest extends TestCase
             'side' => 'front',
         ])->assertStatus(409);
         $this->assertSame([], $this->tempFiles());
+    }
+
+    /**
+     * LF-100561 — the same stale page, «Remover ficheiro» on Tiago's card:
+     * policyholder/0 is Diana now, so the delete must not remove her file.
+     */
+    public function test_a_delete_from_a_page_left_open_while_the_people_changed_is_refused(): void
+    {
+        $this->startWizard(false);
+        $tiagosToken = $this->pageToken('policyholder', 0);
+        $this->upload('insured_person', 0, 'diana');
+
+        // Another tab turns the option on; its CC page files Diana's CC as policyholder/0.
+        $this->answerToggle(true);
+        $dianasToken = $this->pageToken('policyholder', 0);
+        $dianasFront = session('proposal')['cc_documents']['policyholder_0_cc_front']['temp_path'];
+
+        $delete = fn (?string $token) => $this->delete(route('proposal.delete-cc'), array_filter([
+            'titular_type' => 'policyholder',
+            'titular_index' => 0,
+            'document_type' => 'cc',
+            'side' => 'front',
+            'titular_token' => $token,
+        ], fn ($value) => $value !== null));
+
+        foreach ([$tiagosToken, null] as $staleToken) {
+            $delete($staleToken)->assertStatus(409)->assertJson([
+                'success' => false,
+                'message' => 'A página está desatualizada: as pessoas da proposta mudaram. Recarregue a página e carregue o documento de novo.',
+            ]);
+            $this->assertArrayHasKey('policyholder_0_cc_front', session('proposal')['cc_documents']);
+            Storage::disk('local')->assertExists($dianasFront);
+        }
+
+        // The page that shows Diana removes it.
+        $delete($dianasToken)->assertOk()->assertJson(['success' => true]);
+        $this->assertArrayNotHasKey('policyholder_0_cc_front', session('proposal')['cc_documents']);
+        Storage::disk('local')->assertMissing($dianasFront);
     }
 }

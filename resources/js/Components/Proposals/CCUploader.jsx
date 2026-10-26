@@ -325,6 +325,8 @@ export default function CCUploader({
                             titular_index: titularIndex,
                             document_type: documentType,
                             side: 'front',
+                            // LF-100561 — who the page showed; a stale page is refused.
+                            ...(titularToken ? { titular_token: titularToken } : {}),
                         },
                         preserveScroll: true,
                         preserveState: true,
@@ -376,6 +378,8 @@ export default function CCUploader({
                             titular_index: titularIndex,
                             document_type: documentType,
                             side: 'back',
+                            // LF-100561 — who the page showed; a stale page is refused.
+                            ...(titularToken ? { titular_token: titularToken } : {}),
                         },
                         preserveScroll: true,
                         preserveState: true,
@@ -424,6 +428,8 @@ export default function CCUploader({
                             titular_index: titularIndex,
                             document_type: documentType,
                             side: 'single',
+                            // LF-100561 — who the page showed; a stale page is refused.
+                            ...(titularToken ? { titular_token: titularToken } : {}),
                         },
                         preserveScroll: true,
                         preserveState: true,
