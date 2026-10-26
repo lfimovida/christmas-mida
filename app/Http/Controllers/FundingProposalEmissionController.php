@@ -462,7 +462,7 @@ class FundingProposalEmissionController extends Controller
                             'proposal_number' => $proposalDB->number,
                             'client_name' => $firstHolderName,
                             'submitted_by_name' => $proposalDB->creator?->name,
-                            'detail_url' => url("/processos/detalhe/{$proposalDB->id}"),
+                            'detail_url' => url("/processos/detalhe/{$proposalDB->detailKey()}"),
                         ],
                         $proposalDB->fresh(),
                         null,
@@ -725,8 +725,9 @@ class FundingProposalEmissionController extends Controller
                 }
 
                 // Get file from temp storage
-                $tempPath = $ccData['temp_path'];
-                if (!Storage::disk('local')->exists($tempPath)) {
+                $tempPath = $ccData['temp_path'] ?? null;
+                if (!CCDocumentController::isSafeTempPath($tempPath, CCDocumentController::CC_TEMP_DIR, 'funding-submit')
+                    || !Storage::disk('local')->exists($tempPath)) {
                     continue; // Skip if file not found
                 }
 

@@ -1016,7 +1016,7 @@ class LeadController extends Controller
 
         // Already converted → reopen the existing proposal instead of duplicating.
         if ($lead->proposal_id) {
-            return redirect()->route('process.detail', $lead->proposal_id)
+            return redirect()->route('process.detail', \App\Models\Proposal::find($lead->proposal_id)?->detailKey() ?? $lead->proposal_id)
                 ->with('success', 'Esta lead já tem uma proposta associada.');
         }
 
@@ -1171,7 +1171,7 @@ class LeadController extends Controller
                     'proposal_number' => $proposal->number,
                     'client_name' => $lead->name,
                     'submitted_by_name' => $user->name,
-                    'detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                    'detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ], $proposal->fresh(), null, $user->id);
             } catch (\Throwable $e) {
                 Log::warning('Lead convert: failed to send gc_process_unassigned for proposal ' . $proposal->id . ': ' . $e->getMessage());
@@ -1184,7 +1184,7 @@ class LeadController extends Controller
             Log::warning('Lead convert: failed to dispatch RGPD consent for proposal ' . $proposal->id . ': ' . $e->getMessage());
         }
 
-        return redirect()->route('process.detail', $proposal->id)
+        return redirect()->route('process.detail', $proposal->detailKey())
             ->with('success', 'Proposta ' . ($proposal->number ?: ('#' . $proposal->id)) . ' criada a partir da lead.');
     }
 

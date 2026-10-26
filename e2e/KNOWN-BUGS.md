@@ -51,7 +51,6 @@ também «passa» — por isso as falhas de ambiente aparecem noutros testes.
 | G7 | `regression/rede/known-ui-bugs.spec.ts` — menu sem «Em breve» | a página inicial oferece /calendario, que abre «Em breve» |
 | D10 | `regression/write/rede/microsite-lead.spec.ts` — `required` no microsite | nome/telefone/email/interesse sem `required` |
 | E3 | `regression/mobile/backoffice-mobile.spec.ts` — pesquisa das Comissões ≥ 16 px | 14 px (o iOS faz zoom) |
-| E2E-1 (LF-100377) | `regression/rede/known-ui-bugs.spec.ts` (só-leitura: é um GET) — /processos/criar recusado ao Consultor | o hub não lhe mostra «Criar Novo Processo», mas o GET por URL abre o formulário (200); o POST dá 403 (`ProcessManagementController::store`, `$canCreateProcesso` por papel) e o ecrã não diz nada. Não é falta de estrutura: a decisão é só pelo papel, igual no `create()` e no `store()` — o `create()` é que não recusa. |
 | E2E-2 (LF-100378) | `regression/write/rede/leads-centre.spec.ts` — SuperAdmin abre a lead de um Consultor | SuperAdmin está em `LeadController::LEAD_ADMIN_ROLES` (pode apagar) mas não em `Lead::COMPANY_WIDE_ROLES`; `visibleScopeIds()` dá-lhe a estrutura dele (vazia) e o detalhe responde 403 «Esta lead não pertence à sua estrutura.». Não é falta de ligação da conta: nenhum SuperAdmin supervisiona a rede. Decidir: empresa-toda, ou sair de LEAD_ADMIN_ROLES. |
 
 ## Ruído de consola tolerado (não é `test.fail`)

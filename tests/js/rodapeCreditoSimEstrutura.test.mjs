@@ -33,7 +33,7 @@ for (const page of CREDIT_PAGES) {
 
 test('o rodapé de crédito lê a entidade do config partilhado, sem texto à mão', () => {
     const src = read('Components/Guest/GuestFooter.jsx');
-    assert.match(src, /isCredit\s*\? ci\.entity/);
+    assert.match(src, /isCredit\s*\? ci\?\.entity/);
     assert.match(src, /usePage\(\)\.props\.creditIntermediary/);
 });
 

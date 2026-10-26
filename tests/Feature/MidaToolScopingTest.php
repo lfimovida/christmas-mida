@@ -508,7 +508,7 @@ class MidaToolScopingTest extends TestCase
 
         $this->assertTrue($ok, json_encode($data));
         $this->assertArrayHasKey('process_id', $data);
-        $this->assertSame("/processos/detalhe/{$data['process_id']}", $data['url']);
+        $this->assertSame('/processos/detalhe/'.Proposal::findOrFail($data['process_id'])->detailKey(), $data['url']);
 
         $proposal = Proposal::findOrFail($data['process_id']);
         $this->assertSame($this->fundingSectorId(), (int) $proposal->business_sector_id);

@@ -395,7 +395,7 @@ class FundingDocumentRequestService
                     'documents_count'         => $summary['filled'],
                     'documents_total'         => $summary['total'],
                     'is_resubmission'         => $isResubmission,
-                    'proposal_detail_url'     => url("/processos/detalhe/{$proposal->id}"),
+                    'proposal_detail_url'     => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ],
                 $proposal,
                 null,
@@ -1022,7 +1022,7 @@ class FundingDocumentRequestService
             EmailNotificationService::send(
                 'funding_documents_rejected_consultant',
                 $sharedPayload + [
-                    'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                    'proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ],
                 $proposal
             );

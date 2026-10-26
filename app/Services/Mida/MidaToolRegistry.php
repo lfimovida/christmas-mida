@@ -1934,7 +1934,9 @@ class MidaToolRegistry
             return $this->fail('Lead não encontrada ou fora da sua estrutura.');
         }
         if ($lead->proposal_id) {
-            return $this->fail('Esta lead já tem o processo #'.$lead->proposal_id.' associado: /processos/detalhe/'.$lead->proposal_id);
+            $existing = Proposal::find($lead->proposal_id);
+
+            return $this->fail('Esta lead já tem o processo #'.$lead->proposal_id.' associado: /processos/detalhe/'.($existing?->detailKey() ?? $lead->proposal_id));
         }
         if (in_array($lead->status, ['perdido', 'ganho'], true)) {
             return $this->fail('Só pode converter uma lead ativa — esta está como «'.$lead->status.'».');
@@ -1965,11 +1967,13 @@ class MidaToolRegistry
             function ($response) use ($lead, $isInsurance) {
                 $url = method_exists($response, 'getTargetUrl') ? (string) $response->getTargetUrl() : '';
 
-                if (preg_match('#/processos/detalhe/(\d+)#', $url, $matches)) {
+                // LF-100373: o URL traz o número do processo, não o id.
+                if (preg_match('#/processos/detalhe/([^/?\#]+)#', $url, $matches)
+                    && ($created = Proposal::findByDetailKey(Proposal::query(), $matches[1]))) {
                     return $this->ok([
                         'success' => true,
-                        'process_id' => (int) $matches[1],
-                        'url' => '/processos/detalhe/'.(int) $matches[1],
+                        'process_id' => $created->id,
+                        'url' => '/processos/detalhe/'.$created->detailKey(),
                         'nota' => 'Processo criado a partir da lead, com capital 0 — falta preencher os dados de financiamento.',
                     ]);
                 }
@@ -2434,12 +2438,16 @@ class MidaToolRegistry
     {
         $url = method_exists($response, 'getTargetUrl') ? (string) $response->getTargetUrl() : '';
 
-        if (! preg_match('#/processos/detalhe/(\d+)#', $url, $matches)) {
+        // LF-100373: o URL traz o número do processo (ou o id, se ainda não tiver número).
+        $proposal = preg_match('#/processos/detalhe/([^/?\#]+)#', $url, $matches)
+            ? Proposal::findByDetailKey(Proposal::query(), $matches[1])
+            : null;
+
+        if (! $proposal) {
             return $this->fail('O processo não parece ter sido criado — a aplicação não devolveu a página de detalhe.');
         }
 
-        $id = (int) $matches[1];
-        $proposal = Proposal::find($id);
+        $id = $proposal->id;
 
         return $this->ok([
             'success' => true,
@@ -2447,7 +2455,7 @@ class MidaToolRegistry
             'process_number' => $proposal?->number,
             'stage' => $proposal?->stage,
             'priority' => $proposal?->priority,
-            'url' => "/processos/detalhe/{$id}",
+            'url' => '/processos/detalhe/'.$proposal->detailKey(),
         ]);
     }
 

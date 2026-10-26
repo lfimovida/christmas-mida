@@ -340,6 +340,64 @@ class MidaChatLoopTest extends TestCase
         $this->assertSame('system', $second[0]['role'], 'The system prompt must stay first.');
     }
 
+    /**
+     * LF-100363 — uma conversa acima do orçamento: o pedido sai dentro dele, as
+     * mensagens RECENTES estão lá (âncora positiva) e as mais antigas não; o
+     * modelo é avisado de que houve corte.
+     */
+    public function test_a_history_over_budget_sends_only_the_most_recent_messages(): void
+    {
+        config(['services.mida.history_max_tokens' => 2000]);
+        $conversation = $this->conversation();
+        $user = $this->user();
+
+        // 30 turnos de ~1500 caracteres (≈ 500 tokens estimados por mensagem):
+        // ~30 000 tokens de histórico, 15× o orçamento.
+        for ($n = 1; $n <= 30; $n++) {
+            $conversation->messages()->create(['role' => 'user', 'content' => "pergunta {$n} " . str_repeat('x', 1500)]);
+            $conversation->messages()->create(['role' => 'assistant', 'content' => "resposta {$n} " . str_repeat('y', 1500)]);
+        }
+
+        $this->provider->willAnswer('ok');
+        $this->service()->send($conversation->fresh(), $user, 'a pergunta de agora');
+
+        $sent = $this->provider->request(0)['messages'];
+        $history = array_values(array_filter($sent, fn ($m) => in_array($m['role'], ['user', 'assistant'], true)));
+        $contents = array_column($history, 'content');
+
+        $this->assertSame('a pergunta de agora', end($contents), 'The question of this turn must always go, last.');
+        $this->assertStringStartsWith('resposta 30 ', $contents[count($contents) - 2]);
+        $this->assertStringStartsWith('pergunta 30 ', $contents[count($contents) - 3]);
+        foreach ($contents as $content) {
+            $this->assertStringStartsNotWith('pergunta 1 ', $content);
+        }
+        $this->assertLessThan(61, count($history));
+
+        $estimated = array_sum(array_map(fn ($c) => MidaChatService::estimateTokens($c), $contents));
+        $this->assertLessThanOrEqual(2000, $estimated);
+
+        $this->assertSame('system', $sent[0]['role']);
+        $this->assertSame('system', $sent[1]['role']);
+        $this->assertStringContainsString('omitidas', $sent[1]['content']);
+    }
+
+    public function test_a_history_within_budget_goes_whole_and_without_the_omission_note(): void
+    {
+        $conversation = $this->conversation();
+        $user = $this->user();
+        for ($n = 1; $n <= 20; $n++) {
+            $conversation->messages()->create(['role' => 'user', 'content' => "pergunta {$n}"]);
+            $conversation->messages()->create(['role' => 'assistant', 'content' => "resposta {$n}"]);
+        }
+
+        $this->provider->willAnswer('ok');
+        $this->service()->send($conversation->fresh(), $user, 'mais uma');
+
+        $contents = array_column($this->provider->request(0)['messages'], 'content');
+        $this->assertContains('pergunta 1', $contents);
+        $this->assertCount(1, $this->provider->messagesWithRole('system'));
+    }
+
     // --------------------------------------------------------- tool loop ---
 
     public function test_a_tool_call_is_executed_and_its_result_fed_back(): void

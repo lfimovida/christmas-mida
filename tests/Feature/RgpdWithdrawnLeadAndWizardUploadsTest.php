@@ -307,11 +307,13 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
             'important_document' => ['temp_path' => 'temp/important-documents/swept.pdf', 'original_name' => 'doc.pdf', 'size' => 10, 'mime_type' => 'application/pdf'],
         ]])->assertRedirect();
 
-        $this->assertSame(['account_holder_0_cc_front'], array_keys(session('proposal.cc_documents')));
+        // Since the LF-100554 hotfix (#747) a restored draft brings no upload
+        // back at all, not even the one whose file still exists.
+        $this->assertArrayNotHasKey('cc_documents', session('proposal'));
         $this->assertArrayNotHasKey('important_document', session('proposal'));
     }
 
-    public function test_a_restored_draft_keeps_an_important_document_that_is_still_there(): void
+    public function test_a_restored_draft_does_not_bring_back_an_important_document_that_is_still_there(): void
     {
         Storage::fake('local');
         Storage::disk('local')->put('temp/important-documents/kept.pdf', '%PDF');
@@ -324,7 +326,8 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
             'important_document' => ['temp_path' => 'temp/important-documents/kept.pdf', 'original_name' => 'doc.pdf', 'size' => 10, 'mime_type' => 'application/pdf'],
         ]])->assertRedirect();
 
-        $this->assertSame('temp/important-documents/kept.pdf', session('proposal.important_document.temp_path'));
+        // #747: the path came from the browser, so it never reaches the session.
+        $this->assertArrayNotHasKey('important_document', session('proposal'));
     }
 
     private function mandatory(string $key): void
@@ -422,18 +425,18 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
         $trainee = $this->user('Trainee');
         $mockEntry = ['temp_path' => null, 'is_mock' => true] + $this->ccEntry('account_holder_0_cc_front', '');
 
-        $this->withSession(['proposal' => ['steps' => []]]);
-        $this->actingAs($trainee)->post(route('proposal.restore-draft'), ['draft_data' => [
+        // Since #747 restoreDraft drops every upload, so the simulated CC is the
+        // one the trainee uploads again in mock mode, straight into the session.
+        $this->withSession(['proposal' => [
             'steps' => [
                 'proposal.business-sector' => ['business_sector' => 2],
                 'proposal.first-holder' => ['name' => 'Joana'],
                 'proposal.funding-cc-upload' => [],
             ],
             'cc_documents' => ['account_holder_0_cc_front' => $mockEntry],
-        ]])->assertRedirect();
+        ]]);
 
-        // O CC simulado do formando fica, e a página mostra-o como carregado.
-        $this->assertSame(['account_holder_0_cc_front'], array_keys(session('proposal.cc_documents')));
+        // O CC simulado do formando conta, e a página mostra-o como carregado.
         $page = $this->actingAs($trainee)->get(route('proposal.funding-cc-upload'))->assertOk();
         $this->assertCount(1, $page->viewData('page')['props']['existingDocuments']);
 
