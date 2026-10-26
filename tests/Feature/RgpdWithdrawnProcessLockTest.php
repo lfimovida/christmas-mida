@@ -45,6 +45,7 @@ class RgpdWithdrawnProcessLockTest extends TestCase
         'timeline'             => 'LF-100452 (#512): leitura da timeline; o canEditProposal() só decide se a página oferece o upload; a única escrita é markOwnEmailsRead(), que marca como lidos os emails do PRÓPRIO utilizador (read_at: estado da equipa, não dado do titular). Isenção decidida pelo André a 07/10',
         'processBankRecipients' => 'LF-1469 (#575): leitura; só calcula a lista de bancos do processo que o utilizador pode escolher no «Enviar email» (bancos já contactados, com contacto por processo ou que responderam); não escreve. Isenção decidida pelo André a 07/10',
         'quoteLifeInsurance'   => 'simula e devolve o resultado; não escreve no processo',
+        'quoteDeedTaxes'       => 'LF-100552 (#697, LF-1163): leitura; calcula o IMT e o Imposto do Selo de uma coluna do mapa com o CreditSimulatorService::deedTaxesQuote() e devolve-os ao ecrã, que só pré-preenche a célula; não escreve no processo (a célula fica gravada pelo guardar do mapa, que tem a sua guarda). Num processo retirado o canEditProposal() já recusa (test_a_withdrawn_process_refuses_the_deed_taxes_quote)',
         'resendDocsRequest'    => 'já recusa pelo rgpdFullyAccepted(), que é falso depois de uma retirada',
         'sendDocsReminder'     => 'sai no rgpdFullyAccepted() antes de qualquer escrita (o consentimento retirado tem rejected_at); se lá chegasse, ESCREVIA — o envio deixa uma linha em proposal_email_logs pelo listener do NotificationSent',
         'finalizeDocsValidation' => 'escreve e a seguir NOTIFICA o cliente: tem a guarda pré-bloqueio, mas não se prende a linha do processo durante o SMTP',
@@ -1251,6 +1252,30 @@ class RgpdWithdrawnProcessLockTest extends TestCase
             \Illuminate\Support\Facades\DB::table('funding_proposals')->where('proposal_id', $proposal->id)->value('notes'),
             'a nota sobre a cliente não pode ficar gravada num processo já erradicado',
         );
+    }
+
+    /**
+     * LF-100552: o cálculo dos impostos de escritura (#697) está dispensado do
+     * bloqueio por ser uma leitura — mas a dispensa não é uma porta aberta: num
+     * processo retirado o mapa não se edita, e o cálculo que só serve para o
+     * pré-preencher também recusa, com o motivo dito. No processo vivo, a mesma
+     * coluna calcula.
+     */
+    public function test_a_withdrawn_process_refuses_the_deed_taxes_quote(): void
+    {
+        $manager = $this->makeUser('CreditManager');
+        $cells = ['valor_aquisicao' => '250.000,00', 'loan_amount' => '200.000,00', 'duracao' => '30'];
+
+        $withdrawn = $this->makeProcess('Recusado RGPD');
+        $this->actingAs($manager)
+            ->postJson(route('process.deed-taxes', ['id' => $withdrawn->id]), $cells)
+            ->assertForbidden();
+
+        $live = $this->makeProcess('Simulação banco');
+        $this->actingAs($manager)
+            ->postJson(route('process.deed-taxes', ['id' => $live->id]), $cells)
+            ->assertOk()
+            ->assertJsonPath('success', true);
     }
 
     /**

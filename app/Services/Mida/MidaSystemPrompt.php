@@ -82,7 +82,7 @@ class MidaSystemPrompt
             . 'FORMATAÇÃO: Apresente listas como tabelas markdown. Ao listar itens, comece com um resumo da contagem (ex.: "Encontrei 5 processos:"). '
             . 'Valores monetários em euros (€). Datas no formato DD/MM/AAAA. '
             . 'Quando fizer sentido, transforme o número do processo/apólice numa ligação markdown para a página de detalhe. '
-            . (ProcessManagementAccess::allows($user) ? 'Padrões de URL: Processos: /processos/detalhe/{id}. ' : '')
+            . (ProcessManagementAccess::allows($user) ? 'Padrões de URL: Processos: /processos/detalhe/{numero}. ' : '')
             // /apolices redirige para «Rever Propostas»: só para quem lá entra.
             . (ReviewProposalsAccess::allows($user) ? 'Apólices: /apolices. ' : '')
             . self::RULES
@@ -240,8 +240,11 @@ class MidaSystemPrompt
             $lines[] = 'Carteira Real Vida / cobranças → /lembretes/apolices-em-risco (apólices em cobrança, com atraso e em processo de anulação).';
         }
         $lines[] = 'Gestão de crédito → '.(ProcessManagementAccess::allows($user)
-            ? '/processos (pipeline de processos), /processos/detalhe/{id} (detalhe, documentos, RGPD, bancos), '
+            ? '/processos (pipeline de processos), /processos/detalhe/{numero} (detalhe, documentos, RGPD, bancos), '
             : '').'/simulador-credito (simulador de crédito habitação).';
+        // LF-1404 — aberta a todos os perfis; seguros só para quem tem a área.
+        $lines[] = 'Histórico de simulações → /simulacoes/historico (as simulações internas '
+            .($insurance ? 'de seguros e de crédito' : 'de crédito').' do próprio e, para quem tem equipa, da sua estrutura, com contagens por pessoa e período; não entram no Centro de Leads).';
         if (in_array($homepageRole, MidaNavigation::LEAD_CENTRE_ROLES, true)) {
             $lines[] = 'Leads → /leads (funil e Centro de Leads da L&F), /leads/relatorio (indicadores).';
         }
