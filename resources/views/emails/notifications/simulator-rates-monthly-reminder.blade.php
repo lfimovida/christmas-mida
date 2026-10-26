@@ -12,6 +12,11 @@
         // (recipient_emails) não tem papel conhecido e recebe os links.
         $canOpen = ! ($notifiable instanceof \App\Models\User)
             || $notifiable->hasAnyRole(['CEO', 'SuperAdmin']);
+        // «Testar Email» in Email Settings renders this view with placeholder
+        // data only: show the values in force instead of «não definido».
+        if (! empty($data['test']) && ! array_key_exists('euribor', $data)) {
+            $data = \App\Console\Commands\SendSimulatorRatesReminder::currentValues() + $data;
+        }
     @endphp
 
     {{-- ============ TÍTULO ============ --}}
@@ -52,7 +57,13 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px;">
                 <tr>
                     <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
-                        <strong>Euribor por defeito (Definições Gerais):</strong> {{ $data['euribor'] ?? $notDefined }}<br>
+                        <strong>Configurações Gerais — simulador Vida Habitação</strong><br>
+                        <strong>Euribor padrão:</strong> {{ $data['euribor'] ?? $notDefined }}
+                    </td>
+                </tr>
+                <tr>
+                    <td style="padding: 0 20px 16px; color: #000000; font-size: 13px; line-height: 1.7;">
+                        <strong>Simulador de Crédito — Valores</strong><br>
                         <strong>Imposto do Selo — aquisição (verba 1.1):</strong> {{ $data['selo_aquisicao'] ?? $notDefined }}<br>
                         <strong>Imposto do Selo — crédito a menos de 5 anos (verba 17.1.2):</strong> {{ $data['selo_credito_ate_5_anos'] ?? $notDefined }}<br>
                         <strong>Imposto do Selo — crédito a 5 anos ou mais (verba 17.1.3):</strong> {{ $data['selo_credito_5_ou_mais_anos'] ?? $notDefined }}<br>
@@ -90,7 +101,7 @@
                 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                     <tr>
                         <td style="background-color: #E2A90C; border-radius: 30px;">
-                            <a href="{{ route('admin.general-settings.index') }}" style="display: inline-block; padding: 14px 32px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Atualizar a Euribor</a>
+                            <a href="{{ route('admin.general-settings.index') }}" style="display: inline-block; padding: 14px 32px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Atualizar a Euribor (Vida Habitação)</a>
                         </td>
                     </tr>
                 </table>
@@ -111,8 +122,8 @@
         <tr>
             <td style="padding: 14px 32px 0;">
                 <p style="margin: 0; color: #000000; font-size: 13px; line-height: 1.6;">
-                    A Euribor está em <strong>Definições Gerais</strong> e a TAEG e o Imposto do Selo em
-                    <strong>Definições do Simulador de Crédito</strong>; estas páginas são atualizadas pelo CEO.
+                    A Euribor do simulador Vida Habitação está em <strong>Configurações Gerais</strong> e a TAEG e o
+                    Imposto do Selo em <strong>Simulador de Crédito — Valores</strong>; estas páginas são atualizadas pelo CEO.
                     Se algum valor mudou, comunique-o ao CEO.
                 </p>
             </td>

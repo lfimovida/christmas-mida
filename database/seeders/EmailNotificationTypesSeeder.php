@@ -954,7 +954,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 // na migração 2026_10_25_090000 — muda as duas.
                 'key' => 'simulator_rates_monthly_reminder',
                 'name' => 'Lembrete Mensal — Euribor, TAEG e Imposto do Selo',
-                'description' => 'No dia 1 de cada mês, lembra de rever os valores usados pelos simuladores: a Euribor (Definições Gerais), o Imposto do Selo e a TAEG (Definições do Simulador de Crédito), com os valores atuais e os links para cada página.',
+                'description' => 'No dia 1 de cada mês, lembra de rever os valores usados pelos simuladores: a Euribor do simulador Vida Habitação (Configurações Gerais), o Imposto do Selo e a TAEG (Simulador de Crédito — Valores), com os valores atuais e os links para cada página.',
                 'category' => 'reminders',
                 'is_active' => true,
                 'default_setting' => [

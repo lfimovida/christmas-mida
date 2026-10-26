@@ -118,10 +118,10 @@ class SimulatorRatesReminderTest extends TestCase
 
                 return in_array('mail', $channels, true)
                     && in_array('database', $channels, true)
-                    && $data['euribor'] === '2,05 %'
-                    && $data['selo_aquisicao'] === '0,8 %'
-                    && $data['selo_credito_ate_5_anos'] === '0,5 %'
-                    && $data['selo_credito_5_ou_mais_anos'] === '0,6 %';
+                    && $data['euribor'] === "2,05\u{00A0}%"
+                    && $data['selo_aquisicao'] === "0,8\u{00A0}%"
+                    && $data['selo_credito_ate_5_anos'] === "0,5\u{00A0}%"
+                    && $data['selo_credito_5_ou_mais_anos'] === "0,6\u{00A0}%";
             }
         );
         Notification::assertNotSentTo($this->consultant, SimulatorRatesMonthlyReminderNotification::class);
@@ -173,14 +173,52 @@ class SimulatorRatesReminderTest extends TestCase
         $forCeo = (string) (new SimulatorRatesMonthlyReminderNotification($data))->toMail($this->ceo)->render();
         $this->assertStringContainsString(route('admin.general-settings.index'), $forCeo);
         $this->assertStringContainsString(route('admin.credit-simulator-settings.index'), $forCeo);
-        $this->assertStringContainsString('2,217 %', $forCeo);
-        $this->assertStringContainsString('0,8 %', $forCeo);
+        $this->assertStringContainsString("2,217\u{00A0}%", $forCeo);
+        $this->assertStringContainsString("0,8\u{00A0}%", $forCeo);
 
         $forFinancial = (string) (new SimulatorRatesMonthlyReminderNotification($data))->toMail($this->financial)->render();
         $this->assertStringNotContainsString(route('admin.general-settings.index'), $forFinancial);
         $this->assertStringNotContainsString(route('admin.credit-simulator-settings.index'), $forFinancial);
         $this->assertStringContainsString('comunique-o ao CEO', $forFinancial);
-        $this->assertStringContainsString('0,6 %', $forFinancial);
+        $this->assertStringContainsString("0,6\u{00A0}%", $forFinancial);
+    }
+
+    public function test_the_email_names_the_pages_as_the_menu_does_and_whose_euribor_it_is(): void
+    {
+        $data = SendSimulatorRatesReminder::currentValues();
+
+        foreach ([$this->ceo, $this->financial] as $user) {
+            $html = (string) (new SimulatorRatesMonthlyReminderNotification($data))->toMail($user)->render();
+
+            $this->assertStringContainsString('Configurações Gerais — simulador Vida Habitação', $html);
+            $this->assertStringContainsString('Simulador de Crédito — Valores', $html);
+            $this->assertStringNotContainsString('Definições Gerais', $html);
+            $this->assertStringNotContainsString('Definições do Simulador', $html);
+        }
+
+        $description = EmailNotificationType::where('key', self::TYPE)->value('description');
+        $this->assertStringContainsString('Vida Habitação (Configurações Gerais)', $description);
+        $this->assertStringContainsString('(Simulador de Crédito — Valores)', $description);
+    }
+
+    public function test_the_settings_test_email_shows_the_values_in_force(): void
+    {
+        GeneralSetting::setValue('vh_default_euribor', '2.05');
+
+        // The exact data EmailSettingsController::sendTest() hands the view.
+        $html = view('emails.notifications.simulator-rates-monthly-reminder', [
+            'data' => [
+                'test' => true,
+                'message' => 'Este é um email de teste para verificar a configuração.',
+                'notification_type' => 'Lembrete Mensal — Euribor, TAEG e Imposto do Selo',
+            ],
+            'relatedModel' => null,
+            'notifiable' => $this->ceo->email,
+        ])->render();
+
+        $this->assertStringNotContainsString('não definido', $html);
+        $this->assertStringContainsString("Euribor padrão:</strong> 2,05\u{00A0}%", $html);
+        $this->assertStringContainsString("verba 1.1):</strong> 0,8\u{00A0}%", $html);
     }
 
     public function test_the_email_shows_the_credit_simulator_rates_from_config_and_who_changes_them(): void
@@ -198,11 +236,11 @@ class SimulatorRatesReminderTest extends TestCase
         foreach ([$this->ceo, $this->financial] as $user) {
             $html = (string) (new SimulatorRatesMonthlyReminderNotification($data))->toMail($user)->render();
 
-            $this->assertStringContainsString('Euribor 6 meses:</strong> 2,123 %', $html);
-            $this->assertStringContainsString('Euribor 12 meses:</strong> 2,456 %', $html);
-            $this->assertStringContainsString('Spread:</strong> 0,85 %', $html);
-            $this->assertStringContainsString('TAN fixa:</strong> 3,4 %', $html);
-            $this->assertStringContainsString('período fixo de 3 anos):</strong> 3,05 %', $html);
+            $this->assertStringContainsString("Euribor 6 meses:</strong> 2,123\u{00A0}%", $html);
+            $this->assertStringContainsString("Euribor 12 meses:</strong> 2,456\u{00A0}%", $html);
+            $this->assertStringContainsString("Spread:</strong> 0,85\u{00A0}%", $html);
+            $this->assertStringContainsString("TAN fixa:</strong> 3,4\u{00A0}%", $html);
+            $this->assertStringContainsString("período fixo de 3 anos):</strong> 3,05\u{00A0}%", $html);
             $this->assertStringContainsString('são alterados pela equipa técnica no servidor', $html);
             // Nada da configuração do servidor além das próprias taxas.
             $this->assertStringNotContainsString('CREDIT_SIM', $html);

@@ -142,6 +142,7 @@ class SendSimulatorRatesReminder extends Command
 
         $formatted = rtrim(rtrim(number_format((float) $value, 3, ',', ''), '0'), ',');
 
-        return $formatted.' %';
+        // Non-breaking space: on a phone a plain one let the «%» wrap alone.
+        return $formatted."\u{00A0}%";
     }
 }
