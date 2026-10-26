@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\EnvDefault;
+
 return [
 
     /*
@@ -119,5 +121,21 @@ return [
     */
 
     'unconverted_contract_retention_days' => (int) env('ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS', 180),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Local de celebração do contrato de consultor (LF-1509)
+    |--------------------------------------------------------------------------
+    |
+    | O fecho da minuta diz «celebrado em <local>, com data de <data>». O local
+    | é a localidade da sede da primeira outorgante, a que o próprio modelo já
+    | indica na cláusula de abertura (Rua Padre Américo n.º 300, Vila Real).
+    | Muda-se por ACADEMY_CONTRACT_PLACE sem tocar em código. Um valor vazio
+    | conta como não definido (EnvDefault::get) e volta a Vila Real; para o
+    | campo sair em branco, para preencher à mão, usar ACADEMY_CONTRACT_PLACE=(empty).
+    |
+    */
+
+    'contract_place' => EnvDefault::get('ACADEMY_CONTRACT_PLACE', 'Vila Real'),
 
 ];

@@ -196,6 +196,44 @@ class MidaStreamingProviderTest extends TestCase
         }
     }
 
+    /**
+     * LF-100363 — a conversa que passa a janela do modelo recebe um 400 em
+     * TODOS os pedidos seguintes; a mensagem tem de dizer o que resolve (uma
+     * conversa nova), não um «HTTP 400» genérico. Os dois caminhos.
+     */
+    public function test_context_length_exceeded_tells_the_user_to_start_a_new_conversation(): void
+    {
+        Http::fake(['*' => Http::response(['error' => [
+            'code' => 'context_length_exceeded',
+            'message' => "This model's maximum context length is 128000 tokens.",
+        ]], 400)]);
+
+        foreach (['chat', 'stream'] as $path) {
+            try {
+                $path === 'chat'
+                    ? (new AzureOpenAIProvider())->chat([['role' => 'user', 'content' => 'olá']])
+                    : (new AzureOpenAIProvider())->chatStream([['role' => 'user', 'content' => 'olá']], [], fn () => null);
+                $this->fail("Expected a MidaProviderException ({$path}).");
+            } catch (MidaProviderException $e) {
+                $this->assertSame(400, $e->status);
+                $this->assertSame(AzureOpenAIProvider::CONTEXT_EXCEEDED_MESSAGE, $e->getMessage(), $path);
+                $this->assertStringContainsString('conversa nova', $e->getMessage());
+            }
+        }
+    }
+
+    public function test_any_other_400_keeps_the_generic_message(): void
+    {
+        Http::fake(['*' => Http::response(['error' => ['code' => 'invalid_request', 'message' => 'bad']], 400)]);
+
+        try {
+            (new AzureOpenAIProvider())->chat([['role' => 'user', 'content' => 'olá']]);
+            $this->fail('Expected a MidaProviderException.');
+        } catch (MidaProviderException $e) {
+            $this->assertStringContainsString('HTTP 400', $e->getMessage());
+        }
+    }
+
     public function test_the_non_streaming_call_keeps_its_shape(): void
     {
         Http::fake(['*' => Http::response([

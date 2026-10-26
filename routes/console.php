@@ -276,6 +276,16 @@ Schedule::command('fines:purge-abandoned')
     ->onOneServer()
     ->withoutOverlapping();
 
+// Ficheiros temporários dos assistentes de criação (LF-100376): o CC dos
+// titulares e o «Documento Importante» ficam em temp/ com o caminho só na
+// sessão; um assistente abandonado deixava-os no disco para sempre. Esta
+// passagem diária apaga os que têm mais de 24 h (ou mais do que a sessão).
+Schedule::command('proposals:purge-abandoned-uploads')
+    ->dailyAt('06:55')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // LF-1404 — retenção do histórico do simulador de crédito interno
 // (internal_credit_simulations). Desligado enquanto
 // CREDIT_SIM_INTERNAL_RETENTION_MONTHS não tiver prazo (LF-100135): corre e não

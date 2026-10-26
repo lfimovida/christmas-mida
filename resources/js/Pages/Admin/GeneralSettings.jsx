@@ -26,7 +26,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
         credit_intermediation_civil_liability_policy_valid_until: settings?.credit_intermediation_civil_liability_policy_valid_until?.value ?? '',
         credit_intermediation_insurance_contracts_number: settings?.credit_intermediation_insurance_contracts_number?.value ?? '',
         credit_intermediation_insurance_contracts_validity_period: settings?.credit_intermediation_insurance_contracts_validity_period?.value ?? '',
-        mida_speech_voice: settings?.mida_speech_voice?.value ?? 'fernanda_warm',
+        mida_speech_voice: settings?.mida_speech_voice?.value ?? 'ava',
         mida_speech_style: settings?.mida_speech_style?.value ?? '',
         mida_speech_rate: settings?.mida_speech_rate?.value ?? '',
         // Quem vê a Mida: só a lista de cargos. Vazia = ninguém. O default do
@@ -527,10 +527,11 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                 <div className="border border-neutral-100 rounded-lg p-4">
                                     <h3 className="text-lg font-semibold text-primary mb-1">Voz da Mida</h3>
                                     <p className="text-xs text-neutral-600 mb-4">
-                                        Só vozes nativas de português europeu. As vozes de geração nova da Microsoft
-                                        soam mais vivas mas falam português do Brasil, por isso ficaram de fora. As
-                                        opções «ritmo e tom ajustados» são a mesma voz, um pouco mais lenta e mais
-                                        aguda, o que lhe tira algum ar mecânico.
+                                        Só vozes femininas que falam português europeu. A Ava é uma voz multilingue
+                                        de alta definição a falar português de Portugal; a Harper é a nova voz nativa
+                                        da Microsoft, ainda em pré-visualização. As opções «ritmo e tom ajustados» da
+                                        Fernanda e da Raquel são a mesma voz, um pouco mais lenta e mais aguda, o que
+                                        lhe tira algum ar mecânico.
                                     </p>
                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                         <div>

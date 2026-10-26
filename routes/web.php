@@ -643,6 +643,11 @@ Route::middleware('auth')->group(function () {
             ->whereNumber('gcId')
             ->name('process.credit-manager');
 
+        // LF-100373: entrada por id -> redirecciona para o URL canónico (número).
+        Route::get('/por-id/{id}', [\App\Http\Controllers\ProcessManagementController::class, 'detailById'])
+            ->whereNumber('id')
+            ->name('process.detail.by-id');
+
         Route::get('/detalhe/{processId}', [\App\Http\Controllers\ProcessManagementController::class, 'showDetail'])
             ->name('process.detail');
 

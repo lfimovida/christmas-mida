@@ -465,7 +465,7 @@ class SupportTicketController extends Controller
 
             return [
                 'label' => ($isCredit ? 'Processo de crédito ' : 'Proposta de seguro ') . $proposal->number,
-                'url' => $isCredit ? route('process.detail', ['processId' => $proposal->id]) : null,
+                'url' => $isCredit ? route('process.detail', ['processId' => $proposal->detailKey()]) : null,
             ];
         }
 
