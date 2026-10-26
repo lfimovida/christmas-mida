@@ -319,7 +319,7 @@ class FineExtractionService
             $estimate = (int) ceil(mb_strlen($messages[0]['content'] . $messages[1]['content']) / $charsPerToken)
                 + max(0, (int) config('services.fine.max_tokens', 4000));
 
-            if ($n > 0 && (! $this->timeForAnotherPart($durations) || ! $this->pace($window, $estimate))) {
+            if ($n > 0 && (! $this->timeForAnotherPart($durations) || ! $this->pace($window, $estimate, $this->partSeconds($durations)))) {
                 break;
             }
 
@@ -560,12 +560,13 @@ class FineExtractionService
      */
     private function timeForAnotherPart(array $durations): bool
     {
-        if (! is_finite($this->deadline)) {
-            return true;
-        }
-        $needed = max((float) config('services.fine.part_min_seconds', 30), $durations === [] ? 0.0 : max($durations));
+        return ! is_finite($this->deadline) || microtime(true) + $this->partSeconds($durations) <= $this->deadline;
+    }
 
-        return microtime(true) + $needed <= $this->deadline;
+    /** Quanto se conta que demore a próxima parte: a mais lenta até agora, no mínimo FINE_PART_MIN_SECONDS. */
+    private function partSeconds(array $durations): float
+    {
+        return max((float) config('services.fine.part_min_seconds', 30), $durations === [] ? 0.0 : max($durations));
     }
 
     /**
@@ -574,11 +575,13 @@ class FineExtractionService
      * os tokens reservados no último minuto mais os desta parte caberem nela,
      * em vez de bater num 429. O 429 continua tratado no provider (espera o
      * Retry-After / x-ratelimit-reset-*, dentro de FINE_RATE_LIMIT_BUDGET_SECONDS).
-     * false = a espera passava o prazo da extração.
+     * false = a espera e a parte a seguir ($partSeconds) já não cabiam no prazo
+     * da extração (live run de 26/10: sem contar a parte, a 3.ª começou aos
+     * 233 s e acabou aos 255 s, depois dos 240).
      *
      * @param  list<array{0: float, 1: int}>  $window  [quando acabou, tokens reservados]
      */
-    private function pace(array &$window, int $estimate): bool
+    private function pace(array &$window, int $estimate, float $partSeconds = 0.0): bool
     {
         $tpm = (int) config('services.fine.tokens_per_minute', 0);
         if ($tpm <= 0) {
@@ -593,7 +596,7 @@ class FineExtractionService
                 return true;
             }
             $wait = $window[0][0] + 60 - $now + 1;
-            if ($now + $wait > $this->deadline) {
+            if ($now + $wait + $partSeconds > $this->deadline) {
                 return false;
             }
             Log::info('FINE extraction: waiting for the per-minute quota before the next part', [
@@ -766,7 +769,7 @@ class FineExtractionService
 
         foreach ($parts as $index => [$from, $to]) {
             $estimate = ($to - $from) * $perPage + $fixed;
-            if ($index > 0 && (! $this->timeForAnotherPart($durations) || ! $this->pace($window, $estimate))) {
+            if ($index > 0 && (! $this->timeForAnotherPart($durations) || ! $this->pace($window, $estimate, $this->partSeconds($durations)))) {
                 Log::warning('FINE vision: time budget reached — later pages not read', [
                     'parts_read' => $done, 'parts' => count($parts), 'pages_read' => $read, 'pages_total' => $total,
                 ]);

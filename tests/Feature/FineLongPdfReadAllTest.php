@@ -271,6 +271,28 @@ class FineLongPdfReadAllTest extends TestCase
         $this->assertSame(87, $result['coverage']['pages_read']);
     }
 
+    public function test_a_quota_wait_that_would_not_leave_time_for_the_part_stops_and_reports(): void
+    {
+        // Espera de ~61 s + a parte (30 s) não cabem em 80 s: não se espera para nada.
+        config(['services.fine.tokens_per_minute' => 50000, 'services.fine.total_budget_seconds' => 80]);
+        [$provider] = $this->provider();
+        Http::fake(['example.openai.azure.com/*' => function (Request $request) {
+            $text = self::userText($request);
+            $this->sent[] = $text;
+
+            return $this->ok(self::model($text), 40000);
+        }]);
+        $paced = [];
+
+        $result = (new FineExtractionService($provider, new FineFieldMapper(), function (float $s) use (&$paced) { $paced[] = $s; }))
+            ->extractFromPdf(realpath(self::ONE_FINE));
+
+        $this->assertSame([], $paced);
+        $this->assertCount(1, $this->sent);
+        $this->assertLessThan(87, $result['coverage']['pages_read']);
+        $this->assertSame(87, $result['coverage']['pages_total']);
+    }
+
     public function test_when_the_web_request_budget_runs_out_the_result_says_which_pages_were_read(): void
     {
         // Sem tempo para uma segunda parte: lê-se a primeira e diz-se até onde.
