@@ -94,6 +94,11 @@ class MidaChatService
             ->values()
             ->all();
 
+        // LF-100363 — só as mensagens mais recentes que cabem no orçamento.
+        $sent = self::withinBudget($history, (int) config('services.mida.history_max_tokens', 16000));
+        $omitted = count($history) - count($sent);
+        $history = $sent;
+
         // Long-term memory is part of the prompt, not part of the history: it has
         // to survive the end of a conversation, which the history never does.
         $system = MidaSystemPrompt::build(
@@ -103,6 +108,15 @@ class MidaChatService
         );
 
         $messages = array_merge([['role' => 'system', 'content' => $system]], $history);
+        if ($omitted > 0) {
+            // Sem este aviso o modelo tomava o início da janela pelo início da
+            // conversa e respondia «não falámos disso» a algo dito há 40 turnos.
+            array_splice($messages, 1, 0, [[
+                'role' => 'system',
+                'content' => 'As mensagens mais antigas desta conversa foram omitidas por limite de tamanho. '
+                    . 'Se o utilizador se referir a algo que não está acima, diga que já não o tem presente e peça que o repita.',
+            ]]);
+        }
 
         $toolDefs = $this->tools->definitionsForUser($user);
         $this->tools->forConversation($conversation->id);
@@ -334,6 +348,41 @@ class MidaChatService
 
             throw $e;
         }
+    }
+
+    /**
+     * LF-100363 — the most recent messages whose estimated size fits $budget,
+     * in their original order. The newest message (the user's question of this
+     * turn) always goes, even alone over budget: dropping it would answer
+     * nothing. The window is contiguous — skipping one big old message to keep
+     * an older small one would hand the model a conversation with a hole in it.
+     *
+     * Estimate, not a tokenizer: ~3 characters per token is pessimistic for
+     * pt-PT with gpt-4o/gpt-4.1 (measured ≈ 3.5–4), plus a few tokens of
+     * per-message framing. Over-counting only sends a little less history.
+     *
+     * @param  array<int, array{role: string, content: string}>  $history
+     * @return array<int, array{role: string, content: string}>
+     */
+    public static function withinBudget(array $history, int $budget): array
+    {
+        $kept = [];
+        $used = 0;
+        for ($i = count($history) - 1; $i >= 0; $i--) {
+            $cost = self::estimateTokens($history[$i]['content']);
+            if ($kept !== [] && $used + $cost > $budget) {
+                break;
+            }
+            $used += $cost;
+            $kept[] = $history[$i];
+        }
+
+        return array_reverse($kept);
+    }
+
+    public static function estimateTokens(string $content): int
+    {
+        return 4 + (int) ceil(mb_strlen($content) / 3);
     }
 
     /**

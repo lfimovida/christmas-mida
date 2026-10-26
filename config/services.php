@@ -170,15 +170,38 @@ return [
 
             // Voices offered in Definições Gerais, keyed by option id — two options can share the
             // same Azure voice with different prosody, which is the only expressive control the
-            // pt-PT voices accept.
+            // older pt-PT voices accept.
             //
-            // Only European Portuguese NATIVE voices are listed on purpose. The high-definition
-            // multilingual voices sound far more alive but speak Brazilian Portuguese, which is
-            // wrong for L&F. Microsoft's single new-generation pt-PT voice (Rui) is male, so there
-            // is no natural-sounding female pt-PT option today; these are the best available.
+            // Only FEMALE voices that speak European Portuguese are listed, on purpose. Listened
+            // to on 24/10/2026 (LF-100553), same sentence, swedencentral:
+            //  - en-US-Ava:DragonHDLatestNeural speaks pt-PT as a secondary locale and sounds
+            //    natural and Portuguese; the browser wraps the text in <lang xml:lang="pt-PT">
+            //    for any voice whose own locale is not pt-PT (useMidaAzureVoice.buildSsml).
+            //  - pt-PT-Harper:MAI-Voice-2.1-Flash (new-generation native voice, preview) sounds
+            //    good. Its HD sibling, pt-PT-Harper:MAI-Voice-2.1, comes out Brazilian: left out.
+            //  - de-DE-Seraphina:DragonHDLatestNeural does not sound native: left out.
+            //  - Rui and Grant are male: left out.
+            // The new voices are Azure "Preview" (no SLA, may change); the older Fernanda and
+            // Raquel options stay so the setting can fall back to a GA voice without a deploy.
+            // The first entry is the fallback when the setting is empty or names an option that
+            // no longer exists (MidaController::speechToken).
             'voices' => [
+                'ava' => [
+                    'label' => 'Ava — multilingue HD, português europeu (recomendada)',
+                    'voice' => 'en-US-Ava:DragonHDLatestNeural',
+                    'rate' => '0%',
+                    'pitch' => '0%',
+                    'styles' => [],
+                ],
+                'harper_flash' => [
+                    'label' => 'Harper — nova geração, nativa pt-PT (pré-visualização)',
+                    'voice' => 'pt-PT-Harper:MAI-Voice-2.1-Flash',
+                    'rate' => '0%',
+                    'pitch' => '0%',
+                    'styles' => [],
+                ],
                 'fernanda_warm' => [
-                    'label' => 'Fernanda — ritmo e tom ajustados (recomendada)',
+                    'label' => 'Fernanda — ritmo e tom ajustados',
                     'voice' => 'pt-PT-FernandaNeural',
                     'rate' => '-4%',
                     'pitch' => '+6%',
@@ -379,6 +402,14 @@ return [
         // Hard ceilings on the agentic tool loop (mirrors TheCalendar guardrails).
         'max_tool_iterations' => (int) env('MIDA_MAX_TOOL_ITERATIONS', 6),
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
+        // LF-100363 — orçamento de tokens do HISTÓRICO enviado ao modelo em cada
+        // turno (estimado por caracteres, ver MidaChatService::withinBudget). Sem
+        // ele a conversa inteira ia sempre: com mensagens de 4000 caracteres e
+        // respostas de 2048 tokens, ~35 turnos passavam a janela de 128k do
+        // gpt-4o (o deployment de DEV) e todos os pedidos seguintes davam 400.
+        // 16000 deixa folga para o prompt de sistema + ferramentas (~9–12k
+        // medidos em DEV) dentro dos 30k TPM do deployment de DEV. Vazio → omisso.
+        'history_max_tokens' => max(1000, (int) EnvDefault::get('MIDA_HISTORY_MAX_TOKENS', 16000)),
     ],
 
     // LF-1468 — push para a app móvel (OneSignal, app «Grupo L&F App»). A app
@@ -593,6 +624,18 @@ return [
         'ocr_tmp_dir' => trim((string) EnvDefault::get('FINE_OCR_TMP_DIR')),
         // `nice` dos processos de OCR (0 = sem nice).
         'ocr_nice' => max(0, min(19, (int) EnvDefault::get('FINE_OCR_NICE', 10))),
+    ],
+
+    // LF-100261 — avisos no Discord quando a API da Real Vida cai e quando
+    // volta. Vazio = desligado (dev e stagings não enviam nada).
+    'rvs_alerts' => [
+        'discord_webhook' => (string) EnvDefault::get('DISCORD_ALERTS_WEBHOOK', ''),
+        // Histerese: «em baixo» só com N falhas na janela; «recuperada» só com
+        // N sucessos seguidos ou X segundos sem falhas desde a última.
+        'down_failures' => max(1, (int) EnvDefault::get('RVS_ALERT_DOWN_FAILURES', 2)),
+        'down_window_seconds' => max(1, (int) EnvDefault::get('RVS_ALERT_DOWN_WINDOW_SECONDS', 300)),
+        'recover_successes' => max(1, (int) EnvDefault::get('RVS_ALERT_RECOVER_SUCCESSES', 3)),
+        'recover_quiet_seconds' => max(1, (int) EnvDefault::get('RVS_ALERT_RECOVER_QUIET_SECONDS', 600)),
     ],
 
 ];

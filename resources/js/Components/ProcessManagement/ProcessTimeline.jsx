@@ -376,6 +376,7 @@ export function FilterChips({ chips, total, active, onPick }) {
 
 export default function ProcessTimeline({
     proposalId,
+    detailKey = null, // LF-100373: a chave do URL (número); o id só serve de recurso
     revision = null,
     userId = null,
     canAddNote = false,
@@ -444,14 +445,14 @@ export default function ProcessTimeline({
     const paramsKey = JSON.stringify(params);
 
     const fetchPage = useCallback(async (cursor = null) => {
-        const res = await axios.get(route("process.timeline", { processId: proposalId }), {
+        const res = await axios.get(route("process.timeline", { processId: detailKey || proposalId }), {
             params: { ...params, ...(cursor ? { cursor } : {}) },
         });
         if (typeof res.data?.unread === "number") {
             window.dispatchEvent(new CustomEvent("process-email:unread", { detail: res.data.unread }));
         }
         return res.data;
-    }, [proposalId, paramsKey]);
+    }, [proposalId, detailKey, paramsKey]);
 
     // Primeira página: ao abrir e a cada mudança de filtro.
     useEffect(() => {

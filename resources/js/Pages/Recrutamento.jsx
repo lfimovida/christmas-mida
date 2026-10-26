@@ -12,14 +12,22 @@ import PhoneInput from "@/Components/PhoneInput";
 import LoginIconLink from "@/Components/Guest/LoginIconLink";
 import { Button } from "@/Components/ui/button";
 
-export default function RecrutamentoPage() {
+// LF-319 — o currículo: os mesmos tipos que o servidor aceita
+// (RecrutamentoController). A verificação aqui só poupa um envio; quem decide é
+// o servidor, pelo conteúdo do ficheiro.
+const CV_EXTENSIONS = ['pdf', 'doc', 'docx'];
+
+export default function RecrutamentoPage({ cvMaxMb = 5, cvRetentionDays = 180 }) {
     const { flash } = usePage().props;
+    const cvInputRef = useRef(null);
     const successMessageRef = useRef(null);
     const [validationErrors, setValidationErrors] = useState({});
     const { data, setData, post, processing, errors, reset } = useForm({
         nomeCompleto: "",
         email: "",
         contacto: "",
+        localidade: "",
+        curriculo: null,
         // Never pre-checked — see MarketingConsentCheckbox.
         marketing_consent: false,
     });
@@ -54,6 +62,20 @@ export default function RecrutamentoPage() {
         }
     };
 
+    const validateCv = (file) => {
+        if (!file) {
+            return 'Anexe o seu currículo.';
+        }
+        const extension = file.name.includes('.') ? file.name.split('.').pop().toLowerCase() : '';
+        if (!CV_EXTENSIONS.includes(extension)) {
+            return 'O currículo tem de ser um ficheiro PDF, DOC ou DOCX.';
+        }
+        if (file.size > cvMaxMb * 1024 * 1024) {
+            return `O currículo não pode exceder ${cvMaxMb} MB.`;
+        }
+        return null;
+    };
+
     // Client-side validation
     const validateForm = () => {
         const newErrors = {};
@@ -77,6 +99,19 @@ export default function RecrutamentoPage() {
             newErrors.contacto = 'O contacto é obrigatório.';
         } else if (!validatePhone(data.contacto)) {
             newErrors.contacto = 'Por favor, introduza um número de telefone válido.';
+        }
+
+        // Validate localidade
+        if (!data.localidade.trim()) {
+            newErrors.localidade = 'A localidade é obrigatória.';
+        } else if (data.localidade.trim().length < 2) {
+            newErrors.localidade = 'A localidade deve ter pelo menos 2 caracteres.';
+        }
+
+        // Validate curriculo
+        const cvError = validateCv(data.curriculo);
+        if (cvError) {
+            newErrors.curriculo = cvError;
         }
 
         setValidationErrors(newErrors);
@@ -106,6 +141,9 @@ export default function RecrutamentoPage() {
             onSuccess: () => {
                 // Reset form after successful submission
                 reset();
+                if (cvInputRef.current) {
+                    cvInputRef.current.value = '';
+                }
                 setValidationErrors({});
                 setRgpdConsent(false);
             },
@@ -284,6 +322,49 @@ export default function RecrutamentoPage() {
                                         placeholder="O seu contacto telefónico"
                                     />
                                 </div>
+                            </div>
+
+                            {/* Localidade */}
+                            <div>
+                                <label htmlFor="localidade" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                                    Localidade <span className="text-red-600">*</span>
+                                </label>
+                                <input
+                                    type="text"
+                                    id="localidade"
+                                    name="localidade"
+                                    value={data.localidade}
+                                    onChange={(e) => handleInputChange('localidade', e.target.value)}
+                                    className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all ${
+                                        (errors.localidade || validationErrors.localidade) ? 'ring-2 ring-red-500' : ''
+                                    }`}
+                                    placeholder="A sua localidade"
+                                    autoComplete="address-level2"
+                                />
+                                <InputError message={errors.localidade || validationErrors.localidade} />
+                            </div>
+
+                            {/* Currículo (LF-319) */}
+                            <div>
+                                <label htmlFor="curriculo" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                                    Currículo <span className="text-red-600">*</span>
+                                </label>
+                                <input
+                                    ref={cvInputRef}
+                                    type="file"
+                                    id="curriculo"
+                                    name="curriculo"
+                                    accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                                    onChange={(e) => handleInputChange('curriculo', e.target.files?.[0] ?? null)}
+                                    aria-describedby="curriculo-ajuda"
+                                    className={`w-full px-4 py-3 rounded-lg bg-secondary text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all file:mr-4 file:rounded-lg file:border-0 file:bg-white file:px-4 file:py-2 file:text-sm file:font-medium file:text-neutral-900 ${
+                                        (errors.curriculo || validationErrors.curriculo) ? 'ring-2 ring-red-500' : ''
+                                    }`}
+                                />
+                                <p id="curriculo-ajuda" className="mt-2 text-xs sm:text-sm text-neutral-600">
+                                    Ficheiro PDF, DOC ou DOCX, até {cvMaxMb} MB. O seu currículo é guardado de forma confidencial, só é consultado pela equipa de recrutamento e é apagado ao fim de {cvRetentionDays} dias se a candidatura não avançar.
+                                </p>
+                                <InputError message={errors.curriculo || validationErrors.curriculo} />
                             </div>
 
                             {/* RGPD Consent */}
