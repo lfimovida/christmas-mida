@@ -24,7 +24,7 @@ class ProposalEmissionController extends Controller
      */
     public const WIZARD_SECTORS = [1, 2];
 
-    public function businessSector(): Response
+    public function businessSector(Request $request): Response
     {
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
@@ -41,12 +41,23 @@ class ProposalEmissionController extends Controller
         $creatorId = $proposal['creator_id'] ?? session()->get('proposal.creator_id');
         $finalCreatorId = $creatorId ?? Auth::id();
 
+        // LF-100312 — a lead convertida (startFromLead) só acompanha o
+        // assistente quando se chega aqui pelo «Anterior» da escolha do tipo
+        // de seguro. Qualquer outra entrada (o cartão «Emitir Propostas» da
+        // homepage, um link) é uma proposta nova: os contactos da lead X não
+        // podem preencher a proposta do cliente Y, nem X ficar ligada a ela.
+        $cameBackFromInsuranceType = parse_url((string) $request->headers->get('referer'), PHP_URL_PATH)
+            === parse_url(route('proposal.insurance-type'), PHP_URL_PATH);
+
         $proposal = [
             'steps' => $proposal['steps'] ?? [],
             'current_route' => Route::currentRouteName(),
             'previous_route' => $proposal['previous_route'] ?? null,
-            'creator_id' => $finalCreatorId
-        ];
+            'creator_id' => $finalCreatorId,
+        ] + ($cameBackFromInsuranceType ? array_filter([
+            'lead_id' => $proposal['lead_id'] ?? null,
+            'lead_prefill' => $proposal['lead_prefill'] ?? null,
+        ]) : []);
         session()->put('proposal', $proposal);
         
         // Ensure creator_id is also stored in nested session key for consistency

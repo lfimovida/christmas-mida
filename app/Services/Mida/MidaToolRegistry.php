@@ -1925,6 +1925,12 @@ class MidaToolRegistry
             return $this->fail('Lead não encontrada ou fora da sua estrutura.');
         }
         if ($lead->proposal_id) {
+            // LF-100312 — uma proposta de seguro não tem detalhe de processo:
+            // abre-se na revisão.
+            if ((int) $lead->proposal?->business_sector_id === 1) {
+                return $this->fail('Esta lead já tem a proposta de seguro #'.$lead->proposal_id.' associada: /proposta/revisao/proposta/seguros/'.$lead->proposal_id);
+            }
+
             $existing = Proposal::find($lead->proposal_id);
 
             return $this->fail('Esta lead já tem o processo #'.$lead->proposal_id.' associado: /processos/detalhe/'.($existing?->detailKey() ?? $lead->proposal_id));
@@ -1944,9 +1950,9 @@ class MidaToolRegistry
                 'lead' => $lead->name,
                 'interesse' => $lead->interest,
                 'resultado' => $isInsurance
-                    ? 'A lead passa a «proposta» e fica encaminhada para o simulador — a proposta de seguro só '
-                        .'nasce quando o utilizador completar a simulação no ecrã /simular. A Mida não consegue '
-                        .'concluir essa parte.'
+                    ? 'A lead passa a «proposta» e abre-se a emissão da proposta de seguro com os contactos '
+                        .'(e, quando a lead o indica, o tipo de seguro) já preenchidos — a proposta só nasce '
+                        .'quando o utilizador completar e submeter a emissão. A Mida não consegue concluir essa parte.'
                     : 'É criado de imediato um processo de crédito na etapa «Novo», com o capital a 0 — os valores '
                         .'e os dados do titular são preenchidos depois no detalhe do processo.',
             ]);
@@ -1969,13 +1975,15 @@ class MidaToolRegistry
                     ]);
                 }
 
-                if ($isInsurance) {
+                if ($isInsurance && str_contains($url, '/proposta/seguros/')) {
+                    $path = (string) parse_url($url, PHP_URL_PATH);
+
                     return $this->ok([
                         'success' => true,
                         'lead_id' => $lead->id,
-                        'url' => '/simular',
-                        'nota' => 'A lead ficou marcada como «proposta» e encaminhada para o simulador. '
-                            .'Diga ao utilizador para abrir /simular e completar a simulação.',
+                        'url' => $path,
+                        'nota' => 'A lead ficou marcada como «proposta» e a emissão da proposta de seguro ficou '
+                            .'preparada com os dados da lead. Diga ao utilizador para abrir o link e completar a emissão.',
                     ]);
                 }
 
