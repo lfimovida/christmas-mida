@@ -196,7 +196,7 @@ class ProcessAssignmentService
                 'gc_name'          => $gc->name,
                 'previous_gc_name' => null,
                 'assigned_by_name' => 'Atribuição automática (predefinição de ' . ($creator?->name ?: 'agente') . ')',
-                'detail_url'       => url("/processos/detalhe/{$proposal->id}"),
+                'detail_url'       => url("/processos/detalhe/{$proposal->detailKey()}"),
             ];
 
             EmailNotificationService::send(
@@ -282,7 +282,7 @@ class ProcessAssignmentService
                 'gc_name'          => $gc->name,
                 'previous_gc_name' => null,
                 'assigned_by_name' => 'Atribuição automática (lead do formulário público do website)',
-                'detail_url'       => url("/processos/detalhe/{$proposal->id}"),
+                'detail_url'       => url("/processos/detalhe/{$proposal->detailKey()}"),
             ], $proposal->fresh(), null, Auth::id());
         } catch (\Throwable $e) {
             Log::warning('Failed to send website-lead GC assignment notification: ' . $e->getMessage(), [

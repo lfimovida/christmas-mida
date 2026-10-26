@@ -454,8 +454,9 @@ class StaffController extends Controller
      * PersonSelectorInput): o resto da ficha (NIF, data de nascimento,
      * telemóvel, morada, email, relação `roles`, …) fica no servidor.
      * `wallet_value` e `candidate_id` são acrescentados depois, por quem pode.
+     * `pdeads_course_done` (LF-1411) é o que o filtro «Curso PDEADS» lê.
      */
-    private const MEMBER_LIST_FIELDS = ['id', 'name', 'photo', 'agent_code', 'role', 'wallet_value', 'candidate_id'];
+    private const MEMBER_LIST_FIELDS = ['id', 'name', 'photo', 'agent_code', 'role', 'wallet_value', 'candidate_id', 'pdeads_course_done'];
 
     private function getMembersFromRoles($roles)
     {
@@ -1188,6 +1189,7 @@ class StaffController extends Controller
             // LF-1506 (revisão) — o histórico de cargos é editável só quando as
             // rotas staff.role-history.* deixam (roleHistoryRefusal).
             'canManageRoleHistory' => $this->roleHistoryRefusal($user) === null,
+            'pdeadsCourse' => $this->pdeadsCoursePayload($user),
             'readOnly' => $readOnly,
             // LF-336: the confirmation popup only asks about this user's OWN supervisor,
             // so nothing on screen warns that saving is about to detach their whole team
@@ -1197,6 +1199,80 @@ class StaffController extends Controller
             'teamSize' => User::where('supervisor_id', $user->id)->count(),
             'demotingRoleIds' => $this->demotingRoleIdsFor($user),
         ]);
+    }
+
+    /**
+     * LF-1411 — quem pode marcar «já fez o curso PDEADS»: quem gere a equipa.
+     * A rota já exige o acesso a /equipa; aqui ficam de fora a Diretora
+     * Financeira e a Gestora de Crédito (veem a ficha, não a alteram), e o DE
+     * e o DDJ só marcam quem é da sua equipa (a mesma regra de abrir a ficha).
+     */
+    private const PDEADS_COURSE_ROLES = [
+        'CEO',
+        'SuperAdmin',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'AdministrativeCoordinator',
+        'TeamDirector',
+        'JuniorDistrictDirector',
+    ];
+
+    private function canMarkPdeadsCourse(User $target): bool
+    {
+        $authUser = Auth::user();
+        if (!$authUser || !$authUser->hasAnyRole(self::PDEADS_COURSE_ROLES)) {
+            return false;
+        }
+        if ($this->isTeamRestricted($authUser)) {
+            return $authUser->getTeamMembers()->contains('id', $target->id);
+        }
+
+        return true;
+    }
+
+    private function pdeadsCoursePayload(User $user): array
+    {
+        return [
+            'done' => (bool) $user->pdeads_course_done,
+            'on' => $user->pdeads_course_on?->format('Y-m-d'),
+            'marked_by_name' => $user->pdeads_course_marked_by_id
+                ? User::whereKey($user->pdeads_course_marked_by_id)->value('name')
+                : null,
+            'marked_at' => $user->pdeads_course_marked_at?->format('d/m/Y H:i'),
+            'can_edit' => $this->canMarkPdeadsCourse($user),
+        ];
+    }
+
+    /**
+     * LF-1411 — grava «fez o curso PDEADS» (sim/não e data opcional) e quem o
+     * marcou. Rota própria: a ficha completa continua só do CEO.
+     */
+    public function updatePdeadsCourse(Request $request, string $id)
+    {
+        $user = User::findOrFail($id);
+
+        if (!$this->canMarkPdeadsCourse($user)) {
+            abort(403, 'Não tem permissão para alterar o curso PDEADS desta pessoa.');
+        }
+
+        $validated = $request->validate([
+            'done' => ['required', 'boolean'],
+            'on' => ['nullable', 'date', 'before_or_equal:today'],
+        ], [
+            'on.date' => 'Indique uma data válida.',
+            'on.before_or_equal' => 'A data do curso não pode ser futura.',
+        ]);
+
+        $done = (bool) $validated['done'];
+        $user->forceFill([
+            'pdeads_course_done' => $done,
+            // Sem curso feito não há data a guardar.
+            'pdeads_course_on' => $done ? ($validated['on'] ?? null) : null,
+            'pdeads_course_marked_by_id' => Auth::id(),
+            'pdeads_course_marked_at' => now(),
+        ])->save();
+
+        return redirect()->back()->with('success', 'Curso PDEADS atualizado com sucesso!');
     }
 
     /**
