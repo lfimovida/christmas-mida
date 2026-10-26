@@ -1326,6 +1326,9 @@ class DashboardController extends Controller
         return User::whereIn('id', $this->structure()->directReportIds($user->id))
             ->with('roles')
             ->orderBy('name')
+            // LF-100287 — desempate por id: duas pessoas com o mesmo nome não
+            // têm ordem definida, e members/roots/scope_ids seguem esta.
+            ->orderBy('id')
             ->get();
     }
 
@@ -1423,6 +1426,9 @@ class DashboardController extends Controller
             ->whereHas('roles', fn ($q) => $q->where('name', $role))
             ->with('roles')
             ->orderBy('name')
+            // LF-100287 — desempate por id: duas pessoas com o mesmo nome não
+            // têm ordem definida, e members/roots/scope_ids seguem esta.
+            ->orderBy('id')
             ->get();
     }
 
@@ -1459,6 +1465,9 @@ class DashboardController extends Controller
         return User::whereHas('roles', fn ($q) => $q->where('name', $role))
             ->with('roles')
             ->orderBy('name')
+            // LF-100287 — desempate por id: duas pessoas com o mesmo nome não
+            // têm ordem definida, e members/roots/scope_ids seguem esta.
+            ->orderBy('id')
             ->get();
     }
 
