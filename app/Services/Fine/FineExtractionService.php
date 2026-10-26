@@ -63,8 +63,8 @@ class FineExtractionService
 
 
     /**
-     * LF-100212 — o que o processo diz, só durante uma extração: as
-     * verificações do mapper comparam o montante da FINE com o pedido.
+     * LF-100212 — o que o processo diz, só durante uma extração: o tipo de
+     * crédito (intervalos plausíveis) e o montante pedido (nota).
      */
     private array $process = [];
 
@@ -75,8 +75,8 @@ class FineExtractionService
     }
 
     /**
-     * @param  array  $process  ['loan_amount' => float|null] — o montante pedido no
-     *                          processo, para o «Rever» do montante (LF-100212).
+     * @param  array  $process  ['loan_amount' => float|null, 'financing_type' => ?string]
+     *                          — o pedido e o tipo de crédito do processo (LF-100212).
      * @return array{extracted: array, confidence: array, mapped: array, scenarios: array, raw_response: string}
      *
      * @throws RuntimeException on any unrecoverable failure (caller surfaces it).

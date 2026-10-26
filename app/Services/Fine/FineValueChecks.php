@@ -2,20 +2,24 @@
 
 namespace App\Services\Fine;
 
+use App\Support\SimulationScenarioType;
+
 /**
  * LF-100212 — verificações determinísticas sobre os valores normalizados de um
  * cenário da FINE. O «Rever» confiava só na confiança que o modelo declara
  * (quase sempre 1,0), por isso um valor errado de que o modelo tem a certeza
  * aparecia a 100 %. Aqui o sistema confere o que se pode conferir com contas:
  *
- *  - (a) intervalos plausíveis por campo (config/fine_checks.php);
+ *  - (a) intervalos plausíveis por campo, por tipo de crédito
+ *    (config/fine_checks.php; sem perfil para o tipo, não há intervalos);
  *  - (b) coerência entre campos: a prestação bate com a anuidade de montante,
- *    taxa e prazo; a TAN menos o spread dá um indexante plausível;
- *  - o montante bate com o pedido no processo, quando o processo o tem.
+ *    taxa e prazo; numa taxa variável, a TAN menos o spread dá um indexante
+ *    plausível;
+ *  - o montante bate com o pedido no processo — só NOTA, não «Rever».
  *
  * Devolve, por campo da FINE, os motivos em pt-PT para a GC saber o que
- * conferir. Puro: não sabe nada de confiança nem do mapa — quem aplica é o
- * FineFieldMapper.
+ * conferir (`review`) e as notas informativas (`notes`). Puro: não sabe nada
+ * de confiança nem do mapa — quem aplica é o FineFieldMapper.
  */
 class FineValueChecks
 {
@@ -60,10 +64,11 @@ class FineValueChecks
 
     /**
      * @param  array  $extracted  {campo: {value, raw}} de um cenário normalizado.
-     * @param  array  $process  ['loan_amount' => float|null] — o pedido no processo.
-     * @return array<string, list<string>> campo da FINE => motivos.
+     * @param  array  $process  ['loan_amount' => float|null, 'financing_type' => ?string].
+     * @param  string|null  $scenarioType  SimulationScenarioType do cenário (mista, fixa…).
+     * @return array{review: array<string, list<string>>, notes: array<string, list<string>>}
      */
-    public function reasons(array $extracted, array $process = []): array
+    public function reasons(array $extracted, array $process = [], ?string $scenarioType = null): array
     {
         $val = fn (string $field): ?float => is_numeric($extracted[$field]['value'] ?? null)
             ? (float) $extracted[$field]['value']
@@ -76,8 +81,8 @@ class FineValueChecks
             }
         };
 
-        // (a) Intervalos por campo.
-        foreach ((array) ($this->config['ranges'] ?? []) as $field => $range) {
+        // (a) Intervalos por campo, do perfil do tipo de crédito.
+        foreach ($this->rangesFor($process['financing_type'] ?? null) as $field => $range) {
             $v = $val($field);
             if ($v === null || ! is_array($range) || count($range) !== 2) {
                 continue;
@@ -120,12 +125,13 @@ class FineValueChecks
             }
         }
 
-        // (b) TAN ≈ indexante + spread numa taxa com parte variável. A FINE só
-        // dá o NOME do indexante, por isso confere-se o indexante que a TAN
-        // implica. Uma taxa fixa durante todo o prazo não tem parte variável.
+        // (b) TAN ≈ indexante + spread, SÓ numa taxa variável. A FINE só dá o
+        // NOME do indexante, por isso confere-se o indexante que a TAN implica.
+        // Numa mista (ou fixa) a TAN é a do período fixo e não tem de bater.
         $fixedMonths = $val('taxa_fixa_meses');
-        $fixedWholeTerm = $fixedMonths !== null && $term !== null && $fixedMonths >= $term;
-        if ($tan !== null && $spread !== null && ! $fixedWholeTerm) {
+        $hasFixedLeg = ($fixedMonths !== null && $fixedMonths > 0)
+            || in_array($scenarioType, [SimulationScenarioType::MISTA, SimulationScenarioType::FIXA], true);
+        if ($tan !== null && $spread !== null && ! $hasFixedLeg) {
             [$min, $max] = array_map('floatval', array_values((array) ($this->config['implied_index'] ?? [-0.6, 4.5])));
             $implied = $tan - $spread;
             if ($implied < $min || $implied > $max) {
@@ -135,16 +141,34 @@ class FineValueChecks
             }
         }
 
-        // O montante vs. o pedido no processo.
+        // O montante vs. o pedido no processo: só uma nota. O banco pode
+        // financiar menos (LTV) e o pedido pode estar desatualizado.
+        $notes = [];
         $requested = isset($process['loan_amount']) && is_numeric($process['loan_amount']) ? (float) $process['loan_amount'] : null;
         if ($amount !== null && $requested !== null && $requested > 0) {
             $tolerance = (float) ($this->config['process_amount_tolerance'] ?? 0.30);
             if (abs($amount - $requested) / $requested > $tolerance) {
-                $add('montante_credito', self::REASON_PROCESS_AMOUNT . ' (' . FineFieldMapper::formatMoneyPt($requested) . ')');
+                $notes['montante_credito'][] = self::REASON_PROCESS_AMOUNT . ' (' . FineFieldMapper::formatMoneyPt($requested) . ')';
             }
         }
 
-        return $reasons;
+        return ['review' => $reasons, 'notes' => $notes];
+    }
+
+    /**
+     * Os intervalos do tipo de crédito: o perfil do tipo, o perfil por omissão
+     * para um tipo vazio ou texto livre antigo, e nenhum para um tipo mapeado a
+     * null (sem dados para escolher intervalos).
+     */
+    private function rangesFor(?string $financingType): array
+    {
+        $byType = (array) ($this->config['range_profile_by_type'] ?? []);
+        $type = trim((string) $financingType);
+        $profile = $type !== '' && array_key_exists($type, $byType)
+            ? $byType[$type]
+            : ($this->config['default_range_profile'] ?? null);
+
+        return $profile === null ? [] : (array) ($this->config['ranges'][$profile] ?? []);
     }
 
     /** Prestação constante (método francês) de um empréstimo, à taxa anual nominal $ratePct. */

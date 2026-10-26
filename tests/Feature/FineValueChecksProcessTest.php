@@ -45,7 +45,7 @@ class FineValueChecksProcessTest extends TestCase
         chmod($stub, 0755);
         config(['services.fine.pdftotext_bin' => $stub]);
 
-        $content = json_encode(['fields' => ['cenarios' => [[
+        $this->content = [
             'tipo_cenario' => ['value' => 'mista', 'confidence' => 1],
             'montante_credito' => ['value' => 200000, 'confidence' => 1],
             'prazo_meses' => ['value' => 360, 'confidence' => 1],
@@ -54,7 +54,15 @@ class FineValueChecksProcessTest extends TestCase
             'tan' => ['value' => 2.85, 'confidence' => 1],
             'spread' => ['value' => 0.7, 'confidence' => 1],
             'prestacao' => ['value' => 827.11, 'confidence' => 1],
-        ]]]]);
+        ];
+    }
+
+    /** O cenário que o modelo falso devolve (cada teste pode mudá-lo). */
+    private array $content = [];
+
+    private function bindService(): void
+    {
+        $content = json_encode(['fields' => ['cenarios' => [$this->content]]]);
         $provider = new class($content) implements MidaProvider {
             public function __construct(private string $content)
             {
@@ -74,8 +82,9 @@ class FineValueChecksProcessTest extends TestCase
         $this->app->instance(FineExtractionService::class, new FineExtractionService($provider, new FineFieldMapper()));
     }
 
-    private function analyze(?float $loanCapital, ?float $requested = null)
+    private function analyze(?float $loanCapital, ?float $requested = null, ?string $financingType = null)
     {
+        $this->bindService();
         $gc = User::factory()->create();
         $gc->assignRole('CreditTeamManager');
         $creator = User::factory()->create();
@@ -92,6 +101,7 @@ class FineValueChecksProcessTest extends TestCase
                 'proposal_id' => $proposal->id,
                 'requested_capital' => $requested ?? $loanCapital,
                 'loan_capital' => $loanCapital,
+                'financing_type' => $financingType,
             ]);
         }
 
@@ -100,13 +110,14 @@ class FineValueChecksProcessTest extends TestCase
         ]);
     }
 
-    public function test_an_amount_far_from_the_request_comes_back_with_its_reason(): void
+    public function test_an_amount_far_from_the_request_comes_back_as_a_note(): void
     {
         $response = $this->analyze(90000)->assertOk()->assertJsonPath('success', true);
 
         $cell = $response->json('scenarios.0.mapped.valorEmprestimo');
-        $this->assertSame(['Montante diferente do pedido no processo (90000,00€)'], $cell['review']);
-        $this->assertSame(0.5, $cell['confidence']);
+        $this->assertSame(['Montante diferente do pedido no processo (90000,00€)'], $cell['notes']);
+        $this->assertArrayNotHasKey('review', $cell);
+        $this->assertEquals(1.0, $cell['confidence']);
         // A prestação é coerente: nada a apontar.
         $this->assertArrayNotHasKey('review', $response->json('scenarios.0.mapped.prestacao'));
     }
@@ -117,8 +128,32 @@ class FineValueChecksProcessTest extends TestCase
 
         $this->assertSame(
             ['Montante diferente do pedido no processo (400000,00€)'],
-            $response->json('scenarios.0.mapped.valorEmprestimo.review')
+            $response->json('scenarios.0.mapped.valorEmprestimo.notes')
         );
+    }
+
+    public function test_a_zero_loan_capital_does_not_hide_the_requested_capital(): void
+    {
+        $response = $this->analyze(0.0, 400000)->assertOk();
+
+        $this->assertSame(
+            ['Montante diferente do pedido no processo (400000,00€)'],
+            $response->json('scenarios.0.mapped.valorEmprestimo.notes')
+        );
+    }
+
+    public function test_the_process_financing_type_reaches_the_range_checks(): void
+    {
+        // 200 000 € a 30 anos é crédito habitação; num processo de Crédito
+        // Pessoal não há intervalos, num de habitação o prazo de 30 meses salta.
+        $this->content['prazo_meses'] = ['value' => 30, 'confidence' => 1];
+        $this->content['prestacao'] = ['value' => round(\App\Services\Fine\FineValueChecks::annuity(200000, 2.85, 30), 2), 'confidence' => 1];
+
+        $mortgage = $this->analyze(210000, null, 'Nova Aquisição')->assertOk();
+        $this->assertNotEmpty($mortgage->json('scenarios.0.mapped.duracao.review'));
+
+        $personal = $this->analyze(210000, null, 'Crédito Pessoal')->assertOk();
+        $this->assertNull($personal->json('scenarios.0.mapped.duracao.review'));
     }
 
     public function test_an_amount_close_to_the_request_raises_nothing(): void

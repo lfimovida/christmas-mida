@@ -89,6 +89,7 @@ class FineValueChecksTest extends TestCase
     {
         // TAN e spread trocados: 0,7 − 2,85 dá um indexante de -2,15 %.
         $result = self::normalize(self::consistentScenario([
+            'tipo_cenario' => ['value' => 'variavel_6m', 'confidence' => 1],
             'tan' => ['value' => 0.7, 'confidence' => 1],
             'spread' => ['value' => 2.85, 'confidence' => 1],
             'taxa_fixa_taxa' => ['value' => null, 'confidence' => 0],
@@ -113,13 +114,85 @@ class FineValueChecksTest extends TestCase
         $this->assertArrayNotHasKey('review', $result['mapped']['euribor']);
     }
 
-    public function test_an_amount_far_from_the_process_request_goes_to_review(): void
+    public function test_a_mixed_loan_skips_tan_minus_spread(): void
+    {
+        // Numa mista a TAN é a do período fixo: 2,85 − 3,0 = -0,15 % de
+        // «indexante» não diz nada. Nem com o tipo só no rótulo do modelo.
+        foreach ([
+            self::consistentScenario(['spread' => ['value' => 3.5, 'confidence' => 1]]),
+            self::consistentScenario([
+                'spread' => ['value' => 3.5, 'confidence' => 1],
+                'taxa_fixa_meses' => ['value' => null, 'confidence' => 0],
+            ]),
+        ] as $scenario) {
+            $result = self::normalize($scenario);
+            $this->assertArrayNotHasKey('review', $result['mapped']['euribor']);
+            $this->assertArrayNotHasKey('review', $result['mapped']['spread']);
+        }
+    }
+
+    public function test_a_personal_loan_at_9_5_over_48_months_raises_nothing(): void
+    {
+        $scenario = [
+            'tipo_cenario' => ['value' => 'fixa', 'confidence' => 1],
+            'montante_credito' => ['value' => 15000, 'confidence' => 1],
+            'prazo_meses' => ['value' => 48, 'confidence' => 1],
+            'taxa_fixa_meses' => ['value' => 48, 'confidence' => 1],
+            'taxa_fixa_taxa' => ['value' => 9.5, 'confidence' => 1],
+            'tan' => ['value' => 9.5, 'confidence' => 1],
+            'prestacao' => ['value' => round(FineValueChecks::annuity(15000, 9.5, 48), 2), 'confidence' => 1],
+        ];
+
+        foreach (['Crédito Pessoal', 'Crédito ao Consumo'] as $type) {
+            $result = self::normalize($scenario, ['financing_type' => $type]);
+            $this->assertSame([], $result['scenarios'][0]['review'], $type);
+        }
+        // O mesmo crédito num processo de habitação: TAN e prazo fora do habitual.
+        $mortgage = self::normalize($scenario, ['financing_type' => 'Nova Aquisição'])['scenarios'][0]['review'];
+        $this->assertArrayHasKey('tan', $mortgage);
+        $this->assertArrayHasKey('prazo_meses', $mortgage);
+
+        // A prestação × anuidade vale para todos os tipos.
+        $wrong = self::normalize(['prestacao' => ['value' => 100, 'confidence' => 1]] + $scenario, ['financing_type' => 'Crédito Pessoal']);
+        $this->assertStringStartsWith(FineValueChecks::REASON_INSTALLMENT, $wrong['mapped']['prestacao']['review'][0]);
+    }
+
+    public function test_a_commercial_4_5_spread_raises_nothing(): void
+    {
+        $scenario = self::consistentScenario([
+            'tipo_cenario' => ['value' => 'variavel_6m', 'confidence' => 1],
+            'taxa_fixa_meses' => ['value' => null, 'confidence' => 0],
+            'taxa_fixa_taxa' => ['value' => null, 'confidence' => 0],
+            'tan' => ['value' => 6.6, 'confidence' => 1],
+            'spread' => ['value' => 4.5, 'confidence' => 1],
+            'prestacao' => ['value' => round(FineValueChecks::annuity(200000, 6.6, 360), 2), 'confidence' => 1],
+        ]);
+
+        $result = self::normalize($scenario, ['financing_type' => 'Crédito Empresarial']);
+        $this->assertSame([], $result['scenarios'][0]['review']);
+        $this->assertSame(1.0, $result['mapped']['spread']['confidence']);
+
+        $mortgage = self::normalize($scenario, ['financing_type' => 'Nova Aquisição']);
+        $this->assertContains('Spread fora do habitual (0% a 4%)', $mortgage['mapped']['spread']['review']);
+    }
+
+    public function test_an_empty_or_legacy_financing_type_uses_the_mortgage_ranges(): void
+    {
+        foreach ([null, '', 'Transferência BBVA'] as $type) {
+            $result = self::normalize(self::consistentScenario(['prazo_meses' => ['value' => 30, 'confidence' => 1]]), ['financing_type' => $type]);
+            $this->assertArrayHasKey('prazo_meses', $result['scenarios'][0]['review'], var_export($type, true));
+        }
+    }
+
+    public function test_an_amount_far_from_the_process_request_is_a_note_not_review(): void
     {
         $result = self::normalize(self::consistentScenario(), ['loan_amount' => 90000]);
 
         $cell = $result['mapped']['valorEmprestimo'];
-        $this->assertSame(0.5, $cell['confidence']);
-        $this->assertSame(['Montante diferente do pedido no processo (90000,00€)'], $cell['review']);
+        $this->assertSame(1.0, $cell['confidence']);
+        $this->assertArrayNotHasKey('review', $cell);
+        $this->assertSame(['Montante diferente do pedido no processo (90000,00€)'], $cell['notes']);
+        $this->assertSame([], $result['scenarios'][0]['review']);
 
         // Sem pedido no processo (ou 0), nada a comparar.
         $this->assertArrayNotHasKey('review', self::normalize(self::consistentScenario(), ['loan_amount' => 0])['mapped']['valorEmprestimo']);
@@ -172,11 +245,12 @@ class FineValueChecksTest extends TestCase
     {
         $config = require dirname(__DIR__, 2) . '/config/fine_checks.php';
         $this->assertSame($config, FineValueChecks::defaults());
-        $this->assertSame([0.0, 4.0], $config['ranges']['spread']);
+        $this->assertSame([0.0, 4.0], $config['ranges']['habitacao']['spread']);
+        $this->assertNull($config['range_profile_by_type']['Crédito Pessoal']);
 
         // Outro intervalo na configuração muda o resultado.
-        $config['ranges']['spread'] = [0.0, 0.5];
+        $config['ranges']['habitacao']['spread'] = [0.0, 0.5];
         $reasons = (new FineValueChecks($config))->reasons((new FineFieldMapper())->normalize(['cenarios' => [self::consistentScenario()]])['scenarios'][0]['extracted']);
-        $this->assertSame(['Spread fora do habitual (0% a 0,5%)'], $reasons['spread']);
+        $this->assertSame(['Spread fora do habitual (0% a 0,5%)'], $reasons['review']['spread']);
     }
 }
