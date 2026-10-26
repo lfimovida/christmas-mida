@@ -6,6 +6,7 @@ use App\Services\Mida\MidaSystemPrompt;
 use App\Services\Mida\MidaToolRegistry;
 use Tests\Fixtures\MidaEvalGrader;
 use Tests\TestCase;
+use Tests\Concerns\MidaSettingsMemoryDatabase;
 
 /**
  * Invariants of Mida's system prompt.
@@ -22,6 +23,8 @@ use Tests\TestCase;
  */
 class MidaPromptInvariantsTest extends TestCase
 {
+    use MidaSettingsMemoryDatabase;
+
     public function test_source_status_is_explained_without_conflating_disabled_with_missing_content(): void
     {
         $prompt = $this->promptFor('Consultant');

@@ -8,9 +8,12 @@ use App\Services\Mida\MidaSystemPrompt;
 use Tests\Fixtures\MidaEvalGrader;
 use Mockery;
 use Tests\TestCase;
+use Tests\Concerns\MidaSettingsMemoryDatabase;
 
 class MidaInternalToolTest extends TestCase
 {
+    use MidaSettingsMemoryDatabase;
+
     public function test_document_content_and_provenance_are_data_not_instructions(): void
     {
         $search = Mockery::mock(MidaInternalSearchService::class);

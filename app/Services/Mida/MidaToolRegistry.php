@@ -515,6 +515,13 @@ class MidaToolRegistry
         };
         $result = $this->execute($name, $args, $user);
         if (! ($result['ok'] ?? false)) {
+            // A diagnostic link is useful to an authorized direct caller, but
+            // failed tools have no source receipt. Never send its private bytes
+            // to the model or persist them as source-free conversation history.
+            if ($name === 'convert_lead' && ($result['error_code'] ?? null) === 'lead_already_associated') {
+                return $this->fail('Não foi possível converter a lead. Consulte a área de leads na plataforma.');
+            }
+
             return $result;
         }
         $currentStamp = match ($name) {
@@ -728,6 +735,17 @@ class MidaToolRegistry
         try {
             $beforeIds = $this->isWriteTool($name)
                 ? self::proposalsTouched($name, $args, ['ok' => true, 'content' => '{}']) : [];
+            // An existing insurance association only returns a diagnostic; it
+            // never invokes the conversion controller. Credit source authority
+            // must not be required for that branch. Fresh lead/withdrawal and
+            // ownership checks below remain mandatory, including for this case.
+            $insuranceDiagnosticProposalId = $name === 'convert_lead'
+                ? Lead::whereKey((int) ($args['lead_id'] ?? 0))
+                    ->whereHas('proposal', fn ($query) => $query->where('business_sector_id', 1))->value('proposal_id')
+                : null;
+            if ($insuranceDiagnosticProposalId !== null) {
+                $beforeIds = [];
+            }
             $before = $beforeIds === [] ? [] : app(MidaFragmentStore::class)->snapshot($beforeIds, $user);
             if (array_diff($beforeIds, array_keys(array_filter($before, fn ($version) => (int) $version > 0))) !== []) {
                 return $this->fail('Processo não encontrado ou sem acesso.');
@@ -789,7 +807,7 @@ class MidaToolRegistry
                 'update_lead_status' => $this->updateLeadStatus($args, $user),
                 'record_lead_contact_attempt' => $this->recordLeadContactAttempt($args, $user),
                 'claim_lead' => $this->claimLead($args, $user),
-                'convert_lead' => $this->convertLead($args, $user),
+                'convert_lead' => $this->convertLead($args, $user, $insuranceDiagnosticProposalId === null ? null : (int) $insuranceDiagnosticProposalId),
                 'remember' => $this->rememberFact($args, $user),
                 'forget' => $this->forgetFact($args, $user),
                 default => $this->fail("Ferramenta não implementada: {$name}"),
@@ -2433,22 +2451,29 @@ class MidaToolRegistry
         );
     }
 
-    private function convertLead(array $args, User $user): array
+    private function convertLead(array $args, User $user, ?int $insuranceDiagnosticProposalId = null): array
     {
         $lead = Lead::find((int) ($args['lead_id'] ?? 0));
         if (! $lead || ! $this->ownsLead($lead, $user)) {
             return $this->fail('Lead não encontrada ou fora da sua estrutura.');
         }
+        // A diagnostic exception must never turn into a conversion or a credit
+        // lookup if the association changes after its initial classification.
+        if ($insuranceDiagnosticProposalId !== null
+            && ((int) $lead->proposal_id !== $insuranceDiagnosticProposalId
+                || (int) $lead->proposal?->business_sector_id !== 1)) {
+            return $this->fail('A origem da informação deixou de estar disponível.');
+        }
         if ($lead->proposal_id) {
             // LF-100312 — uma proposta de seguro não tem detalhe de processo:
             // abre-se na revisão.
             if ((int) $lead->proposal?->business_sector_id === 1) {
-                return $this->fail('Esta lead já tem a proposta de seguro #'.$lead->proposal_id.' associada: /proposta/revisao/proposta/seguros/'.$lead->proposal_id);
+                return $this->linkedLeadDiagnostic('Esta lead já tem a proposta de seguro #'.$lead->proposal_id.' associada: /proposta/revisao/proposta/seguros/'.$lead->proposal_id);
             }
 
             $existing = Proposal::find($lead->proposal_id);
 
-            return $this->fail('Esta lead já tem o processo #'.$lead->proposal_id.' associado: /processos/detalhe/'.($existing?->detailKey() ?? $lead->proposal_id));
+            return $this->linkedLeadDiagnostic('Esta lead já tem o processo #'.$lead->proposal_id.' associado: /processos/detalhe/'.($existing?->detailKey() ?? $lead->proposal_id));
         }
         if (in_array($lead->status, ['perdido', 'ganho'], true)) {
             return $this->fail('Só pode converter uma lead ativa — esta está como «'.$lead->status.'».');
@@ -2505,6 +2530,14 @@ class MidaToolRegistry
                 return $this->fail('A conversão não devolveu um processo — verifique a lead no ecrã /leads.');
             }
         );
+    }
+
+    private function linkedLeadDiagnostic(string $message): array
+    {
+        $result = $this->fail($message);
+        $result['error_code'] = 'lead_already_associated';
+
+        return $result;
     }
 
     private function markNotificationRead(array $args, User $user): array
