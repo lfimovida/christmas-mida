@@ -299,7 +299,9 @@ class FundingProposalEmissionController extends Controller
 
         // Validate CC document uploads when mandatory (funding-specific flag).
         if (\App\Models\GeneralSetting::isCCUploadMandatoryFunding()) {
-            $ccDocuments = $proposal['cc_documents'] ?? [];
+            // LF-100376: conta o ficheiro, não só a chave — um rascunho restaurado
+            // pode trazer o caminho de um ficheiro que a limpeza diária já apagou.
+            $ccDocuments = \App\Support\WizardTempUpload::usableCcDocuments($proposal['cc_documents'] ?? []);
             $missingDocs = [];
 
             foreach ($steps as $stepKey => $step) {
@@ -460,7 +462,7 @@ class FundingProposalEmissionController extends Controller
                             'proposal_number' => $proposalDB->number,
                             'client_name' => $firstHolderName,
                             'submitted_by_name' => $proposalDB->creator?->name,
-                            'detail_url' => url("/processos/detalhe/{$proposalDB->id}"),
+                            'detail_url' => url("/processos/detalhe/{$proposalDB->detailKey()}"),
                         ],
                         $proposalDB->fresh(),
                         null,
@@ -663,6 +665,9 @@ class FundingProposalEmissionController extends Controller
             ];
         }
 
+        // LF-100376: só o que a emissão vai contar (o ficheiro ainda existe) —
+        // a página não pode mostrar como carregado um CC que a limpeza já apagou.
+        $proposal = \App\Support\WizardTempUpload::withoutMissingFiles($proposal);
         $existingDocuments = collect($proposal['cc_documents'] ?? [])->map(fn($doc) => [
             'titular_type' => $doc['titular_type'],
             'titular_index' => $doc['titular_index'],
@@ -720,8 +725,9 @@ class FundingProposalEmissionController extends Controller
                 }
 
                 // Get file from temp storage
-                $tempPath = $ccData['temp_path'];
-                if (!Storage::disk('local')->exists($tempPath)) {
+                $tempPath = $ccData['temp_path'] ?? null;
+                if (!CCDocumentController::isSafeTempPath($tempPath, CCDocumentController::CC_TEMP_DIR, 'funding-submit')
+                    || !Storage::disk('local')->exists($tempPath)) {
                     continue; // Skip if file not found
                 }
 

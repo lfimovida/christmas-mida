@@ -276,6 +276,16 @@ Schedule::command('fines:purge-abandoned')
     ->onOneServer()
     ->withoutOverlapping();
 
+// Ficheiros temporários dos assistentes de criação (LF-100376): o CC dos
+// titulares e o «Documento Importante» ficam em temp/ com o caminho só na
+// sessão; um assistente abandonado deixava-os no disco para sempre. Esta
+// passagem diária apaga os que têm mais de 24 h (ou mais do que a sessão).
+Schedule::command('proposals:purge-abandoned-uploads')
+    ->dailyAt('06:55')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // Reuniões da Mida (LF-100512): retenção do inventário RGPD — gravação 30 dias,
 // transcrição, eventos, participantes e link 90 dias; a ata não tem prazo (fica
 // enquanto a reunião existir, apagada só à mão). Corre sempre, com ou sem worker configurado: o que já está no disco tem de

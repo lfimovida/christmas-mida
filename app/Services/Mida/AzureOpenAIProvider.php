@@ -37,6 +37,9 @@ class AzureOpenAIProvider implements MidaStreamingProvider
     /** LF-100211 (S3) — ligação falhada ou tempo limite; nunca o texto do cURL (traz o endpoint). */
     public const UNREACHABLE_MESSAGE = 'Não foi possível contactar o serviço de IA (a ligação falhou ou demorou demasiado) — tenta novamente dentro de instantes.';
 
+    /** LF-100363 — o pedido passou a janela de contexto do modelo (400 context_length_exceeded). */
+    public const CONTEXT_EXCEEDED_MESSAGE = 'Esta conversa ficou demasiado longa para a Mida — comece uma conversa nova para continuar.';
+
     /** @var Closure(float): void */
     private readonly Closure $sleeper;
 
@@ -256,6 +259,14 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      * A user-facing RuntimeException carrying the Azure status, so the caller can
      * report the status to GlitchTip without re-parsing the message.
      */
+    /** Azure's `error.code` when prompt + max_tokens exceed the model's window. */
+    private static function exceedsContext(string $body): bool
+    {
+        $code = json_decode($body, true)['error']['code'] ?? null;
+
+        return $code === 'context_length_exceeded' || str_contains($body, 'context_length_exceeded');
+    }
+
     private function httpFailure(int $status, string $body, bool $streaming, int $rateLimitedAttempts, float $waited): RuntimeException
     {
         Log::error('Mida Azure OpenAI error', [
@@ -270,6 +281,10 @@ class AzureOpenAIProvider implements MidaStreamingProvider
             $message = $this->rateLimitBudgetSeconds !== null
                 ? self::RATE_LIMITED_MESSAGE
                 : 'O serviço de IA está sobrecarregado. Tente novamente dentro de alguns minutos.';
+        } elseif ($status === 400 && self::exceedsContext($body)) {
+            // LF-100363 — o pedido não cabe na janela do modelo. Repetir dá o
+            // mesmo 400; só uma conversa nova (histórico vazio) volta a caber.
+            $message = self::CONTEXT_EXCEEDED_MESSAGE;
         } else {
             $message = 'Falha ao contactar o serviço de IA (HTTP ' . $status . ').';
         }

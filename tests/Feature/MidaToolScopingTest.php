@@ -298,6 +298,66 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame(1, $data['by_status']['ganho']);
     }
 
+    /**
+     * LF-100503 — um [Consultor + Super Gestor(a) de Crédito] vê o mesmo no
+     * Centro de Leads (/leads), no separador Leads do dashboard e na Mida. O
+     * Consultant foi criado antes do CreditManager (id mais baixo), por isso
+     * `getRoleNames()->first()` devolvia o Consultant e as cópias da regra só
+     * lhe mostravam as suas.
+     */
+    public function test_multi_role_distributor_counts_agree_on_leads_dashboard_and_mida(): void
+    {
+        // /leads lista os responsáveis possíveis por papel (User::role exige que existam).
+        foreach ([
+            'JuniorDistrictDirector', 'Coordinator', 'OperationsDirector', 'NationalCoordinator',
+            'AdministrativeCoordinator', 'MarketingDirector', 'AcademyDirector', 'CreditTeamManager',
+            'NorthCoordinator', 'SouthCoordinator', 'Trainer', 'Trainee', 'RealEstateManager', 'RealEstateAgent',
+        ] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        $multi = User::factory()->create(['name' => 'Consultor e Gestora']);
+        $multi->assignRole('Consultant');
+        $multi->assignRole('CreditManager');
+        $this->leadFor($multi, 'Lead Própria');
+        $this->leadFor($this->otherAgent, 'Lead Alheia');
+        $this->leadFor($this->agent, 'Lead de Outro', ['status' => 'ganho']);
+
+        $this->actingAs($multi)->get(route('leads.index'))->assertOk()
+            ->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page->has('leads', 3));
+        $this->actingAs($multi)->get(route('dashboard.leads'))->assertOk()
+            ->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page->where('resultados.kpis.total', 3));
+
+        [$ok, $data] = $this->runTool('list_leads', [], $multi);
+        $this->assertTrue($ok);
+        $this->assertSame(3, $data['total_matching']);
+
+        [$ok, $data] = $this->runTool('get_leads_pipeline_counts', [], $multi);
+        $this->assertTrue($ok);
+        $this->assertSame(3, $data['total']);
+    }
+
+    /** LF-100503 — o que pode alterar em /leads, pode pedir à Mida (e o contrário). */
+    public function test_multi_role_distributor_may_update_through_mida_what_leads_lets_them_update(): void
+    {
+        $multi = User::factory()->create();
+        $multi->assignRole('Consultant');
+        $multi->assignRole('CreditManager');
+        $lead = $this->leadFor($this->otherAgent, 'Lead Alheia');
+
+        [$ok, $data] = $this->runTool(
+            'update_lead_status',
+            ['lead_id' => $lead->id, 'status' => 'contactado', 'dry_run' => true],
+            $multi
+        );
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertTrue($data['dry_run']);
+
+        $this->actingAs($multi)
+            ->patch(route('leads.move', $lead->id), ['status' => 'contactado'])
+            ->assertRedirect();
+        $this->assertSame('contactado', $lead->fresh()->status);
+    }
+
     // -------------------------------------------------------------- equipa --
 
     public function test_a_team_director_sees_his_downline_and_nobody_else(): void
@@ -508,7 +568,7 @@ class MidaToolScopingTest extends TestCase
 
         $this->assertTrue($ok, json_encode($data));
         $this->assertArrayHasKey('process_id', $data);
-        $this->assertSame("/processos/detalhe/{$data['process_id']}", $data['url']);
+        $this->assertSame('/processos/detalhe/'.Proposal::findOrFail($data['process_id'])->detailKey(), $data['url']);
 
         $proposal = Proposal::findOrFail($data['process_id']);
         $this->assertSame($this->fundingSectorId(), (int) $proposal->business_sector_id);
