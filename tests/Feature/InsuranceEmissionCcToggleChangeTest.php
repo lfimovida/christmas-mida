@@ -512,7 +512,7 @@ class InsuranceEmissionCcToggleChangeTest extends TestCase
         foreach ([$tiagosToken, null] as $staleToken) {
             $delete($staleToken)->assertStatus(409)->assertJson([
                 'success' => false,
-                'message' => 'A página está desatualizada: as pessoas da proposta mudaram. Recarregue a página e carregue o documento de novo.',
+                'message' => 'A página está desatualizada: as pessoas da proposta mudaram. Recarregue a página antes de remover o documento.',
             ]);
             $this->assertArrayHasKey('policyholder_0_cc_front', session('proposal')['cc_documents']);
             Storage::disk('local')->assertExists($dianasFront);

@@ -8,6 +8,7 @@ import { useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { queueVisit, isSkippedVisit } from "@/lib/emissionVisitQueue";
 
 export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false }) {
     const [uploadedFiles, setUploadedFiles] = useState(() => {
@@ -106,7 +107,8 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         setIsSubmitting(true);
         
         // Submit proposal (CC documents are already in session)
-        router.post(route("proposal.funding-emit-post"), { is_draft: false }, {
+        // LF-100561 — after the uploads still in the queue, never cancelling one.
+        queueVisit(() => new Promise((settled) => router.post(route("proposal.funding-emit-post"), { is_draft: false }, {
             preserveState: false,
             preserveScroll: false,
             onSuccess: () => {
@@ -134,7 +136,11 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
             },
             onFinish: () => {
                 setIsSubmitting(false);
+                settled();
             },
+        }))).catch((error) => {
+            setIsSubmitting(false);
+            if (!isSkippedVisit(error)) throw error;
         });
     };
 

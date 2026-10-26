@@ -9,6 +9,7 @@ import { router, usePage } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
 import { afterIssueRouteName } from "@/Utils/afterIssue";
+import { queueVisit, isSkippedVisit } from "@/lib/emissionVisitQueue";
 
 export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false }) {
     const routeAccess = usePage().props?.routeAccess;
@@ -95,7 +96,8 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         // preserveState: true keeps the CCUploader components mounted on error,
         // so the user does not lose the visual state of files they already
         // uploaded (the files themselves stay in the session either way).
-        router.post(route("proposal.insurance-submit"), { is_draft: false }, {
+        // LF-100561 — after the uploads still in the queue, never cancelling one.
+        queueVisit(() => new Promise((settled) => router.post(route("proposal.insurance-submit"), { is_draft: false }, {
             preserveState: true,
             preserveScroll: true,
             onSuccess: () => {
@@ -123,7 +125,11 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
             },
             onFinish: () => {
                 setIsSubmitting(false);
+                settled();
             },
+        }))).catch((error) => {
+            setIsSubmitting(false);
+            if (!isSkippedVisit(error)) throw error;
         });
     };
 

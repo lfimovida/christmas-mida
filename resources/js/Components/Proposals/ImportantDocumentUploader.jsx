@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { Button } from "@/Components/ui/button";
-import { queueVisit } from "@/lib/visitQueue";
+import { queueVisit, isSkippedVisit } from "@/lib/emissionVisitQueue";
 
 /**
  * LF-249 — secção exclusiva para anexar UM documento importante ao processo,
@@ -50,7 +50,10 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
                 setBusy(false);
                 settled();
             },
-        })));
+        }))).catch((error) => {
+            // Dropped because the user left the page: nothing to report.
+            if (!isSkippedVisit(error)) throw error;
+        });
     };
 
     const remove = () => {
@@ -67,7 +70,9 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
                 setBusy(false);
                 settled();
             },
-        })));
+        }))).catch((error) => {
+            if (!isSkippedVisit(error)) throw error;
+        });
     };
 
     return (

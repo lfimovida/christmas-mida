@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createVisitQueue } from "../../resources/js/lib/visitQueue.js";
+import { createVisitQueue, isSkippedVisit } from "../../resources/js/lib/visitQueue.js";
 
 /** A visit we finish by hand, recording when it started. */
 function visit(log, name) {
@@ -79,8 +79,55 @@ test("três escolhas seguidas correm pela ordem em que foram feitas", async () =
     assert.deepEqual(log, ["start a", "end a", "start b", "end b", "start c", "end c"]);
 });
 
-// A fila só serve se TODOS os uploads/remoções da página passarem por ela: um
-// router.post/delete fora dela volta a cancelar o que estiver a meio.
+test("uma visita de fora (link, «Anterior») descarta o que ainda espera", async () => {
+    const queue = createVisitQueue();
+    const log = [];
+    const front = visit(log, "frente");
+    const back = visit(log, "verso");
+
+    const first = queue(front.task);
+    const second = queue(back.task);
+    await tick();
+
+    queue.visitStarting(); // o utilizador saiu da página
+    front.fail(Object.assign(new Error("upload unfinished"), { uploadUnfinished: "interrupted" }));
+    await assert.rejects(first, /upload unfinished/);
+    await assert.rejects(second, (error) => isSkippedVisit(error));
+    assert.deepEqual(log, ["start frente", "fail frente"], "o verso não pode disparar na página seguinte");
+
+    // O que se escolher depois corre normalmente.
+    const later = visit(log, "depois");
+    const third = queue(later.task);
+    await tick();
+    later.finish("ok");
+    assert.equal(await third, "ok");
+});
+
+test("a visita que a própria fila começa não descarta as que esperam", async () => {
+    const queue = createVisitQueue();
+    const log = [];
+    // Como o router: o «before» dispara dentro do arranque da visita.
+    const own = (name) => {
+        const v = visit(log, name);
+        return { ...v, task: () => { queue.visitStarting(); return v.task(); } };
+    };
+    const front = own("frente");
+    const back = own("verso");
+
+    const first = queue(front.task);
+    const second = queue(back.task);
+    await tick();
+    front.finish();
+    await first;
+    await tick();
+    back.finish("ok");
+    assert.equal(await second, "ok");
+    assert.deepEqual(log, ["start frente", "end frente", "start verso", "end verso"]);
+});
+
+// A fila só serve se TODAS as visitas de upload/remoção/envio do assistente
+// passarem por ela: um router.post/delete fora dela volta a cancelar o que
+// estiver a meio.
 import { readFileSync } from "node:fs";
 
 const source = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
@@ -101,21 +148,30 @@ function queuedSpans(text) {
     return spans;
 }
 
-for (const [path, routes] of [
-    ["resources/js/Components/Proposals/CCUploader.jsx", ["proposal.upload-cc", "proposals.cc-documents.upload", "proposal.delete-cc"]],
-    ["resources/js/Components/Proposals/ImportantDocumentUploader.jsx", ["proposal.upload-important-doc", "proposal.delete-important-doc"]],
-]) {
-    test(`${path.split("/").pop()}: cada visita de upload/remoção passa pela fila`, () => {
-        const text = source(path);
-        const spans = queuedSpans(text);
-        for (const name of routes) {
-            const calls = [...text.matchAll(new RegExp(`router\\.(post|delete)\\(route\\(['"]${name.replace(/\./g, "\\.")}['"]`, "g"))];
-            assert.ok(calls.length > 0, `${name} não aparece — o teste ficou desatualizado`);
-            for (const call of calls) {
-                const queued = spans.some(([from, to]) => call.index > from && call.index < to);
-                const line = text.slice(0, call.index).split("\n").length;
-                assert.ok(queued, `${name} (linha ${line}) fora da fila`);
-            }
+function assertQueued(path, routes) {
+    const text = source(path);
+    const spans = queuedSpans(text);
+    for (const name of routes) {
+        const calls = [...text.matchAll(new RegExp(`router\\.(post|delete)\\(route\\(['"]${name.replace(/\./g, "\\.")}['"]`, "g"))];
+        assert.ok(calls.length > 0, `${name} não aparece — o teste ficou desatualizado`);
+        for (const call of calls) {
+            const line = text.slice(0, call.index).split("\n").length;
+            assert.ok(spans.some(([from, to]) => call.index > from && call.index < to), `${name} (linha ${line}) fora da fila`);
         }
-    });
+    }
 }
+
+test("CCUploader: o upload do assistente e as remoções passam pela fila", () => {
+    assertQueued("resources/js/Components/Proposals/CCUploader.jsx", ["proposal.delete-cc"]);
+    // O upload (o de proposta existente fica como estava, fora do assistente).
+    assert.match(source("resources/js/Components/Proposals/CCUploader.jsx"), /return proposalId \? visit\(\) : queueVisit\(visit\);/);
+});
+
+test("ImportantDocumentUploader: carregar e remover passam pela fila", () => {
+    assertQueued("resources/js/Components/Proposals/ImportantDocumentUploader.jsx", ["proposal.upload-important-doc", "proposal.delete-important-doc"]);
+});
+
+test("«Enviar Proposta» espera pelos uploads em fila (seguros e financiamentos)", () => {
+    assertQueued("resources/js/Pages/Proposal/Insurances/CCUpload.jsx", ["proposal.insurance-submit"]);
+    assertQueued("resources/js/Pages/Proposal/Funding/CCUpload.jsx", ["proposal.funding-emit-post"]);
+});

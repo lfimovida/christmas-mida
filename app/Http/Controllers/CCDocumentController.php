@@ -231,7 +231,7 @@ class CCDocumentController extends Controller
             // LF-100561 — same rule as the upload: «Remover ficheiro» on a page
             // that still shows someone else in this slot must not remove the
             // file of the person who sits there now.
-            if ($stale = $this->staleTitularResponse($request, $validated, $proposal)) {
+            if ($stale = $this->staleTitularResponse($request, $validated, $proposal, 'delete')) {
                 return $stale;
             }
 
@@ -660,7 +660,7 @@ class CCDocumentController extends Controller
      * person now in that slot (a page left open while the people changed), or
      * null when the request may go on. Funding slots carry no token.
      */
-    private function staleTitularResponse(Request $request, array $validated, array $proposal)
+    private function staleTitularResponse(Request $request, array $validated, array $proposal, string $action = 'upload')
     {
         $steps = $proposal['steps'] ?? [];
         $titularStep = self::insuranceTitularStep($validated['titular_type'], (int) $validated['titular_index'], $steps);
@@ -673,7 +673,9 @@ class CCDocumentController extends Controller
             return null;
         }
 
-        $message = 'A página está desatualizada: as pessoas da proposta mudaram. Recarregue a página e carregue o documento de novo.';
+        $message = 'A página está desatualizada: as pessoas da proposta mudaram. ' . ($action === 'delete'
+            ? 'Recarregue a página antes de remover o documento.'
+            : 'Recarregue a página e carregue o documento de novo.');
         if ($request->header('X-Inertia')) {
             return redirect()->back()->withErrors(['file' => $message]);
         }

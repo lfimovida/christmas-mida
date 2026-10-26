@@ -56,7 +56,7 @@ test("cada campo dos passos mostra o valor guardado", () => {
 
 test("«Adicionar 2.ª pessoa segura» arranca da resposta guardada", () => {
     const source = read("resources/js/Components/Proposals/Person.jsx");
-    assert.match(source, /add_new_insured_person:\s*typeof stepData\?\.add_new_insured_person === "boolean"/);
+    assert.match(source, /add_new_insured_person:\s*allowMoreInsuredPersons && typeof stepData\?\.add_new_insured_person === "boolean"/);
     assert.match(source, /value=\{addNewInsuredPersonDisplayValue\(\)\}/);
 });
 
