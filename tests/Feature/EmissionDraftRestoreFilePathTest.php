@@ -244,8 +244,10 @@ class EmissionDraftRestoreFilePathTest extends TestCase
             ],
             'important_document' => ['temp_path' => 'temp/important-documents/../../' . self::VICTIM, 'original_name' => 'x.pdf'],
         ]]);
-        $this->post(route('proposal.insurance-submit'))->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame(1, DB::table('proposals')->count());
+        // Since LF-100554 (#743) the submit refuses files this session did not
+        // upload instead of skipping them.
+        $this->post(route('proposal.insurance-submit'))->assertStatus(422);
+        $this->assertSame(0, DB::table('proposals')->count());
         $this->assertVictimUntouched();
 
         $this->withSession(['proposal' => [
@@ -253,8 +255,8 @@ class EmissionDraftRestoreFilePathTest extends TestCase
             'cc_documents' => ['account_holder_0_cc_front' => $this->ccEntry('account_holder', 0, 'front', self::VICTIM)],
             'important_document' => ['temp_path' => self::VICTIM, 'original_name' => 'x.pdf'],
         ]]);
-        $this->post(route('proposal.funding-emit-post'))->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame(2, DB::table('proposals')->count());
+        $this->post(route('proposal.funding-emit-post'))->assertStatus(422);
+        $this->assertSame(0, DB::table('proposals')->count());
         $this->assertVictimUntouched();
     }
 

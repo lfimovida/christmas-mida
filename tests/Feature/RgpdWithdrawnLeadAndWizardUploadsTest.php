@@ -335,13 +335,45 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
         \App\Models\GeneralSetting::updateOrCreate(['key' => $key], ['value' => 'true', 'type' => 'boolean']);
     }
 
+    /** This session's temp folder owner (CCDocumentController, LF-100554 / #743). */
+    private const OWNER = 'lf100376ownerAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+    /**
+     * Since LF-100554 (#743) a wizard upload only counts when it sits in the
+     * session's own temp folder and, in the insurance wizard, records the
+     * person it was for. This turns the plain fixtures below into such
+     * uploads, so these tests keep checking what LF-100376 adds on top: the
+     * file itself must still be on the disk.
+     */
+    private function ownedUploads(array $session): array
+    {
+        $own = fn (?string $path, string $dir) => is_string($path) && str_starts_with($path, $dir.'/')
+            ? $dir.'/'.self::OWNER.'/'.basename($path) : $path;
+        $steps = $session['proposal']['steps'] ?? [];
+        foreach ($session['proposal']['cc_documents'] ?? [] as $key => $doc) {
+            $doc['temp_path'] = $own($doc['temp_path'], 'temp/identity-documents');
+            if (in_array($doc['titular_type'], ['policyholder', 'insured_person'], true)) {
+                $step = \App\Http\Controllers\CCDocumentController::insuranceTitularStep($doc['titular_type'], $doc['titular_index'], $steps);
+                $doc['titular_step'] = $step;
+                $doc['titular_fingerprint'] = \App\Http\Controllers\CCDocumentController::insuranceTitularToken($step, $steps[$step] ?? null);
+                $doc['titular_name'] = $steps[$step]['name'] ?? null;
+            }
+            $session['proposal']['cc_documents'][$key] = $doc;
+        }
+        if (isset($session['proposal']['important_document'])) {
+            $session['proposal']['important_document']['temp_path'] = $own($session['proposal']['important_document']['temp_path'], 'temp/important-documents');
+        }
+
+        return ['emission_temp_owner' => self::OWNER] + $session;
+    }
+
     public function test_funding_emission_refuses_a_mandatory_cc_whose_file_is_gone(): void
     {
         Storage::fake('local');
         $this->mandatory('cc_upload_mandatory_funding');
         $consultant = $this->user('Consultant');
 
-        $this->withSession(['proposal' => [
+        $this->withSession($this->ownedUploads(['proposal' => [
             'steps' => [
                 'proposal.business-sector' => ['business_sector' => '2'],
                 'proposal.first-holder' => ['name' => 'Joana'],
@@ -352,7 +384,7 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
             ],
             'current_route' => 'proposal.funding-emit',
             'creator_id' => $consultant->id,
-        ]]);
+        ]]));
 
         $this->actingAs($consultant)->withHeader('X-Inertia', 'true')
             ->post(route('proposal.funding-emit-post'))
@@ -368,7 +400,7 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
         $this->mandatory('cc_upload_mandatory');
         $consultant = $this->user('Consultant');
 
-        $this->withSession(['proposal' => [
+        $this->withSession($this->ownedUploads(['proposal' => [
             'steps' => [
                 'proposal.business-sector' => ['business_sector' => '1'],
                 'proposal.policyholder-question' => ['is_first_insured' => false],
@@ -379,7 +411,7 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
                 'policyholder_0_cc_back' => $this->ccEntry('policyholder_0_cc_back', 'temp/identity-documents/swept-back.jpg'),
             ],
             'creator_id' => $consultant->id,
-        ]]);
+        ]]));
 
         $this->actingAs($consultant)->withHeader('X-Inertia', 'true')
             ->post(route('proposal.insurance-submit'))
@@ -449,14 +481,14 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
 
     private function wizardSessionWithOneSweptSide(string $sector): array
     {
-        Storage::disk('local')->put('temp/identity-documents/front.jpg', 'CC');
+        Storage::disk('local')->put('temp/identity-documents/'.self::OWNER.'/front.jpg', 'CC');
         $type = $sector === '2' ? 'account_holder' : 'policyholder';
         $steps = $sector === '2'
             ? ['proposal.business-sector' => ['business_sector' => '2'], 'proposal.first-holder' => ['name' => 'Joana', 'identity_document_type' => 'cc']]
             : ['proposal.business-sector' => ['business_sector' => '1'], 'proposal.policyholder-question' => ['is_first_insured' => false],
                'proposal.policyholder' => ['name' => 'Joana', 'entity_type' => 'individual', 'identity_document_type' => 'cc']];
 
-        return ['proposal' => [
+        return $this->ownedUploads(['proposal' => [
             'steps' => $steps,
             'cc_documents' => [
                 "{$type}_0_cc_front" => $this->ccEntry("{$type}_0_cc_front", 'temp/identity-documents/front.jpg'),
@@ -464,7 +496,7 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
             ],
             'important_document' => ['temp_path' => 'temp/important-documents/swept.pdf', 'original_name' => 'doc.pdf', 'size' => 10],
             'current_route' => 'proposal.funding-details',
-        ]];
+        ]]);
     }
 
     public function test_the_funding_cc_page_shows_only_files_that_still_exist(): void

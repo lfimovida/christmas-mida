@@ -1009,8 +1009,15 @@ class InsuranceProposalEmissionController extends Controller
             session()->put('proposal', $proposal);
         }
 
+        // LF-100554 — the people may have changed since the files went up
+        // (e.g. «o tomador é a primeira pessoa segura» flipped): each file
+        // follows its person, or is discarded and the page says whose.
+        [$proposal, $discardedIdentityDocuments] = CCDocumentController::reconcileInsuranceSessionDocuments($proposal);
+        session()->put('proposal', $proposal);
+
         // Extract titulars information for display
-        $titulars = $this->insuranceIdentityTitulars($proposal['steps'] ?? []);
+        $steps = $proposal['steps'] ?? [];
+        $titulars = $this->insuranceIdentityTitulars($steps);
 
         // Re-attach files already uploaded in this session so the user keeps
         // seeing them after navigating Anterior → Seguinte or after a failed
@@ -1031,10 +1038,19 @@ class InsuranceProposalEmissionController extends Controller
             $titular['existingBack'] = $back
                 ? ['name' => $back['original_name'] ?? null, 'size' => $back['size'] ?? null]
                 : null;
+            // LF-100554 — the upload posts this back; a page left open while
+            // another tab changes the people is refused instead of misfiling.
+            $titularStep = CCDocumentController::insuranceTitularStep($titular['type'], $titular['index'], $steps);
+            $titular['token'] = $titularStep !== null
+                ? CCDocumentController::insuranceTitularToken($titularStep, $steps[$titularStep])
+                : null;
         }
         unset($titular);
 
-        // LF-249 — o "Documento Importante" já carregado nesta sessão (single slot).
+        // LF-249 — o "Documento Importante" já carregado nesta sessão (single slot),
+        // só se foi esta sessão a carregá-lo (LF-100554).
+        [$proposal, $discardedImportantDocument] = CCDocumentController::reconcileImportantDocument($proposal);
+        session()->put('proposal', $proposal);
         $importantDocument = isset($proposal['important_document'])
             ? ['name' => $proposal['important_document']['original_name'] ?? 'Documento', 'size' => $proposal['important_document']['size'] ?? null]
             : null;
@@ -1044,6 +1060,8 @@ class InsuranceProposalEmissionController extends Controller
             'titulars' => $titulars,
             'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatory(),
             'importantDocument' => $importantDocument,
+            'discardedIdentityDocuments' => $discardedIdentityDocuments,
+            'discardedImportantDocument' => $discardedImportantDocument,
         ]);
     }
 
@@ -1070,6 +1088,32 @@ class InsuranceProposalEmissionController extends Controller
 
             // Fail-safe: Ensure we're NOT in mock mode before database operations
             MockModeService::ensureNotMockMode();
+
+            // LF-100554 — never file a document on a person it was not
+            // uploaded for. The upload page already reconciled; anything
+            // discarded here means the people changed after it was shown.
+            [$proposal, $discarded] = CCDocumentController::reconcileInsuranceSessionDocuments($proposal);
+            session()->put('proposal', $proposal);
+            if (!empty($discarded)) {
+                $message = CCDocumentController::discardedIdentityDocumentsMessage($discarded);
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors([
+                        'general' => $message,
+                        'cc_documents' => $message,
+                    ]);
+                }
+                return response()->json(['error' => $message], 422);
+            }
+
+            [$proposal, $importantDropped] = CCDocumentController::reconcileImportantDocument($proposal);
+            session()->put('proposal', $proposal);
+            if ($importantDropped) {
+                $message = CCDocumentController::IMPORTANT_DOCUMENT_DISCARDED_MESSAGE;
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['general' => $message]);
+                }
+                return response()->json(['error' => $message], 422);
+            }
 
             // Validate CC document uploads when mandatory
             if (\App\Models\GeneralSetting::isCCUploadMandatory()) {
@@ -1400,9 +1444,10 @@ class InsuranceProposalEmissionController extends Controller
                 }
 
                 // Get file from temp storage
-                $tempPath = $ccData['temp_path'] ?? null;
-                if (!CCDocumentController::isSafeTempPath($tempPath, CCDocumentController::CC_TEMP_DIR, 'insurance-submit')
-                    || !Storage::disk('local')->exists($tempPath)) {
+                // LF-100554 — temp_path is client-controllable (restoreDraft):
+                // only a file in this session's own temp folder is copied.
+                $tempPath = CCDocumentController::ownedTempPath($ccData['temp_path'] ?? null, CCDocumentController::CC_TEMP_DIR, 'insurance-submit');
+                if ($tempPath === null || !Storage::disk('local')->exists($tempPath)) {
                     continue; // Skip if file not found
                 }
 
@@ -1428,7 +1473,7 @@ class InsuranceProposalEmissionController extends Controller
 
 
                 // Delete temp file
-                Storage::disk('local')->delete($tempPath);
+                CCDocumentController::deleteOwnedTemp($tempPath, 'insurance-submit');
 
             } catch (\Exception $e) {
                 // Log error but don't fail the entire proposal creation
