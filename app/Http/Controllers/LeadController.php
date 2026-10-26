@@ -112,13 +112,13 @@ class LeadController extends Controller
      * (company-wide). A consultant sees only leads they own or are assigned;
      * a manager sees their whole structure plus themselves.
      */
-    private function scopeIds(User $user, string $role): ?array
+    private function scopeIds(User $user): ?array
     {
         // A regra vive no modelo desde a LF-100243 (Lead::visibleScopeIds):
         // o cartão de campanhas do processo de imobiliário faz a MESMA
         // pergunta, e duas cópias desta lista acabariam a discordar sobre o
-        // que um papel pode ver. `$role` fica na assinatura porque os
-        // chamadores já o têm calculado, mas a decisão é uma só.
+        // que um papel pode ver. LF-100503: o `$role` (o primeiro papel) saiu
+        // da assinatura — o âmbito decide-se pela união dos papéis, no modelo.
         return Lead::visibleScopeIds($user);
     }
 
@@ -205,11 +205,6 @@ class LeadController extends Controller
         return $id;
     }
 
-    private function currentRole(User $user): string
-    {
-        return $user->getRoleNames()->first() ?? '';
-    }
-
     /**
      * Log a status change with a human-readable description (finding: timeline
      * entries were empty). Note reads e.g. "Estado: Novo → Contactado".
@@ -229,11 +224,11 @@ class LeadController extends Controller
     }
 
     /** Load a lead and 403 if it is outside the viewer's scope. */
-    private function findScopedLead(int $id, User $user, string $role): Lead
+    private function findScopedLead(int $id, User $user): Lead
     {
         $lead = Lead::findOrFail($id);
 
-        if (! $this->canViewLead($lead, $user, $this->scopeIds($user, $role))) {
+        if (! $this->canViewLead($lead, $user, $this->scopeIds($user))) {
             abort(403, 'Esta lead não pertence à sua estrutura.');
         }
 
@@ -266,10 +261,10 @@ class LeadController extends Controller
      * otherwise a consultant could drag someone else's pool lead to "ganho" or
      * convert it into their own process without ever claiming it.
      */
-    private function findOwnedLead(int $id, User $user, string $role): Lead
+    private function findOwnedLead(int $id, User $user): Lead
     {
         $lead = Lead::findOrFail($id);
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
 
         if ($scopeIds !== null
             && ! in_array($lead->owner_id, $scopeIds, true)
@@ -368,8 +363,7 @@ class LeadController extends Controller
     public function index(Request $request)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
         $origins = self::ORIGINS;
 
         $origin = in_array($request->get('origin'), $origins, true) ? $request->get('origin') : 'todas';
@@ -480,8 +474,7 @@ class LeadController extends Controller
     public function show($id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findScopedLead((int) $id, $user);
 
         $lead->load([
             'assignedConsultant:id,name',
@@ -494,7 +487,7 @@ class LeadController extends Controller
             'simulations:id,lead_id,user_id,simulation_type,premium_total,capital,wants_contact,created_at',
         ]);
 
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
 
         // LF-1137 (decisão do André, 05/09, tarde) — as OUTRAS leads da mesma
         // pessoa, da mais recente para a mais antiga. Só se liga o que quem
@@ -609,7 +602,7 @@ class LeadController extends Controller
         }
 
         // The assignee must be a valid staff member inside the creator's scope.
-        $scopeIds = $this->scopeIds($user, $this->currentRole($user));
+        $scopeIds = $this->scopeIds($user);
         $validated['assigned_consultant_id'] = $this->validateAssignee(
             $validated['assigned_consultant_id'] ?? null,
             $user,
@@ -621,7 +614,12 @@ class LeadController extends Controller
         $lead->owner_id = $user->id;
         $lead->created_by_id = $user->id;
         // A consultant creating their own lead is implicitly assigned to it.
-        if (empty($lead->assigned_consultant_id) && $this->currentRole($user) === 'Consultant') {
+        // LF-100503: por papel tido, não pelo primeiro; quem também distribui
+        // não se auto-atribui — uma lead do centro que crie fica no centro,
+        // para a distribuir.
+        if (empty($lead->assigned_consultant_id)
+            && $user->hasRole('Consultant')
+            && ! $this->canDistribute($user)) {
             $lead->assigned_consultant_id = $user->id;
         }
         // A Centro de Leads da L&F lead with no owner drops into the pool for
@@ -650,8 +648,7 @@ class LeadController extends Controller
     public function update(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findOwnedLead((int) $id, $user, $role);
+        $lead = $this->findOwnedLead((int) $id, $user);
 
         // LF-100376: a lead de um processo «Recusado RGPD» foi expurgada pela
         // retirada (RgpdConsentWithdrawalService::anonymiseOriginatingLeads).
@@ -721,8 +718,7 @@ class LeadController extends Controller
     public function move(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findOwnedLead((int) $id, $user, $role);
+        $lead = $this->findOwnedLead((int) $id, $user);
 
         $validated = $request->validate([
             'status' => 'required|in:' . implode(',', Lead::STATUSES),
@@ -749,14 +745,13 @@ class LeadController extends Controller
     public function assign(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findScopedLead((int) $id, $user);
 
         $request->validate([
             'assigned_consultant_id' => 'nullable|exists:users,id',
         ]);
 
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
         $assigneeId = $this->validateAssignee($request->input('assigned_consultant_id'), $user, $scopeIds);
 
         // Taking / handing over a lead that is still sitting in the central pool
@@ -837,8 +832,7 @@ class LeadController extends Controller
     public function claim(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findScopedLead((int) $id, $user);
 
         if (! $lead->isAvailableInPool()) {
             return back()->withErrors(['pool' => 'Esta lead já não está disponível no centro.']);
@@ -860,16 +854,15 @@ class LeadController extends Controller
     public function distribute(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
 
         if (! $this->canDistribute($user)) {
             abort(403, 'Não tem permissão para distribuir leads.');
         }
 
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findScopedLead((int) $id, $user);
 
         $request->validate(['assigned_consultant_id' => 'required|exists:users,id']);
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
         $targetId = $this->validateAssignee($request->input('assigned_consultant_id'), $user, $scopeIds);
 
         if (! $lead->isAvailableInPool() && $lead->pool_state !== 'distributed') {
@@ -896,8 +889,7 @@ class LeadController extends Controller
     public function recordAttempt(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findScopedLead((int) $id, $user);
 
         $validated = $request->validate([
             'outcome' => 'required|in:' . implode(',', Lead::CONTACT_OUTCOMES),
@@ -918,8 +910,7 @@ class LeadController extends Controller
     public function rescue(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findScopedLead((int) $id, $user);
 
         $isOwnerOfWork = $lead->assigned_consultant_id === $user->id;
         if (! $this->canDistribute($user) && ! $isOwnerOfWork) {
@@ -950,8 +941,7 @@ class LeadController extends Controller
     public function updateFlags(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findOwnedLead((int) $id, $user, $role);
+        $lead = $this->findOwnedLead((int) $id, $user);
 
         $validated = $request->validate([
             'priority_flag' => 'nullable|boolean',
@@ -974,8 +964,7 @@ class LeadController extends Controller
     public function addNote(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findOwnedLead((int) $id, $user, $role);
+        $lead = $this->findOwnedLead((int) $id, $user);
 
         $validated = $request->validate([
             'note' => 'required|string|max:5000',
@@ -1011,8 +1000,7 @@ class LeadController extends Controller
     public function convertToProposal(Request $request, $id)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $lead = $this->findOwnedLead((int) $id, $user, $role);
+        $lead = $this->findOwnedLead((int) $id, $user);
 
         // Already converted → reopen the existing proposal instead of duplicating.
         if ($lead->proposal_id) {
@@ -1214,8 +1202,7 @@ class LeadController extends Controller
     public function report(Request $request)
     {
         $user = Auth::user();
-        $role = $this->currentRole($user);
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
 
         // Owner/assigned scope (NOT applyScope) so these KPIs match the dashboard
         // Leads tab exactly — see applyOwnedScope().
@@ -1322,8 +1309,7 @@ class LeadController extends Controller
             abort(403, 'Não tem permissão para exportar leads.');
         }
 
-        $role = $this->currentRole($user);
-        $scopeIds = $this->scopeIds($user, $role);
+        $scopeIds = $this->scopeIds($user);
         $origin = in_array($request->get('origin'), array_merge(self::ORIGINS, self::EXPORT_ONLY_ORIGINS), true) ? $request->get('origin') : 'todas';
         $search = trim((string) $request->get('search'));
         $withSimulation = $origin === 'simulador';
@@ -1460,8 +1446,7 @@ class LeadController extends Controller
             abort(403, 'Não tem permissão para apagar leads.');
         }
 
-        $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findScopedLead((int) $id, $user);
 
         $validated = $request->validate([
             'reason' => 'nullable|string|max:255',
