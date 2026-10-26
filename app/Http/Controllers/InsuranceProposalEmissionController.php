@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\FamilyRelationship;
 use App\Models\Gender;
 use App\Models\InsuranceType;
+use App\Models\Lead;
+use App\Models\User;
 use App\Models\InsuredPerson;
 use App\Models\PaymentSplitting;
 use App\Models\Policyholder;
@@ -35,6 +37,163 @@ use App\Enums\IdentityDocumentTypeEnum;
 
 class InsuranceProposalEmissionController extends Controller
 {
+    /**
+     * LF-100312 — o tipo de seguro que a lead já traz, pelo slug de
+     * InsuranceType: o simulador público que a criou (Simulation::simulation_type)
+     * ou o cartão de seguro do microsite (a chave de MicrositeController::PRODUCTS,
+     * escrita como 1.ª linha «Produto: …» das notas). O «Seguro Crédito
+     * Habitação» do microsite fica de fora: entra como lead de financiamento.
+     */
+    private const LEAD_SIMULATION_TYPE_SLUGS = [
+        'health' => 'health-hospitalization',
+        'vh' => 'home-life',
+        'personal-accidents' => 'personal-accidents',
+        'vp' => 'full-life',
+    ];
+
+    private const LEAD_MICROSITE_PRODUCT_SLUGS = [
+        'saude' => 'health-hospitalization',
+        'acidentes_pessoais' => 'personal-accidents',
+        'vida_pleno' => 'full-life',
+    ];
+
+    /**
+     * LF-100312 — «Converter em proposta» de uma lead de seguro: semeia a sessão
+     * do assistente de emissão (como o startFunding() e a Mida fazem) e devolve
+     * o URL do passo seguinte. Com o tipo de seguro conhecido salta para a
+     * pergunta do tomador; sem ele, para a escolha do tipo. Os contactos da lead
+     * ficam em `lead_prefill` e só preenchem o formulário do tomador (o
+     * formulário guardado de um passo ganha sempre). A ligação lead → proposta
+     * faz-se na submissão (linkLeadToEmittedProposal).
+     */
+    public static function startFromLead(Lead $lead, User $user): string
+    {
+        $type = self::insuranceTypeForLead($lead);
+
+        $name = trim((string) $lead->name);
+        $prefill = array_filter([
+            'name' => $name === Lead::PLACEHOLDER_NAME ? '' : $name,
+            'email' => trim((string) $lead->email),
+            'phone_number' => trim((string) $lead->phone),
+        ], fn ($value) => $value !== '');
+
+        $steps = ['proposal.business-sector' => ['business_sector' => 1]];
+        if ($type) {
+            $steps['proposal.insurance-type'] = ['insurance' => $type->id];
+        }
+
+        session()->put('proposal', [
+            'steps' => $steps,
+            'current_route' => $type ? 'proposal.insurance-type' : 'proposal.business-sector',
+            'previous_route' => null,
+            'creator_id' => $user->id,
+            'lead_id' => $lead->id,
+            'lead_prefill' => $prefill,
+        ]);
+
+        return route($type ? 'proposal.policyholder-question' : 'proposal.insurance-type');
+    }
+
+    /** O tipo de seguro da lead, ou null quando ela não o diz. */
+    public static function insuranceTypeForLead(Lead $lead): ?InsuranceType
+    {
+        $slug = null;
+
+        $simulationType = $lead->simulations()->value('simulation_type');
+        if ($simulationType !== null) {
+            $slug = self::LEAD_SIMULATION_TYPE_SLUGS[$simulationType] ?? null;
+        }
+
+        if (! $slug && $lead->source === 'microsite') {
+            $firstLine = trim(strtok((string) $lead->notes, "\n") ?: '');
+            foreach (self::LEAD_MICROSITE_PRODUCT_SLUGS as $product => $productSlug) {
+                if ($firstLine === 'Produto: ' . MicrositeController::PRODUCTS[$product]['label']) {
+                    $slug = $productSlug;
+                    break;
+                }
+            }
+        }
+
+        return $slug ? InsuranceType::where('slug', $slug)->first() : null;
+    }
+
+    /**
+     * LF-100312 — liga a lead convertida à proposta de seguro acabada de emitir.
+     *
+     * A sessão do assistente pode vir de um rascunho do browser
+     * (ProposalEmissionController::restoreDraft), por isso o `lead_id` é um dado
+     * do cliente: só se liga uma lead de seguro que este utilizador converteu,
+     * que ainda pode trabalhar (findOwnedLead, outra vez, agora) e que ainda
+     * não tem proposta. Melhor esforço: a proposta já está gravada.
+     */
+    /**
+     * LF-100312 — o tomador emitido é a pessoa da lead: o mesmo email, o mesmo
+     * telefone (normalizado) ou o mesmo nome (sem acentos, maiúsculas nem
+     * espaços a mais).
+     */
+    private static function policyholderMatchesLead(array $steps, Lead $lead): bool
+    {
+        $holder = ! empty($steps['proposal.policyholder-question']['is_first_insured'])
+            ? ($steps['proposal.first-insured-person'] ?? [])
+            : ($steps['proposal.policyholder'] ?? []);
+
+        $email = fn ($value) => mb_strtolower(trim((string) $value));
+        if ($email($lead->email) !== '' && $email($lead->email) === $email($holder['email'] ?? null)) {
+            return true;
+        }
+
+        $leadPhone = Lead::normalisePhone($lead->phone);
+        if ($leadPhone && $leadPhone === Lead::normalisePhone($holder['phone_number'] ?? null)) {
+            return true;
+        }
+
+        $name = fn ($value) => \Illuminate\Support\Str::lower(\Illuminate\Support\Str::ascii(\Illuminate\Support\Str::squish((string) $value)));
+        $leadName = $name($lead->name);
+
+        return $leadName !== '' && $leadName !== $name(Lead::PLACEHOLDER_NAME) && $leadName === $name($holder['name'] ?? null);
+    }
+
+    private function linkLeadToEmittedProposal(array $proposalSession, Proposal $proposalDB): void
+    {
+        $leadId = filter_var($proposalSession['lead_id'] ?? null, FILTER_VALIDATE_INT);
+        if (! $leadId) {
+            return;
+        }
+
+        try {
+            $lead = Lead::find($leadId);
+            if (! $lead || $lead->interest !== 'seguro') {
+                return;
+            }
+            if (! $lead->activities()->where('event', 'converted')->where('author_id', Auth::id())->exists()) {
+                return;
+            }
+            // E ainda a pode trabalhar hoje: a lead pode ter mudado de
+            // estrutura desde a conversão (um rascunho antigo).
+            if (! app(LeadController::class)->userMayWorkLead($lead, Auth::user())) {
+                return;
+            }
+            // Um URL guardado ou um segundo separador ainda com a sessão da
+            // conversão pode estar a emitir a proposta de outro cliente: só
+            // se liga quando o tomador é a pessoa da lead.
+            if (! self::policyholderMatchesLead($proposalSession['steps'] ?? [], $lead)) {
+                \Log::info('Lead ' . $lead->id . ': not linked to insurance proposal ' . $proposalDB->id . ' (policyholder does not match the lead).');
+
+                return;
+            }
+            if (! Lead::whereKey($lead->id)->whereNull('proposal_id')->update(['proposal_id' => $proposalDB->id])) {
+                return;
+            }
+
+            $lead->logActivity('converted', Auth::id(), 'Proposta de seguro ' . ($proposalDB->number ?: ('#' . $proposalDB->id)) . ' emitida a partir da lead.', [
+                'proposal_id' => $proposalDB->id,
+                'proposal_number' => $proposalDB->number,
+            ]);
+        } catch (\Throwable $e) {
+            \Log::warning('Lead ' . $leadId . ': failed to link emitted insurance proposal ' . $proposalDB->id . ': ' . $e->getMessage());
+        }
+    }
+
     private function getInsuranceIDFromProposal()
     {
         $proposal = session()->get('proposal');
@@ -168,6 +327,14 @@ class InsuranceProposalEmissionController extends Controller
     }
 
 
+    /** LF-100312 — os contactos da lead convertida (startFromLead), ou null. */
+    private function leadPrefill(?array $proposal): ?array
+    {
+        $prefill = $proposal['lead_prefill'] ?? null;
+
+        return is_array($prefill) && $prefill !== [] ? $prefill : null;
+    }
+
     private function getStepStoredData()
     {
         $proposal = session()->get('proposal');
@@ -247,7 +414,7 @@ class InsuranceProposalEmissionController extends Controller
         return Inertia::render('Proposal/Insurances/PersonForm', [
             'genders' => Gender::all(),
             'isPolicyHolder' => true,
-            'stepData' => $this->getStepStoredData(),
+            'stepData' => $this->getStepStoredData() ?? $this->leadPrefill($proposal),
             'previousRoute' => $proposal['previous_route'],
             'insuranceTypeId' => (int) $this->getInsuranceIDFromProposal(),
         ]);
@@ -277,7 +444,9 @@ class InsuranceProposalEmissionController extends Controller
 
         return Inertia::render('Proposal/Insurances/PersonForm', [
             'genders' => Gender::all(),
-            'stepData' => $this->getStepStoredData(),
+            // A lead convertida é o tomador: só preenche a 1.ª pessoa segura
+            // quando o tomador é essa pessoa.
+            'stepData' => $this->getStepStoredData() ?? ($policyHolderIsAnInsuredPerson ? $this->leadPrefill($proposal) : null),
             'previousRoute' => $proposal['previous_route'],
             'currentInsuredPerson' => 1,
             'allowMoreInsuredPersons' => true,
@@ -729,6 +898,9 @@ class InsuranceProposalEmissionController extends Controller
                 $insuranceProposal->policyHolder()->save($policyholder);
             }
 
+            // The identity documents are linked to these rows by the step they
+            // came from, never by their position in insuredPeople (LF-100218).
+            $insuredPeopleByStep = [];
             foreach ($steps as $key => $step) {
                 if (strpos($key, 'insured-person') !== false) {
                     $data = $steps[$key];
@@ -739,6 +911,7 @@ class InsuranceProposalEmissionController extends Controller
                     }
                     $person = $this->createInsuredPersonObject($data);
                     $insuranceProposal->insuredPeople()->save($person);
+                    $insuredPeopleByStep[$key] = $person;
                 }
             }
 
@@ -748,7 +921,7 @@ class InsuranceProposalEmissionController extends Controller
             $this->storeInformationBasedOnInsurance($proposalDB, $steps);
 
             // Process CC documents from session
-            $this->processCCDocumentsFromSession($proposalDB, $proposal);
+            $this->processCCDocumentsFromSession($proposalDB, $proposal, $insuredPeopleByStep);
 
             // LF-249 — anexar o "Documento Importante" da emissão ao processo.
             CCDocumentController::persistImportantDocumentFromSession($proposalDB, $proposal);
@@ -837,68 +1010,15 @@ class InsuranceProposalEmissionController extends Controller
         }
 
         // Extract titulars information for display
-        $titulars = [];
-        $steps = $proposal['steps'] ?? [];
-
-        // Policyholder
-        $isPolicyholderFirstInsured = $steps['proposal.policyholder-question']['is_first_insured'] ?? false;
-        $policyholderIsCompany = ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
-
-        if ($isPolicyholderFirstInsured) {
-            // Policyholder is the first insured person — always singular.
-            if (isset($steps['proposal.first-insured-person'])) {
-                $titulars[] = [
-                    'name' => $steps['proposal.first-insured-person']['name'] ?? 'Tomador',
-                    'type' => 'policyholder',
-                    'index' => 0,
-                    'identity_document_type' => $steps['proposal.first-insured-person']['identity_document_type'] ?? 'cc',
-                ];
-            }
-
-            // Add other insured people (skip first-insured-person as it's already added as policyholder)
-            $insuredPersonIndex = 1;
-            foreach ($steps as $key => $step) {
-                if (strpos($key, 'insured-person') !== false && $key !== 'proposal.first-insured-person') {
-                    $titulars[] = [
-                        'name' => $step['name'] ?? 'Pessoa Segura',
-                        'type' => 'insured_person',
-                        'index' => $insuredPersonIndex,
-                        'identity_document_type' => $step['identity_document_type'] ?? 'cc',
-                    ];
-                    $insuredPersonIndex++;
-                }
-            }
-        } else {
-            // Policyholder is separate from insured people. Skip the policyholder
-            // titular when it's a company — no identity document is required.
-            if (isset($steps['proposal.policyholder']) && !$policyholderIsCompany) {
-                $titulars[] = [
-                    'name' => $steps['proposal.policyholder']['name'] ?? 'Tomador',
-                    'type' => 'policyholder',
-                    'index' => 0,
-                    'identity_document_type' => $steps['proposal.policyholder']['identity_document_type'] ?? 'cc',
-                ];
-            }
-
-            // Add all insured people
-            $insuredPersonIndex = 0;
-            foreach ($steps as $key => $step) {
-                if (strpos($key, 'insured-person') !== false) {
-                    $titulars[] = [
-                        'name' => $step['name'] ?? 'Pessoa Segura',
-                        'type' => 'insured_person',
-                        'index' => $insuredPersonIndex,
-                        'identity_document_type' => $step['identity_document_type'] ?? 'cc',
-                    ];
-                    $insuredPersonIndex++;
-                }
-            }
-        }
+        $titulars = $this->insuranceIdentityTitulars($proposal['steps'] ?? []);
 
         // Re-attach files already uploaded in this session so the user keeps
         // seeing them after navigating Anterior → Seguinte or after a failed
         // submit. Files live in $proposal['cc_documents'] keyed by
         // "{type}_{index}_{document_type}_{side}".
+        // LF-100376: só o que a emissão vai contar (o ficheiro ainda existe) —
+        // a página não pode mostrar como carregado um CC que a limpeza já apagou.
+        $proposal = \App\Support\WizardTempUpload::withoutMissingFiles($proposal);
         $sessionDocs = $proposal['cc_documents'] ?? [];
         foreach ($titulars as &$titular) {
             $base = "{$titular['type']}_{$titular['index']}_{$titular['identity_document_type']}";
@@ -968,6 +1088,8 @@ class InsuranceProposalEmissionController extends Controller
             }
 
             $proposalDB = $this->storeProposalInformationOnDatabase();
+
+            $this->linkLeadToEmittedProposal($proposal, $proposalDB);
 
             // Clear session after successful submission
             session()->forget('proposal');
@@ -1100,24 +1222,35 @@ class InsuranceProposalEmissionController extends Controller
         return $details;
     }
 
-    private function findMissingInsuranceCCDocuments(array $proposal): array
+    /**
+     * Who hands in an identity document, numbered the way the CC upload page
+     * shows them. That number is the contract (LF-100218): the page posts it
+     * back as titular_index, CCDocumentController keys the session file
+     * "{type}_{index}_{document}_{side}", findMissingInsuranceCCDocuments
+     * checks it, and processCCDocumentsFromSession resolves it to the person
+     * saved from 'step'. When the policyholder is the first insured person it
+     * takes index 0 as 'policyholder' and the other insured people start at 1.
+     */
+    private function insuranceIdentityTitulars(array $steps): array
     {
-        $steps = $proposal['steps'] ?? [];
-        $ccDocuments = $proposal['cc_documents'] ?? [];
         $isPolicyholderFirstInsured = (bool) ($steps['proposal.policyholder-question']['is_first_insured'] ?? false);
         $policyholderIsCompany = ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
 
         $titulars = [];
 
         if ($isPolicyholderFirstInsured) {
+            // Policyholder is the first insured person — always singular.
             if (isset($steps['proposal.first-insured-person'])) {
                 $titulars[] = [
                     'name' => $steps['proposal.first-insured-person']['name'] ?? 'Tomador',
                     'type' => 'policyholder',
                     'index' => 0,
                     'identity_document_type' => $steps['proposal.first-insured-person']['identity_document_type'] ?? 'cc',
+                    'step' => 'proposal.first-insured-person',
                 ];
             }
+
+            // Add other insured people (skip first-insured-person as it's already added as policyholder)
             $insuredPersonIndex = 1;
             foreach ($steps as $key => $step) {
                 if (strpos($key, 'insured-person') !== false && $key !== 'proposal.first-insured-person') {
@@ -1126,19 +1259,25 @@ class InsuranceProposalEmissionController extends Controller
                         'type' => 'insured_person',
                         'index' => $insuredPersonIndex,
                         'identity_document_type' => $step['identity_document_type'] ?? 'cc',
+                        'step' => $key,
                     ];
                     $insuredPersonIndex++;
                 }
             }
         } else {
+            // Policyholder is separate from insured people. Skip the policyholder
+            // titular when it's a company — no identity document is required.
             if (isset($steps['proposal.policyholder']) && !$policyholderIsCompany) {
                 $titulars[] = [
                     'name' => $steps['proposal.policyholder']['name'] ?? 'Tomador',
                     'type' => 'policyholder',
                     'index' => 0,
                     'identity_document_type' => $steps['proposal.policyholder']['identity_document_type'] ?? 'cc',
+                    'step' => 'proposal.policyholder',
                 ];
             }
+
+            // Add all insured people
             $insuredPersonIndex = 0;
             foreach ($steps as $key => $step) {
                 if (strpos($key, 'insured-person') !== false) {
@@ -1147,11 +1286,21 @@ class InsuranceProposalEmissionController extends Controller
                         'type' => 'insured_person',
                         'index' => $insuredPersonIndex,
                         'identity_document_type' => $step['identity_document_type'] ?? 'cc',
+                        'step' => $key,
                     ];
                     $insuredPersonIndex++;
                 }
             }
         }
+
+        return $titulars;
+    }
+
+    private function findMissingInsuranceCCDocuments(array $proposal): array
+    {
+        // LF-100376: conta o ficheiro, não só a chave (ver WizardTempUpload).
+        $ccDocuments = \App\Support\WizardTempUpload::usableCcDocuments($proposal['cc_documents'] ?? []);
+        $titulars = $this->insuranceIdentityTitulars($proposal['steps'] ?? []);
 
         $missingDocs = [];
 
@@ -1188,7 +1337,7 @@ class InsuranceProposalEmissionController extends Controller
     /**
      * Process identity documents from session and store them properly
      */
-    private function processCCDocumentsFromSession(Proposal $proposalDB, array $proposalSession)
+    private function processCCDocumentsFromSession(Proposal $proposalDB, array $proposalSession, array $insuredPeopleByStep = [])
     {
         // Skip file processing for Trainee users in mock mode - files are not stored
         if (MockModeService::isMockModeEnabled()) {
@@ -1202,6 +1351,14 @@ class InsuranceProposalEmissionController extends Controller
 
         $insuranceProposal = $proposalDB->proposalDetails;
 
+        // titular_index of an insured person → the row saved from its step,
+        // numbered by the same helper the CC upload page used.
+        $insuredPersonByIndex = [];
+        foreach ($this->insuranceIdentityTitulars($proposalSession['steps'] ?? []) as $entry) {
+            if ($entry['type'] === 'insured_person' && isset($insuredPeopleByStep[$entry['step']])) {
+                $insuredPersonByIndex[$entry['index']] = $insuredPeopleByStep[$entry['step']];
+            }
+        }
 
         foreach ($proposalSession['cc_documents'] as $key => $ccData) {
             try {
@@ -1235,23 +1392,7 @@ class InsuranceProposalEmissionController extends Controller
                 if ($titularType === 'policyholder') {
                     $titular = $insuranceProposal->policyHolder;
                 } elseif ($titularType === 'insured_person') {
-                    // Check if policyholder is first insured (if so, adjust index)
-                    $isPolicyholderFirstInsured = $proposalSession['steps']['proposal.policyholder-question']['is_first_insured'] ?? false;
-
-                    if ($isPolicyholderFirstInsured) {
-                        // When policyholder is first insured:
-                        // - insuredPeople[0] is the policyholder
-                        // - insuredPeople[1] is the second insured person
-                        // - In session, insured_person index starts at 1 (not 0)
-                        // So insured_person index 1 maps to insuredPeople[1]
-                        $insuredPeople = $insuranceProposal->insuredPeople;
-                        $titular = $insuredPeople->get($titularIndex); // titularIndex is already 1-based
-                    } else {
-                        // All insured people are separate from policyholder
-                        // In session, insured_person index starts at 0
-                        $insuredPeople = $insuranceProposal->insuredPeople;
-                        $titular = $insuredPeople->get($titularIndex);
-                    }
+                    $titular = $insuredPersonByIndex[$titularIndex] ?? null;
                 }
 
                 if (!$titular) {
@@ -1259,8 +1400,9 @@ class InsuranceProposalEmissionController extends Controller
                 }
 
                 // Get file from temp storage
-                $tempPath = $ccData['temp_path'];
-                if (!Storage::disk('local')->exists($tempPath)) {
+                $tempPath = $ccData['temp_path'] ?? null;
+                if (!CCDocumentController::isSafeTempPath($tempPath, CCDocumentController::CC_TEMP_DIR, 'insurance-submit')
+                    || !Storage::disk('local')->exists($tempPath)) {
                     continue; // Skip if file not found
                 }
 

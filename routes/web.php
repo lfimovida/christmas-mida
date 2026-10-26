@@ -135,10 +135,10 @@ Route::get('/sitemap.xml', function () {
 })->name('sitemap');
 
 Route::get('/recrutamento', function () {
-    return Inertia::render('Recrutamento');
+    return Inertia::render('Recrutamento', RecrutamentoController::pageProps());
 })->name('recrutamento');
 
-Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->middleware('throttle:public-forms')->name('recrutamento.store');
+Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->middleware(['throttle:public-forms', 'throttle:recruitment-form'])->name('recrutamento.store');
 
 // Marketing consent — double opt-in confirmation + unsubscribe/withdrawal.
 // Public and token-based: the token proves the link reached the address. These
@@ -599,6 +599,11 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/calendario', CalendarController::class)->name('calendar')->middleware('national-coordinator.blocked');
 
+    // LF-1404 — histórico das simulações internas (seguros e crédito) do
+    // próprio e da sua estrutura. Fora do insurance.access: um perfil só de
+    // crédito vê aqui as de crédito (o controlador tira-lhe as de seguros).
+    Route::get('/simulacoes/historico', [\App\Http\Controllers\SimulationHistoryController::class, 'index'])->name('simulations.history');
+
     // Insurance simulations — credit-only users are walled off.
     Route::middleware('insurance.access')->group(function () {
         Route::get('/simulacoes', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
@@ -643,6 +648,11 @@ Route::middleware('auth')->group(function () {
         Route::get('/gestor-credito/{gcId}', [\App\Http\Controllers\ProcessManagementController::class, 'showByCreditManager'])
             ->whereNumber('gcId')
             ->name('process.credit-manager');
+
+        // LF-100373: entrada por id -> redirecciona para o URL canónico (número).
+        Route::get('/por-id/{id}', [\App\Http\Controllers\ProcessManagementController::class, 'detailById'])
+            ->whereNumber('id')
+            ->name('process.detail.by-id');
 
         Route::get('/detalhe/{processId}', [\App\Http\Controllers\ProcessManagementController::class, 'showDetail'])
             ->name('process.detail');

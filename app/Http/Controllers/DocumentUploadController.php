@@ -64,6 +64,28 @@ class DocumentUploadController extends Controller
     }
 
     /**
+     * LF-100551 — um processo fechado (Escriturado, Cancelado, Descontinuado,
+     * Recusado RGPD) fecha o link inteiro, não só as escritas.
+     *
+     * O token não expira, e só o upload e o submit recusavam estas etapas: o
+     * `show()` continuava a mostrar a página com o nome dos titulares e a lista
+     * dos ficheiros, o `viewDocument()` a servir cada um (o Cartão de Cidadão
+     * incluído) e o `deleteUpload()` a apagá-los, a quem tivesse ficado com o
+     * URL do email. Uma só verificação para todas as rotas, sobre a lista do
+     * modelo, para nunca voltarem a divergir (o mesmo que o LF-100127 fez no
+     * link da escolha do banco).
+     *
+     * Uma etapa aberta para lá da fase documental (Documentos Aprovados,
+     * simulações, Banco Selecionado, Crédito Aprovado…) NÃO fecha o link: o
+     * cliente ainda vê o que enviou, e a secção «Imóvel» (LF-1460) é carregada
+     * precisamente aí.
+     */
+    private static function isClosed(Proposal $proposal): bool
+    {
+        return in_array($proposal->stage, Proposal::COMPLETED_STAGES, true);
+    }
+
+    /**
      * LF-100470: um processo que já terminou não volta à vida por um link antigo.
      * O submit ressuscitava Cancelado/Descontinuado/Escriturado para «Documentos
      * em validação» e avisava a gestora. A resposta é a mesma de um pedido já
@@ -71,7 +93,7 @@ class DocumentUploadController extends Controller
      */
     private static function closedRequestRefusal(Proposal $proposal, string $key = 'submit'): ?\Illuminate\Http\RedirectResponse
     {
-        if (in_array($proposal->stage, Proposal::COMPLETED_STAGES, true)) {
+        if (self::isClosed($proposal)) {
             return back()->withErrors([$key => 'Este pedido já foi encerrado. Se precisares de ajuda, fala com o teu consultor.']);
         }
 
@@ -102,6 +124,17 @@ class DocumentUploadController extends Controller
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
         self::abortIfRgpdWithdrawn($proposal);
+
+        // LF-100551 — processo fechado: uma página que o diz, e nada do
+        // processo (nem titulares, nem documentos). Página e não 404, para o
+        // cliente perceber o que se passa em vez de julgar o link estragado.
+        if (self::isClosed($proposal)) {
+            return Inertia::render('Public/DocumentsRequest', [
+                'token'           => $token,
+                'linkUnavailable' => true,
+            ]);
+        }
+
         $proposal->loadProposalDetails();
 
         $details = $proposal->proposalDetails;
@@ -377,6 +410,12 @@ class DocumentUploadController extends Controller
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
         self::abortIfRgpdWithdrawn($proposal);
+        // LF-100551: processo fechado não serve documento nenhum — 404 antes de
+        // procurar o ficheiro, como a retirada do RGPD acima. Quem explica é a
+        // página do link, não o separador que abre o PDF.
+        if (self::isClosed($proposal)) {
+            abort(404);
+        }
         $proposal->loadProposalDetails();
         $holderIds = $proposal->proposalDetails?->accountHolders()->pluck('id') ?? collect();
 
@@ -494,6 +533,11 @@ class DocumentUploadController extends Controller
         }
 
         return self::underRgpdLock($proposal, function (Proposal $locked) use ($request, $proposal, $requiredDoc, $validated) {
+            // Relido debaixo do bloqueio, como no deleteUpload: o processo pode
+            // ter sido encerrado entre a verificação acima e este ponto.
+            if ($closed = self::closedRequestRefusal($locked, 'file')) {
+                return $closed;
+            }
             if ($closed = self::analysisClosedRefusal($locked)) {
                 return $closed;
             }
@@ -606,6 +650,13 @@ class DocumentUploadController extends Controller
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
         self::abortIfRgpdWithdrawn($proposal);
+        // LF-100551: o `analysisClosedRefusal()` não cobre as etapas fechadas
+        // (o `stageIsPastDocsRequested()` exclui-as), e um processo cancelado
+        // pelo prazo documental nunca teve `docs_approved_at`: o link antigo
+        // apagava os ficheiros — o CC incluído — de um processo encerrado.
+        if ($closed = self::closedRequestRefusal($proposal, 'file')) {
+            return $closed;
+        }
 
         // LF-1460 — um ficheiro da secção «Imóvel» segue as guardas dessa
         // secção, não a aprovação da análise.
@@ -680,6 +731,9 @@ class DocumentUploadController extends Controller
         // gestora validou entre a leitura acima e o apagamento era apagado de
         // um processo já aprovado, sem ninguém saber.
         return self::underRgpdLock($proposal, function (Proposal $locked) use ($document) {
+            if ($closed = self::closedRequestRefusal($locked, 'file')) {
+                return $closed;
+            }
             if ($closed = self::analysisClosedRefusal($locked)) {
                 return $closed;
             }

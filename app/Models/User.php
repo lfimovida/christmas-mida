@@ -329,6 +329,10 @@ class User extends Authenticatable
             'is_interno' => 'boolean',
             'can_access_insurance' => 'boolean',
             'pdeads_eligible_at' => 'datetime',
+            // LF-1411 — «já fez o curso PDEADS» (marcado à mão; ver a migração).
+            'pdeads_course_done' => 'boolean',
+            'pdeads_course_on' => 'date',
+            'pdeads_course_marked_at' => 'datetime',
         ];
     }
 
