@@ -12,6 +12,7 @@
  * a sessão expirada (página de entrada) ou ao entrar com outra conta.
  */
 import { getLivePageProps } from '@/lib/livePageProps';
+import { isRestoringFromHistory } from '@/lib/historyGuard';
 
 const DRAFT_STORAGE_KEY = 'proposal_drafts';
 const MAX_DRAFTS = 50; // Limit number of drafts to prevent storage issues
@@ -203,10 +204,16 @@ export function syncDraftsWithSession(authUserId) {
  * livePageProps): uma página sem eles (Errors/Private404) não diz quem está na
  * sessão e não pode apagar nada. Sair chega com `authUserId: null` e apaga.
  *
- * @param {{getProps: () => object, subscribe: (cb: () => void) => () => void}} store
+ * LF-100558 — uma página que o Voltar restaura do histórico também não diz
+ * quem está na sessão: os props são os de quando foi guardada. B a voltar à
+ * página de entrada (`authUserId: null`) ou a uma página de A apagava os
+ * rascunhos de B. Essas são ignoradas (`isRestored`, da guarda do histórico);
+ * a primeira sincronização usa a página que o servidor mandou e corre sempre.
+ *
+ * @param {{getProps: () => object, subscribe: (cb: () => void) => () => void, isRestored?: () => boolean}} store
  * @returns {() => void} cancelamento
  */
-export function installDraftSessionSync({ getProps, subscribe }) {
+export function installDraftSessionSync({ getProps, subscribe, isRestored = isRestoringFromHistory }) {
     const sync = () => {
         const props = getProps();
         if (props && typeof props === 'object' && 'authUserId' in props) {
@@ -214,7 +221,9 @@ export function installDraftSessionSync({ getProps, subscribe }) {
         }
     };
     sync();
-    return subscribe(sync);
+    return subscribe(() => {
+        if (!isRestored()) sync();
+    });
 }
 
 /**

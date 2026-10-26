@@ -1,6 +1,6 @@
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import Dropdown from "@/Components/Dropdown";
-import { clearAllDrafts } from "@/Utils/draftStorage";
+import { logOut } from "@/lib/logout";
 import { Link, usePage } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import { VscSearch } from "react-icons/vsc";
@@ -43,7 +43,7 @@ export default function GuestLayout({ title, children }) {
                                                 href={route("logout")}
                                                 method="post"
                                                 as="button"
-                                                onClick={clearAllDrafts}
+                                                onClick={logOut}
                                             >
                                                 Terminar Sessão
                                             </Dropdown.Link>

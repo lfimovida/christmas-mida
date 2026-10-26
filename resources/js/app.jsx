@@ -18,6 +18,7 @@ import { initLivePageProps, getLivePageProps, subscribeLivePageProps } from '@/l
 import { globalFlashToasts } from '@/lib/flashToast';
 import { invalidResponseAction } from '@/lib/inertiaFeedback';
 import { installDraftSessionSync } from '@/Utils/draftStorage';
+import { guardBackForwardLoad, installHistoryGuard, readInitialPage } from '@/lib/historyGuard';
 import AppErrorBoundaryFallback from '@/Components/AppErrorBoundaryFallback';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
@@ -59,6 +60,14 @@ window.addEventListener('popstate', (event) => {
         window.location.reload();
     }
 }, true); // capture phase — runs before Inertia's bubble-phase listener
+
+// LF-100558 — o Voltar não volta a desenhar, a partir do histórico, a página de
+// outra pessoa (ou de quem já saiu). Os dois caminhos do Inertia v1: o
+// carregamento back_forward (antes do createInertiaApp, que lê o
+// history.state) e o popstate (captura, registado DEPOIS do de /proposta/,
+// que continua a recarregar sempre). Ver lib/historyGuard.js.
+guardBackForwardLoad({ initialPage: readInitialPage() });
+installHistoryGuard({ router });
 
 // LF-100070 — um pedido Inertia que fica SEM resposta (status 0: rede do
 // telemóvel caiu, ligação cortada a meio de um upload) não chama o onError de

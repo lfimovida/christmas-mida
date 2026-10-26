@@ -11,7 +11,9 @@
 //   • entrar com outra conta apaga os da pessoa anterior;
 //   • os rascunhos antigos sem dono não aparecem a ninguém e são apagados;
 //   • uma página sem os props partilhados (Errors/Private404) não apaga nada;
-//   • todos os botões de «Terminar Sessão» limpam os rascunhos.
+//   • todos os botões de «Terminar Sessão» limpam os rascunhos;
+//   • LF-100558: uma página restaurada pelo Voltar não diz quem está na
+//     sessão e não apaga nada (B a voltar ao login, ou a uma página de A).
 //
 //   node --test tests/js/draftStoragePerUser.test.mjs
 import test from 'node:test';
@@ -56,6 +58,8 @@ async function load() {
         entry,
         `export * from ${JSON.stringify(join(root, 'resources/js/Utils/draftStorage.js'))};\n`
             + `export { initLivePageProps, resetLivePageProps, getLivePageProps, subscribeLivePageProps } from ${JSON.stringify(join(root, 'resources/js/lib/livePageProps.js'))};\n`
+            + `export { installHistoryGuard, isRestoringFromHistory } from ${JSON.stringify(join(root, 'resources/js/lib/historyGuard.js'))};\n`
+            + `export { makeLogoutHandler } from ${JSON.stringify(join(root, 'resources/js/lib/logout.js'))};\n`
             + `export { emit } from ${JSON.stringify(inertiaStub)};\n`,
     );
     await build({
@@ -167,6 +171,81 @@ test('a página de rascunhos filtra pelo authUserId da própria página', () => 
     assert.doesNotMatch(src, /deleteDraft\(draftId\)/);
 });
 
+// LF-100558 — o draftStorage ignora as páginas restauradas do histórico.
+
+class FakePopStateEvent extends Event {
+    constructor(type, init = {}) { super(type); this.state = init.state ?? null; }
+}
+
+/** Um window falso; o ouvinte do Inertia (desenha o state e dispara `navigate`) entra depois da guarda. */
+function historyWindow() {
+    const win = new EventTarget();
+    win.PopStateEvent = FakePopStateEvent;
+    win.location = { href: 'https://lf.test/pagina-inicial' };
+    return win;
+}
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+test('B a voltar (Voltar) à página de entrada guardada no histórico não perde os rascunhos', async () => {
+    startAs(9);
+    m.saveDraft(data('1'));
+    const win = historyWindow();
+    const off = m.installHistoryGuard({ win, router: { on: () => () => {} }, getSessionUserId: async () => 9, reload: () => {} });
+    win.addEventListener('popstate', (event) => m.emit('navigate', event.state)); // o Inertia, depois da guarda
+    m.installDraftSessionSync({ getProps: m.getLivePageProps, subscribe: m.subscribeLivePageProps });
+    win.dispatchEvent(new FakePopStateEvent('popstate', { state: page({ authUserId: null }) }));
+    await flush();
+    assert.equal(stored().length, 1, 'a página de entrada veio do histórico, não da sessão');
+    off();
+});
+
+test('uma página de A restaurada do histórico não apaga os rascunhos de B', () => {
+    startAs(9);
+    m.saveDraft(data('1'));
+    m.installDraftSessionSync({ getProps: m.getLivePageProps, subscribe: m.subscribeLivePageProps, isRestored: () => true });
+    m.emit('navigate', page({ authUserId: 7 }));
+    assert.equal(stored().length, 1);
+});
+
+test('a primeira sincronização (página do servidor) corre mesmo depois de um Voltar', () => {
+    startAs(null);
+    localStorage.setItem(KEY, JSON.stringify([{ id: 'a', userId: 7, timestamp: '2026-10-01T10:00:00Z', data: data('1') }]));
+    m.installDraftSessionSync({ getProps: m.getLivePageProps, subscribe: m.subscribeLivePageProps, isRestored: () => true });
+    assert.equal(localStorage.getItem(KEY), null);
+});
+
+test('sair: apaga os rascunhos, termina a sessão e SUBSTITUI a entrada pelo login', async () => {
+    startAs(7);
+    m.saveDraft(data('1'));
+    const calls = [];
+    let prevented = 0;
+    const logOut = m.makeLogoutHandler({
+        post: async (url) => { calls.push(['post', url, localStorage.getItem(KEY)]); },
+        replace: (url) => calls.push(['replace', url]),
+        logoutUrl: '/sair',
+        loginUrl: '/iniciar-sessao',
+        clearDrafts: m.clearAllDrafts,
+        fallback: () => calls.push(['fallback']),
+    });
+    const click = { preventDefault: () => { prevented += 1; } };
+    await Promise.all([logOut(click), logOut(click)]);
+    assert.equal(prevented, 2, 'o <Link> do Inertia não faz a sua visita');
+    assert.deepEqual(calls, [['post', '/sair', null], ['replace', '/iniciar-sessao']], 'um só POST, rascunhos já apagados');
+});
+
+test('sair: se o POST falhar não se vai para o login como se tivesse saído', async () => {
+    const calls = [];
+    const logOut = m.makeLogoutHandler({
+        post: async () => { throw new Error('419'); },
+        replace: (url) => calls.push(['replace', url]),
+        logoutUrl: '/sair',
+        loginUrl: '/iniciar-sessao',
+        fallback: () => calls.push(['fallback']),
+    });
+    await logOut();
+    assert.deepEqual(calls, [['fallback']]);
+});
+
 test('todos os botões de terminar sessão limpam os rascunhos', () => {
     const files = [];
     const walk = (d) => readdirSync(d).forEach((n) => {
@@ -183,7 +262,8 @@ test('todos os botões de terminar sessão limpam os rascunhos', () => {
         while ((hit = re.exec(src))) {
             links += 1;
             const tag = src.slice(hit.index, src.indexOf('>', hit.index));
-            assert.match(tag, /onClick=\{clearAllDrafts\}/, `${f.slice(root.length + 1)}: logout sem clearAllDrafts`);
+            // LF-100558 — o logOut apaga os rascunhos e sai com location.replace.
+            assert.match(tag, /onClick=\{logOut\}/, `${f.slice(root.length + 1)}: logout sem logOut`);
         }
     }
     assert.ok(links >= 4, `esperava >= 4 links de logout, encontrei ${links}`);

@@ -1,6 +1,6 @@
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import Dropdown from "@/Components/Dropdown";
-import { clearAllDrafts } from "@/Utils/draftStorage";
+import { logOut } from "@/lib/logout";
 import { Link, usePage } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import { BellIcon } from "@/Components/Icons";
@@ -171,7 +171,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                         href={route("logout")}
                                         method="post"
                                         as="button"
-                                        onClick={clearAllDrafts}
+                                        onClick={logOut}
                                     >
                                         Terminar Sessão
                                     </Dropdown.Link>
@@ -262,7 +262,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     href={route("logout")}
                                     method="post"
                                     as="button"
-                                    onClick={clearAllDrafts}
+                                    onClick={logOut}
                                 >
                                     Terminar Sessão
                                 </Dropdown.Link>

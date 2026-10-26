@@ -1,7 +1,7 @@
 import GuestLayout from '@/Layouts/LoginLayout';
 import PrimaryButton from '@/Components/PrimaryButton';
 import { Head, Link, useForm } from '@inertiajs/react';
-import { clearAllDrafts } from '@/Utils/draftStorage';
+import { logOut } from '@/lib/logout';
 
 export default function VerifyEmail({ status }) {
     const { post, processing } = useForm({});
@@ -35,7 +35,7 @@ export default function VerifyEmail({ status }) {
                         href={route('logout')}
                         method="post"
                         as="button"
-                        onClick={clearAllDrafts}
+                        onClick={logOut}
                         className="underline text-sm text-neutral-700 hover:text-neutral-900 rounded-lg focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
                     >
                         Sair
