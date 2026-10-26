@@ -461,7 +461,7 @@ class Lead extends Model
 
         $email = mb_strtolower(trim((string) $this->email));
         if ($email === '') {
-            return $fromFlag === 'pending' ? 'no_email' : $fromFlag;
+            return $fromFlag;
         }
 
         return self::marketingStateFrom(MarketingConsent::latestFor($email), $fromFlag);
@@ -503,17 +503,32 @@ class Lead extends Model
         return self::marketingStateFrom($linkedByLeadId->get($this->id), $this->marketingStateFallback());
     }
 
-    /** O que vale sem linha no registo: a caixa da simulação, ou 'unknown'. */
+    /**
+     * O que vale sem linha no registo: a caixa da simulação, ou 'unknown'.
+     * LF-100180 — um «sim» numa lead sem email é 'no_email', não 'pending':
+     * sem email não há duplo opt-in, e o pendente nunca se resolvia. Fica
+     * aqui, e não só no marketingState(), porque a lista, o detalhe e o filtro
+     * do Centro de Leads (LeadConsentController::marketingStates) passam por
+     * marketingStateUsing()/marketingStateLinked(), não pelo marketingState().
+     */
     private function marketingStateFallback(): string
     {
         $simulation = $this->relationLoaded('creditSimulation') ? $this->creditSimulation : $this->creditSimulation()->first();
         $flag = $simulation?->marketing_consent;
 
-        return $flag === null ? 'unknown' : ($flag ? 'pending' : 'declined');
+        if ($flag === null) {
+            return 'unknown';
+        }
+
+        if (! $flag) {
+            return 'declined';
+        }
+
+        return trim((string) $this->email) === '' ? 'no_email' : 'pending';
     }
 
     /** LF-1402 — os valores do filtro «Marketing» do Centro de Leads. */
-    public const MARKETING_STATES = ['confirmed', 'pending', 'withdrawn', 'declined', 'unknown'];
+    public const MARKETING_STATES = ['confirmed', 'pending', 'no_email', 'withdrawn', 'declined', 'unknown'];
 
     /** Como se escreve cada marketingState() em português (ecrã e CSV). */
     public static function marketingStateLabel(string $state): string

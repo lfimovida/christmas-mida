@@ -22,6 +22,7 @@ const MARKETING_FILTER_OPTIONS = [
     { id: "", name: "Todos os consentimentos" },
     { id: "confirmed", name: "Consentiu (confirmado)" },
     { id: "pending", name: "Pendente de confirmação" },
+    { id: "no_email", name: "Sem email para confirmar" },
     { id: "withdrawn", name: "Retirado" },
     { id: "declined", name: "Não consentiu" },
     { id: "unknown", name: "Sem registo" },

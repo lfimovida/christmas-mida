@@ -169,6 +169,69 @@ class LeadMarketingConsentCentreTest extends TestCase
                 ->has('leads', 4));
     }
 
+    /**
+     * LF-100180 — uma lead só com telefone que marcou a caixa de marketing não
+     * tem email para o duplo opt-in: na lista, no filtro e para o registo
+     * inteiro lê-se «Sem email para confirmar», nunca «Pendente de
+     * confirmação» (que nunca se resolveria) nem «confirmado».
+     */
+    public function test_phone_only_marketing_yes_is_no_email_in_the_list_and_the_filter(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $phoneOnly = Lead::create([
+            'source' => Lead::SOURCE_CREDIT_SIMULATOR,
+            'name' => 'Só telefone',
+            'email' => null,
+            'phone' => '912345678',
+            'interest' => 'financiamento',
+            'status' => 'novo',
+            'owner_id' => $consultant->id,
+            'assigned_consultant_id' => $consultant->id,
+        ]);
+        $phoneOnly->creditSimulation()->create([
+            'loan_amount' => 180000,
+            'term_years' => 30,
+            'birth_date_1' => '1990-05-10',
+            'data_consent' => true,
+            'privacy_consent' => true,
+            'marketing_consent' => true,
+            'request_email' => false,
+            'request_call' => true,
+        ]);
+        $pending = $this->lead('pendente@example.test', $consultant);
+        $this->consent('pendente@example.test', $this->linkedTo($pending));
+
+        foreach ([$consultant, $this->makeUser('CEO')] as $viewer) {
+            $this->actingAs($viewer)
+                ->get(route('leads.index', ['view' => 'list']))
+                ->assertInertia(fn (AssertableInertia $page) => $page
+                    ->where('leads', function ($leads) use ($phoneOnly) {
+                        $row = collect($leads)->firstWhere('id', $phoneOnly->id);
+
+                        return $row['marketing_state'] === 'no_email'
+                            && $row['marketing_state_label'] === 'Sem email para confirmar';
+                    }));
+
+            $this->actingAs($viewer)
+                ->get(route('leads.index', ['marketing' => 'no_email']))
+                ->assertInertia(fn (AssertableInertia $page) => $page
+                    ->where('filters.marketing', 'no_email')
+                    ->where('leads', fn ($leads) => collect($leads)->pluck('id')->all() === [$phoneOnly->id]));
+
+            $this->actingAs($viewer)
+                ->get(route('leads.index', ['marketing' => 'pending']))
+                ->assertInertia(fn (AssertableInertia $page) => $page
+                    ->where('leads', fn ($leads) => collect($leads)->pluck('id')->all() === [$pending->id]));
+
+            $this->actingAs($viewer)
+                ->get(route('leads.show', $phoneOnly->id))
+                ->assertInertia(fn (AssertableInertia $page) => $page
+                    ->where('lead.marketing_state', 'no_email'));
+        }
+
+        $this->assertSame('no_email', $phoneOnly->fresh()->marketingState());
+    }
+
     public function test_simulator_lead_page_never_shows_a_swapped_in_targets_consent(): void
     {
         // O consultor atribuído troca o email da lead do simulador pelo de
