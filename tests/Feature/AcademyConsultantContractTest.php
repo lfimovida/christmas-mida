@@ -410,6 +410,58 @@ class AcademyConsultantContractTest extends TestCase
         $this->actingAs($other->user)->get(route('academy.trainee.contract.file', 'identificacao'))->assertNotFound();
     }
 
+    // LF-1507/LF-1508 — ficheiro presente no disco mas ilegível para o processo web
+    public function test_unreadable_contract_file_is_logged_and_answers_a_clean_500_not_an_uncaught_exception(): void
+    {
+        $trainee = $this->makeTrainee();
+        $this->makeContract($trainee);
+
+        // Como root is_readable() não falha nunca: simula-se o www-data a não ler.
+        $this->app->bind(\App\Services\Academy\AcademyConsultantContractService::class, fn ($app) => new class($app->make(\App\Services\Academy\AcademyTraineeConversionService::class)) extends \App\Services\Academy\AcademyConsultantContractService {
+            protected function isReadableFile(string $fullPath): bool
+            {
+                return false;
+            }
+        });
+
+        \Illuminate\Support\Facades\Log::spy();
+
+        $this->actingAs($trainee->user)
+            ->get(route('academy.trainee.contract.file', 'minuta'))
+            ->assertStatus(500);
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')
+            ->withArgs(fn ($msg, $ctx) => str_contains($msg, 'não é legível')
+                && ($ctx['kind'] ?? null) === 'minuta'
+                && !isset($ctx['email']))
+            ->once();
+    }
+
+    public function test_contract_path_in_db_but_file_not_visible_is_logged_and_stays_404(): void
+    {
+        $trainee = $this->makeTrainee();
+        $this->makeContract($trainee);
+
+        // Pasta de root 0700: o processo web não a atravessa, exists() dá false.
+        $this->app->bind(\App\Services\Academy\AcademyConsultantContractService::class, fn ($app) => new class($app->make(\App\Services\Academy\AcademyTraineeConversionService::class)) extends \App\Services\Academy\AcademyConsultantContractService {
+            protected function fileExists(string $path): bool
+            {
+                return false;
+            }
+        });
+
+        \Illuminate\Support\Facades\Log::spy();
+
+        $this->actingAs($trainee->user)
+            ->get(route('academy.trainee.contract.file', 'minuta'))
+            ->assertNotFound();
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')
+            ->withArgs(fn ($msg, $ctx) => str_contains($msg, 'não existe para o processo web')
+                && array_key_exists('dir_traversable', $ctx))
+            ->once();
+    }
+
     // ------------------------------------------------------------------
     // 3. decisão
     // ------------------------------------------------------------------

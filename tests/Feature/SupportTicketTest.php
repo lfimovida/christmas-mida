@@ -408,7 +408,7 @@ class SupportTicketTest extends TestCase
         $this->actingAs($this->ceo)->get(route('tickets.show', $ticket->id))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('ticket.process_link.label', 'Processo de crédito 5012')
-                ->where('ticket.process_link.url', route('process.detail', ['processId' => $proposal->id])));
+                ->where('ticket.process_link.url', route('process.detail', ['processId' => $proposal->detailKey()])));
 
         $this->actingAs($this->consultant)->get(route('tickets.show', $ticket->id))
             ->assertInertia(fn (Assert $page) => $page

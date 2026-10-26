@@ -93,6 +93,8 @@ export default function Display({
 
     const [selectedCategoryIndex, setSelectedCategoryIndex] = useState(0);
     const [searchQuery, setSearchQuery] = useState("");
+    // LF-1411 — 0 = todos, 1 = já fizeram o curso PDEADS, 2 = ainda não fizeram.
+    const [pdeadsFilter, setPdeadsFilter] = useState(0);
     // LF-100369 F6 — página atual, lida da URL (?pagina=N) ao abrir, para o
     // recarregar e o «voltar» manterem a página.
     const [page, setPage] = useState(() =>
@@ -105,6 +107,11 @@ export default function Display({
 
     const handleSearch = (query) => {
         setSearchQuery(normalize(query));
+        setPage(1);
+    };
+
+    const handlePdeadsFilter = (value) => {
+        setPdeadsFilter(value);
         setPage(1);
     };
 
@@ -133,6 +140,9 @@ export default function Display({
         const title = sectionTitles[categoryIndex] ?? category.label;
         return category.members
             .filter((person) => normalize(person.name).includes(searchQuery))
+            .filter((person) =>
+                pdeadsFilter === 0 || (pdeadsFilter === 1) === (person.pdeads_course_done === true)
+            )
             .map((person) => ({ categoryIndex, title, person }));
     });
 
@@ -185,6 +195,16 @@ export default function Display({
                             name: category.label,
                         }))}
                         optionSelectCallback={handleCategorySelect}
+                    />
+
+                    <SimpleDropdown
+                        text="Curso PDEADS"
+                        options={[
+                            { id: 0, name: "Curso PDEADS: todos" },
+                            { id: 1, name: "Já fizeram o curso" },
+                            { id: 2, name: "Ainda não fizeram o curso" },
+                        ]}
+                        optionSelectCallback={handlePdeadsFilter}
                     />
 
                     {/* LF-100308 — só a quem a rota /equipa/criar deixa passar. */}

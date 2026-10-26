@@ -269,6 +269,36 @@ class Proposal extends Model
     private const NUMBER_SEQUENCE_FLOOR = 5000;
 
     /**
+     * LF-100373. The one identifier a process carries in its detail URL
+     * (/processos/detalhe/{key}): the number, which is what the lists and the
+     * emails quote, and the id only for a process that has no number yet.
+     */
+    public function detailKey(): string
+    {
+        return (string) ($this->number !== null && $this->number !== '' ? $this->number : $this->id);
+    }
+
+    /**
+     * Resolve a detail URL key inside $scope. The number wins; the id is only
+     * a fallback for links issued before LF-100373 (emails, notifications),
+     * and those ids are all far below the first number (5001), so a fallback
+     * hit can never be a different process than the link meant. A key that is
+     * also somebody's id therefore never overrides that somebody's number.
+     */
+    public static function findByDetailKey($scope, $key): ?self
+    {
+        $key = (string) $key;
+
+        // A number that exists but is outside $scope is a 404, never a fall
+        // through to the process whose id happens to equal it.
+        if (self::where('number', $key)->exists()) {
+            return (clone $scope)->where('number', $key)->first();
+        }
+
+        return ctype_digit($key) ? (clone $scope)->where('id', (int) $key)->first() : null;
+    }
+
+    /**
      * Next process number: a bare sequence number ("5001", "5002", …).
      *
      * Was duplicated verbatim as a private method in ProcessManagementController
