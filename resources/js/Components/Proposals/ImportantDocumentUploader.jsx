@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { Button } from "@/Components/ui/button";
+import { queueVisit } from "@/lib/visitQueue";
 
 /**
  * LF-249 — secção exclusiva para anexar UM documento importante ao processo,
@@ -35,7 +36,8 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
         const formData = new FormData();
         formData.append("file", selected);
         setBusy(true);
-        router.post(route("proposal.upload-important-doc"), formData, {
+        // LF-100561 — same queue as the CC uploads: never cancels one of them.
+        queueVisit(() => new Promise((settled) => router.post(route("proposal.upload-important-doc"), formData, {
             forceFormData: true,
             preserveScroll: true,
             preserveState: true,
@@ -44,13 +46,16 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
                 handleToast({ message: "Documento importante carregado com sucesso!", type: "success" });
             },
             onError: () => handleToast({ message: "Não foi possível carregar o documento.", type: "error" }),
-            onFinish: () => setBusy(false),
-        });
+            onFinish: () => {
+                setBusy(false);
+                settled();
+            },
+        })));
     };
 
     const remove = () => {
         setBusy(true);
-        router.delete(route("proposal.delete-important-doc"), {
+        queueVisit(() => new Promise((settled) => router.delete(route("proposal.delete-important-doc"), {
             preserveScroll: true,
             preserveState: true,
             onSuccess: () => {
@@ -58,8 +63,11 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
                 handleToast({ message: "Documento importante removido.", type: "success" });
             },
             onError: () => handleToast({ message: "Não foi possível remover o documento.", type: "error" }),
-            onFinish: () => setBusy(false),
-        });
+            onFinish: () => {
+                setBusy(false);
+                settled();
+            },
+        })));
     };
 
     return (

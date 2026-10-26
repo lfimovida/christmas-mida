@@ -6,6 +6,7 @@ import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
 import { unfinishedVisitReason, uploadToastId } from '@/lib/networkError';
 import { runUploadDrop } from '@/lib/ccUploadDrop';
+import { queueVisit } from '@/lib/visitQueue';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 
@@ -114,8 +115,10 @@ export default function CCUploader({
     // router.post (Inertia v1.x) returns void, so `await` resolves instantly.
     // Wrap in a real Promise that only settles when the server responds — otherwise the
     // green "carregado" state would paint before the upload is actually persisted.
+    // LF-100561 — through the page's visit queue: a second file chosen while
+    // this one uploads waits instead of cancelling it.
     const uploadFile = useCallback((file, side) => {
-        return new Promise((resolve, reject) => {
+        return queueVisit(() => new Promise((resolve, reject) => {
             const formData = new FormData();
             formData.append('file', file);
             formData.append('titular_type', titularType);
@@ -211,7 +214,7 @@ export default function CCUploader({
                     onFinish: settleUnfinished,
                 });
             }
-        });
+        }));
     }, [titularType, titularIndex, titularToken, proposalId, titularId, existingFront, existingBack, onUploadSuccess, documentType]);
 
     // Um aviso com «Tentar novamente» é persistente, e o sonner não vive dentro
@@ -319,7 +322,7 @@ export default function CCUploader({
             if (!proposalId && frontFile && !frontFile.id) {
                 setIsRemovingFront(true);
                 try {
-                    await router.delete(route('proposal.delete-cc'), {
+                    await queueVisit(() => new Promise((settled) => router.delete(route('proposal.delete-cc'), {
                         data: {
                             titular_type: titularType,
                             titular_index: titularIndex,
@@ -347,8 +350,9 @@ export default function CCUploader({
                         },
                         onFinish: () => {
                             setIsRemovingFront(false);
+                            settled();
                         },
-                    });
+                    })));
                 } catch (error) {
                     console.error('Error removing file:', error?.message);
                     setIsRemovingFront(false);
@@ -372,7 +376,7 @@ export default function CCUploader({
             if (!proposalId && backFile && !backFile.id) {
                 setIsRemovingBack(true);
                 try {
-                    await router.delete(route('proposal.delete-cc'), {
+                    await queueVisit(() => new Promise((settled) => router.delete(route('proposal.delete-cc'), {
                         data: {
                             titular_type: titularType,
                             titular_index: titularIndex,
@@ -400,8 +404,9 @@ export default function CCUploader({
                         },
                         onFinish: () => {
                             setIsRemovingBack(false);
+                            settled();
                         },
-                    });
+                    })));
                 } catch (error) {
                     console.error('Error removing file:', error?.message);
                     setIsRemovingBack(false);
@@ -422,7 +427,7 @@ export default function CCUploader({
             if (!proposalId && singleFile && !singleFile.id) {
                 setIsRemovingSingle(true);
                 try {
-                    await router.delete(route('proposal.delete-cc'), {
+                    await queueVisit(() => new Promise((settled) => router.delete(route('proposal.delete-cc'), {
                         data: {
                             titular_type: titularType,
                             titular_index: titularIndex,
@@ -450,8 +455,9 @@ export default function CCUploader({
                         },
                         onFinish: () => {
                             setIsRemovingSingle(false);
+                            settled();
                         },
-                    });
+                    })));
                 } catch (error) {
                     console.error('Error removing file:', error?.message);
                     setIsRemovingSingle(false);
