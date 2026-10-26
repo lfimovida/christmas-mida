@@ -7,6 +7,7 @@ use App\Http\Middleware\NoStoreForAuthenticatedPages;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Route;
 use Tests\TestCase;
 
@@ -125,6 +126,21 @@ class AuthenticatedPagesNoStoreTest extends TestCase
         $signedIn = $this->actingAs($user)->getJson(route('session.user'));
         $signedIn->assertOk()->assertExactJson(['authUserId' => $user->id]);
         $this->assertNoStore($signedIn);
+    }
+
+    public function test_session_user_endpoint_is_throttled_per_user_and_per_ip(): void
+    {
+        Cache::flush();
+        $this->assertContains('throttle:session-user', app('router')->getRoutes()->getByName('session.user')->gatherMiddleware());
+
+        for ($i = 0; $i < 60; $i++) {
+            $this->getJson(route('session.user'))->assertOk();
+        }
+        $this->getJson(route('session.user'))->assertStatus(429);
+
+        // Outro balde: quem tem sessão conta pelo id, não pelo IP dos visitantes.
+        $user = User::factory()->create();
+        $this->actingAs($user)->getJson(route('session.user'))->assertOk()->assertExactJson(['authUserId' => $user->id]);
     }
 
     public function test_json_logout_ends_the_session_without_a_redirect(): void

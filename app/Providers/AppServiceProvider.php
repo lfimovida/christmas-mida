@@ -148,6 +148,15 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(20)->by($request->ip());
         });
 
+        // LF-100558 — GET /sessao/utilizador, a pergunta da guarda do botão
+        // Voltar (lib/historyGuard.js). É pública (responde null sem sessão) e
+        // cada pedido de visitante abre uma sessão: com limite, por utilizador
+        // ou por IP. 60/min é muito acima de quem carrega em Voltar; um 429 faz
+        // o browser recarregar a página em vez de mostrar a guardada.
+        RateLimiter::for('session-user', fn (Request $request) => Limit::perMinute(60)->by(
+            $request->user() ? 'session-user:'.$request->user()->id : 'session-user-ip:'.$request->ip()
+        ));
+
         // Marketing confirm / unsubscribe. TWO buckets, and it needs both.
         //
         // The per-token bucket is the one that protects the person: these are
