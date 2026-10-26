@@ -460,7 +460,7 @@ class FundingProposalEmissionController extends Controller
                             'proposal_number' => $proposalDB->number,
                             'client_name' => $firstHolderName,
                             'submitted_by_name' => $proposalDB->creator?->name,
-                            'detail_url' => url("/processos/detalhe/{$proposalDB->id}"),
+                            'detail_url' => url("/processos/detalhe/{$proposalDB->detailKey()}"),
                         ],
                         $proposalDB->fresh(),
                         null,

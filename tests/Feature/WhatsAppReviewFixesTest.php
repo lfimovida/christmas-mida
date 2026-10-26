@@ -704,6 +704,12 @@ class WhatsAppReviewFixesTest extends TestCase
         ]);
 
         $this->assertSame([$other->id], array_column($this->otherProcessesSeenOn($proposal, $creator), 'id'));
+
+        // LF-100373: a ligação usa a chave crua do URL (o número), não a
+        // etiqueta «N° GC …» que se mostra.
+        $seen = $this->otherProcessesSeenOn($proposal, $creator);
+        $this->assertSame($other->fresh()->detailKey(), $seen[0]['key']);
+        $this->assertStringNotContainsString(' ', $seen[0]['key']);
     }
 
     public function test_a_second_titular_sharing_a_number_elsewhere_does_not_raise_the_warning(): void

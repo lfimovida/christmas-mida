@@ -414,7 +414,7 @@ class MailboxController extends Controller
             ->mapWithKeys(fn (Proposal $p) => [$p->id => [
                 'id'     => $p->id,
                 'number' => self::processLabel($p),
-                'url'    => route('process.detail', ['processId' => $p->id]) . '#email-do-processo',
+                'url'    => route('process.detail', ['processId' => $p->detailKey()]) . '#email-do-processo',
             ]])
             ->all();
     }
