@@ -11,6 +11,7 @@ use App\Models\AcademyClassEnrollment;
 use App\Models\AcademyModuleEvaluation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 
 class AcademyQuizAttemptsController extends Controller
@@ -84,6 +85,27 @@ class AcademyQuizAttemptsController extends Controller
                 ->with('error', 'Tens de concluir todos os vídeos do módulo antes de iniciar este teste.');
         }
 
+        // LF-100400 — dois pedidos a /iniciar ao mesmo tempo (duplo clique, dois
+        // separadores) passavam ambos a verificação da tentativa a meio e criavam
+        // DUAS. A que sobrava ficava «em curso» e, depois da entrega, a retoma
+        // reabria-a: uma segunda tentativa sem a reatribuição que a guarda
+        // LF-100237 exige. A decisão (retomar, recusar ou criar) corre agora numa
+        // transação com a linha do formando bloqueada: o segundo pedido espera
+        // pelo primeiro e já encontra a tentativa dele, que retoma.
+        return DB::transaction(function () use ($quiz, $trainee, $assignments, $enrolledClassIds) {
+            AcademyTrainee::whereKey($trainee->id)->lockForUpdate()->first();
+
+            return $this->resumeOrCreateAttempt($quiz, $trainee, $assignments, $enrolledClassIds);
+        });
+    }
+
+    /**
+     * Retoma a tentativa a meio, recusa um teste já entregue ou cria a nova
+     * tentativa. Só se chama dentro da transação de start(), com a linha do
+     * formando bloqueada (LF-100400).
+     */
+    private function resumeOrCreateAttempt(AcademyQuiz $quiz, AcademyTrainee $trainee, $assignments, array $enrolledClassIds)
+    {
         // Uma tentativa ainda por entregar retoma-se sempre (antes da guarda
         // abaixo: quem tem uma entregue E uma a meio, de antes da guarda, não
         // pode ficar impedido de acabar a que começou).
