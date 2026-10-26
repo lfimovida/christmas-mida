@@ -3,7 +3,7 @@
 namespace Tests\Feature\Auth;
 
 use App\Http\Middleware\HandleInertiaRequests;
-use App\Http\Middleware\NoStoreForAuthenticatedPages;
+use App\Http\Middleware\NoStoreForPages;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
@@ -16,9 +16,9 @@ use Tests\TestCase;
  * guardada das páginas da pessoa anterior: nenhuma página HTML mandava
  * `no-store` (o `no-cache` por omissão do Laravel deixa o browser guardar).
  *
- * As páginas de quem tem sessão (HTML e respostas Inertia) saem com
- * `no-store, private`; ficheiros, PDF, streams e JSON de API não mudam; as
- * páginas de visitante também não. E o endpoint que a guarda do histórico
+ * As páginas (HTML e respostas Inertia) saem com `no-store, private`, também
+ * as de visitante (viram documentos com sessão ao entrar, sem recarregar);
+ * ficheiros, PDF, streams e JSON de API não mudam. E o endpoint que a guarda do histórico
  * (lib/historyGuard.js) usa para saber quem está na sessão.
  */
 class AuthenticatedPagesNoStoreTest extends TestCase
@@ -88,13 +88,23 @@ class AuthenticatedPagesNoStoreTest extends TestCase
         $this->assertNoStore($xhr);
     }
 
-    public function test_guest_pages_keep_the_default(): void
+    /**
+     * Validação no Chrome do #754: A entrou em /iniciar-sessao por Inertia, o
+     * documento ficou o do login (`no-cache`) e foi para a bfcache já com as
+     * páginas de A; depois de A sair e B entrar, o Voltar mostrou a página
+     * inicial de A. As páginas de visitante também saem com `no-store`.
+     */
+    public function test_guest_pages_are_no_store_too_because_they_become_signed_in_documents(): void
     {
-        $this->assertNotNoStore($this->get('/__lf100558/html'));
+        $this->assertNoStore($this->get('/__lf100558/html'));
 
         $login = $this->get(route('login'));
         $login->assertOk();
-        $this->assertNotNoStore($login);
+        $this->assertNoStore($login);
+
+        $welcome = $this->get(route('welcome'));
+        $welcome->assertOk();
+        $this->assertNoStore($welcome);
     }
 
     public function test_files_pdf_streams_and_json_are_left_alone(): void
@@ -111,7 +121,7 @@ class AuthenticatedPagesNoStoreTest extends TestCase
 
     public function test_middleware_is_in_the_web_group(): void
     {
-        $this->assertContains(NoStoreForAuthenticatedPages::class, app('router')->getMiddlewareGroups()['web']);
+        $this->assertContains(NoStoreForPages::class, app('router')->getMiddlewareGroups()['web']);
     }
 
     public function test_session_user_endpoint_says_who_is_signed_in_and_is_never_cached(): void

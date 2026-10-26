@@ -99,9 +99,10 @@ return Application::configure(basePath: dirname(__DIR__))
             // Counts arrivals at catalogued feature pages (all work happens in
             // terminate(), after the response) — see CountFeatureVisit.
             \App\Http\Middleware\CountFeatureVisit::class,
-            // LF-100558 — as páginas de quem tem sessão saem com `no-store`:
+            // LF-100558 — as páginas saem com `no-store` (todas: um documento
+            // aberto sem sessão passa a ter sessão ao entrar, sem recarregar):
             // depois de sair, o Voltar não mostra a cópia guardada.
-            \App\Http\Middleware\NoStoreForAuthenticatedPages::class,
+            \App\Http\Middleware\NoStoreForPages::class,
         ]);
 
         $middleware->group('api', [

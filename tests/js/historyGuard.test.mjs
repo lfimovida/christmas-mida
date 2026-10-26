@@ -219,6 +219,77 @@ test('popstate: o URL mudou enquanto se perguntava → não desenha a página ve
     g.off();
 });
 
+// ── bfcache (pageshow persisted) ─────────────────────────────────────────────
+// Validação no Chrome do #754: documento começado no login, A entra, sai por
+// carregamento completo, A sai, B entra, Voltar → a bfcache devolveu o
+// documento com a página inicial de A, sem popstate nem pergunta ao servidor.
+
+class FakePageTransitionEvent extends Event {
+    constructor(type, persisted) { super(type); this.persisted = persisted; }
+}
+const pageshow = (win, persisted) => win.dispatchEvent(new FakePageTransitionEvent('pageshow', persisted));
+
+function guardedBfcache(win, getSessionUserId) {
+    const ctx = { reloads: 0, hidden: [] };
+    ctx.off = installHistoryGuard({
+        win, router: fakeRouter(), getSessionUserId,
+        reload: () => { ctx.reloads += 1; },
+        setHidden: (h) => ctx.hidden.push(h),
+    });
+    return ctx;
+}
+
+test('bfcache: documento com a página de A devolvido com a sessão de B → esconde e recarrega', async () => {
+    const win = fakeWindow({ state: page(7, 'Homepage') });
+    const g = guardedBfcache(win, async () => 8);
+    pageshow(win, true);
+    await flush();
+    assert.equal(g.reloads, 1);
+    assert.deepEqual(g.hidden, [true], 'escondido até recarregar');
+    g.off();
+});
+
+test('bfcache: página de A, sem sessão → recarrega; sem resposta → recarrega', async () => {
+    for (const answer of [async () => null, async () => { throw new Error('offline'); }]) {
+        const win = fakeWindow({ state: page(7, 'Homepage') });
+        const g = guardedBfcache(win, answer);
+        pageshow(win, true);
+        await flush();
+        assert.equal(g.reloads, 1);
+        g.off();
+    }
+});
+
+test('bfcache: página de visitante (login) com a sessão de B → recarrega também', async () => {
+    const win = fakeWindow({ state: page(null, 'Auth/Login') });
+    const g = guardedBfcache(win, async () => 8);
+    pageshow(win, true);
+    await flush();
+    assert.equal(g.reloads, 1);
+    g.off();
+});
+
+test('bfcache: a mesma pessoa → volta a mostrar, sem recarregar', async () => {
+    const win = fakeWindow({ state: page(8, 'Homepage') });
+    const g = guardedBfcache(win, async () => 8);
+    pageshow(win, true);
+    await flush();
+    assert.equal(g.reloads, 0);
+    assert.deepEqual(g.hidden, [true, false]);
+    g.off();
+});
+
+test('pageshow de um carregamento normal (persisted false) não pergunta nada', async () => {
+    const win = fakeWindow({ state: page(7, 'Homepage') });
+    let asked = 0;
+    const g = guardedBfcache(win, async () => { asked += 1; return 8; });
+    pageshow(win, false);
+    await flush();
+    assert.equal(asked, 0);
+    assert.equal(g.reloads, 0);
+    g.off();
+});
+
 // ── pergunta ao servidor ─────────────────────────────────────────────────────
 
 test('fetchSessionUserId: GET sem cache ao endpoint, com a sessão', async () => {

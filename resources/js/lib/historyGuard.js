@@ -20,7 +20,7 @@
  *
  *  - no carregamento back_forward, é a página que o servidor mandou para este
  *    mesmo pedido (o `data-page`). As páginas com sessão saem com `no-store`
- *    (NoStoreForAuthenticatedPages), por isso não é uma cópia guardada;
+ *    (NoStoreForPages), por isso não é uma cópia guardada;
  *  - no `popstate` não há resposta do servidor nenhuma, por isso pergunta-se:
  *    GET /sessao/utilizador. Os props em memória da página actual não chegam:
  *    a sessão pode ter expirado ou terminado noutro separador.
@@ -30,6 +30,14 @@
  * tudo ao servidor e deita fora o que estava em memória (o cache do
  * react-query, a Mida). Páginas de visitante guardadas (`authUserId: null`,
  * o login, o site público) não levam dados de ninguém e passam sem pergunta.
+ *
+ * Terceiro caminho, fora do Inertia: a bfcache. O browser pode devolver o
+ * DOCUMENTO inteiro congelado (`pageshow` com `persisted`), sem popstate nem
+ * carregamento — a validação no Chrome do #754 mostrou a página inicial de A
+ * com a sessão de B, porque o documento tinha começado no login (sem sessão,
+ * logo sem `no-store` na altura). As páginas passaram a sair todas com
+ * `no-store`, e a guarda do `pageshow` pergunta ao servidor na mesma (também
+ * nas páginas de visitante): outra pessoa ou sem sessão → recarrega.
  *
  * Uma página que o Voltar restaura do histórico também não diz quem está na
  * sessão: `isRestoringFromHistory()` deixa o draftStorage ignorá-la (uma volta
@@ -126,6 +134,10 @@ export async function fetchSessionUserId(fetchImpl = fetch) {
  * @param {{on: Function}} deps.router o router do Inertia (só o `on('start')`)
  * @param {() => Promise<number|string|null>} [deps.getSessionUserId]
  * @param {() => void} [deps.reload]
+ * @param {() => object|null} [deps.getCurrentPage] a página do documento
+ *   restaurado da bfcache (o Inertia mantém-na no `history.state` da entrada)
+ * @param {(hidden: boolean) => void} [deps.setHidden] esconde o documento
+ *   restaurado enquanto se pergunta ao servidor
  * @returns {() => void} cancelamento
  */
 export function installHistoryGuard({
@@ -133,6 +145,11 @@ export function installHistoryGuard({
     router,
     getSessionUserId = () => fetchSessionUserId(win.fetch.bind(win)),
     reload = () => win.location.reload(),
+    getCurrentPage = () => win.history.state,
+    setHidden = (hidden) => {
+        const el = win.document?.documentElement;
+        if (el) el.style.visibility = hidden ? 'hidden' : '';
+    },
 }) {
     let latest = 0;
     const replayed = new WeakSet();
@@ -174,7 +191,33 @@ export function installHistoryGuard({
             );
     };
 
+    // bfcache: o documento volta inteiro, sem popstate. Também as páginas de
+    // visitante: o documento pode ter começado no login e ter páginas de A.
+    const onPageshow = (event) => {
+        if (!event.persisted) return;
+        latest += 1;
+        const ticket = latest;
+        const page = getCurrentPage();
+        setHidden(true);
+        Promise.resolve()
+            .then(() => getSessionUserId())
+            .then(
+                (current) => {
+                    if (ticket !== latest) return;
+                    if (!sameUser(pageUserId(page), current)) {
+                        reload();
+                        return;
+                    }
+                    setHidden(false);
+                },
+                () => {
+                    if (ticket === latest) reload();
+                },
+            );
+    };
+
     win.addEventListener('popstate', onPopstate, true);
+    win.addEventListener('pageshow', onPageshow);
     // Qualquer visita nova (clique, formulário, recarga parcial) já não é do histórico.
     const offStart = router.on('start', () => {
         restoring = false;
@@ -182,6 +225,7 @@ export function installHistoryGuard({
 
     return () => {
         win.removeEventListener('popstate', onPopstate, true);
+        win.removeEventListener('pageshow', onPageshow);
         offStart?.();
         restoring = false;
     };
