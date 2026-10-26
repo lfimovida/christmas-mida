@@ -3,13 +3,26 @@
 namespace App\Services\Mida;
 
 use App\Models\MidaDreDocumentChunk;
+use App\Models\MidaDataSource;
 
 class MidaDreSearchService
 {
     public function __construct(private readonly MidaEmbedder $embedder) {}
 
+    public function availability(): string
+    {
+        if (! MidaDataSource::isEnabled('dre')) {
+            return 'disabled';
+        }
+
+        return $this->hasDocuments() ? 'ready' : 'no_corpus';
+    }
+
     public function hasDocuments(): bool
     {
+        if (! MidaDataSource::isEnabled('dre')) {
+            return false;
+        }
         return MidaDreDocumentChunk::whereNotNull('embedding')->exists();
     }
 
@@ -21,6 +34,9 @@ class MidaDreSearchService
         ?string $originInstitution = null,
     ): array {
         $query = trim($query);
+        if (! MidaDataSource::isEnabled('dre')) {
+            return [];
+        }
         if ($query === '') {
             return [];
         }
@@ -34,6 +50,9 @@ class MidaDreSearchService
         }
 
         $queryVector = $this->embedder->embedOne($query);
+        if (! MidaDataSource::isEnabled('dre')) {
+            return [];
+        }
         $queryNorm = $this->norm($queryVector);
         if ($queryVector === [] || $queryNorm == 0.0) {
             return [];

@@ -3,6 +3,7 @@
 namespace App\Services\Mida;
 
 use App\Models\MidaExternalDocument;
+use App\Models\MidaDataSource;
 use App\Services\Mida\External\MidaExternalPdfExtractor;
 use App\Services\Mida\External\MidaExternalSource;
 use App\Services\Mida\External\MidaExternalSourceRegistry;
@@ -21,6 +22,14 @@ class MidaExternalDocumentSyncService
 
     /** @return array{source: string, found: int, ingested: int, skipped: int, failed: int, documents: list<array<string, mixed>>} */
     public function sync(string $sourceKey, int $limit = 5, bool $dryRun = false, bool $force = false): array
+    {
+        if (! in_array($sourceKey, ['dre', 'impic'], true)) {
+            return $this->syncInternal($sourceKey, $limit, $dryRun, $force);
+        }
+        return MidaSourceState::run($sourceKey, $dryRun, fn () => $this->syncInternal($sourceKey, $limit, $dryRun, $force));
+    }
+
+    private function syncInternal(string $sourceKey, int $limit = 5, bool $dryRun = false, bool $force = false): array
     {
         $source = $this->sources->get($sourceKey);
         $items = $source->discover(min(max($limit, 1), 10));
@@ -55,6 +64,9 @@ class MidaExternalDocumentSyncService
     /** @return array<string, mixed> */
     private function syncItem(MidaExternalSource $source, array $item, bool $dryRun, bool $force): array
     {
+        if (! $dryRun && in_array($item['source'], ['dre', 'impic'], true) && ! MidaDataSource::isEnabled($item['source'])) {
+            return $this->result('skipped', $item, 0, null);
+        }
         $path = null;
         try {
             $path = $source->downloadPdf($item['official_url']);
@@ -92,6 +104,10 @@ class MidaExternalDocumentSyncService
             ));
             if (count($vectors) !== count($chunks) || in_array([], $vectors, true)) {
                 throw new RuntimeException('O serviço de embeddings não devolveu um vetor por excerto.');
+            }
+
+            if (! $dryRun && in_array($item['source'], ['dre', 'impic'], true) && ! MidaDataSource::isEnabled($item['source'])) {
+                return $this->result('skipped', $item, 0, $extracted['page_count']);
             }
 
             DB::transaction(function () use ($item, $checksum, $extracted, $chunks, $vectors) {

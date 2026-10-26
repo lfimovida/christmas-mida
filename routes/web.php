@@ -361,6 +361,17 @@ Route::middleware('auth')->group(function () {
         Route::delete('/{release}', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'destroy'])->whereNumber('release')->middleware('authz:manage')->name('destroy');
     });
 
+    // LF-100443 — MIDA knowledge sources are managed by SuperAdmin only.
+    Route::middleware('role:SuperAdmin')->prefix('admin/mida/fontes')->name('admin.mida.sources.')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'index'])->name('index');
+        Route::post('/', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'store'])->name('store');
+        Route::get('/{source}', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'show'])->name('show');
+        Route::put('/{source}', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'update'])->name('update');
+        Route::post('/{source}/documents', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'storeDocument'])->name('documents.store');
+        Route::delete('/{source}/documents/{document}', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'destroyDocument'])->whereNumber('document')->name('documents.destroy');
+        Route::get('/{source}/documents/{document}/download', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'downloadDocument'])->whereNumber('document')->name('documents.download');
+    });
+
     Route::get('/perfil', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/perfil', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/perfil', [ProfileController::class, 'destroy'])->name('profile.destroy');
@@ -1931,4 +1942,3 @@ require __DIR__ . '/emit_proposals.php';
 require __DIR__ . '/proposals.php';
 require __DIR__ . '/staff.php';
 require __DIR__ . '/academy.php';
-

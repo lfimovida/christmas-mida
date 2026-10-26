@@ -173,6 +173,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'mida_email_fragment_sources' => 'email provenance links only, deleted explicitly with dependent fragments',
         'mida_process_lifecycles' => 'durable revocation/version metadata and SHA-256 hashes of randomized encrypted receipts (revoked_receipts), without customer text/query/name/value; retained to reject stale writers and late provider turns (policy: ProjectsTasks LF-100444)',
         'mida_memory_lifecycles' => 'durable memory source revocation/version metadata without private key/value; retained to reject stale writers (policy: ProjectsTasks LF-100444)',
+        // LF-100443: conhecimento interno partilhado, sem documentos de clientes/processos.
+        'mida_internal_documents' => 'PDFs de conhecimento interno partilhado; path privado sem associacao a um processo, nao destinado a documentos de clientes',
+
         // --- ligadas ao processo, sem dados do titular ---
         'mida_message_proposals' => 'metadados de proveniência mensagem→processo, sem texto do cliente; links mantidos até o expurgo completo terminar, depois apagados explicitamente',
         'proposal_bank_managers' => 'contacto profissional do gestor DO BANCO, não do titular',
@@ -571,6 +574,11 @@ class RgpdRetentionInventoryTest extends TestCase
         // nenhum endereço em claro. Não há titular de crédito; saem por tempo.
         'mail_guard_state' => self::MAIL_GUARD,
         'mail_guard_locks' => self::MAIL_GUARD,
+        // LF-100443: configuracao e conhecimento partilhado, nao contexto de processos.
+        'mida_data_sources'                   => 'catalogo e estado operacional das fontes; sem dados de titulares de processos',
+        'mida_data_source_audits'             => 'auditoria administrativa das fontes e autoria por colaborador; sem conteudo dos PDFs ou dados de processos',
+        'mida_internal_document_chunks'      => 'texto e embeddings de conhecimento interno partilhado; nao destinado a documentos de clientes/processos',
+
         // LF-1437 — releases dos modelos 3D da Mida: metadados dos ficheiros GLB,
         // configuração da cena e notas/motivos da equipa sobre a versão.
         'mida_visual_releases' => self::MIDA_VISUAL,
