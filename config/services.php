@@ -552,22 +552,52 @@ return [
         // when the var is unset, which expands to "" — still falls back to the
         // binary on PATH instead of trying to run an empty command.
         'pdftotext_bin' => trim((string) env('FINE_PDFTOTEXT_BIN')) ?: 'pdftotext',
-        // Max characters of extracted FINE text sent to the model. Real bank
-        // FINEs run 18–29 pages / ~50k–125k chars (the offer table, seguros and
-        // reembolso antecipado sit deep, past page 10), so the whole document
-        // must reach the model — the previous 24k cap dropped the tail sections.
-        // 200k chars is ~50k tokens worst case, well inside gpt-4o's 128k window
-        // (~$0.06–0.12/call); the cap only guards against pathological uploads.
-        'max_chars' => (int) env('FINE_MAX_CHARS', 200000),
+        // LF-1524 — o texto da FINE lê-se TODO. Real bank FINEs run 18–29 pages /
+        // ~50k–125k chars and go in ONE request, as always. A longer text (87
+        // pages, processo 5054) is split on page boundaries into parts of at
+        // most FINE_CHUNK_MAX_CHARS, read one after the other and merged
+        // (FineExtractionService::extractText). Medido: 200k caracteres de uma
+        // FINE real ≈ 42k tokens (prod, 26/10); texto denso com quadros ≈ 72k
+        // (o antigo «≈ 50k tokens» estava errado). 150k ≈ 32k tokens reais: uma
+        // parte + o prompt + a resposta cabem na quota por minuto (prod 150k,
+        // dev 50k). `?:`/is_numeric pela mesma razão dos outros (env vazia).
+        'chunk_max_chars' => is_numeric(env('FINE_CHUNK_MAX_CHARS')) ? max(1000, (int) env('FINE_CHUNK_MAX_CHARS')) : 150000,
+        // Limite de SEGURANÇA do texto todo (antes era o corte de cada FINE, aos
+        // 200k). O que passar dele não se lê e o ecrã de revisão diz «Só foram
+        // lidas as páginas 1–N de M». 0 = sem limite.
+        'max_chars' => is_numeric(env('FINE_MAX_CHARS')) ? max(0, (int) env('FINE_MAX_CHARS')) : 1500000,
+        // Num texto que não cabe num pedido, as páginas que são SÓ quadro de
+        // amortização (plano financeiro) não vão ao modelo (FineTextChunker).
+        'skip_repayment_tables' => filter_var(EnvDefault::get('FINE_SKIP_REPAYMENT_TABLES', true), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true,
+        // Tempo máximo de UMA análise (texto, OCR e imagens, todas as partes).
+        // Não há fila de trabalhos em produção (QUEUE_CONNECTION=sync, LF-100160):
+        // a análise corre no pedido web, e o Apache dá 300 s. Uma parte nova só
+        // começa se couber (FINE_PART_MIN_SECONDS, ou a parte mais lenta até ali);
+        // senão a análise acaba com o que leu e diz que páginas faltam. 0 = sem prazo.
+        'total_budget_seconds' => max(0, (int) EnvDefault::get('FINE_TOTAL_BUDGET_SECONDS', 240)),
+        'part_min_seconds' => max(0, (int) EnvDefault::get('FINE_PART_MIN_SECONDS', 30)),
+        // Quota de tokens por minuto do deployment (prod 150000, dev 50000).
+        // Com ela, as partes esperam pela janela em vez de baterem num 429; 0 =
+        // só o tratamento do 429 no provider (Retry-After / x-ratelimit-reset-*).
+        'tokens_per_minute' => max(0, (int) EnvDefault::get('FINE_TOKENS_PER_MINUTE', 0)),
+        // Estimativa de caracteres por token antes da primeira resposta (depois
+        // usa-se o rácio real): 3 é prudente (texto real 4,8; quadros 2,8).
+        'chars_per_token' => max(0.5, (float) EnvDefault::get('FINE_CHARS_PER_TOKEN', 3)),
+        // LF-1524 — tamanho máximo do PDF carregado, em MB (era 20 fixo; uma FINE
+        // de 87 páginas digitalizada a 150 dpi tem ~30 MB). O PHP aceita 2 GB e o
+        // Apache 2,2 GB (Dockerfile), por isso só este limite conta.
+        'max_upload_mb' => max(1, (int) EnvDefault::get('FINE_MAX_UPLOAD_MB', 40)),
         // LF-100447 — quando o texto do PDF não se lê (vazio, digitalizado, ou
         // fontes Type 3 sem ToUnicode que dão letras trocadas), as páginas vão
         // ao modelo como imagens. pdftoppm é do mesmo poppler-utils que o
         // pdftotext; `?:` pela mesma razão do pdftotext_bin.
         'pdftoppm_bin' => trim((string) env('FINE_PDFTOPPM_BIN')) ?: 'pdftoppm',
-        // Páginas enviadas no máximo (as FINEs reais têm 18–29). Cada página A4
-        // a 1024 px ≈ 765 tokens de entrada: 30 páginas ≈ 23k tokens, que contam
-        // para a quota por minuto do deployment como o texto conta.
-        'vision_max_pages' => is_numeric(env('FINE_VISION_MAX_PAGES')) ? max(1, (int) env('FINE_VISION_MAX_PAGES')) : 30,
+        // LF-1524 — limite de SEGURANÇA das páginas lidas por OCR ou como imagem
+        // (era 30 e as páginas 31+ perdiam-se com uma linha no log). As páginas
+        // leem-se todas, em lotes/partes, até ao prazo da análise; o que ficar
+        // por ler aparece no ecrã de revisão. Cada página A4 a 1024 px ≈ 765
+        // tokens de entrada (o Azure reserva ~1250).
+        'vision_max_pages' => is_numeric(env('FINE_VISION_MAX_PAGES')) ? max(1, (int) env('FINE_VISION_MAX_PAGES')) : 200,
         // Lado maior de cada página, em píxeis (ver FineExtractionService::pdfToImages).
         'vision_scale_to' => is_numeric(env('FINE_VISION_SCALE_TO')) ? max(256, (int) env('FINE_VISION_SCALE_TO')) : 1024,
         // Tokens de entrada que UM pedido de imagens pode pedir (páginas + prompt +
@@ -607,9 +637,15 @@ return [
         // OCRs ao mesmo tempo no servidor, entre pedidos. Sem lugar livre em 10 s,
         // lêem-se as páginas como imagens.
         'ocr_max_runs' => max(1, (int) EnvDefault::get('FINE_OCR_MAX_RUNS', 2)),
-        // Orçamento de tempo de TODO o OCR; passado, lê-se como imagens. Fica bem
-        // abaixo dos 300 s do pedido web: o modelo ainda demora a seguir.
+        // Orçamento de tempo de cada LOTE de OCR (FINE_OCR_BATCH_PAGES páginas, 30:
+        // uma FINE normal é um lote só, como antes); passado no primeiro, lê-se
+        // como imagens. LF-1524 — os lotes seguintes correm até
+        // FINE_OCR_TOTAL_BUDGET_SECONDS desde o início da análise (o modelo
+        // ainda tem de ler o texto); um que falhe ou não caiba pára o OCR e o
+        // ecrã de revisão diz que páginas faltam.
         'ocr_budget_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_BUDGET_SECONDS', 60)),
+        'ocr_batch_pages' => max(1, (int) EnvDefault::get('FINE_OCR_BATCH_PAGES', 30)),
+        'ocr_total_budget_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_TOTAL_BUDGET_SECONDS', 150)),
         // Segundos a esperar por um lugar de OCR (ver ocr_max_runs) antes de desistir.
         'ocr_slot_wait_seconds' => max(0, (int) EnvDefault::get('FINE_OCR_SLOT_WAIT_SECONDS', 10)),
         // Tempo máximo de UM passo (render ou OCR de uma página); o orçamento acima

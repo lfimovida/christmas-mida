@@ -428,6 +428,50 @@ class FineOcrFirstTest extends TestCase
         $this->assertSame(5, $this->toolCount('tesseract'));
     }
 
+    /**
+     * LF-1524 — mais de 30 páginas: o OCR lê-as todas, em lotes de
+     * FINE_OCR_BATCH_PAGES (cada lote o seu pdfunite), e o resultado diz que se
+     * leu tudo. Antes parava na página 30 com uma linha no log.
+     */
+    public function test_a_long_scan_is_ocrd_to_the_last_page_in_batches(): void
+    {
+        config(['services.fine.vision_max_pages' => 200, 'services.fine.ocr_batch_pages' => 30, 'services.fine.ocr_concurrency' => 8]);
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), [
+            'pages' => 40, 'render' => "sleep 0.01\n", 'tesseract' => "sleep 0.01\n",
+        ]);
+
+        $result = $this->run_($pdf);
+
+        $this->assertSame(40, $this->toolCount('pdftoppm'));
+        $this->assertSame(40, $this->toolCount('tesseract'));
+        $this->assertSame(2, $this->toolCount('pdfunite'), 'um lote de 30 e um de 10');
+        $this->assertSame(40, $result['coverage']['pages_read']);
+        $this->assertSame(40, $result['coverage']['pages_total']);
+        $this->assertSame('ocr', $result['source']);
+    }
+
+    /**
+     * LF-1524 — um lote depois do primeiro que falha não deita fora o que já se
+     * leu: a análise segue com as páginas 1–30 e o resultado di-lo (o ecrã de
+     * revisão avisa a GC). O primeiro lote a falhar continua a ser «o OCR
+     * falhou» (imagens), como antes.
+     */
+    public function test_a_failed_later_batch_keeps_the_pages_read_and_reports_the_rest(): void
+    {
+        config(['services.fine.vision_max_pages' => 200, 'services.fine.ocr_batch_pages' => 30, 'services.fine.ocr_concurrency' => 8]);
+        $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), [
+            'pages' => 40, 'render' => "sleep 0.01\n",
+            'tesseract' => 'if [[ "$2" == *pg-035 ]]; then exit 1; fi' . "\nsleep 0.01\n",
+        ]);
+        $provider = $this->provider();
+
+        $result = $this->run_($pdf, $provider);
+
+        $this->assertSame(30, $result['coverage']['pages_read']);
+        $this->assertSame(40, $result['coverage']['pages_total']);
+        $this->assertSame([], self::imageParts($provider->calls[0]), 'segue pelo texto do OCR, sem imagens');
+    }
+
     public function test_the_pages_are_united_in_order(): void
     {
         $pdf = $this->stubTools(FineSyntheticText::scrambled(20), FineSyntheticText::readable(3), ['pages' => 12]);

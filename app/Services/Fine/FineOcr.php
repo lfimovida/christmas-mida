@@ -31,14 +31,39 @@ class FineOcr
     private const STALE_AFTER = 3600;
 
 
+    /** LF-1524 — páginas do PDF e páginas 1..N lidas na última chamada (0 = nenhuma). */
+    private int $pagesTotal = 0;
+
+    private int $pagesRead = 0;
+
+    public function pagesTotal(): int
+    {
+        return $this->pagesTotal;
+    }
+
+    public function pagesRead(): int
+    {
+        return $this->pagesRead;
+    }
+
     /**
      * O PDF pesquisável de $pdf passado a $toText (que devolve o texto dele);
      * null se o OCR está desligado, falhou, ou passou o orçamento de tempo.
      *
+     * LF-1524 — lê TODAS as páginas (até FINE_VISION_MAX_PAGES, o limite de
+     * segurança), em lotes de FINE_OCR_BATCH_PAGES, cada um com o orçamento
+     * FINE_OCR_BUDGET_SECONDS. O primeiro lote é o OCR de sempre: se falhar,
+     * null (e quem chama lê as imagens). Um lote seguinte que falhe, ou que já
+     * não caiba até $deadline, pára o OCR: o texto é o dos lotes lidos e
+     * pagesRead() diz até onde (o ecrã de revisão avisa).
+     *
      * @param  Closure(string): string  $toText
+     * @param  float|null  $deadline  microtime até quando o OCR pode correr
      */
-    public function searchableText(string $pdf, Closure $toText): ?string
+    public function searchableText(string $pdf, Closure $toText, ?float $deadline = null): ?string
     {
+        $this->pagesTotal = 0;
+        $this->pagesRead = 0;
         if (! (bool) config('services.fine.ocr_enabled', true)) {
             return null;
         }
@@ -62,26 +87,50 @@ class FineOcr
 
         $started = microtime(true);
         try {
-            $pages = $this->pageCount($pdf);
+            $pages = self::pdfPages($pdf);
             if ($pages < 1) {
                 Log::warning('FINE OCR: no page count');
 
                 return null;
             }
-            $cap = max(1, (int) config('services.fine.vision_max_pages', 30));
+            $this->pagesTotal = $pages;
+            $cap = max(1, (int) config('services.fine.vision_max_pages', 200));
             if ($pages > $cap) {
                 Log::warning('FINE OCR: page cap reached — later pages not read', ['pages' => $pages, 'max_pages' => $cap]);
                 $pages = $cap;
             }
 
-            $merged = $this->recognise($pdf, $dir, $pages);
-            if ($merged === null) {
-                return null;
+            $batch = max(1, (int) config('services.fine.ocr_batch_pages', 30));
+            $text = '';
+            $slowest = 0.0;
+            for ($from = 1; $from <= $pages; $from += $batch) {
+                $to = min($pages, $from + $batch - 1);
+                $first = $from === 1;
+                if (! $first && $deadline !== null && microtime(true) + $slowest > $deadline) {
+                    Log::warning('FINE OCR: no time left — later pages not read', ['pages_read' => $this->pagesRead, 'pages' => $this->pagesTotal]);
+                    break;
+                }
+
+                $batchStarted = microtime(true);
+                $merged = $this->recognise($pdf, $dir, $from, $to, $first ? null : $deadline);
+                if ($merged === null) {
+                    if ($first) {
+                        return null;
+                    }
+                    Log::warning('FINE OCR: a later batch failed — later pages not read', ['pages_read' => $this->pagesRead, 'pages' => $this->pagesTotal]);
+                    break;
+                }
+                $text .= $toText($merged);
+                $this->pagesRead = $to;
+                $slowest = max($slowest, microtime(true) - $batchStarted);
+                foreach (glob($dir . '/*') ?: [] as $file) {
+                    @unlink($file);
+                }
             }
 
-            $text = $toText($merged);
             Log::info('FINE OCR: done', [
-                'pages' => $pages,
+                'pages' => $this->pagesRead,
+                'pages_total' => $this->pagesTotal,
                 'seconds' => round(microtime(true) - $started, 1),
                 'text_chars' => mb_strlen($text),
             ]);
@@ -157,7 +206,8 @@ class FineOcr
         }
     }
 
-    private function pageCount(string $pdf): int
+    /** Páginas do PDF (pdfinfo); 0 se não se conseguir saber. */
+    public static function pdfPages(string $pdf): int
     {
         $process = new Process([(string) config('services.fine.pdfinfo_bin', 'pdfinfo') ?: 'pdfinfo', $pdf]);
         $process->setTimeout(30);
@@ -167,18 +217,21 @@ class FineOcr
     }
 
     /**
-     * Renderiza e reconhece as páginas 1..$pages em paralelo e devolve o PDF
-     * pesquisável (ou null se alguma página falhou ou o tempo acabou: uma FINE
+     * Renderiza e reconhece as páginas $from..$to em paralelo e devolve o PDF
+     * pesquisável (ou null se alguma página falhou ou o tempo acabou: um lote
      * com páginas em falta nunca segue para o modelo).
      */
-    private function recognise(string $pdf, string $dir, int $pages): ?string
+    private function recognise(string $pdf, string $dir, int $from, int $to, ?float $until = null): ?string
     {
         $concurrency = max(1, (int) config('services.fine.ocr_concurrency', 6));
         $deadline = microtime(true) + max(1, (int) config('services.fine.ocr_budget_seconds', 75));
+        if ($until !== null) {
+            $deadline = min($deadline, $until);
+        }
 
         /** @var list<array{int, string}> $queue [página, fase] */
         $queue = [];
-        for ($page = 1; $page <= $pages; $page++) {
+        for ($page = $from; $page <= $to; $page++) {
             $queue[] = [$page, 'render'];
         }
         /** @var array<int, array{Process, int, string}> $active */
@@ -187,7 +240,7 @@ class FineOcr
         try {
             while ($queue !== [] || $active !== []) {
                 if (microtime(true) > $deadline) {
-                    Log::warning('FINE OCR: time budget exhausted', ['pages' => $pages, 'budget_seconds' => (int) config('services.fine.ocr_budget_seconds', 75)]);
+                    Log::warning('FINE OCR: time budget exhausted', ['pages' => $to - $from + 1, 'from' => $from, 'budget_seconds' => (int) config('services.fine.ocr_budget_seconds', 75)]);
 
                     return null;
                 }
@@ -236,7 +289,7 @@ class FineOcr
             }
         }
 
-        return $this->merge($dir, $pages);
+        return $this->merge($dir, $from, $to);
     }
 
     private function png(string $dir, int $page): string
@@ -275,11 +328,11 @@ class FineOcr
         return $process;
     }
 
-    /** Junta os PDFs das páginas, pela ordem, num só. */
-    private function merge(string $dir, int $pages): ?string
+    /** Junta os PDFs das páginas $from..$to, pela ordem, num só. */
+    private function merge(string $dir, int $from, int $to): ?string
     {
         $files = [];
-        for ($page = 1; $page <= $pages; $page++) {
+        for ($page = $from; $page <= $to; $page++) {
             $file = sprintf('%s/pg-%03d.pdf', $dir, $page);
             if (! is_file($file)) {
                 Log::warning('FINE OCR: a page has no output', ['page' => $page]);
