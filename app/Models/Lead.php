@@ -453,30 +453,63 @@ class Lead extends Model
      */
     public function marketingState(): string
     {
-        $simulation = $this->relationLoaded('creditSimulation') ? $this->creditSimulation : $this->creditSimulation()->first();
-        $flag = $simulation?->marketing_consent;
-        $fromFlag = $flag === null ? 'unknown' : ($flag ? 'pending' : 'declined');
+        $fromFlag = $this->marketingStateFallback();
 
         $email = mb_strtolower(trim((string) $this->email));
         if ($email === '') {
             return $fromFlag;
         }
 
-        $consent = MarketingConsent::latestFor($email);
-        if (! $consent) {
-            return $fromFlag;
-        }
-
-        if (! $consent->consented) {
-            return 'declined';
-        }
-
-        if ($consent->withdrawn_at !== null) {
-            return 'withdrawn';
-        }
-
-        return $consent->confirmed_at !== null ? 'confirmed' : 'pending';
+        return self::marketingStateFrom(MarketingConsent::latestFor($email), $fromFlag);
     }
+
+    /**
+     * LF-1402 — a mesma decisão do marketingState() a partir da linha mais
+     * recente já carregada (a lista do Centro de Leads carrega-as todas de uma
+     * vez, MarketingConsent::latestForEmails). `$fallback` é o que vale sem
+     * linha no registo: a caixa da simulação, ou 'unknown'.
+     */
+    public static function marketingStateFrom(?MarketingConsent $consent, string $fallback = 'unknown'): string
+    {
+        return $consent ? $consent->leadCentreState() : $fallback;
+    }
+
+    /**
+     * LF-1402 — o marketingState() com as linhas do registo já carregadas
+     * (MarketingConsent::latestForEmails, chave = email em minúsculas).
+     */
+    public function marketingStateUsing(\Illuminate\Support\Collection $latestByEmail): string
+    {
+        $email = mb_strtolower(trim((string) $this->email));
+
+        return self::marketingStateFrom(
+            $email === '' ? null : $latestByEmail->get($email),
+            $this->marketingStateFallback()
+        );
+    }
+
+    /**
+     * LF-1402 — o estado lido só das linhas ligadas a esta lead
+     * (MarketingConsent::latestLinkedToLeads, chave = id da lead). É o que vê
+     * quem não tem o registo inteiro: nada que venha de outro formulário com o
+     * mesmo email.
+     */
+    public function marketingStateLinked(\Illuminate\Support\Collection $linkedByLeadId): string
+    {
+        return self::marketingStateFrom($linkedByLeadId->get($this->id), $this->marketingStateFallback());
+    }
+
+    /** O que vale sem linha no registo: a caixa da simulação, ou 'unknown'. */
+    private function marketingStateFallback(): string
+    {
+        $simulation = $this->relationLoaded('creditSimulation') ? $this->creditSimulation : $this->creditSimulation()->first();
+        $flag = $simulation?->marketing_consent;
+
+        return $flag === null ? 'unknown' : ($flag ? 'pending' : 'declined');
+    }
+
+    /** LF-1402 — os valores do filtro «Marketing» do Centro de Leads. */
+    public const MARKETING_STATES = ['confirmed', 'pending', 'withdrawn', 'declined', 'unknown'];
 
     /** Como se escreve cada marketingState() em português (ecrã e CSV). */
     public static function marketingStateLabel(string $state): string

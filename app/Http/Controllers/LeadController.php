@@ -105,7 +105,7 @@ class LeadController extends Controller
      * é outra. A decisão sobre GC / Diretor de Marketing continua em aberto na
      * LF-1131.
      */
-    private const LEAD_ADMIN_ROLES = ['CEO', 'CreditManager'];
+    public const LEAD_ADMIN_ROLES = ['CEO', 'CreditManager'];
 
     /**
      * The user ids whose leads the viewer may see. Null means "no scoping"
@@ -407,6 +407,8 @@ class LeadController extends Controller
             // campanha que já não existe.
             'campaign_id' => $campaign?->id,
             'campaign_name' => $campaign?->name,
+            // LF-1402 — filtro pelo estado de marketing (Lead::marketingState).
+            'marketing' => in_array($request->get('marketing'), Lead::MARKETING_STATES, true) ? $request->get('marketing') : null,
         ];
 
         // Contadores por origem do sub-nav «ORIGEM DA LEAD» — com escopo E
@@ -445,7 +447,17 @@ class LeadController extends Controller
             });
         }
 
-        $leads = $query->get()->map(fn (Lead $lead) => $this->transform($lead));
+        // LF-1402 — o estado de marketing de cada lead (coluna e filtro), com
+        // as linhas do registo lidas de uma vez em vez de uma por lead.
+        // A regra (registo inteiro por email, ou só as linhas da própria lead)
+        // vive no LeadConsentController, com o separador.
+        $leads = $query->get();
+        $states = LeadConsentController::marketingStates($user, $leads);
+        $leads = $leads->map(function (Lead $lead) use ($states) {
+            $state = $states[$lead->id];
+
+            return $this->transform($lead) + ['marketing_state' => $state, 'marketing_state_label' => Lead::marketingStateLabel($state)];
+        })->when($filters['marketing'], fn ($rows, $state) => $rows->where('marketing_state', $state));
 
         // Group into pipeline columns for the board.
         $columns = collect(Lead::STATUSES)->map(fn ($status) => [
@@ -482,6 +494,8 @@ class LeadController extends Controller
                 // origem) e o apagamento RGPD vivem aqui.
                 'export' => $this->canManageLeads($user),
                 'delete' => $this->canManageLeads($user),
+                // LF-1402 — o separador «Consentimentos».
+                'consents' => LeadConsentController::allows($user),
             ],
         ]);
     }
@@ -505,6 +519,9 @@ class LeadController extends Controller
         ]);
 
         $scopeIds = $this->scopeIds($user);
+        $marketingState = $lead->isFromCreditSimulator()
+            ? LeadConsentController::marketingStates($user, collect([$lead]))[$lead->id]
+            : null;
 
         // LF-1137 (decisão do André, 05/09, tarde) — as OUTRAS leads da mesma
         // pessoa, da mais recente para a mais antiga. Só se liga o que quem
@@ -544,9 +561,12 @@ class LeadController extends Controller
                 'created_by' => $lead->createdBy?->only(['id', 'name']),
                 'proposal' => $lead->proposal ? $lead->proposal->only(['id', 'number']) : null,
                 // LF-1137 — o estado canónico de marketing (duplo opt-in,
-                // retirada) só no detalhe: é uma query por lead.
-                'marketing_state' => $lead->isFromCreditSimulator() ? $lead->marketingState() : null,
-                'marketing_state_label' => $lead->isFromCreditSimulator() ? Lead::marketingStateLabel($lead->marketingState()) : null,
+                // retirada) só no detalhe. LF-1402: com a regra da lista — quem
+                // não tem o registo inteiro lê só as linhas ligadas a esta
+                // lead; por email, trocar o email da lead pelo de outra pessoa
+                // mostrava o consentimento dessa pessoa.
+                'marketing_state' => $marketingState,
+                'marketing_state_label' => $marketingState !== null ? Lead::marketingStateLabel($marketingState) : null,
                 // LF-100249 — the public insurance simulations behind this lead.
                 'simulations' => $lead->simulations->map(fn ($s) => [
                     'id' => $s->id,

@@ -513,6 +513,10 @@ Route::middleware('auth')->group(function () {
         // RGPD; ambos reservados a quem gere a base de contactos (ver o
         // controlador). Antes de /{id}: "exportar" nunca pode ser lido como id.
         Route::get('/exportar', [\App\Http\Controllers\LeadController::class, 'export'])->name('leads.export');
+        // LF-1402 — separador «Consentimentos» (registo de marketing visto a
+        // partir das leads) e a sua exportação; escopo e acesso no controlador.
+        Route::get('/consentimentos', [\App\Http\Controllers\LeadConsentController::class, 'index'])->name('leads.consents');
+        Route::get('/consentimentos/exportar', [\App\Http\Controllers\LeadConsentController::class, 'export'])->name('leads.consents.export');
         Route::post('/', [\App\Http\Controllers\LeadController::class, 'store'])->name('leads.store');
         Route::get('/{id}', [\App\Http\Controllers\LeadController::class, 'show'])->whereNumber('id')->name('leads.show');
         Route::put('/{id}', [\App\Http\Controllers\LeadController::class, 'update'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.update');
