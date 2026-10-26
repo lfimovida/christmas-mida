@@ -653,6 +653,52 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $this->assertSame('pending', $lead->marketingState());
     }
 
+    /**
+     * LF-100180 — uma lead só com telefone que marcou a caixa de marketing não
+     * tem email para o duplo opt-in: o «Pendente de confirmação» nunca se
+     * resolvia. O ecrã e o CSV dizem «Sem email para confirmar» — nunca
+     * «Sim (confirmado)» — e nada no registo canónico a conta como ativa.
+     */
+    public function test_a_phone_only_marketing_yes_reads_as_no_email_to_confirm_on_screen_and_in_the_export(): void
+    {
+        $this->simulate();
+        $this->requestContact(['client_email' => '', 'client_phone' => '912345678', 'marketing_consent' => true, 'request_email' => false, 'request_call' => true])
+            ->assertSessionHasNoErrors();
+
+        $lead = Lead::with('creditSimulation')->firstOrFail();
+        $this->assertNull($lead->email);
+        $this->assertTrue($lead->creditSimulation->marketing_consent);
+        $this->assertSame('no_email', $lead->marketingState());
+
+        $ceo = $this->userWithRole('CEO');
+        $this->actingAs($ceo)
+            ->get(route('leads.show', $lead->id))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('lead.marketing_state', 'no_email')
+                ->where('lead.marketing_state_label', 'Sem email para confirmar'));
+
+        $response = $this->actingAs($ceo)->get(route('leads.export', ['origin' => 'simulador']));
+        $response->assertOk();
+        $lines = $this->csvLines($response->streamedContent());
+        $this->assertCount(2, $lines);
+        $header = str_getcsv($lines[0], ';');
+        $row = str_getcsv($lines[1], ';');
+        $this->assertSame('Sem email para confirmar', $row[array_search('Marketing', $header, true)]);
+
+        // Nenhum envio pode tratá-la como confirmada: não há linha no registo.
+        $this->assertSame(0, MarketingConsent::query()->active()->count());
+        $this->assertSame(0, MarketingConsent::query()->count());
+    }
+
+    /** Uma lead só com telefone que respondeu «não» continua a ler-se «Não». */
+    public function test_a_phone_only_marketing_no_still_reads_as_declined(): void
+    {
+        $lead = $this->makeSimulatorLead(['email' => null, 'phone' => '912345678'], ['marketing_consent' => false]);
+
+        $this->assertSame('declined', $lead->marketingState());
+    }
+
     // -------------------------------------------------------- rotas antigas
 
     /**
