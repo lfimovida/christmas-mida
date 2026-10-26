@@ -76,6 +76,8 @@ class CapabilitiesSeeder extends Seeder
         'admin.definicoes_comissoes' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
         'admin.simulador_credito' => ['CEO', 'SuperAdmin'],
         'admin.documentos_exigidos' => ['CEO', 'SuperAdmin'],
+        // As rotas de fontes internas conservam a guarda role:SuperAdmin.
+        'admin.mida_fontes' => ['SuperAdmin'],
         'admin.documentos' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator'],
         // = permissions.js hasDocumentsManagementAccess
         'admin.vales' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'FinancialDirector'],

@@ -30,6 +30,16 @@ final class MidaToolEvidence
         ], JSON_THROW_ON_ERROR));
     }
 
+    public function internalStamp(): string
+    {
+        // Current reads also reject revocations committed after a caller's RR snapshot.
+        return hash('sha256', json_encode([
+            DB::table('mida_data_sources')->where('type', 'internal_document')->orderBy('id')->lockForUpdate()->get(['id', 'name', 'enabled'])->all(),
+            DB::table('mida_internal_documents')->orderBy('id')->lockForUpdate()->get()->all(),
+            DB::table('mida_internal_document_chunks')->orderBy('id')->lockForUpdate()->get()->all(),
+        ], JSON_THROW_ON_ERROR));
+    }
+
     public function capture(string $tool, #[SensitiveParameter] array $args, #[SensitiveParameter] array $result, User $user, ?string $manualStamp = null): ?string
     {
         // These tools have no dry-run protocol. Their existing memory lifecycle
@@ -41,6 +51,7 @@ final class MidaToolEvidence
         $kind = match (true) {
             in_array($tool, self::READERS, true) => 'read',
             $tool === 'search_user_manual' => 'manual',
+            $tool === 'search_internal_docs' => 'internal',
             $registry->isWriteTool($tool) => 'preview',
             default => null,
         };
@@ -60,6 +71,7 @@ final class MidaToolEvidence
         $payload['digest'] = match (true) {
             $kind === 'read', $kind === 'preview' && $wasPreview => $this->digest($result),
             $kind === 'manual' => $manualStamp ?? throw new \RuntimeException('O contexto da Mida deixou de estar disponível.'),
+            $kind === 'internal' => $manualStamp ?? throw new \RuntimeException('O contexto da Mida deixou de estar disponível.'),
             default => $this->currentDigest($payload, $user),
         };
         $decoded = json_decode($result['content'], true);
@@ -309,6 +321,9 @@ final class MidaToolEvidence
         if ($payload['kind'] === 'manual' && $tool === 'search_user_manual') {
             // Invalidation is database-only: never call the paid embedder again.
             return $this->manualStamp();
+        }
+        if ($payload['kind'] === 'internal' && $tool === 'search_internal_docs') {
+            return $this->internalStamp();
         }
         $registry = app(MidaToolRegistry::class);
         if ($payload['kind'] === 'read' && in_array($tool, self::READERS, true)) {

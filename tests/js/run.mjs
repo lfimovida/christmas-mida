@@ -75,6 +75,7 @@ const HELPERS = new Set([
     // LF-100369 (merge com o main de 19/10) — as violações da paleta em código
     // do main posterior a 07/10, que o designTokensGuard desconta.
     'fixtures/designTokensGuard.main-baseline.json',
+    'fixtures/simulatorRatesNotificationPage.jsx',
     // LF-100327 — a página real das notificações com o aviso por cima, e o
     // stub do Inertia para páginas montadas no browser; quem as corre é o
     // sininhoAvisoCookies.

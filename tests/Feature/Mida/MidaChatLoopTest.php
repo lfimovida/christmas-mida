@@ -409,8 +409,8 @@ class MidaChatLoopTest extends TestCase
         // 30 turnos de ~1500 caracteres (≈ 500 tokens estimados por mensagem):
         // ~30 000 tokens de histórico, 15× o orçamento.
         for ($n = 1; $n <= 30; $n++) {
-            $conversation->messages()->create(['role' => 'user', 'content' => "pergunta {$n} " . str_repeat('x', 1500)]);
-            $conversation->messages()->create(['role' => 'assistant', 'content' => "resposta {$n} " . str_repeat('y', 1500)]);
+            $conversation->messages()->create(['role' => 'user', 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []], 'content' => "pergunta {$n} " . str_repeat('x', 1500)]);
+            $conversation->messages()->create(['role' => 'assistant', 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []], 'content' => "resposta {$n} " . str_repeat('y', 1500)]);
         }
 
         $this->provider->willAnswer('ok');
@@ -441,8 +441,8 @@ class MidaChatLoopTest extends TestCase
         $conversation = $this->conversation();
         $user = $this->user();
         for ($n = 1; $n <= 20; $n++) {
-            $conversation->messages()->create(['role' => 'user', 'content' => "pergunta {$n}"]);
-            $conversation->messages()->create(['role' => 'assistant', 'content' => "resposta {$n}"]);
+            $conversation->messages()->create(['role' => 'user', 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []], 'content' => "pergunta {$n}"]);
+            $conversation->messages()->create(['role' => 'assistant', 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []], 'content' => "resposta {$n}"]);
         }
 
         $this->provider->willAnswer('ok');

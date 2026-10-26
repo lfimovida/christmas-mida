@@ -437,7 +437,7 @@ class MidaToolRegistry
             // These are general sources or the caller's own assistant/profile.
             // MidaController enforces MidaAccess; no private business page is needed.
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
-                'search_product_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
+                'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
             default => false,
         };
 
@@ -508,12 +508,21 @@ class MidaToolRegistry
         $beforeIds = $this->isWriteTool($name)
             ? self::proposalsTouched($name, $args, ['ok' => true, 'content' => '{}']) : [];
         $before = $beforeIds !== [] ? $store->snapshot($beforeIds, $user) : [];
-        $manualBefore = $name === 'search_user_manual' ? app(MidaToolEvidence::class)->manualStamp() : null;
+        $manualBefore = match ($name) {
+            'search_user_manual' => app(MidaToolEvidence::class)->manualStamp(),
+            'search_internal_docs' => app(MidaToolEvidence::class)->internalStamp(),
+            default => null,
+        };
         $result = $this->execute($name, $args, $user);
         if (! ($result['ok'] ?? false)) {
             return $result;
         }
-        if ($manualBefore !== null && ! hash_equals($manualBefore, app(MidaToolEvidence::class)->manualStamp())) {
+        $currentStamp = match ($name) {
+            'search_user_manual' => app(MidaToolEvidence::class)->manualStamp(),
+            'search_internal_docs' => app(MidaToolEvidence::class)->internalStamp(),
+            default => null,
+        };
+        if ($manualBefore !== null && ! hash_equals($manualBefore, $currentStamp)) {
             throw new \RuntimeException('O contexto da Mida deixou de estar disponível.');
         }
         if ($this->isWriteTool($name)) {

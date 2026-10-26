@@ -46,6 +46,7 @@ final class CapabilityCatalogue
         'admin.definicoes_gerais' => 'Definições gerais da plataforma',
         'admin.definicoes_comissoes' => 'Taxas e exceções das comissões',
         'admin.simulador_credito' => 'Valores do simulador de crédito',
+        'admin.mida_fontes' => 'Gerir fontes e documentos internos da Mida',
         'admin.documentos_exigidos' => 'Documentos exigidos por tipo de financiamento e imóvel',
         'admin.documentos' => 'Gerir a biblioteca de documentos (criar, editar, atribuir)',
         'admin.vales' => 'Gerir vales (vouchers)',

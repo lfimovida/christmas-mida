@@ -155,18 +155,18 @@ export default function MidaReunioesIndex({ auth, finance = null, live = [], sch
                                     Sugestões proativas no chat da reunião
                                 </label>
                                 <label className="block sm:col-span-2">
-                                    <span className="block text-sm font-medium text-gray-700 mb-1">Emails dos convidados (um por linha ou separados por vírgula)</span>
-                                    <textarea className="w-full rounded-md border-gray-300" value={form.data.invitee_emails} onChange={(e) => form.setData("invitee_emails", e.target.value)} rows={3} />
-                                    <span className="text-xs text-gray-500">Indique todos os convidados do convite; esta lista não é importada do Zoom. Para convidados sem perfil LF, fica preparado um aviso externo e a reunião aguarda a verificação do envio.</span>
+                                    <span className="block text-sm font-medium text-neutral-700 mb-1">Emails dos convidados (um por linha ou separados por vírgula)</span>
+                                    <textarea className="w-full rounded-lg border-neutral-300" value={form.data.invitee_emails} onChange={(e) => form.setData("invitee_emails", e.target.value)} rows={3} />
+                                    <span className="text-xs text-neutral-500">Indique todos os convidados do convite; esta lista não é importada do Zoom. Para convidados sem perfil LF, fica preparado um aviso externo e a reunião aguarda a verificação do envio.</span>
                                     {form.errors.invitee_emails && <span className="block text-xs text-red-600">{form.errors.invitee_emails}</span>}
                                 </label>
-                                <label className="flex items-start gap-2 sm:col-span-2 text-sm text-gray-700">
+                                <label className="flex items-start gap-2 sm:col-span-2 text-sm text-neutral-700">
                                     <input type="checkbox" className="mt-1" checked={form.data.information_confirmed} onChange={(e) => form.setData("information_confirmed", e.target.checked)} required />
                                     <span>{informationNotice.text}</span>
                                 </label>
                                 {form.errors.information_confirmed && <span className="text-xs text-red-600 sm:col-span-2">{form.errors.information_confirmed}</span>}
                                 {form.errors.information_version && <span className="text-xs text-red-600 sm:col-span-2">O texto de informação mudou. Atualize a página antes de confirmar.</span>}
-                                <p className="text-xs text-gray-600 sm:col-span-2">Esta declaração fica registada e não constitui consentimento individual nem autoriza, por si só, a captação. O organizador recebe também o aviso no perfil.</p>
+                                <p className="text-xs text-neutral-600 sm:col-span-2">Esta declaração fica registada e não constitui consentimento individual nem autoriza, por si só, a captação. O organizador recebe também o aviso no perfil.</p>
                                 <div className="sm:col-span-2">
                                     <PrimaryButton type="submit" disabled={form.processing || !workerConfigured}>
                                         Enviar a Mida

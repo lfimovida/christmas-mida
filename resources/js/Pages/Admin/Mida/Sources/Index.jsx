@@ -18,25 +18,25 @@ export default function Index({ auth, sources = [], midaEnabled }) {
     return <AuthenticatedLayout user={auth.user}>
         <Head title="Fontes da MIDA" />
         <main className="mx-auto max-w-6xl space-y-6 p-4 sm:p-8">
-            <div><h1 className="text-2xl font-bold">MIDA · Fontes</h1><p className="mt-1 text-sm text-gray-600">Fontes oficiais e conhecimento interno da L&amp;F.</p></div>
-            {flash.success && <p role="status" className="rounded bg-green-50 p-3 text-green-800">{flash.success}</p>}
-            {!midaEnabled && <p className="rounded bg-amber-50 p-3 text-amber-800">A MIDA está desativada neste ambiente. Pode gerir fontes, mas o processamento está indisponível.</p>}
-            {[{ title: "Fontes oficiais", match: (s) => ["dre", "impic"].includes(s.type) }, { title: "Fontes internas da L&F", match: (s) => s.type === "internal_document" }].map((group) => <section key={group.title} className="rounded-xl border bg-white p-5 shadow-sm">
+            <div><h1 className="text-2xl font-bold">MIDA · Fontes</h1><p className="mt-1 text-sm text-neutral-600">Fontes oficiais e conhecimento interno da L&amp;F.</p></div>
+            {flash.success && <p role="status" className="rounded-lg bg-green-50 p-3 text-green-800">{flash.success}</p>}
+            {!midaEnabled && <p className="rounded-lg bg-amber-50 p-3 text-amber-800">A MIDA está desativada neste ambiente. Pode gerir fontes, mas o processamento está indisponível.</p>}
+            {[{ title: "Fontes oficiais", match: (s) => ["dre", "impic"].includes(s.type) }, { title: "Fontes internas da L&F", match: (s) => s.type === "internal_document" }].map((group) => <section key={group.title} className="rounded-2xl border bg-white p-5 shadow-sm">
                 <h2 className="text-lg font-semibold">{group.title}</h2>
                 <div className="mt-4 grid gap-3 md:grid-cols-2">
-                    {sources.filter(group.match).map((source) => <Link key={source.id} href={route("admin.mida.sources.show", source.key)} className="rounded-lg border p-4 hover:bg-gray-50">
+                    {sources.filter(group.match).map((source) => <Link key={source.id} href={route("admin.mida.sources.show", source.key)} className="rounded-lg border p-4 hover:bg-neutral-50">
                         <div className="flex items-center justify-between gap-3">
                             <h3 className="font-semibold">{source.name}</h3>
-                            <span className={source.enabled ? "text-green-800" : "text-gray-600"}>{source.enabled ? "Ativa" : "Desativada"}</span>
+                            <span className={source.enabled ? "text-green-800" : "text-neutral-600"}>{source.enabled ? "Ativa" : "Desativada"}</span>
                         </div>
-                        <p className="mt-1 text-xs text-gray-500">{types[source.type]} · {states[source.status] || source.status}</p>
-                        <p className="mt-2 text-xs text-gray-500">Última tentativa: {date(source.last_attempt_at)} · Último sucesso: {date(source.last_success_at)}</p>
+                        <p className="mt-1 text-xs text-neutral-500">{types[source.type]} · {states[source.status] || source.status}</p>
+                        <p className="mt-2 text-xs text-neutral-500">Última tentativa: {date(source.last_attempt_at)} · Último sucesso: {date(source.last_success_at)}</p>
                         {source.last_error && <p className="mt-2 text-xs text-red-700">{source.last_error}</p>}
                     </Link>)}
-                    {sources.filter(group.match).length === 0 && <p className="text-sm text-gray-600">Ainda não existem fontes.</p>}
+                    {sources.filter(group.match).length === 0 && <p className="text-sm text-neutral-600">Ainda não existem fontes.</p>}
                 </div>
             </section>)}
-            <section className="rounded-xl border bg-white p-5 shadow-sm">
+            <section className="rounded-2xl border bg-white p-5 shadow-sm">
                 <h2 className="text-lg font-semibold">Criar fonte interna</h2>
                 <form onSubmit={create} className="mt-4 grid gap-3 md:grid-cols-2">
                     <div><label htmlFor="name">Nome</label><TextInput id="name" className="mt-1 w-full" value={form.data.name} onChange={(e) => form.setData("name", e.target.value)} maxLength={255} required /><InputError message={form.errors.name} /></div>

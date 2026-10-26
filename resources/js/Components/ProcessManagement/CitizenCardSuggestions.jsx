@@ -102,7 +102,7 @@ export default function CitizenCardSuggestions({ state, onConfirm }) {
         setSelected({});
     }, [result]);
     if (!state) return null;
-    return <section aria-label="Extração do Cartão de Cidadão" className="m-3 rounded-xl border border-neutral-200 p-4 text-sm text-neutral-800">
+    return <section aria-label="Extração do Cartão de Cidadão" className="m-3 rounded-2xl border border-neutral-200 p-4 text-sm text-neutral-800">
         {state.processing && <p role="status">A extrair os dados do CC… Podes continuar a trabalhar no processo.</p>}
         {state.error && <p role="alert">{state.error}</p>}
         {state.saved && <p role="status">Campos escolhidos guardados.</p>}
