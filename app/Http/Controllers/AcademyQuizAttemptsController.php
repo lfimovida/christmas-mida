@@ -491,13 +491,26 @@ class AcademyQuizAttemptsController extends Controller
             }
         }
 
-        // Update final score
-        $attempt->update([
-            'score' => $validated['final_score'],
-            'status' => 'graded',
-            'evaluated_by' => $user->id,
-            'evaluated_at' => now(),
-        ]);
+        // LF-1147 — a avaliação pode ser gravada outra vez (duplo clique, correção
+        // da nota): o aviso de reprovação só sai na passagem para «reprovado», não
+        // em cada gravação. Duas gravações em paralelo leriam ambas o estado
+        // antigo, por isso o estado anterior é lido com a linha bloqueada e a
+        // gravação é feita na mesma transação: a segunda espera e já vê a nota
+        // da primeira.
+        $wasReproved = \Illuminate\Support\Facades\DB::transaction(function () use ($attempt, $validated, $user) {
+            $locked = AcademyQuizAttempt::whereKey($attempt->id)->lockForUpdate()->first();
+            $was = $locked->status === 'graded'
+                && $this->isReproved($attempt, (float) $locked->score);
+
+            $attempt->update([
+                'score' => $validated['final_score'],
+                'status' => 'graded',
+                'evaluated_by' => $user->id,
+                'evaluated_at' => now(),
+            ]);
+
+            return $was;
+        });
 
         // Create module evaluation if not exists (only if trainee has an enrollment)
         if ($attempt->enrollment_id) {
@@ -517,7 +530,9 @@ class AcademyQuizAttemptsController extends Controller
         }
 
         // Notify FinancialDirector if trainee scored below passing threshold (LF-072)
-        $this->notifyIfReproved($attempt, (float) $validated['final_score']);
+        if (!$wasReproved) {
+            $this->notifyIfReproved($attempt, (float) $validated['final_score']);
+        }
 
         // LF-100170 — a correção manual também pode fechar a Academia com
         // aproveitamento (perguntas de texto / opção "Outra").
@@ -537,16 +552,23 @@ class AcademyQuizAttemptsController extends Controller
      * sem perguntas manuais — que nunca passa pela avaliação do formador e, sem
      * isto, reprovava em silêncio. Best effort: nunca parte a avaliação.
      */
+    private function isReproved(AcademyQuizAttempt $attempt, float $finalScore): bool
+    {
+        $attempt->loadMissing('quiz');
+        $maxScore = $attempt->quiz->pontuacao_maxima ?? 0;
+        $passingThreshold = $attempt->quiz->passing_percentage ?? 0.5;
+
+        return $maxScore > 0 && $finalScore < ($maxScore * $passingThreshold);
+    }
+
     private function notifyIfReproved(AcademyQuizAttempt $attempt, float $finalScore): void
     {
         $attempt->loadMissing(['quiz', 'trainee.user']);
 
         try {
             $maxScore = $attempt->quiz->pontuacao_maxima ?? 0;
-            $passingThreshold = $attempt->quiz->passing_percentage ?? 0.5;
-            $isReproved = $maxScore > 0 && $finalScore < ($maxScore * $passingThreshold);
 
-            if ($isReproved) {
+            if ($this->isReproved($attempt, $finalScore)) {
                 $traineeName = $attempt->trainee->user->name ?? 'Formando desconhecido';
                 \App\Services\EmailNotificationService::send('trainee_reproved', [
                     'attempt_id' => $attempt->id,
