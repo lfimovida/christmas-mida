@@ -145,7 +145,29 @@ return [
         'ticket_drafts_enabled' => EnvDefault::get('MIDA_TICKET_DRAFTS_ENABLED', false),
 
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
-        'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),
+        // LF-100059 — fornecedor de IA por funcionalidade de TEXTO: `azure` (por
+        // omissão) ou `fireworks`. MIDA_PROVIDER é o nome antigo do do chat e
+        // continua a valer quando MIDA_AI_PROVIDER não está definida. A FINE, a
+        // OCR do CC e os embeddings ficam sempre no Azure (MidaProviderFactory).
+        'provider' => strtolower(trim((string) EnvDefault::get('MIDA_AI_PROVIDER', fn () => EnvDefault::get('MIDA_PROVIDER', 'azure')))),
+        // Resumos de email e rascunhos de tickets levam dados de clientes: só
+        // mudam com uma decisão explícita, nunca por arrasto do chat.
+        'email_summary_provider' => strtolower(trim((string) EnvDefault::get('MIDA_EMAIL_SUMMARY_PROVIDER', 'azure'))),
+        'ticket_drafts_provider' => strtolower(trim((string) EnvDefault::get('MIDA_TICKET_DRAFTS_PROVIDER', 'azure'))),
+        // Se o Fireworks falhar (429/5xx/sem ligação, depois das suas tentativas),
+        // repetir no Azure — só com isto a true e o Azure configurado.
+        'fallback_azure' => filter_var(EnvDefault::get('MIDA_AI_FALLBACK_AZURE', false), FILTER_VALIDATE_BOOLEAN),
+        'fireworks' => [
+            'api_key' => env('FIREWORKS_API_KEY'),
+            'base_url' => EnvDefault::get('FIREWORKS_BASE_URL', 'https://api.fireworks.ai/inference/v1'),
+            'model' => EnvDefault::get('FIREWORKS_MODEL', 'accounts/fireworks/models/deepseek-v4p1-flash'),
+            // Segundo modelo no Fireworks quando o primeiro falha (vazio = nenhum).
+            'fallback_model' => EnvDefault::get('FIREWORKS_FALLBACK_MODEL', ''),
+            // Os mesmos tempos do Azure: 60 s por pedido, 120 s em streaming, 10 s para ligar.
+            'timeout' => (int) EnvDefault::get('FIREWORKS_TIMEOUT', 60),
+            'stream_timeout' => (int) EnvDefault::get('FIREWORKS_STREAM_TIMEOUT', 120),
+            'connect_timeout' => (int) EnvDefault::get('FIREWORKS_CONNECT_TIMEOUT', 10),
+        ],
         // When on, Mida knows her own origin story (created by Francisco with
         // his daughter Luana's help) and tells it when asked where she came
         // from. Flag-gated so it can be turned on/off per environment.
