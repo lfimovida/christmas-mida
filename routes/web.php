@@ -135,10 +135,10 @@ Route::get('/sitemap.xml', function () {
 })->name('sitemap');
 
 Route::get('/recrutamento', function () {
-    return Inertia::render('Recrutamento');
+    return Inertia::render('Recrutamento', RecrutamentoController::pageProps());
 })->name('recrutamento');
 
-Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->middleware('throttle:public-forms')->name('recrutamento.store');
+Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->middleware(['throttle:public-forms', 'throttle:recruitment-form'])->name('recrutamento.store');
 
 // Marketing consent — double opt-in confirmation + unsubscribe/withdrawal.
 // Public and token-based: the token proves the link reached the address. These

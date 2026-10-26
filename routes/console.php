@@ -141,6 +141,16 @@ Schedule::command('academy:purge-contract-id-documents')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-319 — retenção do currículo do formulário público de recrutamento: o de
+// candidatos não inscritos é apagado ao fim de ACADEMY_CANDIDATE_CV_RETENTION_DAYS
+// dias (180 por defeito). Antes da primeira corrida: `php artisan
+// academy:purge-candidate-cvs --dry-run`.
+Schedule::command('academy:purge-candidate-cvs')
+    ->dailyAt('07:25')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // LF-16 — arranque automático das turmas: uma turma "Agendada" passa a "Em
 // Curso" na data de início. Sem isto, a turma ficava presa em "Agendada" mesmo
 // depois de a data de início passar, e o acesso/entrega dos testes na área do
