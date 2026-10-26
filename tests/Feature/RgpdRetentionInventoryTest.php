@@ -177,7 +177,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'reminder_logs'           => 'ledger de lembretes chaveado por NIF de apólice, sem ligação a um processo de crédito — LF-100135',
         'real_estate_rgpd_consents' => 'consentimento de um processo IMOBILIÁRIO (outro setor); a retirada do crédito não o alcança — retenção do imobiliário é o LF-100135',
         // --- outro registo, fora do processo ---
-        'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129',
+        'academy_candidates'      => 'candidato da academia, não titular de um processo — LF-100185 / LF-100129; o currículo (linha em `documents`) é apagado pelo `academy:purge-candidate-cvs` — LF-319',
         'academy_consultant_contracts' => 'contrato de consultor de um formando da Academia, não titular de um processo de crédito; a cópia do BI/CC apaga-se na decisão ou pelo `academy:purge-contract-id-documents` — LF-100185 (o resto do contrato: LF-1159)',
         'business_partners'       => 'parceiro de negócio (entidade), não titular',
         'users'                   => 'colaboradores da L&F, não clientes',
@@ -542,6 +542,14 @@ class RgpdRetentionInventoryTest extends TestCase
         'commission_settings'                 => self::CONFIG,
         'credit_simulator_setting_audits'     => self::CONFIG,
         'credit_simulator_settings'           => self::CONFIG,
+        // LF-1404 — histórico do simulador de crédito interno: o consultor e o
+        // resumo (tipo de financiamento, montante, valor do imóvel, prazo,
+        // titulares); sem rendimento, nascimento, nome ou contacto. PSEUDÓNIMO,
+        // não anónimo: montante + data + consultor podem apontar para um
+        // cliente. Retenção: credit-simulator:purge-internal-history
+        // (CREDIT_SIM_INTERNAL_RETENTION_MONTHS; desligada até a LF-100135
+        // fixar o prazo, como as leads do simulador).
+        'internal_credit_simulations'         => 'pseudónimo: resumo das simulações internas da equipa por consultor; retenção em PurgeInternalCreditSimulations',
         'email_notification_settings'         => self::CONFIG . ' (destinatários internos)',
         'email_notification_types'            => self::CONFIG,
         'general_settings'                    => self::CONFIG,

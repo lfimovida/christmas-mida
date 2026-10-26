@@ -947,6 +947,25 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
 
+            [
+                // LF-1409 — lembrete mensal (dia 1, 08:30) para rever a Euribor,
+                // a TAEG e o Imposto do Selo dos simuladores. CEO + Direção
+                // Financeira por decisão do André (20/09). A mesma entrada vive
+                // na migração 2026_10_25_090000 — muda as duas.
+                'key' => 'simulator_rates_monthly_reminder',
+                'name' => 'Lembrete Mensal — Euribor, TAEG e Imposto do Selo',
+                'description' => 'No dia 1 de cada mês, lembra de rever os valores usados pelos simuladores: a Euribor do simulador Vida Habitação (Configurações Gerais), o Imposto do Selo e a TAEG (Simulador de Crédito — Valores), com os valores atuais e os links para cada página.',
+                'category' => 'reminders',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CEO', 'FinancialDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+
             // System
             [
                 'key' => 'new_user_registered',

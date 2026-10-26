@@ -27,18 +27,21 @@ export default function GuestFooter({ variant = "default" }) {
     // what the email footer renders. No default value on purpose: a fallback
     // list here would be the fourth hand-typed copy of a legal statement that
     // has already drifted twice. If it is ever missing the disclosure must be
-    // visibly gone, not quietly out of date.
+    // visibly gone, not quietly out of date. "Gone" means the identification and
+    // the disclosure paragraph are not rendered; it must never mean the page
+    // throws (LF-1432: a restored/stale page state without the prop crashed the
+    // whole public page with "reading 'entity'").
     const ci = usePage().props.creditIntermediary;
 
     // The credit side of the footer names the intermediary; the default side
     // names a different company (the insurance agent), which is not part of the
     // BdP registration and stays local to this file.
     const entityName = isCredit
-        ? ci.entity
+        ? ci?.entity
         : "GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA";
-    const nif = isCredit ? ci.nif : "515326720";
+    const nif = isCredit ? ci?.nif : "515326720";
     const address = isCredit
-        ? ci.address
+        ? ci?.address
         : "Regia Douro Park, Edif. Incubadora, Sala Cowork, 5000-033 Andrães";
     const mapsUrl = isCredit
         ? "https://www.google.com/maps/search/?api=1&query=Rua+João+Pinto+Delgado,+8500-326+Portimão"
@@ -60,7 +63,7 @@ export default function GuestFooter({ variant = "default" }) {
                         <p className="font-bold text-white text-sm sm:text-base leading-tight">
                             {entityName}
                         </p>
-                        <p className="text-white/80 text-xs sm:text-sm mt-1">NIF: {nif}</p>
+                        {nif && <p className="text-white/80 text-xs sm:text-sm mt-1">NIF: {nif}</p>}
                     </div>
                     <div>
                         <a
@@ -135,7 +138,7 @@ export default function GuestFooter({ variant = "default" }) {
                             <p className="mt-2 italic">A presente informação não dispensa a leitura da documentação pré-contratual e contratual legalmente exigida.</p>
                         </>
                     )}
-                    {!isRealEstate && (
+                    {!isRealEstate && ci?.entity && (
                         <p className={isCredit ? '' : 'mt-3'}>
                             <span className="font-semibold text-white/70">Intermediação de Crédito:</span>{" "}
                             {`Serviços prestados por ${ci.entity} (NIF ${ci.nif}), pertencente ao ${ci.group}. Registo BdP n.º ${ci.bdpRegistrationNumber}. Sede: ${ci.address}. Mutuantes: ${ci.lendersSentence} É proibida a receção ou entrega de valores aos consumidores no âmbito desta atividade. Supervisão: Banco de Portugal.`}

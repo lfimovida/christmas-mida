@@ -15,6 +15,13 @@ class Lead extends Model
     public const STATUSES = ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido'];
 
     /**
+     * LF-100376: a frase da recusa quando a lead (ou o pedido do site
+     * imobiliário que a trouxe) é de um processo «Recusado RGPD» — a retirada
+     * já a expurgou (RgpdConsentWithdrawalService::anonymiseOriginatingLeads).
+     */
+    public const RGPD_WITHDRAWN_EDIT_REFUSAL = 'O titular retirou o consentimento RGPD (Recusado RGPD): os dados desta lead foram expurgados e já não podem ser editados.';
+
+    /**
      * Estados FECHADOS do pipeline: a lead deixou de ser trabalhada (ganha ou
      * perdida). É o mesmo par que o teto de leads ativas já descontava
      * (activePoolLeadCount); a LF-1137 (decisão do André, 05/09, tarde) usa-o
@@ -300,13 +307,19 @@ class Lead extends Model
             return [];
         }
 
-        $role = $user->getRoleNames()->first() ?? '';
+        // LF-100503 — decide pela UNIÃO dos papéis (o `assignRole` acumula),
+        // não pelo primeiro: `getRoleNames()->first()` sai pela ordem do id do
+        // papel, e um [Consultor + Super Gestor(a) de Crédito] ficava só com as
+        // suas. Os três âmbitos estão encaixados (empresa ⊇ estrutura ⊇ o
+        // próprio), por isso a união é o âmbito do papel mais lato: um papel da
+        // empresa chega; só se fica nas suas quando TODOS os papéis são desses.
+        $roles = $user->getRoleNames();
 
-        if (in_array($role, self::COMPANY_WIDE_ROLES, true)) {
+        if ($roles->intersect(self::COMPANY_WIDE_ROLES)->isNotEmpty()) {
             return null;
         }
 
-        if (in_array($role, self::OWN_ONLY_ROLES, true)) {
+        if ($roles->isNotEmpty() && $roles->diff(self::OWN_ONLY_ROLES)->isEmpty()) {
             return [$user->id];
         }
 
@@ -351,6 +364,31 @@ class Lead extends Model
     public function proposal()
     {
         return $this->belongsTo(Proposal::class, 'proposal_id');
+    }
+
+    /**
+     * LF-100376: algum destes processos está numa etapa trancada pela retirada
+     * de consentimento (Proposal::WRITE_LOCKED_STAGES)? Com `$lock`, lê a etapa
+     * debaixo do mesmo bloqueio da linha do processo que a retirada usa
+     * (lockForUpdate, dentro da transação de quem chama): uma edição que corra
+     * ao lado da retirada ou vê a etapa nova, ou grava antes de o expurgo a
+     * apagar.
+     *
+     * @param iterable<int|null> $proposalIds
+     */
+    public static function anyProcessRgpdLocked(iterable $proposalIds, bool $lock = false): bool
+    {
+        $ids = collect($proposalIds)->filter()->map(fn ($id) => (int) $id)->unique()->values();
+        if ($ids->isEmpty()) {
+            return false;
+        }
+
+        $query = Proposal::whereIn('id', $ids->all());
+        if ($lock) {
+            $query->lockForUpdate();
+        }
+
+        return $query->pluck('stage')->contains(fn ($stage) => in_array($stage, Proposal::WRITE_LOCKED_STAGES, true));
     }
 
     /** LF-100249 — public insurance simulations that created or updated this lead. */
@@ -403,6 +441,10 @@ class Lead extends Model
      *   'pending'   — carregou na caixa mas nunca confirmou o duplo opt-in;
      *   'withdrawn' — retirou, pelo link de cancelamento ou pelo painel;
      *   'declined'  — respondeu que não;
+     *   'no_email'  — carregou na caixa mas a lead só tem telefone
+     *                 (LF-100180): o duplo opt-in é por email, por isso não
+     *                 há confirmação possível. Não autoriza envio nenhum e
+     *                 não fica «pendente» para sempre;
      *   'unknown'   — nunca foi perguntado (lead sem passo de contacto do
      *                 simulador e sem linha no registo).
      *
@@ -411,34 +453,82 @@ class Lead extends Model
      * congela a submissão e não acompanha nem a confirmação nem a retirada.
      * Sem email (lead só com telefone) ou sem linha no registo, a caixa da
      * simulação é a única prova: um «sim» sem confirmação vale «por
-     * confirmar», nunca «Sim».
+     * confirmar», nunca «Sim» — e, sem email, «sem email para confirmar».
      */
     public function marketingState(): string
     {
-        $simulation = $this->relationLoaded('creditSimulation') ? $this->creditSimulation : $this->creditSimulation()->first();
-        $flag = $simulation?->marketing_consent;
-        $fromFlag = $flag === null ? 'unknown' : ($flag ? 'pending' : 'declined');
+        $fromFlag = $this->marketingStateFallback();
 
         $email = mb_strtolower(trim((string) $this->email));
         if ($email === '') {
             return $fromFlag;
         }
 
-        $consent = MarketingConsent::latestFor($email);
-        if (! $consent) {
-            return $fromFlag;
+        return self::marketingStateFrom(MarketingConsent::latestFor($email), $fromFlag);
+    }
+
+    /**
+     * LF-1402 — a mesma decisão do marketingState() a partir da linha mais
+     * recente já carregada (a lista do Centro de Leads carrega-as todas de uma
+     * vez, MarketingConsent::latestForEmails). `$fallback` é o que vale sem
+     * linha no registo: a caixa da simulação, ou 'unknown'.
+     */
+    public static function marketingStateFrom(?MarketingConsent $consent, string $fallback = 'unknown'): string
+    {
+        return $consent ? $consent->leadCentreState() : $fallback;
+    }
+
+    /**
+     * LF-1402 — o marketingState() com as linhas do registo já carregadas
+     * (MarketingConsent::latestForEmails, chave = email em minúsculas).
+     */
+    public function marketingStateUsing(\Illuminate\Support\Collection $latestByEmail): string
+    {
+        $email = mb_strtolower(trim((string) $this->email));
+
+        return self::marketingStateFrom(
+            $email === '' ? null : $latestByEmail->get($email),
+            $this->marketingStateFallback()
+        );
+    }
+
+    /**
+     * LF-1402 — o estado lido só das linhas ligadas a esta lead
+     * (MarketingConsent::latestLinkedToLeads, chave = id da lead). É o que vê
+     * quem não tem o registo inteiro: nada que venha de outro formulário com o
+     * mesmo email.
+     */
+    public function marketingStateLinked(\Illuminate\Support\Collection $linkedByLeadId): string
+    {
+        return self::marketingStateFrom($linkedByLeadId->get($this->id), $this->marketingStateFallback());
+    }
+
+    /**
+     * O que vale sem linha no registo: a caixa da simulação, ou 'unknown'.
+     * LF-100180 — um «sim» numa lead sem email é 'no_email', não 'pending':
+     * sem email não há duplo opt-in, e o pendente nunca se resolvia. Fica
+     * aqui, e não só no marketingState(), porque a lista, o detalhe e o filtro
+     * do Centro de Leads (LeadConsentController::marketingStates) passam por
+     * marketingStateUsing()/marketingStateLinked(), não pelo marketingState().
+     */
+    private function marketingStateFallback(): string
+    {
+        $simulation = $this->relationLoaded('creditSimulation') ? $this->creditSimulation : $this->creditSimulation()->first();
+        $flag = $simulation?->marketing_consent;
+
+        if ($flag === null) {
+            return 'unknown';
         }
 
-        if (! $consent->consented) {
+        if (! $flag) {
             return 'declined';
         }
 
-        if ($consent->withdrawn_at !== null) {
-            return 'withdrawn';
-        }
-
-        return $consent->confirmed_at !== null ? 'confirmed' : 'pending';
+        return trim((string) $this->email) === '' ? 'no_email' : 'pending';
     }
+
+    /** LF-1402 — os valores do filtro «Marketing» do Centro de Leads. */
+    public const MARKETING_STATES = ['confirmed', 'pending', 'no_email', 'withdrawn', 'declined', 'unknown'];
 
     /** Como se escreve cada marketingState() em português (ecrã e CSV). */
     public static function marketingStateLabel(string $state): string
@@ -446,6 +536,7 @@ class Lead extends Model
         return match ($state) {
             'confirmed' => 'Sim (confirmado)',
             'pending' => 'Pendente de confirmação',
+            'no_email' => 'Sem email para confirmar',
             'withdrawn' => 'Retirado',
             'declined' => 'Não',
             default => 'Sem registo',
