@@ -286,6 +286,16 @@ Schedule::command('proposals:purge-abandoned-uploads')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-1404 — retenção do histórico do simulador de crédito interno
+// (internal_credit_simulations). Desligado enquanto
+// CREDIT_SIM_INTERNAL_RETENTION_MONTHS não tiver prazo (LF-100135): corre e não
+// apaga nada. Ver PurgeInternalCreditSimulations e RgpdRetentionInventoryTest.
+Schedule::command('credit-simulator:purge-internal-history')
+    ->dailyAt('06:30')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // Reuniões da Mida (LF-100512): retenção do inventário RGPD — gravação 30 dias,
 // transcrição, eventos, participantes e link 90 dias; a ata não tem prazo (fica
 // enquanto a reunião existir, apagada só à mão). Corre sempre, com ou sem worker configurado: o que já está no disco tem de

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\GeneralSetting;
+use App\Models\InternalCreditSimulation;
 use App\Models\Lead;
 use App\Models\LeadCreditSimulation;
 use App\Models\LeadPerson;
@@ -898,12 +899,46 @@ class CreditSimulatorController extends Controller
     {
         $validated = $request->validate($this->simulationRules($request, includeIncome: true), $this->simulationMessages());
 
-        $result = $this->runSimulation($simulator, $insurer, $this->simulationInputs($validated));
+        $inputs = $this->simulationInputs($validated);
+        $result = $this->runSimulation($simulator, $insurer, $inputs);
+
+        $this->recordInternalSimulation($request, $inputs);
 
         return response()->json([
             'scenarios' => $result['scenarios'],
             'insurance_unavailable' => $result['insurance_unavailable'],
         ]);
+    }
+
+    /**
+     * LF-1404 — o histórico (/simulacoes/historico): uma linha por simulação
+     * interna, com o resumo e sem dados do cliente (nem rendimento, nem datas
+     * de nascimento). Não cria lead: o Centro de Leads é para o site.
+     *
+     * O Formando simula em modo de treino (MockModeService) e as simulações de
+     * seguros dele também não chegam à BD: aqui fica igual. Uma falha a gravar
+     * não tira o resultado a quem simulou; o aviso leva só a classe.
+     */
+    private function recordInternalSimulation(Request $request, array $inputs): void
+    {
+        if (\App\Services\MockModeService::isMockModeEnabled()) {
+            return;
+        }
+
+        try {
+            InternalCreditSimulation::create([
+                'user_id' => $request->user()->id,
+                'financing_type' => (string) $inputs['financing_type'],
+                'loan_amount' => $inputs['loan_amount'],
+                'acquisition_value' => $inputs['acquisition_value'],
+                'term_years' => $inputs['term_years'],
+                'holders' => empty($inputs['birth_date_2']) ? 1 : 2,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Simulador de crédito interno: falha ao gravar o histórico', [
+                'exception' => get_class($e),
+            ]);
+        }
     }
 
     // ---------------------------------------------------------------- interno

@@ -593,6 +593,11 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/calendario', CalendarController::class)->name('calendar')->middleware('national-coordinator.blocked');
 
+    // LF-1404 — histórico das simulações internas (seguros e crédito) do
+    // próprio e da sua estrutura. Fora do insurance.access: um perfil só de
+    // crédito vê aqui as de crédito (o controlador tira-lhe as de seguros).
+    Route::get('/simulacoes/historico', [\App\Http\Controllers\SimulationHistoryController::class, 'index'])->name('simulations.history');
+
     // Insurance simulations — credit-only users are walled off.
     Route::middleware('insurance.access')->group(function () {
         Route::get('/simulacoes', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
