@@ -3726,7 +3726,12 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                     proposed: info.value,
                     current,
                     confidence: conf,
-                    low: conf == null || conf < threshold,
+                    // LF-100212 — o servidor também confere valores e coerência
+                    // (FineValueChecks): os motivos vêm em `review`, em pt-PT.
+                    review: Array.isArray(info.review) ? info.review : [],
+                    // Notas só informativas (montante vs. pedido): sem «Rever».
+                    notes: Array.isArray(info.notes) ? info.notes : [],
+                    low: conf == null || conf < threshold || (Array.isArray(info.review) && info.review.length > 0),
                     // Default: keep out fields that would overwrite a value the GC
                     // already typed — those start unchecked so nothing is lost by
                     // accident; empty cells, and cells still holding the process
@@ -5646,6 +5651,12 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                                 Assinale este campo só se a FINE é que está certa.
                                             </p>
                                         )}
+                                        {f.review?.map((reason, ri) => (
+                                            <p key={ri} className="mt-1 text-xs text-amber-700">{reason}. Confirme com a FINE.</p>
+                                        ))}
+                                        {f.notes?.map((note, ni) => (
+                                            <p key={`n${ni}`} className="mt-1 text-xs text-neutral-600">{note}.</p>
+                                        ))}
                                     </div>
                                 </label>
                             ))}
@@ -6344,7 +6355,7 @@ function WhatsAppSamePhoneNotice({ meta = null }) {
             {others.map((p, i) => (
                 <span key={p.id}>
                     {i > 0 && ", "}
-                    <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
+                    <a href={creditRoute("process.detail", { processId: p.key || p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
                     ({p.stage})
                 </span>
             ))}
@@ -6419,7 +6430,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, userId = n
                     {meta.other_processes_same_phone.map((p, i) => (
                         <span key={p.id}>
                             {i > 0 && ", "}
-                            <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">
+                            <a href={creditRoute("process.detail", { processId: p.key || p.id })} className="font-bold underline underline-offset-2">
                                 {p.number}
                             </a>{" "}
                             ({p.stage})
@@ -8798,7 +8809,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // Vigia o servidor enquanto a página está aberta: o cliente pode submeter os
     // documentos (e a etapa mudar sozinha) sem esta sessão ter feito nada.
     useLiveProcessState({
-        processId: proposal?.id ?? processId,
+        processId: proposal?.number || proposal?.id || processId,
         revision: stateRevision,
         paused: isSaving
             || isDeleting
@@ -9767,6 +9778,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             em «Emails». */}
                                         <ProcessTimeline
                                             proposalId={proposal?.id}
+                                            detailKey={proposal?.number || proposal?.id}
                                             revision={stateRevision}
                                             userId={auth?.user?.id}
                                             canAddNote={effectivePermissions.canAddProcessNote}

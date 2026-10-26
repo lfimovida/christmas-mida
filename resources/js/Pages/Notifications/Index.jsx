@@ -379,6 +379,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             }
             case 'trainee_registered':
                 return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
+            case 'simulator_rates_monthly_reminder':
+                return 'Rever os valores dos simuladores: a Euribor do Vida Habitação, o Imposto do Selo e a TAEG.';
             default: {
                 // Fallback: compose a description from the common payload
                 // fields instead of the generic "Nova notificação".
@@ -464,7 +466,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'new_funding_proposal': {
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }));
+                    router.visit(route('process.detail.by-id', { id: processId }));
                 } else {
                     router.visit(route('processes'));
                 }
@@ -508,7 +510,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 // Navigate to the specific process if we have the ID
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }));
+                    router.visit(route('process.detail.by-id', { id: processId }));
                 } else {
                     router.visit(route('processes'));
                 }
@@ -519,7 +521,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 // LF-1462: directo à conversa, não ao topo do processo.
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }) + '#conversa-whatsapp');
+                    router.visit(route('process.detail.by-id', { id: processId }) + '#conversa-whatsapp');
                 } else {
                     router.visit(route('processes'));
                 }
@@ -615,6 +617,16 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 router.visit(route('academy.schedule.index'));
                 break;
 
+            // LF-1409: only CEO/SuperAdmin can open the settings pages; for
+            // everyone else (Financial Director) the click stays here.
+            case 'simulator_rates_monthly_reminder': {
+                const roles = (auth?.user?.roles || []).map((r) => r?.name ?? r);
+                if (roles.includes('CEO') || roles.includes('SuperAdmin')) {
+                    router.visit(route('admin.credit-simulator-settings.index'));
+                }
+                break;
+            }
+
             case 'trainee_reproved':
                 if (data.trainee_user_id) {
                     router.visit(route('staff.edit', data.trainee_user_id));
@@ -634,6 +646,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
     // Separate unread and read notifications for better visual organization
     const unreadNotifications = notifications.data?.filter(n => !n.read_at) || [];
     const readNotifications = notifications.data?.filter(n => n.read_at) || [];
+    // LF-100354 — a 1.ª notificação mostrada (as por ler vêm primeiro) não pode
+    // ficar por baixo do aviso de cookies em repouso (CookieConsentBanner).
+    const firstShownId = (unreadNotifications[0] ?? readNotifications[0])?.id;
     const hasBothTypes = unreadNotifications.length > 0 && readNotifications.length > 0;
 
     return (
@@ -688,6 +703,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                         <div
                                             key={notification.id}
                                             id={`notification-${notification.id}`}
+                                            data-lf-keep-above-cookies={notification.id === firstShownId ? '' : undefined}
                                             onClick={() => handleNotificationClick(notification)}
                                             className={`p-6 transition-all duration-200 cursor-pointer border-l-4 ${
                                                 notification.id === highlightId ? 'ring-2 ring-inset ring-primary ' : ''
@@ -750,6 +766,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                         <div
                                             key={notification.id}
                                             id={`notification-${notification.id}`}
+                                            data-lf-keep-above-cookies={notification.id === firstShownId ? '' : undefined}
                                             onClick={() => handleNotificationClick(notification)}
                                             className={`p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-neutral-50 hover:border-neutral-100${
                                                 notification.id === highlightId ? ' ring-2 ring-inset ring-primary' : ''

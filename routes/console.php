@@ -99,6 +99,17 @@ Schedule::command('process-email:dev-autolink')
     ->withoutOverlapping()
     ->when(fn () => (bool) config('process_email.dev_autolink'));
 
+// LF-1409 — lembrete mensal (dia 1, 08:30 de Lisboa) para rever a Euribor, a
+// TAEG e o Imposto do Selo dos simuladores. Liga-se, desliga-se e escolhe-se
+// quem recebe em Definições de Email («Lembrete Mensal — Euribor, TAEG e
+// Imposto do Selo»). 08:30 e não de madrugada: é um pedido a uma pessoa, e
+// fica longe das limpezas das 06:30-06:55 e dos lembretes das 07:00-07:25.
+Schedule::command('reminders:simulator-rates')
+    ->monthlyOn(1, '08:30')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // Envios agendados de documentos aos bancos. Corre a cada minuto para respeitar
 // a hora escolhida pela GC; só processa agendamentos "pending" já vencidos.
 Schedule::command('banks:send-scheduled')
@@ -137,6 +148,16 @@ Schedule::command('academy:auto-send-tests')
 // academy:purge-contract-id-documents --dry-run`.
 Schedule::command('academy:purge-contract-id-documents')
     ->dailyAt('07:20')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
+// LF-319 — retenção do currículo do formulário público de recrutamento: o de
+// candidatos não inscritos é apagado ao fim de ACADEMY_CANDIDATE_CV_RETENTION_DAYS
+// dias (180 por defeito). Antes da primeira corrida: `php artisan
+// academy:purge-candidate-cvs --dry-run`.
+Schedule::command('academy:purge-candidate-cvs')
+    ->dailyAt('07:25')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
@@ -272,6 +293,26 @@ Schedule::command('mida:sync-impic --limit=5')
 // passagem diária apaga os que têm mais de 24 h e nenhuma FINE submetida usa.
 Schedule::command('fines:purge-abandoned')
     ->dailyAt('06:50')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
+// Ficheiros temporários dos assistentes de criação (LF-100376): o CC dos
+// titulares e o «Documento Importante» ficam em temp/ com o caminho só na
+// sessão; um assistente abandonado deixava-os no disco para sempre. Esta
+// passagem diária apaga os que têm mais de 24 h (ou mais do que a sessão).
+Schedule::command('proposals:purge-abandoned-uploads')
+    ->dailyAt('06:55')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
+// LF-1404 — retenção do histórico do simulador de crédito interno
+// (internal_credit_simulations). Desligado enquanto
+// CREDIT_SIM_INTERNAL_RETENTION_MONTHS não tiver prazo (LF-100135): corre e não
+// apaga nada. Ver PurgeInternalCreditSimulations e RgpdRetentionInventoryTest.
+Schedule::command('credit-simulator:purge-internal-history')
+    ->dailyAt('06:30')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();

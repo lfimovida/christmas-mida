@@ -8,7 +8,10 @@ import { handleToast } from "@/Components/toast";
 export default function Drafts({ auth }) {
     // Credit-only users have no business on the sector chooser (it offers
     // insurance): send them straight into the funding wizard instead.
-    const currentUser = usePage().props?.auth?.user;
+    const pageProps = usePage().props;
+    const currentUser = pageProps?.auth?.user;
+    // LF-100557 — só os rascunhos de quem está na sessão (id vindo do servidor).
+    const ownerId = pageProps?.authUserId ?? null;
     const newProposalRoute = currentUser && currentUser.can_access_insurance === false
         ? 'proposal.start-funding'
         : 'proposal.business-sector';
@@ -18,10 +21,10 @@ export default function Drafts({ auth }) {
 
     useEffect(() => {
         if (isLocalStorageAvailable()) {
-            setDrafts(getAllDrafts());
+            setDrafts(getAllDrafts(ownerId));
         }
         setLoading(false);
-    }, []);
+    }, [ownerId]);
     const getBusinessSectorName = (sectorId) => {
         const sectors = {
             1: 'Seguros',
@@ -44,8 +47,8 @@ export default function Drafts({ auth }) {
 
     const handleDeleteDraft = (draftId) => {
         if (confirm('Tem a certeza que deseja eliminar este rascunho?')) {
-            if (deleteDraft(draftId)) {
-                setDrafts(getAllDrafts());
+            if (deleteDraft(draftId, ownerId)) {
+                setDrafts(getAllDrafts(ownerId));
                 handleToast({
                     message: 'Rascunho eliminado com sucesso!',
                     type: 'success',

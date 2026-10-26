@@ -41,7 +41,10 @@
                         <p style="margin: 0 0 8px; font-size: 12px; font-weight: 900; color: #E2A90C; text-transform: uppercase;">Dados do Candidato</p>
                         <strong>Nome Completo:</strong> {{ $data['nomeCompleto'] ?? 'N/A' }}<br>
                         <strong>Email:</strong> {{ $data['email'] ?? 'N/A' }}<br>
-                        <strong>Contacto:</strong> {{ $data['contacto'] ?? 'N/A' }}
+                        <strong>Contacto:</strong> {{ $data['contacto'] ?? 'N/A' }}<br>
+                        <strong>Localidade:</strong> {{ $data['localidade'] ?? 'N/A' }}<br>
+                        {{-- LF-319: o currículo nunca segue no email; fica na ficha do candidato. --}}
+                        <strong>Currículo:</strong> {{ !empty($data['curriculo_recebido']) ? 'disponível na ficha do candidato (Academia → Candidatos)' : 'N/A' }}
                     </td>
                 </tr>
             </table>

@@ -135,8 +135,11 @@ class SmtpSingleAuthTest extends TestCase
     {
         $mailer = Mail::build(\App\Services\ProcessEmail\ProcessEmailSender::smtpConfig('gestora@example.invalid', 'secret'));
         $transport = $mailer->getSymfonyTransport();
-        $this->assertNotInstanceOf(CircuitBreakerTransport::class, $transport, 'Mail::build stays outside the breaker, as documented');
-        $this->assertInstanceOf(LoginGuardTransport::class, $transport, 'but inside the hourly cap on failed logins');
+        // LF-100510: behind the breaker of HER server, not the platform's.
+        $this->assertInstanceOf(CircuitBreakerTransport::class, $transport);
+        $this->assertSame(config('process_email.smtp.host'), $transport->host());
+        $transport = $transport->inner();
+        $this->assertInstanceOf(LoginGuardTransport::class, $transport, 'and inside the hourly cap on failed logins');
         $this->assertSame('smtp:mailbox', (new \ReflectionProperty(LoginGuardTransport::class, 'path'))->getValue($transport));
         $transport = $transport->inner();
         $this->assertInstanceOf(EsmtpTransport::class, $transport);

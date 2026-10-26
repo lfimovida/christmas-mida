@@ -16,6 +16,7 @@ use App\Services\MockModeService;
 use App\Services\ProcessClientEmailService;
 use App\Services\ProcessEmail\ClientEmailMailbox;
 use App\Support\GcSenderFallback;
+use App\Support\MailCircuitBreaker;
 use App\Support\ProcessManagementAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -630,6 +631,16 @@ class ProcessClientEmailController extends Controller
             }
 
             $why = $firstError ? ProcessManagementController::bankSenderRejectionMessage($firstError, $sender['address'] ?? null) : null;
+            // LF-100510: o servidor não respondeu (ou o disjuntor dele está
+            // armado): diz isso, não «recusou a mensagem». Com o disjuntor
+            // armado, o motivo é o dele (p.ex. a autenticação recusada da
+            // plataforma, uma hora): «dentro de instantes» só numa falha de ligação.
+            if (! $why && $firstError instanceof \App\Mail\Transport\MailServerUnavailable) {
+                $reason = $firstError->getMessage();
+                $why = $reason . ($reason === MailCircuitBreaker::REASON ? '. Tenta de novo dentro de instantes.' : '.');
+            } elseif (! $why && $firstError && MailCircuitBreaker::isConnectionFailure($firstError)) {
+                $why = MailCircuitBreaker::REASON . '. Tenta de novo dentro de instantes.';
+            }
 
             throw ValidationException::withMessages(['send' => 'O email NÃO foi enviado: ' . ($why ?: 'o servidor de email recusou a mensagem. Tenta de novo dentro de instantes.')]);
         }
