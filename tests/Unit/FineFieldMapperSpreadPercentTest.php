@@ -75,7 +75,15 @@ class FineFieldMapperSpreadPercentTest extends TestCase
         $result = (new FineFieldMapper())->normalize([$field => ['value' => '0,050%', 'confidence' => 1]]);
 
         $this->assertSame(0.05, $result['extracted'][$field]['value']);
-        $this->assertSame(1.0, $result['confidence'][$field]);
+        $this->assertFalse(FineFieldMapper::isAmbiguousPercent('0,050%', 0.05));
+        if ($field === 'spread') {
+            $this->assertSame(1.0, $result['confidence'][$field]);
+        } else {
+            // LF-100212: não é ambíguo, mas uma TAN/taxa fixa de 0,05% está
+            // fora do intervalo plausível — vai para «Rever» por ISSO, com motivo.
+            $this->assertNotEmpty($result['scenarios'][0]['review'][$field]);
+            $this->assertStringContainsString('fora do habitual', $result['scenarios'][0]['review'][$field][0]);
+        }
     }
 
     public function test_real_dev_values_keep_their_confidence(): void

@@ -3726,7 +3726,12 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                     proposed: info.value,
                     current,
                     confidence: conf,
-                    low: conf == null || conf < threshold,
+                    // LF-100212 — o servidor também confere valores e coerência
+                    // (FineValueChecks): os motivos vêm em `review`, em pt-PT.
+                    review: Array.isArray(info.review) ? info.review : [],
+                    // Notas só informativas (montante vs. pedido): sem «Rever».
+                    notes: Array.isArray(info.notes) ? info.notes : [],
+                    low: conf == null || conf < threshold || (Array.isArray(info.review) && info.review.length > 0),
                     // Default: keep out fields that would overwrite a value the GC
                     // already typed — those start unchecked so nothing is lost by
                     // accident; empty cells, and cells still holding the process
@@ -5646,6 +5651,12 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                                 Assinale este campo só se a FINE é que está certa.
                                             </p>
                                         )}
+                                        {f.review?.map((reason, ri) => (
+                                            <p key={ri} className="mt-1 text-xs text-amber-700">{reason}. Confirme com a FINE.</p>
+                                        ))}
+                                        {f.notes?.map((note, ni) => (
+                                            <p key={`n${ni}`} className="mt-1 text-xs text-neutral-600">{note}.</p>
+                                        ))}
                                     </div>
                                 </label>
                             ))}
