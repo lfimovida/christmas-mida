@@ -17,6 +17,7 @@ import { installChunkReload, guardPageResolve } from '@/lib/chunkReload';
 import { initLivePageProps, getLivePageProps, subscribeLivePageProps } from '@/lib/livePageProps';
 import { globalFlashToasts } from '@/lib/flashToast';
 import { invalidResponseAction } from '@/lib/inertiaFeedback';
+import { installDraftSessionSync } from '@/Utils/draftStorage';
 import AppErrorBoundaryFallback from '@/Components/AppErrorBoundaryFallback';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
@@ -129,6 +130,11 @@ createInertiaApp({
         const signedIn = () => getLivePageProps().authUserId != null;
         initTracking({ authenticated: signedIn() });
         subscribeLivePageProps(() => setTrackingAuthenticated(signedIn()));
+
+        // LF-100557 — os rascunhos da emissão (localStorage) só existem para
+        // quem está na sessão: sair, a sessão expirar (página de entrada) ou
+        // entrar com outra conta apaga os da pessoa anterior.
+        installDraftSessionSync({ getProps: getLivePageProps, subscribe: subscribeLivePageProps });
 
         root.render(
             <QueryClientProvider client={queryClient}>

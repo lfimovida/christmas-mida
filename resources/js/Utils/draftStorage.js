@@ -1,20 +1,50 @@
 /**
  * Utility functions for managing proposal drafts in localStorage
+ *
+ * LF-100557 — os rascunhos guardam dados de clientes (NIF, CC, respostas de
+ * saúde) e vivem no browser, que pode ser partilhado por várias pessoas
+ * (escritório, equipa). Por isso cada rascunho leva o id de quem o guardou e
+ * só esse utilizador o vê, restaura ou apaga; um rascunho sem dono (os
+ * anteriores a esta correção) não é de ninguém. O dono é o `authUserId` dos
+ * props partilhados da página actual — vem da sessão do servidor, não de nada
+ * que se escreva no browser. `syncDraftsWithSession` (chamado em app.jsx a
+ * cada página) apaga os rascunhos de quem já não está na sessão: ao sair, com
+ * a sessão expirada (página de entrada) ou ao entrar com outra conta.
  */
+import { getLivePageProps } from '@/lib/livePageProps';
 
 const DRAFT_STORAGE_KEY = 'proposal_drafts';
 const MAX_DRAFTS = 50; // Limit number of drafts to prevent storage issues
 
+/** Quem está na sessão agora (id numérico), ou null. */
+function currentOwnerId() {
+    const id = getLivePageProps()?.authUserId;
+    return id === undefined || id === null ? null : id;
+}
+
+const isOwnedBy = (draft, ownerId) =>
+    ownerId !== null && draft && draft.userId !== undefined && draft.userId !== null
+    && String(draft.userId) === String(ownerId);
+
+/** Todos os rascunhos guardados neste browser, de qualquer dono (uso interno). */
+function readStoredDrafts() {
+    const draftsJson = localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!draftsJson) {
+        return [];
+    }
+    const drafts = JSON.parse(draftsJson);
+    return Array.isArray(drafts) ? drafts : [];
+}
+
 /**
- * Get all drafts from localStorage
+ * Get the current user's drafts from localStorage
+ * @param {number|string|null} [ownerId] quem está na sessão; por omissão o
+ *   `authUserId` da página actual. Uma página passa o seu próprio prop
+ *   (`usePage().props.authUserId`), que existe já no primeiro render.
  */
-export function getAllDrafts() {
+export function getAllDrafts(ownerId = currentOwnerId()) {
     try {
-        const draftsJson = localStorage.getItem(DRAFT_STORAGE_KEY);
-        if (!draftsJson) {
-            return [];
-        }
-        const drafts = JSON.parse(draftsJson);
+        const drafts = readStoredDrafts().filter((draft) => isOwnedBy(draft, ownerId));
         // Sort by timestamp descending (newest first)
         return drafts.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
     } catch (error) {
@@ -31,6 +61,11 @@ export function getAllDrafts() {
  */
 export function saveDraft(proposalData, draftName = null) {
     try {
+        const ownerId = currentOwnerId();
+        if (ownerId === null) {
+            throw new Error('Sessão não identificada. Inicie sessão novamente.');
+        }
+        // Só os rascunhos do próprio: o que for de outra pessoa não volta a ser escrito.
         const drafts = getAllDrafts();
         
         // Generate draft ID
@@ -57,6 +92,7 @@ export function saveDraft(proposalData, draftName = null) {
             id: draftId,
             name: draftName || typeName,
             timestamp: new Date().toISOString(),
+            userId: ownerId,
             data: proposalData
         };
         
@@ -94,11 +130,12 @@ export function getDraft(draftId) {
 /**
  * Delete a draft by ID
  * @param {string} draftId - The draft ID to delete
+ * @param {number|string|null} [ownerId] ver getAllDrafts
  * @returns {boolean} - True if deleted, false if not found
  */
-export function deleteDraft(draftId) {
+export function deleteDraft(draftId, ownerId = currentOwnerId()) {
     try {
-        const drafts = getAllDrafts();
+        const drafts = getAllDrafts(ownerId);
         const filteredDrafts = drafts.filter(draft => draft.id !== draftId);
         
         if (filteredDrafts.length === drafts.length) {
@@ -122,6 +159,62 @@ export function clearAllDrafts() {
     } catch (error) {
         console.error('Error clearing drafts from localStorage:', error?.message);
     }
+}
+
+/**
+ * LF-100557 — deixa no browser só os rascunhos de quem está na sessão agora.
+ *
+ * Sem ninguém na sessão (saiu, ou a sessão expirou e está na página de
+ * entrada) apaga todos. Com alguém, apaga os de outra pessoa e os antigos sem
+ * dono (anteriores ao LF-100557: o dono é desconhecido, ninguém os pode ver).
+ *
+ * @param {number|string|null|undefined} authUserId o `authUserId` da página
+ * @returns {number} quantos rascunhos foram apagados
+ */
+export function syncDraftsWithSession(authUserId) {
+    try {
+        const stored = readStoredDrafts();
+        if (stored.length === 0) {
+            return 0;
+        }
+        const ownerId = authUserId === undefined || authUserId === null ? null : authUserId;
+        if (ownerId === null) {
+            localStorage.removeItem(DRAFT_STORAGE_KEY);
+            return stored.length;
+        }
+        const kept = stored.filter((draft) => isOwnedBy(draft, ownerId));
+        if (kept.length === stored.length) {
+            return 0;
+        }
+        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(kept));
+        return stored.length - kept.length;
+    } catch (error) {
+        // JSON corrompido também cai aqui: sem forma de saber o dono, apaga-se.
+        console.error('Error syncing drafts with session:', error?.message);
+        clearAllDrafts();
+        return 0;
+    }
+}
+
+/**
+ * LF-100557 — corre `syncDraftsWithSession` agora e a cada página nova.
+ *
+ * Só com os props partilhados presentes (a chave `authUserId`, como no
+ * livePageProps): uma página sem eles (Errors/Private404) não diz quem está na
+ * sessão e não pode apagar nada. Sair chega com `authUserId: null` e apaga.
+ *
+ * @param {{getProps: () => object, subscribe: (cb: () => void) => () => void}} store
+ * @returns {() => void} cancelamento
+ */
+export function installDraftSessionSync({ getProps, subscribe }) {
+    const sync = () => {
+        const props = getProps();
+        if (props && typeof props === 'object' && 'authUserId' in props) {
+            syncDraftsWithSession(props.authUserId);
+        }
+    };
+    sync();
+    return subscribe(sync);
 }
 
 /**
