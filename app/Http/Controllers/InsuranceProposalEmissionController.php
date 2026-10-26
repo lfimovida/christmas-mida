@@ -1259,8 +1259,9 @@ class InsuranceProposalEmissionController extends Controller
                 }
 
                 // Get file from temp storage
-                $tempPath = $ccData['temp_path'];
-                if (!Storage::disk('local')->exists($tempPath)) {
+                $tempPath = $ccData['temp_path'] ?? null;
+                if (!CCDocumentController::isSafeTempPath($tempPath, CCDocumentController::CC_TEMP_DIR, 'insurance-submit')
+                    || !Storage::disk('local')->exists($tempPath)) {
                     continue; // Skip if file not found
                 }
 

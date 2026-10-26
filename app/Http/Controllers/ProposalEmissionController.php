@@ -244,6 +244,18 @@ class ProposalEmissionController extends Controller
         return response()->json($proposal);
     }
 
+    private static function withoutTempPaths(array $data): array
+    {
+        unset($data['temp_path']);
+        foreach ($data as $key => $value) {
+            if (is_array($value)) {
+                $data[$key] = self::withoutTempPaths($value);
+            }
+        }
+
+        return $data;
+    }
+
     public function restoreDraft(Request $request)
     {
         $draftData = $request->input('draft_data');
@@ -324,6 +336,12 @@ class ProposalEmissionController extends Controller
             $this->assertCanIssueAs($creatorId);
             $draftData['creator_id'] = $creatorId;
         }
+
+        // LF-100554 hotfix — the draft comes from the browser, so it never
+        // brings file paths into the session: the delete and submit endpoints
+        // act on the temp_path they find there. Files are uploaded again.
+        unset($draftData['cc_documents'], $draftData['important_document']);
+        $draftData = self::withoutTempPaths($draftData);
 
         // Restore proposal session
         session()->put('proposal', $draftData);
