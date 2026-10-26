@@ -15,7 +15,7 @@ class MidaErasureFairnessTest extends TestCase
     {
         $this->assertSame('testing', app()->environment());
         $this->assertSame('mysql', DB::connection()->getDriverName());
-        $this->assertSame('test_lf_seguros', DB::selectOne('SELECT DATABASE() AS db')->db);
+        \Tests\Support\MidaTestDatabase::confirm(app());
     }
 
     protected function tearDown(): void

@@ -3,8 +3,8 @@
 namespace Tests\Feature\Mida;
 
 use App\Models\MidaConversation;
-use App\Models\MidaMemory;
 use App\Services\Mida\MidaFragmentStore;
+use App\Services\Mida\MidaMemoryService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -218,7 +218,7 @@ class MidaRoundThreeStoreTest extends TestCase
         try {
             $store = app(MidaFragmentStore::class);
             $snapshots = $store->snapshot([$a->id, $b->id], $owner);
-            $memory = MidaMemory::create(['user_id' => $owner->id, 'key' => 'response_style', 'value' => 'Synthetic preference', 'source' => 'stated']);
+            $memory = app(MidaMemoryService::class)->remember($owner, 'response_style', 'Synthetic preference')['memory'];
             $memoryVersions = $store->memorySnapshot([$memory->only('id', 'key', 'value')], $owner);
             $message = $chat->messages()->create(['role' => 'assistant']);
             $fragments = [['content' => ''], ['content' => 'PRIVATE_UNION', 'proposal_ids' => [$a->id, $b->id], 'memory_versions' => $memoryVersions], ['content' => 'PRIVATE_B', 'proposal_id' => $b->id], ['content' => 'GENERAL']];

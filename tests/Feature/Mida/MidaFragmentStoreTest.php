@@ -115,7 +115,7 @@ class MidaFragmentStoreTest extends TestCase
     public function test_union_process_and_memory_dependencies_are_selectively_purged(): void
     {
         [$user, $a, $b, , $message] = $this->fixtures();
-        $memory = \App\Models\MidaMemory::create(['user_id' => $user->id, 'key' => 'union', 'value' => 'PRIVATE', 'source' => 'stated']);
+        $memory = app(\App\Services\Mida\MidaMemoryService::class)->remember($user, 'union', 'Prefere respostas curtas.')['memory'];
         $store = new MidaFragmentStore;
         $snapshots = $store->snapshot([$a->id, $b->id], $user);
         $memoryVersions = $store->memorySnapshot([['id' => $memory->id, 'key' => $memory->key, 'value' => $memory->value]], $user);

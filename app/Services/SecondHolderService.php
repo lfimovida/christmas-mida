@@ -10,8 +10,8 @@ use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use App\Services\DocumentStorageService;
-use App\Support\ProcessNotificationLinks;
 use App\Services\Mida\MidaFragmentStore;
+use App\Support\ProcessNotificationLinks;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -665,35 +665,35 @@ class SecondHolderService
                     DocumentStorageService::deleteDocument($document);
                 }
 
-            // LF-100517: antes dos consentimentos — o NIF e o telefone que ele
-            // preencheu na página RGPD só existem lá.
-            self::deleteHolderNotifications($proposal, $holder);
+                // LF-100517: before deleting consent, where the holder's
+                // submitted NIF and phone may still be needed for matching.
+                self::deleteHolderNotifications($proposal, $holder);
 
-            ProposalRgpdConsent::where('proposal_id', $proposal->id)
-                ->where('account_holder_id', $holder->id)
-                ->delete();
+                ProposalRgpdConsent::where('proposal_id', $proposal->id)
+                    ->where('account_holder_id', $holder->id)
+                    ->delete();
 
-            self::anonymiseWhatsAppMessages($proposal, $holder);
+                self::anonymiseWhatsAppMessages($proposal, $holder);
 
-            self::purgeClientEmailTraces($proposal, $holder);
+                self::purgeClientEmailTraces($proposal, $holder);
 
-            // LF-100488: o resto do rasto dele neste processo — as linhas de
-            // histórico que o nomeiam e os logs de email de qualquer tipo
-            // que lhe foram endereçados.
-            self::purgeHistoryAndEmailLogs($proposal, $holder);
+                // LF-100488: o resto do rasto dele neste processo — as linhas de
+                // histórico que o nomeiam e os logs de email de qualquer tipo
+                // que lhe foram endereçados.
+                self::purgeHistoryAndEmailLogs($proposal, $holder);
 
-            // LF-1459: os links «Responder com o documento assinado» deste
-            // titular morrem com ele — sem titular, o que ali entrasse não
-            // teria dono. Só se fecham; o registo do envio fica.
-            \App\Models\ProcessClientEmailLink::where('proposal_id', $proposal->id)
-                ->where('account_holder_id', $holder->id)
-                ->update([
-                    'token'           => null,
-                    'recipient_email' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
-                    'recipient_name'  => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
-                    'closed_at'       => DB::raw('COALESCE(closed_at, NOW())'),
-                    'updated_at'      => now(),
-                ]);
+                // LF-1459: os links «Responder com o documento assinado» deste
+                // titular morrem com ele — sem titular, o que ali entrasse não
+                // teria dono. Só se fecham; o registo do envio fica.
+                \App\Models\ProcessClientEmailLink::where('proposal_id', $proposal->id)
+                    ->where('account_holder_id', $holder->id)
+                    ->update([
+                        'token'           => null,
+                        'recipient_email' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                        'recipient_name'  => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                        'closed_at'       => DB::raw('COALESCE(closed_at, NOW())'),
+                        'updated_at'      => now(),
+                    ]);
 
                 $holder->delete();
 

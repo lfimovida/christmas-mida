@@ -28,8 +28,7 @@ class RgpdWithdrawalConcurrencyTest extends TestCase
         $this->assertSame('mysql', DB::connection()->getDriverName());
         $this->assertFalse(app()->configurationIsCached());
         $this->assertContains(DB::connection()->getConfig('host'), ['127.0.0.1', 'localhost', '::1']);
-        $this->assertSame('test_lf_seguros', DB::connection()->getConfig('database'));
-        $this->assertSame('test_lf_seguros', DB::selectOne('SELECT DATABASE() AS db')->db);
+        \Tests\Support\MidaTestDatabase::confirm(app());
         $this->isolatedDatabaseConfirmed = true;
     }
 
@@ -63,12 +62,7 @@ class RgpdWithdrawalConcurrencyTest extends TestCase
         [$proposal, , $consent] = $this->creditProcess($user, 'LF-WITHDRAWAL-CONCURRENT', 'Synthetic Concurrent');
         $directory = storage_path('framework/testing/withdrawal-'.bin2hex(random_bytes(8)));
         File::ensureDirectoryExists($directory);
-        $env = ['APP_ENV' => 'testing', 'APP_BASE_PATH' => base_path(), 'DB_CONNECTION' => 'mysql',
-            'DB_DATABASE' => 'test_lf_seguros', 'DB_URL' => '', 'MIDA_EXPECTED_TEST_DATABASE' => 'test_lf_seguros',
-            'CACHE_STORE' => 'array', 'SESSION_DRIVER' => 'array', 'QUEUE_CONNECTION' => 'sync', 'SENTRY_LARAVEL_DSN' => ''];
-        foreach (['DB_HOST' => 'host', 'DB_PORT' => 'port', 'DB_USERNAME' => 'username', 'DB_PASSWORD' => 'password'] as $key => $field) {
-            $env[$key] = (string) DB::connection()->getConfig($field);
-        }
+        $env = \Tests\Support\MidaTestDatabase::workerEnvironment(app());
         $workers = [];
         foreach ([1, 2] as $number) {
             $input = ['operation' => 'withdraw', 'hold' => $number === 1, 'consent_id' => $consent->id,

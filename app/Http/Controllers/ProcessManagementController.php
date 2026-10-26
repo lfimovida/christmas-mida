@@ -14170,6 +14170,8 @@ class ProcessManagementController extends Controller
                     abort(404, 'This is not a credit process');
                 }
 
+                // Withdrawal callbacks must commit before opening a new erasure lifecycle.
+                \App\Services\RgpdConsentWithdrawalService::reconcileWithdrawal((int) $proposal->id);
                 \App\Models\EmailAiSummary::purgeProposal((int) $proposal->id);
                 DB::beginTransaction();
                 $started = true;

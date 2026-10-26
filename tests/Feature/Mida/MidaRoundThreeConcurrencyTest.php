@@ -30,8 +30,7 @@ class MidaRoundThreeConcurrencyTest extends TestCase
         $this->assertSame('testing', app()->environment());
         $this->assertSame('mysql', DB::connection()->getDriverName());
         $this->assertFalse(app()->configurationIsCached());
-        $this->assertContains(DB::connection()->getConfig('host'), ['127.0.0.1', 'localhost', '::1']);
-        $this->assertSame(DB::connection()->getConfig('database'), DB::selectOne('SELECT DATABASE() AS db')->db);
+        \Tests\Support\MidaTestDatabase::confirm(app());
         $this->isolatedDatabaseConfirmed = true;
     }
 
@@ -58,7 +57,7 @@ class MidaRoundThreeConcurrencyTest extends TestCase
     {
         $this->assertSame('testing', app()->environment());
         $this->assertSame('mysql', DB::connection()->getDriverName());
-        $this->assertSame(DB::connection()->getConfig('database'), DB::selectOne('SELECT DATABASE() AS db')->db);
+        \Tests\Support\MidaTestDatabase::confirm(app());
         $this->assertFalse(app()->configurationIsCached());
         // Shared MyISAM tables are necessary for a genuine second-connection
         // probe: TEMPORARY tables would be invisible to the child. This only
@@ -99,12 +98,7 @@ class MidaRoundThreeConcurrencyTest extends TestCase
         $paths = [$prefix.'.json', $prefix.'.ready', $prefix.'.release'];
         file_put_contents($paths[0], json_encode(['user_id' => $owner->id, 'conversation_id' => $chat->id, 'process_id' => $a->id,
             'operation' => $operation, 'ready' => $paths[1], 'release' => $paths[2]], JSON_THROW_ON_ERROR));
-        $workerEnv = ['APP_ENV' => 'testing', 'APP_BASE_PATH' => base_path(), 'DB_CONNECTION' => 'mysql',
-            'DB_DATABASE' => (string) DB::connection()->getConfig('database'), 'DB_URL' => '',
-            'MIDA_EXPECTED_TEST_DATABASE' => (string) DB::connection()->getConfig('database')];
-        foreach (['DB_HOST' => 'host', 'DB_PORT' => 'port', 'DB_USERNAME' => 'username', 'DB_PASSWORD' => 'password'] as $key => $field) {
-            $workerEnv[$key] = (string) DB::connection()->getConfig($field);
-        }
+        $workerEnv = \Tests\Support\MidaTestDatabase::workerEnvironment(app());
         $worker = new Process([PHP_BINARY, base_path('tests/Fixtures/MidaRoundThreeConcurrencyWorker.php'), $paths[0]], base_path(), $workerEnv, timeout: 20);
         try {
             $worker->start();

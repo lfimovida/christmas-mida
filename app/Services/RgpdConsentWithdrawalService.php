@@ -241,7 +241,7 @@ class RgpdConsentWithdrawalService
                 // Older discovery may be the only surviving link to already removed sources.
                 $store->reconcileErasure($proposalId);
             }
-            DB::transaction(function () use ($proposalId, $complete): void {
+            DB::transaction(function () use ($proposalId, $complete, $store): void {
                 $intent = DB::table('rgpd_withdrawal_erasures')->where('proposal_id', $proposalId)->lockForUpdate()->first();
                 if (! $intent) {
                     return;
@@ -252,7 +252,13 @@ class RgpdConsentWithdrawalService
                 if ($proposal && ! $consent) {
                     throw new \RuntimeException('RGPD withdrawal evidence unavailable; erasure remains pending.');
                 }
-                self::applyMidaPurgePlan($proposalId, $plan);
+                // Publish permanent receipt tombstones only after the primary
+                // legal decision is durable. Physical cleanup alone would let
+                // a late provider reuse old ciphertext once this intent is gone.
+                $store->beginWithdrawal($proposalId, $plan);
+                if (! $store->retryWithdrawalPurge($proposalId)) {
+                    throw new \RuntimeException('RGPD withdrawal recorded; MIDA erasure remains pending.');
+                }
                 if ($proposal && $consent) {
                     $proposal->loadProposalDetails();
                     self::purgeMidaMessages($proposal, $consent);
@@ -1009,6 +1015,17 @@ class RgpdConsentWithdrawalService
             $scoped = DB::table('mida_messages')->whereIn('id', $linked->merge($byNumber)->unique())->pluck('conversation_id')
                 ->merge(self::midaConversationsTitled($numbers))->unique()->values();
             $ids = $linked->merge($byNumber)->merge(self::midaMessagesMatching($names, $scoped))->unique()->values();
+            // Tool receipts keep encrypted arguments, not searchable client text.
+            // Their server-owned lead anchors must participate in physical purge.
+            $leadIds = DB::table('leads')->where('proposal_id', $proposal->id)->pluck('id')->all();
+            if ($leadIds !== []) {
+                $receiptIds = DB::table('mida_messages')->where(function ($query) use ($leadIds) {
+                    foreach ($leadIds as $leadId) {
+                        $query->orWhereJsonContains('tool_calls->tool_lead_ids', (int) $leadId);
+                    }
+                })->pluck('id');
+                $ids = $ids->merge($receiptIds)->unique()->values();
+            }
             $memoryIds = self::midaMemoryIds($numbers, $names, $scoped);
             // A holder edit invalidates proven derivatives; it does not erase
             // the still-authorized process or establish provenance for old rows.
@@ -1022,7 +1039,8 @@ class RgpdConsentWithdrawalService
                     || $derived->contains(fn ($title) => $title[0] === $chat->id && $title[1] === $chat->title))->pluck('id');
 
             return ['message_ids' => $ids->map(fn ($id) => (int) $id)->all(), 'title_ids' => $titles->map(fn ($id) => (int) $id)->all(),
-                'memory_ids' => $memoryIds->map(fn ($id) => (int) $id)->all()];
+                'memory_ids' => $memoryIds->map(fn ($id) => (int) $id)->all(), 'lead_ids' => array_map('intval', $leadIds)]
+                + app(\App\Services\Mida\MidaToolEvidence::class)->argumentPurgePlan(array_merge($numbers, $names));
         });
     }
 
@@ -1032,6 +1050,8 @@ class RgpdConsentWithdrawalService
         \App\Services\Mida\MidaPrivateQueries::run(function () use ($proposalId, $plan, $keepErasure, $eraseMemories): void {
             $store = app(\App\Services\Mida\MidaFragmentStore::class);
             $store->purge($proposalId, false, $keepErasure);
+            $store->purgeLeadEvidence($plan['message_ids'], $plan['lead_ids'] ?? []);
+            app(\App\Services\Mida\MidaToolEvidence::class)->purgeArguments($plan['argument_message_ids'] ?? [], $plan['argument_receipts'] ?? []);
             $memoryIds = $plan['memory_ids'];
             if ($eraseMemories && $memoryIds !== []) {
                 $store->mutateMemories($memoryIds, fn () => DB::table('mida_memories')->whereIn('id', $memoryIds)->delete());
@@ -1127,9 +1147,12 @@ class RgpdConsentWithdrawalService
             ->get(['id', 'title']);
 
         foreach ($conversations as $conversation) {
-            $fromQuestion = $derivedTitles->contains(fn ($t) => $t[0] === $conversation->id && $t[1] === $conversation->title);
+            // Presentation may quarantine the title. Erasure must match the
+            // actual stored bytes, including titles now hidden by the accessor.
+            $storedTitle = $conversation->getRawOriginal('title');
+            $fromQuestion = $derivedTitles->contains(fn ($t) => $t[0] === $conversation->id && $t[1] === $storedTitle);
 
-            if ($fromQuestion || self::mentionsAny((string) $conversation->title, array_merge($numbers, $names))) {
+            if ($fromQuestion || self::mentionsAny((string) $storedTitle, array_merge($numbers, $names))) {
                 $conversation->update(['title' => self::PURGED_PLACEHOLDER]);
             }
         }

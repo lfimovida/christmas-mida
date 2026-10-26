@@ -139,7 +139,6 @@ class RgpdRetentionInventoryTest extends TestCase
      */
     private const WITHDRAWAL_STEPS = [
         'deleteMarketingConsents',
-        'purgeMidaMessages',
         'anonymiseAllConsents',
         'anonymiseEmailLogs',
         'anonymiseAccountHolders',
@@ -172,8 +171,8 @@ class RgpdRetentionInventoryTest extends TestCase
     private const ALLOWLIST = [
         'mida_email_source_lifecycles' => 'durable email-source revision metadata without email content; rejects stale writers',
         'mida_email_fragment_sources' => 'email provenance links only, deleted explicitly with dependent fragments',
-        'mida_process_lifecycles' => 'durable revocation/version metadata without customer text; retained to reject stale writers (policy: docs/mida-f01-lifecycle.md)',
-        'mida_memory_lifecycles' => 'durable memory source revocation/version metadata without private key/value; retained to reject stale writers (policy: docs/mida-f01-lifecycle.md)',
+        'mida_process_lifecycles' => 'durable revocation/version metadata and SHA-256 hashes of randomized encrypted receipts (revoked_receipts), without customer text/query/name/value; retained to reject stale writers and late provider turns (policy: ProjectsTasks LF-100444)',
+        'mida_memory_lifecycles' => 'durable memory source revocation/version metadata without private key/value; retained to reject stale writers (policy: ProjectsTasks LF-100444)',
         // --- ligadas ao processo, sem dados do titular ---
         'mida_message_proposals' => 'metadados de proveniência mensagem→processo, sem texto do cliente; links mantidos até o expurgo completo terminar, depois apagados explicitamente',
         'proposal_bank_managers' => 'contacto profissional do gestor DO BANCO, não do titular',
@@ -361,34 +360,34 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_simulation_maps.impostos_escritura' => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.impostos_escritura_comum' => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.impostos_escritura_fonte' => 'linha apagada (deleteSimulationMaps)',
-        'funding_simulation_maps.despesas_totais'    => 'linha apagada (deleteSimulationMaps)',
-        'funding_simulation_maps.spread'             => 'linha apagada (deleteSimulationMaps)',
-        'funding_simulation_maps.euribor'            => 'linha apagada (deleteSimulationMaps)',
-        'funding_simulation_maps.estrutura_taxa'     => 'linha apagada (deleteSimulationMaps)',
-        'lead_activities.event'                      => 'mantida: que tipo de acontecimento (criada, contactada, convertida)',
-        'leads.name'                                 => 'expurgada (anonymiseOriginatingLeads)',
-        'leads.email'                                => 'expurgada (anonymiseOriginatingLeads)',
-        'leads.phone'                                => 'expurgada (anonymiseOriginatingLeads)',
-        'leads.phone_normalized'                     => 'expurgada (anonymiseOriginatingLeads)',
-        'leads.source'                               => 'mantida: origem da lead — número do funil',
-        'leads.contact_outcome'                      => 'mantida: resultado da tentativa de contacto, sem texto',
-        'marketing_consents.email'                   => 'linha apagada (deleteMarketingConsents)',
-        'marketing_consents.name'                    => 'linha apagada (deleteMarketingConsents)',
-        'marketing_consents.source'                  => 'linha apagada (deleteMarketingConsents)',
-        'marketing_consents.confirmed_ip'            => 'linha apagada (deleteMarketingConsents)',
-        'marketing_consents.confirmed_user_agent'    => 'linha apagada (deleteMarketingConsents)',
-        'marketing_consents.ip_address'              => 'linha apagada (deleteMarketingConsents)',
-        'marketing_consents.user_agent'              => 'linha apagada (deleteMarketingConsents)',
-        'marketing_consents.token'                   => 'linha apagada (deleteMarketingConsents)',
-        'marketing_consents.unsubscribe_token'       => 'linha apagada (deleteMarketingConsents)',
-        'marketing_consents.consentable_type'        => 'linha apagada (deleteMarketingConsents)',
-        'mida_conversations.title'                   => 'expurgada (purgeMidaMessages) quando a conversa é deste processo',
-        'mida_messages.role'                         => 'mantida: quem falou (utilizador/assistente)',
-        'mida_messages.tool_call_id'                 => 'mantida: id técnico da chamada, sem conteúdo',
-        'notifications.id'                           => 'linha apagada (deleteStaffNotifications)',
-        'notifications.type'                         => 'linha apagada (deleteStaffNotifications)',
-        'notifications.notifiable_type'              => 'linha apagada (deleteStaffNotifications)',
-        'process_notes.assigned_to'                  => 'mantida: a quem a nota se dirige (consultor/cliente/ambos)',
+        'funding_simulation_maps.despesas_totais' => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.spread' => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.euribor' => 'linha apagada (deleteSimulationMaps)',
+        'funding_simulation_maps.estrutura_taxa' => 'linha apagada (deleteSimulationMaps)',
+        'lead_activities.event' => 'mantida: que tipo de acontecimento (criada, contactada, convertida)',
+        'leads.name' => 'expurgada (anonymiseOriginatingLeads)',
+        'leads.email' => 'expurgada (anonymiseOriginatingLeads)',
+        'leads.phone' => 'expurgada (anonymiseOriginatingLeads)',
+        'leads.phone_normalized' => 'expurgada (anonymiseOriginatingLeads)',
+        'leads.source' => 'mantida: origem da lead — número do funil',
+        'leads.contact_outcome' => 'mantida: resultado da tentativa de contacto, sem texto',
+        'marketing_consents.email' => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.name' => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.source' => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.confirmed_ip' => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.confirmed_user_agent' => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.ip_address' => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.user_agent' => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.token' => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.unsubscribe_token' => 'linha apagada (deleteMarketingConsents)',
+        'marketing_consents.consentable_type' => 'linha apagada (deleteMarketingConsents)',
+        'mida_conversations.title' => 'expurgada (purgeMidaMessages) quando a conversa é deste processo',
+        'mida_messages.role' => 'mantida: quem falou (utilizador/assistente)',
+        'mida_messages.tool_call_id' => 'mantida: id técnico da chamada, sem conteúdo',
+        'notifications.id' => 'linha apagada (deleteStaffNotifications)',
+        'notifications.type' => 'linha apagada (deleteStaffNotifications)',
+        'notifications.notifiable_type' => 'linha apagada (deleteStaffNotifications)',
+        'process_notes.assigned_to' => 'mantida: a quem a nota se dirige (consultor/cliente/ambos)',
         'proposal_client_reports.insurance_pdf_path' => 'expurgada (purgeClientReportInsurance)',
         'proposal_client_reports.insurance_pdf_name' => 'expurgada (purgeClientReportInsurance)',
         'proposal_client_reports.ai_draft_model' => 'mantida: que modelo escreveu o rascunho — auditoria',
@@ -411,24 +410,24 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposal_rgpd_consents.signed_ip' => 'mantida: prova legal de que a aceitação aconteceu (Art. 7)',
         'proposal_rgpd_consents.rejected_ip' => 'mantida: prova legal de que a RETIRADA aconteceu',
         'proposal_rgpd_consents.rejected_user_agent' => 'mantida: prova legal da retirada — escrita no próprio momento em que o titular a pede',
-        'proposal_rgpd_consents.token'               => 'mantida: chave do comprovativo, identifica a folha e não a pessoa',
-        'proposals.docs_request_token'               => 'expurgada (anonymiseProcessFreeText): é a chave do link público dos documentos',
-        'proposals.bank_choice_token'                => 'expurgada (anonymiseProcessFreeText): chave do link público da escolha de banco',
-        'proposals.bank_selected_confirmed_ip'       => 'expurgada (anonymiseProcessFreeText): o IP do titular ao escolher o banco',
-        'proposals.number'                           => 'mantida: o número do processo',
-        'proposals.stage'                            => 'mantida: a etapa (fica em Recusado RGPD)',
-        'proposals.docs_stage_before_invalidation'   => 'mantida: nome da etapa memorizada ao invalidar um documento validado (LF-1097), sem dados da pessoa',
-        'proposals.selected_bank_name'               => 'mantida: que banco foi escolhido (o nome de uma oferta a mais fica reduzido ao banco — purgeFines, LF-100380)',
+        'proposal_rgpd_consents.token' => 'mantida: chave do comprovativo, identifica a folha e não a pessoa',
+        'proposals.docs_request_token' => 'expurgada (anonymiseProcessFreeText): é a chave do link público dos documentos',
+        'proposals.bank_choice_token' => 'expurgada (anonymiseProcessFreeText): chave do link público da escolha de banco',
+        'proposals.bank_selected_confirmed_ip' => 'expurgada (anonymiseProcessFreeText): o IP do titular ao escolher o banco',
+        'proposals.number' => 'mantida: o número do processo',
+        'proposals.stage' => 'mantida: a etapa (fica em Recusado RGPD)',
+        'proposals.docs_stage_before_invalidation' => 'mantida: nome da etapa memorizada ao invalidar um documento validado (LF-1097), sem dados da pessoa',
+        'proposals.selected_bank_name' => 'mantida: que banco foi escolhido (o nome de uma oferta a mais fica reduzido ao banco — purgeFines, LF-100380)',
         'proposals.bank_choice_scenario_fingerprint' => 'expurgada (anonymiseProcessFreeText, LF-100522): num cenário sem tipo era o nome livre do separador, que pode ser o do cliente',
         'proposals.bank_selected_scenario_fingerprint' => 'expurgada (anonymiseProcessFreeText, LF-100522): idem',
-        'proposals.banks_daily_reminder_time'        => 'mantida: a que horas corre o lembrete aos bancos',
-        'real_estate_leads.name'                     => 'expurgada (anonymiseOriginatingLeads)',
-        'real_estate_leads.email'                    => 'expurgada (anonymiseOriginatingLeads)',
-        'real_estate_leads.phone'                    => 'expurgada (anonymiseOriginatingLeads)',
-        'real_estate_leads.ip_address'               => 'expurgada (anonymiseOriginatingLeads)',
-        'real_estate_leads.source'                   => 'mantida: por onde entrou o pedido',
-        'scheduled_bank_sends.subject'               => 'expurgada (purgeDocuments)',
-        'scheduled_bank_sends.status'                => 'mantida: se a mensagem chegou a sair',
+        'proposals.banks_daily_reminder_time' => 'mantida: a que horas corre o lembrete aos bancos',
+        'real_estate_leads.name' => 'expurgada (anonymiseOriginatingLeads)',
+        'real_estate_leads.email' => 'expurgada (anonymiseOriginatingLeads)',
+        'real_estate_leads.phone' => 'expurgada (anonymiseOriginatingLeads)',
+        'real_estate_leads.ip_address' => 'expurgada (anonymiseOriginatingLeads)',
+        'real_estate_leads.source' => 'mantida: por onde entrou o pedido',
+        'scheduled_bank_sends.subject' => 'expurgada (purgeDocuments)',
+        'scheduled_bank_sends.status' => 'mantida: se a mensagem chegou a sair',
 
         // --- LF-100391: caixa de tickets (anonymiseSupportTickets, só os tickets LIGADOS ao processo) ---
         'support_tickets.title' => 'expurgada (anonymiseSupportTickets)',
@@ -738,7 +737,7 @@ class RgpdRetentionInventoryTest extends TestCase
             $text = self::FREE_TEXT_COLUMNS[$entry] ?? '';
             $this->assertMatchesRegularExpression('/^expurgada \((\w+)/', $text, "`{$entry}` tem de estar classificada como expurgada.");
             preg_match('/^expurgada \((\w+)/', $text, $m);
-            $this->assertSame(1, preg_match('/function ' . $m[1] . '\(.*?\n    }\n/s', $source, $body), "O método {$m[1]} não existe.");
+            $this->assertSame(1, preg_match('/function '.$m[1].'\(.*?\n    }\n/s', $source, $body), "O método {$m[1]} não existe.");
             [, $column] = explode('.', $entry, 2);
             $this->assertStringContainsString("'{$column}'", $body[0], "{$m[1]} não escreve `{$column}`.");
             $checked++;
@@ -926,6 +925,7 @@ class RgpdRetentionInventoryTest extends TestCase
                 "O passo de limpeza {$step} deixou de ser alcançado pela recuperação transacional.",
             );
         }
+
     }
 
     public function test_withdrawal_and_recovery_lock_the_process_before_mutation(): void
@@ -939,14 +939,17 @@ class RgpdRetentionInventoryTest extends TestCase
 
         preg_match_all('/DB::transaction\(function[^{]*\{(.*?)\n +\}, 3\);/s', $this->withdrawalMethod('reconcileWithdrawal'), $transactions);
         $this->assertCount(2, $transactions[1]);
-        foreach (['cleanupWithdrawal', 'applyMidaPurgePlan'] as $position => $step) {
+        foreach (['self::cleanupWithdrawal(', '$store->retryWithdrawalPurge('] as $position => $call) {
             $body = $transactions[1][$position];
             $lock = strpos($body, 'Proposal::whereKey($proposalId)->lockForUpdate()');
-            $mutation = strpos($body, "self::{$step}(");
+            $mutation = strpos($body, $call);
             $this->assertNotFalse($lock);
             $this->assertNotFalse($mutation);
             $this->assertLessThan($mutation, $lock);
         }
+        $retry = new \ReflectionMethod(\App\Services\Mida\MidaFragmentStore::class, 'retryWithdrawalPurge');
+        $source = implode('', array_slice(file($retry->getFileName()), $retry->getStartLine() - 1, $retry->getEndLine() - $retry->getStartLine() + 1));
+        $this->assertStringContainsString('DB::transaction(fn () => RgpdConsentWithdrawalService::applyMidaPurgePlan($id, $plan, true));', $source);
     }
 
     private function withdrawalMethod(string $name): string

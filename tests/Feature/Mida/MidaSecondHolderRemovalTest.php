@@ -6,6 +6,7 @@ use App\Models\AccountHolder;
 use App\Models\MidaConversation;
 use App\Models\MidaMemory;
 use App\Services\Mida\MidaFragmentStore;
+use App\Services\Mida\MidaMemoryService;
 use App\Services\SecondHolderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -87,16 +88,29 @@ class MidaSecondHolderRemovalTest extends TestCase
         [$user, $proposal, $holder, $conversation, $message, $store] = $this->scenario();
         $private = MidaMemory::create(['user_id' => $user->id, 'key' => 'private_note', 'value' => 'Synthetic Second prefere manhãs.', 'source' => 'stated']);
         $first = MidaMemory::create(['user_id' => $user->id, 'key' => 'first_note', 'value' => 'Synthetic First prefere tardes.', 'source' => 'stated']);
-        $general = MidaMemory::create(['user_id' => $user->id, 'key' => 'style', 'value' => 'Respostas curtas.', 'source' => 'stated']);
+        $general = app(MidaMemoryService::class)->remember($user, 'style', 'Respostas curtas.')['memory'];
+        // Model a source trusted before this hardening, rather than granting
+        // trust to historical client data merely because it was recalled.
+        DB::connection('mida_lifecycle_gate')->table('mida_memory_lifecycles')->insert([
+            'memory_id' => $private->id, 'version' => 1, 'revoked' => false, 'created_at' => now(), 'updated_at' => now(),
+        ]);
         $versions = $store->memorySnapshot([$private->only(['id', 'key', 'value'])], $user);
+        $this->assertSame([$private->id => 1], $versions);
         $dependent = $store->legacyTurn($conversation, $user, 'PRIVATE_QUESTION', 'PRIVATE_MEMORY_ANSWER', 1, $versions);
+        $this->assertSame('PRIVATE_MEMORY_ANSWER', $dependent->content);
         $independent = $conversation->messages()->create(['role' => 'user', 'content' => 'HISTORICAL_INDEPENDENT']);
+        $knownIndependent = $conversation->messages()->create([
+            'role' => 'assistant', 'content' => 'KNOWN_INDEPENDENT',
+            'tool_calls' => ['memory_ids' => [], 'memory_versions' => []],
+        ]);
         SecondHolderService::remove($proposal, $holder, $user);
         $this->assertDatabaseMissing('mida_memories', ['id' => $private->id]);
         $this->assertDatabaseHas('mida_memories', ['id' => $first->id]);
         $this->assertDatabaseHas('mida_memories', ['id' => $general->id]);
         $this->assertSame('Removido', $dependent->fresh()->getRawOriginal('content'));
-        $this->assertSame('HISTORICAL_INDEPENDENT', $independent->fresh()->content);
+        $this->assertSame('Removido', $independent->fresh()->content);
+        $this->assertDatabaseHas('mida_messages', ['id' => $independent->id, 'content' => 'HISTORICAL_INDEPENDENT']);
+        $this->assertSame('KNOWN_INDEPENDENT', $knownIndependent->fresh()->content);
         $this->assertSame('Consulta de processos', $conversation->fresh()->title);
         $late = $store->legacyTurn($conversation, $user, 'STALE_QUESTION', 'STALE_MEMORY_ANSWER', 1, $versions);
         $this->assertSame('Removido', $late->content);
@@ -132,9 +146,9 @@ class MidaSecondHolderRemovalTest extends TestCase
         $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
         $tools = app(\App\Services\Mida\MidaToolRegistry::class);
         $proxy = \Mockery::mock($tools)->makePartial();
-        $proxy->shouldReceive('execute')->once()->with('get_process_documents_status', \Mockery::any(), $user)
+        $proxy->shouldReceive('executeForChat')->once()->with('get_process_documents_status', \Mockery::any(), \Mockery::on(fn ($actor) => $actor instanceof \App\Models\User && $actor->is($user)))
             ->andReturnUsing(function ($name, $args, $actor) use ($tools, $proposal, $holder): array {
-                $result = $tools->execute($name, $args, $actor);
+                $result = $tools->executeForChat($name, $args, $actor);
                 $this->assertTrue($result['ok']);
                 $this->assertStringContainsString('Synthetic Second', $result['content']);
                 SecondHolderService::remove($proposal, $holder, $actor);

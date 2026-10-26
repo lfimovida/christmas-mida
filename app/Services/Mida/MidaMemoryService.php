@@ -102,12 +102,20 @@ class MidaMemoryService
     /** @return Collection<int, MidaMemory> */
     public function all(User $user): Collection
     {
-        return MidaMemory::query()
+        $memories = MidaMemory::query()
             ->where('user_id', $user->id)
             ->orderByDesc('last_used_at')
             ->orderByDesc('id')
             ->limit(self::MAX_ENTRIES)
-            ->get();
+            ->get()->filter(fn (MidaMemory $memory) => $this->reject($memory->key, $memory->value) === null)->values();
+        // Lifecycle changes commit on the independent gate connection. Reading
+        // its table through the content transaction can retain an obsolete
+        // REPEATABLE READ snapshot, including after our own validated write.
+        $versions = app(MidaFragmentStore::class)->memorySnapshot($memories->map(
+            fn (MidaMemory $memory) => ['id' => $memory->id, 'key' => $memory->key, 'value' => $memory->value],
+        )->all(), $user);
+
+        return $memories->filter(fn (MidaMemory $memory) => ($versions[$memory->id] ?? 0) > 0)->values();
     }
 
     /**
@@ -189,6 +197,7 @@ class MidaMemoryService
             ['user_id' => $user->id, 'key' => $key],
             ['value' => $value, 'source' => $source, 'last_used_at' => now()],
         ), false);
+        app(MidaFragmentStore::class)->registerMemory($memory, $user);
 
         return array_filter([
             'ok' => true,

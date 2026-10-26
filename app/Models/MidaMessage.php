@@ -38,32 +38,17 @@ class MidaMessage extends Model
 
     public function getContentAttribute(#[\SensitiveParameter] ?string $value): ?string
     {
-        if ($this->visibilityResolved) {
-            return $this->visibleContent;
-        }
-        if (($this->attributes['content_format'] ?? 'legacy') !== 'fragments') {
-            $emailDependencies = $this->tool_calls['email_dependencies'] ?? [];
-            $emailProcesses = $this->tool_calls['email_processes'] ?? [];
-            if ($emailDependencies !== [] || $emailProcesses !== []) {
-                $ownerId = $this->conversation()->value('user_id');
-                $owner = $ownerId ? User::find($ownerId) : null;
-                $service = app(\App\Services\Mida\MidaEmailContext::class);
-                if (! $owner || ! $service->valid($owner, $emailDependencies)
-                    || collect($emailProcesses)->contains(fn ($id) => ! $service->canRead($owner, (int) $id))) {
-                    \Illuminate\Support\Facades\DB::table('mida_messages')->where('id', $this->getKey())->update(['content' => 'Removido']);
-
-                    return 'Removido';
-                }
-            }
-            $versions = $this->tool_calls['memory_versions'] ?? [];
-            if ($this->getKey() && ! app(\App\Services\Mida\MidaFragmentStore::class)->legacyVisible((int) $this->getKey(), $versions)) {
-                return 'Removido';
-            }
-
+        if (! $this->getKey()) {
             return $value;
         }
+        $store = app(\App\Services\Mida\MidaFragmentStore::class);
+        if (! $this->visibilityResolved || ! $store->isReadingMessage((int) $this->getKey())) {
+            // A model cache is not a revocation fence. Refresh both legacy and
+            // fragment bytes unless the caller is delivering a coordinated batch.
+            $store->prepareMessages(new \Illuminate\Database\Eloquent\Collection([$this]));
+        }
 
-        return app(\App\Services\Mida\MidaFragmentStore::class)->rendered((int) $this->getKey()) ?: 'Removido';
+        return $this->visibleContent;
     }
 
     protected $casts = [

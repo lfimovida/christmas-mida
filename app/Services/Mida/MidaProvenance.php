@@ -5,12 +5,51 @@ namespace App\Services\Mida;
 use App\Models\Lead;
 use App\Models\MidaConversation;
 use App\Models\Proposal;
+use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use SensitiveParameter;
 
 /** Partition source records before generation; model output never chooses its own provenance. */
 final class MidaProvenance
 {
+    /** A role change must not transfer a previously authorised private context. */
+    public static function roleFingerprint(User $user): string
+    {
+        return hash('sha256', $user->getRoleNames()->sort()->values()->toJson());
+    }
+
+    /** Only source contracts that can be revalidated and erased may feed a turn. */
+    public static function supportsTool(string $tool): bool
+    {
+        return MidaToolRegistry::isKnownTool($tool);
+    }
+
+    public static function unavailableResult(): array
+    {
+        $notice = 'Esta consulta está temporariamente indisponível na MIDA até existir proveniência e expurgo verificáveis. Consulte a página da plataforma autorizada para o seu cargo.';
+
+        return ['ok' => false, 'content' => json_encode(['error' => $notice], JSON_UNESCAPED_UNICODE), 'privacy_notice' => $notice];
+    }
+
+    /** Mixed tracked/untracked collections must never be silently called general. */
+    public static function constrainResult(string $tool, #[SensitiveParameter] array $result): array
+    {
+        if (! ($result['ok'] ?? false) || ! in_array($tool, ['list_leads', 'list_notifications'], true)) {
+            return $result;
+        }
+        $decoded = json_decode($result['content'], true);
+        foreach ($decoded[$tool === 'list_leads' ? 'leads' : 'notifications'] ?? [] as $row) {
+            $processId = $tool === 'list_leads'
+                ? (int) ($result['process_links'][$row['id'] ?? 0] ?? 0)
+                : self::notificationProcess($row);
+            if (($processId < 1 || ! array_key_exists($processId, $result['process_versions'] ?? [])) && empty($result['tool_evidence'])) {
+                return self::unavailableResult();
+            }
+        }
+
+        return $result;
+    }
+
     public static function toolSources(string $tool, #[SensitiveParameter] array $args, #[SensitiveParameter] array $result): array
     {
         if (! ($result['ok'] ?? false)) {
@@ -28,7 +67,7 @@ final class MidaProvenance
             if (count($ids) > 1) {
                 throw new \RuntimeException('Não foi possível separar os dados dos processos nesta resposta.');
             }
-            if ($ids === [] && ! in_array($tool, ['get_current_user', 'navigate_platform', 'search_product_docs', 'search_user_manual', 'search_dre', 'search_asf', 'search_bdp', 'search_impic', 'get_process_pipeline_counts', 'get_leads_pipeline_counts'], true)) {
+            if ($ids === [] && empty($result['tool_evidence']) && ! in_array($tool, ['get_current_user', 'navigate_platform', 'search_product_docs', 'search_user_manual', 'search_dre', 'search_asf', 'search_bdp', 'search_impic', 'get_process_pipeline_counts', 'get_leads_pipeline_counts'], true)) {
                 return [];
             }
 
@@ -54,10 +93,11 @@ final class MidaProvenance
                     : (int) Lead::whereKey($row['id'] ?? 0)->value('proposal_id'),
                 'list_notifications' => self::notificationProcess($row),
             };
-            if (! $id) {
+            if (! $id && empty($result['tool_evidence'])) {
                 continue;
             }
             $sources[] = ['proposal_id' => $id ?: null, 'deterministic' => $tool === 'list_processes',
+                'tool_evidence' => isset($result['row_evidence'][(string) ($row['id'] ?? '')]) ? [$result['row_evidence'][(string) $row['id']]] : [],
                 'display' => $tool === 'list_leads'
                     ? self::rowDisplay([$row['name'] ?? null, $row['status'] ?? null, $row['interest'] ?? null])
                     : ($tool === 'list_notifications' ? self::rowDisplay([$row['type'] ?? null, data_get($row, 'data.message')]) : ''),

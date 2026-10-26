@@ -366,7 +366,9 @@ class MidaChatLoopTest extends TestCase
     public function test_a_privileged_role_is_offered_more_than_a_consultant(): void
     {
         $this->provider->willAnswer('...');
-        $this->service()->send($this->conversation(), $this->user('CEO'), 'olá');
+        $user = $this->user('CEO');
+        $user->can_access_insurance = true;
+        $this->service()->send($this->conversation(), $user, 'olá');
         $ceo = $this->provider->offeredTools();
 
         $this->assertContains('cancel_policy', $ceo);

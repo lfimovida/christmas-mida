@@ -39,7 +39,7 @@ class RgpdWithdrawalRecoveryTest extends TestCase
     {
         $this->assertSame('testing', app()->environment());
         $this->assertSame('mysql', DB::connection()->getDriverName());
-        $this->assertSame('test_lf_seguros', DB::selectOne('SELECT DATABASE() AS db')->db);
+        \Tests\Support\MidaTestDatabase::confirm(app());
         $this->isolatedDatabaseConfirmed = true;
     }
 
@@ -384,7 +384,13 @@ class RgpdWithdrawalRecoveryTest extends TestCase
         $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
     }
 
-    public function test_real_delete_route_preserves_pending_evidence_until_auxiliary_lock_is_released(): void
+    public static function deletionRoutes(): array
+    {
+        return [['process.delete'], ['proposal.delete-funding']];
+    }
+
+    #[DataProvider('deletionRoutes')]
+    public function test_real_delete_route_preserves_pending_evidence_until_auxiliary_lock_is_released(string $route): void
     {
         [$user, $proposal, , $consent, , $summary, $message] = $this->scenario();
         $peer = DB::connection('withdrawal_peer');
@@ -392,12 +398,12 @@ class RgpdWithdrawalRecoveryTest extends TestCase
         $this->assertSame(1, (int) $peer->selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$name])->acquired);
         try {
             $this->assertSame(Withdrawal::RESULT_PENDING_ERASURE, Withdrawal::withdraw($consent, '245678913', Request::create('/', 'POST')));
-            $this->actingAs($user)->deleteJson(route('process.delete', $proposal->id))->assertStatus(500);
+            $this->actingAs($user)->deleteJson(route($route, $proposal->id))->assertStatus(500);
             $this->assertRecorded($proposal, $consent);
         } finally {
             $peer->selectOne('SELECT RELEASE_LOCK(?) AS released', [$name]);
         }
-        $this->actingAs($user)->deleteJson(route('process.delete', $proposal->id))->assertSuccessful();
+        $this->actingAs($user)->deleteJson(route($route, $proposal->id))->assertSuccessful();
         $this->assertDatabaseMissing('proposals', ['id' => $proposal->id]);
         $this->assertNotNull($consent->fresh()->rejected_at);
         $this->assertFalse(Withdrawal::hasPendingErasure($proposal->id));

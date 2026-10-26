@@ -105,13 +105,14 @@ class MidaTurnContextRegressionTest extends TestCase
         DB::enableQueryLog();
         try {
             $this->actingAs($owner)->putJson('/web-api/mida/conversations/'.$chat->id.'/title', ['title' => 'PRIVATE_TITLE_F01'])
-                ->assertOk()->assertJsonPath('conversation.title', 'PRIVATE_TITLE_F01');
+                ->assertOk()->assertJsonPath('conversation.title', 'Conversa MIDA');
             $this->assertStringNotContainsString('PRIVATE_TITLE_F01', json_encode(DB::getQueryLog()));
             $this->assertTrue(DB::logging());
         } finally {
             DB::disableQueryLog();
             DB::flushQueryLog();
         }
+        $this->assertDatabaseHas('mida_conversations', ['id' => $chat->id, 'title' => 'PRIVATE_TITLE_F01']);
     }
 
     private static function answer(string $content): array

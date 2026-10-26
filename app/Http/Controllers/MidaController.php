@@ -195,9 +195,11 @@ class MidaController extends Controller
     public function index(): JsonResponse
     {
         $conversations = MidaConversation::where('user_id', Auth::id())
+            ->select(['id', 'title', 'updated_at'])
+            ->withTitleVisibility()
             ->orderByDesc('updated_at')
             ->orderByDesc('id')
-            ->get(['id', 'title', 'updated_at']);
+            ->get();
 
         return response()->json(['conversations' => $conversations]);
     }
@@ -222,12 +224,10 @@ class MidaController extends Controller
             ->whereIn('role', ['user', 'assistant'])
             ->orderBy('created_at')->orderBy('id')
             ->get(['id', 'conversation_id', 'role', 'content', 'content_format', 'tool_calls', 'created_at']);
-        app(\App\Services\Mida\MidaFragmentStore::class)->prepareMessages($messages);
-
-        return response()->json([
+        return app(\App\Services\Mida\MidaFragmentStore::class)->readMessages($messages, fn () => response()->json([
             'conversation' => $conversation->only(['id', 'title']),
             'messages' => $messages->map(fn ($message) => $message->only(['id', 'role', 'content', 'created_at'])),
-        ]);
+        ]), Auth::user());
     }
 
     public function sendMessage(Request $request, int $id, MidaChatService $chat): JsonResponse

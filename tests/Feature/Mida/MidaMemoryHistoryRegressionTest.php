@@ -36,7 +36,8 @@ class MidaMemoryHistoryRegressionTest extends TestCase
         $memory->update(['last_used_at' => now()->subDay()]);
         $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Independent legitimate title']);
         for ($i = 0; $i < 22; $i++) {
-            $chat->messages()->create(['role' => $i % 2 === 0 ? 'user' : 'assistant', 'content' => 'INDEPENDENT_'.$i]);
+            $chat->messages()->create(['role' => $i % 2 === 0 ? 'user' : 'assistant', 'content' => 'INDEPENDENT_'.$i,
+                'tool_calls' => ['memory_ids' => [], 'memory_versions' => []]]);
         }
         $before = DB::table('mida_messages')->where('conversation_id', $chat->id)->orderBy('id')->pluck('content', 'id')->all();
         $store = app(MidaFragmentStore::class);

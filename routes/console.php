@@ -5,6 +5,24 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
 
+// Privacy cleanup runs even with the MIDA UI/provider switched off.
+Schedule::command('mida:retry-withdrawal-purges --limit=25')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA withdrawal cleanup remains pending; retry required.'));
+
+// Activation requires approved scope, a first dry-run and a runtime opt-in.
+Schedule::command('mida:prune-private-history')
+    ->dailyAt('03:30')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(30)
+    ->when(fn () => \App\Console\Commands\PruneMidaPrivateHistory::purgeEnabled())
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA retention cleanup failed; retry required.'));
+
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote')->hourly();
