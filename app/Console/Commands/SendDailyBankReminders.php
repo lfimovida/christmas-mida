@@ -434,7 +434,7 @@ class SendDailyBankReminders extends Command
             Mail::to($gc->email)->send(new BankRemindersEscalationMail(
                 mode: 'check',
                 processNumber: $processNumber,
-                processId: $proposal->id,
+                processId: $proposal->detailKey(),
                 outstandingBanks: $outstandingBanks,
                 daysSent: $days,
             ));

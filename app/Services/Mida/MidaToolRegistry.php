@@ -212,15 +212,6 @@ class MidaToolRegistry
         'NationalCoordinator', 'CEO', 'OperationsDirector', 'FinancialDirector',
     ];
 
-    /** Leads seen company-wide (mirrors LeadController::COMPANY_WIDE_ROLES). */
-    private const LEAD_COMPANY_WIDE_ROLES = [
-        'CEO', 'AdministrativeCoordinator', 'Coordinator', 'NationalCoordinator',
-        'OperationsDirector', 'FinancialDirector', 'MarketingDirector', 'CreditManager',
-    ];
-
-    /** Leads scoped to the caller alone (mirrors LeadController::scopeIds). */
-    private const LEAD_SELF_ONLY_ROLES = ['Consultant', 'Trainee', 'RealEstateAgent'];
-
     /**
      * Roles allowed to read a FINE extraction through Mida. Deliberately NARROWER
      * than the UI: the bank-manager screens scope CreditTeamManager per assigned
@@ -1934,7 +1925,15 @@ class MidaToolRegistry
             return $this->fail('Lead não encontrada ou fora da sua estrutura.');
         }
         if ($lead->proposal_id) {
-            return $this->fail('Esta lead já tem o processo #'.$lead->proposal_id.' associado: /processos/detalhe/'.$lead->proposal_id);
+            // LF-100312 — uma proposta de seguro não tem detalhe de processo:
+            // abre-se na revisão.
+            if ((int) $lead->proposal?->business_sector_id === 1) {
+                return $this->fail('Esta lead já tem a proposta de seguro #'.$lead->proposal_id.' associada: /proposta/revisao/proposta/seguros/'.$lead->proposal_id);
+            }
+
+            $existing = Proposal::find($lead->proposal_id);
+
+            return $this->fail('Esta lead já tem o processo #'.$lead->proposal_id.' associado: /processos/detalhe/'.($existing?->detailKey() ?? $lead->proposal_id));
         }
         if (in_array($lead->status, ['perdido', 'ganho'], true)) {
             return $this->fail('Só pode converter uma lead ativa — esta está como «'.$lead->status.'».');
@@ -1951,9 +1950,9 @@ class MidaToolRegistry
                 'lead' => $lead->name,
                 'interesse' => $lead->interest,
                 'resultado' => $isInsurance
-                    ? 'A lead passa a «proposta» e fica encaminhada para o simulador — a proposta de seguro só '
-                        .'nasce quando o utilizador completar a simulação no ecrã /simular. A Mida não consegue '
-                        .'concluir essa parte.'
+                    ? 'A lead passa a «proposta» e abre-se a emissão da proposta de seguro com os contactos '
+                        .'(e, quando a lead o indica, o tipo de seguro) já preenchidos — a proposta só nasce '
+                        .'quando o utilizador completar e submeter a emissão. A Mida não consegue concluir essa parte.'
                     : 'É criado de imediato um processo de crédito na etapa «Novo», com o capital a 0 — os valores '
                         .'e os dados do titular são preenchidos depois no detalhe do processo.',
             ]);
@@ -1965,22 +1964,26 @@ class MidaToolRegistry
             function ($response) use ($lead, $isInsurance) {
                 $url = method_exists($response, 'getTargetUrl') ? (string) $response->getTargetUrl() : '';
 
-                if (preg_match('#/processos/detalhe/(\d+)#', $url, $matches)) {
+                // LF-100373: o URL traz o número do processo, não o id.
+                if (preg_match('#/processos/detalhe/([^/?\#]+)#', $url, $matches)
+                    && ($created = Proposal::findByDetailKey(Proposal::query(), $matches[1]))) {
                     return $this->ok([
                         'success' => true,
-                        'process_id' => (int) $matches[1],
-                        'url' => '/processos/detalhe/'.(int) $matches[1],
+                        'process_id' => $created->id,
+                        'url' => '/processos/detalhe/'.$created->detailKey(),
                         'nota' => 'Processo criado a partir da lead, com capital 0 — falta preencher os dados de financiamento.',
                     ]);
                 }
 
-                if ($isInsurance) {
+                if ($isInsurance && str_contains($url, '/proposta/seguros/')) {
+                    $path = (string) parse_url($url, PHP_URL_PATH);
+
                     return $this->ok([
                         'success' => true,
                         'lead_id' => $lead->id,
-                        'url' => '/simular',
-                        'nota' => 'A lead ficou marcada como «proposta» e encaminhada para o simulador. '
-                            .'Diga ao utilizador para abrir /simular e completar a simulação.',
+                        'url' => $path,
+                        'nota' => 'A lead ficou marcada como «proposta» e a emissão da proposta de seguro ficou '
+                            .'preparada com os dados da lead. Diga ao utilizador para abrir o link e completar a emissão.',
                     ]);
                 }
 
@@ -2434,12 +2437,16 @@ class MidaToolRegistry
     {
         $url = method_exists($response, 'getTargetUrl') ? (string) $response->getTargetUrl() : '';
 
-        if (! preg_match('#/processos/detalhe/(\d+)#', $url, $matches)) {
+        // LF-100373: o URL traz o número do processo (ou o id, se ainda não tiver número).
+        $proposal = preg_match('#/processos/detalhe/([^/?\#]+)#', $url, $matches)
+            ? Proposal::findByDetailKey(Proposal::query(), $matches[1])
+            : null;
+
+        if (! $proposal) {
             return $this->fail('O processo não parece ter sido criado — a aplicação não devolveu a página de detalhe.');
         }
 
-        $id = (int) $matches[1];
-        $proposal = Proposal::find($id);
+        $id = $proposal->id;
 
         return $this->ok([
             'success' => true,
@@ -2447,7 +2454,7 @@ class MidaToolRegistry
             'process_number' => $proposal?->number,
             'stage' => $proposal?->stage,
             'priority' => $proposal?->priority,
-            'url' => "/processos/detalhe/{$id}",
+            'url' => '/processos/detalhe/'.$proposal->detailKey(),
         ]);
     }
 
@@ -2814,48 +2821,29 @@ class MidaToolRegistry
     }
 
     /**
-     * Lead visibility, mirroring LeadController::scopeIds() + applyScope():
-     * own / structure leads, plus the central pool and leads that belong to
-     * nobody — which everyone may see and claim.
+     * Lead visibility: the Centro de Leads rule itself (Lead::visibleTo, the
+     * same LeadController::applyScope uses) — own / structure leads, plus the
+     * central pool and leads that belong to nobody. LF-100503: it used to be a
+     * copy that read only the first role; a [Consultor + Super Gestor(a) de
+     * Crédito] saw everything on /leads and only their own leads here.
      */
     private function visibleLeadsQuery(User $user)
     {
-        $role = $user->getRoleNames()->first();
-
-        if (in_array($role, self::LEAD_COMPANY_WIDE_ROLES, true)) {
-            return Lead::query();
-        }
-
-        $scopeIds = in_array($role, self::LEAD_SELF_ONLY_ROLES, true)
-            ? [$user->id]
-            : $user->getAllSubordinates()->pluck('id')->push($user->id)->unique()->values()->all();
-
-        return Lead::query()->where(function ($q) use ($scopeIds) {
-            $q->whereIn('owner_id', $scopeIds)
-                ->orWhereIn('assigned_consultant_id', $scopeIds)
-                ->orWhere(fn ($p) => $p->availableInPool())
-                ->orWhere(fn ($p) => $p->unowned());
-        });
+        return Lead::query()->visibleTo($user);
     }
 
     /**
      * Ownership check for lead MUTATIONS, mirroring
      * LeadController::findOwnedLead(): pool availability does NOT grant write
-     * access, only actual ownership (or a company-wide role) does.
+     * access, only actual ownership (or a company-wide role) does. The scope is
+     * Lead::visibleScopeIds — the union of the roles (LF-100503).
      */
     private function ownsLead(Lead $lead, User $user): bool
     {
-        $role = $user->getRoleNames()->first();
+        $scopeIds = Lead::visibleScopeIds($user);
 
-        if (in_array($role, self::LEAD_COMPANY_WIDE_ROLES, true)) {
-            return true;
-        }
-
-        $scopeIds = in_array($role, self::LEAD_SELF_ONLY_ROLES, true)
-            ? [$user->id]
-            : $user->getAllSubordinates()->pluck('id')->push($user->id)->unique()->values()->all();
-
-        return in_array($lead->owner_id, $scopeIds, true)
+        return $scopeIds === null
+            || in_array($lead->owner_id, $scopeIds, true)
             || in_array($lead->assigned_consultant_id, $scopeIds, true);
     }
 

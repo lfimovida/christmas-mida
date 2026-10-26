@@ -209,7 +209,7 @@ class CheckExpiredDocsRequests extends Command
                     'funding_documents_expired_consultant',
                     $sharedPayload + [
                         'client_email'        => $firstHolder?->email,
-                        'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                        'proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                     ],
                     $proposal
                 );

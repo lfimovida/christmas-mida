@@ -459,29 +459,6 @@ class WriteRouteRoleEnforcementTest extends TestCase
         )));
     }
 
-    /**
-     * Revisão adversarial 06/09 — a entrada errada da lista de exceções.
-     *
-     * `POST /proposta/selecionar-criador` estava listado como "escreve no
-     * rascunho da própria sessão". Escreve `proposal.creator_id`, que os dois
-     * controladores de emissão copiam para `proposals.creator_id`: decide a
-     * AUTORIA da proposta, e com ela a comissão. Qualquer autenticado podia
-     * apontá-la a qualquer id de `users`. O passo irmão que escreve a mesma
-     * chave — `businessSectorPost` — já só a aceitava de um cargo de
-     * coordenação: a mesma assimetria create/store do LF-100158.
-     */
-    public function test_a_consultant_cannot_issue_a_proposal_in_someone_elses_name(): void
-    {
-        $someoneElse = $this->userWithRole('Consultant');
-
-        $this->actingAs($this->userWithRole('Consultant'))
-            ->withSession($this->startedWizardSession())
-            ->postJson('/proposta/selecionar-criador', ['creator_id' => $someoneElse->id])
-            ->assertStatus(403);
-
-        $this->assertNull(session('proposal.creator_id'));
-    }
-
     /** O passo irmão: restaurar um rascunho escreve a MESMA chave de autoria. */
     public function test_a_consultant_cannot_restore_a_draft_in_someone_elses_name(): void
     {
@@ -528,26 +505,22 @@ class WriteRouteRoleEnforcementTest extends TestCase
         $this->assertSame($consultant->id, session('proposal.creator_id'));
     }
 
-    public function test_a_consultant_may_still_name_themselves_as_the_creator(): void
+    /**
+     * LF-100357 — `POST /proposta/selecionar-criador` ficou sem consumidor com o
+     * #390 (só o SelectCreator.jsx apagado a chamava) e foi removida. A regra de
+     * autoria que a protegia (assertCanIssueAs) vive agora nos dois passos que
+     * ainda escrevem `proposal.creator_id`, cobertos pelos testes acima.
+     */
+    public function test_the_select_creator_route_no_longer_exists(): void
     {
+        $this->assertFalse(\Illuminate\Support\Facades\Route::has('proposal.select-creator-post'));
+
         $consultant = $this->userWithRole('Consultant');
-
-        $this->assertNotDenied(
-            $this->actingAs($consultant)
-                ->withSession($this->startedWizardSession())
-                ->post('/proposta/selecionar-criador', ['creator_id' => $consultant->id])
-        );
-    }
-
-    public function test_a_coordinator_may_still_issue_in_someone_elses_name(): void
-    {
-        $someoneElse = $this->userWithRole('Consultant');
-
-        $this->assertNotDenied(
-            $this->actingAs($this->userWithRole('Coordinator'))
-                ->withSession($this->startedWizardSession())
-                ->post('/proposta/selecionar-criador', ['creator_id' => $someoneElse->id])
-        );
+        $this->actingAs($consultant)
+            ->withSession($this->startedWizardSession())
+            ->postJson('/proposta/selecionar-criador', ['creator_id' => $consultant->id])
+            ->assertStatus(404);
+        $this->assertNull(session('proposal.creator_id'));
     }
 
     // ——— helpers ———

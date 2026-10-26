@@ -6355,7 +6355,7 @@ function WhatsAppSamePhoneNotice({ meta = null }) {
             {others.map((p, i) => (
                 <span key={p.id}>
                     {i > 0 && ", "}
-                    <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
+                    <a href={creditRoute("process.detail", { processId: p.key || p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
                     ({p.stage})
                 </span>
             ))}
@@ -6430,7 +6430,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, userId = n
                     {meta.other_processes_same_phone.map((p, i) => (
                         <span key={p.id}>
                             {i > 0 && ", "}
-                            <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">
+                            <a href={creditRoute("process.detail", { processId: p.key || p.id })} className="font-bold underline underline-offset-2">
                                 {p.number}
                             </a>{" "}
                             ({p.stage})
@@ -8809,7 +8809,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // Vigia o servidor enquanto a página está aberta: o cliente pode submeter os
     // documentos (e a etapa mudar sozinha) sem esta sessão ter feito nada.
     useLiveProcessState({
-        processId: proposal?.id ?? processId,
+        processId: proposal?.number || proposal?.id || processId,
         revision: stateRevision,
         paused: isSaving
             || isDeleting
@@ -9778,6 +9778,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             em «Emails». */}
                                         <ProcessTimeline
                                             proposalId={proposal?.id}
+                                            detailKey={proposal?.number || proposal?.id}
                                             revision={stateRevision}
                                             userId={auth?.user?.id}
                                             canAddNote={effectivePermissions.canAddProcessNote}

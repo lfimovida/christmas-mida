@@ -16,6 +16,7 @@ use Tests\TestCase;
  * nascimento, telemóvel, morada, …) de cada membro nas props do Inertia.
  * O ecrã (Staff/Display + MemberDisplay) só lê id, name, photo, role,
  * agent_code, wallet_value e candidate_id: é o que as props passam a levar.
+ * LF-1411 — e `pdeads_course_done`, que o filtro «Curso PDEADS» da lista lê.
  * As asserções são sobre as props (o JSON), não sobre o ecrã.
  */
 class EquipaPayloadFieldsTest extends TestCase
@@ -31,7 +32,7 @@ class EquipaPayloadFieldsTest extends TestCase
     ];
 
     /** Tudo o que o ecrã lê de um membro. */
-    private const SCREEN_FIELDS = ['id', 'name', 'photo', 'role', 'agent_code', 'wallet_value', 'candidate_id'];
+    private const SCREEN_FIELDS = ['id', 'name', 'photo', 'role', 'agent_code', 'wallet_value', 'candidate_id', 'pdeads_course_done'];
 
     /** Dados pessoais que nunca devem sair em /equipa. */
     private const FORBIDDEN = [
@@ -132,6 +133,8 @@ class EquipaPayloadFieldsTest extends TestCase
         $this->assertSame($consultant->roles->first()->display_name, $row['role']);
         $this->assertArrayHasKey('photo', $row);
         $this->assertArrayHasKey('wallet_value', $row);
+        // LF-1411 — o filtro compara `=== true`: tem de vir booleano, não 0/1.
+        $this->assertFalse($row['pdeads_course_done']);
         $this->assertArrayHasKey($trainee->id, $members->all());
     }
 
