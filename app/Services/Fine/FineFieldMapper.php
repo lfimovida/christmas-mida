@@ -246,6 +246,12 @@ class FineFieldMapper
                 $value = null;
             }
 
+            // LF-100212 (N5): «0.05» sem unidade pode ser 0,05% ou 5% — fica o
+            // número da percentagem (o que o prompt pede) e vai para «Rever».
+            if ($type === 'percent' && self::isAmbiguousPercent($rawValue, $value)) {
+                $conf = min($conf ?? 0.0, 0.5);
+            }
+
             // LF-100211 (O2): a value the model DID send but that does not
             // parse as exactly one number ("30 anos (300 meses)", "3542.02 +
             // 2000") is dropped, never guessed — and flagged for review.
@@ -722,8 +728,15 @@ class FineFieldMapper
     }
 
     /**
-     * Parse a percentage into its numeric percent value. "1,5%" -> 1.5.
-     * A bare fraction like "0,015" is treated as 1.5% when < 0.1 and no % sign.
+     * Parse a percentage into its numeric percent value. "1,5%" -> 1.5,
+     * "0,050%" -> 0.05, "0,5 p.p." -> 0.5, and a bare 0.75 -> 0.75.
+     *
+     * LF-100212 (N5) — the number is always the percentage itself, as the FINE
+     * states it and as the prompt asks the model to return it. A bare value
+     * below 0.1 used to be read as a decimal fraction and multiplied by 100, so
+     * a spread of «0,050%» (0.05 from the model) reached the map as 5%. Whether
+     * a bare small value is ambiguous is isAmbiguousPercent's call, not a guess
+     * made here.
      */
     public static function parsePercent($v): ?float
     {
@@ -731,23 +744,22 @@ class FineFieldMapper
             return null;
         }
 
-        $raw = (string) $v;
-        $hadPercent = str_contains($raw, '%');
-        $n = self::parseNumber($raw);
-        if ($n === null) {
-            return null;
+        return self::parseNumber($v);
+    }
+
+    /**
+     * LF-100212 — a rate with no unit («%», «p.p.») below 0.1 could be the
+     * percentage (0.05 = 0,05%) or a decimal fraction (0.05 = 5%). No real FINE
+     * rate sits there (DEV, 26/10: spreads 0,5–1,99%, TAN 2,25–4,55%), so it is
+     * kept as the prompt asks — a percentage — and sent to «Rever».
+     */
+    public static function isAmbiguousPercent($raw, ?float $value): bool
+    {
+        if ($value === null || $value <= 0 || $value >= 0.1) {
+            return false;
         }
 
-        // A bare fraction like "0,015" (no % sign, < 0.1) is a decimal fraction
-        // -> 1.5%. But PT mortgage spreads are routinely 0.5–0.99% and the model
-        // correctly returns them as the percentage number (0.75 -> 0.75%), so the
-        // gate is < 0.1: below it we treat the value as a fraction, at/above it we
-        // trust it as an already-expressed percentage.
-        if (! $hadPercent && $n > 0 && $n < 0.1) {
-            $n *= 100;
-        }
-
-        return $n;
+        return ! (is_string($raw) && preg_match('/%|\bp\.?\s?p\b\.?/iu', $raw));
     }
 
     /** Insurance premium fields that the Mapa expects on a MONTHLY basis. */
