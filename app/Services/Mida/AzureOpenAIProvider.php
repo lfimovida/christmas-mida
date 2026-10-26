@@ -88,6 +88,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      *                                              injetam um que só regista, para não dormirem de verdade.
      * @param bool $responseFormatFallback Disable retry without JSON format for bounded ticket analyses.
 
+
      */
     public function __construct(
         private readonly ?int $maxTokens = null,
@@ -98,6 +99,8 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         ?Closure $sleeper = null,
         private readonly ?int $requestTimeoutSeconds = null,
         private readonly bool $responseFormatFallback = true,
+        private readonly bool $sensitiveData = false,
+
     ) {
         $this->sleeper = $sleeper ?? static function (float $seconds): void {
             usleep((int) round(max(0.0, $seconds) * 1_000_000));
@@ -120,6 +123,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
     }
 
     public function chat(#[SensitiveParameter] array $messages, #[SensitiveParameter] array $tools = []): array
+
     {
         $response = $this->send($this->payload($messages, $tools), streaming: false);
 
@@ -168,6 +172,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      * throws a user-facing RuntimeException.
      */
     private function send(#[SensitiveParameter] array $payload, bool $streaming): Response
+
     {
         [, $azure] = $this->config();
 
@@ -213,6 +218,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
             } catch (\Throwable $e) {
                 $response->toPsrResponse()->getBody()->close();
                 throw $e;
+
             }
 
             // An error body on a streaming request is a normal JSON body; the
@@ -220,6 +226,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
             if ($this->responseFormatFallback && $response->status() === 400 && isset($payload['response_format']) && self::rejectsResponseFormat($response)) {
                 Log::warning('Azure OpenAI deployment rejected response_format — retrying once without it', [
                     'deployment' => $azure['deployment'],
+
                 ]);
                 unset($payload['response_format']);
                 $this->responseFormatRejected[$formatKey] = true;
@@ -228,6 +235,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                 if ($this->turnDeadline !== null) {
                     $response->toPsrResponse()->getBody()->close();
                 }
+
 
                 continue;
             }
@@ -336,6 +344,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
     }
 
     private function payload(#[SensitiveParameter] array $messages, #[SensitiveParameter] array $tools): array
+
     {
         [$cfg] = $this->config();
 
@@ -353,24 +362,22 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         return $payload;
     }
 
-    /**
-     * A user-facing RuntimeException carrying the Azure status, so the caller can
-     * report the status to GlitchTip without re-parsing the message.
-     */
     /** Azure's `error.code` when prompt + max_tokens exceed the model's window. */
-    private static function exceedsContext(string $body): bool
+    private static function exceedsContext(#[SensitiveParameter] string $body): bool
     {
         $code = json_decode($body, true)['error']['code'] ?? null;
 
         return $code === 'context_length_exceeded' || str_contains($body, 'context_length_exceeded');
     }
 
-    private function httpFailure(int $status, string $body, bool $streaming, int $rateLimitedAttempts, float $waited, int $latencyMs): RuntimeException
+    private function httpFailure(int $status, #[SensitiveParameter] string $body, bool $streaming, int $rateLimitedAttempts, float $waited, int $latencyMs): RuntimeException
+
 
     {
         Log::error('Mida Azure OpenAI error', [
             'status' => $status,
             'streaming' => $streaming,
+
             'rate_limited_attempts' => $rateLimitedAttempts,
             'waited_s' => round($waited, 1),
             'latency_ms' => $latencyMs,

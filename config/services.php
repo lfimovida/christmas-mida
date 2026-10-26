@@ -527,6 +527,13 @@ return [
         'auto_reply_enabled' => env('BANK_EMAIL_AUTO_REPLY_ENABLED', false),
     ],
 
+    // All three gates require an explicit decision before sending CC images to Azure.
+    'citizen_card' => [
+        'enabled' => env('CC_EXTRACTION_ENABLED', false),
+        'legal_approved' => env('CC_EXTRACTION_LEGAL_APPROVED', false),
+        'provider_approved' => env('CC_EXTRACTION_PROVIDER_APPROVED', false),
+    ],
+
     // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the
     // Mida Azure OpenAI deployment for extraction — no separate AI stack. Inert
     // until FINE_EXTRACTION_ENABLED is on AND Mida's Azure endpoint/key are set.
