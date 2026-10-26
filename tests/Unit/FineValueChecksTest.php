@@ -204,8 +204,8 @@ class FineValueChecksTest extends TestCase
         return [
             'spread lido como a TAN' => ['spread', 4.5, 'spread', 'Spread fora do habitual (0% a 4%)'],
             'TAN lida como o LTV' => ['tan', 80, 'euribor', 'TAN fora do habitual (0,3% a 8,5%)'],
-            'prazo em anos' => ['prazo_meses', 30, 'duracao', 'Prazo fora do habitual (60 meses a 480 meses)'],
-            'prazo acima de 40 anos' => ['prazo_meses', 600, 'duracao', 'Prazo fora do habitual (60 meses a 480 meses)'],
+            'prazo em anos' => ['prazo_meses', 30, 'duracao', 'Prazo fora do habitual (5 anos a 40 anos)'],
+            'prazo acima de 40 anos' => ['prazo_meses', 600, 'duracao', 'Prazo fora do habitual (5 anos a 40 anos)'],
             'montante em milhares' => ['montante_credito', 200, 'valorEmprestimo', 'Montante fora do habitual (10.000 € a 5.000.000 €)'],
             'prestação anual' => ['prestacao', 25000, 'prestacao', 'Prestação fora do habitual (50 € a 20.000 €)'],
         ];
@@ -219,6 +219,17 @@ class FineValueChecksTest extends TestCase
         $cell = $result['mapped'][$column];
         $this->assertSame(0.5, $cell['confidence']);
         $this->assertContains($reason, $cell['review']);
+    }
+
+    public function test_the_term_range_is_written_in_the_unit_the_row_shows(): void
+    {
+        // The review row is «Duração (anos)»: a 50-year term next to «60 a 480
+        // meses» read as too short. Value and range must share the unit.
+        $cell = self::normalize(self::consistentScenario(['prazo_meses' => ['value' => 600, 'confidence' => 1]]))['mapped']['duracao'];
+
+        $this->assertSame('50', $cell['value']);
+        $this->assertContains('Prazo fora do habitual (5 anos a 40 anos)', $cell['review']);
+        $this->assertStringNotContainsString('meses', implode(' ', $cell['review']));
     }
 
     public function test_a_fixed_rate_out_of_range_flags_the_rate_structure(): void

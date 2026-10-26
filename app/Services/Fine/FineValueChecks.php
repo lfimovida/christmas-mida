@@ -188,7 +188,10 @@ class FineValueChecks
     private function formatFor(string $field, float $n): string
     {
         return match ($field) {
-            'prazo_meses' => ((int) $n) . ' meses',
+            // The review row shows the term in years («Duração (anos)»), so the
+            // range is written in the same unit: «60 a 480 meses» next to «50»
+            // read as too short for a 50-year term.
+            'prazo_meses' => FineFieldMapper::formatYears($n) . ' anos',
             'montante_credito', 'prestacao' => number_format($n, 0, ',', '.') . ' €',
             default => FineFieldMapper::formatPercentPt($n),
         };
