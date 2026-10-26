@@ -5,6 +5,7 @@ namespace Database\Seeders;
 use App\Models\Role;
 use App\Support\Capabilities\CapabilityCatalogue;
 use App\Support\MidaAccess;
+use App\Support\MidaMeetingAccess;
 use App\Support\VisibilityScope;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Permission;
@@ -180,6 +181,8 @@ class CapabilitiesSeeder extends Seeder
         // verdade é Definições Gerais e nada pode ler esta capacidade.
         'mida.usar' => ['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer'],
         'mida.modo_deus' => ['CEO', 'SuperAdmin'],
+        'mida.reunioes' => ['CEO', 'SuperAdmin'],
+        'mida.reunioes_financeiro' => ['CEO', 'SuperAdmin'],
     ];
 
     /**
@@ -234,6 +237,7 @@ class CapabilitiesSeeder extends Seeder
 
         $grants = self::GRANTS;
         $grants['mida.usar'] = MidaAccess::visibleRoles();
+        $grants['mida.reunioes'] = MidaMeetingAccess::roles();
 
         $visibility = VisibilityScope::settings();
 
@@ -247,6 +251,8 @@ class CapabilitiesSeeder extends Seeder
             foreach ($revoke as $name) {
                 $role->revokePermissionTo($name);
             }
+            // Spatie clears this relation on revocation; strict DEV forbids a lazy reload.
+            $role->loadMissing('permissions');
             $role->givePermissionTo(array_values(array_diff($wanted, $held)));
 
             if (array_key_exists($role->name, self::ATTRIBUTES)) {

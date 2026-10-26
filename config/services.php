@@ -108,6 +108,8 @@ return [
     'mida_meet' => [
         'worker_url' => EnvDefault::get('MIDA_MEET_WORKER_URL', ''),
         'worker_token' => EnvDefault::get('MIDA_MEET_WORKER_TOKEN', ''),
+        // Local pilot: expose callbacks only, while the platform UI stays private.
+        'callback_origin' => EnvDefault::get('MIDA_MEET_CALLBACK_ORIGIN', ''),
         'timeout' => (int) EnvDefault::get('MIDA_MEET_WORKER_TIMEOUT', 15),
         // O POST de criação: o worker responde 202 enquanto a Recall cria o bot
         // (até ~5 min) e a plataforma repete; corre fora do pedido do ecrã.

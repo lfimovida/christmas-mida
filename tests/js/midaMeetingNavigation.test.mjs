@@ -30,7 +30,7 @@ test('CEO switches between existing direct routes with exactly one current view'
     }
 });
 
-test('SuperAdmin finance page has only Costs and no operational controls or meeting destination', () => {
+test('SuperAdmin finance page respects explicit server revocation of operational access', () => {
     globalThis.__meetingNavProps = { routeAccess: { midaMeetings: false, midaMeetingFinance: true } };
     const html = renderPage(Finance, { auth: { user: { ...auth.user, roles: ['SuperAdmin'] } }, finance: { from: '2026-10-01' } });
     assert.match(html, /aria-current="page"[^>]*>Custos<\/a>/);
