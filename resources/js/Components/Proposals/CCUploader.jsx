@@ -51,6 +51,7 @@ export default function CCUploader({
     titularName,
     titularType,
     titularIndex,
+    titularToken = null, // LF-100554 — who the page showed for this slot (insurance emission)
     onUploadSuccess,
     onRemove,
     existingFront = null,
@@ -183,6 +184,9 @@ export default function CCUploader({
                 });
             } else {
                 formData.append('titular_index', titularIndex);
+                if (titularToken) {
+                    formData.append('titular_token', titularToken);
+                }
                 const { settle, settleUnfinished } = trackVisit(reject);
                 router.post(route('proposal.upload-cc'), formData, {
                     forceFormData: true,
@@ -199,16 +203,16 @@ export default function CCUploader({
                         }
                         resolve();
                     },
-                    onError: () => {
+                    onError: (errors) => {
                         settle();
-                        handleToast({ message: errorMessage, type: 'error' });
+                        handleToast({ message: errors?.file || errorMessage, type: 'error' });
                         reject(new Error('upload failed'));
                     },
                     onFinish: settleUnfinished,
                 });
             }
         });
-    }, [titularType, titularIndex, proposalId, titularId, existingFront, existingBack, onUploadSuccess, documentType]);
+    }, [titularType, titularIndex, titularToken, proposalId, titularId, existingFront, existingBack, onUploadSuccess, documentType]);
 
     // Um aviso com «Tentar novamente» é persistente, e o sonner não vive dentro
     // da árvore React: sem isto, o aviso levantado na proposta A sobrevivia à

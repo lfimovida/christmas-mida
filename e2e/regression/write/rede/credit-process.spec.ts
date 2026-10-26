@@ -6,7 +6,7 @@ import { birthDateForAge, e2eEmail, e2eName, e2ePhone } from '../../../helpers/t
 
 // Processo de crédito criado pelo Consultor. O caminho real da rede comercial é
 // o assistente de emissão (/proposta/…), não o formulário /processos/criar
-// (ver o E2E-1 no fim). Sem limpeza: nenhum papel apaga um processo pela UI;
+// (que o Consultor não abre: regression/rede/process-hub.spec.ts). Sem limpeza: nenhum papel apaga um processo pela UI;
 // os processos ficam na staging, reconhecíveis pelo prefixo «E2E ».
 
 // PDF mínimo válido (uma página em branco) — o upload aceita pdf/jpg/jpeg/png.
