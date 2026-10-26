@@ -379,6 +379,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             }
             case 'trainee_registered':
                 return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
+            case 'simulator_rates_monthly_reminder':
+                return 'Rever os valores dos simuladores: a Euribor do Vida Habitação, o Imposto do Selo e a TAEG.';
             default: {
                 // Fallback: compose a description from the common payload
                 // fields instead of the generic "Nova notificação".
@@ -614,6 +616,16 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'trainee_registered':
                 router.visit(route('academy.schedule.index'));
                 break;
+
+            // LF-1409: only CEO/SuperAdmin can open the settings pages; for
+            // everyone else (Financial Director) the click stays here.
+            case 'simulator_rates_monthly_reminder': {
+                const roles = (auth?.user?.roles || []).map((r) => r?.name ?? r);
+                if (roles.includes('CEO') || roles.includes('SuperAdmin')) {
+                    router.visit(route('admin.credit-simulator-settings.index'));
+                }
+                break;
+            }
 
             case 'trainee_reproved':
                 if (data.trainee_user_id) {
