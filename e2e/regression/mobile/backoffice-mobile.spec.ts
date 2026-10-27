@@ -4,6 +4,7 @@ import { backofficeUrl } from '../../helpers/env';
 import { expectNoPageErrors } from '../../helpers/page-errors.helper';
 import { dismissHomepagePopups } from '../../helpers/homepage.helper';
 import { expectNoHorizontalScroll, fontSizePx, tapMobileAccountMenu } from '../../helpers/mobile.helper';
+import { accountMenuTrigger } from '../../fixtures/pages/account-menu.page';
 
 // Backoffice num telemóvel, como Consultor (staging).
 test.describe('telemóvel — backoffice do Consultor', () => {
@@ -49,9 +50,9 @@ test.describe('telemóvel — backoffice do Consultor', () => {
     expect(await fontSizePx(page, 'input[placeholder="Procura um título de recibo..."]')).toBeGreaterThanOrEqual(16);
   });
 
-  test.fail('E4 — o gatilho do menu da conta tem pelo menos 44×44 px', async ({ page }) => {
+  test('E4 — o gatilho do menu da conta tem pelo menos 44×44 px', async ({ page }) => {
     await gotoReady(page, backofficeUrl('/pagina-inicial'));
-    const box = await page.locator('header a[href$="/notificacoes"] + div').locator('visible=true').boundingBox();
+    const box = await accountMenuTrigger(page).boundingBox();
     expect(box!.width).toBeGreaterThanOrEqual(44);
     expect(box!.height).toBeGreaterThanOrEqual(44);
   });

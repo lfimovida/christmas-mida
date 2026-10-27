@@ -9,9 +9,8 @@ import { internalLinks } from '../../helpers/smoke.helper';
 test.describe('backoffice — problemas conhecidos (Consultor)', () => {
   test.use({ role: 'consultant' });
 
-  test.fail('D1 — uma recusa de permissão mostra a razão ao utilizador', async ({ page }) => {
-    // Hoje: redirecciona para /pagina-inicial com um flash de erro que
-    // nenhum layout desenha.
+  // D1 corrigido (LF-100369): o flash de erro da recusa é desenhado.
+  test('D1 — uma recusa de permissão mostra a razão ao utilizador', async ({ page }) => {
     await page.goto('/comissoes/gerar');
     await expect(page).toHaveURL(/\/pagina-inicial$/);
     await expect(page.getByRole('alert').or(page.locator('[data-sonner-toast]'))).toBeVisible();
@@ -24,14 +23,14 @@ test.describe('backoffice — problemas conhecidos (Consultor)', () => {
     }
   });
 
-  test.fail('G7 — o menu não oferece páginas «Em breve» (Calendário)', async ({ page }) => {
+  test('G7 — o menu não oferece páginas «Em breve» (Calendário)', async ({ page }) => {
     await gotoReady(page, '/pagina-inicial');
     const links = await internalLinks(page);
     expect(links).toContain('/leads');
     expect(links).not.toContain('/calendario');
   });
 
-  test.fail('G5 — o título da página inicial do backoffice não é «Homepage»', async ({ page }) => {
+  test('G5 — o título da página inicial do backoffice não é «Homepage»', async ({ page }) => {
     await gotoReady(page, '/pagina-inicial');
     await expect(page).toHaveTitle(/Grupo L&F/);
     await expect(page).not.toHaveTitle(/Homepage/);

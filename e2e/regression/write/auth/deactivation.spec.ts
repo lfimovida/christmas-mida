@@ -34,9 +34,9 @@ async function loginAsTarget(browser: Browser): Promise<{ ctx: BrowserContext; p
   return { ctx, page, login };
 }
 
-/** Secção da lista /equipa pelo título («Consultores», «Inativos»). */
+/** Secção da lista /equipa pelo título («Consultores», «Inativos»): um <section> com <h2> (TeamDisplay). */
 function staffSection(page: Page, title: string) {
-  return page.locator(`xpath=//span[normalize-space()="${title}"]/..`);
+  return page.locator('section').filter({ has: page.getByRole('heading', { level: 2, name: title, exact: true }) });
 }
 
 /** Cartão de uma pessoa numa secção (o nome é um span solto; sobe ao cartão). */
