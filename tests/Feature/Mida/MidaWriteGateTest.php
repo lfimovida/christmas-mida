@@ -162,6 +162,20 @@ class MidaWriteGateTest extends TestCase
         $this->assertSame([(int) $kept], $remaining, 'expired '.$expired.' and orphan '.$orphan.' must be gone');
     }
 
+    /** Francisco's review: actions created before the targets table get targets by backfill and are purged. */
+    public function test_a_legacy_action_without_targets_is_purged_after_the_upgrade(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('legacy-targets');
+        $this->provider()->willCallTool('add_process_note', $this->noteArgs($proposal, true))->willAnswer('PREVIEW');
+        app(MidaChatService::class)->send($chat, $user, 'Adiciona a nota.');
+        DB::table('mida_write_action_targets')->delete();
+
+        (require base_path('database/migrations/2026_10_27_130000_create_mida_write_action_targets_table.php'))->up();
+        app(MidaWriteGate::class)->purgeProcess($proposal->id);
+
+        $this->assertFalse(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->exists());
+    }
+
     private function fixture(string $tag): array
     {
         $user = $this->staff('CEO', $tag.'-gate@synthetic.test');

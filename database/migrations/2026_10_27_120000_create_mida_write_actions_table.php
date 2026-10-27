@@ -19,18 +19,6 @@ return new class extends Migration
         if (! Schema::hasTable('mida_write_actions')) {
             $this->createActions();
         }
-        if (! Schema::hasTable('mida_write_action_targets')) {
-            // Which processes/leads an action touches, indexed: a withdrawal
-            // deletes its actions by key instead of scanning JSON columns.
-            Schema::create('mida_write_action_targets', function (Blueprint $table) {
-                $table->engine = 'InnoDB';
-                $table->unsignedBigInteger('action_id');
-                $table->string('kind', 16);
-                $table->unsignedBigInteger('target_id');
-                $table->primary(['action_id', 'kind', 'target_id']);
-                $table->index(['kind', 'target_id']);
-            });
-        }
     }
 
     private function createActions(): void
@@ -73,7 +61,6 @@ return new class extends Migration
 
     public function down(): void
     {
-        Schema::dropIfExists('mida_write_action_targets');
         Schema::dropIfExists('mida_write_actions');
     }
 };

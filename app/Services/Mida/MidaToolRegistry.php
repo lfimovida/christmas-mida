@@ -613,6 +613,18 @@ class MidaToolRegistry
         return app(MidaFragmentStore::class)->withProcessLocks($processIds, function () use ($gate, $action, $name, $args, $user) {
             DB::beginTransaction();
             try {
+                // authorize() replayed the preview before these locks. Lock the
+                // record first (a platform update waits for us, or committed
+                // before us), then compare its current state with what the user
+                // saw: any change in between refuses the write (STALE).
+                $this->lockWriteRecord($name, $args);
+                $current = $this->execute($name, ['dry_run' => true] + $args, $user);
+                if (! ($current['ok'] ?? false)
+                    || ! hash_equals($action->preview_digest, (string) MidaWriteGate::keyed(app(MidaToolEvidence::class)->resultDigest($current)))) {
+                    DB::rollBack();
+
+                    return $this->fail(MidaWriteGate::STALE);
+                }
                 if (! $gate->consume($action)) {
                     DB::rollBack();
 
@@ -643,6 +655,20 @@ class MidaToolRegistry
 
             return $result;
         });
+    }
+
+    /** Row lock (FOR UPDATE) on the record a confirmed write changes, when it has one. */
+    private function lockWriteRecord(string $name, array $args): void
+    {
+        [$model, $id] = match (true) {
+            isset(self::PROCESS_ARGUMENT[$name]) => [Proposal::class, (int) ($args[self::PROCESS_ARGUMENT[$name]] ?? 0)],
+            isset(self::LEAD_ARGUMENT[$name]) => [\App\Models\Lead::class, (int) ($args['lead_id'] ?? 0)],
+            in_array($name, ['cancel_policy', 'reactivate_policy'], true) => [Policy::class, (int) ($args['policy_id'] ?? $args['id'] ?? 0)],
+            default => [null, 0],
+        };
+        if ($model !== null && $id > 0) {
+            DB::table((new $model)->getTable())->where('id', $id)->lockForUpdate()->first(['id']);
+        }
     }
 
     /** Record anchors for successful mutations; receipts never repeat a write. */

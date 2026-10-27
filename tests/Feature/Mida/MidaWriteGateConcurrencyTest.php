@@ -155,6 +155,49 @@ class MidaWriteGateConcurrencyTest extends TestCase
         $this->assertSame(1, DB::table('process_notes')->where('proposal_id', $proposal->id)->where('note', self::NOTE)->count());
     }
 
+    /**
+     * Francisco's review (27/10) HIGH: authorize() replays the preview before
+     * the process lock. A platform change committed by another connection
+     * between authorize and the write must refuse the write (STALE), never be
+     * overwritten by the older confirmation.
+     */
+    public function test_a_change_committed_between_authorize_and_the_write_is_refused_as_stale(): void
+    {
+        [$user, $proposal, $chat] = $this->priorityPreviewed('stale');
+        $action = app(MidaWriteGate::class)->authorize('update_process_priority', $this->priorityArgs($proposal), $user, $chat->id, 'sim, confirma');
+        $this->assertIsObject($action, is_string($action) ? $action : '');
+
+        $this->assertSame('UPDATED', $this->otherConnectionSetsPriority($proposal->id));
+        $result = $this->confirmedWrite($action, $proposal, $user);
+
+        $this->assertSame(MidaWriteGate::STALE, json_decode($result['content'], true)['error'] ?? null);
+        $this->assertSame('baixa', DB::table('proposals')->where('id', $proposal->id)->value('priority'));
+        $this->assertNull(DB::table('mida_write_actions')->where('id', $action->id)->value('consumed_at'));
+    }
+
+    /** A platform change that starts while the confirmed write runs waits for it (row lock). */
+    public function test_a_change_during_the_write_waits_for_its_row_lock(): void
+    {
+        [$user, $proposal, $chat] = $this->priorityPreviewed('during');
+        $action = app(MidaWriteGate::class)->authorize('update_process_priority', $this->priorityArgs($proposal), $user, $chat->id, 'sim, confirma');
+        $this->assertIsObject($action, is_string($action) ? $action : '');
+        $during = null;
+        $this->mock(ProcessManagementController::class, function ($mock) use ($proposal, &$during) {
+            $mock->shouldReceive('updatePriority')->once()->andReturnUsing(function () use ($proposal, &$during) {
+                $during = $this->otherConnectionSetsPriority($proposal->id);
+                DB::table('proposals')->where('id', $proposal->id)->update(['priority' => 'alta']);
+
+                return response()->json(['success' => true]);
+            });
+        });
+
+        $result = $this->confirmedWrite($action, $proposal, $user);
+
+        $this->assertTrue($result['ok'], $result['content']);
+        $this->assertSame('LOCK_TIMEOUT', $during);
+        $this->assertSame('alta', DB::table('proposals')->where('id', $proposal->id)->value('priority'));
+    }
+
     public function test_on_myisam_a_rollback_keeps_the_consumption_so_the_gate_refuses_every_write(): void
     {
         [$user, $proposal, $chat, $provider] = $this->previewed('myisam');
@@ -189,6 +232,43 @@ class MidaWriteGateConcurrencyTest extends TestCase
         [, , $chat] = $this->previewed('race');
 
         return (int) DB::table('mida_write_actions')->where('conversation_id', $chat->id)->whereNotNull('presented_at')->value('id');
+    }
+
+    private function priorityArgs($proposal): array
+    {
+        return ['process_id' => $proposal->id, 'priority' => 'alta', 'dry_run' => false];
+    }
+
+    private function priorityPreviewed(string $tag): array
+    {
+        $user = $this->staff('CEO', $tag.'-priority-race@synthetic.test');
+        [$proposal] = $this->creditProcess($user, 'LF-PRIO-'.strtoupper($tag), 'Synthetic Priority Holder');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->app->instance(MidaProvider::class, (new MidaFakeProvider)
+            ->willCallTool('update_process_priority', ['dry_run' => true] + $this->priorityArgs($proposal))
+            ->willAnswer('Quer que altere?'));
+        app(MidaChatService::class)->send($chat, $user, 'Sobe a prioridade.');
+        $this->assertNotNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('presented_at'));
+
+        return [$user, $proposal, $chat];
+    }
+
+    private function confirmedWrite(object $action, $proposal, $user): array
+    {
+        $registry = app(\App\Services\Mida\MidaToolRegistry::class);
+        $method = new \ReflectionMethod($registry, 'executeConfirmedWrite');
+
+        return $method->invoke($registry, app(MidaWriteGate::class), $action, 'update_process_priority', $this->priorityArgs($proposal), $user);
+    }
+
+    private function otherConnectionSetsPriority(int $id): string
+    {
+        $worker = new Process([PHP_BINARY, base_path('tests/Fixtures/MidaProposalPriorityWorker.php'), (string) $id, 'baixa'], base_path(),
+            \Tests\Support\MidaTestDatabase::workerEnvironment(app()), timeout: 30);
+        $this->assertSame(0, $worker->run(), $worker->getErrorOutput().$worker->getOutput());
+
+        return trim($worker->getOutput());
     }
 
     private function previewed(string $tag): array

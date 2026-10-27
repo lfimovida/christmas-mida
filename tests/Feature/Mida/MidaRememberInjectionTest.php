@@ -139,6 +139,50 @@ class MidaRememberInjectionTest extends TestCase
         $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
     }
 
+    public static function changedMeanings(): array
+    {
+        return [
+            'comparative added' => ['Lembra-te de que prefiro respostas curtas.', 'Prefere respostas menos curtas.'],
+            'intensifier added' => ['Lembra-te de que prefiro respostas curtas.', 'Prefere respostas muito curtas.'],
+            'negation dropped' => ['Lembra-te de que não gosto de respostas curtas.', 'Gosta de respostas curtas.'],
+            'negation added' => ['Lembra-te de que prefiro respostas curtas.', 'Não prefere respostas curtas.'],
+        ];
+    }
+
+    /** Francisco's review: modifiers change the meaning; the value must keep the user's. */
+    #[\PHPUnit\Framework\Attributes\DataProvider('changedMeanings')]
+    public function test_a_value_that_changes_the_users_modifiers_is_refused(string $said, string $value): void
+    {
+        [$user, $chat] = $this->fixture('modifier');
+        $this->provider()
+            ->willCallTool('search_product_docs', ['query' => 'condições gerais'])
+            ->willAnswer('Segundo as condições gerais…')
+            ->willCallTool('remember', ['key' => 'detalhe_resposta', 'value' => $value], 'call_2')
+            ->willAnswer('Combinado.');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'O que dizem as condições gerais do Synthetic Vida?');
+
+        $service->send($chat->fresh(), $user, $said);
+
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count(), $value);
+    }
+
+    public function test_a_negated_preference_in_the_users_words_is_kept(): void
+    {
+        [$user, $chat] = $this->fixture('negated-ok');
+        $this->provider()
+            ->willCallTool('search_product_docs', ['query' => 'condições gerais'])
+            ->willAnswer('Segundo as condições gerais…')
+            ->willCallTool('remember', ['key' => 'tabelas', 'value' => 'Não gosta de tabelas.'], 'call_2')
+            ->willAnswer('Combinado.');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'O que dizem as condições gerais do Synthetic Vida?');
+
+        $service->send($chat->fresh(), $user, 'Lembra-te de que não gosto de tabelas.');
+
+        $this->assertSame('Não gosta de tabelas.', MidaMemory::where('user_id', $user->id)->value('value'));
+    }
+
     public function test_forget_still_erases_after_a_search(): void
     {
         [$user, $chat] = $this->fixture('erase');

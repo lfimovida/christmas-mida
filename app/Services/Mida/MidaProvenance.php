@@ -141,9 +141,24 @@ final class MidaProvenance
         $exact = array_flip($said);
         $prefixes = array_flip(array_map(fn ($word) => substr($word, 0, 4), $said));
         $function = ['o', 'a', 'os', 'as', 'um', 'uma', 'e', 'de', 'do', 'da', 'dos', 'das', 'em', 'no', 'na', 'nos', 'nas',
-            'que', 'se', 'por', 'com', 'me', 'te', 'lhe', 'ser', 'para', 'quando', 'sempre', 'utilizador', 'prefere', 'pede',
-            'gosta', 'quer', 'deve', 'como', 'mais', 'menos', 'muito', 'pouco'];
-        foreach ($words((string) ($args['value'] ?? '')) as $word) {
+            'que', 'se', 'por', 'com', 'me', 'te', 'lhe', 'ser', 'para', 'quando', 'utilizador', 'prefere', 'pede',
+            'gosta', 'quer', 'deve', 'como'];
+        // Negations and comparatives change the meaning: the value must carry
+        // exactly the ones the user said (outside «não te esqueças»), no more,
+        // no fewer. «prefiro respostas curtas» never becomes «menos curtas».
+        $modifiers = ['nao', 'nunca', 'jamais', 'nem', 'sem', 'mais', 'menos', 'muito', 'pouco', 'demasiado', 'sempre'];
+        $count = static function (array $list) use ($modifiers): array {
+            $found = array_values(array_filter($list, fn ($word) => in_array($word, $modifiers, true)));
+            sort($found);
+
+            return $found;
+        };
+        $value = $words((string) ($args['value'] ?? ''));
+        $saidWithoutTrigger = $words(preg_replace('/n[ãa]o\s+te\s+esque\w*/iu', ' ', $userText));
+        if ($count($value) !== $count($saidWithoutTrigger)) {
+            return false;
+        }
+        foreach ($value as $word) {
             if (in_array($word, $function, true)) {
                 continue;
             }

@@ -64,6 +64,10 @@ final class MidaWriteGate
 
     public const SUPERSEDED = 'Esta ação não foi executada: deixou de estar pendente (o utilizador recusou-a, mudou de assunto ou foi substituída por uma pré-visualização mais recente). Só a execute se o utilizador a voltar a pedir: mostre uma nova pré-visualização e peça confirmação.';
 
+    public const STALE = 'Esta ação não foi executada: o registo foi alterado entretanto e já não está como na pré-visualização. Mostre uma nova pré-visualização e peça confirmação.';
+
+    public const NOT_VISIBLE = 'Esta ação não foi executada: a pré-visualização já não está visível para o utilizador. Mostre uma nova pré-visualização e peça confirmação.';
+
     public const UNAVAILABLE = 'Esta ação não está disponível neste momento: o registo de confirmações da Mida não está configurado. Use a respetiva área da plataforma.';
 
     /** Unambiguous characters for the short action reference. */
@@ -353,6 +357,18 @@ final class MidaWriteGate
         if (! ($replay['ok'] ?? false) || ! hash_equals($action->preview_digest, self::keyed(app(MidaToolEvidence::class)->resultDigest($replay)))) {
             return self::SOURCE_CHANGED;
         }
+        // The user must still see the block they confirm: a message now
+        // «Removido», purged or legacy confirms nothing, by «sim» or by reference.
+        $decoded = json_decode((string) ($replay['content'] ?? ''), true);
+        $block = self::block($tool, (string) $action->reference, is_array($decoded['preview'] ?? null) ? $decoded['preview'] : []);
+        try {
+            $visible = app(MidaFragmentStore::class)->rendered((int) $action->presented_message_id);
+        } catch (\RuntimeException) {
+            $visible = '';
+        }
+        if (! hash_equals((string) $action->block_hash, (string) self::keyed(hash('sha256', $block))) || ! str_contains($visible, $block)) {
+            return self::NOT_VISIBLE;
+        }
 
         return $action;
     }
@@ -481,12 +497,15 @@ final class MidaWriteGate
         if (DB::connection()->getDriverName() !== 'mysql') {
             return $this->available = $this->tableExists();
         }
-        $this->engine = (string) (DB::selectOne('select ENGINE as engine from information_schema.TABLES where TABLE_SCHEMA = database() and TABLE_NAME = ?', ['mida_write_actions'])->engine ?? '');
-        if ($this->engine !== '' && strcasecmp($this->engine, 'InnoDB') !== 0) {
-            Log::error('mida_write_actions is not InnoDB: Mida writes are refused.', ['engine' => $this->engine]);
+        $engines = DB::table('information_schema.TABLES')->whereRaw('TABLE_SCHEMA = database()')
+            ->whereIn('TABLE_NAME', ['mida_write_actions', 'mida_write_action_targets'])->pluck('ENGINE', 'TABLE_NAME');
+        $this->engine = (string) ($engines['mida_write_actions'] ?? '');
+        $innodb = $engines->count() === 2 && $engines->every(fn ($engine) => strcasecmp((string) $engine, 'InnoDB') === 0);
+        if ($engines->isNotEmpty() && ! $innodb) {
+            Log::error('Mida write-confirmation tables are missing or not InnoDB: Mida writes are refused.', ['engines' => $engines->all()]);
         }
 
-        return $this->available = strcasecmp($this->engine, 'InnoDB') === 0;
+        return $this->available = $innodb;
     }
 
     private function tableExists(): bool

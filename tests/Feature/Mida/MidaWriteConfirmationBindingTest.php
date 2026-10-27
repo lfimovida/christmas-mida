@@ -398,6 +398,31 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $this->assertNotNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('superseded_at'));
     }
 
+    /** Francisco's review: a block the user no longer sees confirms nothing, by «sim» or by reference. */
+    public function test_a_pending_action_whose_message_was_removed_cannot_be_confirmed(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('removed-later');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('Quer que adicione esta nota?')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('AFTER_YES')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_3')
+            ->willAnswer('AFTER_REFERENCE');
+        $service = app(MidaChatService::class);
+        $preview = $service->send($chat, $user, 'Adiciona a nota.');
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+        // The delivered answer is erased afterwards («Removido»).
+        DB::table('mida_message_fragments')->where('message_id', $preview->id)->update(['content' => null, 'state' => 'purged']);
+
+        $service->send($chat->fresh(), $user, 'sim');
+        $service->send($chat->fresh(), $user, 'confirmo '.$reference);
+
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 3, MidaWriteGate::NOT_VISIBLE);
+        $this->assertToolError($provider, 5, MidaWriteGate::NOT_VISIBLE);
+    }
+
     /** After a declined change, a fresh preview of the same field confirms normally (the stale one is dropped). */
     public function test_a_fresh_preview_after_a_declined_one_is_written_once(): void
     {
