@@ -234,6 +234,47 @@ class MidaFireworksProviderTest extends TestCase
         }
     }
 
+    public function test_the_fireworks_key_is_never_logged_nor_in_an_error(): void
+    {
+        $key = 'fw-SECRET-KEY-MARKER-761';
+        config()->set('services.mida.fireworks.api_key', $key);
+        config()->set('services.mida.fallback_model', '');
+        config()->set('services.mida.fallback_azure', true);
+        $logged = [];
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Log\Events\MessageLogged::class, function ($e) use (&$logged) {
+            $logged[] = $e->message.' '.json_encode($e->context);
+        });
+        $errors = [];
+        $attempt = function (callable $fake, ?object $provider = null) use (&$errors) {
+            Http::fake($fake);
+            try {
+                ($provider ?? $this->fireworks())->chat([['role' => 'user', 'content' => 'x']]);
+            } catch (\Throwable $e) {
+                $errors[] = $e->getMessage().' '.$e;
+            }
+        };
+
+        $attempt(fn () => Http::response(['error' => ['message' => 'down']], 503));
+        $attempt(fn () => Http::response(['error' => ['message' => 'slow']], 429));
+        $attempt(fn () => throw new ConnectionException('cURL error 28: timed out'));
+        $attempt(fn () => Http::response(['error' => ['message' => 'bad']], 400));
+        // The fallback chain logs who failed and who answered.
+        $attempt(fn (Request $r) => str_contains($r->url(), 'fireworks')
+            ? Http::response(['error' => ['message' => 'down']], 503)
+            : Http::response($this->ok()), MidaProviderFactory::make('fireworks'));
+
+        $this->assertNotEmpty($logged);
+        $this->assertNotEmpty($errors);
+        foreach (array_merge($logged, $errors) as $line) {
+            $this->assertStringNotContainsString($key, $line);
+        }
+        // The provider object itself, as a log context or a dump would show it
+        // (built as the factory builds it: the test's sleeper would drag the
+        // whole test case, config included, into the dump).
+        $this->assertStringNotContainsString($key, print_r(new FireworksProvider, true));
+        $this->assertStringNotContainsString($key, print_r(MidaProviderFactory::make('fireworks'), true));
+    }
+
     // -------------------------------------------------------- provider switch --
 
     public function test_default_and_unknown_values_stay_on_azure(): void
@@ -244,15 +285,18 @@ class MidaFireworksProviderTest extends TestCase
         $this->assertNotInstanceOf(FireworksProvider::class, MidaProviderFactory::make('fireworkz'));
     }
 
-    public function test_chat_binding_follows_mida_ai_provider(): void
+    public function test_chat_follows_mida_ai_provider_and_the_bare_contract_stays_on_azure(): void
     {
-        $provider = app(MidaProvider::class);
+        $provider = $this->innerProvider(app(\App\Services\Mida\MidaChatService::class));
         $this->assertInstanceOf(MidaFallbackProvider::class, $provider);
         $this->assertSame('fireworks', $provider->name());
         $this->assertSame(self::DEEPSEEK, $provider->model());
 
-        config()->set('services.mida.provider', 'azure');
+        // #761 review, H2: injecting the bare contract must not follow the chat.
         $this->assertSame(AzureOpenAIProvider::class, app(MidaProvider::class)::class);
+
+        config()->set('services.mida.provider', 'azure');
+        $this->assertSame(AzureOpenAIProvider::class, $this->innerProvider(app(\App\Services\Mida\MidaChatService::class))::class);
     }
 
     public function test_email_summaries_and_ticket_drafts_keep_their_own_switch(): void

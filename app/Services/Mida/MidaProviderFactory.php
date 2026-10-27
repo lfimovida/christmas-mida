@@ -3,38 +3,102 @@
 namespace App\Services\Mida;
 
 use App\Services\Mida\Contracts\MidaConfiguredProvider;
+use App\Services\Mida\Contracts\MidaProvider;
+use InvalidArgumentException;
 
 /**
- * LF-100059 — which AI provider answers each TEXT-ONLY feature.
+ * LF-100059 — which AI provider answers each AI consumer.
  *
- *  - chat           MIDA_AI_PROVIDER (legacy MIDA_PROVIDER), default azure
- *  - email_summary  MIDA_EMAIL_SUMMARY_PROVIDER, default azure
- *  - ticket_drafts  MIDA_TICKET_DRAFTS_PROVIDER, default azure
+ * Every class that talks to a model is listed in CONSUMERS with the feature
+ * whose switch it follows (MidaProviderConsumersTest and
+ * MidaProviderConsumerGuardTest hold it to that):
+ *
+ *  - chat           MIDA_AI_PROVIDER (legacy MIDA_PROVIDER), default azure.
+ *                   ONLY the Mida chat (MidaChatService).
+ *  - email_summary  MIDA_EMAIL_SUMMARY_PROVIDER, default azure: the email
+ *                   summaries and the per-process email summary.
+ *  - ticket_drafts  MIDA_TICKET_DRAFTS_PROVIDER, default azure.
+ *  - azure_only     no switch, always Azure: FINE extraction and report, CC
+ *                   OCR, the real-estate writers (CPCV clause, listing text),
+ *                   the embeddings and the live evals.
+ *
+ * The bare MidaProvider binding is Azure: a service that injects the contract
+ * without being declared here never follows the chat's switch.
  *
  * `fireworks` builds a MidaFallbackProvider: FIREWORKS_MODEL, then
  * FIREWORKS_FALLBACK_MODEL (if set and different), then Azure only when
- * MIDA_AI_FALLBACK_AZURE=true and Azure is configured. Anything else
- * (empty, `azure`, a typo) is Azure — the behaviour before this card.
+ * MIDA_AI_FALLBACK_AZURE=true and Azure is configured (after a provider
+ * failure, never after a missing key). Anything else (empty, `azure`, a typo)
+ * is Azure — the behaviour before this card. A missing key is an error on the
+ * provider that was chosen; it never moves the call to the other one.
  *
  * $options are AzureOpenAIProvider's named constructor arguments (maxTokens,
  * temperature, responseFormat…) and apply to every leg of the chain.
- *
- * Not here on purpose: FINE extraction, the FINE report, CC OCR and the
- * embeddings build AzureOpenAIProvider / MidaEmbedder directly.
  */
 final class MidaProviderFactory
 {
+    /** A feature with no switch: always Azure. */
+    public const AZURE_ONLY = 'azure_only';
+
+    /** feature => the config key of its switch (null = no switch, Azure). */
     public const FEATURES = [
         'chat' => 'services.mida.provider',
         'email_summary' => 'services.mida.email_summary_provider',
         'ticket_drafts' => 'services.mida.ticket_drafts_provider',
+        self::AZURE_ONLY => null,
+    ];
+
+    /**
+     * Every AI consumer => its feature. A new class that resolves a provider
+     * must be added here (MidaProviderConsumerGuardTest fails otherwise), and
+     * anything but `azure_only` needs a decision: client data leaves Azure.
+     *
+     * Real-estate writers are `azure_only`, not a switch of their own: the
+     * CPCV clause carries the deal (prices, conditions, the brief on the
+     * parties) and the listing text the house; a pinned Azure has no
+     * configuration path to a provider nobody checked, while a new env would
+     * be one more value to get wrong. Moving them is a code change + review.
+     */
+    public const CONSUMERS = [
+        \App\Services\Mida\MidaChatService::class => 'chat',
+        \App\Services\ProcessEmail\EmailAiSummarizer::class => 'email_summary',
+        \App\Services\ProcessEmail\ProcessEmailSummarizer::class => 'email_summary',
+        \App\Services\Tickets\MidaTicketSuggestionService::class => 'ticket_drafts',
+        \App\Services\RealEstateCpcvClauseWriter::class => self::AZURE_ONLY,
+        \App\Services\RealEstateListingTextWriter::class => self::AZURE_ONLY,
+        \App\Services\Fine\FineExtractionService::class => self::AZURE_ONLY,
+        \App\Services\Fine\FineReportWriter::class => self::AZURE_ONLY,
+        \App\Services\CitizenCard\CitizenCardExtractionService::class => self::AZURE_ONLY,
+        \App\Services\Mida\MidaEmbedder::class => self::AZURE_ONLY,
+        \App\Console\Commands\MidaEvalCommand::class => self::AZURE_ONLY,
     ];
 
     public static function forFeature(string $feature, array $options = []): MidaConfiguredProvider
     {
-        $key = self::FEATURES[$feature] ?? self::FEATURES['chat'];
+        if (! array_key_exists($feature, self::FEATURES)) {
+            throw new InvalidArgumentException("Unknown Mida AI feature [{$feature}].");
+        }
+        $key = self::FEATURES[$feature];
 
-        return self::make((string) config($key, 'azure'), $options);
+        return $key === null
+            ? new AzureOpenAIProvider(...$options)
+            : self::make((string) config($key, 'azure'), $options);
+    }
+
+    /**
+     * The provider for a declared consumer. A fake the tests bound to
+     * MidaProvider (anything that is not a real, configured provider) is kept
+     * as is; a real one is replaced by the consumer's feature.
+     */
+    public static function forConsumer(string $consumer, MidaProvider $injected, array $options = []): MidaProvider
+    {
+        if (! array_key_exists($consumer, self::CONSUMERS)) {
+            throw new InvalidArgumentException("{$consumer} is not a declared Mida AI consumer (MidaProviderFactory::CONSUMERS).");
+        }
+
+        return $injected instanceof MidaConfiguredProvider
+            ? self::forFeature(self::CONSUMERS[$consumer], $options)
+            : $injected;
     }
 
     public static function make(string $provider, array $options = []): MidaConfiguredProvider

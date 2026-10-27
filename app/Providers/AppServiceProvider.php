@@ -63,8 +63,9 @@ class AppServiceProvider extends ServiceProvider
                 ? new \App\Mail\BreakerMailManager($app)
                 : $manager);
 
-        // Mida AI agent: resolve the chat provider from config — Azure OpenAI
-        // or Fireworks (LF-100059, MIDA_AI_PROVIDER; see MidaProviderFactory).
+        // Mida AI agent. LF-100059 — the bare MidaProvider is Azure: each AI
+        // consumer picks its own provider in MidaProviderFactory::CONSUMERS,
+        // and only MidaChatService follows MIDA_AI_PROVIDER (#761 review, H2).
         // Nested lifecycle calls share lock ordering and erasure ownership for
         // this request/job, without retaining user state across requests.
         $this->app->scoped(\App\Services\Mida\MidaFragmentStore::class);
@@ -75,7 +76,7 @@ class AppServiceProvider extends ServiceProvider
         });
         $this->app->bind(
             \App\Services\Mida\Contracts\MidaProvider::class,
-            fn () => \App\Services\Mida\MidaProviderFactory::forFeature('chat')
+            fn () => \App\Services\Mida\MidaProviderFactory::forFeature(\App\Services\Mida\MidaProviderFactory::AZURE_ONLY)
         );
 
         // Ticket decisions require JSON, with no fallback request or automatic retry.
@@ -83,15 +84,13 @@ class AppServiceProvider extends ServiceProvider
             $provider = $app->make(\App\Services\Mida\Contracts\MidaProvider::class);
             // LF-100059 — the real provider is chosen by MIDA_TICKET_DRAFTS_PROVIDER,
             // not by the chat's; a fake bound by a test is kept as is.
-            $provider = $provider instanceof \App\Services\Mida\Contracts\MidaConfiguredProvider
-                ? \App\Services\Mida\MidaProviderFactory::forFeature('ticket_drafts', [
-                    'maxTokens' => min(700, (int) config('services.mida.max_tokens', 700)),
-                    'rateLimitBudgetSeconds' => 0,
-                    'rateLimitMaxAttempts' => 1,
-                    'responseFormat' => ['type' => 'json_object'],
-                    'responseFormatFallback' => false,
-                ])
-                : $provider;
+            $provider = \App\Services\Mida\MidaProviderFactory::forConsumer(\App\Services\Tickets\MidaTicketSuggestionService::class, $provider, [
+                'maxTokens' => min(700, (int) config('services.mida.max_tokens', 700)),
+                'rateLimitBudgetSeconds' => 0,
+                'rateLimitMaxAttempts' => 1,
+                'responseFormat' => ['type' => 'json_object'],
+                'responseFormatFallback' => false,
+            ]);
 
             return new \App\Services\Tickets\MidaTicketSuggestionService(
                 $app->make(\App\Services\Mida\MidaManualService::class), $provider,

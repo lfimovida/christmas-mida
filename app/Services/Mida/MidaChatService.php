@@ -30,12 +30,20 @@ class MidaChatService
 {
     private const EMAIL_CONTEXT_NOTICE = 'Contexto limitado aos emails disponíveis; pode conter prévias ou texto truncado. Anexos não analisados. Pendências são possíveis inferências, não o estado oficial do processo. Consulta de fontes locais, sem confirmação da sincronização ou do estado atual da caixa externa.';
 
+    private readonly MidaProvider $provider;
+
+    /**
+     * LF-100059 — the only consumer that follows MIDA_AI_PROVIDER (the bare
+     * MidaProvider binding is Azure). A fake bound by a test is kept.
+     */
     public function __construct(
-        private readonly MidaProvider $provider,
+        MidaProvider $provider,
         private readonly MidaToolRegistry $tools,
         private readonly MidaMemoryService $memory,
         private readonly MidaErrorReporter $reporter,
-    ) {}
+    ) {
+        $this->provider = MidaProviderFactory::forConsumer(self::class, $provider);
+    }
 
     public function send(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText): MidaMessage
     {

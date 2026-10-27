@@ -37,9 +37,7 @@ class EmailAiSummarizer
         // pending lease and leave two provider calls active after a retry.
         // LF-100059 — the real provider is chosen by MIDA_EMAIL_SUMMARY_PROVIDER
         // (default azure), never by the chat's; a fake bound by a test is kept.
-        $this->provider = $provider instanceof MidaConfiguredProvider
-            ? MidaProviderFactory::forFeature('email_summary', ['maxTokens' => 700, 'rateLimitBudgetSeconds' => 30, 'temperature' => 0, 'requestTimeoutSeconds' => 30])
-            : $provider;
+        $this->provider = MidaProviderFactory::forConsumer(self::class, $provider, ['maxTokens' => 700, 'rateLimitBudgetSeconds' => 30, 'temperature' => 0, 'requestTimeoutSeconds' => 30]);
     }
 
     public function request(User $user, array $criteria, bool $regenerate = false): EmailAiSummary
