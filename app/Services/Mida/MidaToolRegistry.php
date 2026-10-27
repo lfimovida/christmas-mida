@@ -438,6 +438,9 @@ class MidaToolRegistry
             // MidaController enforces MidaAccess; no private business page is needed.
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
+            // LF-1163: the public credit simulator's own IMT + Selo formula (open to
+            // everyone); it reads no process, client or business data.
+            $name === 'calculate_deed_taxes' => true,
             default => false,
         };
 
