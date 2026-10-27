@@ -662,7 +662,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider
         return [
             'content' => $message['content'] ?? null,
             'tool_calls' => $toolCalls,
-            'finish_reason' => $choice['finish_reason'] ?? 'stop',
+            'finish_reason' => $choice['finish_reason'] ?? '',
             'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? 0),
             'completion_tokens' => (int) ($usage['completion_tokens'] ?? 0),
             'total_tokens' => (int) ($usage['total_tokens'] ?? 0),
