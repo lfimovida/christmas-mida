@@ -82,6 +82,42 @@ class MidaWriteGateConcurrencyTest extends TestCase
         $this->assertFalse($gate->consume((object) ['id' => $id]));
     }
 
+    /** Review 27/10 M2: a withdrawal purge never waits on another process's confirmed write. */
+    public function test_the_withdrawal_purge_does_not_wait_on_a_write_of_another_process(): void
+    {
+        [, $other, $otherChat] = $this->previewed('busy');
+        [, $withdrawn, $withdrawnChat] = $this->previewed('withdrawn');
+        $busy = (int) DB::table('mida_write_actions')->where('conversation_id', $otherChat->id)->value('id');
+        $worker = new Process([PHP_BINARY, base_path('tests/Fixtures/MidaWriteGateConsumeWorker.php'), (string) $busy, '4'], base_path(),
+            \Tests\Support\MidaTestDatabase::workerEnvironment(app()), timeout: 30);
+        $worker->start();
+        $deadline = microtime(true) + 20;
+        while (! str_contains($worker->getOutput(), 'HOLDING') && $worker->isRunning() && microtime(true) < $deadline) {
+            usleep(50_000);
+        }
+        $this->assertStringContainsString('HOLDING', $worker->getOutput(), $worker->getErrorOutput());
+
+        DB::statement('SET SESSION innodb_lock_wait_timeout = 1');
+        DB::beginTransaction();
+        try {
+            $started = microtime(true);
+            $deleted = app(MidaWriteGate::class)->purgeProcess($withdrawn->id);
+            $elapsed = microtime(true) - $started;
+            DB::commit();
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            throw $e;
+        } finally {
+            $worker->wait();
+        }
+
+        $this->assertSame(1, $deleted);
+        $this->assertLessThan(0.9, $elapsed);
+        $this->assertFalse(DB::table('mida_write_actions')->where('conversation_id', $withdrawnChat->id)->exists());
+        $this->assertNotNull(DB::table('mida_write_actions')->where('id', $busy)->value('consumed_at'));
+        $this->assertNotSame($other->id, $withdrawn->id);
+    }
+
     public function test_a_rolled_back_write_releases_the_preview_to_the_next_confirm(): void
     {
         $id = $this->presentedAction();

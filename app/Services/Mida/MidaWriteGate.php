@@ -118,6 +118,16 @@ final class MidaWriteGate
     }
 
     /**
+     * Digests of client-derived content (previews, blocks, post-write state)
+     * are stored keyed with the APP_KEY, like the arguments: a plain SHA-256
+     * of a short note or a process number is guessable.
+     */
+    public static function keyed(?string $digest): ?string
+    {
+        return $digest === null ? null : hash_hmac('sha256', 'mida-write-action:'.$digest, (string) config('app.key'));
+    }
+
+    /**
      * Record a successful preview.
      *
      * @return array{id: int, reference: string, block: string}|null null when the result is not a preview
@@ -138,11 +148,11 @@ final class MidaWriteGate
             'conversation_id' => $conversationId,
             'tool' => $tool,
             'args_hash' => self::argumentsHash($tool, $args),
-            'preview_digest' => app(MidaToolEvidence::class)->resultDigest($result),
+            'preview_digest' => self::keyed(app(MidaToolEvidence::class)->resultDigest($result)),
             'process_ids' => json_encode(array_values(array_map('intval', array_keys($result['process_versions'] ?? [])))),
             'lead_ids' => json_encode(self::leadIds($tool, $args, $decoded)),
             'reference' => $reference,
-            'block_hash' => hash('sha256', $block),
+            'block_hash' => self::keyed(hash('sha256', $block)),
             'expires_at' => now()->addMinutes(self::TTL_MINUTES),
             'created_at' => now(),
             'updated_at' => now(),
@@ -194,11 +204,12 @@ final class MidaWriteGate
             $action = DB::table('mida_write_actions')->where('id', (int) $id)
                 ->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
                 ->whereNull('presented_at')->whereNull('consumed_at')->first();
-            if (! $action || ! hash_equals((string) $action->block_hash, hash('sha256', $block))) {
+            if (! $action || ! hash_equals((string) $action->block_hash, self::keyed(hash('sha256', $block)))) {
                 continue;
             }
             DB::table('mida_write_actions')->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
                 ->where('tool', $action->tool)->whereNotNull('presented_at')->whereNull('consumed_at')->whereNull('superseded_at')
+                ->where('presented_message_id', '<', $messageId)
                 ->update(['superseded_at' => now(), 'updated_at' => now()]);
             DB::table('mida_write_actions')->where('id', $action->id)
                 ->update(['presented_at' => now(), 'presented_message_id' => $messageId, 'updated_at' => now()]);
@@ -281,7 +292,7 @@ final class MidaWriteGate
         }
         // Access, consent and the state the user saw are all in the preview.
         $replay = app(MidaToolRegistry::class)->execute($tool, ['dry_run' => true] + $args, $user);
-        if (! ($replay['ok'] ?? false) || ! hash_equals($action->preview_digest, app(MidaToolEvidence::class)->resultDigest($replay))) {
+        if (! ($replay['ok'] ?? false) || ! hash_equals($action->preview_digest, self::keyed(app(MidaToolEvidence::class)->resultDigest($replay)))) {
             return self::SOURCE_CHANGED;
         }
 
@@ -324,11 +335,61 @@ final class MidaWriteGate
         return $ids;
     }
 
+    /**
+     * Withdrawal: delete this process's actions. The ids are read first with a
+     * plain (non-locking) read and deleted by primary key, so the purge never
+     * scans or waits on other processes' rows. A confirmed write on this
+     * process holds its process lock before the row lock (lock order), so the
+     * purge, which holds the same process lock, never meets it half-way.
+     */
+    public function purgeProcess(int $processId): int
+    {
+        if (! Schema::hasTable('mida_write_actions')) {
+            return 0;
+        }
+        $ids = DB::table('mida_write_actions')->get(['id', 'process_ids'])
+            ->filter(fn ($row) => in_array($processId, array_map('intval', json_decode($row->process_ids, true) ?: []), true))
+            ->pluck('id')->all();
+
+        return $ids === [] ? 0 : DB::table('mida_write_actions')->whereIn('id', $ids)->delete();
+    }
+
+    /** Lead withdrawal: nothing may be confirmed for these leads any more. */
+    public function purgeLeads(array $leadIds): int
+    {
+        $leadIds = array_map('intval', $leadIds);
+        if ($leadIds === [] || ! Schema::hasTable('mida_write_actions')) {
+            return 0;
+        }
+        $ids = DB::table('mida_write_actions')->where('lead_ids', '!=', '[]')->get(['id', 'lead_ids'])
+            ->filter(fn ($row) => array_intersect(array_map('intval', json_decode($row->lead_ids, true) ?: []), $leadIds) !== [])
+            ->pluck('id')->all();
+
+        return $ids === [] ? 0 : DB::table('mida_write_actions')->whereIn('id', $ids)->delete();
+    }
+
+    /**
+     * Scheduled retention (mida:prune-write-actions): unconsumed previews one
+     * day after expiry, and rows whose conversation or user is gone (a user
+     * hard delete cascades conversations without the model event). Consumed
+     * rows live as long as their conversation: they keep its history valid.
+     */
+    public function prune(): int
+    {
+        if (! Schema::hasTable('mida_write_actions')) {
+            return 0;
+        }
+        $deleted = DB::table('mida_write_actions')->whereNull('consumed_at')->where('expires_at', '<', now()->subDay())->delete();
+        $deleted += DB::table('mida_write_actions')->whereNotIn('conversation_id', DB::table('mida_conversations')->select('id'))->delete();
+
+        return $deleted + DB::table('mida_write_actions')->whereNotIn('user_id', DB::table('users')->select('id'))->delete();
+    }
+
     /** What the source looks like after the write, for the consumed preview receipt. */
     public function recordConsumedState(object $action, ?string $digest, ?string $record): void
     {
         DB::table('mida_write_actions')->where('id', $action->id)->whereNotNull('consumed_at')
-            ->update(['consumed_digest' => $digest, 'consumed_record' => $record, 'updated_at' => now()]);
+            ->update(['consumed_digest' => self::keyed($digest), 'consumed_record' => self::keyed($record), 'updated_at' => now()]);
     }
 
     /** A preview receipt whose own confirmed write changed the source it showed. */

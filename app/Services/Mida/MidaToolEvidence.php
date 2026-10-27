@@ -396,7 +396,7 @@ final class MidaToolEvidence
         }
         $current = $this->currentDigest($payload, $user);
         if (! hash_equals($payload['digest'], $current)
-            && ! ($consumed && is_string($consumed->consumed_digest) && hash_equals($consumed->consumed_digest, $current))) {
+            && ! ($consumed && is_string($consumed->consumed_digest) && hash_equals($consumed->consumed_digest, MidaWriteGate::keyed($current)))) {
             return false;
         }
         if (empty($payload['record'])) {
@@ -405,7 +405,7 @@ final class MidaToolEvidence
         $record = $registry->evidenceRecordDigest($payload['record'], $user);
 
         return $record !== null && (hash_equals($payload['record']['digest'], $record)
-            || ($consumed && is_string($consumed->consumed_record) && hash_equals($consumed->consumed_record, $record)));
+            || ($consumed && is_string($consumed->consumed_record) && hash_equals($consumed->consumed_record, MidaWriteGate::keyed($record))));
     }
 
     /** The comparable form of a tool result (ok + decoded content). */

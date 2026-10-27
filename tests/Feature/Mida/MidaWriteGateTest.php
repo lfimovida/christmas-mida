@@ -118,7 +118,7 @@ class MidaWriteGateTest extends TestCase
         $this->assertToolResult($provider, 6, MidaWriteGate::ALREADY_USED);
     }
 
-    public function test_a_concurrent_consumer_cannot_consume_the_same_preview(): void
+    public function test_a_preview_can_be_consumed_only_once(): void
     {
         [$user, $proposal, $chat] = $this->fixture('atomic');
         $this->provider()->willCallTool('add_process_note', $this->noteArgs($proposal, true))->willAnswer('PREVIEW');
@@ -143,6 +143,23 @@ class MidaWriteGateTest extends TestCase
 
         $chat->delete();
         $this->assertSame(0, DB::table('mida_write_actions')->count());
+    }
+
+    public function test_the_scheduled_prune_deletes_expired_previews_and_orphans_only(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('prune');
+        $this->provider()->willCallTool('add_process_note', $this->noteArgs($proposal, true))->willAnswer('PREVIEW');
+        app(MidaChatService::class)->send($chat, $user, 'Adiciona a nota.');
+        $kept = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('id');
+        $base = (array) DB::table('mida_write_actions')->where('id', $kept)->first();
+        unset($base['id']);
+        $expired = DB::table('mida_write_actions')->insertGetId(['expires_at' => now()->subDays(2)] + $base);
+        $orphan = DB::table('mida_write_actions')->insertGetId(['conversation_id' => $chat->id + 1000] + $base);
+
+        $this->artisan('mida:prune-write-actions')->assertSuccessful();
+
+        $remaining = DB::table('mida_write_actions')->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $this->assertSame([(int) $kept], $remaining, 'expired '.$expired.' and orphan '.$orphan.' must be gone');
     }
 
     private function fixture(string $tag): array

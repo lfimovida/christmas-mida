@@ -608,35 +608,41 @@ class MidaToolRegistry
      */
     private function executeConfirmedWrite(MidaWriteGate $gate, object $action, string $name, #[\SensitiveParameter] array $args, User $user): array
     {
-        DB::beginTransaction();
-        try {
-            if (! $gate->consume($action)) {
+        $processIds = array_map('intval', json_decode($action->process_ids, true) ?: []);
+
+        return app(MidaFragmentStore::class)->withProcessLocks($processIds, function () use ($gate, $action, $name, $args, $user) {
+            DB::beginTransaction();
+            try {
+                if (! $gate->consume($action)) {
+                    DB::rollBack();
+
+                    return $this->fail(MidaWriteGate::ALREADY_USED);
+                }
+                $result = $this->execute($name, $args, $user);
+                if (! ($result['ok'] ?? false)) {
+                    DB::rollBack();
+
+                    return $result;
+                }
+                // The consumed preview in the history stays valid for this new
+                // state only: any later change of the source still invalidates
+                // it. Recorded in the write's transaction, so no reader ever
+                // sees the write without it. A replay that now fails (a create
+                // finds its own record) is recorded as that exact state.
+                $previewArgs = ['dry_run' => true] + $args;
+                $replay = $this->execute($name, $previewArgs, $user);
+                $decoded = json_decode((string) ($replay['content'] ?? ''), true);
+                $gate->recordConsumedState($action, app(MidaToolEvidence::class)->resultDigest($replay),
+                    $this->evidenceRecord($name, $previewArgs, is_array($decoded) ? $decoded : [], $user)['digest'] ?? null);
+                DB::commit();
+            } catch (\Throwable $e) {
                 DB::rollBack();
-
-                return $this->fail(MidaWriteGate::ALREADY_USED);
+                throw $e;
             }
-            $result = $this->execute($name, $args, $user);
-            if (! ($result['ok'] ?? false)) {
-                DB::rollBack();
+            $result['superseded_action_ids'] = $gate->supersedeSiblings($action);
 
-                return $result;
-            }
-            DB::commit();
-        } catch (\Throwable $e) {
-            DB::rollBack();
-            throw $e;
-        }
-        $result['superseded_action_ids'] = $gate->supersedeSiblings($action);
-        // The consumed preview in the history stays valid for this new state
-        // only: any later change of the source still invalidates it.
-        $previewArgs = ['dry_run' => true] + $args;
-        $replay = $this->execute($name, $previewArgs, $user);
-        $decoded = json_decode((string) ($replay['content'] ?? ''), true);
-        $gate->recordConsumedState($action,
-            ($replay['ok'] ?? false) ? app(MidaToolEvidence::class)->resultDigest($replay) : null,
-            $this->evidenceRecord($name, $previewArgs, is_array($decoded) ? $decoded : [], $user)['digest'] ?? null);
-
-        return $result;
+            return $result;
+        });
     }
 
     /** Record anchors for successful mutations; receipts never repeat a write. */

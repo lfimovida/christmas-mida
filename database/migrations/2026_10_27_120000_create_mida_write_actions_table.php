@@ -29,7 +29,7 @@ return new class extends Migration
             $table->string('tool', 64);
             // HMAC-SHA256 (APP_KEY) of the tool and its canonical arguments.
             $table->char('args_hash', 64);
-            // SHA-256 of the preview the user saw; the confirm replays it.
+            // Keyed HMAC of the preview the user saw; the confirm replays it.
             $table->char('preview_digest', 64);
             $table->json('process_ids');
             $table->json('lead_ids');
@@ -37,7 +37,7 @@ return new class extends Migration
             // user's confirmation names it (or there is exactly one pending).
             $table->string('reference', 8)->nullable();
             $table->unsignedBigInteger('presented_message_id')->nullable();
-            // SHA-256 of the server-rendered action block; presented only when
+            // Keyed HMAC of the server-rendered action block; presented only when
             // the delivered answer contains it.
             $table->char('block_hash', 64)->nullable();
             $table->timestamp('presented_at')->nullable();

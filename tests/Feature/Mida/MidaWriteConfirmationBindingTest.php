@@ -74,6 +74,8 @@ class MidaWriteConfirmationBindingTest extends TestCase
 
         $service->send($chat->fresh(), $user, 'sim, confirma');
         $this->assertSame(1, $this->notes($proposal, self::NOTE));
+        // Review 27/10 M3: the post-write state is recorded with the write.
+        $this->assertNotNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('consumed_digest'));
     }
 
     public function test_an_action_whose_block_was_omitted_or_truncated_is_not_presented(): void
@@ -163,6 +165,62 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $this->assertNotNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->where('tool', 'add_process_note')->value('superseded_at'));
     }
 
+    /** Review 27/10 H1: a second preview the answer does not mention is not written by «sim». */
+    public function test_a_hidden_extra_preview_in_the_same_turn_is_not_written_by_a_bare_yes(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('hidden');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willCallTool('add_process_note', $this->note($proposal, self::OTHER, true), 'call_2')
+            ->willAnswer('Quer que adicione a nota '.self::NOTE.'?')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_3')
+            ->willCallTool('add_process_note', $this->note($proposal, self::OTHER, false), 'call_4')
+            ->willAnswer('AFTER');
+        $service = app(MidaChatService::class);
+        $preview = $service->send($chat, $user, 'Adiciona a nota.');
+        // The server shows both actions, so nothing stays hidden.
+        $this->assertStringContainsString(self::OTHER, app(MidaFragmentStore::class)->rendered($preview->id));
+
+        $service->send($chat->fresh(), $user, 'sim');
+
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertSame(0, $this->notes($proposal, self::OTHER));
+        $this->assertToolError($provider, 4, MidaWriteGate::AMBIGUOUS);
+        $this->assertToolError($provider, 5, MidaWriteGate::AMBIGUOUS);
+    }
+
+    /** Review 27/10 H1: a rejected preview stays rejected once a new one is presented. */
+    public function test_a_rejected_preview_is_not_written_after_the_replacement_is_confirmed(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('rejected');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('PREVIEW_A')
+            ->willCallTool('add_process_note', $this->note($proposal, self::OTHER, true), 'call_2')
+            ->willAnswer('PREVIEW_B')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_3')
+            ->willAnswer('AFTER');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota A.');
+        $service->send($chat->fresh(), $user, 'Não, muda para B');
+        $service->send($chat->fresh(), $user, 'sim, confirma');
+
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 5, MidaWriteGate::CHANGED_ARGUMENTS);
+    }
+
+    public function test_client_derived_digests_are_keyed(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('keyed');
+        $result = $this->previewResult($proposal, self::NOTE);
+        $issued = app(MidaWriteGate::class)->issue('add_process_note', $this->note($proposal, self::NOTE, true), $result, $user, $chat->id);
+        $row = DB::table('mida_write_actions')->where('id', $issued['id'])->first();
+
+        $this->assertNotSame(hash('sha256', $issued['block']), $row->block_hash);
+        $this->assertNotSame(app(\App\Services\Mida\MidaToolEvidence::class)->resultDigest($result), $row->preview_digest);
+        $this->assertSame(MidaWriteGate::keyed(hash('sha256', $issued['block'])), $row->block_hash);
+    }
+
     // ------------------------------------------- 2. unambiguous confirmation --
 
     public static function refusedConfirmations(): array
@@ -183,6 +241,8 @@ class MidaWriteConfirmationBindingTest extends TestCase
             'other content' => ['sim, mas com outro texto na nota'],
             'question' => ['ok?'],
             'never' => ['nunca'],
+            'thanks but do not save' => ['Ok, obrigado, não grave nada.'],
+            'question about it' => ['Sim? o que faz isto?'],
         ];
     }
 

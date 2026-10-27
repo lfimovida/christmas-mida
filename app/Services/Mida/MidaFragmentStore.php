@@ -823,11 +823,18 @@ final class MidaFragmentStore
                 }
                 // Pending and consumed write confirmations of this process: only
                 // hashes and ids, but nothing may be confirmed after a withdrawal.
-                if (\Illuminate\Support\Facades\Schema::hasTable('mida_write_actions')) {
-                    DB::table('mida_write_actions')->whereJsonContains('process_ids', $processId)->delete();
-                }
+                app(MidaWriteGate::class)->purgeProcess($processId);
             }, [], array_values(array_unique($affectedUserIds)));
         }, [$processId]);
+    }
+
+    /**
+     * Run a confirmed write under its process locks, taken before any row lock
+     * (the documented order), so it never cross-waits with a withdrawal purge.
+     */
+    public function withProcessLocks(array $processIds, callable $callback): mixed
+    {
+        return $this->locked($callback, $processIds);
     }
 
     public function current(int $processId, int $version, #[SensitiveParameter] User $user): bool
@@ -1004,6 +1011,8 @@ final class MidaFragmentStore
     /** Erase lead-derived bytes even when the lead acquired a process later. */
     public function purgeLeadEvidence(array $messageIds, array $leadIds): void
     {
+        // Nothing may be confirmed for a withdrawn lead, with or without messages.
+        app(MidaWriteGate::class)->purgeLeads($leadIds);
         if ($messageIds === [] || $leadIds === []) {
             return;
         }

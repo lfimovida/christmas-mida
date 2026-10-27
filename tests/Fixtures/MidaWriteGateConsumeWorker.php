@@ -39,6 +39,13 @@ $db->statement('SET SESSION innodb_lock_wait_timeout = 1');
 $db->beginTransaction();
 try {
     $consumed = $app->make(App\Services\Mida\MidaWriteGate::class)->consume((object) ['id' => $id]);
+    // Optional: keep the row lock, like a confirmed write still running.
+    $hold = (int) ($argv[2] ?? 0);
+    if ($hold > 0 && $consumed) {
+        echo "HOLDING\n";
+        flush();
+        sleep(min($hold, 10));
+    }
     $db->commit();
     echo $consumed ? "CONSUMED\n" : "ALREADY_USED\n";
 } catch (Illuminate\Database\QueryException $e) {
