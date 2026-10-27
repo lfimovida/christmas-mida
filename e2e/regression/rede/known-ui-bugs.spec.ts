@@ -1,6 +1,7 @@
 import { test, expect } from '../../fixtures/test';
 import { gotoReady } from '../../helpers/wait.helper';
 import { internalLinks } from '../../helpers/smoke.helper';
+import { dismissHomepagePopups } from '../../helpers/homepage.helper';
 
 // Problemas do backoffice registados na auditoria de UI LF-100369
 // (KNOWN-BUGS.md). Cada um é um `test.fail`: corre sempre e PASSA enquanto o
@@ -16,9 +17,12 @@ test.describe('backoffice — problemas conhecidos (Consultor)', () => {
     await expect(page.getByRole('alert').or(page.locator('[data-sonner-toast]'))).toBeVisible();
   });
 
-  test.fail('F1 — cada página do backoffice tem exactamente um <h1>', async ({ page }) => {
+  test('F1 — cada página do backoffice tem exactamente um <h1>', async ({ page }) => {
     for (const path of ['/pagina-inicial', '/leads', '/processos', '/comissoes']) {
       await gotoReady(page, path);
+      // Um pop-up aberto (aria-modal) tira o resto da página da árvore de
+      // acessibilidade: o <h1> «Página inicial» deixava de contar.
+      if (path === '/pagina-inicial') await dismissHomepagePopups(page);
       await expect(page.getByRole('heading', { level: 1 }), path).toHaveCount(1);
     }
   });

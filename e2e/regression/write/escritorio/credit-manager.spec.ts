@@ -38,12 +38,18 @@ const phone = e2ePhone();
 /** /processos/detalhe/<id> do processo criado no 1.º teste. */
 let detailPath = '';
 
-/** O cartão (mobile e desktop desenham ambos; só um está visível) com este título. */
+/**
+ * O cartão (mobile e desktop desenham ambos; só um está visível) com este
+ * título. Desde o LF-100369 (paleta única, separadores) os cartões são
+ * `bg-white rounded-2xl … shadow-sm` e o da etapa tem um <h2>, os
+ * intervenientes um <h3>: o nível não conta, o cartão é o primeiro antepassado
+ * branco arredondado.
+ */
 function card(page: Page, title: string): Locator {
   return page
-    .getByRole('heading', { level: 3, name: title, exact: true })
+    .getByRole('heading', { name: title, exact: true })
     .locator('visible=true')
-    .locator('xpath=ancestor::div[contains(@class,"shadow-below")][1]');
+    .locator('xpath=ancestor::div[contains(@class,"rounded-2xl") and contains(@class,"bg-white")][1]');
 }
 
 /** A caixa (sr-only, com nome) de uma etapa no cartão «Em que etapa se encontra o processo?». */
