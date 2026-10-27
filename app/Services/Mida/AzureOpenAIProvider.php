@@ -2,6 +2,7 @@
 
 namespace App\Services\Mida;
 
+use App\Services\Mida\Contracts\MidaDeadlineProvider;
 use App\Services\Mida\Contracts\MidaStreamingProvider;
 use Closure;
 use Illuminate\Http\Client\ConnectionException;
@@ -27,7 +28,7 @@ use RuntimeException;
  * política é a de sempre: 3 tentativas × Retry-After, limite de resposta e
  * temperatura de `services.mida`.
  */
-class AzureOpenAIProvider implements MidaStreamingProvider
+class AzureOpenAIProvider implements MidaStreamingProvider, MidaDeadlineProvider
 {
     private const MAX_ATTEMPTS = 3;
 
@@ -35,6 +36,12 @@ class AzureOpenAIProvider implements MidaStreamingProvider
     public const RATE_LIMITED_MESSAGE = 'O serviço de IA está no limite de utilização neste momento — tenta novamente dentro de um minuto.';
 
     /** LF-100211 (S3) — ligação falhada ou tempo limite; nunca o texto do cURL (traz o endpoint). */
+    /** LF-1524 — o prazo de quem chama (a análise da FINE) acabou: o pedido não começa ou foi cortado. */
+    public const DEADLINE_MESSAGE = 'A análise passou o tempo disponível no pedido ao serviço de IA — tenta novamente; se voltar a acontecer, carrega a FINE de cada oferta em separado.';
+
+    /** LF-1524 — segundos mínimos para valer a pena começar um pedido antes do prazo. */
+    public const MIN_REQUEST_SECONDS = 5;
+
     public const UNREACHABLE_MESSAGE = 'Não foi possível contactar o serviço de IA (a ligação falhou ou demorou demasiado) — tenta novamente dentro de instantes.';
 
     /** LF-100363 — o pedido passou a janela de contexto do modelo (400 context_length_exceeded). */
@@ -54,6 +61,41 @@ class AzureOpenAIProvider implements MidaStreamingProvider
      * @var array<string, true>
      */
     private array $responseFormatRejected = [];
+
+    /** LF-1524 — microtime até quando esta instância pode responder; null = sem prazo. */
+    private ?float $deadline = null;
+
+    public function setDeadline(?float $deadline): void
+    {
+        $this->deadline = $deadline !== null && is_finite($deadline) ? $deadline : null;
+    }
+
+    /**
+     * Segundos que faltam até ao prazo (INF sem prazo). $notBefore: o relógio
+     * nunca está antes do início do pedido + o que já se esperou (com um sleeper
+     * de teste o microtime não anda).
+     */
+    private function secondsLeft(float $notBefore = 0.0): float
+    {
+        return $this->deadline === null ? INF : $this->deadline - max(microtime(true), $notBefore);
+    }
+
+    /**
+     * O tempo limite deste pedido HTTP: o da instância, nunca para lá do prazo.
+     * Sem tempo para um pedido (MIN_REQUEST_SECONDS), não começa: 408.
+     */
+    private function timeoutSeconds(bool $streaming, float $notBefore = 0.0): int
+    {
+        $base = $streaming ? 120 : ($this->requestTimeoutSeconds ?? 60);
+        $left = $this->secondsLeft($notBefore);
+        if ($left < self::MIN_REQUEST_SECONDS) {
+            Log::warning('Azure OpenAI: no time left before the caller deadline — request not started', ['seconds_left' => round($left, 1)]);
+
+            throw new MidaProviderException(self::DEADLINE_MESSAGE, 408);
+        }
+
+        return (int) max(1, min($base, floor($left)));
+    }
 
     /**
      * @param int|null $maxTokens Limite de tokens da RESPOSTA para esta instância.
@@ -152,15 +194,20 @@ class AzureOpenAIProvider implements MidaStreamingProvider
 
         $rateLimitedAttempts = 0;
         $waited = 0.0;
+        $sendStarted = microtime(true);
         while (true) {
             try {
                 $request = Http::withHeaders($this->headers());
                 if ($streaming) {
                     $request = $request->withOptions(['stream' => true]);
                 }
-                $response = $request->timeout($streaming ? 120 : ($this->requestTimeoutSeconds ?? 60))->post($this->url(), $payload);
+                $response = $request->timeout($this->timeoutSeconds($streaming, $sendStarted + $waited))->post($this->url(), $payload);
             } catch (ConnectionException $e) {
                 Log::error('Mida Azure OpenAI connection failed', ['error' => $e->getMessage(), 'streaming' => $streaming]);
+                // LF-1524 — o tempo limite foi o do prazo de quem chama, não a ligação.
+                if ($this->secondsLeft() < 1) {
+                    throw new MidaProviderException(self::DEADLINE_MESSAGE, 408);
+                }
 
                 throw new RuntimeException(self::UNREACHABLE_MESSAGE, 0, $e);
             }
@@ -183,6 +230,15 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                 $rateLimitedAttempts++;
                 if ($rateLimitedAttempts < $this->rateLimitMaxAttempts) {
                     $wait = $this->rateLimitWait($response, $rateLimitedAttempts, $waited);
+                    // LF-1524 — a espera e o pedido a seguir têm de caber no prazo de quem chama.
+                    if ($wait !== null && $wait + self::MIN_REQUEST_SECONDS > $this->secondsLeft($sendStarted + $waited)) {
+                        Log::warning('Azure OpenAI 429 — no time left before the caller deadline to wait', [
+                            'wait_s' => round($wait, 1), 'seconds_left' => round($this->secondsLeft($sendStarted + $waited), 1),
+                        ]);
+
+                        // O prazo, não a quota, é o que impede a espera: quem chama distingue-o.
+                        throw new MidaProviderException(self::DEADLINE_MESSAGE, 408);
+                    }
                     if ($wait !== null) {
                         if ($this->rateLimitBudgetSeconds !== null) {
                             Log::warning('Azure OpenAI 429 — a aguardar capacidade', [

@@ -232,7 +232,11 @@ class FineFieldMapper
             // LF-100212 — campo da FINE => motivos do «Rever» (vazio = nada a apontar).
             'review' => $review,
             'notes' => $notes,
-        ];
+        ] + (isset($rawScenario['_pages']) && is_array($rawScenario['_pages'])
+            // LF-1524 — numa FINE lida por partes, as páginas de onde veio a oferta
+            // («1–47»); só nessa leitura, por isso uma FINE normal fica igual.
+            ? ['pages' => array_values(array_map('strval', $rawScenario['_pages']))]
+            : []);
     }
 
     /**
