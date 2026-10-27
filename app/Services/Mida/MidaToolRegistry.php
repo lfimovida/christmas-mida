@@ -505,6 +505,14 @@ class MidaToolRegistry
 
     public function executeForChat(string $name, #[\SensitiveParameter] array $args, User $user): array
     {
+        // Until a server-owned, single-use confirmation protocol is available,
+        // the model cannot authorize a mutation. A prompt or dry_run=false is
+        // not evidence that the user saw and accepted a specific preview.
+        if (($this->isWriteTool($name) && ($args['dry_run'] ?? true) === false)
+            || in_array($name, ['remember', 'forget'], true)) {
+            return $this->fail('Esta ação está temporariamente indisponível. Use a respetiva área da plataforma.');
+        }
+
         $store = app(MidaFragmentStore::class);
         // Lead mutations can also read a converted process. Capture that origin
         // before the tool runs, exactly as for direct process arguments.

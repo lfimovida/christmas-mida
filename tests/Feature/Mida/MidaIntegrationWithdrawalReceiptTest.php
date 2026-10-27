@@ -6,6 +6,7 @@ use App\Models\MidaConversation;
 use App\Services\Mida\MidaFragmentStore;
 use App\Services\Mida\MidaToolEvidence;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -49,6 +50,9 @@ class MidaIntegrationWithdrawalReceiptTest extends TestCase
                 $this->truncateTablesForAllConnections();
             }
         } finally {
+            // Truncation removes migration-owned singleton state. Force the
+            // next test to rebuild it before using RefreshDatabase.
+            RefreshDatabaseState::$migrated = false;
             parent::tearDown();
         }
     }
