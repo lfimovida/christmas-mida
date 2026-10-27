@@ -20,6 +20,8 @@ return new class extends Migration
             return;
         }
         Schema::create('mida_write_actions', function (Blueprint $table) {
+            // Required: consumption is rolled back with a failed write, and
+            // MidaWriteGate refuses every write if this table is not InnoDB.
             $table->engine = 'InnoDB';
             $table->id();
             $table->unsignedBigInteger('user_id');
@@ -31,8 +33,16 @@ return new class extends Migration
             $table->char('preview_digest', 64);
             $table->json('process_ids');
             $table->json('lead_ids');
+            // Short code the server prints in the delivered action block; the
+            // user's confirmation names it (or there is exactly one pending).
+            $table->string('reference', 8)->nullable();
             $table->unsignedBigInteger('presented_message_id')->nullable();
+            // SHA-256 of the server-rendered action block; presented only when
+            // the delivered answer contains it.
+            $table->char('block_hash', 64)->nullable();
             $table->timestamp('presented_at')->nullable();
+            // A newer presentation in the conversation replaces this one.
+            $table->timestamp('superseded_at')->nullable();
             $table->timestamp('expires_at');
             $table->timestamp('consumed_at')->nullable();
             // State produced by the confirmed write, so the consumed preview in

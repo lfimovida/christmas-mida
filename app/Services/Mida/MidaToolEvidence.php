@@ -154,6 +154,24 @@ final class MidaToolEvidence
         }, $receipts);
     }
 
+    /** Drop the preview receipts of these write actions (superseded by the turn's own write). */
+    public function withoutActions(#[SensitiveParameter] array $receipts, array $actionIds): array
+    {
+        if ($actionIds === []) {
+            return $receipts;
+        }
+
+        return array_values(array_filter($receipts, function ($receipt) use ($actionIds) {
+            try {
+                $payload = json_decode(Crypt::decryptString($receipt), true, flags: JSON_THROW_ON_ERROR);
+            } catch (\Throwable) {
+                return true;
+            }
+
+            return ! (($payload['kind'] ?? null) === 'preview' && in_array((int) ($payload['action_id'] ?? 0), $actionIds, true));
+        }));
+    }
+
     public function leadIds(#[SensitiveParameter] array $receipts): array
     {
         $ids = [];

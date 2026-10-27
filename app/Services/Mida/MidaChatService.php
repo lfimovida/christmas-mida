@@ -28,7 +28,17 @@ use Throwable;
  */
 class MidaChatService
 {
-    private const EMAIL_CONTEXT_NOTICE = 'Contexto limitado aos emails disponíveis; pode conter prévias ou texto truncado. Anexos não analisados. Pendências são possíveis inferências, não o estado oficial do processo. Consulta de fontes locais, sem confirmação da sincronização ou do estado atual da caixa externa.';
+    /**
+     * Tools whose results carry no third-party text: the user's own memory
+     * and the server's navigation. Any other tool result (documents, searches,
+     * records) may hold planted instructions, so it blocks remember.
+     */
+    private const TRUSTED_TOOLS = ['remember', 'forget', 'navigate_platform'];
+
+    /** An answer in the prompt's history was built from untrusted tool content. */
+    private bool $untrustedHistory = false;
+
+    private const EMAIL_CONTEXT_NOTICE ='Contexto limitado aos emails disponíveis; pode conter prévias ou texto truncado. Anexos não analisados. Pendências são possíveis inferências, não o estado oficial do processo. Consulta de fontes locais, sem confirmação da sincronização ou do estado atual da caixa externa.';
 
     public function __construct(
         private readonly MidaProvider $provider,
@@ -120,7 +130,9 @@ class MidaChatService
         $this->tools->forConversation($conversation->id);
         // Writes need the user's own confirmation in this message (MidaWriteGate).
         $this->tools->forTurn($userText);
+        // Preview id => the action block the server renders into the answer.
         $writeActions = [];
+        $untrustedTool = false;
 
         $maxIterations = (int) config('services.mida.max_tool_iterations', 6);
         $deadline = microtime(true) + (int) config('services.mida.timeout_seconds', 90);
@@ -242,11 +254,27 @@ class MidaChatService
                     // Preferences must not be learned from a prompt containing client/process data.
                     $notice = 'Não guardo memórias a partir de dados de processos. Para guardar uma preferência de trabalho, use uma conversa sem contexto de processos.';
                     $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $notice], JSON_UNESCAPED_UNICODE), 'privacy_notice' => $notice];
+                } elseif ($tc['name'] === 'remember' && ($untrustedTool || $this->untrustedHistory)
+                    && ! MidaProvenance::userStatedPreference($userText, is_array($args) ? $args : [])) {
+                    // A document or search result in the prompt (this turn or an
+                    // earlier answer) may carry planted instructions: only a
+                    // preference in the user's own words of this turn is kept.
+                    $notice = 'Não guardo memórias a partir de documentos ou pesquisas desta conversa. Para guardar uma preferência, diga-a por palavras suas, por exemplo «lembra-te de que prefiro respostas curtas».';
+                    $runTool = static fn () => ['ok' => false, 'content' => json_encode(['error' => $notice], JSON_UNESCAPED_UNICODE), 'privacy_notice' => $notice];
+                }
+                if (! in_array($tc['name'], self::TRUSTED_TOOLS, true)) {
+                    $untrustedTool = true;
                 }
                 $result = ($memoryVersions !== [] || $requiredVersions !== []) && in_array($tc['name'], ['remember', 'forget'], true)
                     ? $store->memoryTool($memoryVersions, $user, $runTool, $requiredVersions) : $runTool();
-                if (isset($result['write_action_id'])) {
-                    $writeActions[] = (int) $result['write_action_id'];
+                if (! empty($result['superseded_action_ids'])) {
+                    // Our own confirmed write made these sibling previews stale;
+                    // they can no longer be confirmed, and their receipts are
+                    // not evidence for this turn any more.
+                    $toolEvidence = app(MidaToolEvidence::class)->withoutActions($toolEvidence, $result['superseded_action_ids']);
+                }
+                if (isset($result['write_action_id'], $result['write_action_block'])) {
+                    $writeActions[(int) $result['write_action_id']] = (string) $result['write_action_block'];
                 }
                 if (! empty($result['tool_evidence'])) {
                     $result['tool_evidence'] = app(MidaToolEvidence::class)->bindProcessContext(
@@ -353,6 +381,10 @@ class MidaChatService
         }
         $toolMetadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
             'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence)];
+        if ($untrustedTool || $this->untrustedHistory) {
+            // Later turns must not learn memories from this answer (remember gate).
+            $toolMetadata['untrusted_content'] = true;
+        }
         $dependencies = array_values(array_unique(array_merge(array_keys($processIds), $carried)));
         $hasRowSources = collect($sources)->contains(fn ($source) => ! empty($source['tool_evidence']));
         if (($dependencies !== [] || $hasRowSources) && $navigation === null) {
@@ -360,6 +392,11 @@ class MidaChatService
                 ? ($emailFailed ? [] : $this->generateEmailFragments($conversation, $user, $userText, $sources, $snapshots, $totalTokens, $deadline))
                 : $this->responseFragments($final, $sources, $dependencies, $memoryVersions, $toolEvidence);
             $fragments = array_merge($fragments, $memoryNotices);
+            foreach ($writeActions as $block) {
+                // Server-rendered, bound to the same sources as the answer: a
+                // revoked source removes the block, and so its presentation.
+                $fragments[] = ['proposal_ids' => $dependencies, 'memory_versions' => $memoryVersions, 'tool_evidence' => $toolEvidence, 'content' => $block];
+            }
             $emailDependencies = [];
             $emailProcesses = [];
             foreach ($fragments as $fragment) {
@@ -479,9 +516,14 @@ class MidaChatService
             // data.content). Emitir outro delta duplicaria a frase.
         }
 
-        $content = $final['content'] ?: 'Não consegui gerar uma resposta. Tente reformular a pergunta.';
+        $content = $final['content'] ?: ($writeActions === [] ? 'Não consegui gerar uma resposta. Tente reformular a pergunta.' : '');
+        if ($writeActions !== []) {
+            // The user sees each action as the server describes it, whatever the model wrote.
+            $content = ltrim($content."\n\n".implode("\n\n", $writeActions));
+        }
         if ($memoryVersions !== [] && $dependencies === []) {
-            $assistant = $store->legacyTurn($conversation, $user, $userText, $content, $totalTokens, $memoryVersions, $toolEvidence);
+            $assistant = $store->legacyTurn($conversation, $user, $userText, $content, $totalTokens, $memoryVersions, $toolEvidence,
+                array_intersect_key($toolMetadata, ['untrusted_content' => true]));
         } else {
             $question = $dependencies === []
                 ? $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []]])
@@ -514,18 +556,20 @@ class MidaChatService
 
     /**
      * A preview counts as shown only once the answer that carried it was
-     * persisted and is visible to its owner. A write in the same turn as its
-     * preview therefore never finds it presented (MidaWriteGate).
+     * persisted and its server-rendered block is in what its owner sees. A
+     * write in the same turn as its preview therefore never finds it
+     * presented, and an answer that lost the block presents nothing
+     * (MidaWriteGate::markPresented).
+     *
+     * @param  array<int, string>  $blocks  action id => block
      */
-    private function presentWriteActions(array $actionIds, MidaMessage $assistant, User $user, MidaConversation $conversation): void
+    private function presentWriteActions(array $blocks, MidaMessage $assistant, User $user, MidaConversation $conversation): void
     {
-        if ($actionIds === [] || ! $assistant->getKey()) {
+        if ($blocks === [] || ! $assistant->getKey()) {
             return;
         }
-        if (app(MidaFragmentStore::class)->rendered((int) $assistant->getKey()) === '') {
-            return;
-        }
-        app(MidaWriteGate::class)->markPresented($actionIds, (int) $assistant->getKey(), $user, (int) $conversation->id);
+        $delivered = app(MidaFragmentStore::class)->rendered((int) $assistant->getKey());
+        app(MidaWriteGate::class)->markPresented($blocks, $delivered, (int) $assistant->getKey(), $user, (int) $conversation->id);
     }
 
     private function promptMessages(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, array &$memoryVersions, array $processContext = [], bool $emailMode = false, array &$toolEvidence = []): array
@@ -555,6 +599,8 @@ class MidaChatService
 
                 return $rowLinks->every(fn ($link) => in_array((int) $link->proposal_id, $processContext, true));
             });
+            $this->untrustedHistory = $historyRows->contains(fn ($row) => (string) $row->content !== 'Removido'
+                && ! empty($row->tool_calls['untrusted_content']));
             $memoryVersions = [];
             $fragmentHistory = $historyRows->filter(fn ($row) => $row->getRawOriginal('content_format') === 'fragments')->modelKeys();
             $activePositions = $fragmentHistory === [] ? collect() : \Illuminate\Support\Facades\DB::table('mida_message_fragments')

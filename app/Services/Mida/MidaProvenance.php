@@ -111,12 +111,41 @@ final class MidaProvenance
     }
 
     /**
-     * The user's own message confirms the previous answer («sim, confirma»).
-     * Used to carry the preview's context and by MidaWriteGate before a write.
+     * The user's own message confirms the previous answer («sim, confirma»),
+     * unambiguously (MidaConfirmation). Carries the preview's context.
      */
     public static function isConfirmation(#[SensitiveParameter] string $text): bool
     {
-        return (bool) preg_match('/^\s*(?:sim|confirmo|confirma|confirmado|ok|okay|avança|avance|pode\s+avançar)\b/iu', $text);
+        return MidaConfirmation::isConfirmation($text);
+    }
+
+    /**
+     * The preference to remember is in the user's own words of this turn: the
+     * message asks to remember, and every content word of the value matches
+     * a word the user wrote (first four letters, so «prefere» matches
+     * «prefiro»). A value the model took from a document fails this.
+     */
+    public static function userStatedPreference(#[SensitiveParameter] string $userText, #[SensitiveParameter] array $args): bool
+    {
+        $words = static function (string $text): array {
+            $ascii = strtolower((string) \Illuminate\Support\Str::ascii($text));
+
+            return preg_split('/[^a-z0-9]+/', $ascii, -1, PREG_SPLIT_NO_EMPTY);
+        };
+        $said = $words($userText);
+        if (! preg_match('/\b(lembr|memoriz|guard|regist|nao te esquec|fica a saber|a partir de agora|de agora em diante|sempre)/', implode(' ', $said))) {
+            return false;
+        }
+        $prefixes = array_flip(array_map(fn ($word) => substr($word, 0, 4), $said));
+        $content = array_filter($words((string) ($args['value'] ?? '')), fn ($word) => strlen($word) >= 4
+            && ! in_array($word, ['para', 'quando', 'sempre', 'utilizador', 'prefere', 'pede', 'gosta', 'quer', 'deve', 'como', 'mais', 'menos', 'muito', 'pouco'], true));
+        foreach ($content as $word) {
+            if (! isset($prefixes[substr($word, 0, 4)])) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     public static function carried(MidaConversation $conversation, ?string $question = null): array

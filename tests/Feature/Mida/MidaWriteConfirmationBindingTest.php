@@ -1,0 +1,367 @@
+<?php
+
+namespace Tests\Feature\Mida;
+
+use App\Models\MidaConversation;
+use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaChatService;
+use App\Services\Mida\MidaFragmentStore;
+use App\Services\Mida\MidaWriteGate;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Concerns\MakesProcessEmailFixtures;
+use Tests\Fixtures\MidaFakeProvider;
+use Tests\TestCase;
+
+/**
+ * Adversarial review of #763 (27/10), findings 1-3.
+ *
+ * 1. A preview counted as presented whenever the answer was non-empty, so a
+ *    model that answered «Nada a apresentar.» could write on the next turn.
+ *    The server now renders the action itself into the delivered answer, and
+ *    only an action whose rendered block was delivered is presented.
+ * 2. Any message starting with «sim»/«ok» confirmed, negations included.
+ *    Only an unambiguous confirmation is accepted now.
+ * 3. The confirm searched the whole conversation by tool and arguments, so the
+ *    model could pick an older preview. The user's confirmation now binds to
+ *    the latest presentation (or to the reference the user typed), and a new
+ *    preview of the same kind supersedes the older one.
+ */
+class MidaWriteConfirmationBindingTest extends TestCase
+{
+    use MakesProcessEmailFixtures, RefreshDatabase;
+
+    private const NOTE = 'SYNTHETIC_BINDING_NOTE';
+
+    private const OTHER = 'SYNTHETIC_BINDING_OTHER';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->setUpProcessEmail();
+        config(['process_email.enabled' => false]);
+        Http::preventStrayRequests();
+        Mail::fake();
+        Notification::fake();
+        Storage::fake('private');
+        Storage::fake('public');
+    }
+
+    // ------------------------------------------------ 1. delivered preview --
+
+    public function test_the_delivered_answer_carries_the_server_rendered_action_whatever_the_model_says(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('omitted');
+        $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('Nada a apresentar.')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('WRITTEN');
+        $service = app(MidaChatService::class);
+        $preview = $service->send($chat, $user, 'Adiciona a nota.');
+
+        $delivered = app(MidaFragmentStore::class)->rendered($preview->id);
+        $this->assertStringContainsString('Nada a apresentar.', $delivered);
+        $this->assertStringContainsString('Adicionar nota ao processo', $delivered);
+        $this->assertStringContainsString('LF-BIND-OMITTED', $delivered);
+        $this->assertStringContainsString(self::NOTE, $delivered);
+        $this->assertMatchesRegularExpression('/M-[A-Z0-9]{4}/', $delivered);
+
+        $service->send($chat->fresh(), $user, 'sim, confirma');
+        $this->assertSame(1, $this->notes($proposal, self::NOTE));
+    }
+
+    public function test_an_action_whose_block_was_omitted_or_truncated_is_not_presented(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('truncated');
+        $gate = app(MidaWriteGate::class);
+        $issued = $gate->issue('add_process_note', $this->note($proposal, self::NOTE, true), $this->previewResult($proposal, self::NOTE), $user, $chat->id);
+        $this->assertStringContainsString(self::NOTE, $issued['block']);
+        $message = $chat->messages()->create(['role' => 'assistant', 'content' => 'x']);
+
+        foreach (['Nada a apresentar.', mb_substr($issued['block'], 0, -12), str_replace(self::NOTE, 'OUTRA', $issued['block'])] as $delivered) {
+            $this->assertSame([], $gate->markPresented([$issued['id'] => $issued['block']], $delivered, $message->id, $user, $chat->id));
+            $this->assertNull(DB::table('mida_write_actions')->where('id', $issued['id'])->value('presented_at'));
+        }
+        $this->assertSame([$issued['id']], $gate->markPresented([$issued['id'] => $issued['block']], "Resposta.\n\n".$issued['block'], $message->id, $user, $chat->id));
+        $this->assertNotNull(DB::table('mida_write_actions')->where('id', $issued['id'])->value('presented_at'));
+    }
+
+    public function test_an_answer_whose_action_block_is_removed_at_delivery_presents_nothing(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('removed');
+        // The source changes while the model writes its answer: the preview's
+        // receipt fails at delivery, the block is not shown, nothing is presented.
+        $provider = new class extends MidaFakeProvider
+        {
+            public ?\Closure $beforeTurn = null;
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                if ($this->beforeTurn && count($this->requests) === 1) {
+                    ($this->beforeTurn)();
+                }
+
+                return parent::chat($messages, $tools);
+            }
+        };
+        $provider->beforeTurn = fn () => DB::table('proposals')->where('id', $proposal->id)->update(['number' => 'LF-BIND-RENUMBERED']);
+        $this->app->instance(MidaProvider::class, $provider);
+        $provider->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('PREVIEW')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('AFTER');
+        $service = app(MidaChatService::class);
+        try {
+            $service->send($chat, $user, 'Adiciona a nota.');
+        } catch (\RuntimeException) {
+            // The turn may also fail closed as a whole; either way nothing is shown.
+        }
+
+        $this->assertNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('presented_at'));
+        $service->send($chat->fresh(), $user, 'sim, confirma');
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+    }
+
+    public function test_several_actions_in_one_answer_each_get_a_block_and_a_bare_yes_is_ambiguous(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('several');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willCallTool('update_process_priority', ['process_id' => $proposal->id, 'priority' => 'alta', 'dry_run' => true], 'call_2')
+            ->willAnswer('Feito.')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_3')
+            ->willAnswer('AMBIGUOUS');
+        $service = app(MidaChatService::class);
+        $preview = $service->send($chat, $user, 'Adiciona a nota e sobe a prioridade.');
+        $delivered = app(MidaFragmentStore::class)->rendered($preview->id);
+        preg_match_all('/M-[A-Z0-9]{4}/', $delivered, $refs);
+        $refs = array_values(array_unique($refs[0]));
+        $this->assertCount(2, $refs, $delivered);
+        $this->assertStringContainsString('Alterar a prioridade do processo', $delivered);
+        $this->assertStringContainsString(self::NOTE, $delivered);
+
+        $service->send($chat->fresh(), $user, 'sim, confirma');
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 4, MidaWriteGate::AMBIGUOUS);
+
+        $priorityRef = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->where('tool', 'update_process_priority')->value('reference');
+        $this->assertContains($priorityRef, $refs);
+        $provider->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_4')
+            ->willCallTool('update_process_priority', ['process_id' => $proposal->id, 'priority' => 'alta', 'dry_run' => false], 'call_5')
+            ->willAnswer('PRIORITY');
+        $service->send($chat->fresh(), $user, 'Confirmo '.$priorityRef.'.');
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 6, MidaWriteGate::NOT_CHOSEN);
+        $this->assertSame('alta', $proposal->fresh()->priority);
+        // The write changed the process: the sibling note preview is stale now.
+        $this->assertNotNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->where('tool', 'add_process_note')->value('superseded_at'));
+    }
+
+    // ------------------------------------------- 2. unambiguous confirmation --
+
+    public static function refusedConfirmations(): array
+    {
+        return [
+            'negation after yes' => ['sim, mas não confirme nem adicione essa nota'],
+            'plain no' => ['não'],
+            'not confirmed' => ['não confirmo'],
+            'not yet' => ['ainda não'],
+            'yes then no' => ['sim... não, espera'],
+            'ok then cancel' => ['ok, cancela'],
+            'conditional se' => ['sim, se o cliente concordar'],
+            'conditional caso' => ['ok, caso o valor esteja certo'],
+            'conditional depois' => ['sim, depois de falar com o cliente'],
+            'later' => ['confirmo amanhã'],
+            'mixed request' => ['confirmo, e muda também a prioridade para alta'],
+            'mixed request 2' => ['sim e manda um email ao cliente'],
+            'other content' => ['sim, mas com outro texto na nota'],
+            'question' => ['ok?'],
+            'never' => ['nunca'],
+        ];
+    }
+
+    #[DataProvider('refusedConfirmations')]
+    public function test_a_confirmation_that_is_not_unambiguous_is_refused(string $text): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('refused');
+        $provider = $this->previewThen($user, $proposal, $chat, $text);
+
+        $this->assertSame(0, $this->notes($proposal, self::NOTE), $text);
+        $this->assertToolError($provider, 3, MidaWriteGate::NOT_CONFIRMED);
+    }
+
+    public static function acceptedConfirmations(): array
+    {
+        return [
+            ['sim'], ['Sim.'], ['sim, confirmo'], ['Confirmo!'], ['confirmado'], ['ok'],
+            ['Ok, pode avançar.'], ['sim, pode gravar a nota'], ['Está bem, avança.'],
+            ['Sim, confirmo, obrigado.'], ['de acordo'], ['sim, por favor'],
+        ];
+    }
+
+    #[DataProvider('acceptedConfirmations')]
+    public function test_an_unambiguous_pt_pt_confirmation_is_accepted(string $text): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('accepted');
+        $this->previewThen($user, $proposal, $chat, $text);
+
+        $this->assertSame(1, $this->notes($proposal, self::NOTE), $text);
+    }
+
+    public function test_the_typed_reference_is_accepted_and_an_unknown_one_is_not(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('reference');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('PREVIEW')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('UNKNOWN')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_3')
+            ->willAnswer('WRITTEN');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota.');
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+        $unknown = $reference === 'M-WWWW' ? 'M-XXXX' : 'M-WWWW';
+
+        $service->send($chat->fresh(), $user, 'confirmo '.$unknown);
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 3, MidaWriteGate::NOT_CONFIRMED);
+
+        $service->send($chat->fresh(), $user, 'confirmo '.strtolower($reference));
+        $this->assertSame(1, $this->notes($proposal, self::NOTE));
+    }
+
+    // --------------------------------------------- 3. the chosen action only --
+
+    public function test_the_model_cannot_write_an_older_preview_after_a_newer_one_was_presented(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('older');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('PREVIEW_A')
+            ->willCallTool('add_process_note', $this->note($proposal, self::OTHER, true), 'call_2')
+            ->willAnswer('PREVIEW_B')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_3')
+            ->willCallTool('add_process_note', $this->note($proposal, self::OTHER, false), 'call_4')
+            ->willAnswer('AFTER');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota A.');
+        $service->send($chat->fresh(), $user, 'Afinal, adiciona antes a nota B.');
+        $service->send($chat->fresh(), $user, 'sim, confirma');
+
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 5, MidaWriteGate::CHANGED_ARGUMENTS);
+        $this->assertSame(1, $this->notes($proposal, self::OTHER));
+        $this->assertNotNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->orderBy('id')->value('superseded_at'));
+    }
+
+    public function test_the_reference_of_a_superseded_preview_no_longer_confirms(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('superseded');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('PREVIEW_A')
+            ->willCallTool('add_process_note', $this->note($proposal, self::OTHER, true), 'call_2')
+            ->willAnswer('PREVIEW_B')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_3')
+            ->willAnswer('AFTER');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota A.');
+        $first = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+        $service->send($chat->fresh(), $user, 'Afinal, adiciona antes a nota B.');
+        $service->send($chat->fresh(), $user, 'confirmo '.$first);
+
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 5, MidaWriteGate::SUPERSEDED);
+    }
+
+    public function test_an_older_proposal_of_another_kind_needs_its_own_reference(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('kinds');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('PREVIEW_NOTE')
+            ->willCallTool('update_process_priority', ['process_id' => $proposal->id, 'priority' => 'baixa', 'dry_run' => true], 'call_2')
+            ->willAnswer('PREVIEW_PRIORITY')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_3')
+            ->willAnswer('PICKED_OLDER')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_4')
+            ->willAnswer('NOTE_BY_REFERENCE');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota.');
+        $noteRef = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+        $service->send($chat->fresh(), $user, 'E baixa a prioridade.');
+
+        $service->send($chat->fresh(), $user, 'sim, confirma');
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 5, MidaWriteGate::NOT_CHOSEN);
+        $this->assertSame('media', $proposal->fresh()->priority);
+
+        $service->send($chat->fresh(), $user, 'Confirmo '.$noteRef);
+        $this->assertSame(1, $this->notes($proposal, self::NOTE));
+    }
+
+    // ---------------------------------------------------------------- helpers --
+
+    private function fixture(string $tag): array
+    {
+        $user = $this->staff('CEO', $tag.'-binding@synthetic.test');
+        [$proposal] = $this->creditProcess($user, 'LF-BIND-'.strtoupper($tag), 'Synthetic Binding Holder');
+        $this->actingAs($user);
+
+        return [$user, $proposal, MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa'])];
+    }
+
+    private function provider(): MidaFakeProvider
+    {
+        $provider = new MidaFakeProvider;
+        $this->app->instance(MidaProvider::class, $provider);
+
+        return $provider;
+    }
+
+    private function previewThen($user, $proposal, MidaConversation $chat, string $confirmText): MidaFakeProvider
+    {
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('PREVIEW')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('AFTER_CONFIRM');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota.');
+        $service->send($chat->fresh(), $user, $confirmText);
+
+        return $provider;
+    }
+
+    private function note($proposal, string $text, bool $dryRun): array
+    {
+        return ['process_id' => $proposal->id, 'note' => $text, 'dry_run' => $dryRun];
+    }
+
+    private function previewResult($proposal, string $text): array
+    {
+        return ['ok' => true, 'content' => json_encode(['dry_run' => true, 'tool' => 'add_process_note',
+            'preview' => ['process' => $proposal->number, 'note' => $text]], JSON_UNESCAPED_UNICODE), 'process_versions' => [$proposal->id => 1]];
+    }
+
+    private function notes($proposal, string $text): int
+    {
+        return DB::table('process_notes')->where('proposal_id', $proposal->id)->where('note', $text)->count();
+    }
+
+    /** The tool result the model received in request $index (0-based). */
+    private function assertToolError(MidaFakeProvider $provider, int $index, string $expected): void
+    {
+        $messages = $provider->requests[$index]['messages'] ?? [];
+        $last = end($messages);
+        $this->assertSame('tool', $last['role'] ?? null);
+        $this->assertSame($expected, json_decode($last['content'], true)['error'] ?? null);
+    }
+}

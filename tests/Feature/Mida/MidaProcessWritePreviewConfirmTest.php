@@ -59,8 +59,9 @@ class MidaProcessWritePreviewConfirmTest extends TestCase
 
         $preview = $service->send($chat, $user, 'Adiciona uma nota interna ao processo.');
 
-        $this->assertSame('PREVIEW_ASKS_CONFIRMATION', $preview->content);
-        $this->assertSame('PREVIEW_ASKS_CONFIRMATION', $preview->fresh()->content);
+        $this->assertStringStartsWith('PREVIEW_ASKS_CONFIRMATION', $preview->content);
+        $this->assertStringStartsWith('PREVIEW_ASKS_CONFIRMATION', $preview->fresh()->content);
+        $this->assertStringContainsString('Ação por confirmar', $preview->fresh()->content);
         $this->assertNotSame('Removido', $chat->fresh()->title);
         $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $proposal->id)->where('note', $note)->count());
 
@@ -71,7 +72,8 @@ class MidaProcessWritePreviewConfirmTest extends TestCase
         $this->assertTrue(str_contains($history, 'PREVIEW_ASKS_CONFIRMATION'), 'The confirmation reached the model without the preview.');
         $this->assertSame('NOTE_WRITTEN', $confirmed->content);
         $this->assertSame(1, DB::table('process_notes')->where('proposal_id', $proposal->id)->where('note', $note)->count());
-        $this->assertSame('PREVIEW_ASKS_CONFIRMATION', $preview->fresh()->content);
+        $this->assertStringStartsWith('PREVIEW_ASKS_CONFIRMATION', $preview->fresh()->content);
+        $this->assertStringContainsString('Ação por confirmar', $preview->fresh()->content);
         $this->assertNotSame('Removido', $chat->fresh()->title);
     }
 
@@ -106,7 +108,7 @@ class MidaProcessWritePreviewConfirmTest extends TestCase
         $service = app(MidaChatService::class);
 
         $preview = $service->send($chat, $user, 'Muda o processo, por favor.');
-        $this->assertSame('CHANGE_PREVIEW', $preview->fresh()->content);
+        $this->assertStringStartsWith('CHANGE_PREVIEW', $preview->fresh()->content);
         $this->assertSame($before, $proposal->fresh()->{$column});
 
         $error = null;
@@ -122,7 +124,7 @@ class MidaProcessWritePreviewConfirmTest extends TestCase
         $this->assertCount(4, $provider->requests);
         $this->assertSame(
             ['Muda o processo, por favor.', 'CHANGE_PREVIEW', 'sim, confirma', 'CHANGE_WRITTEN'],
-            $chat->fresh()->messages()->orderBy('id')->get()->map(fn ($m) => $m->content)->all(),
+            $chat->fresh()->messages()->orderBy('id')->get()->map(fn ($m) => strtok((string) $m->content, "\n"))->all(),
         );
         $this->assertNotSame('Removido', $chat->fresh()->title);
     }
@@ -143,7 +145,7 @@ class MidaProcessWritePreviewConfirmTest extends TestCase
         $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
         $service = app(MidaChatService::class);
         $preview = $service->send($chat, $user, 'Muda a prioridade, por favor.');
-        $this->assertSame('WITHDRAWN_PREVIEW', $preview->fresh()->content);
+        $this->assertStringStartsWith('WITHDRAWN_PREVIEW', $preview->fresh()->content);
 
         RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
 

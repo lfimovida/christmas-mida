@@ -585,9 +585,12 @@ class MidaToolRegistry
             return $result;
         }
         if ($this->isWriteTool($name) && $this->isDryRun($args)) {
-            $actionId = app(MidaWriteGate::class)->issue($name, $args, $result, $user, $this->conversationId);
-            if ($actionId !== null) {
-                $result['write_action_id'] = $actionId;
+            $issued = app(MidaWriteGate::class)->issue($name, $args, $result, $user, $this->conversationId);
+            if ($issued !== null) {
+                // The block is server metadata: the content (and its receipt
+                // digest) stays exactly what a replay of the preview returns.
+                $result['write_action_id'] = $issued['id'];
+                $result['write_action_block'] = $issued['block'];
             }
         }
         $receipt = app(MidaToolEvidence::class)->capture($name, $args, $result, $user, $manualBefore);
@@ -623,6 +626,7 @@ class MidaToolRegistry
             DB::rollBack();
             throw $e;
         }
+        $result['superseded_action_ids'] = $gate->supersedeSiblings($action);
         // The consumed preview in the history stays valid for this new state
         // only: any later change of the source still invalidates it.
         $previewArgs = ['dry_run' => true] + $args;

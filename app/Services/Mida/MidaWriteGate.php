@@ -4,6 +4,8 @@ namespace App\Services\Mida;
 
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use SensitiveParameter;
 
 /**
@@ -13,18 +15,30 @@ use SensitiveParameter;
  * so a prompt injection or a misbehaving model could write without the user
  * ever seeing a preview. A write now executes only by consuming a preview that:
  *  - this chat issued and delivered to the same user in the same conversation,
- *    in an earlier turn (a preview and its write never share a turn);
+ *    in an earlier turn (a preview and its write never share a turn). The
+ *    server renders the action (tool, target, fields, reference M-XXXX) into
+ *    the answer itself, and a preview counts as delivered only when that exact
+ *    block is in the answer the user sees, whatever the model wrote;
+ *  - is the action the user chose: the reference they typed, or else the one
+ *    action of the latest presentation. The model's arguments never pick it,
+ *    and a newer preview of the same tool supersedes the older one;
  *  - is bound to the same tool and the same arguments (keyed hash);
  *  - has not expired (TTL) and was not consumed (conditional update, in the
  *    same transaction as the write: a double confirm or a retry writes once);
  *  - still describes the source: access, withdrawal and process state are
  *    re-validated by replaying the preview and comparing it with what was shown;
- *  - is confirmed by the user's own message in the current turn.
+ *  - is confirmed by the user's own, unambiguous message in the current turn
+ *    (MidaConfirmation: no negation, condition or other request).
+ *
+ * The table must be InnoDB: consumption rolls back with a failed write. On
+ * MyISAM the conditional UPDATE is still atomic per statement (table lock),
+ * but a rollback is silently ignored, so every write is refused there.
  *
  * remember/forget are not write tools here. They act only on the requesting
  * user's own preferences, never on customer data: remember is refused whenever
- * the prompt carries process data or tool results (MidaChatService), and
- * forget is an erasure path, which must never wait for a confirmation.
+ * the prompt carries process data, tool results or untrusted tool content
+ * (MidaChatService), and forget is an erasure path, which never waits for a
+ * confirmation.
  */
 final class MidaWriteGate
 {
@@ -36,11 +50,54 @@ final class MidaWriteGate
 
     public const EXPIRED = 'Esta ação não foi executada: a pré-visualização expirou. Mostre uma nova pré-visualização e peça confirmação.';
 
-    public const NOT_CONFIRMED = 'Esta ação não foi executada: o utilizador ainda não a confirmou. Mostre a pré-visualização e peça-lhe que confirme (por exemplo, «sim, confirmo»).';
+    public const NOT_CONFIRMED = 'Esta ação não foi executada: o utilizador ainda não a confirmou de forma inequívoca. Peça-lhe que confirme só a ação apresentada (por exemplo, «confirmo M-XXXX»), sem outras condições ou pedidos.';
 
     public const SOURCE_CHANGED = 'Esta ação não foi executada: a informação do registo mudou desde a pré-visualização ou deixou de estar disponível. Mostre uma nova pré-visualização e peça confirmação.';
 
     public const ALREADY_USED = 'Esta ação não foi executada outra vez: essa confirmação já foi usada.';
+
+    public const AMBIGUOUS = 'Esta ação não foi executada: há várias ações por confirmar. Peça ao utilizador que confirme uma de cada vez, indicando a referência (por exemplo, «confirmo M-XXXX»).';
+
+    public const NOT_CHOSEN = 'Esta ação não foi executada: não é a ação que o utilizador confirmou. Execute apenas a ação confirmada, ou mostre uma nova pré-visualização e peça confirmação.';
+
+    public const SUPERSEDED = 'Esta ação não foi executada: foi substituída por uma pré-visualização mais recente. Mostre uma nova pré-visualização e peça confirmação.';
+
+    public const UNAVAILABLE = 'Esta ação não está disponível neste momento: o registo de confirmações da Mida não está configurado. Use a respetiva área da plataforma.';
+
+    /** Unambiguous characters for the short action reference. */
+    private const REFERENCE_ALPHABET = 'ACDEFHJKLMNPRTUVWXY34679';
+
+    private const TITLES = [
+        'add_process_note' => 'Adicionar nota ao processo',
+        'update_process_priority' => 'Alterar a prioridade do processo',
+        'update_process_stage' => 'Alterar a etapa do processo',
+        'assign_process' => 'Atribuir o processo',
+        'cancel_policy' => 'Anular a apólice',
+        'reactivate_policy' => 'Reativar a apólice',
+        'add_lead_note' => 'Adicionar nota à lead',
+        'mark_notification_read' => 'Marcar notificações como lidas',
+        'create_credit_process' => 'Criar processo de crédito',
+        'update_process_funding_details' => 'Alterar os dados do financiamento',
+        'update_process_pending_side' => 'Alterar o lado pendente do processo',
+        'add_process_account_holder' => 'Adicionar titular ao processo',
+        'update_process_credit_manager' => 'Alterar a gestora de crédito do processo',
+        'create_lead' => 'Criar lead',
+        'update_lead_status' => 'Alterar o estado da lead',
+        'record_lead_contact_attempt' => 'Registar tentativa de contacto',
+        'claim_lead' => 'Ficar com a lead',
+        'convert_lead' => 'Converter a lead',
+        'start_insurance_proposal' => 'Iniciar proposta de seguro',
+    ];
+
+    private const LABELS = [
+        'process' => 'Processo', 'note' => 'Nota', 'from' => 'De', 'to' => 'Para', 'motivo' => 'Motivo',
+        'atenção' => 'Atenção', 'assign_to' => 'Atribuir a', 'lead' => 'Lead', 'status' => 'Estado',
+        'policy' => 'Apólice', 'name' => 'Nome', 'email' => 'Email', 'phone' => 'Telefone',
+    ];
+
+    private ?bool $available = null;
+
+    private ?string $engine = null;
 
     /** Arguments that carry the decision, independent of order and dry_run. */
     public static function argumentsHash(string $tool, #[SensitiveParameter] array $args): string
@@ -60,8 +117,12 @@ final class MidaWriteGate
         return hash_hmac('sha256', json_encode([$tool, $canonical($args)], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), (string) config('app.key'));
     }
 
-    /** Record a successful preview; returns null when the result is not a preview. */
-    public function issue(string $tool, #[SensitiveParameter] array $args, #[SensitiveParameter] array $result, User $user, ?int $conversationId): ?int
+    /**
+     * Record a successful preview.
+     *
+     * @return array{id: int, reference: string, block: string}|null null when the result is not a preview
+     */
+    public function issue(string $tool, #[SensitiveParameter] array $args, #[SensitiveParameter] array $result, User $user, ?int $conversationId): ?array
     {
         $decoded = json_decode((string) ($result['content'] ?? ''), true);
         if (! $this->available() || $conversationId === null || ! ($result['ok'] ?? false) || ! is_array($decoded) || ($decoded['dry_run'] ?? null) !== true) {
@@ -69,8 +130,10 @@ final class MidaWriteGate
         }
         // Unconsumed previews have no use one day after expiring.
         DB::table('mida_write_actions')->whereNull('consumed_at')->where('expires_at', '<', now()->subDay())->delete();
+        $reference = $this->newReference($conversationId);
+        $block = self::block($tool, $reference, is_array($decoded['preview'] ?? null) ? $decoded['preview'] : []);
 
-        return (int) DB::table('mida_write_actions')->insertGetId([
+        $id = (int) DB::table('mida_write_actions')->insertGetId([
             'user_id' => (int) $user->id,
             'conversation_id' => $conversationId,
             'tool' => $tool,
@@ -78,57 +141,136 @@ final class MidaWriteGate
             'preview_digest' => app(MidaToolEvidence::class)->resultDigest($result),
             'process_ids' => json_encode(array_values(array_map('intval', array_keys($result['process_versions'] ?? [])))),
             'lead_ids' => json_encode(self::leadIds($tool, $args, $decoded)),
+            'reference' => $reference,
+            'block_hash' => hash('sha256', $block),
             'expires_at' => now()->addMinutes(self::TTL_MINUTES),
             'created_at' => now(),
             'updated_at' => now(),
         ]);
-    }
 
-    /** The preview reached the user: the answer that carried it was persisted and is visible. */
-    public function markPresented(array $actionIds, int $messageId, User $user, int $conversationId): void
-    {
-        if ($actionIds === [] || ! $this->available()) {
-            return;
-        }
-        DB::table('mida_write_actions')->whereIn('id', array_map('intval', $actionIds))
-            ->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
-            ->whereNull('presented_at')->whereNull('consumed_at')
-            ->update(['presented_at' => now(), 'presented_message_id' => $messageId, 'updated_at' => now()]);
+        return ['id' => $id, 'reference' => $reference, 'block' => $block];
     }
 
     /**
-     * Find the preview this write confirms and re-validate it.
+     * What the user sees of an action, rendered by the server from the tool's
+     * own preview payload (never from the model's text).
+     */
+    public static function block(string $tool, string $reference, #[SensitiveParameter] array $preview): string
+    {
+        $lines = ['**Ação por confirmar ('.$reference.'): '.(self::TITLES[$tool] ?? str_replace('_', ' ', $tool)).'**'];
+        foreach ($preview as $key => $value) {
+            if ($value === null || $value === '' || $value === []) {
+                continue;
+            }
+            $label = self::LABELS[$key] ?? ucfirst(str_replace('_', ' ', (string) $key));
+            $text = is_bool($value) ? ($value ? 'sim' : 'não')
+                : (is_scalar($value) ? (string) $value : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+            $lines[] = '- '.$label.': '.preg_replace('/\s*\R\s*/u', ' ', $text);
+        }
+        $lines[] = 'Nada foi alterado. Para executar, responda «confirmo '.$reference.'».';
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * The preview reached the user: the persisted, visible answer contains its
+     * server-rendered block byte for byte. An omitted, truncated or altered
+     * block presents nothing. A newly presented action supersedes the older
+     * presented previews of the same tool in the conversation.
+     *
+     * @param  array<int, string>  $blocks  action id => block
+     * @return list<int> the presented action ids
+     */
+    public function markPresented(array $blocks, #[SensitiveParameter] string $delivered, int $messageId, User $user, int $conversationId): array
+    {
+        if ($blocks === [] || ! $this->available()) {
+            return [];
+        }
+        $presented = [];
+        foreach ($blocks as $id => $block) {
+            if ($block === '' || ! str_contains($delivered, $block)) {
+                continue;
+            }
+            $action = DB::table('mida_write_actions')->where('id', (int) $id)
+                ->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
+                ->whereNull('presented_at')->whereNull('consumed_at')->first();
+            if (! $action || ! hash_equals((string) $action->block_hash, hash('sha256', $block))) {
+                continue;
+            }
+            DB::table('mida_write_actions')->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
+                ->where('tool', $action->tool)->whereNotNull('presented_at')->whereNull('consumed_at')->whereNull('superseded_at')
+                ->update(['superseded_at' => now(), 'updated_at' => now()]);
+            DB::table('mida_write_actions')->where('id', $action->id)
+                ->update(['presented_at' => now(), 'presented_message_id' => $messageId, 'updated_at' => now()]);
+            $presented[] = (int) $action->id;
+        }
+
+        return $presented;
+    }
+
+    /**
+     * Find the action the user confirmed and re-validate it against this call.
      *
      * @return object|string the action row, or the refusal shown to the model
      */
     public function authorize(string $tool, #[SensitiveParameter] array $args, User $user, ?int $conversationId, #[SensitiveParameter] ?string $userText): object|string
     {
         // Without the table (an unmigrated or source-free harness) nothing can
-        // be confirmed: fail closed.
-        if ($conversationId === null || ! $this->available()) {
+        // be confirmed: fail closed. A non-transactional table cannot roll a
+        // consumption back with its write: refuse every write.
+        if ($conversationId === null) {
             return self::NO_PREVIEW;
         }
-        $base = fn () => DB::table('mida_write_actions')->where('user_id', (int) $user->id)
-            ->where('conversation_id', $conversationId)->where('tool', $tool)
-            ->whereNotNull('presented_at')->whereNull('consumed_at');
+        if (! $this->available()) {
+            return $this->tableExists() ? self::UNAVAILABLE : self::NO_PREVIEW;
+        }
+        $rows = fn () => DB::table('mida_write_actions')->where('user_id', (int) $user->id)->where('conversation_id', $conversationId);
         $hash = self::argumentsHash($tool, $args);
-        $action = $base()->where('args_hash', $hash)->where('expires_at', '>', now())->orderByDesc('id')->first();
-        if (! $action) {
-            if ($base()->where('args_hash', $hash)->exists()) {
-                return self::EXPIRED;
-            }
-            if ($base()->where('expires_at', '>', now())->exists()) {
-                return self::CHANGED_ARGUMENTS;
-            }
-            if (DB::table('mida_write_actions')->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
-                ->where('tool', $tool)->where('args_hash', $hash)->whereNotNull('consumed_at')->exists()) {
+        $pending = $rows()->whereNotNull('presented_at')->whereNull('consumed_at')->whereNull('superseded_at')
+            ->where('expires_at', '>', now())->orderBy('id')->get();
+        if ($pending->isEmpty()) {
+            $same = $rows()->where('tool', $tool)->where('args_hash', $hash)->whereNotNull('presented_at');
+            if ((clone $same)->whereNotNull('consumed_at')->exists()) {
                 return self::ALREADY_USED;
+            }
+            if ((clone $same)->whereNotNull('superseded_at')->exists()) {
+                return self::SUPERSEDED;
+            }
+            if ($same->exists()) {
+                return self::EXPIRED;
             }
 
             return self::NO_PREVIEW;
         }
-        if ($userText === null || ! MidaProvenance::isConfirmation($userText)) {
+        // The user's own words choose the action; the model's arguments never do.
+        $references = $userText === null ? null : MidaConfirmation::parse($userText);
+        if ($references === null || count($references) > 1) {
             return self::NOT_CONFIRMED;
+        }
+        if ($references !== []) {
+            $action = $pending->firstWhere('reference', $references[0]);
+            if (! $action) {
+                return $rows()->where('reference', $references[0])->whereNotNull('superseded_at')->whereNull('consumed_at')->exists()
+                    ? self::SUPERSEDED : self::NOT_CONFIRMED;
+            }
+        } else {
+            // A bare «sim» answers the latest presentation, and only when it
+            // holds exactly one pending action.
+            $latest = $rows()->whereNotNull('presented_at')->max('presented_message_id');
+            $chosen = $pending->where('presented_message_id', $latest)->values();
+            if ($chosen->count() > 1) {
+                return self::AMBIGUOUS;
+            }
+            $action = $chosen->first();
+            if (! $action) {
+                return self::NOT_CHOSEN;
+            }
+        }
+        if ($action->tool !== $tool) {
+            return self::NOT_CHOSEN;
+        }
+        if (! hash_equals($action->args_hash, $hash)) {
+            return self::CHANGED_ARGUMENTS;
         }
         $store = app(MidaFragmentStore::class);
         $processIds = array_map('intval', json_decode($action->process_ids, true) ?: []);
@@ -146,18 +288,40 @@ final class MidaWriteGate
         return $action;
     }
 
-    private ?bool $available = null;
-
-    private function available(): bool
-    {
-        return $this->available ??= \Illuminate\Support\Facades\Schema::hasTable('mida_write_actions');
-    }
-
     /** Atomic: only one caller can consume a given preview. Call inside the write's transaction. */
     public function consume(object $action): bool
     {
         return DB::table('mida_write_actions')->where('id', $action->id)->whereNull('consumed_at')
-            ->where('expires_at', '>', now())->update(['consumed_at' => now(), 'updated_at' => now()]) === 1;
+            ->whereNull('superseded_at')->where('expires_at', '>', now())
+            ->update(['consumed_at' => now(), 'updated_at' => now()]) === 1;
+    }
+
+    /**
+     * A confirmed write changed its record: the other unconsumed previews of
+     * the same process or lead no longer describe it. They are superseded
+     * (the user needs a fresh preview) and their ids returned, so the turn can
+     * drop their now-stale receipts instead of failing.
+     *
+     * @return list<int>
+     */
+    public function supersedeSiblings(object $action): array
+    {
+        $processIds = json_decode($action->process_ids, true) ?: [];
+        $leadIds = json_decode($action->lead_ids, true) ?: [];
+        if ($processIds === [] && $leadIds === []) {
+            return [];
+        }
+        $ids = DB::table('mida_write_actions')->where('user_id', $action->user_id)->where('conversation_id', $action->conversation_id)
+            ->where('id', '!=', $action->id)->whereNull('consumed_at')->whereNull('superseded_at')
+            ->get(['id', 'process_ids', 'lead_ids'])
+            ->filter(fn ($row) => array_intersect(json_decode($row->process_ids, true) ?: [], $processIds) !== []
+                || array_intersect(json_decode($row->lead_ids, true) ?: [], $leadIds) !== [])
+            ->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
+        if ($ids !== []) {
+            DB::table('mida_write_actions')->whereIn('id', $ids)->update(['superseded_at' => now(), 'updated_at' => now()]);
+        }
+
+        return $ids;
     }
 
     /** What the source looks like after the write, for the consumed preview receipt. */
@@ -176,6 +340,40 @@ final class MidaWriteGate
 
         return DB::table('mida_write_actions')->where('id', $actionId)->where('user_id', $ownerId)
             ->whereNotNull('consumed_at')->first();
+    }
+
+    /** The table exists and is transactional (InnoDB). */
+    private function available(): bool
+    {
+        if ($this->available !== null) {
+            return $this->available;
+        }
+        if (DB::connection()->getDriverName() !== 'mysql') {
+            return $this->available = $this->tableExists();
+        }
+        $this->engine = (string) (DB::selectOne('select ENGINE as engine from information_schema.TABLES where TABLE_SCHEMA = database() and TABLE_NAME = ?', ['mida_write_actions'])->engine ?? '');
+        if ($this->engine !== '' && strcasecmp($this->engine, 'InnoDB') !== 0) {
+            Log::error('mida_write_actions is not InnoDB: Mida writes are refused.', ['engine' => $this->engine]);
+        }
+
+        return $this->available = strcasecmp($this->engine, 'InnoDB') === 0;
+    }
+
+    private function tableExists(): bool
+    {
+        return $this->engine !== null ? $this->engine !== '' : Schema::hasTable('mida_write_actions');
+    }
+
+    private function newReference(int $conversationId): string
+    {
+        do {
+            $reference = 'M-';
+            for ($i = 0; $i < 4; $i++) {
+                $reference .= self::REFERENCE_ALPHABET[random_int(0, strlen(self::REFERENCE_ALPHABET) - 1)];
+            }
+        } while (DB::table('mida_write_actions')->where('conversation_id', $conversationId)->where('reference', $reference)->exists());
+
+        return $reference;
     }
 
     private static function leadIds(string $tool, array $args, array $decoded): array
