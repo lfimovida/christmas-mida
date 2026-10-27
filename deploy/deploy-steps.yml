@@ -11,6 +11,9 @@ parameters:
     type: string
   - name: settleSeconds
     type: number
+  - name: predeployBackup
+    type: boolean
+    default: false
 
 steps:
   - script: |
@@ -27,6 +30,19 @@ steps:
       BASE="$(coolifyUrl)/api/v1"
       SVC="${{ parameters.svcUuid }}"
       AUTH="Authorization: Bearer $COOLIFY_TOKEN"
+
+      if [[ "${{ parameters.predeployBackup }}" == "True" ]]; then
+        # HZ-100038: dump the DB before touching anything; a failed backup stops
+        # the deploy. The key only runs the forced command predeploy-backup on
+        # the target box (no shell); the commit goes in the dump's name.
+        ( umask 077; echo "$PREDEPLOY_SSH_KEY_B64" | base64 -d > /tmp/predeploy.key )
+        ssh -i /tmp/predeploy.key -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
+          -o UserKnownHostsFile=/tmp/predeploy.known_hosts \
+          -o ProxyCommand='nc -X 5 -x localhost:1055 %h %p' \
+          "root@$(PREDEPLOY_HOST)" "$(Build.SourceVersion)"
+        rm -f /tmp/predeploy.key
+        echo "##[section]pre-deploy backup done"
+      fi
 
       python3 deploy/coolify-compose.py "$(GITEA_REGISTRY)/outsmartis/$(imageRepo)" > /tmp/compose.yml
       printf '{"docker_compose_raw":"%s"}' "$(base64 -w0 /tmp/compose.yml)" > /tmp/compose.json
@@ -62,3 +78,4 @@ steps:
     env:
       COOLIFY_TOKEN: ${{ parameters.coolifyToken }}
       HS_AUTHKEY: $(HS_AUTHKEY)
+      PREDEPLOY_SSH_KEY_B64: $(PREDEPLOY_SSH_KEY_B64)
