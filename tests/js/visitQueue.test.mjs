@@ -7,7 +7,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createVisitQueue, isSkippedVisit } from "../../resources/js/lib/visitQueue.js";
+import { createVisitQueue, isSkippedVisit, asInterruptedUpload } from "../../resources/js/lib/visitQueue.js";
+import { notifyUnfinishedUpload } from "../../resources/js/lib/networkError.js";
 
 /** A visit we finish by hand, recording when it started. */
 function visit(log, name) {
@@ -164,7 +165,7 @@ function assertQueued(path, routes) {
 test("CCUploader: o upload do assistente e as remoções passam pela fila", () => {
     assertQueued("resources/js/Components/Proposals/CCUploader.jsx", ["proposal.delete-cc"]);
     // O upload (o de proposta existente fica como estava, fora do assistente).
-    assert.match(source("resources/js/Components/Proposals/CCUploader.jsx"), /return proposalId \? visit\(\) : queueVisit\(visit\);/);
+    assert.match(source("resources/js/Components/Proposals/CCUploader.jsx"), /return proposalId \? visit\(\) : queueVisit\(visit\)/);
 });
 
 test("ImportantDocumentUploader: carregar e remover passam pela fila", () => {
@@ -174,4 +175,40 @@ test("ImportantDocumentUploader: carregar e remover passam pela fila", () => {
 test("«Enviar Proposta» espera pelos uploads em fila (seguros e financiamentos)", () => {
     assertQueued("resources/js/Pages/Proposal/Insurances/CCUpload.jsx", ["proposal.insurance-submit"]);
     assertQueued("resources/js/Pages/Proposal/Funding/CCUpload.jsx", ["proposal.funding-emit-post"]);
+});
+
+// Revisão do #759 (F1) — outra visita pode começar SEM sair da página (enviar
+// um ticket de «Suporte»): o ficheiro que esperava na fila não pode
+// desaparecer em silêncio, nem deixar a secção presa.
+test("um upload descartado da fila avisa «Carregamento interrompido» com «Tentar novamente»", async () => {
+    const queue = createVisitQueue();
+    const log = [];
+    const front = visit(log, "frente");
+    const back = visit(log, "verso");
+
+    queue(front.task).catch(() => {});
+    const waiting = queue(back.task);
+    await tick();
+    queue.visitStarting(); // o ticket começa; a página fica
+    front.finish();
+
+    const error = await waiting.catch((e) => e);
+    assert.ok(isSkippedVisit(error));
+    const shown = [];
+    const notified = notifyUnfinishedUpload({ toast: (t) => shown.push(t), side: "back", error: asInterruptedUpload(error), retry: () => {} });
+    assert.equal(notified, true, "o verso descartado tem de avisar");
+    assert.equal(shown[0].message, "Carregamento interrompido");
+    assert.equal(shown[0].action.label, "Tentar novamente");
+
+    // Os outros erros passam tal como estão (o onError da visita já avisou).
+    const other = new Error("upload failed");
+    assert.equal(asInterruptedUpload(other), other);
+});
+
+test("CCUploader e ImportantDocumentUploader tratam o upload descartado (aviso e secção libertada)", () => {
+    assert.match(source("resources/js/Components/Proposals/CCUploader.jsx"), /queueVisit\(visit\)\.catch\(\(error\) => \{ throw asInterruptedUpload\(error\); \}\)/);
+    const important = source("resources/js/Components/Proposals/ImportantDocumentUploader.jsx");
+    assert.match(important, /if \(!isSkippedVisit\(error\)\) throw error;\s*setBusy\(false\);\s*notifyUnfinishedUpload\(/);
+    assert.match(important, /if \(!isSkippedVisit\(error\)\) throw error;\s*\/\/[^\n]*\n\s*setBusy\(false\);\s*\}\);/, "a remoção descartada também liberta os botões");
+    assert.match(important, /useEffect\(\(\) => \(\) => dismissToast\(TOAST_ID\), \[\]\)/, "o aviso fecha-se quando se sai da página");
 });

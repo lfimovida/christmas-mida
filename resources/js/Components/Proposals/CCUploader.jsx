@@ -6,7 +6,7 @@ import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
 import { unfinishedVisitReason, uploadToastId } from '@/lib/networkError';
 import { runUploadDrop } from '@/lib/ccUploadDrop';
-import { queueVisit, isSkippedVisit } from '@/lib/emissionVisitQueue';
+import { queueVisit, isSkippedVisit, asInterruptedUpload } from '@/lib/emissionVisitQueue';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 
@@ -220,7 +220,8 @@ export default function CCUploader({
             }
         });
 
-        return proposalId ? visit() : queueVisit(visit);
+        // A dropped upload gets the «Carregamento interrompido» notice (runUploadDrop).
+        return proposalId ? visit() : queueVisit(visit).catch((error) => { throw asInterruptedUpload(error); });
     }, [titularType, titularIndex, titularToken, proposalId, titularId, existingFront, existingBack, onUploadSuccess, documentType]);
 
     // Um aviso com «Tentar novamente» é persistente, e o sonner não vive dentro

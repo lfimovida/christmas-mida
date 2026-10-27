@@ -1,8 +1,11 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
-import { handleToast } from "@/Components/toast";
+import { handleToast, dismissToast } from "@/Components/toast";
 import { Button } from "@/Components/ui/button";
-import { queueVisit, isSkippedVisit } from "@/lib/emissionVisitQueue";
+import { queueVisit, isSkippedVisit, asInterruptedUpload } from "@/lib/emissionVisitQueue";
+import { notifyUnfinishedUpload, uploadToastId } from "@/lib/networkError";
+
+const TOAST_ID = uploadToastId("important");
 
 /**
  * LF-249 — secção exclusiva para anexar UM documento importante ao processo,
@@ -17,22 +20,11 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
 
     const pick = () => inputRef.current?.click();
 
-    const onSelect = (e) => {
-        const selected = e.target.files?.[0];
-        if (inputRef.current) inputRef.current.value = "";
-        if (!selected) return;
+    // The «Carregamento interrompido» notice belongs to this page (see upload()).
+    useEffect(() => () => dismissToast(TOAST_ID), []);
 
-        const allowed = ["application/pdf", "image/jpeg", "image/jpg", "image/png"];
-        const okExt = /\.(pdf|jpe?g|png)$/i.test(selected.name);
-        if (!allowed.includes(selected.type) && !okExt) {
-            handleToast({ message: "Formato inválido. Use PDF, JPG ou PNG.", type: "error" });
-            return;
-        }
-        if (selected.size > 16 * 1024 * 1024) {
-            handleToast({ message: "O ficheiro não pode exceder 16MB.", type: "error" });
-            return;
-        }
-
+    const upload = (selected) => {
+        dismissToast(TOAST_ID);
         const formData = new FormData();
         formData.append("file", selected);
         setBusy(true);
@@ -51,9 +43,31 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
                 settled();
             },
         }))).catch((error) => {
-            // Dropped because the user left the page: nothing to report.
+            // Dropped while waiting (another visit started): the section is
+            // released and the user is told, with a retry of the same file.
             if (!isSkippedVisit(error)) throw error;
+            setBusy(false);
+            notifyUnfinishedUpload({ toast: handleToast, side: "important", error: asInterruptedUpload(error), retry: () => upload(selected) });
         });
+    };
+
+    const onSelect = (e) => {
+        const selected = e.target.files?.[0];
+        if (inputRef.current) inputRef.current.value = "";
+        if (!selected) return;
+
+        const allowed = ["application/pdf", "image/jpeg", "image/jpg", "image/png"];
+        const okExt = /\.(pdf|jpe?g|png)$/i.test(selected.name);
+        if (!allowed.includes(selected.type) && !okExt) {
+            handleToast({ message: "Formato inválido. Use PDF, JPG ou PNG.", type: "error" });
+            return;
+        }
+        if (selected.size > 16 * 1024 * 1024) {
+            handleToast({ message: "O ficheiro não pode exceder 16MB.", type: "error" });
+            return;
+        }
+
+        upload(selected);
     };
 
     const remove = () => {
@@ -72,6 +86,8 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
             },
         }))).catch((error) => {
             if (!isSkippedVisit(error)) throw error;
+            // Dropped while waiting: the file is still shown, which is true.
+            setBusy(false);
         });
     };
 

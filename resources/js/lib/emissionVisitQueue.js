@@ -3,7 +3,7 @@
 import { router } from '@inertiajs/react';
 import { createVisitQueue } from './visitQueue';
 
-export { isSkippedVisit } from './visitQueue';
+export { isSkippedVisit, asInterruptedUpload } from './visitQueue';
 
 export const queueVisit = createVisitQueue();
 

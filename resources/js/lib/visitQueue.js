@@ -48,3 +48,13 @@ export function createVisitQueue() {
 
 /** A queued visit dropped because the user left the page: nothing to report. */
 export const isSkippedVisit = (error) => error?.visitSkipped === true;
+
+/**
+ * A dropped upload reads as interrupted: another visit can start without
+ * leaving the page (e.g. sending a support ticket), and the file the user
+ * chose must not vanish silently. Where the page was left, its uploader's
+ * unmount closes the notice. Any other error is returned as it is.
+ */
+export const asInterruptedUpload = (error) => (isSkippedVisit(error)
+    ? Object.assign(new Error('upload skipped'), { uploadUnfinished: 'interrupted' })
+    : error);
