@@ -405,6 +405,10 @@ class AppServiceProvider extends ServiceProvider
             'mida-meetings-action' => 30,
             // LF-1493 — carregar o cartão de visita (perfil / ficha).
             'business-card-upload' => 20,
+            // Ler o cartão de cidadão por OCR (ficha do processo) e a sugestão
+            // da Mida num ticket: os 6/minuto que tinham como `throttle:6,1`.
+            'citizen-card-extract' => 6,
+            'tickets-mida-suggest' => 6,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));
