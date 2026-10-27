@@ -90,6 +90,9 @@ class MidaChatService
             }
         }
         $snapshots = $carried === [] ? [] : $store->snapshot($carried, $user);
+        // A process this user can no longer read, or one that was withdrawn,
+        // is never carried: its earlier messages stay out of the prompt.
+        $carried = array_values(array_filter($carried, fn ($id) => isset($snapshots[$id])));
         // Clear navigation commands must execute, not rely on the model
         // choosing a tool instead of merely saying "A abrir…".
         $command = app(MidaNavigation::class)->explicitCommand($userText);

@@ -148,17 +148,37 @@ final class MidaProvenance
         return true;
     }
 
+    /**
+     * The question points back at the context of an earlier turn rather than
+     * at the latest answer only: «qual era o processo que estávamos a
+     * analisar?», «voltando ao processo de há pouco», «continua com o
+     * anterior». Matched on the user's own words, never on model output.
+     */
+    public static function refersToEarlierContext(#[SensitiveParameter] string $question): bool
+    {
+        return (bool) preg_match('/\b(?:est[áa]vamos|estivemos|tínhamos|tinhamos|fal[áa]mos|analis[áa]mos|vimos|discutimos|consult[áa]mos|abrimos'
+            .'|de\s+h[áa]\s+(?:pouco|bocado)|h[áa]\s+bocado|de\s+antes|o\s+anterior|a\s+anterior|(?:o|a)\s+(?:mesmo|mesma)'
+            .'|voltando\s+ao?|volta(?:r|mos)?\s+ao?|retom(?:a|ar|emos)|continua(?:r|mos)?|onde\s+(?:í|i)amos|onde\s+fic[áa]mos)\b/iu', $question);
+    }
+
     public static function carried(MidaConversation $conversation, ?string $question = null): array
     {
-        // Only an explicit follow-up imports the latest answer's context.
+        // Only an explicit follow-up imports earlier process context.
         // A fresh question lets tools resolve the requested source afresh.
         // Answering the previous preview («sim, confirma») is such a follow-up:
         // the write protocol needs that answer's process to repeat the call.
-        if ($question !== null && ! self::isConfirmation($question)
+        $backReference = $question !== null && self::refersToEarlierContext($question);
+        if ($question !== null && ! $backReference && ! self::isConfirmation($question)
             && ! preg_match('/\b(?:este|esse|esta|essa|estes|esses|estas|essas|neste|nesse|nesta|nessa|nestes|nesses|nestas|nessas|deste|desse|desta|dessa|anterior|anteriores|mesmo|mesma|responde|reescreve|traduz|resume|o\s+que\s+achas|e\s+agora|continua|explica\s+(?:apenas\s+)?(?:a|o|as|os)\s+(?:nota|notas|resposta|resultado))\b/iu', $question)) {
             return [];
         }
-        $last = $conversation->messages()->where('role', 'assistant')->orderByDesc('id')->value('id');
+        // A reference to earlier context reaches the latest answer that had
+        // process context, even past a general answer in between (or the
+        // «não tenho esse histórico» that the question was reacting to).
+        // Access and withdrawal are re-checked by the caller (snapshot).
+        $last = $conversation->messages()->where('role', 'assistant')
+            ->when($backReference, fn ($query) => $query->whereIn('id', DB::table('mida_message_proposals')->select('mida_message_id')))
+            ->orderByDesc('id')->value('id');
 
         return DB::table('mida_message_proposals')
             ->where('mida_message_id', $last)
