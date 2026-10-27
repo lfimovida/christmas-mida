@@ -71,7 +71,7 @@ class MidaErrorReporter
             $valid = match ($key) {
                 'mida.kind' => in_array($value, ['tool', 'provider', 'turn'], true),
                 'mida.tool' => MidaToolRegistry::isKnownTool($value),
-                'mida.provider' => in_array($value, ['azure'], true),
+                'mida.provider' => in_array($value, ['azure', 'fireworks'], true),
                 'mida.stage' => in_array($value, ['turn', 'send', 'persist', 'stream', 'memory_recall', 'runtime', 'validation', 'unhandled'], true),
                 'mida.exception' => class_exists($value, false) && is_a($value, Throwable::class, true),
                 'mida.azure_status' => preg_match('/^[1-5][0-9]{2}$/', $value) === 1,

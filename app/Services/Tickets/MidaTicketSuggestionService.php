@@ -131,7 +131,10 @@ class MidaTicketSuggestionService
                     || array_intersect(ManualArticle::PRIVILEGED_ROLES, $roles) !== []
                     || array_intersect($roles, $a->roles->pluck('name')->all()) !== [])
                 ->map(fn ($a) => [$a->id, (string) $a->updated_at])->all(),
-            config('services.mida.provider'), config('services.mida.azure.deployment'),
+            // LF-100059 — the drafts' own provider; unchanged hash while it is Azure.
+            ...(config('services.mida.ticket_drafts_provider') === 'fireworks'
+                ? ['fireworks', config('services.mida.fireworks.model')]
+                : ['azure', config('services.mida.azure.deployment')]),
         ], JSON_THROW_ON_ERROR));
     }
 
