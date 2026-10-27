@@ -1,5 +1,7 @@
 import axios from "axios";
 
+export const EMAIL_SUMMARY_NOTICE = "Gerado por IA — não validado. Confirmar no email original.";
+
 export const requestEmailSummary = (payload) => axios.post(route("process-email.ai-summary"), payload);
 export const emailSummaryId = (value) => {
     if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value))) return null;

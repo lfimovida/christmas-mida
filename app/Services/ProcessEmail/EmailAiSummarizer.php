@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaProviderFactory;
+use App\Support\EmailSummaryFidelity;
 use App\Support\ProcessEmailAccess;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -125,6 +126,7 @@ class EmailAiSummarizer
                 }
                 // Fresh roles, source content, ownership, deletion and consent after the slow call.
                 $this->validatedSelection($current, User::findOrFail($current->requested_by));
+                // Completed records technical generation only, never semantic approval.
                 $current->update(['status' => 'completed', 'summary' => $text, 'generated_at' => now()]
                     + ($answeredModel !== null ? ['model' => $answeredModel] : []));
             }));
@@ -192,7 +194,9 @@ class EmailAiSummarizer
             abort(404);
         }
 
-        return [
+        // Apply at delivery, including old/cache rows. Neither stored status nor
+        // provider assertions can promote generated text to validated content.
+        return EmailSummaryFidelity::METADATA + [
             'id' => $row->id, 'type' => $row->type, 'status' => $row->status,
             'text' => $row->summary, 'coverage' => $row->coverage,
             'generated_at' => $row->generated_at?->toIso8601String(),

@@ -86,10 +86,11 @@ class EmailAiSummaryController extends Controller
         }
         $period = DB::transaction(function () use ($userId) {
             DB::table('email_mailbox_visits')->insertOrIgnore(['user_id' => $userId, 'visited_at' => null]);
-            $previous = DB::table('email_mailbox_visits')->where('user_id', $userId)->lockForUpdate()->first();
+            // MariaDB scopes UTC to each statement, including retries, without changing the shared session.
+            $previous = DB::selectOne("SET STATEMENT time_zone = '+00:00' FOR SELECT visited_at FROM email_mailbox_visits WHERE user_id = ? FOR UPDATE", [$userId], false);
             // Store instants in UTC: Lisbon's repeated autumn hour is ambiguous.
             $to = now('UTC')->startOfSecond();
-            DB::table('email_mailbox_visits')->where('user_id', $userId)->update(['visited_at' => $to]);
+            DB::update("SET STATEMENT time_zone = '+00:00' FOR UPDATE email_mailbox_visits SET visited_at = ? WHERE user_id = ?", [$to, $userId]);
 
             return ['from' => $previous->visited_at ? Carbon::parse($previous->visited_at, 'UTC')->setTimezone(config('app.timezone'))->toIso8601String() : null,
                 'to' => $to->setTimezone(config('app.timezone'))->toIso8601String(), 'first_visit' => $previous->visited_at === null];
