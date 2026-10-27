@@ -576,10 +576,13 @@ return [
         // senão a análise acaba com o que leu e diz que páginas faltam. 0 = sem prazo.
         'total_budget_seconds' => max(0, (int) EnvDefault::get('FINE_TOTAL_BUDGET_SECONDS', 240)),
         'part_min_seconds' => max(0, (int) EnvDefault::get('FINE_PART_MIN_SECONDS', 30)),
-        // Quota de tokens por minuto do deployment (prod 150000, dev 50000).
-        // Com ela, as partes esperam pela janela em vez de baterem num 429; 0 =
-        // só o tratamento do 429 no provider (Retry-After / x-ratelimit-reset-*).
-        'tokens_per_minute' => max(0, (int) EnvDefault::get('FINE_TOKENS_PER_MINUTE', 0)),
+        // A FATIA da quota por minuto do deployment que as FINEs podem usar,
+        // partilhada entre análises ao mesmo tempo (cache). Prod: o
+        // `thecalendar-openai` tem 150k e é partilhado com o TheCalendar, por isso
+        // 100k por omissão (revisão #762); dev (`lf-fines-openai`, 50k): 40000.
+        // As partes esperam pela janela em vez de baterem num 429; 0 = só o
+        // tratamento do 429 no provider (Retry-After / x-ratelimit-reset-*).
+        'tokens_per_minute' => max(0, (int) EnvDefault::get('FINE_TOKENS_PER_MINUTE', 100000)),
         // Estimativa de caracteres por token antes da primeira resposta (depois
         // usa-se o rácio real): 3 é prudente (texto real 4,8; quadros 2,8).
         'chars_per_token' => max(0.5, (float) EnvDefault::get('FINE_CHARS_PER_TOKEN', 3)),

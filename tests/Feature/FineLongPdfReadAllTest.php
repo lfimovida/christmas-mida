@@ -296,7 +296,8 @@ class FineLongPdfReadAllTest extends TestCase
     public function test_when_the_web_request_budget_runs_out_the_result_says_which_pages_were_read(): void
     {
         // Sem tempo para uma segunda parte: lê-se a primeira e diz-se até onde.
-        config(['services.fine.total_budget_seconds' => 5, 'services.fine.part_min_seconds' => 60]);
+        // 8 s: a 1.ª parte cabe (MIN_REQUEST_SECONDS = 5), a 2.ª não (60 s por parte).
+        config(['services.fine.total_budget_seconds' => 8, 'services.fine.part_min_seconds' => 60]);
         [$provider] = $this->provider();
         $this->fakeModel();
 
@@ -444,6 +445,167 @@ class FineLongPdfReadAllTest extends TestCase
         $service->extractFromPdf($this->threePages());
     }
 
+    /**
+     * Revisão #762 (MED) — uma prestação solta numa parte, com duas ofertas de
+     * taxa fixa candidatas (TAN 3,5 e 3,9), não vai para a primeira: fica à
+     * parte e em «Rever».
+     */
+    public function test_a_numbered_continuation_with_two_candidates_is_not_merged_silently(): void
+    {
+        $service = $this->scripted([
+            ['fields' => ['mutuante_nome' => self::f('Caixa Geral de Depósitos'), 'cenarios' => [
+                ['tipo_cenario' => self::f('fixa'), 'montante_credito' => self::f(200000), 'tan' => self::f(3.5), 'taxa_fixa_taxa' => self::f(3.5)],
+                ['tipo_cenario' => self::f('fixa'), 'montante_credito' => self::f(200000), 'tan' => self::f(3.9), 'taxa_fixa_taxa' => self::f(3.9)],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f('Caixa Geral de Depósitos'), 'cenarios' => [
+                ['tipo_cenario' => self::f('fixa'), 'prestacao' => self::f(950)],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f(null), 'cenarios' => []]],
+        ]);
+
+        $result = $service->extractFromPdf($this->threePages());
+
+        $this->assertCount(3, $result['scenarios']);
+        foreach ($result['scenarios'] as $scenario) {
+            if (in_array((float) ($scenario['extracted']['tan']['value'] ?? 0), [3.5, 3.9], true)) {
+                $this->assertNull($scenario['extracted']['prestacao']['value'] ?? null, 'a prestação 950 não foi colada a uma das ofertas');
+            }
+        }
+        $loose = array_values(array_filter($result['scenarios'], fn ($s) => (float) ($s['extracted']['prestacao']['value'] ?? 0) === 950.0));
+        $this->assertCount(1, $loose);
+        $this->assertLessThanOrEqual(0.5, $loose[0]['confidence']['prestacao'], 'vai para «Rever»');
+    }
+
+    /** Revisão #762 (MED) — duas ofertas fixa com o mesmo montante, a 2.ª sem TAN: ficam duas. */
+    public function test_two_fixed_offers_with_the_same_amount_and_a_missing_tan_stay_two(): void
+    {
+        $service = $this->scripted([
+            ['fields' => ['mutuante_nome' => self::f('Caixa Geral de Depósitos'), 'cenarios' => [
+                ['tipo_cenario' => self::f('fixa'), 'montante_credito' => self::f(200000), 'prazo_meses' => self::f(360), 'tan' => self::f(3.5)],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f('Caixa Geral de Depósitos'), 'cenarios' => [
+                ['tipo_cenario' => self::f('fixa'), 'montante_credito' => self::f(200000), 'prazo_meses' => self::f(360), 'prestacao' => self::f(880)],
+            ]]],
+            ['fields' => ['mutuante_nome' => self::f(null), 'cenarios' => []]],
+        ]);
+
+        $result = $service->extractFromPdf($this->threePages());
+
+        $this->assertCount(2, $result['scenarios']);
+        $this->assertSame(3.5, (float) $result['scenarios'][0]['extracted']['tan']['value']);
+        $this->assertNull($result['scenarios'][0]['extracted']['prestacao']['value'] ?? null);
+        $this->assertLessThanOrEqual(0.5, $result['scenarios'][1]['confidence']['prestacao']);
+    }
+
+    // --- o prazo de 240 s também dentro de cada pedido (revisão #762) --------
+
+    /**
+     * Respostas lentas de verdade (3 s cada) e um prazo de 10 s: a 3.ª parte
+     * teria 4 s, menos do que um pedido precisa (MIN_REQUEST_SECONDS), por isso
+     * nem começa. A análise acaba dentro do prazo, com as páginas lidas.
+     */
+    public function test_slow_responses_never_take_the_analysis_past_the_budget(): void
+    {
+        config(['services.fine.total_budget_seconds' => 10, 'services.fine.part_min_seconds' => 0]);
+        [$provider] = $this->provider();
+        Http::fake(['example.openai.azure.com/*' => function (Request $request) {
+            usleep(3_000_000);
+            $text = self::userText($request);
+            $this->sent[] = $text;
+
+            return $this->ok(self::model($text));
+        }]);
+
+        $started = microtime(true);
+        $result = (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf(realpath(self::ONE_FINE));
+        $elapsed = microtime(true) - $started;
+
+        $this->assertLessThanOrEqual(10 + 1.5, $elapsed, 'o total fica no prazo (mais uma margem pequena)');
+        $this->assertCount(2, $this->sent, 'a 3.ª parte não começou');
+        $this->assertSame(2, $result['coverage']['parts_read']);
+        $this->assertLessThan(87, $result['coverage']['pages_read']);
+    }
+
+    /**
+     * Um 429 numa parte seguinte, com o Azure a pedir 60 s e só ~20 s de prazo:
+     * o provider não espera (a espera não cabe) e a análise acaba com o que leu,
+     * em vez de esperar 60 s e passar o pedido web.
+     */
+    public function test_a_429_wait_that_does_not_fit_the_deadline_is_not_waited(): void
+    {
+        config(['services.fine.total_budget_seconds' => 20, 'services.fine.part_min_seconds' => 0]);
+        [$provider, $sleeps] = $this->provider();
+        $calls = 0;
+        Http::fake(['example.openai.azure.com/*' => function (Request $request) use (&$calls) {
+            $calls++;
+            if ($calls >= 2) {
+                return Http::response(['error' => ['code' => '429', 'message' => 'Rate limit']], 429, ['Retry-After' => '60', 'x-ratelimit-reset-tokens' => '60s']);
+            }
+            $text = self::userText($request);
+
+            return $this->ok(self::model($text));
+        }]);
+
+        $result = (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf(realpath(self::ONE_FINE));
+
+        $this->assertCount(0, $sleeps, 'nenhuma espera de 60 s');
+        $this->assertSame(1, $result['coverage']['parts_read']);
+        $this->assertLessThan(87, $result['coverage']['pages_read']);
+        $this->assertCount(3, $result['scenarios'], 'as ofertas da 1.ª parte ficam');
+    }
+
+    public function test_the_http_timeout_is_capped_at_the_time_left_and_a_request_without_time_does_not_start(): void
+    {
+        $provider = new AzureOpenAIProvider(requestTimeoutSeconds: 150);
+        $timeout = new \ReflectionMethod($provider, 'timeoutSeconds');
+
+        $this->assertSame(150, $timeout->invoke($provider, false));
+        $provider->setDeadline(microtime(true) + 7.5);
+        $this->assertSame(7, $timeout->invoke($provider, false));
+
+        Http::fake();
+        $provider->setDeadline(microtime(true) + 2);
+        try {
+            $provider->chat([['role' => 'user', 'content' => 'x']]);
+            $this->fail('sem tempo para um pedido, o pedido não começa');
+        } catch (\App\Services\Mida\MidaProviderException $e) {
+            $this->assertSame(408, $e->status);
+        }
+        Http::assertNothingSent();
+
+        // A Mida (sem prazo) fica como estava.
+        $provider->setDeadline(null);
+        $this->assertSame(150, $timeout->invoke($provider, false));
+    }
+
+    /**
+     * Revisão #762 (MED) — a janela da quota é partilhada: outra FINE já
+     * reservou 90k dos 100k deste minuto, por isso esta espera logo antes da
+     * 1.ª parte; e as reservas desta ficam na janela para a próxima ver.
+     */
+    public function test_two_fines_at_once_share_the_per_minute_quota(): void
+    {
+        config(['services.fine.tokens_per_minute' => 100000]);
+        \Illuminate\Support\Facades\Cache::put('fine:tokens-per-minute-window', [[microtime(true), 90000]], 120);
+        [$provider] = $this->provider();
+        Http::fake(['example.openai.azure.com/*' => function (Request $request) {
+            $text = self::userText($request);
+            $this->sent[] = $text;
+
+            return $this->ok(self::model($text), 40000);
+        }]);
+        $paced = [];
+
+        $result = (new FineExtractionService($provider, new FineFieldMapper(), function (float $s) use (&$paced) { $paced[] = $s; }))
+            ->extractFromPdf(realpath(self::ONE_FINE));
+
+        $this->assertNotEmpty($paced);
+        $this->assertGreaterThan(55, $paced[0], 'a 1.ª parte esperou pela outra FINE');
+        $this->assertSame(87, $result['coverage']['pages_read']);
+        $window = \Illuminate\Support\Facades\Cache::get('fine:tokens-per-minute-window');
+        $this->assertGreaterThanOrEqual(1, count($window), 'as reservas desta FINE ficam visíveis às outras');
+    }
+
     // --- as páginas de plano financeiro --------------------------------------
 
     public function test_only_pure_repayment_table_pages_are_left_out(): void
@@ -454,7 +616,14 @@ class FineLongPdfReadAllTest extends TestCase
         }
         $header = "N.º   Data   Capital em dívida   Juros   Amortização   Imposto do Selo   Prestação\n";
 
-        $this->assertTrue(FineTextChunker::isRepaymentTablePage($header . $rows . "Página 9 de 87\n"));
+        $this->assertTrue(FineTextChunker::isRepaymentTablePage($rows . "Página 9 de 87\n"));
+        // Revisão #762 (LOW) — o cabeçalho com «Prestação»/«Imposto do Selo», MTIC ou comissões: a página fica.
+        $this->assertFalse(FineTextChunker::isRepaymentTablePage($header . $rows));
+        $this->assertFalse(FineTextChunker::isRepaymentTablePage($rows . "MTIC 245.678,90\n"));
+        $this->assertFalse(FineTextChunker::isRepaymentTablePage($rows . "Comissão de abertura 300,00\n"));
+        $this->assertFalse(FineTextChunker::isRepaymentTablePage($rows . "Comissões de processamento 2,50\n"));
+        $this->assertFalse(FineTextChunker::isRepaymentTablePage($rows . "Imposto do selo 18,20\n"));
+        $this->assertFalse(FineTextChunker::isRepaymentTablePage($rows . "Prestação 900,00\n"));
         // Uma linha de oferta (taxa, spread, %) na página: fica.
         $this->assertFalse(FineTextChunker::isRepaymentTablePage("Oferta 4 — Taxa fixa\n" . $rows));
         $this->assertFalse(FineTextChunker::isRepaymentTablePage($rows . "TAN contratada   3,400 %\n"));

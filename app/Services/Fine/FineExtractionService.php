@@ -2,10 +2,12 @@
 
 namespace App\Services\Fine;
 
+use App\Services\Mida\Contracts\MidaDeadlineProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaProviderException;
 use App\Support\BankNameMatcher;
 use Closure;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Symfony\Component\Process\Exception\ProcessFailedException;
@@ -106,11 +108,19 @@ class FineExtractionService
         $this->process = $process;
         $budget = (int) config('services.fine.total_budget_seconds', 240);
         $this->deadline = $budget > 0 ? microtime(true) + $budget : INF;
+        // Revisão #762 (MED) — o prazo vale também DENTRO de cada pedido: o
+        // provider limita o tempo limite HTTP e as esperas de 429 ao que falta.
+        if ($this->provider instanceof MidaDeadlineProvider) {
+            $this->provider->setDeadline(is_finite($this->deadline) ? $this->deadline : null);
+        }
         try {
             return $this->read($absolutePath);
         } finally {
             $this->process = [];
             $this->deadline = INF;
+            if ($this->provider instanceof MidaDeadlineProvider) {
+                $this->provider->setDeadline(null);
+            }
         }
     }
 
@@ -308,7 +318,7 @@ class FineExtractionService
         $raws = [];
         $tokens = ['prompt_tokens' => 0, 'completion_tokens' => 0];
         $durations = [];
-        $window = [];
+        $notBefore = 0.0;
         $charsPerToken = max(0.5, (float) config('services.fine.chars_per_token', 3.0));
         $done = 0;
         foreach ($chunks as $n => $chunk) {
@@ -319,12 +329,19 @@ class FineExtractionService
             $estimate = (int) ceil(mb_strlen($messages[0]['content'] . $messages[1]['content']) / $charsPerToken)
                 + max(0, (int) config('services.fine.max_tokens', 4000));
 
-            if ($n > 0 && (! $this->timeForAnotherPart($durations) || ! $this->pace($window, $estimate, $this->partSeconds($durations)))) {
+            if ($n > 0 && ! $this->timeForAnotherPart($durations)) {
+                break;
+            }
+            // A 1.ª parte começa mesmo sem lugar na quota (o 429 trata-se no provider).
+            if (! $this->pace($estimate, $this->partSeconds($durations), $notBefore) && $n > 0) {
                 break;
             }
 
             $startedPart = microtime(true);
-            $call = $this->callModel($messages, ['path' => $path, 'part' => $n + 1, 'parts' => count($chunks), 'pages' => $chunk['from'] . '-' . $chunk['to']]);
+            $call = $this->callPart($messages, ['path' => $path, 'part' => $n + 1, 'parts' => count($chunks), 'pages' => $chunk['from'] . '-' . $chunk['to']], $n);
+            if ($call === null) {
+                break;
+            }
             $durations[] = microtime(true) - $startedPart;
 
             $prompt = (int) ($call['response']['prompt_tokens'] ?? 0);
@@ -332,7 +349,6 @@ class FineExtractionService
                 // A próxima estimativa usa o rácio real deste texto (2,8–4,8 caracteres por token).
                 $charsPerToken = max(0.5, mb_strlen($messages[0]['content'] . $messages[1]['content']) / $prompt);
             }
-            $window[] = [microtime(true), ($prompt ?: $estimate) + max(0, (int) config('services.fine.max_tokens', 4000))];
             $tokens['prompt_tokens'] += $prompt;
             $tokens['completion_tokens'] += (int) ($call['response']['completion_tokens'] ?? 0);
 
@@ -455,25 +471,41 @@ class FineExtractionService
      * Primeiro as que têm algum número de oferta, pela ordem; depois os
      * pedaços sem nenhum (só seguro, só despesas…): juntam-se à ÚNICA oferta
      * compatível, ou saem (não são uma oferta). Nada é escolhido ao acaso.
+     *
+     * Revisão #762 (MED) — «compatível» não chega para juntar: é preciso uma
+     * TAXA em comum (TAN, taxa fixa, spread, prestação ou meses de taxa fixa —
+     * o montante e o prazo são iguais em todas as ofertas de uma FINE) e uma só
+     * oferta que a tenha. Sem isso (duas ofertas candidatas, ou nenhuma taxa
+     * que as ligue) o cenário fica à parte e vai para «Rever» (confiança ≤ 0,5):
+     * duas ofertas de taxa fixa com o mesmo montante nunca se fundem só porque
+     * a uma falta a TAN, e uma prestação solta não vai para a 1.ª de duas.
      */
     private function mergeSameOffers(array $scenarios): array
     {
         $offers = [];
         $fragments = [];
+        $ambiguous = 0;
         foreach ($scenarios as $scenario) {
             if (! self::hasOfferNumber($scenario)) {
                 $fragments[] = $scenario;
 
                 continue;
             }
-            foreach ($offers as $k => $offer) {
-                if ($this->sameOffer($offer, $scenario)) {
-                    $offers[$k] = self::joinOffer($offer, $scenario);
+            $candidates = array_keys(array_filter($offers, fn (array $offer) => $this->sameOffer($offer, $scenario)));
+            $identified = array_values(array_filter($candidates, fn (int $k) => $this->sharesRate($offers[$k], $scenario)));
+            if (count($identified) === 1) {
+                $offers[$identified[0]] = self::joinOffer($offers[$identified[0]], $scenario);
 
-                    continue 2;
-                }
+                continue;
+            }
+            if ($candidates !== []) {
+                $ambiguous++;
+                $scenario = self::capConfidence($scenario);
             }
             $offers[] = $scenario;
+        }
+        if ($ambiguous > 0) {
+            Log::warning('FINE extraction: offers of the same type that could not be told apart kept separate for review', ['offers' => $ambiguous]);
         }
 
         $dropped = 0;
@@ -516,6 +548,24 @@ class FineExtractionService
         }
 
         return true;
+    }
+
+    /** Campos de taxa que identificam uma oferta dentro de uma FINE. */
+    private const OFFER_RATE_FIELDS = ['tan', 'taxa_fixa_taxa', 'spread', 'prestacao', 'taxa_fixa_meses'];
+
+    /** As duas têm pelo menos uma taxa igual (sameOffer já garantiu que nenhuma é diferente). */
+    private function sharesRate(array $a, array $b): bool
+    {
+        foreach (self::OFFER_RATE_FIELDS as $field) {
+            $kind = self::OFFER_IDENTITY_FIELDS[$field];
+            $va = $this->mapper->normalizeValue(is_array($a[$field] ?? null) ? ($a[$field]['value'] ?? null) : ($a[$field] ?? null), $kind);
+            $vb = $this->mapper->normalizeValue(is_array($b[$field] ?? null) ? ($b[$field]['value'] ?? null) : ($b[$field] ?? null), $kind);
+            if ($va !== null && $vb !== null && abs((float) $va - (float) $vb) <= 0.000001) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** $offer completado com $more (o que $offer já tem fica), com as páginas das duas. */
@@ -569,19 +619,29 @@ class FineExtractionService
         return max((float) config('services.fine.part_min_seconds', 30), $durations === [] ? 0.0 : max($durations));
     }
 
+    /** Chave de cache da janela de tokens partilhada por todas as análises (revisão #762). */
+    private const QUOTA_WINDOW_KEY = 'fine:tokens-per-minute-window';
+
     /**
-     * LF-1524 — o ritmo entre partes. Com FINE_TOKENS_PER_MINUTE (a quota por
-     * minuto do deployment; 0 = desligado), antes de cada parte espera-se até
-     * os tokens reservados no último minuto mais os desta parte caberem nela,
-     * em vez de bater num 429. O 429 continua tratado no provider (espera o
-     * Retry-After / x-ratelimit-reset-*, dentro de FINE_RATE_LIMIT_BUDGET_SECONDS).
+     * LF-1524 — o ritmo das partes. Com FINE_TOKENS_PER_MINUTE (a fatia da
+     * quota por minuto do deployment que as FINEs podem usar; 0 = desligado),
+     * antes de cada parte espera-se até os tokens reservados no último minuto
+     * mais os desta parte caberem nela, em vez de bater num 429.
+     *
+     * Revisão #762 (MED) — a janela é PARTILHADA entre pedidos (cache, com um
+     * lock): duas FINEs ao mesmo tempo dividem a mesma fatia, em vez de cada
+     * uma contar a quota toda. Em prod o `thecalendar-openai` é partilhado com o
+     * TheCalendar, por isso a omissão (100 000) fica abaixo dos 150 000.
+     * A reserva faz-se ANTES do pedido, com a estimativa (prompt + resposta máxima).
+     * O 429 continua tratado no provider (Retry-After / x-ratelimit-reset-*).
+     *
      * false = a espera e a parte a seguir ($partSeconds) já não cabiam no prazo
      * da extração (live run de 26/10: sem contar a parte, a 3.ª começou aos
      * 233 s e acabou aos 255 s, depois dos 240).
      *
-     * @param  list<array{0: float, 1: int}>  $window  [quando acabou, tokens reservados]
+     * @param  float  $notBefore  relógio virtual (com um sleeper de teste o microtime não anda)
      */
-    private function pace(array &$window, int $estimate, float $partSeconds = 0.0): bool
+    private function pace(int $estimate, float $partSeconds, float &$notBefore): bool
     {
         $tpm = (int) config('services.fine.tokens_per_minute', 0);
         if ($tpm <= 0) {
@@ -589,22 +649,39 @@ class FineExtractionService
         }
 
         while (true) {
-            $now = microtime(true);
-            $window = array_values(array_filter($window, fn (array $entry) => $entry[0] > $now - 60));
-            $used = array_sum(array_column($window, 1));
-            if ($window === [] || $used + $estimate <= $tpm) {
+            try {
+                $step = Cache::lock(self::QUOTA_WINDOW_KEY . ':lock', 10)->block(5, function () use ($tpm, $estimate, $notBefore) {
+                    $now = max(microtime(true), $notBefore);
+                    $window = array_values(array_filter((array) Cache::get(self::QUOTA_WINDOW_KEY, []), fn ($entry) => is_array($entry) && $entry[0] > $now - 60));
+                    $used = array_sum(array_column($window, 1));
+                    if ($window === [] || $used + $estimate <= $tpm) {
+                        $window[] = [$now, $estimate];
+                        Cache::put(self::QUOTA_WINDOW_KEY, $window, 120);
+
+                        return ['go' => true];
+                    }
+
+                    return ['go' => false, 'now' => $now, 'wait' => $window[0][0] + 60 - $now + 1, 'used' => $used];
+                });
+            } catch (\Throwable $e) {
+                // Sem cache/lock, não se trava a análise: fica o 429 do provider.
+                Log::warning('FINE extraction: the shared quota window is unavailable — not pacing', ['error' => $e::class]);
+
                 return true;
             }
-            $wait = $window[0][0] + 60 - $now + 1;
-            if ($now + $wait + $partSeconds > $this->deadline) {
+            if ($step['go']) {
+                return true;
+            }
+
+            $wait = $step['wait'];
+            if (max(microtime(true), $notBefore) + $wait + $partSeconds > $this->deadline) {
                 return false;
             }
             Log::info('FINE extraction: waiting for the per-minute quota before the next part', [
-                'wait_s' => round($wait, 1), 'reserved_tokens' => $used, 'next_tokens' => $estimate, 'tokens_per_minute' => $tpm,
+                'wait_s' => round($wait, 1), 'reserved_tokens' => $step['used'], 'next_tokens' => $estimate, 'tokens_per_minute' => $tpm,
             ]);
             ($this->sleeper)($wait);
-            // A entrada mais antiga saiu da janela (com um sleeper de teste o relógio não anda).
-            array_shift($window);
+            $notBefore = $step['now'] + $wait;
         }
     }
 
@@ -761,7 +838,7 @@ class FineExtractionService
         // LF-1524 — as partes leem-se todas enquanto houver tempo no pedido web:
         // uma parte que não cabe já não começa, e a revisão diz até que página se leu.
         $durations = [];
-        $window = [];
+        $notBefore = 0.0;
         $read = 0;
         $done = 0;
         $perPage = max(1, (int) config('services.fine.vision_tokens_per_page', 1250));
@@ -769,20 +846,25 @@ class FineExtractionService
 
         foreach ($parts as $index => [$from, $to]) {
             $estimate = ($to - $from) * $perPage + $fixed;
-            if ($index > 0 && (! $this->timeForAnotherPart($durations) || ! $this->pace($window, $estimate, $this->partSeconds($durations)))) {
+            $call = null;
+            if ($index === 0 || ($this->timeForAnotherPart($durations) && $this->pace($estimate, $this->partSeconds($durations), $notBefore))) {
+                if ($index === 0) {
+                    $this->pace($estimate, 0.0, $notBefore);
+                }
+                $startedPart = microtime(true);
+                $call = $this->callPart([
+                    ['role' => 'system', 'content' => $this->systemPrompt()],
+                    ['role' => 'user', 'content' => $this->imageContent($images, $from, $to, $previous)],
+                ], ['path' => 'vision', 'part' => $index + 1, 'parts' => count($parts), 'pages' => $to - $from], $index);
+            }
+            if ($call === null) {
                 Log::warning('FINE vision: time budget reached — later pages not read', [
                     'parts_read' => $done, 'parts' => count($parts), 'pages_read' => $read, 'pages_total' => $total,
                 ]);
                 break;
             }
-
-            $startedPart = microtime(true);
-            $last = $this->callModel([
-                ['role' => 'system', 'content' => $this->systemPrompt()],
-                ['role' => 'user', 'content' => $this->imageContent($images, $from, $to, $previous)],
-            ], ['path' => 'vision', 'part' => $index + 1, 'parts' => count($parts), 'pages' => $to - $from]);
+            $last = $call;
             $durations[] = microtime(true) - $startedPart;
-            $window[] = [microtime(true), $estimate];
             $read = $to;
             $done = $index + 1;
 
@@ -893,6 +975,28 @@ class FineExtractionService
             'prompt_tokens' => $call['response']['prompt_tokens'] ?? null,
             'completion_tokens' => $call['response']['completion_tokens'] ?? null,
         ], $context, $coverage);
+    }
+
+    /**
+     * Revisão #762 — uma parte de uma leitura por partes. Na 1.ª parte qualquer
+     * falha é a da extração, como sempre. Numa parte seguinte, o prazo esgotado
+     * (408 do provider: o pedido não cabia, foi cortado pelo prazo, ou o 429
+     * pedia uma espera que já não cabia) acaba a leitura AQUI: fica o que se
+     * leu, e o resultado diz até que página (null). Qualquer outra falha —
+     * incluindo um 429 com tempo, já esperado no provider — falha tudo, como antes.
+     */
+    private function callPart(array $messages, array $context, int $index): ?array
+    {
+        try {
+            return $this->callModel($messages, $context);
+        } catch (MidaProviderException $e) {
+            if ($index === 0 || $e->status !== 408) {
+                throw $e;
+            }
+            Log::warning('FINE extraction: a later part stopped by the deadline or the quota — later pages not read', $context + ['status' => $e->status]);
+
+            return null;
+        }
     }
 
     /**

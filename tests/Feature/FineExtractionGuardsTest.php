@@ -151,7 +151,7 @@ class FineExtractionGuardsTest extends TestCase
         $this->assertTrue($this->fineConfigWithEmptyEnv('FINE_SKIP_REPAYMENT_TABLES')['skip_repayment_tables']);
         $this->assertSame(240, $this->fineConfigWithEmptyEnv('FINE_TOTAL_BUDGET_SECONDS')['total_budget_seconds']);
         $this->assertSame(30, $this->fineConfigWithEmptyEnv('FINE_PART_MIN_SECONDS')['part_min_seconds']);
-        $this->assertSame(0, $this->fineConfigWithEmptyEnv('FINE_TOKENS_PER_MINUTE')['tokens_per_minute']);
+        $this->assertSame(100000, $this->fineConfigWithEmptyEnv('FINE_TOKENS_PER_MINUTE')['tokens_per_minute']);
         $this->assertSame(3.0, $this->fineConfigWithEmptyEnv('FINE_CHARS_PER_TOKEN')['chars_per_token']);
         $this->assertSame(40, $this->fineConfigWithEmptyEnv('FINE_MAX_UPLOAD_MB')['max_upload_mb']);
         $this->assertSame(30, $this->fineConfigWithEmptyEnv('FINE_OCR_BATCH_PAGES')['ocr_batch_pages']);

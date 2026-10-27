@@ -24,9 +24,11 @@ final class FineTextChunker
 
     /**
      * Uma linha fora do quadro com qualquer destas palavras faz a página ficar:
-     * pode ser uma oferta (taxa, spread, montante…), nunca se arrisca.
+     * pode ser uma oferta (taxa, spread, montante, MTIC, comissões, imposto do
+     * selo, prestação…), nunca se arrisca. Um cabeçalho de quadro com
+     * «Prestação» faz a página ficar: na dúvida a página vai (revisão #762).
      */
-    private const OFFER_WORDS = '/\b(?:tan|taeg|spread|indexante|oferta|ofertas|mutuante|montante|euribor|cen[áa]rio)\b|taxa\s+(?:fixa|vari|mista|de\s+juro|nominal)|%/iu';
+    private const OFFER_WORDS = '/\b(?:tan|taeg|mtic|spread|indexante|oferta|ofertas|mutuante|montante|euribor|cen[áa]rio)\b|taxa\s+(?:fixa|vari|mista|de\s+juro|nominal)|comiss(?:[ãa]o|[õo]es)|imposto\s+d[eo]\s+selo|presta[çc](?:[ãa]o|[õo]es)|%/iu';
 
     /**
      * As páginas do texto do pdftotext, pela ordem, sem o form feed final.
