@@ -569,6 +569,31 @@ class FineVisionFallbackTest extends TestCase
         $this->assertSame([7, 8, 9, 10], self::pageNumbers($provider->calls[2]));
     }
 
+    /**
+     * LF-1524 — as partes leem-se todas enquanto houver tempo; a que já não cabe
+     * no pedido web não começa, e o resultado diz até que página se leu (o ecrã
+     * de revisão avisa). Com tempo, todas as páginas: coverage 10 de 10.
+     */
+    public function test_parts_stop_when_the_time_runs_out_and_the_result_says_how_far_it_read(): void
+    {
+        $provider = $this->sequence([self::reply(self::FIELDS), self::reply(self::FIELDS), self::reply(self::FIELDS)]);
+        $pdf = $this->stubPdftotext(FineSyntheticText::scrambled(20));
+        $this->stubPdftoppm(10);
+        $this->fitPages(10);
+        config(['services.fine.vision_max_pages_per_part' => 4, 'services.fine.total_budget_seconds' => 5, 'services.fine.part_min_seconds' => 60]);
+
+        $result = (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf($pdf);
+
+        $this->assertCount(1, $provider->calls);
+        $this->assertSame(['pages_read' => 4, 'pages_total' => 10, 'parts_read' => 1, 'parts' => 3, 'skipped_table_pages' => []], $result['coverage']);
+
+        config(['services.fine.total_budget_seconds' => 240, 'services.fine.part_min_seconds' => 30]);
+        $provider = $this->sequence([self::reply(self::FIELDS), self::reply(self::FIELDS), self::reply(self::FIELDS)]);
+        $result = (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf($pdf);
+        $this->assertCount(3, $provider->calls);
+        $this->assertSame(10, $result['coverage']['pages_read']);
+    }
+
     public function test_a_later_part_never_overwrites_a_value_already_found(): void
     {
         $provider = $this->sequence([

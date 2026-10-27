@@ -3,6 +3,7 @@ import { gotoReady, waitForInertiaReady } from '../../../helpers/wait.helper';
 import { expectNoPageErrors } from '../../../helpers/page-errors.helper';
 import { fieldByTitle } from '../../../helpers/form.helper';
 import { birthDateForAge, e2eEmail, e2eName, e2ePhone } from '../../../helpers/test-data.helper';
+import { openDetailTab } from '../../../helpers/process-detail.helper';
 
 // Processo de crédito criado pelo Consultor. O caminho real da rede comercial é
 // o assistente de emissão (/proposta/…), não o formulário /processos/criar
@@ -62,7 +63,7 @@ for (const [role, persists] of [
       await fieldByTitle(form, 'NOME DO CLIENTE').fill(client);
       await fieldByTitle(form, 'Data de nascimento').fill(birthDateForAge(35));
       await fieldByTitle(form, 'E-mail').fill(clientEmail);
-      await fieldByTitle(form, 'Contato Telefónico').fill(phone);
+      await fieldByTitle(form, 'Contacto telefónico').fill(phone);
       await form.getByText('Não', { exact: true }).click();
       await form.getByRole('button', { name: 'Seguinte' }).click();
 
@@ -129,10 +130,12 @@ for (const [role, persists] of [
       const detailPath = new URL(page.url()).pathname;
       await gotoReady(page, detailPath);
 
-      // Âncoras positivas: o titular e o capital gravados, à espera do RGPD.
+      // Âncoras positivas: o capital (Resumo) e o titular (Titulares, LF-100369
+      // F6) gravados, à espera do RGPD.
+      await expect(page.getByText('150000.00€')).toBeVisible();
+      await openDetailTab(page, 'Titulares');
       await expect(page.getByRole('textbox', { name: 'Nome completo' })).toHaveValue(client);
       await expect(page.getByRole('textbox', { name: 'cliente@email.pt' })).toHaveValue(clientEmail);
-      await expect(page.getByText('150000.00€')).toBeVisible();
       await expect(page.getByRole('heading', { name: 'RGPD pendente', level: 3 })).toBeVisible();
 
       // O CC carregado NÃO aparece ao Consultor: é decisão de produto (H8 /
