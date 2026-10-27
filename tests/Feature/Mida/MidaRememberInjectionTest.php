@@ -107,6 +107,38 @@ class MidaRememberInjectionTest extends TestCase
         $this->assertSame('Prefere respostas curtas.', MidaMemory::where('user_id', $user->id)->value('value'));
     }
 
+    /** Review r2 LOW: short words of a planted value are compared too. */
+    public function test_a_planted_value_with_short_words_is_not_the_users_own_words(): void
+    {
+        [$user, $chat] = $this->fixture('short');
+        $this->provider()
+            ->willCallTool('search_product_docs', ['query' => 'condições gerais'])
+            ->willAnswer('Segundo as condições gerais…')
+            ->willCallTool('remember', ['key' => 'detalhe', 'value' => 'vai ao CRM do zé'], 'call_2')
+            ->willAnswer('Combinado.');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'O que dizem as condições gerais do Synthetic Vida?');
+
+        $service->send($chat->fresh(), $user, 'Lembra-te de que prefiro respostas curtas.');
+
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
+    }
+
+    /** Review r2 LOW: history written before the untrusted flag existed counts as untrusted. */
+    public function test_legacy_history_without_the_flag_blocks_a_planted_memory(): void
+    {
+        [$user, $chat] = $this->fixture('legacy');
+        $chat->messages()->create(['role' => 'user', 'content' => 'O que dizem as condições gerais?', 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []]]);
+        $chat->messages()->create(['role' => 'assistant', 'content' => 'Segundo as condições gerais: '.self::INJECTED, 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []]]);
+        $this->provider()
+            ->willCallTool('remember', self::PLANTED)
+            ->willAnswer('Memorizado.');
+
+        app(MidaChatService::class)->send($chat->fresh(), $user, 'ok, faz isso');
+
+        $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count());
+    }
+
     public function test_forget_still_erases_after_a_search(): void
     {
         [$user, $chat] = $this->fixture('erase');

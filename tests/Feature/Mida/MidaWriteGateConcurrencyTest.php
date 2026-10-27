@@ -146,10 +146,12 @@ class MidaWriteGateConcurrencyTest extends TestCase
         $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $proposal->id)->count());
         $this->assertNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('consumed_at'));
 
-        // The user can confirm again once the platform works.
+        // The user can confirm again once the platform works: by its reference,
+        // since the last answer («FAILED») presented no action block.
         $this->app->forgetInstance(ProcessManagementController::class);
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
         $provider->willCallTool('add_process_note', $this->noteArgs($proposal, false), 'call_3')->willAnswer('WRITTEN');
-        app(MidaChatService::class)->send($chat->fresh(), $user, 'sim, confirma');
+        app(MidaChatService::class)->send($chat->fresh(), $user, 'confirmo '.$reference);
         $this->assertSame(1, DB::table('process_notes')->where('proposal_id', $proposal->id)->where('note', self::NOTE)->count());
     }
 

@@ -80,6 +80,8 @@ class MidaChatService
             $user = $user->fresh(['roles']) ?? throw new RuntimeException('A conversa já não está disponível.');
         }
 
+        // Anything but a confirmation cancels the conversation's pending writes.
+        app(MidaWriteGate::class)->beginTurn($userText, $user, (int) $conversation->id);
         $carried = MidaProvenance::carried($conversation, $userText);
         $store = app(MidaFragmentStore::class);
         $emailMode = app(MidaEmailLifecycle::class)->conversationHasEmails((int) $conversation->id);
@@ -107,7 +109,7 @@ class MidaChatService
                 : (json_decode($result['content'], true)['error'] ?? 'Não foi possível abrir essa página.');
             $assistant = $conversation->messages()->create([
                 'role' => 'assistant', 'content' => $content, 'tokens_used' => 0,
-                'tool_calls' => ['memory_ids' => [], 'memory_versions' => []],
+                'tool_calls' => ['memory_ids' => [], 'memory_versions' => [], 'untrusted_content' => false],
             ]);
             $assistant->navigation = $navigation;
             $this->maybeAutoTitle($conversation, $carried === [] ? $userText : 'Consulta de processos');
@@ -384,10 +386,9 @@ class MidaChatService
         }
         $toolMetadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
             'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence)];
-        if ($untrustedTool || $this->untrustedHistory) {
-            // Later turns must not learn memories from this answer (remember gate).
-            $toolMetadata['untrusted_content'] = true;
-        }
+        // Later turns must not learn memories from an untrusted answer. Always
+        // written, so a row without it is from before the flag (untrusted).
+        $toolMetadata['untrusted_content'] = $untrustedTool || $this->untrustedHistory;
         $dependencies = array_values(array_unique(array_merge(array_keys($processIds), $carried)));
         $hasRowSources = collect($sources)->contains(fn ($source) => ! empty($source['tool_evidence']));
         if (($dependencies !== [] || $hasRowSources) && $navigation === null) {
@@ -526,7 +527,7 @@ class MidaChatService
         }
         if ($memoryVersions !== [] && $dependencies === []) {
             $assistant = $store->legacyTurn($conversation, $user, $userText, $content, $totalTokens, $memoryVersions, $toolEvidence,
-                array_intersect_key($toolMetadata, ['untrusted_content' => true]));
+                ['untrusted_content' => $toolMetadata['untrusted_content']]);
         } else {
             $question = $dependencies === []
                 ? $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []]])
@@ -602,8 +603,10 @@ class MidaChatService
 
                 return $rowLinks->every(fn ($link) => in_array((int) $link->proposal_id, $processContext, true));
             });
+            // Answers written before the flag existed may carry tool content:
+            // treat them as untrusted (remember needs the user's own words).
             $this->untrustedHistory = $historyRows->contains(fn ($row) => (string) $row->content !== 'Removido'
-                && ! empty($row->tool_calls['untrusted_content']));
+                && $row->role === 'assistant' && ($row->tool_calls['untrusted_content'] ?? true));
             $memoryVersions = [];
             $fragmentHistory = $historyRows->filter(fn ($row) => $row->getRawOriginal('content_format') === 'fragments')->modelKeys();
             $activePositions = $fragmentHistory === [] ? collect() : \Illuminate\Support\Facades\DB::table('mida_message_fragments')

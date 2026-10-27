@@ -20,7 +20,9 @@ use SensitiveParameter;
  *    the answer itself, and a preview counts as delivered only when that exact
  *    block is in the answer the user sees, whatever the model wrote;
  *  - is the action the user chose: the reference they typed, or else the one
- *    action of the latest presentation. The model's arguments never pick it,
+ *    action presented in the immediately previous answer. The model's
+ *    arguments never pick it. Any user message that is not a confirmation
+ *    cancels every pending action of the conversation («não», a new topic),
  *    and a newer preview of the same tool supersedes the older one;
  *  - is bound to the same tool and the same arguments (keyed hash);
  *  - has not expired (TTL) and was not consumed (conditional update, in the
@@ -60,7 +62,7 @@ final class MidaWriteGate
 
     public const NOT_CHOSEN = 'Esta ação não foi executada: não é a ação que o utilizador confirmou. Execute apenas a ação confirmada, ou mostre uma nova pré-visualização e peça confirmação.';
 
-    public const SUPERSEDED = 'Esta ação não foi executada: foi substituída por uma pré-visualização mais recente. Mostre uma nova pré-visualização e peça confirmação.';
+    public const SUPERSEDED = 'Esta ação não foi executada: deixou de estar pendente (o utilizador recusou-a, mudou de assunto ou foi substituída por uma pré-visualização mais recente). Só a execute se o utilizador a voltar a pedir: mostre uma nova pré-visualização e peça confirmação.';
 
     public const UNAVAILABLE = 'Esta ação não está disponível neste momento: o registo de confirmações da Mida não está configurado. Use a respetiva área da plataforma.';
 
@@ -143,20 +145,32 @@ final class MidaWriteGate
         $reference = $this->newReference($conversationId);
         $block = self::block($tool, $reference, is_array($decoded['preview'] ?? null) ? $decoded['preview'] : []);
 
-        $id = (int) DB::table('mida_write_actions')->insertGetId([
+        $processIds = array_values(array_map('intval', array_keys($result['process_versions'] ?? [])));
+        $leadIds = self::leadIds($tool, $args, $decoded);
+        $id = app(MidaFragmentStore::class)->withProcessLocks($processIds, fn () => DB::transaction(function () use ($user, $conversationId, $tool, $args, $result, $processIds, $leadIds, $reference, $block) {
+            $id = (int) DB::table('mida_write_actions')->insertGetId([
             'user_id' => (int) $user->id,
             'conversation_id' => $conversationId,
             'tool' => $tool,
             'args_hash' => self::argumentsHash($tool, $args),
             'preview_digest' => self::keyed(app(MidaToolEvidence::class)->resultDigest($result)),
-            'process_ids' => json_encode(array_values(array_map('intval', array_keys($result['process_versions'] ?? [])))),
-            'lead_ids' => json_encode(self::leadIds($tool, $args, $decoded)),
+            'process_ids' => json_encode($processIds),
+            'lead_ids' => json_encode($leadIds),
             'reference' => $reference,
             'block_hash' => self::keyed(hash('sha256', $block)),
             'expires_at' => now()->addMinutes(self::TTL_MINUTES),
             'created_at' => now(),
             'updated_at' => now(),
-        ]);
+            ]);
+            // Indexed targets: a withdrawal finds its rows without scanning.
+            $targets = array_merge(array_map(fn ($pid) => ['action_id' => $id, 'kind' => 'process', 'target_id' => $pid], $processIds),
+                array_map(fn ($lid) => ['action_id' => $id, 'kind' => 'lead', 'target_id' => $lid], $leadIds));
+            if ($targets !== []) {
+                DB::table('mida_write_action_targets')->insert($targets);
+            }
+
+            return $id;
+        }));
 
         return ['id' => $id, 'reference' => $reference, 'block' => $block];
     }
@@ -196,6 +210,45 @@ final class MidaWriteGate
         if ($blocks === [] || ! $this->available()) {
             return [];
         }
+
+        return $this->underConversationLocks($conversationId, (int) $user->id, array_keys($blocks),
+            fn () => $this->present($blocks, $delivered, $messageId, $user, $conversationId));
+    }
+
+    /**
+     * A user message that is not a confirmation («não, deixa estar», a new
+     * question) cancels every pending action of the conversation: only a
+     * fresh preview can be confirmed after it.
+     */
+    public function beginTurn(#[SensitiveParameter] string $userText, User $user, int $conversationId): void
+    {
+        if (! $this->available() || MidaConfirmation::parse($userText) !== null) {
+            return;
+        }
+        $this->underConversationLocks($conversationId, (int) $user->id, [], fn () => DB::table('mida_write_actions')
+            ->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
+            ->whereNull('consumed_at')->whereNull('superseded_at')
+            ->update(['superseded_at' => now(), 'updated_at' => now()]));
+    }
+
+    /**
+     * Updates to unconsumed rows run under the process locks of those rows,
+     * like the withdrawal purge, so a purge never meets a row changed after
+     * it read the ids (MariaDB snapshot isolation, 1020).
+     */
+    private function underConversationLocks(int $conversationId, int $userId, array $extraIds, callable $callback): mixed
+    {
+        $ids = DB::table('mida_write_actions')->where('user_id', $userId)->where('conversation_id', $conversationId)
+            ->whereNull('consumed_at')->pluck('id')->merge($extraIds)->map(fn ($id) => (int) $id)->unique()->all();
+        $processIds = $ids === [] ? [] : DB::table('mida_write_action_targets')->whereIn('action_id', $ids)
+            ->where('kind', 'process')->distinct()->pluck('target_id')->map(fn ($id) => (int) $id)->all();
+
+        return app(MidaFragmentStore::class)->withProcessLocks($processIds, $callback);
+    }
+
+    /** @return list<int> */
+    private function present(array $blocks, #[SensitiveParameter] string $delivered, int $messageId, User $user, int $conversationId): array
+    {
         $presented = [];
         foreach ($blocks as $id => $block) {
             if ($block === '' || ! str_contains($delivered, $block)) {
@@ -239,10 +292,14 @@ final class MidaWriteGate
         $hash = self::argumentsHash($tool, $args);
         $pending = $rows()->whereNotNull('presented_at')->whereNull('consumed_at')->whereNull('superseded_at')
             ->where('expires_at', '>', now())->orderBy('id')->get();
+        $references = $userText === null ? null : MidaConfirmation::parse($userText);
         if ($pending->isEmpty()) {
             $same = $rows()->where('tool', $tool)->where('args_hash', $hash)->whereNotNull('presented_at');
             if ((clone $same)->whereNotNull('consumed_at')->exists()) {
                 return self::ALREADY_USED;
+            }
+            if ($references === null) {
+                return (clone $same)->exists() ? self::NOT_CONFIRMED : self::NO_PREVIEW;
             }
             if ((clone $same)->whereNotNull('superseded_at')->exists()) {
                 return self::SUPERSEDED;
@@ -254,7 +311,6 @@ final class MidaWriteGate
             return self::NO_PREVIEW;
         }
         // The user's own words choose the action; the model's arguments never do.
-        $references = $userText === null ? null : MidaConfirmation::parse($userText);
         if ($references === null || count($references) > 1) {
             return self::NOT_CONFIRMED;
         }
@@ -265,10 +321,12 @@ final class MidaWriteGate
                     ? self::SUPERSEDED : self::NOT_CONFIRMED;
             }
         } else {
-            // A bare «sim» answers the latest presentation, and only when it
-            // holds exactly one pending action.
-            $latest = $rows()->whereNotNull('presented_at')->max('presented_message_id');
-            $chosen = $pending->where('presented_message_id', $latest)->values();
+            // A bare «sim» answers the immediately previous answer only, and
+            // only when that answer presented exactly one pending action. An
+            // answer without a block («quer ver os documentos?») confirms nothing.
+            $previous = (int) DB::table('mida_messages')->where('conversation_id', $conversationId)
+                ->where('role', 'assistant')->max('id');
+            $chosen = $pending->filter(fn ($row) => (int) $row->presented_message_id === $previous)->values();
             if ($chosen->count() > 1) {
                 return self::AMBIGUOUS;
             }
@@ -323,13 +381,15 @@ final class MidaWriteGate
             return [];
         }
         $ids = DB::table('mida_write_actions')->where('user_id', $action->user_id)->where('conversation_id', $action->conversation_id)
-            ->where('id', '!=', $action->id)->whereNull('consumed_at')->whereNull('superseded_at')
+            ->where('id', '!=', $action->id)->whereNull('consumed_at')
             ->get(['id', 'process_ids', 'lead_ids'])
             ->filter(fn ($row) => array_intersect(json_decode($row->process_ids, true) ?: [], $processIds) !== []
                 || array_intersect(json_decode($row->lead_ids, true) ?: [], $leadIds) !== [])
             ->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
         if ($ids !== []) {
-            DB::table('mida_write_actions')->whereIn('id', $ids)->update(['superseded_at' => now(), 'updated_at' => now()]);
+            // Already superseded ones (a declined preview) are returned too:
+            // their receipts in this turn's prompt are stale after the write.
+            DB::table('mida_write_actions')->whereIn('id', $ids)->whereNull('superseded_at')->update(['superseded_at' => now(), 'updated_at' => now()]);
         }
 
         return $ids;
@@ -347,11 +407,8 @@ final class MidaWriteGate
         if (! Schema::hasTable('mida_write_actions')) {
             return 0;
         }
-        $ids = DB::table('mida_write_actions')->get(['id', 'process_ids'])
-            ->filter(fn ($row) => in_array($processId, array_map('intval', json_decode($row->process_ids, true) ?: []), true))
-            ->pluck('id')->all();
-
-        return $ids === [] ? 0 : DB::table('mida_write_actions')->whereIn('id', $ids)->delete();
+        return $this->deleteActions(DB::table('mida_write_action_targets')->where('kind', 'process')
+            ->where('target_id', $processId)->pluck('action_id')->all());
     }
 
     /** Lead withdrawal: nothing may be confirmed for these leads any more. */
@@ -361,11 +418,20 @@ final class MidaWriteGate
         if ($leadIds === [] || ! Schema::hasTable('mida_write_actions')) {
             return 0;
         }
-        $ids = DB::table('mida_write_actions')->where('lead_ids', '!=', '[]')->get(['id', 'lead_ids'])
-            ->filter(fn ($row) => array_intersect(array_map('intval', json_decode($row->lead_ids, true) ?: []), $leadIds) !== [])
-            ->pluck('id')->all();
+        return $this->deleteActions(DB::table('mida_write_action_targets')->where('kind', 'lead')
+            ->whereIn('target_id', $leadIds)->pluck('action_id')->all());
+    }
 
-        return $ids === [] ? 0 : DB::table('mida_write_actions')->whereIn('id', $ids)->delete();
+    /** Delete actions and their targets by primary key (no scan, no range lock). */
+    public function deleteActions(array $ids): int
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        if ($ids === []) {
+            return 0;
+        }
+        DB::table('mida_write_action_targets')->whereIn('action_id', $ids)->delete();
+
+        return DB::table('mida_write_actions')->whereIn('id', $ids)->delete();
     }
 
     /**
@@ -382,7 +448,10 @@ final class MidaWriteGate
         $deleted = DB::table('mida_write_actions')->whereNull('consumed_at')->where('expires_at', '<', now()->subDay())->delete();
         $deleted += DB::table('mida_write_actions')->whereNotIn('conversation_id', DB::table('mida_conversations')->select('id'))->delete();
 
-        return $deleted + DB::table('mida_write_actions')->whereNotIn('user_id', DB::table('users')->select('id'))->delete();
+        $deleted += DB::table('mida_write_actions')->whereNotIn('user_id', DB::table('users')->select('id'))->delete();
+        DB::table('mida_write_action_targets')->whereNotIn('action_id', DB::table('mida_write_actions')->select('id'))->delete();
+
+        return $deleted;
     }
 
     /** What the source looks like after the write, for the consumed preview receipt. */

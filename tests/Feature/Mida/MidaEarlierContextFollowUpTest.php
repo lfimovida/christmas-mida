@@ -118,6 +118,46 @@ class MidaEarlierContextFollowUpTest extends TestCase
         $this->assertSame(0, \App\Models\MidaMemory::where('user_id', $user->id)->count());
     }
 
+    /**
+     * Review r2 LOW-4: the carry filter itself. A withdrawn process must not
+     * reach the turn's dependencies: the user still gets an answer to the
+     * back-reference instead of the turn failing on an unusable dependency.
+     */
+    public function test_a_withdrawn_process_is_dropped_from_the_carry_and_the_turn_still_answers(): void
+    {
+        [$user, , $chat, $provider, $consent] = $this->analysed('dropped');
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $provider->willAnswer('ANSWER_WITHOUT_THE_PROCESS');
+
+        $answer = app(MidaChatService::class)->send($chat->fresh(), $user, 'Qual era o processo que estávamos a analisar?');
+
+        $this->assertStringContainsString('ANSWER_WITHOUT_THE_PROCESS', (string) $answer->fresh()->content);
+        $this->assertSame(0, \Illuminate\Support\Facades\DB::table('mida_message_proposals')->where('mida_message_id', $answer->id)->count());
+    }
+
+    /** Review r2 LOW-4: a process reassigned away is dropped from the carry; the turn still answers. */
+    public function test_a_process_reassigned_away_is_dropped_from_the_carry(): void
+    {
+        $user = $this->staff('Consultant', 'reassigned-carry@synthetic.test');
+        $other = $this->staff('Consultant', 'reassigned-other@synthetic.test');
+        [$proposal] = $this->creditProcess($user, 'LF-CARRY-REASSIGNED', 'Synthetic Carry Holder');
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('get_process', ['id' => $proposal->id])
+            ->willAnswer(self::ANSWER)
+            ->willAnswer('ANSWER_WITHOUT_THE_PROCESS');
+        $this->app->instance(MidaProvider::class, $provider);
+        app(MidaChatService::class)->send($chat, $user, 'Analisa o processo LF-CARRY-REASSIGNED.');
+        $this->assertTrue(\Illuminate\Support\Facades\DB::table('mida_message_proposals')->where('proposal_id', $proposal->id)->exists(), 'turn 1 must be about the process');
+        \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['creator_id' => $other->id, 'credit_manager_id' => $other->id]);
+
+        $answer = app(MidaChatService::class)->send($chat->fresh(), $user, 'Qual era o processo que estávamos a analisar?');
+
+        $this->assertStringContainsString('ANSWER_WITHOUT_THE_PROCESS', (string) $answer->fresh()->content);
+        $this->assertStringNotContainsString(self::ANSWER, $this->prompt($provider));
+    }
+
     /** Turn 1: an answer about the process, linked to it. */
     private function analysed(string $tag): array
     {

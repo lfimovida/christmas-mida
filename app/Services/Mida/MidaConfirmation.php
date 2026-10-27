@@ -17,6 +17,14 @@ use SensitiveParameter;
  *
  * The message may name action references (M-XXXX) printed by the server in the
  * action block (MidaWriteGate::block); they are returned upper-cased.
+ *
+ * Only words that say «do it» agree: sim, confirmo, avança, grava, executa,
+ * concordo and the phrases «pode avançar», «pode seguir», «de acordo», «está
+ * bem». Acknowledgements («ok», «certo», «perfeito», «claro», «obrigado»)
+ * are allowed next to one of them but never confirm on their own: «ok
+ * obrigado» closes a conversation, it does not approve a write. Emoji and
+ * other symbols are refused («sim 👎»): only letters, digits and plain
+ * punctuation can make up a confirmation.
  */
 final class MidaConfirmation
 {
@@ -27,7 +35,7 @@ final class MidaConfirmation
     /** Phrases that agree, removed before the word check. */
     private const AGREEING_PHRASES = [
         'pode avançar', 'pode avancar', 'pode seguir', 'está bem', 'esta bem', 'tá bem', 'ta bem',
-        'de acordo', 'com certeza', 'tudo bem', 'isso mesmo', 'é isso', 'e isso',
+        'de acordo', 'com certeza',
     ];
 
     /** Politeness, removed before the word check. */
@@ -35,15 +43,16 @@ final class MidaConfirmation
 
     private const AGREEING = [
         'sim', 'confirmo', 'confirma', 'confirme', 'confirmado', 'confirmada', 'confirmar',
-        'ok', 'okay', 'okey', 'avança', 'avance', 'avançar', 'avanca', 'avancar',
-        'grava', 'grave', 'gravar', 'guarda', 'guarde', 'guardar', 'executa', 'execute', 'executar',
-        'concordo', 'certo', 'claro', 'exato', 'exatamente', 'perfeito', 'pode', 'podes', 'força', 'yes',
+        'avança', 'avance', 'avançar', 'avanca', 'avancar',
+        'grava', 'grave', 'gravar', 'guarda', 'guarde', 'guardar', 'executa', 'execute', 'executar', 'concordo',
     ];
 
     private const NEUTRAL = [
         'a', 'o', 'essa', 'esta', 'esse', 'este', 'isso', 'isto', 'já', 'agora', 'mesmo', 'então', 'pois',
         'obrigado', 'obrigada', 'sff', 'pf', 'favor', 'ação', 'acção', 'nota', 'alteração', 'mudança',
         'prioridade', 'etapa', 'fase', 'registo', 'tarefa', 'referência', 'ref',
+        // Acknowledgements: allowed beside an agreeing word, never alone.
+        'ok', 'okay', 'certo', 'claro', 'perfeito', 'pode', 'podes',
     ];
 
     /**
@@ -53,7 +62,8 @@ final class MidaConfirmation
     public static function parse(#[SensitiveParameter] string $text): ?array
     {
         $text = trim($text);
-        if ($text === '' || mb_strlen($text) > self::MAX_LENGTH || str_contains($text, '?')) {
+        if ($text === '' || mb_strlen($text) > self::MAX_LENGTH || str_contains($text, '?')
+            || preg_match('/[^\p{L}\p{N}\s.,;:!\-«»"\'()]/u', $text)) {
             return null;
         }
         preg_match_all(self::REFERENCE_PATTERN, $text, $matches);

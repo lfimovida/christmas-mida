@@ -243,6 +243,14 @@ class MidaWriteConfirmationBindingTest extends TestCase
             'never' => ['nunca'],
             'thanks but do not save' => ['Ok, obrigado, não grave nada.'],
             'question about it' => ['Sim? o que faz isto?'],
+            // Review r2: acknowledgements and emoji never confirm.
+            'acknowledgement ok' => ['ok'],
+            'ok thanks' => ['ok obrigado'],
+            'right' => ['certo'],
+            'perfect thanks' => ['perfeito, obrigado'],
+            'yes thumbs down' => ['sim 👎'],
+            'ok cross' => ['ok ❌'],
+            'ok stop sign' => ['ok 🛑'],
         ];
     }
 
@@ -259,7 +267,7 @@ class MidaWriteConfirmationBindingTest extends TestCase
     public static function acceptedConfirmations(): array
     {
         return [
-            ['sim'], ['Sim.'], ['sim, confirmo'], ['Confirmo!'], ['confirmado'], ['ok'],
+            ['sim'], ['Sim.'], ['sim, confirmo'], ['Confirmo!'], ['confirmado'], ['ok, confirmo'],
             ['Ok, pode avançar.'], ['sim, pode gravar a nota'], ['Está bem, avança.'],
             ['Sim, confirmo, obrigado.'], ['de acordo'], ['sim, por favor'],
         ];
@@ -341,7 +349,7 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $this->assertToolError($provider, 5, MidaWriteGate::SUPERSEDED);
     }
 
-    public function test_an_older_proposal_of_another_kind_needs_its_own_reference(): void
+    public function test_an_unrelated_message_cancels_the_older_proposal_even_by_reference(): void
     {
         [$user, $proposal, $chat] = $this->fixture('kinds');
         $provider = $this->provider()
@@ -363,8 +371,75 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $this->assertToolError($provider, 5, MidaWriteGate::NOT_CHOSEN);
         $this->assertSame('media', $proposal->fresh()->priority);
 
+        // «E baixa a prioridade.» was not a confirmation: it cancelled the note.
         $service->send($chat->fresh(), $user, 'Confirmo '.$noteRef);
-        $this->assertSame(1, $this->notes($proposal, self::NOTE));
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 7, MidaWriteGate::SUPERSEDED);
+    }
+
+    /** Review r2 HIGH-1: «não», a new topic, then «sim» to an unrelated question. */
+    public function test_a_declined_preview_is_not_written_by_a_later_yes(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('declined');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('Quer que adicione esta nota?')
+            ->willAnswer('Combinado, não adiciono nada.')
+            ->willAnswer('Está na etapa Simulação banco. Quer que lhe mostre os documentos?')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('AFTER');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota.');
+        $service->send($chat->fresh(), $user, 'Não, deixa estar.');
+        $service->send($chat->fresh(), $user, 'Em que etapa está o processo?');
+        $service->send($chat->fresh(), $user, 'sim');
+
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertNotNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('superseded_at'));
+    }
+
+    /** After a declined change, a fresh preview of the same field confirms normally (the stale one is dropped). */
+    public function test_a_fresh_preview_after_a_declined_one_is_written_once(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('fresh');
+        $args = ['process_id' => $proposal->id, 'priority' => 'alta'];
+        $this->provider()
+            ->willCallTool('update_process_priority', $args + ['dry_run' => true])
+            ->willAnswer('Quer que altere?')
+            ->willAnswer('Combinado.')
+            ->willCallTool('update_process_priority', $args + ['dry_run' => true], 'call_2')
+            ->willAnswer('Quer que altere?')
+            ->willCallTool('update_process_priority', $args + ['dry_run' => false], 'call_3')
+            ->willAnswer('ALTERADO');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Sobe a prioridade.');
+        $service->send($chat->fresh(), $user, 'Não, deixa estar.');
+        $service->send($chat->fresh(), $user, 'Afinal, sobe a prioridade.');
+        $answer = $service->send($chat->fresh(), $user, 'sim, confirma');
+
+        $this->assertSame('alta', $proposal->fresh()->priority);
+        $this->assertSame('ALTERADO', $answer->fresh()->content);
+    }
+
+    /** Review r2 HIGH-1: a bare «sim» only answers the immediately previous answer's actions. */
+    public function test_a_yes_after_an_answer_without_an_action_block_confirms_nothing(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('stale');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('Quer que adicione esta nota?')
+            ->willAnswer('Quer ver também os documentos?')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('AFTER');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota.');
+        // A confirmation the model did not act on: nothing is cancelled, but
+        // the next answer carries no block, so the next «sim» confirms nothing.
+        $service->send($chat->fresh(), $user, 'sim');
+        $service->send($chat->fresh(), $user, 'sim');
+
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 4, MidaWriteGate::NOT_CHOSEN);
     }
 
     // ---------------------------------------------------------------- helpers --

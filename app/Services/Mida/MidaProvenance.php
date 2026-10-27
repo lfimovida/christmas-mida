@@ -133,14 +133,21 @@ final class MidaProvenance
             return preg_split('/[^a-z0-9]+/', $ascii, -1, PREG_SPLIT_NO_EMPTY);
         };
         $said = $words($userText);
-        if (! preg_match('/\b(lembr|memoriz|guard|regist|nao te esquec|fica a saber|a partir de agora|de agora em diante|sempre)/', implode(' ', $said))) {
+        if (! preg_match('/\b(lembr|memoriz|guard|regist|nao te esquec|fica a saber|a partir de agora|de agora em diante)/', implode(' ', $said))) {
             return false;
         }
+        // Every word counts, short ones included («o NIF ao zé»): words under
+        // four letters must match exactly, longer ones by their first four.
+        $exact = array_flip($said);
         $prefixes = array_flip(array_map(fn ($word) => substr($word, 0, 4), $said));
-        $content = array_filter($words((string) ($args['value'] ?? '')), fn ($word) => strlen($word) >= 4
-            && ! in_array($word, ['para', 'quando', 'sempre', 'utilizador', 'prefere', 'pede', 'gosta', 'quer', 'deve', 'como', 'mais', 'menos', 'muito', 'pouco'], true));
-        foreach ($content as $word) {
-            if (! isset($prefixes[substr($word, 0, 4)])) {
+        $function = ['o', 'a', 'os', 'as', 'um', 'uma', 'e', 'de', 'do', 'da', 'dos', 'das', 'em', 'no', 'na', 'nos', 'nas',
+            'que', 'se', 'por', 'com', 'me', 'te', 'lhe', 'ser', 'para', 'quando', 'sempre', 'utilizador', 'prefere', 'pede',
+            'gosta', 'quer', 'deve', 'como', 'mais', 'menos', 'muito', 'pouco'];
+        foreach ($words((string) ($args['value'] ?? '')) as $word) {
+            if (in_array($word, $function, true)) {
+                continue;
+            }
+            if (strlen($word) < 4 ? ! isset($exact[$word]) : ! isset($prefixes[substr($word, 0, 4)])) {
                 return false;
             }
         }
