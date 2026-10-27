@@ -167,6 +167,33 @@ final class MidaToolEvidence
         return array_values(array_unique(array_map('intval', $ids)));
     }
 
+    /**
+     * Processes whose locks valid() may need. Replaying a process preview or
+     * read takes the process lock (MidaFragmentStore::snapshot), and the lock
+     * hierarchy is processes before users. Callers that validate receipts under
+     * a user lock must therefore take these process locks first.
+     */
+    public function processIds(#[SensitiveParameter] array $receipts): array
+    {
+        $ids = [];
+        foreach ($receipts as $receipt) {
+            try {
+                $payload = json_decode(Crypt::decryptString((string) $receipt), true, flags: JSON_THROW_ON_ERROR);
+                $ids = array_merge($ids, $payload['process_ids'] ?? []);
+            } catch (\Throwable) {
+                // An unreadable receipt stays fail-closed in valid().
+            }
+        }
+
+        return array_values(array_unique(array_filter(array_map('intval', $ids), static fn ($id) => $id > 0)));
+    }
+
+    /** The same, for every receipt stored in a message's metadata. */
+    public function metadataProcessIds(#[SensitiveParameter] array $metadata): array
+    {
+        return $this->processIds($this->receipts($metadata));
+    }
+
     public function valid(#[SensitiveParameter] array $receipts, User $user): bool
     {
         foreach ($receipts as $receipt) {

@@ -550,10 +550,15 @@ final class MidaFragmentStore
     public function write(#[SensitiveParameter] MidaMessage $message, #[SensitiveParameter] array $fragments, #[SensitiveParameter] User $user, array $snapshots): int
     {
         $lockProcessIds = array_map('intval', array_keys($snapshots));
+        $receiptEvidence = app(MidaToolEvidence::class);
         foreach ($fragments as $lockFragment) {
             $lockProcessIds[] = (int) ($lockFragment['proposal_id'] ?? 0);
-            $lockProcessIds = array_merge($lockProcessIds, array_map('intval', $lockFragment['proposal_ids'] ?? []));
+            $lockProcessIds = array_merge($lockProcessIds, array_map('intval', $lockFragment['proposal_ids'] ?? []),
+                $receiptEvidence->processIds((array) ($lockFragment['tool_evidence'] ?? [])));
         }
+        // Validating a preview receipt replays it, and the replay takes its
+        // process lock: acquire those before the owner lock (documented order).
+        $lockProcessIds = array_merge($lockProcessIds, $receiptEvidence->metadataProcessIds((array) ($message->tool_calls ?? [])));
 
         // Replacing B in a shared A+B message also removes A's old links.
         $lockProcessIds = array_merge($lockProcessIds, DB::table('mida_message_proposals')->where('mida_message_id', $message->id)->pluck('proposal_id')->map(fn ($id) => (int) $id)->all(),
@@ -1050,7 +1055,7 @@ final class MidaFragmentStore
             }
 
             return $message;
-        }, [], [(int) $user->id]);
+        }, app(MidaToolEvidence::class)->processIds($toolEvidence), [(int) $user->id]);
     }
 
     /** Called only after generation; validate before inserting any private bytes. */
@@ -1084,7 +1089,7 @@ final class MidaFragmentStore
             }
 
             return $question;
-        }, $ids, [(int) $user->id]);
+        }, array_merge($ids, app(MidaToolEvidence::class)->processIds($toolEvidence)), [(int) $user->id]);
     }
 
     public function rendered(int $messageId): string
@@ -1099,6 +1104,8 @@ final class MidaFragmentStore
         foreach ($message->tool_calls['fragment_sources'] ?? [] as $source) {
             $processIds = array_merge($processIds, array_map('intval', array_keys($source['process_versions'] ?? [])));
         }
+        // The nested readMessages() below replays receipts under these locks.
+        $processIds = array_merge($processIds, $this->receiptLockIds([(int) $message->id]));
 
         return $this->locked(function () use ($message, $user, $callback) {
             $fresh = MidaMessage::whereKey($message->id)->lockForUpdate()->first();
@@ -1157,15 +1164,17 @@ final class MidaFragmentStore
     /** Serialize or capture a batch under its owner fence; never hold it over Azure. */
     public function readMessages(\Illuminate\Database\Eloquent\Collection $messages, #[SensitiveParameter] callable $callback, ?User $expectedOwner = null): mixed
     {
-        $owners = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
-            ->whereIn('mida_messages.id', $messages->modelKeys())->pluck('mida_conversations.user_id')->map(fn ($id) => (int) $id)->all();
+        $rows = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
+            ->whereIn('mida_messages.id', $messages->modelKeys())->get(['mida_conversations.user_id', 'mida_messages.tool_calls']);
+        $owners = $rows->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+        $receiptProcessIds = DB::connection()->getDriverName() === 'mysql' ? $this->receiptLockIdsFrom($rows->pluck('tool_calls')) : [];
 
-        return $this->locked(function () use ($messages, $callback, $expectedOwner, $owners) {
+        return $this->locked(function () use ($messages, $callback, $expectedOwner, $owners, $receiptProcessIds) {
             $epoch = $this->withdrawalEpoch($plans);
             $previousPlans = $this->readingWithdrawalPlans;
             $this->readingWithdrawalPlans = $plans;
             try {
-                $this->prepareMessages($messages, $owners, $expectedOwner);
+                $this->prepareMessages($messages, $owners, $expectedOwner, $receiptProcessIds);
             } finally {
                 $this->readingWithdrawalPlans = $previousPlans;
             }
@@ -1190,7 +1199,7 @@ final class MidaFragmentStore
                     }
                 }
             }
-        }, [], DB::connection()->getDriverName() === 'mysql' ? $owners : []);
+        }, $receiptProcessIds, DB::connection()->getDriverName() === 'mysql' ? $owners : []);
     }
 
     public function isReadingMessage(int $messageId): bool
@@ -1199,15 +1208,21 @@ final class MidaFragmentStore
     }
 
     /** Resolve a newly loaded history in batches; callers deliver via readMessages. */
-    public function prepareMessages(\Illuminate\Database\Eloquent\Collection $messages, ?array $ownerIds = null, ?User $expectedOwner = null): void
+    public function prepareMessages(\Illuminate\Database\Eloquent\Collection $messages, ?array $ownerIds = null, ?User $expectedOwner = null, ?array $receiptProcessIds = null): void
     {
         if ($messages->isEmpty()) {
             return;
         }
 
-        MidaPrivateQueries::run(function () use ($messages, $ownerIds, $expectedOwner): void {
-            $ownerIds ??= DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
-                ->whereIn('mida_messages.id', $messages->modelKeys())->pluck('mida_conversations.user_id')->map(fn ($id) => (int) $id)->all();
+        MidaPrivateQueries::run(function () use ($messages, $ownerIds, $expectedOwner, $receiptProcessIds): void {
+            if ($ownerIds === null || $receiptProcessIds === null) {
+                $rows = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
+                    ->whereIn('mida_messages.id', $messages->modelKeys())->get(['mida_conversations.user_id', 'mida_messages.tool_calls']);
+                $ownerIds ??= $rows->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+                // Receipt validation replays process previews/reads, which take
+                // their process locks: those come before the owner locks.
+                $receiptProcessIds ??= DB::connection()->getDriverName() === 'mysql' ? $this->receiptLockIdsFrom($rows->pluck('tool_calls')) : [];
+            }
             $this->locked(function () use ($messages, $expectedOwner): void {
                 $ids = $messages->modelKeys();
                 // A previously loaded model must not restore bytes whose links and
@@ -1215,6 +1230,12 @@ final class MidaFragmentStore
                 $current = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
                     ->whereIn('mida_messages.id', $ids)->select('mida_messages.*', 'mida_conversations.user_id as owner_id')
                     ->lockForUpdate()->get()->keyBy('id');
+                // A receipt published after the pre-lock discovery would be
+                // replayed out of lock order and then erased as invalid. Fail
+                // the read instead (retryable), never the stored history.
+                if (! $this->holdsProcessLocks($this->receiptLockIdsFrom($current->pluck('tool_calls')))) {
+                    throw new \RuntimeException('Mida lifecycle operation pending.');
+                }
                 foreach ($messages as $message) {
                     $row = $current[$message->id] ?? null;
                     $message->setRawAttributes(array_merge($message->getAttributes(), [
@@ -1390,7 +1411,7 @@ final class MidaFragmentStore
                         $message->resolveVisibleContent($visible ? $message->getRawOriginal('content') : 'Removido');
                     }
                 }
-            }, [], DB::connection()->getDriverName() === 'mysql' ? $ownerIds : []);
+            }, $receiptProcessIds, DB::connection()->getDriverName() === 'mysql' ? $ownerIds : []);
         });
     }
 
@@ -1533,6 +1554,40 @@ final class MidaFragmentStore
         return $row !== null && DB::table('mida_conversations')->where('id', $row->conversation_id)->where('user_id', $user->getKey())->exists();
     }
 
+    /** Processes named by the stored receipts of these messages (lock discovery only). */
+    private function receiptLockIds(array $messageIds): array
+    {
+        return $messageIds === [] ? [] : $this->receiptLockIdsFrom(DB::table('mida_messages')->whereIn('id', $messageIds)->pluck('tool_calls'));
+    }
+
+    private function receiptLockIdsFrom(\Illuminate\Support\Collection $metadata): array
+    {
+        $evidence = app(MidaToolEvidence::class);
+
+        return $metadata->filter()->flatMap(fn ($tools) => $evidence->metadataProcessIds(is_string($tools) ? (json_decode($tools, true) ?: []) : (array) $tools))
+            ->unique()->values()->all();
+    }
+
+    private function holdsProcessLocks(array $processIds): bool
+    {
+        if ($processIds === [] || DB::connection()->getDriverName() !== 'mysql') {
+            return true;
+        }
+        $prefix = $this->lockPrefix();
+        foreach ($processIds as $id) {
+            if ((int) $id > 0 && ! isset($this->heldResourceLocks[$prefix.'process:'.(int) $id])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private function lockPrefix(): string
+    {
+        return 'mida-rgpd:'.substr(hash('sha256', $this->gate()->getDatabaseName()), 0, 16).':';
+    }
+
     private function gate(): Connection
     {
         $source = DB::connection();
@@ -1561,8 +1616,7 @@ final class MidaFragmentStore
     private function locked(#[SensitiveParameter] callable $callback, array $processIds = [], array $userIds = []): mixed
     {
         $connection = $this->gate();
-        $db = $connection->getDatabaseName();
-        $prefix = 'mida-rgpd:'.substr(hash('sha256', $db), 0, 16).':';
+        $prefix = $this->lockPrefix();
         $keys = [];
         foreach (array_unique(array_map('intval', $processIds)) as $id) {
             if ($id > 0) {

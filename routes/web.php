@@ -787,7 +787,7 @@ Route::middleware('auth')->group(function () {
 
         // CC Document routes for existing proposals
         Route::post('/{proposalId}/titulares/{holderId}/cc/{documentId}/extrair', [\App\Http\Controllers\ProcessManagementController::class, 'extractCitizenCard'])
-            ->middleware(['authz:citizenCardContext', 'throttle:6,1', \App\Http\Middleware\CitizenCardPrivacy::class])
+            ->middleware(['authz:citizenCardContext', 'throttle:citizen-card-extract', \App\Http\Middleware\CitizenCardPrivacy::class])
             ->name('process.cc-ocr.extract');
         Route::post('/{proposalId}/titulares/{holderId}/cc/{documentId}/confirmar', [\App\Http\Controllers\ProcessManagementController::class, 'confirmCitizenCard'])
             ->middleware(['authz:citizenCardContext', \App\Http\Middleware\CitizenCardPrivacy::class])
@@ -1468,7 +1468,7 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [\App\Http\Controllers\SupportTicketController::class, 'manage'])->name('admin.tickets.index');
         Route::patch('/{ticket}', [\App\Http\Controllers\SupportTicketController::class, 'update'])->whereNumber('ticket')->name('admin.tickets.update');
         Route::post('/{ticket}/mida-sugestao', [\App\Http\Controllers\SupportTicketController::class, 'suggest'])
-            ->whereNumber('ticket')->middleware('throttle:6,1')->name('admin.tickets.suggest');
+            ->whereNumber('ticket')->middleware('throttle:tickets-mida-suggest')->name('admin.tickets.suggest');
     });
 
     // LF-100513 — leitura financeira independente; policy direta, sem Gate::before.
