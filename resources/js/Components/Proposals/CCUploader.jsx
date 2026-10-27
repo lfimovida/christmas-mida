@@ -6,7 +6,7 @@ import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
 import { unfinishedVisitReason, uploadToastId } from '@/lib/networkError';
 import { runUploadDrop } from '@/lib/ccUploadDrop';
-import { queueVisit, isSkippedVisit, asInterruptedUpload } from '@/lib/emissionVisitQueue';
+import { queueVisit, isSkippedVisit, asInterruptedUpload, notifyDroppedAction } from '@/lib/emissionVisitQueue';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 
@@ -361,8 +361,11 @@ export default function CCUploader({
             })));
         } catch (error) {
             setRemoving(false);
-            // Dropped because the user left the page: nothing to report.
-            if (isSkippedVisit(error)) return;
+            // Dropped while waiting: the file is still there, and the user is told.
+            if (isSkippedVisit(error)) {
+                notifyDroppedAction();
+                return;
+            }
             console.error('Error removing file:', error?.message);
             handleToast({
                 message: 'Erro ao remover documento',

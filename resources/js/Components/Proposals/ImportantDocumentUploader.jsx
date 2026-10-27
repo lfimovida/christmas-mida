@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast, dismissToast } from "@/Components/toast";
 import { Button } from "@/Components/ui/button";
-import { queueVisit, isSkippedVisit, asInterruptedUpload } from "@/lib/emissionVisitQueue";
+import { queueVisit, isSkippedVisit, asInterruptedUpload, notifyDroppedAction } from "@/lib/emissionVisitQueue";
 import { notifyUnfinishedUpload, uploadToastId } from "@/lib/networkError";
 
 const TOAST_ID = uploadToastId("important");
@@ -86,8 +86,9 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
             },
         }))).catch((error) => {
             if (!isSkippedVisit(error)) throw error;
-            // Dropped while waiting: the file is still shown, which is true.
+            // Dropped while waiting: the file is still shown, and the user is told.
             setBusy(false);
+            notifyDroppedAction();
         });
     };
 

@@ -209,6 +209,22 @@ test("CCUploader e ImportantDocumentUploader tratam o upload descartado (aviso e
     assert.match(source("resources/js/Components/Proposals/CCUploader.jsx"), /queueVisit\(visit\)\.catch\(\(error\) => \{ throw asInterruptedUpload\(error\); \}\)/);
     const important = source("resources/js/Components/Proposals/ImportantDocumentUploader.jsx");
     assert.match(important, /if \(!isSkippedVisit\(error\)\) throw error;\s*setBusy\(false\);\s*notifyUnfinishedUpload\(/);
-    assert.match(important, /if \(!isSkippedVisit\(error\)\) throw error;\s*\/\/[^\n]*\n\s*setBusy\(false\);\s*\}\);/, "a remoção descartada também liberta os botões");
+    assert.match(important, /if \(!isSkippedVisit\(error\)\) throw error;\s*\/\/[^\n]*\n\s*setBusy\(false\);\s*(notifyDroppedAction\(\);\s*)?\}\);/, "a remoção descartada também liberta os botões");
     assert.match(important, /useEffect\(\(\) => \(\) => dismissToast\(TOAST_ID\), \[\]\)/, "o aviso fecha-se quando se sai da página");
+});
+
+// Revisão do #759 (F2) — uma remoção ou «Enviar Proposta» descartados da fila
+// (ticket de suporte enviado entretanto, a página fica) também avisam.
+test("remoções e «Enviar Proposta» descartados da fila avisam «Ação interrompida»", () => {
+    const queueModule = source("resources/js/lib/emissionVisitQueue.js");
+    assert.match(queueModule, /export function notifyDroppedAction\(\)/);
+    assert.match(queueModule, /A ação foi interrompida antes de terminar\. Tente novamente\./);
+
+    assert.match(source("resources/js/Components/Proposals/CCUploader.jsx"), /if \(isSkippedVisit\(error\)\) \{\s*notifyDroppedAction\(\);\s*return;\s*\}/);
+    assert.match(source("resources/js/Components/Proposals/ImportantDocumentUploader.jsx"), /setBusy\(false\);\s*notifyDroppedAction\(\);\s*\}\);/);
+    for (const page of ["resources/js/Pages/Proposal/Insurances/CCUpload.jsx", "resources/js/Pages/Proposal/Funding/CCUpload.jsx"]) {
+        const text = source(page);
+        assert.match(text, /if \(!isSkippedVisit\(error\)\) throw error;\s*\/\/[^\n]*\n\s*notifyDroppedAction\(\);/, `${page}: o envio descartado não avisa`);
+        assert.match(text, /useEffect\(\(\) => dismissDroppedAction, \[\]\)/, `${page}: o aviso não se fecha ao sair`);
+    }
 });

@@ -4,11 +4,11 @@ import ImportantDocumentUploader from "@/Components/Proposals/ImportantDocumentU
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
-import { queueVisit, isSkippedVisit } from "@/lib/emissionVisitQueue";
+import { queueVisit, isSkippedVisit, notifyDroppedAction, dismissDroppedAction } from "@/lib/emissionVisitQueue";
 
 export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false }) {
     const [uploadedFiles, setUploadedFiles] = useState(() => {
@@ -37,6 +37,8 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         return m;
     });
     const [isSubmitting, setIsSubmitting] = useState(false);
+    // LF-100561 — the «Ação interrompida» notice belongs to this page.
+    useEffect(() => dismissDroppedAction, []);
 
     const handleUploadSuccess = (titularKey, side, fileData) => {
         setUploadedFiles(prev => ({
@@ -151,6 +153,8 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         }))).catch((error) => {
             setIsSubmitting(false);
             if (!isSkippedVisit(error)) throw error;
+            // Dropped while waiting (another visit on this page): say so.
+            notifyDroppedAction();
         });
     };
 
