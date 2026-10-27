@@ -124,27 +124,35 @@ class MidaAutomaticTicketSupport
                     return;
                 }
                 $key = hash('sha256', 'mida-ticket:'.$id.':'.$fingerprint);
-                $answer = $draft['status'] === 'suggested';
+                // A true quote and the model's verdict do not prove semantic support or pt-PT.
+                if ($draft['status'] === 'suggested') {
+                    $draft['reason'] = 'human_review_required';
+                    $draft['explanation'] = MidaTicketSuggestionService::REASONS['human_review_required'];
+                }
                 $from = $ticket->status;
-                $provenance = ['kind' => $answer ? 'answer' : 'escalation', 'fingerprint' => $fingerprint,
+                $provenance = ['kind' => 'escalation', 'fingerprint' => $fingerprint,
                     'rule_id' => null, 'classification' => $draft['classification'],
                     'status_from' => $from, 'status_to' => $ticket->status,
-                    'requires_human_review' => ! $answer,
-                    'body_sha256' => $answer ? hash('sha256', $draft['body']) : null,
+                    'requires_human_review' => true,
+                    'body_sha256' => null,
                     'reason' => $draft['reason'], 'sources' => array_map(fn ($s) => ['id' => $s['id'],
                         'slug' => $s['slug'], 'version' => $s['version']], $draft['sources'])];
-                if ($answer || config('mida_ticket_support.inform_escalation')) {
+                if (config('mida_ticket_support.inform_escalation')) {
                     $comment = new SupportTicketComment;
                     $comment->forceFill(['support_ticket_id' => $id, 'user_id' => null, 'mida_key' => $key,
-                        'mida_provenance' => $provenance, 'body' => $answer ? $draft['body']
-                            : 'O seu pedido necessita de análise pela equipa de suporte. A equipa irá continuar a análise.',
+                        'mida_provenance' => $provenance,
+                        'body' => 'O seu pedido necessita de análise pela equipa de suporte. A equipa irá continuar a análise.',
                         'status_from' => null, 'status_to' => null])->save();
+                    if ($draft['status'] === 'suggested') {
+                        // Only our own static notice joined the conversation inside this locked transaction.
+                        $draft['fingerprint'] = $this->suggestions->fingerprint($ticket, true);
+                        $ticket->forceFill(['mida_suggestion' => $draft]);
+                    }
                 }
-                $ticket->forceFill(['mida_automation' => ['state' => $answer ? 'answered' : 'escalated',
-                    'fingerprint' => $fingerprint, 'reason' => $draft['reason'], 'explanation' => $answer
-                        ? 'A MIDA publicou uma orientação fundamentada no manual autorizado e atual.' : $draft['explanation'],
+                $ticket->forceFill(['mida_automation' => ['state' => 'escalated',
+                    'fingerprint' => $fingerprint, 'reason' => $draft['reason'], 'explanation' => $draft['explanation'],
                     'provenance' => $provenance, 'completed_at' => now()->toISOString(), 'notified' => false,
-                    'author_informed' => $answer || (bool) config('mida_ticket_support.inform_escalation')]])->save();
+                    'author_informed' => (bool) config('mida_ticket_support.inform_escalation')]])->save();
             });
             $ticket->refresh();
             if (($ticket->mida_automation['state'] ?? '') === 'queued') {

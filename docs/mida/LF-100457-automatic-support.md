@@ -1,235 +1,184 @@
-# LF-100457 — Primeira linha automática de suporte
+# LF-100457 — Análise de tickets com revisão humana obrigatória
 
-## A. Fluxo implementado
+Este é o runbook do comportamento corrigido do #612. As descrições antigas de
+publicação por catálogo, regras aprovadas ou composição literal do artigo não
+descrevem esta versão. `config/mida_ticket_support.php` contém apenas
+`enabled` e `inform_escalation`; não existe catálogo de perguntas/regras.
 
-Esta extensão preserva a V1 `18f37e03f` e reutiliza a classificação, consulta do
-manual, verificação de fontes, rascunho, fingerprints e guardas RGPD existentes.
-O gestor deixa de ser o gatilho: `SupportTicketController::store()` guarda o
-ticket/anexo normalmente e agenda `AnalyzeSupportTicket`, com payload de ID e
-hash, após commit. O pedido HTTP não consulta embeddings nem o LLM.
+**Todo o texto gerado pelo modelo é uma sugestão interna e exige revisão
+humana.** O job não publica esse texto, mesmo com a flag de análise automática
+ligada, confiança alta e uma citação válida.
 
-O job trabalha na ligação `mida_tickets`, fila `mida-tickets`, com driver database.
-A fila global permanece `sync`; as notificações existentes mantêm o comportamento.
-Sem aprovação, `MIDA_TICKET_AUTO_SUPPORT_ENABLED=false` impede agendamento,
-análise e publicação. Desligar a flag impede também um job já enfileirado de
-publicar. Nenhum worker foi iniciado nesta execução.
+## 1. Dois percursos
 
-O job classifica e consulta apenas o manual autorizado. Quando elegível, publica
-a orientação na conversa e avisa o autor no sino. Nos restantes casos, sinaliza
-a necessidade de suporte humano. O painel manual passa a ser complementar.
+### Análise agendada na abertura
 
-## B. Decisão e evidência
+`SupportTicketController::store()` guarda o ticket/anexo pelo fluxo normal.
+Para a categoria `duvida`, com a flag própria ativa, reclama o agendamento
+atomicamente e envia `AnalyzeSupportTicket` após commit. O payload da fila
+contém ID e fingerprint; o pedido HTTP de criação não chama embeddings nem o
+modelo.
 
-As guardas da V1 rejeitam antes do modelo referências de processos, anexos,
-conversa existente, segurança, identificadores pessoais e manipulação reconhecida.
-A pesquisa continua filtrada pelos papéis atuais do **autor**, nunca por um CEO
-ou utilizador de sistema. Artigos são relidos na versão publicada/incluída na MIDA.
-O modelo recebe zero ferramentas, ticket e fontes como dados não confiáveis.
-Pedidos automáticos fora das perguntas completas revistas são encaminhados antes
-de embeddings/LLM; não se transmite esse texto livre potencialmente pessoal.
+O job consulta o manual autorizado e pode conservar uma sugestão interna em
+`mida_suggestion`. Quando há uma sugestão, encaminha para suporte humano com
+motivo `human_review_required`; nos restantes casos conserva o motivo de
+encaminhamento adequado. A automação fica `escalated`, sem alterar o estado
+ou a atribuição do ticket.
 
-Para publicação, são exigidos em conjunto:
+Uma citação prova apenas que o texto ocorre na fonte. Não demonstra que a
+resposta decorre semanticamente dessa passagem, cobre toda a pergunta ou cumpre
+português de Portugal. `requires_human_review` é sempre verdadeiro nas
+sugestões do modelo e não é uma autorização de publicação.
 
-1. Uma regra explicitamente revista em `config/mida_ticket_support.php`.
-2. Correspondência do pedido **completo** (título + descrição; apenas normalização
-   de maiúsculas/espaços) com uma pergunta autorizada, e categoria permitida.
-3. Artigo selecionado autorizado, publicado, incluído na MIDA e com o hash SHA-256
-   do corpo atual exatamente igual à versão revista da regra.
-4. Conteúdo revisto em português de Portugal (`language=pt-PT`).
-5. Decisão estruturada `how_to`, informação suficiente, sem ação administrativa,
-   dados de terceiros, contradição/desatualização ou baixa confiança.
-6. Ticket e fonte(s) revalidados imediatamente antes da publicação; o rascunho
-   publicado tem de ser exatamente o mesmo que passou esta validação.
+### Análise pedida pelo gestor
 
-As regras começam **vazias**. Não se aprovou documentação real nesta execução.
-Uma regra técnica revista permite orientar um problema simples com instruções
-conhecidas. Bugs fora destas regras exigem investigação. `confidence=high`
-isoladamente nunca qualifica uma resposta. Pedidos fora das variantes revistas
-encaminham para humanos; esta V1 privilegia um âmbito estreito verificável.
+CEO/SuperAdmin com acesso MIDA e a flag de rascunhos podem pedir
+`POST /admin/tickets/{ticket}/mida-sugestao`. O painel é interno: o autor do
+ticket não vê a sugestão. Gerá-la não publica comentário, não avisa o autor e
+não resolve nem atribui o ticket.
 
-Exemplo de estrutura, exclusivamente ilustrativo (não ativado):
+O gestor confronta a sugestão com a pergunta e os originais, confirma a
+cobertura, os passos autorizados ao papel do autor e pt-PT, e utiliza o
+formulário humano existente. Deve corrigir ou descartar afirmações sem suporte,
+promessas, decisões inventadas e texto noutra língua. A confiança do modelo
+não substitui essa revisão.
 
-```php
-[
-    'id' => 'orientacao-revista-v1',
-    'categories' => ['duvida'],
-    'questions' => ['Título completo Descrição completa'],
-    'article_slug' => 'artigo-revisto',
-    'article_sha256' => '<sha256 do corpo atual trimado>',
-    'language' => 'pt-PT',
-]
-```
+## 2. Guardas e minimização antes das chamadas externas
 
-## C. Publicação automática
+Os dois percursos encaminham para humanos, antes de pesquisa e modelo,
+tickets ligados a processos, com anexos/conversa que exijam análise, categorias
+técnicas, pedidos de segurança/autorização ou manipulação reconhecida.
 
-Reutiliza `support_ticket_comments` e a notificação `SupportTicketSiteAlertNotification::REPLY`.
-A MIDA é identificada explicitamente: `user_id=null`, `mida_key` único e
-`mida_provenance`. Não se cria uma conta nem se atribui papel/permissão.
-A interface mostra autoria MIDA e assistência automática.
+A guarda de dados pessoais atua **antes das duas fronteiras**:
+`MidaManualService::search()` pode enviar a pergunta a embeddings; proteger
+apenas o prompt final deixaria essa primeira transmissão desprotegida.
+Inputs que correspondam às guardas de contexto pessoal, identificadores
+reconhecíveis, identidade conhecida do autor ou sequências suspeitas de nomes
+próprios são encaminhados sem chamadas de pesquisa/modelo. O texto original
+permanece no ticket para análise humana. Não se carregam dados de processos ou
+de outros utilizadores para tentar anonimizar.
 
-O corpo é composto em português com o texto literal do artigo vivo e a fonte.
-Não se aceita prosa livre do modelo, não se inventam procedimentos nem se afirma
-ter corrigido um bug. O ticket continua aberto; a MIDA nunca o fecha ou resolve.
-A proveniência guarda regra, versões das fontes, classificação, fingerprint,
-hash da resposta e estado observado (origem e destino iguais). A resposta e auditoria são gravadas na
-mesma transação, com lock da linha do ticket e chave única de idempotência.
+As guardas são heurísticas conservadoras, **não DLP nem garantia de
+anonimização**. Nomes de terceiros em minúsculas, sem contexto identificável, e
+outros dados livres podem escapar; termos legítimos podem provocar
+encaminhamento excessivo. Perguntas sem correspondência nas guardas ainda
+podem enviar título/descrição para pesquisa e modelo. Não afirmar que esse
+texto está livre de dados pessoais. Uma garantia absoluta exigiria input
+limitado e revisto localmente ou ausência de chamadas externas.
 
-As notificações automáticas são **apenas no sino**, com IDs determinísticos
-distintos por evento e destinatário. Emails automáticos não são introduzidos.
-Emails das respostas humanas continuam a respeitar as configurações existentes.
-Falha do sino permite retomar a entrega sem repetir comentário ou chamada ao LLM.
-Só referência, estado e link ficam nas notificações; nunca título/descrição/corpo.
+A pesquisa usa os papéis atuais do **autor**, não os privilégios do gestor.
+Fontes são artigos publicados, incluídos na MIDA e autorizados, relidos na
+versão atual. Passagens e hashes dão proveniência/versão, não validação
+editorial. O modelo recebe ticket/fontes como dados não fiáveis, sem
+ferramentas, histórico do chat ou consultas a processos.
 
-## D. Escalamento efetivo
+JSON inválido, truncagem, ferramentas solicitadas, fontes/citações inválidas
+ou flags de risco encaminham para humanos. Uma sugestão estruturalmente válida
+continua sujeita a revisão humana.
 
-Falta de informação, bug/investigação, segurança/privacidade, impacto relevante,
-ação não autorizada, contradição/desatualização, baixa confiança, regra ausente
-ou falha do modelo/ferramentas encaminham para suporte humano.
+## 3. Flags e providers
 
-Decisão do André de 22/10/2026 (MED-1 resolvida): a MIDA preserva sempre o estado
-e a atribuição, tanto na resposta como no escalamento e nos retries. O feedback
-«não resolveu» também encaminha sem mudar estado/atribuição. A confirmação
-explícita «resolveu» pelo autor continua a ser uma ação humana.
-O motivo e a proveniência ficam na auditoria `mida_automation`. A lista e detalhe
-mostram «Suporte humano necessário» com motivo, independentemente da visibilidade
-do widget MIDA. O responsável atribuído, se ainda for gestor válido, recebe o
-evento `support_ticket_escalated`; sem responsável válido, recebem CEO/SuperAdmin.
-O evento abre o ticket através do fluxo existente do sino. A sincronização
-ProjectsTasks existente mantém o seu fluxo normal; o job não executa ações
-administrativas ou consultas a processos.
+| Configuração | Efeito |
+| --- | --- |
+| `MIDA_TICKET_AUTO_SUPPORT_ENABLED=false` | Impede agendamento/processamento do job; valor por omissão, a manter até autorização. |
+| `MIDA_TICKET_DRAFTS_ENABLED=false` | Desliga a geração manual, além dos gates existentes de acesso MIDA/gestão. |
+| `MIDA_TICKET_INFORM_ESCALATION=false` | Não acrescenta aviso automático ao autor; valor por omissão. |
+| `MIDA_ENABLED` | Disponibilidade MIDA para análise; não substitui as flags específicas. |
 
-Se `MIDA_TICKET_INFORM_ESCALATION=true` também tiver sido aprovado, publica-se
-uma mensagem genérica de continuidade pela equipa e avisa-se o autor. A flag
-começa `false`. Não se publica uma solução especulativa.
+A flag de análise agendada **não ativa publicação de texto do modelo**. Uma
+futura publicação exige desenho, revisão, testes e autorização próprios; não
+basta mudar configuração.
 
-Se a própria fila falhar durante a criação, apenas se grava o motivo/badge de
-escalamento. O ticket permanece no fluxo humano normal e os avisos de criação
-já enviados aos gestores continuam válidos. Não se executa o job, o LLM, locks
-de cache ou notificações adicionais nesse pedido. Não se perde o ticket.
+Tickets usam o provider próprio de `ticket_drafts`; mudar o chat não muda
+automaticamente os tickets. A pesquisa semântica continua dependente de
+embeddings Azure. Routing/consumidores pertencem ao #761; esta correção não
+altera factory, adapters ou regras do #763. A disponibilidade real depende da
+configuração dos serviços escolhidos e do corpus autorizado.
 
-## E. Segurança, concorrência, invalidação e RGPD
+Nenhuma flag ou credencial foi alterada nesta correção. Não configurar um
+provider só para conseguir que um teste passe.
 
-- O job é interno e sujeito à flag; não usa a sessão de um gestor nem suplanta
-  um autor. O autor vê apenas o próprio ticket; gestão continua CEO/SuperAdmin.
-- Reutiliza o lock da V1 e acrescenta um lock de execução por ticket. Locks
-  expirados não permitem publicar resultados tardios. Cache partilhada entre
-  workers é obrigatória na ativação.
-- A gravação final revalida conteúdo, categoria, estado, responsável, referências,
-  anexo, conversa, autorização, fontes, regra e rascunho. Metadados de integração
-  ProjectsTasks/`updated_at` por si só não cancelam um pedido semanticamente igual.
-- Resposta humana ou alteração de estado/atribuição invalida trabalho pendente.
-  As escritas humanas e automáticas serializam no mesmo lock de linha do ticket.
-  Mudança de contexto durante o modelo descarta o resultado.
-- Um audit terminal e a chave única dos comentários impedem duplicação em retries
-  e jobs repetidos. Um claim atómico impede agendamento duplicado ou reinício da
-  auditoria concluída. A entrega do sino retoma separadamente com IDs determinísticos.
-- Timeout: job 240 s, lock 600 s, `retry_after=660`. Se a última tentativa morrer
-  com lock ainda ocupado, agenda-se um encaminhamento sem modelo após 610 s.
-- `failed_jobs` recebe apenas ID/hash e erros genéricos. Não se propagam exceções
-  do provider ou SQL com conteúdo do ticket para esse histórico.
-- A migration verifica e assegura InnoDB **apenas** em `support_tickets` e
-  `support_ticket_comments`, preservando linhas, para suportar a atomicidade.
-  Não altera `mida_*`, não adiciona FKs nem depende de cascades.
-- O rollback recusa remover autoria/proveniência enquanto existirem comentários
-  de sistema. Não converte as tabelas novamente para MyISAM.
-- A retirada de consentimento limpa rascunho, auditoria e proveniência, e expurga
-  corpos/anexos pelos mecanismos existentes. A entrega de notificações relê o
-  ticket com lock para não restaurar auditoria depois de uma purga concorrente.
-  A chave técnica de deduplicação permanece, sem texto pessoal.
+## 4. Comentários e notificações
 
-Não se introduz ferramenta de dados de processos; tickets ligados a processos
-continuam encaminhados antes do modelo. `mida_message_proposals` permanece intacto.
-As heurísticas não são DLP. A qualidade semântica do classificador/documentação
-ainda exige piloto controlado; os hashes provam versões, não correção editorial.
+O encaminhamento conserva motivo/proveniência em `mida_automation` e mostra
+«Suporte humano necessário» na lista/detalhe. Notifica o responsável atribuído
+se ainda for gestor válido; sem responsável válido, notifica CEO/SuperAdmin.
+Não atribui automaticamente o ticket.
 
-## F. Testes e resultados
+Se, numa etapa operacional futura autorizada,
+`MIDA_TICKET_INFORM_ESCALATION=true`, pode publicar apenas o aviso estático:
 
-Tickets, utilizadores, artigos, modelos e filas são sintéticos. Mail é fake,
-HTTP não simulado é proibido, e a maioria das notificações é fake. Um teste de
-deduplicação utiliza apenas o canal database na base isolada e destinatários
-sintéticos; nenhuma notificação sai para uma pessoa real.
+> O seu pedido necessita de análise pela equipa de suporte. A equipa irá continuar a análise.
 
-O runner local ignorado em `tmp/` verifica `APP_ENV=testing`, driver/ligação mysql,
-`DB_DATABASE=test_lf_seguros` e `SELECT DATABASE() = test_lf_seguros` antes de testes.
-Credenciais Azure e DSN de telemetria são esvaziados; flags novas são false no
-ambiente e só alteradas nos fixtures. Nenhuma alteração de flag em DEV/produção.
+Este aviso pt-PT não contém solução nem texto do modelo. Também avisa o autor
+no sino. Com a flag desligada, o job não cria esse comentário nem aviso
+adicional ao autor. Os avisos normais da criação mantêm o fluxo existente.
 
-```powershell
-rtk php -d memory_limit=512M tmp/run-tests.php --preflight
-rtk php -d memory_limit=512M tmp/run-tests.php --filter 'MidaAutomaticTicketSupportTest|MidaTicketSuggestionTest|SupportTicketTest|MidaProcessLinkTest|MidaVisibilityTest|MidaCapabilityRolesTest|MidaRoleNavigationTest|RgpdRetentionInventoryTest'
-rtk php -d memory_limit=512M tmp/run-tests.php tests/Feature/MidaAutomaticTicketSupportTest.php --filter 'test_timeout_with_an_occupied_lock|test_queue_failure_history'
-rtk php -d memory_limit=512M tmp/run-tests.php tests/Feature/MidaAutomaticTicketSupportTest.php
-rtk npm run build
-```
+Avisos automáticos usam apenas o sino, IDs determinísticos, referência, estado
+e link; não incluem título, descrição ou corpo. O job não introduz emails
+automáticos. Respostas humanas mantêm as configurações/notificações existentes.
 
-Resultados finais: **141 testes / 1 721 asserções passaram** (138 no conjunto
-focado de regressões e três casos adicionais de timeout/erros sanitizados/
-agendamento idempotente). A suite automática completa final passou separadamente
-com 32 testes / 141 asserções. Inclui os 19 testes da V1 e 90 regressões existentes.
-`MidaProcessLinkTest`, papéis/capacidades, visibilidade, navegação, tickets humanos
-e inventário RGPD passaram. Pint em oito ficheiros PHP novos/estendidos, sintaxe
-do controller e limpeza RGPD, `git diff --check` e build frontend passaram.
-Os 81 avisos de depreciação de doc-comments em testes existentes e avisos de
-assets/chunks do build não impediram o resultado. Não se alteraram esses testes
-ou assets fora do âmbito para eliminar os avisos.
+Comentários MIDA publicados por versões anteriores e respetivos feedbacks
+não são apagados nem reescritos por esta correção. «Não resolveu» continua a
+encaminhar sem mudar estado/atribuição; «resolveu» continua a ser uma ação
+explícita do autor. Preservar histórico não valida retroativamente essas
+respostas antigas.
 
-Inclui os dois percursos
-completos desde o endpoint de criação até execução do job: resposta e escalamento,
-sem clique inicial de um gestor. Não foram chamados Azure real nem worker externo.
-Os checks JavaScript de entrada de tickets passaram. A regressão de cliques de
-notificações existente falhou inicialmente por interpolação de caminhos Windows
-no seu harness. Uma cópia temporária em `tmp/`, apenas com caminhos normalizados,
-passou os quatro checks Chromium; o teste original não foi alterado. Não se fez
-validação interativa do percurso completo em browser ou carga com workers
-distribuídos; essa validação e a qualidade do modelo real ficam para o piloto.
+## 5. Fila, concorrência, recuperação e RGPD
 
-## G. Branch, worktree e commits
+- Ligação `mida_tickets`, fila `mida-tickets`, driver database; a fila global
+  permanece `sync`. Sem worker dedicado, agendar não prova processamento.
+- Cache persistente partilhada entre workers é necessária para locks. Cache
+  `array` é apenas para testes locais.
+- Job: timeout 240 s; locks 600 s; `retry_after=660`. Se a última tentativa
+  terminar com lock ocupado, existe encaminhamento diferido sem modelo.
+- Claims, fingerprints, locks de linha e auditoria terminal evitam repetir
+  análise/encaminhamento. IDs determinísticos permitem retomar notificações
+  sem duplicar comentários ou chamadas ao modelo.
+- Conteúdo, estado, atribuição, conversa, papel ou fonte alterados invalidam
+  trabalho pendente; o resultado é revalidado antes de persistir.
+- Falha ao enfileirar não perde o ticket nem chama o modelo no pedido HTTP:
+  conserva o fluxo humano e os avisos normais de criação.
+- Logs/`failed_jobs` não devem receber corpos de ticket, respostas brutas,
+  exceções com bindings pessoais ou credenciais.
 
-Branch `codex/lf-100457-ticket-drafts-14oct`.
-Worktree `C:/Users/franc/Documents/GitHub/lf-100457-ticket-drafts`.
-V1 `18f37e03f` preservada; esta extensão será um novo commit local.
-Sem push, merge, deploy ou alterações de PRs. Meetings e LF-100059 fora do diff.
+A migration exige InnoDB em `support_tickets` e `support_ticket_comments`.
+Não converte `mida_*`, não acrescenta FKs nem depende de cascades. O rollback
+protege comentários de sistema existentes. A retirada de consentimento limpa
+sugestões, auditoria/proveniência e corpos/anexos pelos lifecycles existentes;
+a chave técnica de deduplicação não contém texto pessoal.
 
-## H. O que falta para ativação segura
+## 6. Findings e condições de aceitação
 
-1. Aprovação explícita do André para automatização e critérios editoriais.
-2. Selecionar/rever as regras e variantes de perguntas, fontes pt-PT e hashes;
-   começar por um conjunto pequeno aprovado. Regras vazias encaminham tudo.
-3. Rever/aplicar migrations numa janela apropriada: conversão de engine pode
-   bloquear DDL em tabelas grandes; `jobs`/`failed_jobs` já têm migration existente.
-4. **MED-2: requisito de deploy/ativação antes de ligar a flag.** Confirmar cache
-   persistente partilhada e worker exclusivo da ligação/fila, com consumo e
-   recuperação de falhas validados. Sem worker, os jobs ficam pendentes; a
-   existência da configuração da queue não assegura processamento. Exemplo de
-   comando para operação futura, **não executado nesta tarefa**:
+| Finding | Política corrigida |
+| --- | --- |
+| F1 — citação verdadeira com resposta infundada | Texto do modelo fica interno; revisão humana confronta pergunta, resposta e fontes. |
+| F2 — dados pessoais no texto livre | Guardas antes de pesquisa/embeddings e modelo; inputs identificados vão para humanos sem chamadas externas. Persistem os limites heurísticos descritos acima. |
+| F3 — resposta fora de pt-PT | Nenhuma saída do modelo é publicada; revisão editorial humana obrigatória. O único aviso automático possível é texto estático pt-PT. |
+| F4 — runbook desatualizado | Este documento substitui o contrato antigo de regras/catálogo e publicação literal. Essa configuração não existe nesta versão. |
 
-```text
-php artisan queue:work mida_tickets --queue=mida-tickets --timeout=240 --tries=3
-```
+As regressões devem provar que citações verdadeiras mas irrelevantes,
+respostas inventadas e respostas em inglês não produzem comentários com texto
+gerado, mesmo com confiança alta. Devem verificar sugestão interna e
+encaminhamento, guardas pessoais no título/descrição antes das duas chamadas,
+isolamento por autor, mudanças de contexto/fontes, retries e notificações
+idempotentes.
 
-   Propõe-se um container worker separado, com a mesma imagem/release da aplicação
-   e acesso à mesma base/cache. Permite reinício, supervisão e escala independentes
-   do servidor HTTP e isola chamadas demoradas ao modelo. Deve suportar timeout
-   de 240 s (inferior a `retry_after=660`), encerramento gracioso, restart em cada
-   release e monitorização de backlog/failed_jobs. É apenas proposta: não se
-   implementa infraestrutura nem se provisiona produção nesta ronda.
+Os testes usam base exclusiva, pesquisa/providers simulados e dados
+sintéticos. O runner confirma ambiente `testing`, ligação mysql, base
+exclusiva, porta/datadir e autoload antes de testes destrutivos. HTTP não
+simulado e serviços reais permanecem bloqueados. Números/evidências da execução
+pertencem ao relatório da correção, sem reutilizar contagens históricas deste
+runbook.
 
-   Até validação operacional e autorização de ativação, manter
-   `MIDA_TICKET_AUTO_SUPPORT_ENABLED=false` por omissão e nos ambientes.
+Antes de qualquer operação futura:
+1. Rever diff/resultados locais e aceitar os limites de privacidade/revisão.
+2. Validar migrations/engines, cache, worker, supervisão, recuperação e
+   acompanhamento de backlog/falhas num plano autorizado.
+3. Avaliar qualidade real e interface só num piloto separado, aprovado e
+   sintético.
+4. Manter flags desligadas até autorização específica. Merge técnico não
+   autoriza ativação.
 
-5. Confirmar suporte a timeouts do worker, acompanhamento de falhas/backlog e
-   comportamento sob falha de fila; preservar `QUEUE_CONNECTION=sync` global.
-6. Piloto aprovado com documentação/tickets sintéticos em DEV, avaliação do modelo
-   real, permissões e interface em browser. Staging com `MIDA_ENABLED=false` não
-   serve para validar IA; não reativar MIDA noutro ambiente só para testar.
-7. Ativação limitada, observação e possibilidade de desligar a flag. Nenhuma
-   ativação ou migração sobre a base de desenvolvimento real ocorreu aqui.
-
-## I. Decisões pendentes do André
-
-- Autorizar a ativação de publicação automática e o âmbito inicial de regras.
-- Rever conteúdo pt-PT, fontes, variantes e política de confiança/contradições.
-- Autorizar ou manter desligada a mensagem genérica ao autor no escalamento.
-- Confirmar capacidade operacional do worker, quotas, acompanhamento e SLA humano.
-- Confirmar se serão necessários emails automáticos; nesta V1 só há sino automático.
-- Recuperar/reconciliar o card e exemplo original com este fluxo corrigido.
+Este documento não executa nem autoriza migrations, workers, chamadas pagas,
+alterações de configuração, merge, push ou deploy.

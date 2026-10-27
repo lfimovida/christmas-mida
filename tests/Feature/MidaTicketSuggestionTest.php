@@ -429,7 +429,7 @@ class MidaTicketSuggestionTest extends TestCase
         $this->assertNotSame($manual['body'], $automatic['body']);
         $this->assertSame('Clique em Guardar para concluir.', $automatic['body']);
         $this->assertSame($this->article->body, $automatic['evidence_quote']);
-        $this->assertFalse($automatic['requires_human_review']);
+        $this->assertTrue($automatic['requires_human_review']);
         $this->assertDatabaseCount('support_ticket_comments', 0);
         Notification::assertNothingSent();
     }
@@ -465,7 +465,14 @@ class MidaTicketSuggestionTest extends TestCase
             $content = preg_replace('/"source_id":\s*2\b/', '"source_id": '.$this->article->id, $choice['message']['content']);
             $this->provider->reply = ['content' => $content, 'tool_calls' => [], 'finish_reason' => $choice['finish_reason']];
 
-            $ticket = $this->ticket(['title' => $case['title'], 'description' => $case['description']]);
+            if ($case['ticket_id'] === 17) {
+                $blocked = $this->generate($this->ticket(['title' => $case['title'], 'description' => $case['description']]));
+                $this->assertSame('process_data', $blocked['reason']);
+                $this->assertSame(0, $this->provider->calls);
+            }
+            // Exercise the preserved JSON/quote contract with a generic form question, without personal context.
+            $ticket = $this->ticket(['title' => $case['title'],
+                'description' => str_replace('dados do cliente', 'campos obrigatórios', $case['description'])]);
             $draft = $this->generate($ticket);
 
             $this->assertSame('suggested', $draft['status'], 'TK-'.$case['ticket_id']);
