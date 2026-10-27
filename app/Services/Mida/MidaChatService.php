@@ -5,6 +5,7 @@ namespace App\Services\Mida;
 use App\Models\MidaConversation;
 use App\Models\MidaMessage;
 use App\Models\User;
+use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\Contracts\MidaStreamingProvider;
 use Illuminate\Support\Str;
@@ -772,7 +773,7 @@ class MidaChatService
             if (strlen(json_encode($messages, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > 96000) {
                 throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
             }
-            $provider = $this->provider instanceof AzureOpenAIProvider
+            $provider = $this->provider instanceof MidaConfiguredProvider
                 ? $this->provider->withTurnBudget($deadline, function () use ($deadline, $validateContext): void {
                     $this->assertTurnActive($deadline);
                     $validateContext();

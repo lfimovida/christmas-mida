@@ -29,3 +29,5 @@ Uma cópia local do teste de snapshot real, com `SET SESSION innodb_snapshot_iso
 ## Ambiente e continuidade
 
 Nenhuma migration de produto ou configuração de produção foi adicionada; não é necessário alterar workers para esta mitigação. Os requisitos de DEV isolado e flags off mantêm-se no handoff de 26/10. A instância de testes foi desligada depois de confirmados o PID próprio 26560, o datadir e a ausência de PHP ativo; evidências preservadas. Sem push, merge em main, PR, deploy, staging, Coolify ou chamadas pagas. A branch não está pronta para publicação: restaurar primeiro o protocolo completo, a eliminação de memória e a regressão de confirmação, e resolver o 1020 com testes de concorrência e efeitos externos.
+
+O commit de código e handoff comunicado é `8f4419de872b8b0f85c557d850b08759def0084a`. A atualização consolidada foi publicada na thread TalkBawt autorizada e confirmada por leitura posterior na sequência **8**. Este registo é acrescentado num commit apenas documental; o SHA final da branch é o HEAD que o contém.
