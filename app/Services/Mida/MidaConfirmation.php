@@ -25,6 +25,12 @@ use SensitiveParameter;
  * obrigado» closes a conversation, it does not approve a write. Emoji and
  * other symbols are refused («sim 👎»): only letters, digits and plain
  * punctuation can make up a confirmation.
+ *
+ * «pois sim» is pt-PT sarcasm, so «pois» is not on the list. After «pode»,
+ * «podes» or «consegue» an infinitive asks rather than agrees («podes
+ * confirmar» is a question once speech recognition drops the «?»): only the
+ * fixed phrases «pode avançar» and «pode seguir», or another agreeing word
+ * («sim, pode gravar»), confirm.
  */
 final class MidaConfirmation
 {
@@ -48,12 +54,16 @@ final class MidaConfirmation
     ];
 
     private const NEUTRAL = [
-        'a', 'o', 'essa', 'esta', 'esse', 'este', 'isso', 'isto', 'já', 'agora', 'mesmo', 'então', 'pois',
+        'a', 'o', 'essa', 'esta', 'esse', 'este', 'isso', 'isto', 'já', 'agora', 'mesmo', 'então',
         'obrigado', 'obrigada', 'sff', 'pf', 'favor', 'ação', 'acção', 'nota', 'alteração', 'mudança',
         'prioridade', 'etapa', 'fase', 'registo', 'tarefa', 'referência', 'ref',
         // Acknowledgements: allowed beside an agreeing word, never alone.
-        'ok', 'okay', 'certo', 'claro', 'perfeito', 'pode', 'podes',
+        'ok', 'okay', 'certo', 'claro', 'perfeito', 'pode', 'podes', 'podia', 'podias', 'consegue', 'consegues',
     ];
+
+    private const MODALS = ['pode', 'podes', 'podia', 'podias', 'consegue', 'consegues'];
+
+    private const INFINITIVES = ['confirmar', 'avançar', 'avancar', 'gravar', 'guardar', 'executar'];
 
     /**
      * @return list<string>|null the references named (possibly none), or null
@@ -80,7 +90,12 @@ final class MidaConfirmation
         foreach (self::NEUTRAL_PHRASES as $phrase) {
             $rest = str_replace(' '.$phrase.' ', ' ', $rest);
         }
-        foreach (preg_split('/\s+/u', trim($rest), -1, PREG_SPLIT_NO_EMPTY) as $word) {
+        $words = preg_split('/\s+/u', trim($rest), -1, PREG_SPLIT_NO_EMPTY);
+        $asks = array_intersect($words, self::MODALS) !== [];
+        foreach ($words as $word) {
+            if ($asks && in_array($word, self::INFINITIVES, true)) {
+                continue;
+            }
             if (in_array($word, self::AGREEING, true)) {
                 $agrees = true;
             } elseif (! in_array($word, self::NEUTRAL, true)) {

@@ -77,9 +77,13 @@ class MidaToolRegistry
     /** The user's message of the current chat turn: a write needs their confirmation (MidaWriteGate). */
     private ?string $turnText = null;
 
-    public function forTurn(#[\SensitiveParameter] ?string $userText): void
+    /** What the client said about the turn: shown_message_id, voice (MidaWriteGate::authorize). */
+    private array $turnClient = [];
+
+    public function forTurn(#[\SensitiveParameter] ?string $userText, array $client = []): void
     {
         $this->turnText = $userText;
+        $this->turnClient = $client;
     }
 
     /**
@@ -529,7 +533,7 @@ class MidaToolRegistry
         if ($this->isWriteTool($name) && ! $this->isDryRun($args) && $this->mayUseTool($name, $user)) {
             // The backend, not the model, decides whether a write may run.
             $gate = app(MidaWriteGate::class);
-            $action = $gate->authorize($name, $args, $user, $this->conversationId, $this->turnText);
+            $action = $gate->authorize($name, $args, $user, $this->conversationId, $this->turnText, $this->turnClient);
             if (is_string($action)) {
                 return $this->fail($action);
             }
@@ -609,8 +613,9 @@ class MidaToolRegistry
     private function executeConfirmedWrite(MidaWriteGate $gate, object $action, string $name, #[\SensitiveParameter] array $args, User $user): array
     {
         $processIds = array_map('intval', json_decode($action->process_ids, true) ?: []);
+        $leadIds = array_map('intval', json_decode((string) $action->lead_ids, true) ?: []);
 
-        return app(MidaFragmentStore::class)->withProcessLocks($processIds, function () use ($gate, $action, $name, $args, $user) {
+        return app(MidaFragmentStore::class)->withWriteLocks($processIds, $leadIds, function () use ($gate, $action, $name, $args, $user) {
             DB::beginTransaction();
             try {
                 // authorize() replayed the preview before these locks. Lock the

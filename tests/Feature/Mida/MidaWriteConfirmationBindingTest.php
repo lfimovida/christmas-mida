@@ -251,6 +251,11 @@ class MidaWriteConfirmationBindingTest extends TestCase
             'yes thumbs down' => ['sim 👎'],
             'ok cross' => ['ok ❌'],
             'ok stop sign' => ['ok 🛑'],
+            // Review r3: sarcasm and a spoken question without «?».
+            'sarcasm' => ['pois sim'],
+            'can you confirm' => ['podes confirmar'],
+            'can you confirm 2' => ['pode confirmar'],
+            'can you save' => ['pode gravar'],
         ];
     }
 
@@ -465,6 +470,151 @@ class MidaWriteConfirmationBindingTest extends TestCase
 
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
         $this->assertToolError($provider, 4, MidaWriteGate::NOT_CHOSEN);
+    }
+
+    /** Review r3 LOW-3: two tabs; a bare «sim» answers the answer that client showed. */
+    public function test_a_bare_yes_from_a_client_that_showed_another_answer_is_refused(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('two-tabs');
+        $provider = $this->provider()
+            ->willAnswer('Quer ver os documentos?')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('Quer que adicione esta nota?')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('AFTER');
+        $service = app(MidaChatService::class);
+        $tabA = $service->send($chat, $user, 'Olá.');
+        $service->send($chat->fresh(), $user, 'Adiciona a nota.');
+
+        $service->send($chat->fresh(), $user, 'sim', ['shown_message_id' => $tabA->id]);
+
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 4, MidaWriteGate::REFERENCE_REQUIRED);
+    }
+
+    public function test_over_http_a_bare_yes_needs_the_answer_the_client_showed(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('http-shown');
+        config(['services.mida.enabled' => true]);
+        \App\Models\GeneralSetting::updateOrCreate(['key' => 'mida_visible_roles'], ['value' => '["CEO"]', 'type' => 'json']);
+        $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('Quer que adicione esta nota?')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('NO_ID')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true), 'call_3')
+            ->willAnswer('Quer que adicione esta nota?')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_4')
+            ->willAnswer('WRITTEN');
+        $this->postJson('/web-api/mida/conversations/'.$chat->id.'/messages', ['message' => 'Adiciona a nota.'])->assertOk();
+        $this->postJson('/web-api/mida/conversations/'.$chat->id.'/messages', ['message' => 'sim'])->assertOk();
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+
+        $shown = $this->postJson('/web-api/mida/conversations/'.$chat->id.'/messages', ['message' => 'Adiciona a nota.'])->assertOk()->json('message.id');
+        $this->postJson('/web-api/mida/conversations/'.$chat->id.'/messages', ['message' => 'sim', 'shown_message_id' => $shown])->assertOk();
+
+        $this->assertSame(1, $this->notes($proposal, self::NOTE));
+    }
+
+    /** Review r3 LOW-4: a block under an unrelated question needs the reference. */
+    public function test_a_bare_yes_under_an_unrelated_question_needs_the_reference(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('unrelated-question');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('Já tenho tudo. Quer que lhe mostre também os documentos?')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('AFTER_YES')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_3')
+            ->willAnswer('AFTER_REFERENCE');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota.');
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+
+        $service->send($chat->fresh(), $user, 'sim');
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 3, MidaWriteGate::REFERENCE_REQUIRED);
+
+        $service->send($chat->fresh(), $user, 'confirmo '.$reference);
+        $this->assertSame(1, $this->notes($proposal, self::NOTE));
+    }
+
+    public static function confirmationQuestions(): array
+    {
+        return [['Quer que adicione esta nota?'], ['Posso avançar?'], ['Confirma?'], ['Vou registar a nota. Quer que grave?']];
+    }
+
+    #[DataProvider('confirmationQuestions')]
+    public function test_a_bare_yes_under_the_confirmation_question_is_accepted(string $prose): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('confirm-question');
+        $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer($prose)
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('AFTER');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota.');
+        $service->send($chat->fresh(), $user, 'sim');
+
+        $this->assertSame(1, $this->notes($proposal, self::NOTE), $prose);
+    }
+
+    /** Review r3 LOW-5: a voice turn never confirms; the user types or taps. */
+    public function test_a_voice_turn_never_confirms(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('voice');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer('Quer que adicione esta nota?')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('AFTER_VOICE_YES')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_3')
+            ->willAnswer('AFTER_VOICE_REFERENCE')
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_4')
+            ->willAnswer('AFTER_TYPED');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota.');
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+
+        $service->send($chat->fresh(), $user, 'sim', ['voice' => true]);
+        $service->send($chat->fresh(), $user, 'confirmo '.$reference, ['voice' => true]);
+        $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        $this->assertToolError($provider, 3, MidaWriteGate::VOICE_NOT_ACCEPTED);
+        $this->assertToolError($provider, 5, MidaWriteGate::VOICE_NOT_ACCEPTED);
+
+        $service->send($chat->fresh(), $user, 'confirmo '.$reference);
+        $this->assertSame(1, $this->notes($proposal, self::NOTE));
+    }
+
+    /** Review r3 LOW-6: a lead-only action takes the lead lock, like a withdrawal. */
+    public function test_a_lead_only_action_is_cancelled_under_the_lead_lock(): void
+    {
+        $user = $this->staff('CEO', 'lead-lock-binding@synthetic.test');
+        $this->actingAs($user);
+        $lead = \App\Models\Lead::create(['name' => 'Synthetic Lock Lead', 'owner_id' => $user->id, 'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->provider()
+            ->willCallTool('add_lead_note', ['lead_id' => $lead->id, 'note' => self::NOTE, 'dry_run' => true])
+            ->willAnswer('Quer que adicione esta nota?')
+            ->willAnswer('Ok.');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota ao lead.');
+        $this->assertSame(1, DB::table('mida_write_action_targets')->where('kind', 'lead')->where('target_id', $lead->id)->count());
+
+        config(['database.connections.mida_lead_lock_probe' => config('database.connections.'.config('database.default'))]);
+        $probe = DB::connection('mida_lead_lock_probe');
+        $key = 'mida-rgpd:'.substr(hash('sha256', DB::connection()->getDatabaseName()), 0, 16).':lead:'.$lead->id;
+        $this->assertSame(1, (int) $probe->selectOne('SELECT GET_LOCK(?, 0) AS acquired', [$key])->acquired);
+        try {
+            $service->send($chat->fresh(), $user, 'Afinal deixa estar.');
+            $this->fail('The cancellation did not wait for the lead lock.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('Mida lifecycle lock unavailable.', $e->getMessage());
+        } finally {
+            $probe->select('SELECT RELEASE_LOCK(?)', [$key]);
+            DB::purge('mida_lead_lock_probe');
+        }
     }
 
     // ---------------------------------------------------------------- helpers --

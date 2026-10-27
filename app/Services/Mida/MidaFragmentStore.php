@@ -837,6 +837,16 @@ final class MidaFragmentStore
         return $this->locked($callback, $processIds);
     }
 
+    /**
+     * Process locks, then lead locks (the documented order: process < lead <
+     * user). Lead-only write actions (lead notes, status, claim, convert) and
+     * a lead withdrawal's purge serialise on the lead key.
+     */
+    public function withWriteLocks(array $processIds, array $leadIds, callable $callback): mixed
+    {
+        return $this->locked($callback, $processIds, [], $leadIds);
+    }
+
     public function current(int $processId, int $version, #[SensitiveParameter] User $user): bool
     {
         return $this->locked(fn () => $this->valid($processId, $version) && $this->accessible($processId, $user), [$processId], [(int) $user->id]);
@@ -1012,7 +1022,7 @@ final class MidaFragmentStore
     public function purgeLeadEvidence(array $messageIds, array $leadIds): void
     {
         // Nothing may be confirmed for a withdrawn lead, with or without messages.
-        app(MidaWriteGate::class)->purgeLeads($leadIds);
+        $this->locked(fn () => app(MidaWriteGate::class)->purgeLeads($leadIds), [], [], $leadIds);
         if ($messageIds === [] || $leadIds === []) {
             return;
         }
@@ -1627,7 +1637,7 @@ final class MidaFragmentStore
         return DB::connection($name);
     }
 
-    private function locked(#[SensitiveParameter] callable $callback, array $processIds = [], array $userIds = []): mixed
+    private function locked(#[SensitiveParameter] callable $callback, array $processIds = [], array $userIds = [], array $leadIds = []): mixed
     {
         $connection = $this->gate();
         $prefix = $this->lockPrefix();
@@ -1637,25 +1647,28 @@ final class MidaFragmentStore
                 $keys[] = $prefix.'process:'.$id;
             }
         }
+        foreach (array_unique(array_map('intval', $leadIds)) as $id) {
+            if ($id > 0) {
+                $keys[] = $prefix.'lead:'.$id;
+            }
+        }
         foreach (array_unique(array_map('intval', $userIds)) as $id) {
             if ($id > 0) {
                 $keys[] = $prefix.'user:'.$id;
             }
         }
-        usort($keys, function (string $a, string $b): int {
-            $ak = str_contains($a, ':process:') ? 0 : 1;
-            $bk = str_contains($b, ':process:') ? 0 : 1;
-
-            return $ak <=> $bk ?: strcmp($a, $b);
-        });
+        // Order: every process, then every lead, then every user.
+        $order = static fn (string $a, string $b): int => self::lockRank($a) <=> self::lockRank($b) ?: strcmp($a, $b);
+        usort($keys, $order);
         if ($keys !== [] && $connection->getDriverName() !== 'mysql') {
             throw new \RuntimeException('Private Mida lifecycle locks require MySQL.');
         }
         $heldKeys = array_keys($this->heldResourceLocks);
         if ($heldKeys !== [] && $keys !== []) {
-            $highestHeld = max($heldKeys);
+            usort($heldKeys, $order);
+            $highestHeld = end($heldKeys);
             foreach ($keys as $key) {
-                if (! isset($this->heldResourceLocks[$key]) && strcmp($key, $highestHeld) < 0) {
+                if (! isset($this->heldResourceLocks[$key]) && $order($key, $highestHeld) < 0) {
                     throw new \RuntimeException('Mida lifecycle lock order violation.');
                 }
             }
@@ -1683,6 +1696,11 @@ final class MidaFragmentStore
                 $this->releaseResourceLock($name, $connection);
             }
         }
+    }
+
+    private static function lockRank(string $key): int
+    {
+        return str_contains($key, ':process:') ? 0 : (str_contains($key, ':lead:') ? 1 : 2);
     }
 
     private function releaseResourceLock(string $name, Connection $connection): void

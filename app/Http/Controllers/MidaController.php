@@ -230,16 +230,33 @@ class MidaController extends Controller
         ]), Auth::user());
     }
 
+    /**
+     * shown_message_id: the assistant message the tab last showed (a bare «sim»
+     * answers only that one). voice: the text came from speech recognition,
+     * which never confirms a write (MidaWriteGate::authorize).
+     */
+    private const MESSAGE_RULES = [
+        'message' => 'required|string|max:4000',
+        'shown_message_id' => 'nullable|integer',
+        'voice' => 'sometimes|boolean',
+    ];
+
+    private static function client(array $validated): array
+    {
+        return [
+            'shown_message_id' => isset($validated['shown_message_id']) ? (int) $validated['shown_message_id'] : null,
+            'voice' => (bool) ($validated['voice'] ?? false),
+        ];
+    }
+
     public function sendMessage(Request $request, int $id, MidaChatService $chat): JsonResponse
     {
         $conversation = $this->ownedConversation($id);
 
-        $validated = $request->validate([
-            'message' => 'required|string|max:4000',
-        ]);
+        $validated = $request->validate(self::MESSAGE_RULES);
 
         try {
-            $assistant = $chat->send($conversation, Auth::user(), $validated['message']);
+            $assistant = $chat->send($conversation, Auth::user(), $validated['message'], self::client($validated));
         } catch (RuntimeException $e) {
             if (! $e instanceof \App\Services\Mida\MidaProviderException) {
                 app(MidaErrorReporter::class)->captureTurnFailure($e, Auth::user(), $conversation->id, 'send');
@@ -290,9 +307,7 @@ class MidaController extends Controller
     {
         $conversation = $this->ownedConversation($id);
 
-        $validated = $request->validate([
-            'message' => 'required|string|max:4000',
-        ]);
+        $validated = $request->validate(self::MESSAGE_RULES);
 
         $user = Auth::user();
 
@@ -310,7 +325,7 @@ class MidaController extends Controller
             };
 
             try {
-                $assistant = $chat->stream($conversation, $user, $validated['message'], $emit);
+                $assistant = $chat->stream($conversation, $user, $validated['message'], $emit, self::client($validated));
 
                 app(\App\Services\Mida\MidaFragmentStore::class)->emitMessage($assistant, $user,
                     fn ($fresh) => $emit('done', [

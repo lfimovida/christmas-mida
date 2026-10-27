@@ -47,9 +47,16 @@ class MidaChatService
         private readonly MidaErrorReporter $reporter,
     ) {}
 
-    public function send(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText): MidaMessage
+    /**
+     * @param  array{shown_message_id?: ?int, voice?: bool}  $client  what the
+     *                                                                 browser reports: the assistant message it last showed and whether the
+     *                                                                 text came from speech. HTTP callers always pass shown_message_id
+     *                                                                 (null when unknown), so a bare «sim» can only answer what that tab
+     *                                                                 showed; internal callers omit it.
+     */
+    public function send(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, array $client = []): MidaMessage
     {
-        return MidaPrivateQueries::run(fn () => $this->converse($conversation, $user, $userText, null));
+        return MidaPrivateQueries::run(fn () => $this->converse($conversation, $user, $userText, null, $client));
     }
 
     /**
@@ -61,14 +68,14 @@ class MidaChatService
      *                                                            text. The caller is responsible for `done` / `error` — this method
      *                                                            returns the persisted message or throws.
      */
-    public function stream(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, callable $emit): MidaMessage
+    public function stream(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, callable $emit, array $client = []): MidaMessage
     {
-        return MidaPrivateQueries::run(fn () => $this->converse($conversation, $user, $userText, $emit));
+        return MidaPrivateQueries::run(fn () => $this->converse($conversation, $user, $userText, $emit, $client));
     }
 
     // -------------------------------------------------------------- the turn --
 
-    private function converse(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, ?callable $emit): MidaMessage
+    private function converse(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, ?callable $emit, array $client = []): MidaMessage
     {
         if (! MidaConversation::whereKey($conversation->id)->where('user_id', $user->id)->exists()) {
             throw new RuntimeException('A conversa já não está disponível.');
@@ -134,7 +141,7 @@ class MidaChatService
         }
         $this->tools->forConversation($conversation->id);
         // Writes need the user's own confirmation in this message (MidaWriteGate).
-        $this->tools->forTurn($userText);
+        $this->tools->forTurn($userText, $client);
         // Preview id => the action block the server renders into the answer.
         $writeActions = [];
         $untrustedTool = false;

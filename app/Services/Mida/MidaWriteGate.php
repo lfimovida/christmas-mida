@@ -68,7 +68,17 @@ final class MidaWriteGate
 
     public const NOT_VISIBLE = 'Esta ação não foi executada: a pré-visualização já não está visível para o utilizador. Mostre uma nova pré-visualização e peça confirmação.';
 
-    public const UNAVAILABLE = 'Esta ação não está disponível neste momento: o registo de confirmações da Mida não está configurado. Use a respetiva área da plataforma.';
+    /** A question that asks for this confirmation: a write verb. */
+    private const CONFIRMATION_QUESTION = '/\b(confirm\w*|avan[cç]\w*|prossig\w*|execut\w*|aplic\w*|grav\w*|guard\w*|adicion\w*|acrescent\w*|regist\w*|alter\w*|mud\w*|a[c]?tualiz\w*|atribu\w*|anul\w*|cancel\w*|convert\w*|reativ\w*|marc\w*|defin\w*|pass\w*|mov\w*|assum\w*|coloc\w*|ponha|envi\w*|fa[cç]a|fazer)\b/u';
+
+    /** A question that asks for something else (show, read, explain, other items). */
+    private const OTHER_QUESTION = '/\b(mostr\w*|ver|veja|vej\w*|abr\w*|ler|leia|consult\w*|pesquis\w*|procur\w*|list\w*|explic\w*|saber|resum\w*|document\w*|outr[ao]s?|ajud\w*|d[uú]vidas?)\b/u';
+
+    public const REFERENCE_REQUIRED = 'Esta ação não foi executada: neste caso um «sim» não chega. Peça ao utilizador que escreva a referência da ação («confirmo M-XXXX») ou toque em «Confirmar» na ação.';
+
+    public const VOICE_NOT_ACCEPTED = 'Esta ação não foi executada: uma confirmação por voz não executa ações. Peça ao utilizador que toque em «Confirmar» na ação ou escreva «confirmo M-XXXX».';
+
+    public const UNAVAILABLE ='Esta ação não está disponível neste momento: o registo de confirmações da Mida não está configurado. Use a respetiva área da plataforma.';
 
     /** Unambiguous characters for the short action reference. */
     private const REFERENCE_ALPHABET = 'ACDEFHJKLMNPRTUVWXY34679';
@@ -144,14 +154,12 @@ final class MidaWriteGate
         if (! $this->available() || $conversationId === null || ! ($result['ok'] ?? false) || ! is_array($decoded) || ($decoded['dry_run'] ?? null) !== true) {
             return null;
         }
-        // Unconsumed previews have no use one day after expiring.
-        DB::table('mida_write_actions')->whereNull('consumed_at')->where('expires_at', '<', now()->subDay())->delete();
         $reference = $this->newReference($conversationId);
         $block = self::block($tool, $reference, is_array($decoded['preview'] ?? null) ? $decoded['preview'] : []);
 
         $processIds = array_values(array_map('intval', array_keys($result['process_versions'] ?? [])));
         $leadIds = self::leadIds($tool, $args, $decoded);
-        $id = app(MidaFragmentStore::class)->withProcessLocks($processIds, fn () => DB::transaction(function () use ($user, $conversationId, $tool, $args, $result, $processIds, $leadIds, $reference, $block) {
+        $id = app(MidaFragmentStore::class)->withWriteLocks($processIds, $leadIds, fn () => DB::transaction(function () use ($user, $conversationId, $tool, $args, $result, $processIds, $leadIds, $reference, $block) {
             $id = (int) DB::table('mida_write_actions')->insertGetId([
             'user_id' => (int) $user->id,
             'conversation_id' => $conversationId,
@@ -244,10 +252,10 @@ final class MidaWriteGate
     {
         $ids = DB::table('mida_write_actions')->where('user_id', $userId)->where('conversation_id', $conversationId)
             ->whereNull('consumed_at')->pluck('id')->merge($extraIds)->map(fn ($id) => (int) $id)->unique()->all();
-        $processIds = $ids === [] ? [] : DB::table('mida_write_action_targets')->whereIn('action_id', $ids)
-            ->where('kind', 'process')->distinct()->pluck('target_id')->map(fn ($id) => (int) $id)->all();
+        $targets = $ids === [] ? collect() : DB::table('mida_write_action_targets')->whereIn('action_id', $ids)->get(['kind', 'target_id']);
+        $of = fn (string $kind) => $targets->where('kind', $kind)->pluck('target_id')->map(fn ($id) => (int) $id)->unique()->values()->all();
 
-        return app(MidaFragmentStore::class)->withProcessLocks($processIds, $callback);
+        return app(MidaFragmentStore::class)->withWriteLocks($of('process'), $of('lead'), $callback);
     }
 
     /** @return list<int> */
@@ -281,7 +289,7 @@ final class MidaWriteGate
      *
      * @return object|string the action row, or the refusal shown to the model
      */
-    public function authorize(string $tool, #[SensitiveParameter] array $args, User $user, ?int $conversationId, #[SensitiveParameter] ?string $userText): object|string
+    public function authorize(string $tool, #[SensitiveParameter] array $args, User $user, ?int $conversationId, #[SensitiveParameter] ?string $userText, array $client = []): object|string
     {
         // Without the table (an unmigrated or source-free harness) nothing can
         // be confirmed: fail closed. A non-transactional table cannot roll a
@@ -318,7 +326,13 @@ final class MidaWriteGate
         if ($references === null || count($references) > 1) {
             return self::NOT_CONFIRMED;
         }
-        if ($references !== []) {
+        // Hands-free speech hears bystanders and drops the «?» of «pode
+        // confirmar»: a spoken turn never executes. The user types or taps.
+        if (! empty($client['voice'])) {
+            return self::VOICE_NOT_ACCEPTED;
+        }
+        $bare = $references === [];
+        if (! $bare) {
             $action = $pending->firstWhere('reference', $references[0]);
             if (! $action) {
                 return $rows()->where('reference', $references[0])->whereNotNull('superseded_at')->whereNull('consumed_at')->exists()
@@ -330,6 +344,11 @@ final class MidaWriteGate
             // answer without a block («quer ver os documentos?») confirms nothing.
             $previous = (int) DB::table('mida_messages')->where('conversation_id', $conversationId)
                 ->where('role', 'assistant')->max('id');
+            // Another tab may have shown a newer answer than the one this
+            // user replied to: «sim» answers only what their tab showed.
+            if (array_key_exists('shown_message_id', $client) && (int) ($client['shown_message_id'] ?? 0) !== $previous) {
+                return self::REFERENCE_REQUIRED;
+            }
             $chosen = $pending->filter(fn ($row) => (int) $row->presented_message_id === $previous)->values();
             if ($chosen->count() > 1) {
                 return self::AMBIGUOUS;
@@ -368,6 +387,12 @@ final class MidaWriteGate
         }
         if (! hash_equals((string) $action->block_hash, (string) self::keyed(hash('sha256', $block))) || ! str_contains($visible, $block)) {
             return self::NOT_VISIBLE;
+        }
+        // The block sits under the model's prose. If that prose asks anything
+        // but this confirmation («…quer que lhe mostre os documentos?»), a
+        // bare «sim» may answer that question: only the reference executes.
+        if ($bare && self::asksSomethingElse(mb_substr($visible, 0, (int) mb_strpos($visible, $block)))) {
+            return self::REFERENCE_REQUIRED;
         }
 
         return $action;
@@ -420,9 +445,10 @@ final class MidaWriteGate
      */
     public function purgeProcess(int $processId): int
     {
-        if (! Schema::hasTable('mida_write_actions')) {
+        if (! $this->purgeable()) {
             return 0;
         }
+
         return $this->deleteActions(DB::table('mida_write_action_targets')->where('kind', 'process')
             ->where('target_id', $processId)->pluck('action_id')->all());
     }
@@ -431,11 +457,18 @@ final class MidaWriteGate
     public function purgeLeads(array $leadIds): int
     {
         $leadIds = array_map('intval', $leadIds);
-        if ($leadIds === [] || ! Schema::hasTable('mida_write_actions')) {
+        if ($leadIds === [] || ! $this->purgeable()) {
             return 0;
         }
+
         return $this->deleteActions(DB::table('mida_write_action_targets')->where('kind', 'lead')
             ->whereIn('target_id', $leadIds)->pluck('action_id')->all());
+    }
+
+    /** Both tables exist: an unmigrated DB has nothing to purge and must not throw. */
+    private function purgeable(): bool
+    {
+        return Schema::hasTable('mida_write_actions') && Schema::hasTable('mida_write_action_targets');
     }
 
     /** Delete actions and their targets by primary key (no scan, no range lock). */
@@ -458,7 +491,7 @@ final class MidaWriteGate
      */
     public function prune(): int
     {
-        if (! Schema::hasTable('mida_write_actions')) {
+        if (! $this->purgeable()) {
             return 0;
         }
         $deleted = DB::table('mida_write_actions')->whereNull('consumed_at')->where('expires_at', '<', now()->subDay())->delete();
@@ -523,6 +556,19 @@ final class MidaWriteGate
         } while (DB::table('mida_write_actions')->where('conversation_id', $conversationId)->where('reference', $reference)->exists());
 
         return $reference;
+    }
+
+    /** Does the prose ask a question other than «confirma / posso avançar / quer que grave»? */
+    private static function asksSomethingElse(#[SensitiveParameter] string $prose): bool
+    {
+        preg_match_all('/[^.!?\n]*\?/u', mb_strtolower($prose), $questions);
+        foreach ($questions[0] as $question) {
+            if (! preg_match(self::CONFIRMATION_QUESTION, $question) || preg_match(self::OTHER_QUESTION, $question)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function leadIds(string $tool, array $args, array $decoded): array
