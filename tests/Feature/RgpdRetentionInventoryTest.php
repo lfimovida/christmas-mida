@@ -173,6 +173,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'mida_email_fragment_sources' => 'email provenance links only, deleted explicitly with dependent fragments',
         'mida_process_lifecycles' => 'durable revocation/version metadata and SHA-256 hashes of randomized encrypted receipts (revoked_receipts), without customer text/query/name/value; retained to reject stale writers and late provider turns (policy: ProjectsTasks LF-100444)',
         'mida_memory_lifecycles' => 'durable memory source revocation/version metadata without private key/value; retained to reject stale writers (policy: ProjectsTasks LF-100444)',
+        'mida_write_actions' => 'write-confirmation gate: keyed HMAC of tool+arguments, SHA-256 of the preview, process/lead ids and timestamps, never arguments or customer text; deleted with the conversation and by MidaFragmentStore::purge for the process; unconsumed rows deleted one day after their 10-minute expiry',
         // LF-100443: conhecimento interno partilhado, sem documentos de clientes/processos.
         'mida_internal_documents' => 'PDFs de conhecimento interno partilhado; path privado sem associacao a um processo, nao destinado a documentos de clientes',
 

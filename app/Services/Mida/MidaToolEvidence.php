@@ -80,6 +80,9 @@ final class MidaToolEvidence
                 ? array_values(array_filter([(int) ($decoded['lead_id'] ?? $args['lead_id'] ?? 0)])) : []);
         if ($kind === 'preview') {
             $payload['record'] = $registry->evidenceRecord($tool, $args, is_array($decoded) ? $decoded : [], $user);
+            if ($wasPreview && isset($result['write_action_id'])) {
+                $payload['action_id'] = (int) $result['write_action_id'];
+            }
         }
 
         return Crypt::encryptString(json_encode($payload, JSON_THROW_ON_ERROR));
@@ -208,10 +211,7 @@ final class MidaToolEvidence
                     || ($processIds !== [] && $store->withdrawnProcessIds($processIds) !== [])
                     || array_intersect(array_map('intval', $payload['lead_ids'] ?? []), $store->pendingWithdrawalLeadIds()) !== []
                     || in_array(hash('sha256', $receipt), $store->pendingWithdrawalReceiptHashes(), true)
-                    || ! hash_equals($payload['digest'], $this->currentDigest($payload, $user))) {
-                    return false;
-                }
-                if (! empty($payload['record']) && ! $registry->evidenceRecordValid($payload['record'], $user)) {
+                    || ! $this->sourceCurrent($payload, $user)) {
                     return false;
                 }
             } catch (\Throwable) {
@@ -361,6 +361,39 @@ final class MidaToolEvidence
             return $this->digest($registry->execute($tool, $payload['args'], $user));
         }
         throw new \RuntimeException('Invalid MIDA source receipt.');
+    }
+
+    /**
+     * The source still matches the receipt. A preview whose own confirmed write
+     * changed it («de: média» became «alta») was consumed, not revoked: it also
+     * matches the state that write produced (MidaWriteGate), and only that one.
+     * Owner, role, tool, withdrawal and tombstone checks run before this.
+     */
+    private function sourceCurrent(#[SensitiveParameter] array $payload, User $user): bool
+    {
+        $registry = app(MidaToolRegistry::class);
+        $consumed = null;
+        if ($payload['kind'] === 'preview' && isset($payload['action_id'])) {
+            $consumed = app(MidaWriteGate::class)->consumedAction((int) $payload['action_id'], (int) $payload['owner']);
+        }
+        $current = $this->currentDigest($payload, $user);
+        if (! hash_equals($payload['digest'], $current)
+            && ! ($consumed && is_string($consumed->consumed_digest) && hash_equals($consumed->consumed_digest, $current))) {
+            return false;
+        }
+        if (empty($payload['record'])) {
+            return true;
+        }
+        $record = $registry->evidenceRecordDigest($payload['record'], $user);
+
+        return $record !== null && (hash_equals($payload['record']['digest'], $record)
+            || ($consumed && is_string($consumed->consumed_record) && hash_equals($consumed->consumed_record, $record)));
+    }
+
+    /** The comparable form of a tool result (ok + decoded content). */
+    public function resultDigest(#[SensitiveParameter] array $result): string
+    {
+        return $this->digest($result);
     }
 
     private function digest(#[SensitiveParameter] array $result): string

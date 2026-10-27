@@ -6,6 +6,7 @@ use App\Models\MidaConversation;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaChatService;
 use App\Services\Mida\MidaToolRegistry;
+use App\Services\Mida\MidaWriteGate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
@@ -20,23 +21,39 @@ class MidaUnconfirmedWriteSafetyTest extends TestCase
 {
     use MakesProcessEmailFixtures, RefreshDatabase;
 
-    public function test_all_chat_mutation_tools_are_blocked_until_confirmation_is_enforced(): void
+    /**
+     * Superseded the provisional barrier (all writes and remember/forget
+     * refused) with MidaWriteGate: a write tool runs only by consuming a
+     * presented, bound, unexpired preview. Without one, every write is refused.
+     * remember/forget are not gated: forget is an erasure path.
+     */
+    public function test_every_chat_write_tool_without_a_presented_preview_is_refused(): void
     {
         $this->setUpProcessEmail();
         $user = $this->staff('CEO', 'blocked-writes@synthetic.test');
         $registry = app(MidaToolRegistry::class);
-        foreach ([
+        $registry->forConversation(MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa'])->id);
+        $registry->forTurn('sim, confirma');
+        $tools = [
             'add_process_note', 'update_process_priority', 'update_process_stage', 'assign_process',
             'cancel_policy', 'reactivate_policy', 'add_lead_note', 'mark_notification_read',
             'create_credit_process', 'update_process_funding_details', 'update_process_pending_side',
             'add_process_account_holder', 'update_process_credit_manager', 'create_lead',
             'update_lead_status', 'record_lead_contact_attempt', 'claim_lead', 'convert_lead',
-            'start_insurance_proposal', 'remember', 'forget',
-        ] as $name) {
+            'start_insurance_proposal',
+        ];
+        $declared = (new \ReflectionClassConstant(MidaToolRegistry::class, 'WRITE_TOOLS'))->getValue();
+        sort($declared);
+        $listed = $tools;
+        sort($listed);
+        $this->assertSame($declared, $listed, 'A new write tool must be covered here.');
+        foreach ($tools as $name) {
             $result = $registry->executeForChat($name, ['dry_run' => false], $user);
             $this->assertFalse($result['ok'], $name);
-            $this->assertStringContainsString('temporariamente indisponível', $result['content'], $name);
+            $this->assertSame(MidaWriteGate::NO_PREVIEW, json_decode($result['content'], true)['error'] ?? null, $name);
         }
+        $this->assertFalse($registry->isWriteTool('remember'));
+        $this->assertFalse($registry->isWriteTool('forget'));
     }
 
     public function test_model_cannot_write_a_note_without_user_confirmation(): void

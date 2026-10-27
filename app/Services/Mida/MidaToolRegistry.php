@@ -74,6 +74,14 @@ class MidaToolRegistry
         $this->conversationId = $conversationId;
     }
 
+    /** The user's message of the current chat turn: a write needs their confirmation (MidaWriteGate). */
+    private ?string $turnText = null;
+
+    public function forTurn(#[\SensitiveParameter] ?string $userText): void
+    {
+        $this->turnText = $userText;
+    }
+
     /**
      * Short PT-PT progress phrase per tool, streamed to the UI as soon as the
      * call starts (SSE `tool` event) so the user sees what Mida is doing instead
@@ -505,14 +513,6 @@ class MidaToolRegistry
 
     public function executeForChat(string $name, #[\SensitiveParameter] array $args, User $user): array
     {
-        // Until a server-owned, single-use confirmation protocol is available,
-        // the model cannot authorize a mutation. A prompt or dry_run=false is
-        // not evidence that the user saw and accepted a specific preview.
-        if (($this->isWriteTool($name) && ($args['dry_run'] ?? true) === false)
-            || in_array($name, ['remember', 'forget'], true)) {
-            return $this->fail('Esta ação está temporariamente indisponível. Use a respetiva área da plataforma.');
-        }
-
         $store = app(MidaFragmentStore::class);
         // Lead mutations can also read a converted process. Capture that origin
         // before the tool runs, exactly as for direct process arguments.
@@ -524,7 +524,19 @@ class MidaToolRegistry
             'search_internal_docs' => app(MidaToolEvidence::class)->internalStamp(),
             default => null,
         };
-        $result = $this->execute($name, $args, $user);
+        $action = null;
+        // A tool the role may not use is refused by execute() with its own reason.
+        if ($this->isWriteTool($name) && ! $this->isDryRun($args) && $this->mayUseTool($name, $user)) {
+            // The backend, not the model, decides whether a write may run.
+            $gate = app(MidaWriteGate::class);
+            $action = $gate->authorize($name, $args, $user, $this->conversationId, $this->turnText);
+            if (is_string($action)) {
+                return $this->fail($action);
+            }
+            $result = $this->executeConfirmedWrite($gate, $action, $name, $args, $user);
+        } else {
+            $result = $this->execute($name, $args, $user);
+        }
         if (! ($result['ok'] ?? false)) {
             // A diagnostic link is useful to an authorized direct caller, but
             // failed tools have no source receipt. Never send its private bytes
@@ -572,10 +584,53 @@ class MidaToolRegistry
 
             return $result;
         }
+        if ($this->isWriteTool($name) && $this->isDryRun($args)) {
+            $actionId = app(MidaWriteGate::class)->issue($name, $args, $result, $user, $this->conversationId);
+            if ($actionId !== null) {
+                $result['write_action_id'] = $actionId;
+            }
+        }
         $receipt = app(MidaToolEvidence::class)->capture($name, $args, $result, $user, $manualBefore);
         if ($receipt !== null) {
             $result['tool_evidence'] = $receipt;
         }
+
+        return $result;
+    }
+
+    /**
+     * Consume the confirmed preview and write in one transaction: a second
+     * confirm (or a retry) finds the preview consumed and never writes twice.
+     * A failed write rolls the consumption back, so the user can try again.
+     */
+    private function executeConfirmedWrite(MidaWriteGate $gate, object $action, string $name, #[\SensitiveParameter] array $args, User $user): array
+    {
+        DB::beginTransaction();
+        try {
+            if (! $gate->consume($action)) {
+                DB::rollBack();
+
+                return $this->fail(MidaWriteGate::ALREADY_USED);
+            }
+            $result = $this->execute($name, $args, $user);
+            if (! ($result['ok'] ?? false)) {
+                DB::rollBack();
+
+                return $result;
+            }
+            DB::commit();
+        } catch (\Throwable $e) {
+            DB::rollBack();
+            throw $e;
+        }
+        // The consumed preview in the history stays valid for this new state
+        // only: any later change of the source still invalidates it.
+        $previewArgs = ['dry_run' => true] + $args;
+        $replay = $this->execute($name, $previewArgs, $user);
+        $decoded = json_decode((string) ($replay['content'] ?? ''), true);
+        $gate->recordConsumedState($action,
+            ($replay['ok'] ?? false) ? app(MidaToolEvidence::class)->resultDigest($replay) : null,
+            $this->evidenceRecord($name, $previewArgs, is_array($decoded) ? $decoded : [], $user)['digest'] ?? null);
 
         return $result;
     }
@@ -605,9 +660,17 @@ class MidaToolRegistry
 
     public function evidenceRecordValid(array $record, User $user): bool
     {
+        $digest = $this->evidenceRecordDigest($record, $user);
+
+        return $digest !== null && hash_equals($record['digest'], $digest);
+    }
+
+    /** The current digest of a receipt's record, or null when it is gone or withdrawn. */
+    public function evidenceRecordDigest(array $record, User $user): ?string
+    {
         $row = $this->evidenceRow($record['kind'], (int) $record['id'], $user);
 
-        return $row !== null && hash_equals($record['digest'], hash('sha256', json_encode($row, JSON_THROW_ON_ERROR)));
+        return $row === null ? null : hash('sha256', json_encode($row, JSON_THROW_ON_ERROR));
     }
 
     private function evidenceRow(string $kind, int $id, User $user): ?array

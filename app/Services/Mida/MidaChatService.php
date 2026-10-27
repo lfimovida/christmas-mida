@@ -117,6 +117,9 @@ class MidaChatService
             $toolDefs = array_values(array_filter($toolDefs, fn ($def) => ! in_array($def['function']['name'], [...$this->tools->availableWriteTools($user), 'remember', 'forget'], true)));
         }
         $this->tools->forConversation($conversation->id);
+        // Writes need the user's own confirmation in this message (MidaWriteGate).
+        $this->tools->forTurn($userText);
+        $writeActions = [];
 
         $maxIterations = (int) config('services.mida.max_tool_iterations', 6);
         $deadline = microtime(true) + (int) config('services.mida.timeout_seconds', 90);
@@ -241,6 +244,9 @@ class MidaChatService
                 }
                 $result = ($memoryVersions !== [] || $requiredVersions !== []) && in_array($tc['name'], ['remember', 'forget'], true)
                     ? $store->memoryTool($memoryVersions, $user, $runTool, $requiredVersions) : $runTool();
+                if (isset($result['write_action_id'])) {
+                    $writeActions[] = (int) $result['write_action_id'];
+                }
                 if (! empty($result['tool_evidence'])) {
                     $result['tool_evidence'] = app(MidaToolEvidence::class)->bindProcessContext(
                         (array) $result['tool_evidence'], array_unique(array_merge($carried, array_keys($processIds))),
@@ -381,6 +387,7 @@ class MidaChatService
             if ($emit && ($emailMode || ! $liveDeltas)) {
                 $store->emitMessage($assistant, $user, fn ($fresh) => $emit('delta', ['text' => (string) $fresh->content]));
             }
+            $this->presentWriteActions($writeActions, $assistant, $user, $conversation);
 
             return $assistant;
         }
@@ -499,8 +506,25 @@ class MidaChatService
                 $store->emitMessage($assistant, $user, fn ($fresh) => $emit('delta', ['text' => (string) $fresh->content]));
             }
         }
+        $this->presentWriteActions($writeActions, $assistant, $user, $conversation);
 
         return $assistant;
+    }
+
+    /**
+     * A preview counts as shown only once the answer that carried it was
+     * persisted and is visible to its owner. A write in the same turn as its
+     * preview therefore never finds it presented (MidaWriteGate).
+     */
+    private function presentWriteActions(array $actionIds, MidaMessage $assistant, User $user, MidaConversation $conversation): void
+    {
+        if ($actionIds === [] || ! $assistant->getKey()) {
+            return;
+        }
+        if (app(MidaFragmentStore::class)->rendered((int) $assistant->getKey()) === '') {
+            return;
+        }
+        app(MidaWriteGate::class)->markPresented($actionIds, (int) $assistant->getKey(), $user, (int) $conversation->id);
     }
 
     private function promptMessages(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, array &$memoryVersions, array $processContext = [], bool $emailMode = false, array &$toolEvidence = []): array

@@ -88,6 +88,11 @@ class MidaConversation extends Model
             DB::table('mida_message_proposals')
                 ->whereIn('mida_message_id', $conversation->messages()->pluck('id'))
                 ->delete();
+            // Write confirmations (MidaWriteGate) only make sense inside their
+            // conversation; no foreign key either (MyISAM on dev).
+            if (\Illuminate\Support\Facades\Schema::hasTable('mida_write_actions')) {
+                DB::table('mida_write_actions')->where('conversation_id', $conversation->id)->delete();
+            }
             $conversation->messages()->delete();
         });
     }

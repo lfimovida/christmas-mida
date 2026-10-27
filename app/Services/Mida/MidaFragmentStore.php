@@ -821,6 +821,11 @@ final class MidaFragmentStore
                 if ($deleteLinks) {
                     DB::table('mida_message_proposals')->where('proposal_id', $processId)->delete();
                 }
+                // Pending and consumed write confirmations of this process: only
+                // hashes and ids, but nothing may be confirmed after a withdrawal.
+                if (\Illuminate\Support\Facades\Schema::hasTable('mida_write_actions')) {
+                    DB::table('mida_write_actions')->whereJsonContains('process_ids', $processId)->delete();
+                }
             }, [], array_values(array_unique($affectedUserIds)));
         }, [$processId]);
     }

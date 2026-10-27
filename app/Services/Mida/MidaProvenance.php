@@ -110,13 +110,22 @@ final class MidaProvenance
         return $sources;
     }
 
+    /**
+     * The user's own message confirms the previous answer («sim, confirma»).
+     * Used to carry the preview's context and by MidaWriteGate before a write.
+     */
+    public static function isConfirmation(#[SensitiveParameter] string $text): bool
+    {
+        return (bool) preg_match('/^\s*(?:sim|confirmo|confirma|confirmado|ok|okay|avança|avance|pode\s+avançar)\b/iu', $text);
+    }
+
     public static function carried(MidaConversation $conversation, ?string $question = null): array
     {
         // Only an explicit follow-up imports the latest answer's context.
         // A fresh question lets tools resolve the requested source afresh.
         // Answering the previous preview («sim, confirma») is such a follow-up:
         // the write protocol needs that answer's process to repeat the call.
-        if ($question !== null && ! preg_match('/^\s*(?:sim|confirmo|confirma|confirmado|ok|okay|avança|avance|pode\s+avançar)\b/iu', $question)
+        if ($question !== null && ! self::isConfirmation($question)
             && ! preg_match('/\b(?:este|esse|esta|essa|estes|esses|estas|essas|neste|nesse|nesta|nessa|nestes|nesses|nestas|nessas|deste|desse|desta|dessa|anterior|anteriores|mesmo|mesma|responde|reescreve|traduz|resume|o\s+que\s+achas|e\s+agora|continua|explica\s+(?:apenas\s+)?(?:a|o|as|os)\s+(?:nota|notas|resposta|resultado))\b/iu', $question)) {
             return [];
         }

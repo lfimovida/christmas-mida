@@ -5,7 +5,9 @@ namespace Tests\Feature\Mida;
 use App\Models\MidaConversation;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaChatService;
+use App\Services\RgpdConsentWithdrawalService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -71,5 +73,87 @@ class MidaProcessWritePreviewConfirmTest extends TestCase
         $this->assertSame(1, DB::table('process_notes')->where('proposal_id', $proposal->id)->where('note', $note)->count());
         $this->assertSame('PREVIEW_ASKS_CONFIRMATION', $preview->fresh()->content);
         $this->assertNotSame('Removido', $chat->fresh()->title);
+    }
+
+    public static function processChanges(): array
+    {
+        return [
+            'priority' => ['update_process_priority', ['priority' => 'alta'], 'priority', 'alta'],
+            'stage' => ['update_process_stage', ['stage' => 'Novo'], 'stage', 'Novo'],
+        ];
+    }
+
+    /**
+     * The confirmed write changes what its own preview showed («de: média»). That
+     * preview was consumed by the write, not revoked: the turn must finish and
+     * both turns must stay in the history.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('processChanges')]
+    public function test_a_confirmed_change_consumes_its_own_preview_without_erasing_it(string $tool, array $change, string $column, string $expected): void
+    {
+        $user = $this->staff('CEO', $tool.'-confirm@synthetic.test');
+        [$proposal] = $this->creditProcess($user, 'LF-'.strtoupper($column).'-CONFIRM', 'Synthetic Change Holder');
+        $before = $proposal->{$column};
+        $args = ['process_id' => $proposal->id] + $change;
+        $provider = (new MidaFakeProvider)
+            ->willCallTool($tool, $args + ['dry_run' => true])
+            ->willAnswer('CHANGE_PREVIEW')
+            ->willCallTool($tool, $args + ['dry_run' => false], 'call_2')
+            ->willAnswer('CHANGE_WRITTEN');
+        $this->app->instance(MidaProvider::class, $provider);
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $service = app(MidaChatService::class);
+
+        $preview = $service->send($chat, $user, 'Muda o processo, por favor.');
+        $this->assertSame('CHANGE_PREVIEW', $preview->fresh()->content);
+        $this->assertSame($before, $proposal->fresh()->{$column});
+
+        $error = null;
+        try {
+            $confirmed = $service->send($chat->fresh(), $user, 'sim, confirma');
+        } catch (\Throwable $e) {
+            $error = $e->getMessage();
+        }
+
+        $this->assertSame($expected, $proposal->fresh()->{$column}, 'The confirmed write must happen.');
+        $this->assertNull($error, 'The confirmation turn must finish normally.');
+        $this->assertSame('CHANGE_WRITTEN', $confirmed->fresh()->content);
+        $this->assertCount(4, $provider->requests);
+        $this->assertSame(
+            ['Muda o processo, por favor.', 'CHANGE_PREVIEW', 'sim, confirma', 'CHANGE_WRITTEN'],
+            $chat->fresh()->messages()->orderBy('id')->get()->map(fn ($m) => $m->content)->all(),
+        );
+        $this->assertNotSame('Removido', $chat->fresh()->title);
+    }
+
+    /** A real withdrawal between preview and confirmation still wins. */
+    public function test_a_withdrawal_between_preview_and_confirmation_blocks_the_write_and_erases_the_preview(): void
+    {
+        $user = $this->staff('CEO', 'withdrawn-confirm@synthetic.test');
+        [$proposal, , $consent] = $this->creditProcess($user, 'LF-WITHDRAWN-CONFIRM', 'Synthetic Withdrawn Holder');
+        $args = ['process_id' => $proposal->id, 'priority' => 'alta'];
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('update_process_priority', $args + ['dry_run' => true])
+            ->willAnswer('WITHDRAWN_PREVIEW')
+            ->willCallTool('update_process_priority', $args + ['dry_run' => false], 'call_2')
+            ->willAnswer('MUST_NOT_BE_WRITTEN');
+        $this->app->instance(MidaProvider::class, $provider);
+        $this->actingAs($user);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $service = app(MidaChatService::class);
+        $preview = $service->send($chat, $user, 'Muda a prioridade, por favor.');
+        $this->assertSame('WITHDRAWN_PREVIEW', $preview->fresh()->content);
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        try {
+            $service->send($chat->fresh(), $user, 'sim, confirma');
+        } catch (\Throwable) {
+            // Refusing the turn is an acceptable outcome; writing is not.
+        }
+        $this->assertSame('media', $proposal->fresh()->priority);
+        $this->assertNotSame('WITHDRAWN_PREVIEW', $preview->fresh()->content);
+        $this->assertFalse(DB::table('mida_message_fragments')->where('content', 'like', '%WITHDRAWN_PREVIEW%')->exists());
     }
 }
