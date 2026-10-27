@@ -6,6 +6,7 @@ import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
 import { unfinishedVisitReason, uploadToastId } from '@/lib/networkError';
 import { runUploadDrop } from '@/lib/ccUploadDrop';
+import { queueVisit, isSkippedVisit, asInterruptedUpload, notifyDroppedAction, whenPageStays } from '@/lib/emissionVisitQueue';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 
@@ -61,8 +62,9 @@ export default function CCUploader({
     canDelete = false, // Allow deletion of existing files
     documentType: initialDocumentType = null, // If provided, use this and hide dropdown
     onDocumentTypeChange = null, // Notify the parent when the user picks a document type
+    defaultDocumentType = null, // Starting type when the dropdown stays (the type of files already uploaded)
 }) {
-    const [documentType, setDocumentType] = useState(initialDocumentType || 'cc'); // Use provided type or default to CC
+    const [documentType, setDocumentType] = useState(initialDocumentType || defaultDocumentType || 'cc'); // Use provided type or default to CC
     const [frontFile, setFrontFile] = useState(existingFront);
     const [backFile, setBackFile] = useState(existingBack);
     const [singleFile, setSingleFile] = useState(existingFront || existingBack); // For single-side documents
@@ -89,6 +91,10 @@ export default function CCUploader({
     // uploads stay stored), breaking the final validation — so we lock the type
     // selector until the client removes them.
     const hasAnyUpload = !!(frontFile || backFile || singleFile);
+    // LF-100561 — a file uploading or waiting in the queue keeps the type it
+    // was chosen with: switching meanwhile filed it under the old type.
+    const isUploadingAny = isUploadingFront || isUploadingBack || isUploadingSingle;
+    const typeLocked = hasAnyUpload || isUploadingAny;
 
     // Update state when existing files change
     useEffect(() => {
@@ -114,8 +120,10 @@ export default function CCUploader({
     // router.post (Inertia v1.x) returns void, so `await` resolves instantly.
     // Wrap in a real Promise that only settles when the server responds — otherwise the
     // green "carregado" state would paint before the upload is actually persisted.
+    // LF-100561 — in the emission wizard, through its visit queue: a second
+    // file chosen while this one uploads waits instead of cancelling it.
     const uploadFile = useCallback((file, side) => {
-        return new Promise((resolve, reject) => {
+        const visit = () => new Promise((resolve, reject) => {
             const formData = new FormData();
             formData.append('file', file);
             formData.append('titular_type', titularType);
@@ -198,10 +206,14 @@ export default function CCUploader({
                             message: `${docTypeLabel} ${sideLabel} carregado com sucesso!`,
                             type: 'success',
                         });
-                        if (onUploadSuccess) {
-                            onUploadSuccess(side, { name: file.name, size: file.size });
+                        // The queue waits for resolve(): a throwing callback must not hold it.
+                        try {
+                            if (onUploadSuccess) {
+                                onUploadSuccess(side, { name: file.name, size: file.size });
+                            }
+                        } finally {
+                            resolve();
                         }
-                        resolve();
                     },
                     onError: (errors) => {
                         settle();
@@ -211,6 +223,13 @@ export default function CCUploader({
                     onFinish: settleUnfinished,
                 });
             }
+        });
+
+        // A dropped upload gets the «Carregamento interrompido» notice
+        // (runUploadDrop) when the page stayed; leaving it says nothing.
+        return proposalId ? visit() : queueVisit(visit).catch(async (error) => {
+            if (isSkippedVisit(error) && !(await whenPageStays())) throw error;
+            throw asInterruptedUpload(error);
         });
     }, [titularType, titularIndex, titularToken, proposalId, titularId, existingFront, existingBack, onUploadSuccess, documentType]);
 
@@ -312,49 +331,63 @@ export default function CCUploader({
         },
     });
 
+    // A session-based file (no id) is deleted from the wizard session, through
+    // its visit queue (LF-100561) and with the person the page showed, so a
+    // page left open while the people changed is refused.
+    const removeSessionFile = async (side, setFile, setRemoving) => {
+        setRemoving(true);
+        try {
+            await queueVisit(() => new Promise((settled) => router.delete(route('proposal.delete-cc'), {
+                data: {
+                    titular_type: titularType,
+                    titular_index: titularIndex,
+                    document_type: documentType,
+                    side,
+                    ...(titularToken ? { titular_token: titularToken } : {}),
+                },
+                preserveScroll: true,
+                preserveState: true,
+                onSuccess: () => {
+                    setFile(null);
+                    if (onRemove) onRemove(side);
+                    handleToast({
+                        message: 'Documento removido com sucesso',
+                        type: 'success',
+                    });
+                },
+                onError: (errors) => {
+                    handleToast({
+                        message: 'Erro ao remover documento',
+                        type: 'error',
+                        description: errors.file || errors.message || 'Tente novamente',
+                    });
+                },
+                onFinish: () => {
+                    setRemoving(false);
+                    settled();
+                },
+            })));
+        } catch (error) {
+            setRemoving(false);
+            // Dropped while waiting: the file is still there, and the user is told.
+            if (isSkippedVisit(error)) {
+                notifyDroppedAction();
+                return;
+            }
+            console.error('Error removing file:', error?.message);
+            handleToast({
+                message: 'Erro ao remover documento',
+                type: 'error',
+            });
+        }
+    };
+
     const removeFile = async (side) => {
         if (side === 'front') {
             if (isRemovingFront) return;
             // If it's a session-based file (no id), delete from session
             if (!proposalId && frontFile && !frontFile.id) {
-                setIsRemovingFront(true);
-                try {
-                    await router.delete(route('proposal.delete-cc'), {
-                        data: {
-                            titular_type: titularType,
-                            titular_index: titularIndex,
-                            document_type: documentType,
-                            side: 'front',
-                        },
-                        preserveScroll: true,
-                        preserveState: true,
-                        onSuccess: () => {
-                            setFrontFile(null);
-                            if (onRemove) onRemove('front');
-                            handleToast({
-                                message: 'Documento removido com sucesso',
-                                type: 'success',
-                            });
-                        },
-                        onError: (errors) => {
-                            handleToast({
-                                message: 'Erro ao remover documento',
-                                type: 'error',
-                                description: errors.file || errors.message || 'Tente novamente',
-                            });
-                        },
-                        onFinish: () => {
-                            setIsRemovingFront(false);
-                        },
-                    });
-                } catch (error) {
-                    console.error('Error removing file:', error?.message);
-                    setIsRemovingFront(false);
-                    handleToast({
-                        message: 'Erro ao remover documento',
-                        type: 'error',
-                    });
-                }
+                await removeSessionFile('front', setFrontFile, setIsRemovingFront);
             } else {
                 // Existing-proposal file with id: only clear local state so the dropzone
                 // reveals for a replacement upload. Don't notify the parent — its onRemove
@@ -368,44 +401,7 @@ export default function CCUploader({
             if (isRemovingBack) return;
             // If it's a session-based file (no id), delete from session
             if (!proposalId && backFile && !backFile.id) {
-                setIsRemovingBack(true);
-                try {
-                    await router.delete(route('proposal.delete-cc'), {
-                        data: {
-                            titular_type: titularType,
-                            titular_index: titularIndex,
-                            document_type: documentType,
-                            side: 'back',
-                        },
-                        preserveScroll: true,
-                        preserveState: true,
-                        onSuccess: () => {
-                            setBackFile(null);
-                            if (onRemove) onRemove('back');
-                            handleToast({
-                                message: 'Documento removido com sucesso',
-                                type: 'success',
-                            });
-                        },
-                        onError: (errors) => {
-                            handleToast({
-                                message: 'Erro ao remover documento',
-                                type: 'error',
-                                description: errors.file || errors.message || 'Tente novamente',
-                            });
-                        },
-                        onFinish: () => {
-                            setIsRemovingBack(false);
-                        },
-                    });
-                } catch (error) {
-                    console.error('Error removing file:', error?.message);
-                    setIsRemovingBack(false);
-                    handleToast({
-                        message: 'Erro ao remover documento',
-                        type: 'error',
-                    });
-                }
+                await removeSessionFile('back', setBackFile, setIsRemovingBack);
             } else {
                 // Same reasoning as the 'front' branch above: only clear local state.
                 setBackFile(null);
@@ -416,44 +412,7 @@ export default function CCUploader({
             // Session-based file (no id): delete from the session so the upload
             // doesn't stay orphaned and the type selector can unlock cleanly.
             if (!proposalId && singleFile && !singleFile.id) {
-                setIsRemovingSingle(true);
-                try {
-                    await router.delete(route('proposal.delete-cc'), {
-                        data: {
-                            titular_type: titularType,
-                            titular_index: titularIndex,
-                            document_type: documentType,
-                            side: 'single',
-                        },
-                        preserveScroll: true,
-                        preserveState: true,
-                        onSuccess: () => {
-                            setSingleFile(null);
-                            if (onRemove) onRemove('single');
-                            handleToast({
-                                message: 'Documento removido com sucesso',
-                                type: 'success',
-                            });
-                        },
-                        onError: (errors) => {
-                            handleToast({
-                                message: 'Erro ao remover documento',
-                                type: 'error',
-                                description: errors.file || errors.message || 'Tente novamente',
-                            });
-                        },
-                        onFinish: () => {
-                            setIsRemovingSingle(false);
-                        },
-                    });
-                } catch (error) {
-                    console.error('Error removing file:', error?.message);
-                    setIsRemovingSingle(false);
-                    handleToast({
-                        message: 'Erro ao remover documento',
-                        type: 'error',
-                    });
-                }
+                await removeSessionFile('single', setSingleFile, setIsRemovingSingle);
             } else {
                 // Same reasoning as the 'front' branch above: only clear local state.
                 // Notifying the parent reloaded existingFront and put the file back,
@@ -865,7 +824,7 @@ export default function CCUploader({
                         onChange={(e) => {
                             // Guard: never change type while files exist (selector is
                             // disabled in that case, but keep this defensive).
-                            if (hasAnyUpload) return;
+                            if (typeLocked) return;
                             setDocumentType(e.target.value);
                             onDocumentTypeChange?.(e.target.value);
                             setFrontFile(null);
@@ -873,7 +832,7 @@ export default function CCUploader({
                             setSingleFile(null);
                         }}
                         className={cn(fieldClass(), "pr-10")}
-                        disabled={hasAnyUpload} // Lock while any file is uploaded — remove first to switch type
+                        disabled={typeLocked} // Lock while any file is uploaded or uploading — remove first to switch type
                     >
                         {documentTypes.map((type) => (
                             <option key={type.value} value={type.value}>
@@ -881,10 +840,12 @@ export default function CCUploader({
                             </option>
                         ))}
                     </select>
-                    {hasAnyUpload && (
+                    {typeLocked && (
                         <p className="text-xs text-amber-600 flex items-start gap-1">
                             <MdError className="flex-shrink-0 mt-0.5" size={13} />
-                            <span>Para mudar o tipo de documento, remove primeiro o(s) ficheiro(s) carregado(s).</span>
+                            <span>{hasAnyUpload
+                                ? 'Para mudar o tipo de documento, remove primeiro o(s) ficheiro(s) carregado(s).'
+                                : 'Aguarde que o carregamento termine para mudar o tipo de documento.'}</span>
                         </p>
                     )}
                 </div>

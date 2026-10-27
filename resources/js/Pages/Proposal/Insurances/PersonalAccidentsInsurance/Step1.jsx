@@ -58,6 +58,7 @@ export default function PersonalAccidentsInsuranceStep1Form({
                         type="text"
                         name="iban"
                         title="IBAN"
+                        value={data.iban}
                         onChange={(e) => setData("iban", e.target.value)}
                         errorMessage={errors.iban && "Insira o IBAN"}
                     />
@@ -89,6 +90,7 @@ export default function PersonalAccidentsInsuranceStep1Form({
                     <SingleSelectionInput
                         options={payment_splittings}
                         title="Fracionamento"
+                        value={data.payment_splitting}
                         errorMessage={
                             errors.payment_splitting &&
                             "Escolha um dos fracionamentos"
@@ -100,6 +102,7 @@ export default function PersonalAccidentsInsuranceStep1Form({
                     <SingleSelectionInput
                         options={risks}
                         title="Risco a abranger pelas coberturas"
+                        value={data.risk}
                         errorMessage={errors.risk && "Escolha um dos riscos"}
                         onChange={(data) => setData("risk", data)}
                         eloquent
@@ -108,6 +111,7 @@ export default function PersonalAccidentsInsuranceStep1Form({
                     <SingleSelectionInput
                         options={coverages_plans}
                         title="Plano de Coberturas"
+                        value={data.coverages_plan}
                         onChange={(data) => setData("coverages_plan", data)}
                         errorMessage={
                             errors.coverages_plan && "Escolha um dos planos"
@@ -159,7 +163,7 @@ export default function PersonalAccidentsInsuranceStep1Form({
                         eloquent
                     />
 
-                    <NotesInput onChange={(data) => setData("notes", data)} />
+                    <NotesInput value={data.notes} onChange={(data) => setData("notes", data)} />
                 </div>
 
                 <div className="flex flex-wrap gap-2 mt-5">

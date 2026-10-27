@@ -371,6 +371,7 @@ class InsuranceEmissionCcToggleChangeTest extends TestCase
                 'titular_index' => 0,
                 'document_type' => 'cc',
                 'side' => 'front',
+                'titular_token' => CCDocumentController::insuranceTitularToken('proposal.first-insured-person', $this->steps(false)['proposal.first-insured-person']),
             ])->assertOk();
 
             Storage::disk('local')->assertExists('private/proposals/x.pdf');
@@ -483,5 +484,83 @@ class InsuranceEmissionCcToggleChangeTest extends TestCase
             'side' => 'front',
         ])->assertStatus(409);
         $this->assertSame([], $this->tempFiles());
+    }
+
+    /**
+     * LF-100561 — the same stale page, «Remover ficheiro» on Tiago's card:
+     * policyholder/0 is Diana now, so the delete must not remove her file.
+     */
+    public function test_a_delete_from_a_page_left_open_while_the_people_changed_is_refused(): void
+    {
+        $this->startWizard(false);
+        $tiagosToken = $this->pageToken('policyholder', 0);
+        $this->upload('insured_person', 0, 'diana');
+
+        // Another tab turns the option on; its CC page files Diana's CC as policyholder/0.
+        $this->answerToggle(true);
+        $dianasToken = $this->pageToken('policyholder', 0);
+        $dianasFront = session('proposal')['cc_documents']['policyholder_0_cc_front']['temp_path'];
+
+        $delete = fn (?string $token) => $this->delete(route('proposal.delete-cc'), array_filter([
+            'titular_type' => 'policyholder',
+            'titular_index' => 0,
+            'document_type' => 'cc',
+            'side' => 'front',
+            'titular_token' => $token,
+        ], fn ($value) => $value !== null));
+
+        foreach ([$tiagosToken, null] as $staleToken) {
+            $delete($staleToken)->assertStatus(409)->assertJson([
+                'success' => false,
+                'message' => 'A página está desatualizada: as pessoas da proposta mudaram. Recarregue a página antes de remover o documento.',
+            ]);
+            $this->assertArrayHasKey('policyholder_0_cc_front', session('proposal')['cc_documents']);
+            Storage::disk('local')->assertExists($dianasFront);
+        }
+
+        // The page that shows Diana removes it.
+        $delete($dianasToken)->assertOk()->assertJson(['success' => true]);
+        $this->assertArrayNotHasKey('policyholder_0_cc_front', session('proposal')['cc_documents']);
+        Storage::disk('local')->assertMissing($dianasFront);
+    }
+
+    /**
+     * LF-100561 — returning to an insured person and pressing «Seguinte»
+     * wiped the product step (IBAN, splitting, plan…) even with nothing
+     * changed. Only the insured people this person no longer adds go.
+     */
+    public function test_saving_an_insured_person_again_keeps_the_product_step(): void
+    {
+        $this->startWizard(false);
+        $product = $this->steps(false)['proposal.full-life-insurance-step-1'];
+
+        // The last insured person, saved again unchanged.
+        $this->get(route('proposal.second-insured-person'))->assertOk();
+        $this->post(route('proposal.second-insured-person-post'), $this->insuredForm('Eduardo Segundo', '300000003'))
+            ->assertRedirect(route('proposal.full-life-insurance-step-1'));
+        $steps = session('proposal')['steps'];
+        $this->assertSame($product, $steps['proposal.full-life-insurance-step-1'] ?? null, 'the product step was wiped');
+        $this->assertArrayHasKey('proposal.second-insured-person', $steps);
+
+        // The first one now answers «Não» to a second insured person.
+        $this->get(route('proposal.first-insured-person'))->assertOk();
+        $this->post(route('proposal.first-insured-person-post'), $this->insuredForm('Diana Primeira', '300000002'))
+            ->assertRedirect(route('proposal.full-life-insurance-step-1'));
+        $steps = session('proposal')['steps'];
+        $this->assertArrayNotHasKey('proposal.second-insured-person', $steps, 'the insured person no longer added stays');
+        $this->assertSame($product, $steps['proposal.full-life-insurance-step-1'] ?? null, 'the product step was wiped');
+        $this->assertArrayHasKey('proposal.policyholder', $steps);
+    }
+
+    /** An insured person's form as the step page sends it, answering «Não» to one more. */
+    private function insuredForm(string $name, string $nif): array
+    {
+        return $this->person($name, $nif) + [
+            'resides_in_portugal' => 1,
+            'weight' => 70,
+            'height' => 170,
+            'health_issues' => 'Nenhum',
+            'add_new_insured_person' => 0,
+        ];
     }
 }
