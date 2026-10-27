@@ -6,7 +6,7 @@ import { router } from '@inertiajs/react';
 import { maybeCompressImage } from '@/lib/compressImage';
 import { unfinishedVisitReason, uploadToastId } from '@/lib/networkError';
 import { runUploadDrop } from '@/lib/ccUploadDrop';
-import { queueVisit, isSkippedVisit, asInterruptedUpload, notifyDroppedAction } from '@/lib/emissionVisitQueue';
+import { queueVisit, isSkippedVisit, asInterruptedUpload, notifyDroppedAction, whenPageStays } from '@/lib/emissionVisitQueue';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 
@@ -91,6 +91,10 @@ export default function CCUploader({
     // uploads stay stored), breaking the final validation — so we lock the type
     // selector until the client removes them.
     const hasAnyUpload = !!(frontFile || backFile || singleFile);
+    // LF-100561 — a file uploading or waiting in the queue keeps the type it
+    // was chosen with: switching meanwhile filed it under the old type.
+    const isUploadingAny = isUploadingFront || isUploadingBack || isUploadingSingle;
+    const typeLocked = hasAnyUpload || isUploadingAny;
 
     // Update state when existing files change
     useEffect(() => {
@@ -221,8 +225,12 @@ export default function CCUploader({
             }
         });
 
-        // A dropped upload gets the «Carregamento interrompido» notice (runUploadDrop).
-        return proposalId ? visit() : queueVisit(visit).catch((error) => { throw asInterruptedUpload(error); });
+        // A dropped upload gets the «Carregamento interrompido» notice
+        // (runUploadDrop) when the page stayed; leaving it says nothing.
+        return proposalId ? visit() : queueVisit(visit).catch(async (error) => {
+            if (isSkippedVisit(error) && !(await whenPageStays())) throw error;
+            throw asInterruptedUpload(error);
+        });
     }, [titularType, titularIndex, titularToken, proposalId, titularId, existingFront, existingBack, onUploadSuccess, documentType]);
 
     // Um aviso com «Tentar novamente» é persistente, e o sonner não vive dentro
@@ -816,7 +824,7 @@ export default function CCUploader({
                         onChange={(e) => {
                             // Guard: never change type while files exist (selector is
                             // disabled in that case, but keep this defensive).
-                            if (hasAnyUpload) return;
+                            if (typeLocked) return;
                             setDocumentType(e.target.value);
                             onDocumentTypeChange?.(e.target.value);
                             setFrontFile(null);
@@ -824,7 +832,7 @@ export default function CCUploader({
                             setSingleFile(null);
                         }}
                         className={cn(fieldClass(), "pr-10")}
-                        disabled={hasAnyUpload} // Lock while any file is uploaded — remove first to switch type
+                        disabled={typeLocked} // Lock while any file is uploaded or uploading — remove first to switch type
                     >
                         {documentTypes.map((type) => (
                             <option key={type.value} value={type.value}>
@@ -832,10 +840,12 @@ export default function CCUploader({
                             </option>
                         ))}
                     </select>
-                    {hasAnyUpload && (
+                    {typeLocked && (
                         <p className="text-xs text-amber-600 flex items-start gap-1">
                             <MdError className="flex-shrink-0 mt-0.5" size={13} />
-                            <span>Para mudar o tipo de documento, remove primeiro o(s) ficheiro(s) carregado(s).</span>
+                            <span>{hasAnyUpload
+                                ? 'Para mudar o tipo de documento, remove primeiro o(s) ficheiro(s) carregado(s).'
+                                : 'Aguarde que o carregamento termine para mudar o tipo de documento.'}</span>
                         </p>
                     )}
                 </div>

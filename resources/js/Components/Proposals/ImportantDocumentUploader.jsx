@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast, dismissToast } from "@/Components/toast";
 import { Button } from "@/Components/ui/button";
-import { queueVisit, isSkippedVisit, asInterruptedUpload, notifyDroppedAction } from "@/lib/emissionVisitQueue";
+import { queueVisit, isSkippedVisit, asInterruptedUpload, notifyDroppedAction, whenPageStays } from "@/lib/emissionVisitQueue";
 import { notifyUnfinishedUpload, uploadToastId } from "@/lib/networkError";
 
 const TOAST_ID = uploadToastId("important");
@@ -47,7 +47,9 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
             // released and the user is told, with a retry of the same file.
             if (!isSkippedVisit(error)) throw error;
             setBusy(false);
-            notifyUnfinishedUpload({ toast: handleToast, side: "important", error: asInterruptedUpload(error), retry: () => upload(selected) });
+            whenPageStays().then((stays) => {
+                if (stays) notifyUnfinishedUpload({ toast: handleToast, side: "important", error: asInterruptedUpload(error), retry: () => upload(selected) });
+            });
         });
     };
 

@@ -7,7 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { createVisitQueue, isSkippedVisit, asInterruptedUpload } from "../../resources/js/lib/visitQueue.js";
+import { createVisitQueue, isSkippedVisit, asInterruptedUpload, pageStaysAfterDrop } from "../../resources/js/lib/visitQueue.js";
 import { notifyUnfinishedUpload } from "../../resources/js/lib/networkError.js";
 
 /** A visit we finish by hand, recording when it started. */
@@ -206,9 +206,9 @@ test("um upload descartado da fila avisa «Carregamento interrompido» com «Ten
 });
 
 test("CCUploader e ImportantDocumentUploader tratam o upload descartado (aviso e secção libertada)", () => {
-    assert.match(source("resources/js/Components/Proposals/CCUploader.jsx"), /queueVisit\(visit\)\.catch\(\(error\) => \{ throw asInterruptedUpload\(error\); \}\)/);
+    assert.match(source("resources/js/Components/Proposals/CCUploader.jsx"), /queueVisit\(visit\)\.catch\(async \(error\) => \{\s*if \(isSkippedVisit\(error\) && !\(await whenPageStays\(\)\)\) throw error;\s*throw asInterruptedUpload\(error\);/);
     const important = source("resources/js/Components/Proposals/ImportantDocumentUploader.jsx");
-    assert.match(important, /if \(!isSkippedVisit\(error\)\) throw error;\s*setBusy\(false\);\s*notifyUnfinishedUpload\(/);
+    assert.match(important, /if \(!isSkippedVisit\(error\)\) throw error;\s*setBusy\(false\);\s*whenPageStays\(\)\.then\(\(stays\) => \{\s*if \(stays\) notifyUnfinishedUpload\(/);
     assert.match(important, /if \(!isSkippedVisit\(error\)\) throw error;\s*\/\/[^\n]*\n\s*setBusy\(false\);\s*(notifyDroppedAction\(\);\s*)?\}\);/, "a remoção descartada também liberta os botões");
     assert.match(important, /useEffect\(\(\) => \(\) => dismissToast\(TOAST_ID\), \[\]\)/, "o aviso fecha-se quando se sai da página");
 });
@@ -227,4 +227,41 @@ test("remoções e «Enviar Proposta» descartados da fila avisam «Ação inter
         assert.match(text, /if \(!isSkippedVisit\(error\)\) throw error;\s*\/\/[^\n]*\n\s*notifyDroppedAction\(\);/, `${page}: o envio descartado não avisa`);
         assert.match(text, /useEffect\(\(\) => dismissDroppedAction, \[\]\)/, `${page}: o aviso não se fecha ao sair`);
     }
+});
+
+// Revisão do #759 (F4) — o aviso de uma ação descartada só aparece se a página
+// ficou (ticket de suporte); ao sair com «Anterior» não aparece nada.
+test("pageStaysAfterDrop: mesma página → true; outra página → false; desliga-se", async () => {
+    let path = "/proposta/seguros/carregar-cc";
+    let listener = null;
+    let unsubscribed = 0;
+    const onNextFinish = (cb) => { listener = cb; return () => { unsubscribed++; listener = null; }; };
+
+    const stays = pageStaysAfterDrop(onNextFinish, () => path);
+    listener(); // o ticket acaba e a página fica
+    assert.equal(await stays, true);
+    assert.equal(unsubscribed, 1);
+
+    const leaves = pageStaysAfterDrop(onNextFinish, () => path);
+    path = "/proposta/seguros/seguro-de-acidentes-pessoais-step-1"; // «Anterior»
+    listener();
+    assert.equal(await leaves, false);
+    assert.equal(unsubscribed, 2);
+});
+
+test("os avisos de descarte esperam pela página e «Ação interrompida» fica 10 s com botão de fechar", () => {
+    const queueModule = source("resources/js/lib/emissionVisitQueue.js");
+    assert.match(queueModule, /whenPageStays\(\)\.then\(\(stays\) => \{\s*if \(!stays\) return;/);
+    assert.match(queueModule, /duration: NOTICE_TOAST_DURATION,\s*closeButton: true/);
+});
+
+// Revisão do #759 (F3) — o tipo de documento não muda enquanto um ficheiro
+// desse titular carrega ou espera na fila.
+test("CCUploader: o tipo de documento fica bloqueado enquanto um ficheiro carrega ou espera", () => {
+    const uploader = source("resources/js/Components/Proposals/CCUploader.jsx");
+    assert.match(uploader, /const typeLocked = hasAnyUpload \|\| isUploadingAny;/);
+    assert.match(uploader, /isUploadingAny = isUploadingFront \|\| isUploadingBack \|\| isUploadingSingle/);
+    assert.match(uploader, /disabled=\{typeLocked\}/);
+    assert.match(uploader, /if \(typeLocked\) return;/);
+    assert.match(uploader, /Aguarde que o carregamento termine para mudar o tipo de documento\./);
 });

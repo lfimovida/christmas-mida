@@ -50,6 +50,23 @@ export function createVisitQueue() {
 export const isSkippedVisit = (error) => error?.visitSkipped === true;
 
 /**
+ * Whether the visit that dropped a queued one ends on the same page (e.g. a
+ * support ticket sent from it) or somewhere else («Anterior», a link): only
+ * the first deserves a notice. `onNextFinish(callback)` subscribes to the end
+ * of the next visit and returns its unsubscribe; `currentPath()` reads where
+ * the browser is.
+ */
+export function pageStaysAfterDrop(onNextFinish, currentPath) {
+    const before = currentPath();
+    return new Promise((resolve) => {
+        const off = onNextFinish(() => {
+            off?.();
+            resolve(currentPath() === before);
+        });
+    });
+}
+
+/**
  * A dropped upload reads as interrupted: another visit can start without
  * leaving the page (e.g. sending a support ticket), and the file the user
  * chose must not vanish silently. Where the page was left, its uploader's
