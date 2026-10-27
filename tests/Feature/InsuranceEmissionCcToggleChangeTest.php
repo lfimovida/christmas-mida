@@ -523,4 +523,44 @@ class InsuranceEmissionCcToggleChangeTest extends TestCase
         $this->assertArrayNotHasKey('policyholder_0_cc_front', session('proposal')['cc_documents']);
         Storage::disk('local')->assertMissing($dianasFront);
     }
+
+    /**
+     * LF-100561 — returning to an insured person and pressing «Seguinte»
+     * wiped the product step (IBAN, splitting, plan…) even with nothing
+     * changed. Only the insured people this person no longer adds go.
+     */
+    public function test_saving_an_insured_person_again_keeps_the_product_step(): void
+    {
+        $this->startWizard(false);
+        $product = $this->steps(false)['proposal.full-life-insurance-step-1'];
+
+        // The last insured person, saved again unchanged.
+        $this->get(route('proposal.second-insured-person'))->assertOk();
+        $this->post(route('proposal.second-insured-person-post'), $this->insuredForm('Eduardo Segundo', '300000003'))
+            ->assertRedirect(route('proposal.full-life-insurance-step-1'));
+        $steps = session('proposal')['steps'];
+        $this->assertSame($product, $steps['proposal.full-life-insurance-step-1'] ?? null, 'the product step was wiped');
+        $this->assertArrayHasKey('proposal.second-insured-person', $steps);
+
+        // The first one now answers «Não» to a second insured person.
+        $this->get(route('proposal.first-insured-person'))->assertOk();
+        $this->post(route('proposal.first-insured-person-post'), $this->insuredForm('Diana Primeira', '300000002'))
+            ->assertRedirect(route('proposal.full-life-insurance-step-1'));
+        $steps = session('proposal')['steps'];
+        $this->assertArrayNotHasKey('proposal.second-insured-person', $steps, 'the insured person no longer added stays');
+        $this->assertSame($product, $steps['proposal.full-life-insurance-step-1'] ?? null, 'the product step was wiped');
+        $this->assertArrayHasKey('proposal.policyholder', $steps);
+    }
+
+    /** An insured person's form as the step page sends it, answering «Não» to one more. */
+    private function insuredForm(string $name, string $nif): array
+    {
+        return $this->person($name, $nif) + [
+            'resides_in_portugal' => 1,
+            'weight' => 70,
+            'height' => 170,
+            'health_issues' => 'Nenhum',
+            'add_new_insured_person' => 0,
+        ];
+    }
 }

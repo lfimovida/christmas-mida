@@ -4,7 +4,7 @@ import ImportantDocumentUploader from "@/Components/Proposals/ImportantDocumentU
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
@@ -18,12 +18,22 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         });
         return initial;
     });
+    // LF-100561 — files already in the session, per titular, so the page
+    // shows them again after a reload (as the insurance page does).
+    const existingByTitular = useMemo(() => {
+        const m = {};
+        existingDocuments.forEach((doc) => {
+            const entry = (m[`${doc.titular_type}_${doc.titular_index}`] ??= { type: doc.document_type });
+            entry[doc.side] = { name: doc.name, size: doc.size };
+        });
+        return m;
+    }, [existingDocuments]);
     // Document type chosen per titular (key "{type}_{index}"); drives front/back
     // vs single validation and the upload key.
     const titKey = (t) => `${t.type}_${t.index}`;
     const [docTypes, setDocTypes] = useState(() => {
         const m = {};
-        titulars.forEach((t) => { m[titKey(t)] = t.identity_document_type || 'cc'; });
+        titulars.forEach((t) => { m[titKey(t)] = existingByTitular[titKey(t)]?.type || t.identity_document_type || 'cc'; });
         return m;
     });
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -184,12 +194,16 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                         titulars.map((titular) => {
                             const k = titKey(titular);
                             const dtype = docTypes[k] || 'cc';
+                            const existing = existingByTitular[k]?.type === dtype ? existingByTitular[k] : null;
                             return (
                                 <CCUploader
                                     key={`${titular.type}_${titular.index}`}
                                     titularName={titular.name}
                                     titularType={titular.type}
                                     titularIndex={titular.index}
+                                    defaultDocumentType={dtype}
+                                    existingFront={existing ? (existing.front || existing.single || null) : null}
+                                    existingBack={existing?.back || null}
                                     onDocumentTypeChange={(newType) => {
                                         setDocTypes((prev) => ({ ...prev, [k]: newType }));
                                         // Type changed → drop this titular's staged files (the uploader clears its own too).

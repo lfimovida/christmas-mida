@@ -65,3 +65,26 @@ test("«Tem segundo titular?» arranca da resposta guardada e mostra-a", () => {
     assert.match(source, /add_next_holder:\s*typeof stepData\?\.add_next_holder === "boolean"/);
     assert.match(source, /title="Tem segundo titular\?"\s*value=\{nextHolderDisplayValue\(\)\}/);
 });
+
+// Revisão do #759 — mais três sítios onde voltar a um passo mostrava o errado.
+
+test("«Guardar Rascunho» na 3.ª/4.ª pessoa segura grava-a no passo dela, não no da 2.ª", () => {
+    const source = read("resources/js/Components/Proposals/Person.jsx");
+    assert.match(source, /INSURED_STEP_ORDINALS = \{ 1: "first", 2: "second", 3: "third", 4: "fourth" \}/);
+    assert.match(source, /`proposal\.\$\{INSURED_STEP_ORDINALS\[currentInsuredPerson\]\}-insured-person`/);
+    assert.doesNotMatch(source, /currentInsuredPerson === 1 \? 'first' : 'second'/);
+});
+
+test("«Valor de Entrada» e «Valor de Aquisição» iguais a 0 voltam como 0", () => {
+    const source = read("resources/js/Pages/Proposal/Funding/FundingDetails.jsx");
+    assert.match(source, /down_payment: stepData\?\.down_payment \?\? ""/);
+    assert.match(source, /acquisition_value: stepData\?\.acquisition_value \?\? ""/);
+});
+
+test("Financiamentos: os documentos já carregados aparecem depois de recarregar a página", () => {
+    const page = read("resources/js/Pages/Proposal/Funding/CCUpload.jsx");
+    assert.match(page, /existingFront=\{existing \? \(existing\.front \|\| existing\.single \|\| null\) : null\}/);
+    assert.match(page, /existingBack=\{existing\?\.back \|\| null\}/);
+    assert.match(page, /defaultDocumentType=\{dtype\}/);
+    assert.match(read("resources/js/Components/Proposals/CCUploader.jsx"), /useState\(initialDocumentType \|\| defaultDocumentType \|\| 'cc'\)/);
+});

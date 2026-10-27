@@ -18,6 +18,9 @@ import { fillFormWithTestData } from "@/Utils/testDataFiller";
 import { COUNTRIES } from "@/data/countries";
 import { detectEntityTypeFromNIF } from "@/Utils/entityType";
 
+// The wizard's step for each insured person (proposal.<ordinal>-insured-person).
+const INSURED_STEP_ORDINALS = { 1: "first", 2: "second", 3: "third", 4: "fourth" };
+
 const FIELDS_HIDDEN_FOR_COMPANY = [
     "identity_document_type",
     "citizen_card",
@@ -686,10 +689,13 @@ const Person = forwardRef(function Person({
                             const response = await fetch(route('proposal.session-data'));
                             const sessionData = await response.json();
                             
-                            // Merge current form data with session data
-                            const stepKey = isPolicyHolder 
-                                ? 'proposal.policyholder' 
-                                : `proposal.${currentInsuredPerson === 1 ? 'first' : 'second'}-insured-person`;
+                            // Merge current form data with session data.
+                            // LF-100561 — every insured person keeps its own
+                            // step: a draft saved on the 3rd/4th was stored as
+                            // the 2nd, overwriting it.
+                            const stepKey = isPolicyHolder
+                                ? 'proposal.policyholder'
+                                : `proposal.${INSURED_STEP_ORDINALS[currentInsuredPerson]}-insured-person`;
                             
                             const proposalData = {
                                 steps: {

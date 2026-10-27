@@ -62,8 +62,9 @@ export default function CCUploader({
     canDelete = false, // Allow deletion of existing files
     documentType: initialDocumentType = null, // If provided, use this and hide dropdown
     onDocumentTypeChange = null, // Notify the parent when the user picks a document type
+    defaultDocumentType = null, // Starting type when the dropdown stays (the type of files already uploaded)
 }) {
-    const [documentType, setDocumentType] = useState(initialDocumentType || 'cc'); // Use provided type or default to CC
+    const [documentType, setDocumentType] = useState(initialDocumentType || defaultDocumentType || 'cc'); // Use provided type or default to CC
     const [frontFile, setFrontFile] = useState(existingFront);
     const [backFile, setBackFile] = useState(existingBack);
     const [singleFile, setSingleFile] = useState(existingFront || existingBack); // For single-side documents
