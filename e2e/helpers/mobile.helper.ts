@@ -1,4 +1,5 @@
 import { Page, expect } from '@playwright/test';
+import { accountMenuTrigger } from '../fixtures/pages/account-menu.page';
 
 /**
  * Ajudantes para o projecto `mobile` (390×844, toque). O backoffice troca de
@@ -26,7 +27,7 @@ export async function fontSizePx(page: Page, selector: string): Promise<number> 
 
 /** Abre o menu da conta no cabeçalho móvel do backoffice, com toque. */
 export async function tapMobileAccountMenu(page: Page): Promise<void> {
-  const trigger = page.locator('header a[href$="/notificacoes"] + div svg').locator('visible=true');
+  const trigger = accountMenuTrigger(page);
   await expect(trigger).toHaveCount(1);
   await trigger.tap();
   await expect(page.getByRole('button', { name: 'Terminar Sessão' })).toBeVisible();
