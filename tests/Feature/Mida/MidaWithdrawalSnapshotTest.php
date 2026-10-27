@@ -7,6 +7,7 @@ use App\Services\Mida\MidaFragmentStore;
 use App\Services\Mida\MidaToolEvidence;
 use App\Services\RgpdConsentWithdrawalService;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Symfony\Component\Process\Process;
@@ -35,6 +36,7 @@ class MidaWithdrawalSnapshotTest extends TestCase
                 $this->truncateTablesForAllConnections();
             }
         } finally {
+            RefreshDatabaseState::$migrated = false;
             parent::tearDown();
         }
     }
