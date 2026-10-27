@@ -1164,9 +1164,10 @@ final class MidaFragmentStore
     /** Serialize or capture a batch under its owner fence; never hold it over Azure. */
     public function readMessages(\Illuminate\Database\Eloquent\Collection $messages, #[SensitiveParameter] callable $callback, ?User $expectedOwner = null): mixed
     {
-        $owners = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
-            ->whereIn('mida_messages.id', $messages->modelKeys())->pluck('mida_conversations.user_id')->map(fn ($id) => (int) $id)->all();
-        $receiptProcessIds = DB::connection()->getDriverName() === 'mysql' ? $this->receiptLockIds($messages->modelKeys()) : [];
+        $rows = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
+            ->whereIn('mida_messages.id', $messages->modelKeys())->get(['mida_conversations.user_id', 'mida_messages.tool_calls']);
+        $owners = $rows->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+        $receiptProcessIds = DB::connection()->getDriverName() === 'mysql' ? $this->receiptLockIdsFrom($rows->pluck('tool_calls')) : [];
 
         return $this->locked(function () use ($messages, $callback, $expectedOwner, $owners, $receiptProcessIds) {
             $epoch = $this->withdrawalEpoch($plans);
@@ -1214,11 +1215,14 @@ final class MidaFragmentStore
         }
 
         MidaPrivateQueries::run(function () use ($messages, $ownerIds, $expectedOwner, $receiptProcessIds): void {
-            $ownerIds ??= DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
-                ->whereIn('mida_messages.id', $messages->modelKeys())->pluck('mida_conversations.user_id')->map(fn ($id) => (int) $id)->all();
-            // Receipt validation replays process previews/reads, which take
-            // their process locks: those come before the owner locks.
-            $receiptProcessIds ??= DB::connection()->getDriverName() === 'mysql' ? $this->receiptLockIds($messages->modelKeys()) : [];
+            if ($ownerIds === null || $receiptProcessIds === null) {
+                $rows = DB::table('mida_messages')->join('mida_conversations', 'mida_conversations.id', '=', 'mida_messages.conversation_id')
+                    ->whereIn('mida_messages.id', $messages->modelKeys())->get(['mida_conversations.user_id', 'mida_messages.tool_calls']);
+                $ownerIds ??= $rows->pluck('user_id')->map(fn ($id) => (int) $id)->all();
+                // Receipt validation replays process previews/reads, which take
+                // their process locks: those come before the owner locks.
+                $receiptProcessIds ??= DB::connection()->getDriverName() === 'mysql' ? $this->receiptLockIdsFrom($rows->pluck('tool_calls')) : [];
+            }
             $this->locked(function () use ($messages, $expectedOwner): void {
                 $ids = $messages->modelKeys();
                 // A previously loaded model must not restore bytes whose links and
@@ -1229,9 +1233,7 @@ final class MidaFragmentStore
                 // A receipt published after the pre-lock discovery would be
                 // replayed out of lock order and then erased as invalid. Fail
                 // the read instead (retryable), never the stored history.
-                $currentReceiptIds = $current->flatMap(fn ($row) => app(MidaToolEvidence::class)->metadataProcessIds(
-                    is_string($row->tool_calls) ? (json_decode($row->tool_calls, true) ?: []) : (array) $row->tool_calls))->unique()->all();
-                if (! $this->holdsProcessLocks($currentReceiptIds)) {
+                if (! $this->holdsProcessLocks($this->receiptLockIdsFrom($current->pluck('tool_calls')))) {
                     throw new \RuntimeException('Mida lifecycle operation pending.');
                 }
                 foreach ($messages as $message) {
@@ -1555,13 +1557,14 @@ final class MidaFragmentStore
     /** Processes named by the stored receipts of these messages (lock discovery only). */
     private function receiptLockIds(array $messageIds): array
     {
-        if ($messageIds === []) {
-            return [];
-        }
+        return $messageIds === [] ? [] : $this->receiptLockIdsFrom(DB::table('mida_messages')->whereIn('id', $messageIds)->pluck('tool_calls'));
+    }
+
+    private function receiptLockIdsFrom(\Illuminate\Support\Collection $metadata): array
+    {
         $evidence = app(MidaToolEvidence::class);
 
-        return DB::table('mida_messages')->whereIn('id', $messageIds)->whereNotNull('tool_calls')->pluck('tool_calls')
-            ->flatMap(fn ($metadata) => $evidence->metadataProcessIds(is_string($metadata) ? (json_decode($metadata, true) ?: []) : (array) $metadata))
+        return $metadata->filter()->flatMap(fn ($tools) => $evidence->metadataProcessIds(is_string($tools) ? (json_decode($tools, true) ?: []) : (array) $tools))
             ->unique()->values()->all();
     }
 
