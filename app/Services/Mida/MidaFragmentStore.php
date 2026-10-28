@@ -1676,12 +1676,17 @@ final class MidaFragmentStore
             throw new \RuntimeException('Private Mida lifecycle locks require MySQL.');
         }
         $heldKeys = array_keys($this->heldResourceLocks);
+        // A key below one already held (a confirmed convert_lead holds its
+        // lead lock and then snapshots the process it just created) is only
+        // TRIED, without waiting: a lock that never waits cannot close a
+        // deadlock cycle. Busy means unavailable, as a timeout does.
+        $tryOnly = [];
         if ($heldKeys !== [] && $keys !== []) {
             usort($heldKeys, $order);
             $highestHeld = end($heldKeys);
             foreach ($keys as $key) {
                 if (! isset($this->heldResourceLocks[$key]) && $order($key, $highestHeld) < 0) {
-                    throw new \RuntimeException('Mida lifecycle lock order violation.');
+                    $tryOnly[$key] = true;
                 }
             }
         }
@@ -1694,7 +1699,7 @@ final class MidaFragmentStore
 
                     continue;
                 }
-                $lock = $connection->selectOne('SELECT GET_LOCK(?, ?) AS acquired', [$name, self::LOCK_TIMEOUT]);
+                $lock = $connection->selectOne('SELECT GET_LOCK(?, ?) AS acquired', [$name, isset($tryOnly[$name]) ? 0 : self::LOCK_TIMEOUT]);
                 if (! $lock || (int) $lock->acquired !== 1) {
                     throw new \RuntimeException('Mida lifecycle lock unavailable.');
                 }

@@ -16,7 +16,7 @@ const widget = readFileSync(join(root, 'resources/js/Components/Mida/MidaWidget.
 const inline = readFileSync(join(root, 'resources/js/Components/Mida/MidaInlinePanel.jsx'), 'utf8');
 
 test('action references come from the server-rendered block only', () => {
-    const block = 'Quer que adicione?\n\n**Ação por confirmar (M-AB12): Adicionar nota ao processo**\n- Nota: x\nNada foi alterado. Para executar, responda «confirmo M-AB12».';
+    const block = 'Quer que adicione?\n\n**Ação por confirmar (M-AB12): Adicionar nota ao processo**\n- Nota: x\nNada foi alterado. Para executar, responda «sim» ou «confirmo M-AB12».';
     assert.deepEqual(actionReferences(block), ['M-AB12']);
     assert.deepEqual(actionReferences('responda «confirmo M-ZZ99»'), []);
     assert.deepEqual(actionReferences(null), []);
@@ -34,6 +34,15 @@ test('both transports send the shown answer and the voice flag', () => {
     assert.match(widget, /\{ message: text, \.\.\.client \}/);
     assert.match(widget, /sendStreaming\(id, text, gen, client\)/);
     assert.match(inline, /shown_message_id: lastShownAnswerId\(messages\)/);
+});
+
+test('every early return of send() clears the voice flag', () => {
+    // Review r4: a dictated turn refused by historyBusy left the flag on, so the
+    // next typed message (or a tap on «Confirmar») was refused as voice.
+    const send = widget.slice(widget.indexOf('const send = useCallback'), widget.indexOf('const sendStreaming = useCallback'));
+    const guard = send.match(/if \(!text \|\| loading \|\| historyBusy\) \{([\s\S]*?)\}/);
+    assert.ok(guard, 'the early-return guard must be a block');
+    assert.match(guard[1], /lastInputVoiceRef\.current = false;\s*return;/);
 });
 
 test('a tap confirms by reference, as a typed message', () => {

@@ -66,13 +66,18 @@ final class MidaWriteGate
 
     public const STALE = 'Esta ação não foi executada: o registo foi alterado entretanto e já não está como na pré-visualização. Mostre uma nova pré-visualização e peça confirmação.';
 
-    public const NOT_VISIBLE = 'Esta ação não foi executada: a pré-visualização já não está visível para o utilizador. Mostre uma nova pré-visualização e peça confirmação.';
+    /** What the user reads when a confirmed write was refused as STALE and the turn cannot go on. */
+    public const STALE_PUBLIC = 'O registo mudou entretanto e nada foi alterado. Peça-me uma nova pré-visualização.';
 
-    /** A question that asks for this confirmation: a write verb. */
-    private const CONFIRMATION_QUESTION = '/\b(confirm\w*|avan[cç]\w*|prossig\w*|execut\w*|aplic\w*|grav\w*|guard\w*|adicion\w*|acrescent\w*|regist\w*|alter\w*|mud\w*|a[c]?tualiz\w*|atribu\w*|anul\w*|cancel\w*|convert\w*|reativ\w*|marc\w*|defin\w*|pass\w*|mov\w*|assum\w*|coloc\w*|ponha|envi\w*|fa[cç]a|fazer)\b/u';
+    public const BUSY = 'Esta ação não foi executada: o registo está a ser alterado neste momento (por exemplo, por uma retirada de consentimento). Tente novamente dentro de instantes.';
 
-    /** A question that asks for something else (show, read, explain, other items). */
-    private const OTHER_QUESTION = '/\b(mostr\w*|ver|veja|vej\w*|abr\w*|ler|leia|consult\w*|pesquis\w*|procur\w*|list\w*|explic\w*|saber|resum\w*|document\w*|outr[ao]s?|ajud\w*|d[uú]vidas?)\b/u';
+    public const NOT_VISIBLE ='Esta ação não foi executada: a pré-visualização já não está visível para o utilizador. Mostre uma nova pré-visualização e peça confirmação.';
+
+    /** Question marks of any script: ASCII, full-width, inverted, Arabic, small, reversed, emoji. */
+    private const QUESTION_MARKS = '/[?？¿؟﹖⸮❓❔⁇⁈⁉]/u';
+
+    /** Words that ask the user for an answer («quer…», «diga sim…», «posso…»). */
+    private const SOLICITING = '/(?<![\p{L}\p{N}])(sim|diga|digas|responda|respondas|confirme|confirma|quer|queres|deseja|desejas|pretende|pretendes|posso|podemos|prefere|preferes|indique|escolha|avise|concorda)(?![\p{L}\p{N}])/u';
 
     public const REFERENCE_REQUIRED = 'Esta ação não foi executada: neste caso um «sim» não chega. Peça ao utilizador que escreva a referência da ação («confirmo M-XXXX») ou toque em «Confirmar» na ação.';
 
@@ -203,7 +208,7 @@ final class MidaWriteGate
                 : (is_scalar($value) ? (string) $value : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
             $lines[] = '- '.$label.': '.preg_replace('/\s*\R\s*/u', ' ', $text);
         }
-        $lines[] = 'Nada foi alterado. Para executar, responda «confirmo '.$reference.'».';
+        $lines[] = 'Nada foi alterado. Para executar, responda «sim» ou «confirmo '.$reference.'».';
 
         return implode("\n", $lines);
     }
@@ -388,10 +393,11 @@ final class MidaWriteGate
         if (! hash_equals((string) $action->block_hash, (string) self::keyed(hash('sha256', $block))) || ! str_contains($visible, $block)) {
             return self::NOT_VISIBLE;
         }
-        // The block sits under the model's prose. If that prose asks anything
-        // but this confirmation («…quer que lhe mostre os documentos?»), a
-        // bare «sim» may answer that question: only the reference executes.
-        if ($bare && self::asksSomethingElse(mb_substr($visible, 0, (int) mb_strpos($visible, $block)))) {
+        // A bare «sim» answers the last thing the user read. It executes only
+        // when that is the server's own prompt: the block ends the answer and
+        // the model's prose above it asks nothing (no «?» of any script, no
+        // «quer…», «diga sim…», «posso…»). Anything else needs the reference.
+        if ($bare && ! self::onlyServerAsks($visible, $block)) {
             return self::REFERENCE_REQUIRED;
         }
 
@@ -558,17 +564,16 @@ final class MidaWriteGate
         return $reference;
     }
 
-    /** Does the prose ask a question other than «confirma / posso avançar / quer que grave»? */
-    private static function asksSomethingElse(#[SensitiveParameter] string $prose): bool
+    /** The block ends the answer and the prose above it asks or requests nothing. */
+    private static function onlyServerAsks(#[SensitiveParameter] string $visible, string $block): bool
     {
-        preg_match_all('/[^.!?\n]*\?/u', mb_strtolower($prose), $questions);
-        foreach ($questions[0] as $question) {
-            if (! preg_match(self::CONFIRMATION_QUESTION, $question) || preg_match(self::OTHER_QUESTION, $question)) {
-                return true;
-            }
+        $visible = rtrim($visible);
+        if (! str_ends_with($visible, $block)) {
+            return false;
         }
+        $prose = mb_strtolower(substr($visible, 0, strlen($visible) - strlen($block)));
 
-        return false;
+        return ! preg_match(self::QUESTION_MARKS, $prose) && ! preg_match(self::SOLICITING, $prose);
     }
 
     private static function leadIds(string $tool, array $args, array $decoded): array

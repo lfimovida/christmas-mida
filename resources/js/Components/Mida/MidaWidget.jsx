@@ -239,7 +239,12 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
 
     const send = useCallback(async (dictated) => {
         const text = (typeof dictated === "string" ? dictated : input).trim();
-        if (!text || loading || historyBusy) return;
+        if (!text || loading || historyBusy) {
+            // Um ditado recusado aqui não pode marcar o próximo texto escrito
+            // (ou o toque em «Confirmar») como voz.
+            lastInputVoiceRef.current = false;
+            return;
+        }
 
         // Uma pergunta nova cala a resposta anterior, em TODOS os níveis de voz.
         // Antes quem cancelava era o speak(), e no caminho streaming+Azure o speak()
