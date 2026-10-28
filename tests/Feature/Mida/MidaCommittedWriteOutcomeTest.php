@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\DataProvider;
 use RuntimeException;
+use Spatie\Permission\Models\Role;
 use Tests\Concerns\MakesProcessEmailFixtures;
 use Tests\Fixtures\MidaFakeProvider;
 use Tests\TestCase;
@@ -165,6 +166,73 @@ class MidaCommittedWriteOutcomeTest extends TestCase
         $this->assertStringNotContainsString('por confirmar foi cancelada', $next);
     }
 
+    public static function fenceBreaks(): array
+    {
+        return [
+            'actor deactivated, send' => ['deactivated', false],
+            'actor deactivated, stream' => ['deactivated', true],
+            'conversation transferred, send' => ['transferred', false],
+            'conversation transferred, stream' => ['transferred', true],
+        ];
+    }
+
+    /**
+     * R1 (Francisco's review): the post-commit record must go through the same
+     * owner fence as any answer. An actor deactivated, or a conversation
+     * handed to someone else, after the commit sees nothing and nothing is
+     * persisted for them; the write stays committed.
+     */
+    #[DataProvider('fenceBreaks')]
+    public function test_the_executed_record_is_withheld_when_the_owner_fence_fails_after_the_commit(string $break, bool $stream): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('fence-'.$break.($stream ? '-s' : '-n'));
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->noteArgs($proposal, true))
+            ->willAnswer('PREVIEW');
+        app(MidaChatService::class)->send($chat, $user, 'Adiciona a nota.');
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+        $before = (int) DB::table('mida_messages')->where('conversation_id', $chat->id)->max('id');
+        $other = $this->staff('CEO', 'fence-heir-'.$break.($stream ? '-s' : '-n').'@synthetic.test');
+        $this->afterTheCommit(function () use ($break, $user, $chat, $other): void {
+            if ($break === 'deactivated') {
+                Role::findOrCreate('Inactive', 'web');
+                User::find($user->id)->assignRole('Inactive');
+            } else {
+                DB::table('mida_conversations')->where('id', $chat->id)->update(['user_id' => $other->id]);
+            }
+        }, throw: false);
+        $provider->willCallTool('add_process_note', $this->noteArgs($proposal, false), 'call_2')->willAnswer('AFTER_FENCE');
+
+        $shown = $this->rawTurn($chat, 'confirmo '.$reference, $stream);
+
+        $this->assertSame(1, $this->notes($proposal), 'The write committed.');
+        $this->assertStringNotContainsString('executada', $shown);
+        $this->assertStringNotContainsString('AFTER_FENCE', $shown);
+        $this->assertFalse(DB::table('mida_messages')->where('conversation_id', $chat->id)->where('id', '>', $before)
+            ->where('role', 'assistant')->exists(), 'No answer persisted for an actor outside the fence.');
+    }
+
+    /** R4: a cancellation is acknowledged, durably, even when the model then fails. */
+    #[DataProvider('modes')]
+    public function test_a_cancellation_is_acknowledged_when_the_provider_then_fails(bool $stream): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('cancel-fail'.($stream ? '-s' : '-n'));
+        $this->provider()
+            ->willCallTool('add_process_note', $this->noteArgs($proposal, true))
+            ->willAnswer('PREVIEW');
+        app(MidaChatService::class)->send($chat, $user, 'Adiciona a nota.');
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+
+        // Nothing scripted: the provider fails on this turn.
+        $shown = $this->turn($chat, 'Não, deixa estar.', $stream);
+
+        $notice = 'A ação '.$reference.' por confirmar foi cancelada.';
+        $this->assertStringContainsString($notice, $shown);
+        $this->assertStringContainsString('Não foi possível concluir o pedido da Mida.', $shown);
+        $this->assertStringContainsString($notice, $this->reloaded($chat));
+        $this->assertNotNull(DB::table('mida_write_actions')->where('reference', $reference)->value('superseded_at'));
+    }
+
     public static function modes(): array
     {
         return ['send' => [false], 'stream' => [true]];
@@ -194,23 +262,46 @@ class MidaCommittedWriteOutcomeTest extends TestCase
     /** Post-commit bookkeeping throws once the confirmed write has returned. */
     private function bookkeepingThrowsAfterTheCommit(MidaFakeProvider $provider): void
     {
+        $this->afterTheCommit(static fn () => null, throw: true);
+        $provider->willAnswer('AFTER_BOOKKEEPING');
+    }
+
+    /** Run $hook once the confirmed note write has returned (committed), then optionally throw. */
+    private function afterTheCommit(\Closure $hook, bool $throw): void
+    {
         $registry = new class(...$this->registryArguments()) extends MidaToolRegistry
         {
-            public bool $armed = true;
+            public ?\Closure $hook = null;
+
+            public bool $throw = false;
 
             public function executeForChat(string $name, #[\SensitiveParameter] array $args, User $user): array
             {
                 $result = parent::executeForChat($name, $args, $user);
-                if ($this->armed && $name === 'add_process_note' && ($args['dry_run'] ?? true) === false) {
-                    $this->armed = false;
-                    throw new \LogicException('SYNTHETIC_BOOKKEEPING_FAILURE');
+                if ($this->hook !== null && $name === 'add_process_note' && ($args['dry_run'] ?? true) === false) {
+                    ($this->hook)();
+                    $this->hook = null;
+                    if ($this->throw) {
+                        throw new \LogicException('SYNTHETIC_BOOKKEEPING_FAILURE');
+                    }
                 }
 
                 return $result;
             }
         };
+        $registry->hook = $hook;
+        $registry->throw = $throw;
         $this->app->instance(MidaToolRegistry::class, $registry);
-        $provider->willAnswer('AFTER_BOOKKEEPING');
+    }
+
+    /** Everything the user is shown for a turn, whatever its status or events. */
+    private function rawTurn(MidaConversation $chat, string $message, bool $stream): string
+    {
+        if (! $stream) {
+            return (string) $this->postJson("/web-api/mida/conversations/{$chat->id}/messages", ['message' => $message, 'shown_message_id' => null])->getContent();
+        }
+
+        return (string) $this->post("/web-api/mida/conversations/{$chat->id}/messages/stream", ['message' => $message, 'shown_message_id' => null])->streamedContent();
     }
 
     private function registryArguments(): array
