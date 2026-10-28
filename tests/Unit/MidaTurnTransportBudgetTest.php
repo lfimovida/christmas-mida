@@ -196,6 +196,88 @@ class MidaTurnTransportBudgetTest extends TestCase
         $this->assertTrue($body->closed);
     }
 
+    /**
+     * FON-02 (28/10): the turn callback revalidates every source receipt and ran
+     * on every SSE line, which throttled the stream to ~15 tok/s. It now runs a
+     * bounded number of times per call, however many frames arrive.
+     */
+    public function test_a_long_stream_runs_the_turn_check_a_bounded_number_of_times(): void
+    {
+        $frames = '';
+        for ($i = 0; $i < 400; $i++) {
+            $frames .= 'data: '.json_encode(['choices' => [['delta' => ['content' => 't'.$i.' ']]]])."\n\n";
+        }
+        $body = $this->trackedStream($frames.$this->sse('fim')."data: [DONE]\n\n", readSize: 64);
+        Http::fake(fn () => Http::response($body));
+        $checks = 0;
+        $deltas = 0;
+
+        (new AzureOpenAIProvider)->withTurnBudget(microtime(true) + 30, function () use (&$checks): void {
+            $checks++;
+        })->chatStream([], [], function () use (&$deltas): void {
+            $deltas++;
+        });
+
+        $this->assertSame(401, $deltas);
+        // Before the request, after the headers and at the end of the stream.
+        $this->assertLessThanOrEqual(4, $checks);
+    }
+
+    public function test_revocation_mid_stream_is_seen_within_the_interval_and_stops_the_deltas(): void
+    {
+        $frames = '';
+        for ($i = 0; $i < 20; $i++) {
+            $frames .= 'data: '.json_encode(['choices' => [['delta' => ['content' => 'f'.$i]]]])."\n";
+        }
+        $reads = 0;
+        $revoked = false;
+        $body = $this->trackedStream($frames."data: [DONE]\n", function () use (&$reads, &$revoked): void {
+            $reads++;
+            $revoked = $revoked || $reads >= 2;
+            usleep(250000);
+        }, readSize: strlen('data: '.json_encode(['choices' => [['delta' => ['content' => 'f10']]]])."\n") - 1);
+        Http::fake(fn () => Http::response($body));
+        $deltas = [];
+        try {
+            (new AzureOpenAIProvider)->withTurnBudget(microtime(true) + 30, function () use (&$revoked): void {
+                if ($revoked) {
+                    throw new RuntimeException('Synthetic source revoked.');
+                }
+            })->chatStream([], [], function ($text) use (&$deltas): void {
+                $deltas[] = $text;
+            });
+            $this->fail('A revoked source must stop the stream.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('Synthetic source revoked.', $e->getMessage());
+        }
+        // Seen at the first check after the interval (~4 reads of 0.25 s), long before the end.
+        $this->assertLessThan(8, count($deltas));
+        $this->assertTrue($body->closed);
+    }
+
+    public function test_the_turn_check_always_runs_once_the_stream_has_ended(): void
+    {
+        $revoked = false;
+        $body = $this->trackedStream($this->sse('SYNTHETIC_FAST')."data: [DONE]\n\n");
+        $body->onEof = function () use (&$revoked): void {
+            $revoked = true;
+        };
+        Http::fake(fn () => Http::response($body));
+        $checks = 0;
+        try {
+            (new AzureOpenAIProvider)->withTurnBudget(microtime(true) + 30, function () use (&$revoked, &$checks): void {
+                $checks++;
+                if ($revoked) {
+                    throw new RuntimeException('Synthetic source revoked.');
+                }
+            })->chatStream([], [], static fn () => null);
+            $this->fail('The end-of-stream check must run before the result is returned.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('Synthetic source revoked.', $e->getMessage());
+        }
+        $this->assertTrue($body->closed);
+    }
+
     private function invoke(AzureOpenAIProvider $provider, string $mode): void
     {
         $result = $mode === 'streaming' ? $provider->chatStream([], [], static fn () => null) : $provider->chat([]);
@@ -212,26 +294,31 @@ class MidaTurnTransportBudgetTest extends TestCase
         return 'data: '.json_encode(['choices' => [['delta' => ['content' => $text], 'finish_reason' => 'stop']]])."\n\n";
     }
 
-    private function trackedStream(string $contents, ?Closure $afterRead = null): StreamInterface
+    private function trackedStream(string $contents, ?Closure $afterRead = null, ?int $readSize = null): StreamInterface
     {
         $resource = fopen('php://temp', 'w+');
         fwrite($resource, $contents);
         rewind($resource);
 
-        return new class($resource, $afterRead) extends Stream
+        return new class($resource, $afterRead, $readSize) extends Stream
         {
             public bool $closed = false;
 
-            public function __construct($resource, private ?Closure $afterRead)
+            public ?Closure $onEof = null;
+
+            public function __construct($resource, private ?Closure $afterRead, private ?int $readSize)
             {
                 parent::__construct($resource);
             }
 
             public function read($length): string
             {
-                $text = parent::read($length);
+                $text = parent::read($this->readSize === null ? $length : min($length, $this->readSize));
                 if ($this->afterRead !== null) {
                     ($this->afterRead)();
+                }
+                if ($this->onEof !== null && $this->eof()) {
+                    ($this->onEof)();
                 }
 
                 return $text;

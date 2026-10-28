@@ -92,6 +92,20 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     private ?Closure $assertTurnActive = null;
 
     /**
+     * The turn callback revalidates the caller's sources (Mida: locks plus every
+     * tool receipt, a manual receipt hashes the whole manual). Run per SSE line
+     * and per curl progress tick it throttled the stream to ~15 tok/s (FON-02,
+     * 28/10). It now runs at most once per interval while a call is in flight,
+     * and always before the request, after the headers and at the end of the
+     * stream, before its result is used. The deadline is checked every time.
+     * Deltas in between stay gated by the caller (MidaChatService emits live
+     * text only through emitValidated, and buffers it once receipts exist).
+     */
+    public const TURN_CHECK_INTERVAL_SECONDS = 1.0;
+
+    private ?float $turnCheckedAt = null;
+
+    /**
      * Response headers that carry the provider's request id (Fireworks:
      * x-request-id; Azure: apim-request-id / x-ms-request-id). Only the value
      * of these is logged, never any other header.
@@ -435,7 +449,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         $waited = 0.0;
         $sendStarted = microtime(true);
         while (true) {
-            $this->assertActive();
+            $this->assertActive(force: true);
             $requestStartedAt = microtime(true);
             $this->beginAttempt($streaming);
             try {
@@ -478,7 +492,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                 throw new RuntimeException(self::UNREACHABLE_MESSAGE);
             }
             try {
-                $this->assertActive();
+                $this->assertActive(force: true);
             } catch (\Throwable $e) {
                 $response->toPsrResponse()->getBody()->close();
                 throw $e;
@@ -560,13 +574,19 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         return $remaining;
     }
 
-    private function assertActive(): void
+    private function assertActive(bool $force = false): void
     {
         if ($this->turnDeadline === null) {
             return;
         }
         $this->remainingSeconds();
-        ($this->assertTurnActive)();
+        $now = microtime(true);
+        if ($force || $this->turnCheckedAt === null || $now - $this->turnCheckedAt >= self::TURN_CHECK_INTERVAL_SECONDS) {
+            // Stamped before the call: a callback that throws is checked again next time.
+            $this->turnCheckedAt = null;
+            ($this->assertTurnActive)();
+            $this->turnCheckedAt = microtime(true);
+        }
         $this->remainingSeconds();
     }
 
@@ -582,8 +602,9 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
         }
         // A client disconnect or source revocation must also stop a retry wait.
+        // Idle time: every slice checks (the throttle is for frames).
         while ($seconds > 0) {
-            $this->assertActive();
+            $this->assertActive(force: true);
             $slice = min(0.1, $seconds);
             ($this->sleeper)($slice);
             $seconds -= $slice;
@@ -936,6 +957,9 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             }
         }
 
+        // The whole stream was read under throttled checks: validate once more
+        // before anything assembled from it is returned.
+        $this->assertActive(force: true);
         if (! $done && ! $finished) {
             throw new MidaProviderException(self::TRUNCATED_STREAM_MESSAGE, 502);
         }
