@@ -38,24 +38,29 @@ class FineOcrTempSweepTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach ([$this->base, $this->outside] as $root) {
-            foreach (glob($root.'/*', GLOB_ONLYDIR) ?: [] as $dir) {
-                if (is_link($dir)) {
-                    unlink($dir);
-
-                    continue;
-                }
-                foreach (glob($dir.'/{,.}[!.]*', GLOB_BRACE) ?: [] as $file) {
-                    @unlink($file);
-                }
-                @rmdir($dir);
-            }
-            foreach (glob($root.'/{,.}[!.]*', GLOB_BRACE) ?: [] as $file) {
-                @unlink($file);
-            }
-            @rmdir($root);
-        }
+        self::remove($this->base);
+        self::remove($this->outside);
         parent::tearDown();
+    }
+
+    /** Recursive delete that never follows a symlink. */
+    private static function remove(string $path): void
+    {
+        if (is_link($path) || is_file($path)) {
+            @unlink($path);
+
+            return;
+        }
+        foreach (glob($path.'/{,.}[!.]*', GLOB_BRACE) ?: [] as $entry) {
+            self::remove($entry);
+        }
+        @rmdir($path);
+    }
+
+    /** Where the OCR works: <base>/lf-ocr. */
+    private function work(): string
+    {
+        return FineOcr::tmpDir();
     }
 
     private function dir(string $root, string $name, int $ageSeconds): string
@@ -71,10 +76,12 @@ class FineOcrTempSweepTest extends TestCase
 
     public function test_the_command_removes_only_stale_ocr_and_vision_directories(): void
     {
-        $staleOcr = $this->dir($this->base, 'fine_ocrrun_stale', 2 * 3600);
-        $staleVision = $this->dir($this->base, 'fine_vision_stale', 2 * 3600);
-        $fresh = $this->dir($this->base, 'fine_vision_fresh', 60);
-        $unrelated = $this->dir($this->base, 'something_else', 5 * 3600);
+        $staleOcr = $this->dir($this->work(), 'fine_ocrrun_stale', 2 * 3600);
+        $staleVision = $this->dir($this->work(), 'fine_vision_stale', 2 * 3600);
+        $fresh = $this->dir($this->work(), 'fine_vision_fresh', 60);
+        $unrelated = $this->dir($this->work(), 'something_else', 5 * 3600);
+        // The base itself (FINE_OCR_TMP_DIR, possibly a shared /tmp) is not ours to sweep.
+        $besideWork = $this->dir($this->base, 'fine_vision_not_ours', 5 * 3600);
 
         $this->artisan('fine:sweep-ocr-temp')
             ->expectsOutputToContain('Removed 2 stale OCR temp')
@@ -84,18 +91,19 @@ class FineOcrTempSweepTest extends TestCase
         $this->assertDirectoryDoesNotExist($staleVision);
         $this->assertDirectoryExists($fresh, 'a run still in progress keeps its pages');
         $this->assertDirectoryExists($unrelated);
+        $this->assertDirectoryExists($besideWork, 'the sweep scans exactly <base>/lf-ocr');
     }
 
     public function test_a_symlinked_entry_is_skipped_and_its_target_is_never_deleted(): void
     {
         $target = $this->dir($this->outside, 'fine_vision_target', 3 * 3600);
-        symlink($target, $this->base.'/fine_vision_link');
+        symlink($target, $this->work().'/fine_vision_link');
         touch($target, time() - 3 * 3600);
 
         $this->assertSame(0, FineOcr::sweepStale());
 
-        $this->assertFileExists($target.'/page-1.png', 'nothing outside the OCR base is deleted');
-        $this->assertTrue(is_link($this->base.'/fine_vision_link'));
+        $this->assertFileExists($target.'/page-1.png', 'nothing outside the OCR work dir is deleted');
+        $this->assertTrue(is_link($this->work().'/fine_vision_link'));
     }
 
     public function test_the_default_directory_is_on_the_storage_volume_and_created_owner_only(): void
@@ -108,13 +116,14 @@ class FineOcrTempSweepTest extends TestCase
             $old === false ? putenv('FINE_OCR_TMP_DIR') : putenv('FINE_OCR_TMP_DIR='.$old);
         }
         $this->assertSame(storage_path('app/ocr-tmp'), $fine['ocr_tmp_dir']);
-        $this->assertStringStartsWith(storage_path().'/', $fine['ocr_tmp_dir']);
+        config(['services.fine.ocr_tmp_dir' => '']);
+        $this->assertSame(storage_path('app/ocr-tmp/lf-ocr'), FineOcr::tmpDir(), 'the default resolves under storage_path()');
 
-        // A configured directory that does not exist yet is created 0700.
+        // A configured base that does not exist yet is created, with our 0700 lf-ocr in it.
         $nested = $this->base.'/created';
         config(['services.fine.ocr_tmp_dir' => $nested]);
-        $this->assertSame($nested, FineOcr::tmpDir());
-        $this->assertSame('700', substr(sprintf('%o', fileperms($nested)), -3));
+        $this->assertSame($nested.'/lf-ocr', FineOcr::tmpDir());
+        $this->assertSame('700', substr(sprintf('%o', fileperms($nested.'/lf-ocr')), -3));
     }
 
     public function test_the_cc_extraction_writes_where_the_sweep_looks(): void
@@ -150,7 +159,8 @@ class FineOcrTempSweepTest extends TestCase
         $chosen = trim((string) file_get_contents($record));
         $this->assertSame(FineOcr::tmpDir(), dirname($chosen), 'CC OCR and the sweep resolve to the same directory');
         $this->assertMatchesRegularExpression('#/fine_vision_[0-9a-f]+$#', $chosen);
-        $this->assertSame([], glob($this->base.'/fine_vision_*') ?: [], 'and the run cleaned up after itself');
+        $this->assertSame($this->base.'/lf-ocr', FineOcr::tmpDir());
+        $this->assertSame([], glob($this->work().'/fine_vision_*') ?: [], 'and the run cleaned up after itself');
     }
 
     public function test_the_sweep_is_scheduled_hourly_without_overlapping(): void

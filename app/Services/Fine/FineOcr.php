@@ -428,32 +428,64 @@ class FineOcr
      * other. Created 0700 by the process user (www-data in both containers);
      * storage/app is never web-served.
      *
-     * Refuses (logs, then throws) when the directory cannot be created or is
-     * not a writable, owner-only (0700) directory: no page file is ever written
-     * to the system temp dir instead, where the sweep cannot reach it. Callers
-     * treat that as the OCR being unavailable.
+     * Whatever the base is (FINE_OCR_TMP_DIR may be a shared /tmp or any 0755
+     * folder), the OCR works only in `<base>/lf-ocr`: a directory this process
+     * user creates and owns, kept at 0700. It is refused (logged, then thrown)
+     * when it cannot be created, is a symlink or not a real directory, belongs
+     * to another uid, cannot be made 0700 or is not writable. Never a fallback
+     * to the system temp dir, where the sweep cannot reach it: callers treat the
+     * refusal as the OCR being unavailable.
      *
      * @throws RuntimeException
      */
     public static function tmpDir(): string
     {
-        $dir = rtrim(trim((string) config('services.fine.ocr_tmp_dir', '')), '/');
-        if ($dir === '') {
-            $dir = storage_path('app/ocr-tmp');
+        $base = rtrim(trim((string) config('services.fine.ocr_tmp_dir', '')), '/');
+        if ($base === '') {
+            $base = storage_path('app/ocr-tmp');
         }
-        if (! is_dir($dir) && ! @mkdir($dir, 0700, true) && ! is_dir($dir)) {
-            Log::error('FINE OCR: the OCR temp dir could not be created; OCR refused');
-
-            throw new RuntimeException('OCR temp dir unavailable');
+        if (! is_dir($base) && ! @mkdir($base, 0700, true) && ! is_dir($base)) {
+            self::refuseTmpDir('the OCR temp base could not be created');
         }
-        $mode = @fileperms($dir);
-        if (! is_writable($dir) || $mode === false || ($mode & 0077) !== 0) {
-            Log::error('FINE OCR: the OCR temp dir is not a writable owner-only (0700) directory; OCR refused');
 
-            throw new RuntimeException('OCR temp dir unavailable');
+        $dir = $base.'/'.self::WORK_DIR;
+        // mkdir never follows a symlink in the last component: an existing link
+        // makes it fail, and the lstat below rejects it either way.
+        if (! is_link($dir) && ! is_dir($dir)) {
+            @mkdir($dir, 0700);
+        }
+        clearstatcache(true, $dir);
+        $stat = @lstat($dir);
+        if ($stat === false || ($stat['mode'] & 0170000) !== 0040000) {
+            self::refuseTmpDir('the OCR work dir is missing, a symlink or not a directory');
+        }
+        $uid = function_exists('posix_geteuid') ? posix_geteuid() : null;
+        if ($uid === null || $stat['uid'] !== $uid) {
+            self::refuseTmpDir('the OCR work dir is not owned by this process user');
+        }
+        if (($stat['mode'] & 0777) !== 0700) {
+            @chmod($dir, 0700);
+            clearstatcache(true, $dir);
+            $mode = @fileperms($dir);
+            if ($mode === false || ($mode & 0777) !== 0700) {
+                self::refuseTmpDir('the OCR work dir could not be made 0700');
+            }
+        }
+        if (! is_writable($dir)) {
+            self::refuseTmpDir('the OCR work dir is not writable');
         }
 
         return $dir;
+    }
+
+    /** The subfolder of the configured base the OCR owns. */
+    private const WORK_DIR = 'lf-ocr';
+
+    private static function refuseTmpDir(string $why): never
+    {
+        Log::error('FINE OCR: '.$why.'; OCR refused');
+
+        throw new RuntimeException('OCR temp dir unavailable');
     }
 
     private static function tmpBase(): string

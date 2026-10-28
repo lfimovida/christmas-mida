@@ -560,20 +560,24 @@ class CitizenCardOcrTest extends TestCase
         file_put_contents($root.'/pdfinfo', "#!/bin/sh\ntouch ".escapeshellarg($marker)."\necho 'Pages: 1'\n");
         chmod($root.'/pdfinfo', 0700);
         file_put_contents($root.'/a-file', 'x');
-        $open = $root.'/group-readable';
-        mkdir($open, 0700);
-        chmod($open, 0755);
+        // A base whose lf-ocr is a symlink to somewhere else.
+        $linked = $root.'/linked';
+        $target = $root.'/target';
+        mkdir($linked, 0755);
+        mkdir($target, 0700);
+        symlink($target, $linked.'/lf-ocr');
         config(['services.fine.pdfinfo_bin' => $root.'/pdfinfo']);
         $snapshot = fn () => array_merge(
             glob(sys_get_temp_dir().'/fine_{ocrrun,vision}_*', GLOB_BRACE) ?: [],
             glob(storage_path('app/ocr-tmp').'/*') ?: [],
-            glob($open.'/*') ?: [],
+            glob($linked.'/*') ?: [],
+            glob($target.'/*') ?: [],
         );
         $before = $snapshot();
 
         try {
-            // Cannot be created (a file is in the way), and exists but is not 0700.
-            foreach ([$root.'/a-file/ocr-tmp', $open] as $dir) {
+            // Cannot be created (a file is in the way); lf-ocr is a symlink.
+            foreach ([$root.'/a-file/ocr-tmp', $linked] as $dir) {
                 config(['services.fine.ocr_tmp_dir' => $dir]);
                 $response = $this->extract($this->user(), $proposal, $holder, $document);
                 $response->assertStatus(503)->assertJsonMissingPath('suggestions');
@@ -586,7 +590,9 @@ class CitizenCardOcrTest extends TestCase
             foreach ([$marker, $root.'/pdfinfo', $root.'/a-file'] as $file) {
                 @unlink($file);
             }
-            @rmdir($open);
+            @unlink($linked.'/lf-ocr');
+            @rmdir($linked);
+            @rmdir($target);
             @rmdir($root);
         }
     }
