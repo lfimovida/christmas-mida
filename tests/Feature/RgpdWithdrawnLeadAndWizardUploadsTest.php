@@ -151,7 +151,10 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
     {
         $agent = $this->user('RealEstateAgent');
         $inquiry = $this->realEstateLeadOnProcess('Recusado RGPD', $agent);
-        $inquiry->forceFill(['name' => 'Rita Prazo', 'email' => 'rita@example.test', 'phone' => '+351913000111'])->save();
+        $intact = ['name' => 'Rita Prazo', 'email' => 'rita@example.test', 'phone' => '+351913000111'];
+        $inquiry->forceFill($intact)->save();
+        // Never purged: the linked lead keeps its data too.
+        Lead::where('real_estate_lead_id', $inquiry->id)->firstOrFail()->forceFill($intact)->save();
 
         $res = $this->actingAs($agent)
             ->putJson(route('real-estate-agent.leads.update', $inquiry->id), $this->realEstatePayload())
