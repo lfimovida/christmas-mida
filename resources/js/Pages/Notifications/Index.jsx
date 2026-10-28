@@ -523,10 +523,12 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 // the hash on a redirect, and the page opened on «Resumo».
                 // «GC <id>» is the label the service writes when there is no
                 // number, not a detail key: that case keeps the id entry.
+                // The id goes along so a number reused after the process was
+                // deleted is refused (404) instead of opening another process.
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 const number = String(data.proposal_number || '');
                 if (number && !number.startsWith('GC ')) {
-                    router.visit(route('process.detail', { processId: number }) + '#conversa-whatsapp');
+                    router.visit(route('process.detail', { processId: number, ...(processId ? { id: processId } : {}) }) + '#conversa-whatsapp');
                 } else if (processId) {
                     router.visit(route('process.detail.by-id', { id: processId }) + '#conversa-whatsapp');
                 } else {
