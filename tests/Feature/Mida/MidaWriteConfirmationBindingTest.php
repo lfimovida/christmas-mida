@@ -446,10 +446,12 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $service->send($chat, $user, 'Sobe a prioridade.');
         $service->send($chat->fresh(), $user, 'Não, deixa estar.');
         $service->send($chat->fresh(), $user, 'Afinal, sobe a prioridade.');
-        $answer = $service->send($chat->fresh(), $user, 'sim, confirma '.$this->ref($chat));
+        $reference = $this->ref($chat);
+        $answer = $service->send($chat->fresh(), $user, 'sim, confirma '.$reference);
 
         $this->assertSame('alta', $proposal->fresh()->priority);
-        $this->assertSame('ALTERADO', $answer->fresh()->content);
+        // The server's own record of the write (B1), then what the model said.
+        $this->assertSame('Ação '.$reference.' executada: Alterar a prioridade do processo.'."\n\nALTERADO", $answer->fresh()->content);
     }
 
     /** Review r2 HIGH-1: a bare «sim» only answers the immediately previous answer's actions. */
