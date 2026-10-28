@@ -120,6 +120,19 @@ scheduler/cron and a shared lock-capable cache when multiple servers are used.
 The current main also documents hosts where commands need direct cron entries;
 this feature does not install or change server cron.
 
+The detector exits `0` when all enabled sources were processed, including valid
+observations that match current values, previously recorded observations and a
+valid DRE collection without relevant fiscal news. It reports `Sem novas propostas.`
+when that successful run creates no proposals; disabled sources are not failures.
+BPstat requests the latest observations, so an empty/malformed dataset or an
+unusable latest value is an incomplete collection, not evidence of no change.
+Incomplete collections exit `1`: the console identifies failed sources and
+distinguishes partial collection from no source being processed in full. A source
+counts as processed only after its observations and consumers finish successfully.
+The summary counts fully processed sources and newly created proposals. Other
+sources still run and committed proposals remain available for human review;
+neither success nor failure applies financial values.
+
 Apply `2026_09_28_120000_create_dynamic_financial_settings_tables.php` in the target
 local validation environment before using the feature. Its two new tables use
 InnoDB and logical references, with no foreign keys. The service fails closed
