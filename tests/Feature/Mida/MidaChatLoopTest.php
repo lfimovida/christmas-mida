@@ -615,6 +615,54 @@ class MidaChatLoopTest extends TestCase
         $this->assertStringContainsString('Não consegui gerar uma resposta', (string) $reply->content);
     }
 
+    /**
+     * MidaChatService turn telemetry: one «Mida model call» line per model call
+     * with the serialized prompt size, and one «Mida turn telemetry» line with
+     * the iterations and each tool's name, duration and result size. No
+     * content: not the question, not the tool result, not the answer.
+     */
+    public function test_mida_chat_service_logs_turn_telemetry_without_content(): void
+    {
+        $logged = [];
+        \Illuminate\Support\Facades\Log::spy();
+        foreach (['debug', 'info', 'notice', 'warning', 'error', 'critical'] as $level) {
+            \Illuminate\Support\Facades\Log::shouldReceive($level)->andReturnUsing(function ($message, $context = []) use (&$logged) {
+                $logged[] = ['message' => $message, 'context' => $context];
+            });
+        }
+        $this->provider->willCallTool('get_current_user')->willAnswer('ANSWER_MARKER_7731');
+        $conversation = $this->conversation();
+
+        $this->service()->send($conversation, $this->user(), 'quem sou eu? QUESTION_MARKER_7731');
+
+        $of = fn (string $message) => array_values(array_map(fn ($l) => $l['context'], array_filter($logged, fn ($l) => $l['message'] === $message)));
+        $calls = $of('Mida model call');
+        $this->assertCount(2, $calls);
+        $this->assertSame([1, 2], array_column($calls, 'call'));
+        $this->assertGreaterThan($calls[0]['messages_bytes'], $calls[1]['messages_bytes'], 'The tool result grows the prompt.');
+        $this->assertSame($conversation->id, $calls[0]['conversation_id']);
+
+        $turns = $of('Mida turn telemetry');
+        $this->assertCount(1, $turns);
+        $turn = $turns[0];
+        $this->assertSame($conversation->id, $turn['conversation_id']);
+        $this->assertSame('ok', $turn['outcome']);
+        $this->assertSame(2, $turn['iterations']);
+        $this->assertSame(2, $turn['model_calls']);
+        $this->assertSame(array_column($calls, 'messages_bytes'), array_column($turn['model_calls_detail'], 'messages_bytes'));
+        $this->assertIsInt($turn['model_calls_detail'][0]['duration_ms']);
+        $this->assertCount(1, $turn['tool_calls']);
+        $this->assertSame('get_current_user', $turn['tool_calls'][0]['name']);
+        $this->assertIsInt($turn['tool_calls'][0]['duration_ms']);
+        $this->assertGreaterThan(0, $turn['tool_calls'][0]['result_bytes']);
+        $this->assertTrue($turn['tool_calls'][0]['ok']);
+
+        $all = json_encode($logged, JSON_UNESCAPED_UNICODE);
+        foreach (['QUESTION_MARKER_7731', 'ANSWER_MARKER_7731', 'Ana Ferreira'] as $marker) {
+            $this->assertStringNotContainsString($marker, $all);
+        }
+    }
+
     public function test_the_turn_is_persisted_for_audit(): void
     {
         $conversation = $this->conversation();

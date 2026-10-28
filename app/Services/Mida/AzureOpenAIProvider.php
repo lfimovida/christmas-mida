@@ -88,6 +88,43 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     /** @var Closure(): void|null */
     private ?Closure $assertTurnActive = null;
 
+    /**
+     * Response headers that carry the provider's request id (Fireworks:
+     * x-request-id; Azure: apim-request-id / x-ms-request-id). Only the value
+     * of these is logged, never any other header.
+     */
+    public const REQUEST_ID_HEADERS = ['x-request-id', 'apim-request-id', 'x-ms-request-id'];
+
+    /** Server-side timing/accounting headers worth logging (Fireworks), header => log field. */
+    private const SERVER_HEADERS = [
+        'fireworks-server-time-to-first-token' => 'server_ttft_s',
+        'fireworks-backend-server-time-to-first-token' => 'backend_ttft_s',
+        'fireworks-prompt-tokens' => 'server_prompt_tokens',
+        'x-ratelimit-over-limit' => 'over_limit',
+    ];
+
+    /*
+     * Telemetry of the call in flight («Mida provider call», one line per
+     * HTTP attempt): timings, sizes and counters only — never prompt text,
+     * tool arguments, results or answers. $phase is where the call is, so a
+     * call cut by the turn deadline says whether it was waiting for headers,
+     * for the first token, mid-stream or in a 429 wait.
+     */
+
+    /** @var array<string, mixed> */
+    private array $attempt = [];
+
+    private int $callAttempts = 0;
+
+    private int $callRateLimited = 0;
+
+    private float $callWaited = 0.0;
+
+    private string $phase = 'idle';
+
+    /** @var array<string, mixed> */
+    private array $lastCall = [];
+
     public function setDeadline(?float $deadline): void
     {
         $this->deadline = $deadline !== null && is_finite($deadline) ? $deadline : null;
@@ -192,9 +229,30 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     public function chat(#[SensitiveParameter] array $messages, #[SensitiveParameter] array $tools = []): array
 
     {
-        $response = $this->send($this->payload($messages, $tools), streaming: false);
+        $this->beginCall();
+        try {
+            $response = $this->send($this->payload($messages, $tools), streaming: false);
+            $json = $response->json();
+            $result = $this->parse($json);
+            $this->noteUsage(is_array($json) ? $json : [], $result['finish_reason'], count($result['tool_calls']));
+            $this->logAttempt('ok');
 
-        return $this->parse($response->json());
+            return $result;
+        } catch (\Throwable $e) {
+            $this->logAttempt('failed', $e);
+            throw $e;
+        }
+    }
+
+    /**
+     * Telemetry of the last call (no content): what MidaFallbackProvider puts
+     * on «Mida provider answered/failed».
+     *
+     * @return array<string, mixed>
+     */
+    public function lastCallTelemetry(): array
+    {
+        return $this->lastCall;
     }
 
     /**
@@ -220,16 +278,140 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         $payload['stream'] = true;
         $payload['stream_options'] = ['include_usage' => true];
 
-        $response = $this->send($payload, streaming: true);
-
-        $body = $response->toPsrResponse()->getBody();
+        $this->beginCall();
         try {
-            return $this->consume($body, $onDelta);
-        } finally {
-            // In particular, close immediately when privacy validation rejects
-            // an emission, rather than leaving Azure generating an unused turn.
-            $body->close();
+            $response = $this->send($payload, streaming: true);
+
+            $body = $response->toPsrResponse()->getBody();
+            try {
+                $result = $this->consume($body, $onDelta);
+            } finally {
+                // In particular, close immediately when privacy validation rejects
+                // an emission, rather than leaving Azure generating an unused turn.
+                $body->close();
+            }
+            $this->logAttempt('ok');
+
+            return $result;
+        } catch (\Throwable $e) {
+            $this->logAttempt('failed', $e);
+            throw $e;
         }
+    }
+
+    // ------------------------------------------------------------ telemetry --
+
+    private function beginCall(): void
+    {
+        $this->attempt = [];
+        $this->callAttempts = 0;
+        $this->callRateLimited = 0;
+        $this->callWaited = 0.0;
+        $this->phase = 'before_request';
+        $this->lastCall = [];
+    }
+
+    private function beginAttempt(bool $streaming): void
+    {
+        $this->callAttempts++;
+        $this->attempt = ['attempt' => $this->callAttempts, 'streaming' => $streaming, 'started_at' => microtime(true)];
+        $this->phase = 'before_request';
+    }
+
+    /** Status, request id and server timing headers of the attempt; names fixed, values bounded. */
+    private function noteHeaders(Response $response): void
+    {
+        $this->attempt['headers_at'] ??= microtime(true);
+        $this->attempt['status'] = $response->status();
+        foreach (self::REQUEST_ID_HEADERS as $name) {
+            $value = (string) $response->header($name);
+            if ($value !== '') {
+                $this->attempt['request_id'] = substr((string) preg_replace('/[^A-Za-z0-9._:-]/', '', $value), 0, 128);
+                $this->attempt['request_id_header'] = $name;
+                break;
+            }
+        }
+        foreach (self::SERVER_HEADERS as $name => $field) {
+            $value = trim((string) $response->header($name));
+            if ($value !== '') {
+                $this->attempt[$field] = is_numeric($value) ? $value + 0 : substr((string) preg_replace('/[^a-z]/', '', strtolower($value)), 0, 8);
+            }
+        }
+        // Transfer timings Guzzle collected (curl: DNS/connect/TLS/first byte).
+        foreach ((array) $response->handlerStats() as $key => $value) {
+            if (in_array($key, ['namelookup_time', 'connect_time', 'appconnect_time', 'starttransfer_time', 'total_time'], true) && is_numeric($value)) {
+                $this->attempt['curl_'.$key.'_ms'] = (int) round($value * 1000);
+            }
+        }
+        $this->phase = $this->attempt['streaming'] ? 'first_token' : 'body';
+    }
+
+    /** Token usage (incl. reasoning and cached tokens when the provider reports them) and finish reason. */
+    private function noteUsage(#[SensitiveParameter] array $body, ?string $finishReason, int $toolCalls): void
+    {
+        $usage = is_array($body['usage'] ?? null) ? $body['usage'] : [];
+        $fields = [
+            'prompt_tokens' => $usage['prompt_tokens'] ?? null,
+            'completion_tokens' => $usage['completion_tokens'] ?? null,
+            'reasoning_tokens' => $usage['completion_tokens_details']['reasoning_tokens'] ?? null,
+            'cached_tokens' => $usage['prompt_tokens_details']['cached_tokens'] ?? $usage['cached_tokens'] ?? null,
+        ];
+        foreach ($fields as $field => $value) {
+            if (is_numeric($value)) {
+                $this->attempt[$field] = (int) $value;
+            }
+        }
+        $this->attempt['finish_reason'] = substr((string) preg_replace('/[^a-z_]/', '', (string) $finishReason), 0, 32);
+        $this->attempt['tool_call_count'] = $toolCalls;
+    }
+
+    /** @return array<string, mixed> */
+    private function attemptContext(string $outcome, ?\Throwable $e): array
+    {
+        $a = $this->attempt;
+        $start = $a['started_at'] ?? null;
+        $ms = static fn ($at) => is_float($at) && is_float($start) ? (int) round(($at - $start) * 1000) : null;
+
+        $context = [
+            'attempt' => $a['attempt'] ?? $this->callAttempts,
+            'streaming' => $a['streaming'] ?? null,
+            'outcome' => $outcome,
+            'status' => $a['status'] ?? null,
+            'timeout_s' => $a['timeout_s'] ?? null,
+            'headers_ms' => $ms($a['headers_at'] ?? null),
+            'first_frame_ms' => $ms($a['first_frame_at'] ?? null),
+            'first_reasoning_ms' => $ms($a['first_reasoning_at'] ?? null),
+            'first_content_ms' => $ms($a['first_content_at'] ?? null),
+            'first_tool_call_ms' => $ms($a['first_tool_call_at'] ?? null),
+            'end_ms' => $ms(microtime(true)),
+        ];
+        foreach (['frames', 'reads', 'bytes', 'max_read_gap_ms', 'content_chars', 'reasoning_chars', 'tool_call_count',
+            'prompt_tokens', 'completion_tokens', 'reasoning_tokens', 'cached_tokens', 'finish_reason',
+            'request_id', 'request_id_header', 'server_ttft_s', 'backend_ttft_s', 'server_prompt_tokens', 'over_limit', 'wait_s',
+            'curl_namelookup_time_ms', 'curl_connect_time_ms', 'curl_appconnect_time_ms', 'curl_starttransfer_time_ms', 'curl_total_time_ms'] as $field) {
+            $context[$field] = $a[$field] ?? null;
+        }
+        $context = array_filter($context, static fn ($v) => $v !== null);
+        // Logged every time, with or without a 429 budget.
+        $context['rate_limited'] = $this->callRateLimited;
+        $context['rate_limit_waited_s'] = round($this->callWaited, 1);
+        if ($e !== null) {
+            $context['phase'] = $this->phase;
+            $context['exception'] = $e::class;
+            if ($e instanceof MidaProviderException) {
+                $context['error_status'] = $e->status;
+            }
+            $context['deadline_hit'] = $this->turnDeadline !== null && microtime(true) >= $this->turnDeadline;
+        }
+
+        return $context;
+    }
+
+    private function logAttempt(string $outcome, ?\Throwable $e = null): void
+    {
+        $context = $this->attemptContext($outcome, $e);
+        $this->lastCall = $context + ['attempts' => $this->callAttempts];
+        Log::info('Mida provider call', ['provider' => $this->name(), 'model' => $this->model()] + $context);
     }
 
     // ------------------------------------------------------------ internals --
@@ -252,11 +434,16 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         while (true) {
             $this->assertActive();
             $requestStartedAt = microtime(true);
+            $this->beginAttempt($streaming);
             try {
                 $request = Http::withHeaders($this->headers());
                 if ($streaming) {
                     $request = $request->withOptions(['stream' => true]);
                 }
+                // Observation only: when the response headers arrived.
+                $request = $request->withOptions(['on_headers' => function (): void {
+                    $this->attempt['headers_at'] ??= microtime(true);
+                }]);
                 $timeout = $this->timeoutSeconds($streaming, $sendStarted + $waited);
                 if ($this->turnDeadline !== null) {
                     $remaining = $this->remainingSeconds();
@@ -269,11 +456,15 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                         },
                     ]);
                 }
+                $this->attempt['timeout_s'] = $timeout;
+                $this->phase = 'headers';
                 $response = $request->timeout($timeout)->post($this->url(), $payload);
+                $this->noteHeaders($response);
             } catch (ConnectionException $e) {
                 Log::error('Mida '.$this->label().' connection failed', [
                     'exception' => $e::class,
                     'streaming' => $streaming,
+                    'phase' => $this->phase,
                     'latency_ms' => (int) round((microtime(true) - $requestStartedAt) * 1000),
                 ]);
                 // LF-1524 — o tempo limite foi o do prazo de quem chama, não a ligação.
@@ -298,6 +489,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                     'deployment' => $this->model(),
 
                 ]);
+                $this->logAttempt('format_rejected');
                 unset($payload['response_format']);
                 $this->responseFormatRejected[$formatKey] = true;
                 // Revisão L-3: o pedido recusado conta para o máximo de pedidos.
@@ -312,6 +504,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
 
             if ($response->status() === 429) {
                 $rateLimitedAttempts++;
+                $this->callRateLimited++;
                 if ($rateLimitedAttempts < $this->rateLimitMaxAttempts) {
                     $wait = $this->rateLimitWait($response, $rateLimitedAttempts, $waited);
                     // LF-1524 — a espera e o pedido a seguir têm de caber no prazo de quem chama.
@@ -334,8 +527,12 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                         if ($this->turnDeadline !== null) {
                             $response->toPsrResponse()->getBody()->close();
                         }
+                        $this->attempt['wait_s'] = round($wait, 1);
+                        $this->logAttempt('rate_limited');
+                        $this->phase = 'rate_limit_wait';
                         $this->wait($wait);
                         $waited += $wait;
+                        $this->callWaited = $waited;
 
                         continue;
                     }
@@ -612,6 +809,9 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         /** @var array<int, array{id: string, name: string, arguments: string}> $toolCalls */
         $toolCalls = [];
 
+        $this->attempt += ['frames' => 0, 'reads' => 0, 'bytes' => 0, 'max_read_gap_ms' => 0, 'content_chars' => 0, 'reasoning_chars' => 0];
+        $lastReadAt = $this->attempt['headers_at'] ?? microtime(true);
+
         while (! $body->eof()) {
             $this->assertActive();
             $chunk = $body->read(8192);
@@ -619,6 +819,12 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             if ($chunk === '') {
                 continue;
             }
+            // Read cadence: a large gap with many bytes per read is buffering.
+            $now = microtime(true);
+            $this->attempt['reads']++;
+            $this->attempt['bytes'] += strlen($chunk);
+            $this->attempt['max_read_gap_ms'] = max($this->attempt['max_read_gap_ms'], (int) round(($now - $lastReadAt) * 1000));
+            $lastReadAt = $now;
 
             $buffer .= $chunk;
 
@@ -638,6 +844,8 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                 if ($data === '' || $data === '[DONE]') {
                     continue;
                 }
+                $this->attempt['frames']++;
+                $this->attempt['first_frame_at'] ??= microtime(true);
 
                 $json = json_decode($data, true);
                 if (! is_array($json)) {
@@ -661,12 +869,28 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
 
                 $delta = $choice['delta'] ?? [];
 
+                // DeepSeek on Fireworks streams its hidden reasoning as
+                // reasoning_content: only its size is noted, it is not used.
+                $reasoning = $delta['reasoning_content'] ?? $delta['reasoning'] ?? null;
+                if (is_string($reasoning) && $reasoning !== '') {
+                    $this->attempt['first_reasoning_at'] ??= microtime(true);
+                    $this->attempt['reasoning_chars'] += mb_strlen($reasoning);
+                    $this->phase = 'stream';
+                }
+
                 $text = $delta['content'] ?? null;
                 if (is_string($text) && $text !== '') {
+                    $this->attempt['first_content_at'] ??= microtime(true);
+                    $this->attempt['content_chars'] += mb_strlen($text);
+                    $this->phase = 'stream';
                     $content .= $text;
                     $onDelta($text);
                 }
 
+                if (! empty($delta['tool_calls'])) {
+                    $this->attempt['first_tool_call_at'] ??= microtime(true);
+                    $this->phase = 'stream';
+                }
                 foreach ($delta['tool_calls'] ?? [] as $fragment) {
                     $index = (int) ($fragment['index'] ?? 0);
 
@@ -708,6 +932,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         if ($assembled !== [] && $finishReason !== 'tool_calls') {
             $finishReason = 'tool_calls';
         }
+        $this->noteUsage(['usage' => $usage], $finishReason, count($assembled));
 
         return [
             'content' => $content !== '' ? $content : null,

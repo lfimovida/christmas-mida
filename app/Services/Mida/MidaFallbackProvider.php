@@ -102,6 +102,14 @@ class MidaFallbackProvider implements MidaConfiguredProvider
                 $result = $call($leg);
             } catch (Throwable $e) {
                 if ($i === $last || ! self::isProviderFailure($e) || ! $mayFallBack()) {
+                    // Which phase the leg was in (headers, first token, mid-stream, 429 wait).
+                    Log::warning('Mida provider failed', [
+                        'provider' => $leg->name(),
+                        'model' => $leg->model(),
+                        'fallback' => $i > 0,
+                        'status' => $e instanceof MidaProviderException ? $e->status : null,
+                        'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
+                    ] + self::telemetry($leg));
                     throw $e;
                 }
                 $next = $this->legs[$i + 1];
@@ -112,7 +120,7 @@ class MidaFallbackProvider implements MidaConfiguredProvider
                     'to_model' => $next->model(),
                     'status' => $e instanceof MidaProviderException ? $e->status : null,
                     'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
-                ]);
+                ] + self::telemetry($leg));
 
                 continue;
             }
@@ -123,12 +131,23 @@ class MidaFallbackProvider implements MidaConfiguredProvider
                 'model' => $leg->model(),
                 'fallback' => $i > 0,
                 'latency_ms' => (int) round((microtime(true) - $startedAt) * 1000),
-            ]);
+            ] + self::telemetry($leg));
 
             return $result;
         }
 
         throw new RuntimeException('unreachable');
+    }
+
+    /**
+     * The leg's last-call telemetry (timings, tokens, 429s, request id; no
+     * content), for the answered/failed lines.
+     *
+     * @return array<string, mixed>
+     */
+    private static function telemetry(MidaConfiguredProvider $leg): array
+    {
+        return $leg instanceof AzureOpenAIProvider ? $leg->lastCallTelemetry() : [];
     }
 
     private static function isProviderFailure(Throwable $e): bool

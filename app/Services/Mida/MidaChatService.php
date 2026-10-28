@@ -9,6 +9,7 @@ use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\Contracts\MidaStreamingProvider;
 use App\Support\EmailSummaryFidelity;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -44,6 +45,15 @@ class MidaChatService
     private readonly MidaProvider $provider;
 
     /**
+     * Per-turn telemetry for «Mida turn telemetry»: model-call count and
+     * serialized prompt sizes, tool names, durations and result sizes. No
+     * content. Empty outside the tool loop (fixed answers log nothing).
+     *
+     * @var array<string, mixed>
+     */
+    private array $turnTelemetry = [];
+
+    /**
      * LF-100059 — the only consumer that follows MIDA_AI_PROVIDER (the bare
      * MidaProvider binding is Azure). A fake bound by a test is kept.
      */
@@ -65,7 +75,7 @@ class MidaChatService
      */
     public function send(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, array $client = []): MidaMessage
     {
-        return MidaPrivateQueries::run(fn () => $this->staleAware(fn () => $this->converse($conversation, $user, $userText, null, $client)));
+        return MidaPrivateQueries::run(fn () => $this->staleAware(fn () => $this->withTurnTelemetry((int) $conversation->id, fn () => $this->converse($conversation, $user, $userText, null, $client))));
     }
 
     /**
@@ -79,7 +89,43 @@ class MidaChatService
      */
     public function stream(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, callable $emit, array $client = []): MidaMessage
     {
-        return MidaPrivateQueries::run(fn () => $this->staleAware(fn () => $this->converse($conversation, $user, $userText, $emit, $client)));
+        return MidaPrivateQueries::run(fn () => $this->staleAware(fn () => $this->withTurnTelemetry((int) $conversation->id, fn () => $this->converse($conversation, $user, $userText, $emit, $client))));
+    }
+
+    /**
+     * One «Mida turn telemetry» line per turn that reached the model, whatever
+     * way it ends: iterations, model calls with their serialized message size
+     * and duration, and each tool call's name, duration and result size.
+     */
+    private function withTurnTelemetry(int $conversationId, callable $turn): MidaMessage
+    {
+        $this->turnTelemetry = [];
+        $error = null;
+        try {
+            return $turn();
+        } catch (Throwable $e) {
+            $error = $e;
+            throw $e;
+        } finally {
+            if ($this->turnTelemetry !== []) {
+                $t = $this->turnTelemetry;
+                $tools = $t['tool_calls'] ?? [];
+                Log::info('Mida turn telemetry', [
+                    'conversation_id' => $conversationId,
+                    'outcome' => $error === null ? 'ok' : 'failed',
+                    'exception' => $error === null ? null : $error::class,
+                    'elapsed_ms' => (int) round((microtime(true) - $t['started_at']) * 1000),
+                    'budget_s' => $t['budget_s'],
+                    'iterations' => $t['iterations'] ?? 0,
+                    'model_calls' => count($t['model_calls'] ?? []),
+                    'model_calls_detail' => $t['model_calls'] ?? [],
+                    'model_ms_total' => array_sum(array_column($t['model_calls'] ?? [], 'duration_ms')),
+                    'tool_calls' => $tools,
+                    'tool_ms_total' => array_sum(array_column($tools, 'duration_ms')),
+                ]);
+            }
+            $this->turnTelemetry = [];
+        }
     }
 
     /** A turn the server answers itself (no model, no sources). */
@@ -194,6 +240,8 @@ class MidaChatService
 
         $maxIterations = (int) config('services.mida.max_tool_iterations', 6);
         $deadline = microtime(true) + (int) config('services.mida.timeout_seconds', 90);
+        $this->turnTelemetry = ['started_at' => microtime(true), 'budget_s' => (int) config('services.mida.timeout_seconds', 90),
+            'iterations' => 0, 'model_calls' => [], 'tool_calls' => []];
 
         $totalTokens = 0;
         $final = null;
@@ -242,6 +290,7 @@ class MidaChatService
             if (microtime(true) > $deadline) {
                 throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
             }
+            $this->turnTelemetry['iterations'] = $i + 1;
 
             // Private/history-derived deltas wait for lifecycle validation.
             $validateContext();
@@ -323,8 +372,15 @@ class MidaChatService
                 if (! in_array($tc['name'], self::TRUSTED_TOOLS, true)) {
                     $untrustedTool = true;
                 }
+                $toolStartedAt = microtime(true);
                 $result = ($memoryVersions !== [] || $requiredVersions !== []) && in_array($tc['name'], ['remember', 'forget'], true)
                     ? $store->memoryTool($memoryVersions, $user, $runTool, $requiredVersions) : $runTool();
+                $this->turnTelemetry['tool_calls'][] = [
+                    'name' => MidaToolRegistry::isKnownTool($tc['name']) ? $tc['name'] : 'unknown',
+                    'duration_ms' => (int) round((microtime(true) - $toolStartedAt) * 1000),
+                    'result_bytes' => strlen((string) ($result['content'] ?? '')),
+                    'ok' => (bool) ($result['ok'] ?? false),
+                ];
                 if (! empty($result['superseded_action_ids'])) {
                     // Our own confirmed write made these sibling previews stale;
                     // they can no longer be confirmed, and their receipts are
@@ -873,10 +929,27 @@ class MidaChatService
      */
     private function ask(#[\SensitiveParameter] array $messages, #[\SensitiveParameter] array $tools, ?callable $emit, #[\SensitiveParameter] User $user, #[\SensitiveParameter] MidaConversation $conversation, float $deadline, callable $validateContext): array
     {
+        $callStartedAt = microtime(true);
+        $callIndex = null;
         try {
             $this->assertTurnActive($deadline);
+            $messagesBytes = strlen(json_encode($messages, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+            if ($this->turnTelemetry !== []) {
+                $callIndex = count($this->turnTelemetry['model_calls']);
+                $this->turnTelemetry['model_calls'][] = ['messages_bytes' => $messagesBytes, 'messages' => count($messages), 'tools' => count($tools)];
+            }
+            Log::info('Mida model call', [
+                'conversation_id' => (int) $conversation->id,
+                'call' => ($callIndex ?? 0) + 1,
+                'messages_bytes' => $messagesBytes,
+                'messages' => count($messages),
+                'tools' => count($tools),
+                'streaming' => $emit !== null,
+                'turn_elapsed_ms' => isset($this->turnTelemetry['started_at']) ? (int) round((microtime(true) - $this->turnTelemetry['started_at']) * 1000) : null,
+                'seconds_left' => round($deadline - microtime(true), 1),
+            ]);
             // Fail closed instead of silently dropping sources from provenance.
-            if (strlen(json_encode($messages, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > 96000) {
+            if ($messagesBytes > 96000) {
                 throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
             }
             $provider = $this->provider instanceof MidaConfiguredProvider
@@ -924,6 +997,10 @@ class MidaChatService
                 throw new MidaProviderException(MidaProviderException::publicMessage($e->status), $e->status);
             }
             throw new MidaProviderException(MidaProviderException::publicFailure($e));
+        } finally {
+            if ($callIndex !== null && isset($this->turnTelemetry['model_calls'][$callIndex])) {
+                $this->turnTelemetry['model_calls'][$callIndex]['duration_ms'] = (int) round((microtime(true) - $callStartedAt) * 1000);
+            }
         }
     }
 
