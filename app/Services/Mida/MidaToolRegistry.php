@@ -85,49 +85,11 @@ class MidaToolRegistry
 
     private bool $staleRefused = false;
 
-    /** @var array<int, array{reference: string, tool: string}> action id => confirmed write of this turn that committed */
-    private array $committedWrites = [];
-
-    /** @var array<int, array{reference: string, tool: string}> action id => confirmed write of this turn that began */
-    private array $confirmingWrites = [];
-
     public function forTurn(#[\SensitiveParameter] ?string $userText, array $client = []): void
     {
         $this->turnText = $userText;
         $this->turnClient = $client;
         $this->staleRefused = false;
-        $this->committedWrites = [];
-        $this->confirmingWrites = [];
-    }
-
-    /**
-     * The confirmed writes of this turn that committed, in order. Recorded the
-     * moment the transaction commits, before any bookkeeping, so a turn that
-     * fails afterwards still knows the write happened (MidaChatService). A
-     * write that began but was not marked (an after-commit callback threw
-     * between the commit and the marker) is reconciled with the database: its
-     * consumed action row is the durable fact that it executed, since the
-     * consumption commits or rolls back with the write.
-     *
-     * @return list<array{reference: string, tool: string}>
-     */
-    public function committedWrites(): array
-    {
-        $unmarked = array_diff_key($this->confirmingWrites, $this->committedWrites);
-        if ($unmarked !== []) {
-            try {
-                $consumed = DB::table('mida_write_actions')->whereIn('id', array_keys($unmarked))
-                    ->whereNotNull('consumed_at')->pluck('id')->map(fn ($id) => (int) $id)->all();
-                foreach ($consumed as $id) {
-                    $this->committedWrites[$id] = $unmarked[$id];
-                }
-                ksort($this->committedWrites);
-            } catch (\Throwable) {
-                // The database is unreachable: the marked writes are all we know.
-            }
-        }
-
-        return array_values($this->committedWrites);
     }
 
     /** A confirmed write of this turn was refused because its record changed (MidaWriteGate::STALE). */
@@ -670,7 +632,6 @@ class MidaToolRegistry
         $leadIds = array_map('intval', json_decode((string) $action->lead_ids, true) ?: []);
 
         return app(MidaFragmentStore::class)->withWriteLocks($processIds, $leadIds, function () use ($gate, $action, $name, $args, $user, $leadIds) {
-            $this->confirmingWrites[(int) $action->id] = ['reference' => (string) $action->reference, 'tool' => $name];
             DB::beginTransaction();
             // The lead rows this write changes are row-locked below: its own
             // source checks read them in this transaction (currentLeadIds).
@@ -724,7 +685,6 @@ class MidaToolRegistry
                 $gate->recordConsumedState($action, app(MidaToolEvidence::class)->resultDigest($replay),
                     $this->evidenceRecord($name, $previewArgs, is_array($decoded) ? $decoded : [], $user)['digest'] ?? null);
                 DB::commit();
-                $this->committedWrites[(int) $action->id] = ['reference' => (string) $action->reference, 'tool' => $name];
             } catch (\Throwable $e) {
                 DB::rollBack();
                 throw $e;

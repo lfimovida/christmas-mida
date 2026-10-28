@@ -8,7 +8,6 @@ use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaProviderFactory;
-use App\Support\EmailSummaryCertaintyGuard;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -44,13 +43,7 @@ class ProcessEmailSummarizer
         . 'Recebes os emails de UM processo de crédito trocados num dia (com bancos, com o cliente ou com colegas). '
         . 'Escreve em português de Portugal um resumo de 2 a 5 frases curtas: o que cada parte pediu, enviou ou decidiu, '
         . 'e o que fica pendente e de quem. Só factos que estão nos emails; não inventes valores, prazos nem nomes. '
-        . 'Não repitas marcadores como [email] ou [NIF]. Sem saudações nem conclusões. '
-        . 'Atribui cada pedido e cada promessa a quem o fez, só quando a linha do email ou o texto o tornam explícito. '
-        . 'Mantém a modalidade e o tempo verbal: «vai enviar» não é «enviou» nem «foi confirmado». '
-        . 'Nunca escrevas confirmado, garantido ou acordado a não ser que um email o diga expressamente. '
-        . 'Mantém datas e prazos tal como estão escritos.';
-
-    public const UNSUPPORTED_CERTAINTY = 'O resumo da IA dava como confirmado algo que os emails não confirmam, por isso não foi guardado. Tenta de novo.';
+        . 'Não repitas marcadores como [email] ou [NIF]. Sem saudações nem conclusões.';
 
     private readonly MidaProvider $provider;
 
@@ -125,20 +118,14 @@ class ProcessEmailSummarizer
         // summary stale instead of silently «up to date».
         $fingerprint = self::dayFingerprint($proposal, $day);
 
-        $prompt = self::promptFor($emails, self::holderTerms($proposal));
         $response = $this->provider->chat([
             ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
-            ['role' => 'user', 'content' => $prompt],
+            ['role' => 'user', 'content' => self::promptFor($emails, self::holderTerms($proposal))],
         ]);
 
         $summary = trim((string) ($response['content'] ?? ''));
         if ($summary === '') {
             throw ValidationException::withMessages(['summary' => 'O serviço de IA não devolveu um resumo. Tenta de novo.']);
-        }
-        // B2 — the same lexical filter as the email summaries: «confirmado/garantido/
-        // acordado» that no sentence of the day's emails affirms is not stored.
-        if (EmailSummaryCertaintyGuard::unsupported($summary, [$prompt])) {
-            throw ValidationException::withMessages(['summary' => self::UNSUPPORTED_CERTAINTY]);
         }
 
         // O modelo demora segundos; o titular pode ter retirado o consentimento

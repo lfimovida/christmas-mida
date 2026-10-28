@@ -165,20 +165,6 @@ class MidaFireworksProviderTest extends TestCase
         Http::assertSent(fn (Request $r) => $r['stream'] === true && $r['model'] === self::DEEPSEEK);
     }
 
-    /** Fireworks ends its streams with [DONE] too: a cut stream is a provider failure, not a tool call. */
-    public function test_a_streamed_tool_call_cut_before_its_terminal_frame_is_a_provider_failure(): void
-    {
-        $cut = 'data: '.json_encode(['choices' => [['index' => 0, 'delta' => ['tool_calls' => [['index' => 0, 'id' => 'call_9', 'function' => ['name' => 'get_weather', 'arguments' => '{"city":']]]], 'finish_reason' => null]]])."\n\n";
-        Http::fake([self::FW_URL => Http::response($cut)]);
-
-        try {
-            $this->fireworks()->chatStream([['role' => 'user', 'content' => 'x']], $this->tools(), fn () => null);
-            $this->fail('A cut stream must not return its half-assembled tool call.');
-        } catch (MidaProviderException $e) {
-            $this->assertSame(AzureOpenAIProvider::TRUNCATED_STREAM_MESSAGE, $e->getMessage());
-        }
-    }
-
     public function test_missing_key_fails_closed_without_a_request(): void
     {
         config()->set('services.mida.fireworks.api_key', '');

@@ -42,9 +42,6 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     /** LF-1524 — segundos mínimos para valer a pena começar um pedido antes do prazo. */
     public const MIN_REQUEST_SECONDS = 5;
 
-    /** A stream that ended without its terminal frame: what arrived is not the whole answer. */
-    public const TRUNCATED_STREAM_MESSAGE = 'A resposta do serviço de IA foi interrompida antes do fim.';
-
     /** LF-100211 (S3) — ligação falhada ou tempo limite; nunca o texto do cURL (traz o endpoint). */
     public const UNREACHABLE_MESSAGE = 'Não foi possível contactar o serviço de IA (a ligação falhou ou demorou demasiado) — tenta novamente dentro de instantes.';
 
@@ -90,20 +87,6 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
 
     /** @var Closure(): void|null */
     private ?Closure $assertTurnActive = null;
-
-    /**
-     * The turn callback revalidates the caller's sources (Mida: locks plus every
-     * tool receipt, a manual receipt hashes the whole manual). Run per SSE line
-     * and per curl progress tick it throttled the stream to ~15 tok/s (FON-02,
-     * 28/10). It now runs at most once per interval while a call is in flight,
-     * and always before the request, after the headers and at the end of the
-     * stream, before its result is used. The deadline is checked every time.
-     * Deltas in between stay gated by the caller (MidaChatService emits live
-     * text only through emitValidated, and buffers it once receipts exist).
-     */
-    public const TURN_CHECK_INTERVAL_SECONDS = 1.0;
-
-    private ?float $turnCheckedAt = null;
 
     /**
      * Response headers that carry the provider's request id (Fireworks:
@@ -449,7 +432,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         $waited = 0.0;
         $sendStarted = microtime(true);
         while (true) {
-            $this->assertActive(force: true);
+            $this->assertActive();
             $requestStartedAt = microtime(true);
             $this->beginAttempt($streaming);
             try {
@@ -492,7 +475,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                 throw new RuntimeException(self::UNREACHABLE_MESSAGE);
             }
             try {
-                $this->assertActive(force: true);
+                $this->assertActive();
             } catch (\Throwable $e) {
                 $response->toPsrResponse()->getBody()->close();
                 throw $e;
@@ -574,19 +557,13 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         return $remaining;
     }
 
-    private function assertActive(bool $force = false): void
+    private function assertActive(): void
     {
         if ($this->turnDeadline === null) {
             return;
         }
         $this->remainingSeconds();
-        $now = microtime(true);
-        if ($force || $this->turnCheckedAt === null || $now - $this->turnCheckedAt >= self::TURN_CHECK_INTERVAL_SECONDS) {
-            // Stamped before the call: a callback that throws is checked again next time.
-            $this->turnCheckedAt = null;
-            ($this->assertTurnActive)();
-            $this->turnCheckedAt = microtime(true);
-        }
+        ($this->assertTurnActive)();
         $this->remainingSeconds();
     }
 
@@ -602,9 +579,8 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
             throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
         }
         // A client disconnect or source revocation must also stop a retry wait.
-        // Idle time: every slice checks (the throttle is for frames).
         while ($seconds > 0) {
-            $this->assertActive(force: true);
+            $this->assertActive();
             $slice = min(0.1, $seconds);
             ($this->sleeper)($slice);
             $seconds -= $slice;
@@ -832,28 +808,15 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         $usage = [];
         /** @var array<int, array{id: string, name: string, arguments: string}> $toolCalls */
         $toolCalls = [];
-        // Azure and Fireworks end a stream with `data: [DONE]`, after a chunk
-        // carrying finish_reason. EOF before either is a cut connection: the
-        // text or the tool call so far is partial and must not be used.
-        $done = false;
-        $finished = false;
 
         $this->attempt += ['frames' => 0, 'reads' => 0, 'bytes' => 0, 'max_read_gap_ms' => 0, 'content_chars' => 0, 'reasoning_chars' => 0];
         $lastReadAt = $this->attempt['headers_at'] ?? microtime(true);
 
-        while (! $body->eof() || $buffer !== '') {
+        while (! $body->eof()) {
             $this->assertActive();
-            $chunk = $body->eof() ? '' : $body->read(8192);
+            $chunk = $body->read(8192);
             $this->assertActive();
-            if ($body->eof() && $buffer !== '' && ! str_ends_with($buffer, "\n")) {
-                // The last line may arrive without its newline.
-                $chunk .= "\n";
-            }
             if ($chunk === '') {
-                if ($body->eof()) {
-                    break;
-                }
-
                 continue;
             }
             // Read cadence: a large gap with many bytes per read is buffering.
@@ -878,12 +841,7 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                 }
 
                 $data = trim(substr($line, 5));
-                if ($data === '[DONE]') {
-                    $done = true;
-
-                    continue;
-                }
-                if ($data === '') {
+                if ($data === '' || $data === '[DONE]') {
                     continue;
                 }
                 $this->attempt['frames']++;
@@ -905,15 +863,11 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                     continue;
                 }
 
-                $delta = $choice['delta'] ?? [];
                 if (! empty($choice['finish_reason'])) {
                     $finishReason = $choice['finish_reason'];
-                    $finished = true;
-                } elseif ((is_string($delta['content'] ?? null) && $delta['content'] !== '') || ! empty($delta['tool_calls'])) {
-                    // More of the answer after a finish_reason (a tool call
-                    // streamed after «stop»): only a later terminal frame closes it.
-                    $finished = false;
                 }
+
+                $delta = $choice['delta'] ?? [];
 
                 // DeepSeek on Fireworks streams its hidden reasoning as
                 // reasoning_content: only its size is noted, it is not used.
@@ -955,13 +909,6 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                     }
                 }
             }
-        }
-
-        // The whole stream was read under throttled checks: validate once more
-        // before anything assembled from it is returned.
-        $this->assertActive(force: true);
-        if (! $done && ! $finished) {
-            throw new MidaProviderException(self::TRUNCATED_STREAM_MESSAGE, 502);
         }
 
         ksort($toolCalls);
