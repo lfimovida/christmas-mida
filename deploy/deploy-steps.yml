@@ -21,7 +21,14 @@ steps:
       curl -fsSL https://tailscale.com/install.sh | sh
       sudo tailscaled --tun=userspace-networking --socks5-server=localhost:1055 \
         --socket=/tmp/ts.sock --state=/tmp/ts.state >/tmp/tsd.log 2>&1 &
-      trap 'sudo tailscale --socket=/tmp/ts.sock logout >/dev/null 2>&1 || true' EXIT
+      # One EXIT trap for every path (success, set -e abort, signal): removes the
+      # backup key material and leaves the tailnet.
+      PD_KEY=""; PD_KH=""
+      cleanup() {
+        rm -f "$PD_KEY" "$PD_KH"
+        sudo tailscale --socket=/tmp/ts.sock logout >/dev/null 2>&1 || true
+      }
+      trap cleanup EXIT
       sleep 5
       sudo tailscale --socket=/tmp/ts.sock up --login-server=https://hs.outsmart.is --authkey="$HS_AUTHKEY" \
         --hostname="ado-lf-${{ parameters.tagPrefix }}-$(Build.BuildId)" --timeout=60s
@@ -31,16 +38,39 @@ steps:
       SVC="${{ parameters.svcUuid }}"
       AUTH="Authorization: Bearer $COOLIFY_TOKEN"
 
-      if [[ "${{ parameters.predeployBackup }}" == "True" ]]; then
+      if [[ -n "${PREDEPLOY_BACKUP:-}" ]]; then
         # HZ-100038: dump the DB before touching anything; a failed backup stops
         # the deploy. The key only runs the forced command predeploy-backup on
         # the target box (no shell); the commit goes in the dump's name.
-        ( umask 077; echo "$PREDEPLOY_SSH_KEY_B64" | base64 -d > /tmp/predeploy.key )
-        ssh -i /tmp/predeploy.key -o BatchMode=yes -o StrictHostKeyChecking=accept-new \
-          -o UserKnownHostsFile=/tmp/predeploy.known_hosts \
-          -o ProxyCommand='nc -X 5 -x localhost:1055 %h %p' \
-          "root@$(PREDEPLOY_HOST)" "$(Build.SourceVersion)"
-        rm -f /tmp/predeploy.key
+        # The backup is switched on by the template condition on `env:` below.
+        [[ -n "${PREDEPLOY_KNOWN_HOSTS:-}" ]] || { echo "##[error]PREDEPLOY_KNOWN_HOSTS is empty: refusing to trust an unpinned backup host"; exit 1; }
+        # ProxyCommand needs the OpenBSD netcat (-X 5 = SOCKS5).
+        if ! { command -v nc >/dev/null && nc -h 2>&1 | grep -q -- '-X'; }; then
+          sudo apt-get install -y netcat-openbsd >/dev/null
+        fi
+        if ! { command -v nc >/dev/null && nc -h 2>&1 | grep -q -- '-X'; }; then
+          echo "##[error]nc with SOCKS support (-X) is not available (need netcat-openbsd)"; exit 1
+        fi
+        PD_KEY=$(umask 077; mktemp /tmp/predeploy.key.XXXXXX)
+        PD_KH=$(umask 077; mktemp /tmp/predeploy.known_hosts.XXXXXX)
+        printf '%s\n' "$PREDEPLOY_KNOWN_HOSTS" > "$PD_KH"
+        echo "$PREDEPLOY_SSH_KEY_B64" | base64 -d > "$PD_KEY"
+        # Retry only connection failures (ssh exit 255; the node may not reach
+        # the box yet). Any other non-zero exit is the dump failing: abort now.
+        rc=1
+        for attempt in 1 2 3 4 5 6; do
+          rc=0
+          ssh -i "$PD_KEY" -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$PD_KH" -o ConnectTimeout=20 \
+            -o ProxyCommand='nc -X 5 -x localhost:1055 %h %p' \
+            "root@$(PREDEPLOY_HOST)" "$(Build.SourceVersion)" || rc=$?
+          [[ $rc -eq 255 ]] || break
+          echo "[backup] ssh connection failed (attempt $attempt/6), retrying"; sleep 10
+        done
+        if [[ $rc -ne 0 ]]; then
+          echo "##[error]pre-deploy backup failed (ssh exit $rc): nothing was deployed"; exit 1
+        fi
+        rm -f "$PD_KEY" "$PD_KH"
         echo "##[section]pre-deploy backup done"
       fi
 
@@ -78,4 +108,7 @@ steps:
     env:
       COOLIFY_TOKEN: ${{ parameters.coolifyToken }}
       HS_AUTHKEY: $(HS_AUTHKEY)
-      PREDEPLOY_SSH_KEY_B64: $(PREDEPLOY_SSH_KEY_B64)
+      ${{ if eq(parameters.predeployBackup, true) }}:
+        PREDEPLOY_BACKUP: 'yes'
+        PREDEPLOY_SSH_KEY_B64: $(PREDEPLOY_SSH_KEY_B64)
+        PREDEPLOY_KNOWN_HOSTS: $(PREDEPLOY_KNOWN_HOSTS)

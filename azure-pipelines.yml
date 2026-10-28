@@ -20,6 +20,8 @@
 #     VITE_APP_NAME, VITE_SENTRY_DSN, VITE_SENTRY_ENVIRONMENT,
 #     VITE_SENTRY_TRACES_SAMPLE_RATE  build args, baked into the JS bundle
 #     PREDEPLOY_HOST (prod only)      LF box on headscale, runs predeploy-backup
+#     PREDEPLOY_KNOWN_HOSTS (prod)    known_hosts line(s) of that box (ssh-keyscan -p <port> <host>,
+#                                     verified out of band); empty = backup fails closed
 #   TailscaleCI: HS_AUTHKEY (secret, rotated automatically),
 #     PREDEPLOY_SSH_KEY_B64 (secret, base64 private key; forced command, HZ-100038)
 #
