@@ -42,6 +42,9 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
     /** LF-1524 — segundos mínimos para valer a pena começar um pedido antes do prazo. */
     public const MIN_REQUEST_SECONDS = 5;
 
+    /** A stream that ended without its terminal frame: what arrived is not the whole answer. */
+    public const TRUNCATED_STREAM_MESSAGE = 'A resposta do serviço de IA foi interrompida antes do fim.';
+
     /** LF-100211 (S3) — ligação falhada ou tempo limite; nunca o texto do cURL (traz o endpoint). */
     public const UNREACHABLE_MESSAGE = 'Não foi possível contactar o serviço de IA (a ligação falhou ou demorou demasiado) — tenta novamente dentro de instantes.';
 
@@ -808,15 +811,28 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
         $usage = [];
         /** @var array<int, array{id: string, name: string, arguments: string}> $toolCalls */
         $toolCalls = [];
+        // Azure and Fireworks end a stream with `data: [DONE]`, after a chunk
+        // carrying finish_reason. EOF before either is a cut connection: the
+        // text or the tool call so far is partial and must not be used.
+        $done = false;
+        $finished = false;
 
         $this->attempt += ['frames' => 0, 'reads' => 0, 'bytes' => 0, 'max_read_gap_ms' => 0, 'content_chars' => 0, 'reasoning_chars' => 0];
         $lastReadAt = $this->attempt['headers_at'] ?? microtime(true);
 
-        while (! $body->eof()) {
+        while (! $body->eof() || $buffer !== '') {
             $this->assertActive();
-            $chunk = $body->read(8192);
+            $chunk = $body->eof() ? '' : $body->read(8192);
             $this->assertActive();
+            if ($body->eof() && $buffer !== '' && ! str_ends_with($buffer, "\n")) {
+                // The last line may arrive without its newline.
+                $chunk .= "\n";
+            }
             if ($chunk === '') {
+                if ($body->eof()) {
+                    break;
+                }
+
                 continue;
             }
             // Read cadence: a large gap with many bytes per read is buffering.
@@ -841,7 +857,12 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                 }
 
                 $data = trim(substr($line, 5));
-                if ($data === '' || $data === '[DONE]') {
+                if ($data === '[DONE]') {
+                    $done = true;
+
+                    continue;
+                }
+                if ($data === '') {
                     continue;
                 }
                 $this->attempt['frames']++;
@@ -863,11 +884,15 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                     continue;
                 }
 
+                $delta = $choice['delta'] ?? [];
                 if (! empty($choice['finish_reason'])) {
                     $finishReason = $choice['finish_reason'];
+                    $finished = true;
+                } elseif ((is_string($delta['content'] ?? null) && $delta['content'] !== '') || ! empty($delta['tool_calls'])) {
+                    // More of the answer after a finish_reason (a tool call
+                    // streamed after «stop»): only a later terminal frame closes it.
+                    $finished = false;
                 }
-
-                $delta = $choice['delta'] ?? [];
 
                 // DeepSeek on Fireworks streams its hidden reasoning as
                 // reasoning_content: only its size is noted, it is not used.
@@ -909,6 +934,10 @@ class AzureOpenAIProvider implements MidaConfiguredProvider, MidaDeadlineProvide
                     }
                 }
             }
+        }
+
+        if (! $done && ! $finished) {
+            throw new MidaProviderException(self::TRUNCATED_STREAM_MESSAGE, 502);
         }
 
         ksort($toolCalls);
