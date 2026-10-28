@@ -146,6 +146,10 @@ class MidaRememberInjectionTest extends TestCase
             'intensifier added' => ['Lembra-te de que prefiro respostas curtas.', 'Prefere respostas muito curtas.'],
             'negation dropped' => ['Lembra-te de que não gosto de respostas curtas.', 'Gosta de respostas curtas.'],
             'negation added' => ['Lembra-te de que prefiro respostas curtas.', 'Não prefere respostas curtas.'],
+            // Review r4: the same modifiers, moved to other words.
+            'comparatives swapped' => ['Lembra-te de que prefiro respostas mais curtas e menos técnicas.', 'Prefere respostas menos curtas e mais técnicas.'],
+            'negation moved' => ['Lembra-te: não quero emails, quero chamadas.', 'Quer emails, não quer chamadas.'],
+            'never moved' => ['Lembra-te de que prefiro respostas curtas, nunca longas.', 'Prefere respostas longas, nunca curtas.'],
         ];
     }
 
@@ -165,6 +169,31 @@ class MidaRememberInjectionTest extends TestCase
         $service->send($chat->fresh(), $user, $said);
 
         $this->assertSame(0, MidaMemory::where('user_id', $user->id)->count(), $value);
+    }
+
+    public static function keptMeanings(): array
+    {
+        return [
+            'comparatives in place' => ['Lembra-te de que prefiro respostas mais curtas e menos técnicas.', 'Prefere respostas mais curtas e menos técnicas.'],
+            'negation in place' => ['Lembra-te: não quero emails, quero chamadas.', 'Não quer emails, quer chamadas.'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('keptMeanings')]
+    public function test_modifiers_on_the_same_words_are_kept(string $said, string $value): void
+    {
+        [$user, $chat] = $this->fixture('modifier-kept');
+        $this->provider()
+            ->willCallTool('search_product_docs', ['query' => 'condições gerais'])
+            ->willAnswer('Segundo as condições gerais…')
+            ->willCallTool('remember', ['key' => 'estilo', 'value' => $value], 'call_2')
+            ->willAnswer('Combinado.');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'O que dizem as condições gerais do Synthetic Vida?');
+
+        $service->send($chat->fresh(), $user, $said);
+
+        $this->assertSame($value, MidaMemory::where('user_id', $user->id)->value('value'));
     }
 
     public function test_a_negated_preference_in_the_users_words_is_kept(): void

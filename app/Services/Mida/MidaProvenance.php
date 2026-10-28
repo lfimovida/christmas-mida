@@ -146,12 +146,29 @@ final class MidaProvenance
         // Negations and comparatives change the meaning: the value must carry
         // exactly the ones the user said (outside «não te esqueças»), no more,
         // no fewer. «prefiro respostas curtas» never becomes «menos curtas».
+        // Each modifier is bound to the next content word it qualifies
+        // («mais curtas», «não … emails»): moving one to another word changes
+        // the meaning, so the (modifier, word) pairs must be the user's.
         $modifiers = ['nao', 'nunca', 'jamais', 'nem', 'sem', 'mais', 'menos', 'muito', 'pouco', 'demasiado', 'sempre'];
-        $count = static function (array $list) use ($modifiers): array {
-            $found = array_values(array_filter($list, fn ($word) => in_array($word, $modifiers, true)));
-            sort($found);
+        $verbs = ['quer', 'gost', 'pref', 'pede', 'deve', 'gosto', 'acho', 'sou', 'esta', 'fica', 'tenh', 'quei'];
+        $count = static function (array $list) use ($modifiers, $verbs, $function): array {
+            $pairs = [];
+            foreach ($list as $i => $word) {
+                if (! in_array($word, $modifiers, true)) {
+                    continue;
+                }
+                $target = '';
+                foreach (array_slice($list, $i + 1) as $next) {
+                    if (! in_array($next, $modifiers, true) && ! in_array($next, $function, true) && ! in_array(substr($next, 0, 4), $verbs, true)) {
+                        $target = substr($next, 0, 4);
+                        break;
+                    }
+                }
+                $pairs[] = $word.'>'.$target;
+            }
+            sort($pairs);
 
-            return $found;
+            return $pairs;
         };
         $value = $words((string) ($args['value'] ?? ''));
         $saidWithoutTrigger = $words(preg_replace('/n[ãa]o\s+te\s+esque\w*/iu', ' ', $userText));
