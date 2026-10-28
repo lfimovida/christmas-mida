@@ -3,6 +3,7 @@
 namespace App\Services\Fine;
 
 use Closure;
+use RuntimeException;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
@@ -65,6 +66,13 @@ class FineOcr
         $this->pagesTotal = 0;
         $this->pagesRead = 0;
         if (! (bool) config('services.fine.ocr_enabled', true)) {
+            return null;
+        }
+        // #691: no usable shared temp dir = no OCR (never the system /tmp,
+        // which the hourly sweep cannot see). Same outcome as an OCR failure.
+        try {
+            self::tmpDir();
+        } catch (RuntimeException) {
             return null;
         }
 
@@ -377,7 +385,12 @@ class FineOcr
     public static function sweepStale(): int
     {
         $removed = 0;
-        $base = realpath(self::tmpDir());
+        try {
+            $base = realpath(self::tmpDir());
+        } catch (RuntimeException) {
+            // Already logged by tmpDir(); nothing can have been written there.
+            return 0;
+        }
         if ($base === false) {
             return 0;
         }
@@ -413,8 +426,14 @@ class FineOcr
      * `app` container (where the OCR runs) shares with the `scheduler` (where
      * fine:sweep-ocr-temp runs); a container's own /tmp is invisible to the
      * other. Created 0700 by the process user (www-data in both containers);
-     * storage/app is never web-served. If it cannot be created the OCR still
-     * runs in the system temp dir, with a warning.
+     * storage/app is never web-served.
+     *
+     * Refuses (logs, then throws) when the directory cannot be created or is
+     * not a writable, owner-only (0700) directory: no page file is ever written
+     * to the system temp dir instead, where the sweep cannot reach it. Callers
+     * treat that as the OCR being unavailable.
+     *
+     * @throws RuntimeException
      */
     public static function tmpDir(): string
     {
@@ -423,9 +442,15 @@ class FineOcr
             $dir = storage_path('app/ocr-tmp');
         }
         if (! is_dir($dir) && ! @mkdir($dir, 0700, true) && ! is_dir($dir)) {
-            Log::warning('FINE OCR: temp dir could not be created; using the system temp dir');
+            Log::error('FINE OCR: the OCR temp dir could not be created; OCR refused');
 
-            return sys_get_temp_dir();
+            throw new RuntimeException('OCR temp dir unavailable');
+        }
+        $mode = @fileperms($dir);
+        if (! is_writable($dir) || $mode === false || ($mode & 0077) !== 0) {
+            Log::error('FINE OCR: the OCR temp dir is not a writable owner-only (0700) directory; OCR refused');
+
+            throw new RuntimeException('OCR temp dir unavailable');
         }
 
         return $dir;

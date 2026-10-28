@@ -545,6 +545,52 @@ class CitizenCardOcrTest extends TestCase
         $this->assertSame([], $off['holders']);
     }
 
+    /** #691 F5: no usable OCR temp dir = the CC OCR is unavailable (503); no page file lands anywhere. */
+    public function test_f5_unusable_ocr_temp_dir_refuses_the_cc_extraction_without_writing_any_file(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $pdf = "%PDF-1.4\n% synthetic only";
+        Storage::disk('private')->put($document->path, Crypt::encrypt($pdf));
+        $document->update(['size' => strlen($pdf)]);
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        $root = storage_path('framework/testing/ocr-refuse-'.bin2hex(random_bytes(6)));
+        mkdir($root, 0700, true);
+        // A recording pdfinfo: proves no PDF was handed to the tools.
+        $marker = $root.'/pdfinfo-called';
+        file_put_contents($root.'/pdfinfo', "#!/bin/sh\ntouch ".escapeshellarg($marker)."\necho 'Pages: 1'\n");
+        chmod($root.'/pdfinfo', 0700);
+        file_put_contents($root.'/a-file', 'x');
+        $open = $root.'/group-readable';
+        mkdir($open, 0700);
+        chmod($open, 0755);
+        config(['services.fine.pdfinfo_bin' => $root.'/pdfinfo']);
+        $snapshot = fn () => array_merge(
+            glob(sys_get_temp_dir().'/fine_{ocrrun,vision}_*', GLOB_BRACE) ?: [],
+            glob(storage_path('app/ocr-tmp').'/*') ?: [],
+            glob($open.'/*') ?: [],
+        );
+        $before = $snapshot();
+
+        try {
+            // Cannot be created (a file is in the way), and exists but is not 0700.
+            foreach ([$root.'/a-file/ocr-tmp', $open] as $dir) {
+                config(['services.fine.ocr_tmp_dir' => $dir]);
+                $response = $this->extract($this->user(), $proposal, $holder, $document);
+                $response->assertStatus(503)->assertJsonMissingPath('suggestions');
+                $this->assertStringContainsString('indisponível', $response->json('message'));
+            }
+            $this->assertFileDoesNotExist($marker);
+            $this->assertSame($before, $snapshot(), 'no page file was written anywhere');
+            $this->assertSame('Titular Sintético', $holder->fresh()->name);
+        } finally {
+            foreach ([$marker, $root.'/pdfinfo', $root.'/a-file'] as $file) {
+                @unlink($file);
+            }
+            @rmdir($open);
+            @rmdir($root);
+        }
+    }
+
     public function test_f4_signed_consent_of_that_holder_allows_extraction_and_confirmation(): void
     {
         [$proposal, $holder, $document] = $this->fixture();

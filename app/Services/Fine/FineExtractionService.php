@@ -1117,8 +1117,14 @@ class FineExtractionService
         $scaleTo = max(256, (int) config('services.fine.vision_scale_to', 1024));
 
         // #691 F5: the shared OCR temp dir, which the hourly sweep can reach.
-        $dir = FineOcr::tmpDir() . '/fine_vision_' . bin2hex(random_bytes(8));
-        if (! mkdir($dir, 0700)) {
+        // No usable shared temp dir: the page images are not written anywhere.
+        try {
+            $base = FineOcr::tmpDir();
+        } catch (RuntimeException) {
+            throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
+        }
+        $dir = $base . '/fine_vision_' . bin2hex(random_bytes(8));
+        if (! @mkdir($dir, 0700)) {
             throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
         }
 

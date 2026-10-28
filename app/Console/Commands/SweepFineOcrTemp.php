@@ -19,6 +19,15 @@ class SweepFineOcrTemp extends Command
 
     public function handle(): int
     {
+        try {
+            FineOcr::tmpDir();
+        } catch (\RuntimeException) {
+            // Logged by tmpDir(); the OCR refuses too, so nothing new lands anywhere.
+            $this->error('OCR temp dir unavailable.');
+
+            return self::FAILURE;
+        }
+
         $this->info('Removed '.FineOcr::sweepStale().' stale OCR temp director(ies).');
 
         return self::SUCCESS;
