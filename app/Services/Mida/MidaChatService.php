@@ -204,8 +204,6 @@ class MidaChatService
      */
     private function withTurnTelemetry(int $conversationId, callable $turn): MidaMessage
     {
-        // A nested turn (a provider double that starts another) keeps the outer one's numbers.
-        $outer = $this->turnTelemetry;
         $this->turnTelemetry = [];
         $error = null;
         try {
@@ -214,7 +212,7 @@ class MidaChatService
             $error = $e;
             throw $e;
         } finally {
-            if (isset($this->turnTelemetry['started_at'])) {
+            if ($this->turnTelemetry !== []) {
                 $t = $this->turnTelemetry;
                 $tools = $t['tool_calls'] ?? [];
                 Log::info('Mida turn telemetry', [
@@ -222,7 +220,7 @@ class MidaChatService
                     'outcome' => $error === null ? 'ok' : 'failed',
                     'exception' => $error === null ? null : $error::class,
                     'elapsed_ms' => (int) round((microtime(true) - $t['started_at']) * 1000),
-                    'budget_s' => $t['budget_s'] ?? null,
+                    'budget_s' => $t['budget_s'],
                     'iterations' => $t['iterations'] ?? 0,
                     'model_calls' => count($t['model_calls'] ?? []),
                     'model_calls_detail' => $t['model_calls'] ?? [],
@@ -231,7 +229,7 @@ class MidaChatService
                     'tool_ms_total' => array_sum(array_column($tools, 'duration_ms')),
                 ]);
             }
-            $this->turnTelemetry = $outer;
+            $this->turnTelemetry = [];
         }
     }
 
@@ -401,9 +399,7 @@ class MidaChatService
             if (microtime(true) > $deadline) {
                 throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
             }
-            if (isset($this->turnTelemetry['started_at'])) {
-                $this->turnTelemetry['iterations'] = $i + 1;
-            }
+            $this->turnTelemetry['iterations'] = $i + 1;
 
             // Private/history-derived deltas wait for lifecycle validation.
             $validateContext();
@@ -488,14 +484,12 @@ class MidaChatService
                 $toolStartedAt = microtime(true);
                 $result = ($memoryVersions !== [] || $requiredVersions !== []) && in_array($tc['name'], ['remember', 'forget'], true)
                     ? $store->memoryTool($memoryVersions, $user, $runTool, $requiredVersions) : $runTool();
-                if (isset($this->turnTelemetry['started_at'])) {
-                    $this->turnTelemetry['tool_calls'][] = [
-                        'name' => MidaToolRegistry::isKnownTool($tc['name']) ? $tc['name'] : 'unknown',
-                        'duration_ms' => (int) round((microtime(true) - $toolStartedAt) * 1000),
-                        'result_bytes' => strlen((string) ($result['content'] ?? '')),
-                        'ok' => (bool) ($result['ok'] ?? false),
-                    ];
-                }
+                $this->turnTelemetry['tool_calls'][] = [
+                    'name' => MidaToolRegistry::isKnownTool($tc['name']) ? $tc['name'] : 'unknown',
+                    'duration_ms' => (int) round((microtime(true) - $toolStartedAt) * 1000),
+                    'result_bytes' => strlen((string) ($result['content'] ?? '')),
+                    'ok' => (bool) ($result['ok'] ?? false),
+                ];
                 if (! empty($result['superseded_action_ids'])) {
                     // Our own confirmed write made these sibling previews stale;
                     // they can no longer be confirmed, and their receipts are
@@ -1055,8 +1049,8 @@ class MidaChatService
         try {
             $this->assertTurnActive($deadline);
             $messagesBytes = strlen(json_encode($messages, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
-            if (isset($this->turnTelemetry['started_at'])) {
-                $callIndex = count($this->turnTelemetry['model_calls'] ?? []);
+            if ($this->turnTelemetry !== []) {
+                $callIndex = count($this->turnTelemetry['model_calls']);
                 $this->turnTelemetry['model_calls'][] = ['messages_bytes' => $messagesBytes, 'messages' => count($messages), 'tools' => count($tools)];
             }
             Log::info('Mida model call', [

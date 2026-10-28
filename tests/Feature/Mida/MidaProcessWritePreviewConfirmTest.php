@@ -71,7 +71,8 @@ class MidaProcessWritePreviewConfirmTest extends TestCase
         // The confirmation turn must carry the preview as history.
         $history = json_encode($provider->requests[2]['messages'] ?? [], JSON_UNESCAPED_UNICODE);
         $this->assertTrue(str_contains($history, 'PREVIEW_ASKS_CONFIRMATION'), 'The confirmation reached the model without the preview.');
-        $this->assertSame('NOTE_WRITTEN', $confirmed->content);
+        // The server's own record of the write (B1), then what the model said.
+        $this->assertSame('Ação '.$reference.' executada: Adicionar nota ao processo.'."\n\n".'NOTE_WRITTEN', $confirmed->content);
         $this->assertSame(1, DB::table('process_notes')->where('proposal_id', $proposal->id)->where('note', $note)->count());
         $this->assertStringStartsWith('PREVIEW_ASKS_CONFIRMATION', $preview->fresh()->content);
         $this->assertStringContainsString('Ação por confirmar', $preview->fresh()->content);
@@ -122,10 +123,11 @@ class MidaProcessWritePreviewConfirmTest extends TestCase
 
         $this->assertSame($expected, $proposal->fresh()->{$column}, 'The confirmed write must happen.');
         $this->assertNull($error, 'The confirmation turn must finish normally.');
-        $this->assertSame('CHANGE_WRITTEN', $confirmed->fresh()->content);
+        $this->assertStringStartsWith('Ação '.$reference.' executada: ', $confirmed->fresh()->content);
+        $this->assertStringEndsWith("\n\nCHANGE_WRITTEN", $confirmed->fresh()->content);
         $this->assertCount(4, $provider->requests);
         $this->assertSame(
-            ['Muda o processo, por favor.', 'CHANGE_PREVIEW', 'sim, confirma '.$reference, 'CHANGE_WRITTEN'],
+            ['Muda o processo, por favor.', 'CHANGE_PREVIEW', 'sim, confirma '.$reference, strtok((string) $confirmed->fresh()->content, "\n")],
             $chat->fresh()->messages()->orderBy('id')->get()->map(fn ($m) => strtok((string) $m->content, "\n"))->all(),
         );
         $this->assertNotSame('Removido', $chat->fresh()->title);
