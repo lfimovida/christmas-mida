@@ -8,6 +8,7 @@ use App\Services\Mida\MidaPrivateQueryException;
 use Illuminate\Database\Connection;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\DatabaseTruncation;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
@@ -41,6 +42,10 @@ class MidaPrivateQueriesSnapshotIsolationTest extends TestCase
                 $this->truncateTablesForAllConnections();
             }
         } finally {
+            // Truncation removes migration-owned singleton state (the
+            // mida_memory_retention_state ready row). Force the next test to
+            // rebuild it before using RefreshDatabase.
+            RefreshDatabaseState::$migrated = false;
             parent::tearDown();
         }
     }
