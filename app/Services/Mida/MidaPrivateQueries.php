@@ -12,7 +12,9 @@ use SensitiveParameter;
 /** Private SQL must not become query-log entries, telemetry or exception bindings. */
 final class MidaPrivateQueries
 {
-    /** Open current-read sections per PDO session: [depth, value to restore]. */
+    private const GENERIC = 'Não foi possível concluir o pedido da Mida. Tente novamente.';
+
+    /** Open current-read sections per PDO session (spl_object_id => depth). */
     private static array $currentReads = [];
 
     public static function run(#[SensitiveParameter] Closure $callback, ?Connection $connection = null): mixed
@@ -23,49 +25,79 @@ final class MidaPrivateQueries
         $connection->unsetEventDispatcher();
         $connection->disableQueryLog();
         $restore = [];
+        $result = null;
+        $failure = null;
+        $cleanupFailure = null;
 
         try {
-            $default = DB::connection();
-            foreach ($connection === $default ? [$default] : [$default, $connection] as $session) {
-                $restore[] = self::beginCurrentReads($session);
+            try {
+                $default = DB::connection();
+                foreach ($connection === $default ? [$default] : [$default, $connection] as $session) {
+                    $restore[] = self::beginCurrentReads($session);
+                }
+                $result = $callback();
+            } catch (QueryException $exception) {
+                $failure = self::redacted($exception);
+            } catch (\Throwable $exception) {
+                $failure = $exception;
             }
-
-            return $callback();
-        } catch (QueryException $exception) {
-            // Keep the driver error code (not SQL, bindings or the previous
-            // exception) so callers can retain deadlock/lock-timeout retry
-            // policy without making private query details observable.
-            $driverCode = is_array($exception->errorInfo ?? null)
-                ? ($exception->errorInfo[1] ?? $exception->getCode())
-                : $exception->getCode();
-
-            $code = is_numeric($driverCode) ? (int) $driverCode : 0;
-            $retryMessage = match ($code) {
-                1020 => 'Record has changed since last read; try restarting transaction',
-                1205 => 'Lock wait timeout exceeded; try restarting transaction',
-                1213 => 'Deadlock found when trying to get lock',
-                default => 'Não foi possível concluir o pedido da Mida. Tente novamente.',
-            };
-
-            // 1020 (MariaDB snapshot isolation) is transaction-shaped like a
-            // deadlock: only a caller that re-runs its whole transaction may
-            // retry it. Keep the code so that caller can tell.
-            if (in_array($code, [1020, 1205, 1213], true)) {
-                throw new MidaPrivateQueryException($retryMessage, $code);
-            }
-
-            throw new RuntimeException($retryMessage, $code);
         } finally {
+            // Every step runs even when an earlier one fails: the sessions
+            // first (last opened first), then the instrumentation.
             foreach (array_reverse($restore) as $end) {
-                $end();
+                try {
+                    $end();
+                } catch (\Throwable $exception) {
+                    $cleanupFailure ??= $exception;
+                }
             }
-            if ($dispatcher) {
-                $connection->setEventDispatcher($dispatcher);
-            }
-            if ($logging) {
-                $connection->enableQueryLog();
+            try {
+                if ($dispatcher) {
+                    $connection->setEventDispatcher($dispatcher);
+                }
+            } finally {
+                if ($logging) {
+                    $connection->enableQueryLog();
+                }
             }
         }
+        if ($failure) {
+            throw $failure;
+        }
+        if ($cleanupFailure) {
+            // The session was retired with the caller's open transaction: a
+            // successful result must not hide that its writes are gone.
+            throw $cleanupFailure;
+        }
+
+        return $result;
+    }
+
+    /** Keep the driver code, never the SQL, bindings or previous exception. */
+    private static function redacted(QueryException $exception): RuntimeException
+    {
+        // Callers can retain deadlock/lock-timeout retry policy without
+        // making private query details observable.
+        $driverCode = is_array($exception->errorInfo ?? null)
+            ? ($exception->errorInfo[1] ?? $exception->getCode())
+            : $exception->getCode();
+
+        $code = is_numeric($driverCode) ? (int) $driverCode : 0;
+        $retryMessage = match ($code) {
+            1020 => 'Record has changed since last read; try restarting transaction',
+            1205 => 'Lock wait timeout exceeded; try restarting transaction',
+            1213 => 'Deadlock found when trying to get lock',
+            default => self::GENERIC,
+        };
+
+        // 1020 (MariaDB snapshot isolation) is transaction-shaped like a
+        // deadlock: only a caller that re-runs its whole transaction may
+        // retry it. Keep the code so that caller can tell.
+        if (in_array($code, [1020, 1205, 1213], true)) {
+            return new MidaPrivateQueryException($retryMessage, $code);
+        }
+
+        return new RuntimeException($retryMessage, $code);
     }
 
     /**
@@ -78,6 +110,7 @@ final class MidaPrivateQueries
      * not ours to restart; its snapshot cannot move and its isolation level
      * cannot change once open. So for the length of this section only, the
      * session reads current rows as MySQL 8 does, then the value is restored.
+     * Depth is per PDO session: only the outermost section restores it.
      */
     private static function beginCurrentReads(Connection $connection): Closure
     {
@@ -91,9 +124,13 @@ final class MidaPrivateQueries
         } else {
             try {
                 $value = $connection->selectOne('SELECT @@session.innodb_snapshot_isolation AS value')->value ?? null;
-            } catch (QueryException) {
-                // MySQL has no such variable: its locking reads are current reads.
-                return static fn () => null;
+            } catch (QueryException $exception) {
+                // 1193 unknown variable: MySQL, whose locking reads are current.
+                if ((int) ($exception->errorInfo[1] ?? 0) === 1193) {
+                    return static fn () => null;
+                }
+
+                throw $exception;
             }
             if ((int) $value !== 1) {
                 return static fn () => null;
@@ -102,16 +139,35 @@ final class MidaPrivateQueries
             self::$currentReads[$key] = 1;
         }
 
+        // Holding $pdo keeps its object id from being reused meanwhile.
         return static function () use ($connection, $pdo, $key): void {
             if (--self::$currentReads[$key] > 0) {
                 return;
             }
-            unset(self::$currentReads[$key]);
-            // A reconnected session already starts with the server default.
-            if ($connection->getRawPdo() === $pdo) {
-                $connection->statement('SET SESSION innodb_snapshot_isolation = ON');
+            try {
+                // A reconnected session already starts with the server default.
+                if ($connection->getRawPdo() === $pdo) {
+                    $connection->statement('SET SESSION innodb_snapshot_isolation = ON');
+                }
+            } catch (\Throwable) {
+                // Never hand back a session that may still be OFF: retire it,
+                // so the next use opens a new one with the server default.
+                self::retire($connection);
+
+                throw new RuntimeException(self::GENERIC);
+            } finally {
+                unset(self::$currentReads[$key]);
             }
         };
+    }
+
+    private static function retire(Connection $connection): void
+    {
+        try {
+            $connection->disconnect();
+        } finally {
+            DB::purge($connection->getName());
+        }
     }
 }
 

@@ -114,12 +114,54 @@ class MidaPrivateQueriesSnapshotIsolationTest extends TestCase
     public function test_nested_sections_restore_snapshot_isolation_only_at_the_outermost_end(): void
     {
         $other = $this->oldSnapshotAfterConcurrentCleanup();
+        // The currentLeadIds shape: an outer default section around an inner
+        // one named for the other connection, both reading on the default.
         MidaPrivateQueries::run(function () use ($other): void {
-            MidaPrivateQueries::run(fn () => DB::table('mida_process_lifecycles')->where('proposal_id', 1)->lockForUpdate()->first(), $other);
+            MidaPrivateQueries::run(function (): void {
+                $this->assertSame(0, $this->snapshotIsolation());
+                DB::table('mida_process_lifecycles')->where('proposal_id', 1)->lockForUpdate()->first();
+            }, $other);
             $this->assertSame(0, $this->snapshotIsolation());
             $this->assertSame(2, (int) DB::table('mida_process_lifecycles')->where('proposal_id', 1)->lockForUpdate()->value('version'));
         });
         $this->assertSame(1, $this->snapshotIsolation());
+    }
+
+    public function test_a_session_whose_snapshot_isolation_cannot_be_restored_is_retired_and_never_reused(): void
+    {
+        $other = $this->oldSnapshotAfterConcurrentCleanup();
+        $before = DB::connection();
+        $before->enableQueryLog();
+        $dispatcher = $before->getEventDispatcher();
+        $this->assertNotNull($dispatcher);
+        $session = (int) DB::selectOne('SELECT CONNECTION_ID() AS id')->id;
+        try {
+            MidaPrivateQueries::run(function () use ($other, $session): string {
+                DB::table('mida_process_lifecycles')->where('proposal_id', 1)->lockForUpdate()->first();
+                $this->assertSame(0, $this->snapshotIsolation());
+                // Fault injection: the session dies before SET ... = ON.
+                $other->statement('KILL CONNECTION '.$session);
+
+                return 'callback succeeded';
+            });
+            $this->fail('A section whose session was retired must not report success.');
+        } catch (\RuntimeException $exception) {
+            $this->assertNotInstanceOf(QueryException::class, $exception);
+            $this->assertSame('Não foi possível concluir o pedido da Mida. Tente novamente.', $exception->getMessage());
+        }
+        // Instrumentation came back although a cleanup step failed.
+        $this->assertTrue($before->logging());
+        $this->assertSame($dispatcher, $before->getEventDispatcher());
+        $depth = (new \ReflectionClass(MidaPrivateQueries::class))->getProperty('currentReads');
+        $this->assertSame([], $depth->getValue());
+        // The retired session is gone; the next one is new, outside the lost
+        // transaction, back on the server default, and usable.
+        $after = DB::connection();
+        $this->assertNotSame($before, $after);
+        $this->assertSame(0, $after->transactionLevel());
+        $this->assertNotSame($session, (int) DB::selectOne('SELECT CONNECTION_ID() AS id')->id);
+        $this->assertSame(1, $this->snapshotIsolation());
+        $this->assertSame(2, MidaPrivateQueries::run(fn () => DB::table('mida_process_lifecycles')->count()));
     }
 
     public function test_a_1020_that_still_escapes_keeps_its_transaction_retry_code_without_sql(): void
