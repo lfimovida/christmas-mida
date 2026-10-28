@@ -231,16 +231,57 @@ final class MidaWriteGate
      * A user message that is not a confirmation («não, deixa estar», a new
      * question) cancels every pending action of the conversation: only a
      * fresh preview can be confirmed after it.
+     *
+     * @return list<string> the references of the cancelled actions the user
+     *                      had been shown and could still confirm (the turn
+     *                      tells them, cancelledNotice())
      */
-    public function beginTurn(#[SensitiveParameter] string $userText, User $user, int $conversationId): void
+    public function beginTurn(#[SensitiveParameter] string $userText, User $user, int $conversationId): array
     {
         if (! $this->available() || MidaConfirmation::parse($userText) !== null) {
-            return;
+            return [];
         }
-        $this->underConversationLocks($conversationId, (int) $user->id, [], fn () => DB::table('mida_write_actions')
-            ->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
-            ->whereNull('consumed_at')->whereNull('superseded_at')
-            ->update(['superseded_at' => now(), 'updated_at' => now()]));
+
+        return $this->underConversationLocks($conversationId, (int) $user->id, [], function () use ($user, $conversationId): array {
+            $pending = fn () => DB::table('mida_write_actions')
+                ->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
+                ->whereNull('consumed_at')->whereNull('superseded_at');
+            $shown = $pending()->whereNotNull('presented_at')->where('expires_at', '>', now())
+                ->orderBy('id')->pluck('reference')->map(fn ($reference) => (string) $reference)->all();
+            $pending()->update(['superseded_at' => now(), 'updated_at' => now()]);
+
+            return $shown;
+        });
+    }
+
+    /** The server's own line for previews that a non-confirmation cancelled (beginTurn). */
+    public static function cancelledNotice(array $references): ?string
+    {
+        if ($references === []) {
+            return null;
+        }
+        if (count($references) === 1) {
+            return 'A ação '.$references[0].' por confirmar foi cancelada.';
+        }
+        $last = array_pop($references);
+
+        return 'As ações '.implode(', ', $references).' e '.$last.' por confirmar foram canceladas.';
+    }
+
+    /**
+     * The server's own record of confirmed writes that committed, one line
+     * each: shown whatever happens to the rest of the turn.
+     *
+     * @param  list<array{reference: string, tool: string}>  $writes
+     */
+    public static function executedNotice(array $writes): ?string
+    {
+        if ($writes === []) {
+            return null;
+        }
+
+        return implode("\n\n", array_map(fn (array $write) => 'Ação '.$write['reference'].' executada: '
+            .(self::TITLES[$write['tool']] ?? str_replace('_', ' ', $write['tool'])).'.', $writes));
     }
 
     /**
