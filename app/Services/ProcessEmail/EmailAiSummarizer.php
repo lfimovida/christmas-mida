@@ -4,8 +4,9 @@ namespace App\Services\ProcessEmail;
 
 use App\Models\EmailAiSummary;
 use App\Models\User;
-use App\Services\Mida\AzureOpenAIProvider;
+use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaProviderFactory;
 use App\Support\ProcessEmailAccess;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -34,9 +35,9 @@ class EmailAiSummarizer
     {
         // Bound retry waits too: a remote Retry-After must not outlive the
         // pending lease and leave two provider calls active after a retry.
-        $this->provider = $provider instanceof AzureOpenAIProvider
-            ? new AzureOpenAIProvider(maxTokens: 700, rateLimitBudgetSeconds: 30, temperature: 0, requestTimeoutSeconds: 30)
-            : $provider;
+        // LF-100059 — the real provider is chosen by MIDA_EMAIL_SUMMARY_PROVIDER
+        // (default azure), never by the chat's; a fake bound by a test is kept.
+        $this->provider = MidaProviderFactory::forConsumer(self::class, $provider, ['maxTokens' => 700, 'rateLimitBudgetSeconds' => 30, 'temperature' => 0, 'requestTimeoutSeconds' => 30]);
     }
 
     public function request(User $user, array $criteria, bool $regenerate = false): EmailAiSummary
@@ -46,14 +47,14 @@ class EmailAiSummarizer
         }
         $selection = $this->sources->select($user, $criteria);
         $key = hash('sha256', json_encode([$user->id, $criteria, $selection['fingerprint'], self::VERSION,
-            $this->provider->name(), config('services.mida.azure.endpoint'), config('services.mida.azure.deployment'), config('services.mida.azure.api_version'),
+            ...$this->providerIdentity(),
             config('services.mida.max_tokens'), config('services.mida.temperature')], JSON_THROW_ON_ERROR));
 
         return EmailAiSummary::withProcessLocks(array_column($selection['links'], 'proposal_id'), fn () => DB::transaction(function () use ($key, $criteria, $selection, $user, $regenerate) {
             DB::table('email_ai_summaries')->insertOrIgnore([
                 'requested_by' => $user->id, 'type' => $criteria['type'], 'cache_key' => $key,
                 'fingerprint' => $selection['fingerprint'], 'criteria' => json_encode($criteria),
-                'prompt_version' => self::VERSION, 'model' => config('services.mida.azure.deployment'),
+                'prompt_version' => self::VERSION, 'model' => $this->configuredModel(),
                 'coverage' => json_encode($selection['coverage']), 'status' => 'pending',
                 'generation' => (string) Str::uuid(), 'created_at' => now(), 'updated_at' => now(),
             ]);
@@ -90,6 +91,7 @@ class EmailAiSummarizer
             $row = EmailAiSummary::findOrFail($id);
             $user = User::findOrFail($row->requested_by);
             $selection = $this->validatedSelection($row, $user);
+            $answeredModel = null;
             if ($selection['coverage']['total'] === 0) {
                 $text = 'Não há emails neste período.';
             } elseif ($selection['coverage']['selected'] === 0) {
@@ -100,6 +102,8 @@ class EmailAiSummarizer
                     ['role' => 'user', 'content' => json_encode($selection['payload'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)],
                 ], []);
                 $text = $result['content'] ?? null;
+                // LF-100059 — with a fallback chain the answering model may not be the configured one.
+                $answeredModel = $this->model();
                 if (! is_string($text) || trim($text) === '' || mb_strlen($text) > 3000
                     || ! empty($result['tool_calls']) || ($result['finish_reason'] ?? 'stop') !== 'stop'
                     || preg_match('~(?:https?|ftp|mailto|javascript|data):|www\.|\[[^\]]+\]\(~iu', $text)) {
@@ -112,20 +116,49 @@ class EmailAiSummarizer
             }
 
             $proposalIds = DB::table('email_ai_summary_sources')->where('summary_id', $id)->pluck('proposal_id')->all();
-            EmailAiSummary::withProcessLocks($proposalIds, fn () => DB::transaction(function () use ($id, $generation, $text) {
+            EmailAiSummary::withProcessLocks($proposalIds, fn () => DB::transaction(function () use ($id, $generation, $text, $answeredModel) {
                 $current = EmailAiSummary::whereKey($id)->lockForUpdate()->first();
                 if (! $current || $current->generation !== $generation || $current->status !== 'pending') {
                     return;
                 }
                 // Fresh roles, source content, ownership, deletion and consent after the slow call.
                 $this->validatedSelection($current, User::findOrFail($current->requested_by));
-                $current->update(['status' => 'completed', 'summary' => $text, 'generated_at' => now()]);
+                $current->update(['status' => 'completed', 'summary' => $text, 'generated_at' => now()]
+                    + ($answeredModel !== null ? ['model' => $answeredModel] : []));
             }));
         } catch (Throwable) {
             // No exception message/body/prompt reaches logs or the browser.
             EmailAiSummary::whereKey($id)->where('generation', $generation)->where('status', 'pending')
                 ->update(['status' => 'failed', 'summary' => null]);
         }
+    }
+
+    /**
+     * LF-100059 — the cache key keeps its old Azure shape (no summary is
+     * regenerated by this change); Fireworks keys on base URL + model.
+     */
+    private function providerIdentity(): array
+    {
+        if ($this->provider->name() === 'fireworks') {
+            return ['fireworks', config('services.mida.fireworks.base_url'), $this->configuredModel(), null];
+        }
+
+        return [$this->provider->name(), config('services.mida.azure.endpoint'), config('services.mida.azure.deployment'), config('services.mida.azure.api_version')];
+    }
+
+    /** The model asked first (FIREWORKS_MODEL or the Azure deployment), stable across fallbacks. */
+    private function configuredModel(): string
+    {
+        return $this->provider->name() === 'fireworks'
+            ? (string) config('services.mida.fireworks.model')
+            : (string) config('services.mida.azure.deployment');
+    }
+
+    private function model(): string
+    {
+        return $this->provider instanceof MidaConfiguredProvider
+            ? $this->provider->model()
+            : (string) config('services.mida.azure.deployment');
     }
 
     private function validatedSelection(EmailAiSummary $row, User $user): array

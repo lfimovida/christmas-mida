@@ -7,6 +7,7 @@ use App\Models\ProcessEmailSummary;
 use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaProviderFactory;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -44,8 +45,15 @@ class ProcessEmailSummarizer
         . 'e o que fica pendente e de quem. Só factos que estão nos emails; não inventes valores, prazos nem nomes. '
         . 'Não repitas marcadores como [email] ou [NIF]. Sem saudações nem conclusões.';
 
-    public function __construct(private readonly MidaProvider $provider)
+    private readonly MidaProvider $provider;
+
+    /**
+     * LF-100059 — client email bodies: MIDA_EMAIL_SUMMARY_PROVIDER (default
+     * azure), never the chat's MIDA_AI_PROVIDER. A fake bound by a test is kept.
+     */
+    public function __construct(MidaProvider $provider)
     {
+        $this->provider = MidaProviderFactory::forConsumer(self::class, $provider);
     }
 
     public static function enabled(): bool

@@ -5,6 +5,7 @@ namespace App\Services\Mida;
 use App\Models\MidaConversation;
 use App\Models\MidaMessage;
 use App\Models\User;
+use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\Contracts\MidaStreamingProvider;
 use Illuminate\Support\Str;
@@ -29,12 +30,20 @@ class MidaChatService
 {
     private const EMAIL_CONTEXT_NOTICE = 'Contexto limitado aos emails disponíveis; pode conter prévias ou texto truncado. Anexos não analisados. Pendências são possíveis inferências, não o estado oficial do processo. Consulta de fontes locais, sem confirmação da sincronização ou do estado atual da caixa externa.';
 
+    private readonly MidaProvider $provider;
+
+    /**
+     * LF-100059 — the only consumer that follows MIDA_AI_PROVIDER (the bare
+     * MidaProvider binding is Azure). A fake bound by a test is kept.
+     */
     public function __construct(
-        private readonly MidaProvider $provider,
+        MidaProvider $provider,
         private readonly MidaToolRegistry $tools,
         private readonly MidaMemoryService $memory,
         private readonly MidaErrorReporter $reporter,
-    ) {}
+    ) {
+        $this->provider = MidaProviderFactory::forConsumer(self::class, $provider);
+    }
 
     public function send(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText): MidaMessage
     {
@@ -748,7 +757,7 @@ class MidaChatService
             if (strlen(json_encode($messages, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) > 96000) {
                 throw new RuntimeException('O pedido demorou demasiado tempo. Tente uma pergunta mais simples.');
             }
-            $provider = $this->provider instanceof AzureOpenAIProvider
+            $provider = $this->provider instanceof MidaConfiguredProvider
                 ? $this->provider->withTurnBudget($deadline, function () use ($deadline, $validateContext): void {
                     $this->assertTurnActive($deadline);
                     $validateContext();

@@ -2,7 +2,7 @@
 
 namespace App\Services\Mida;
 
-use App\Services\Mida\Contracts\MidaStreamingProvider;
+use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use Closure;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
@@ -28,7 +28,7 @@ use SensitiveParameter;
  * política é a de sempre: 3 tentativas × Retry-After, limite de resposta e
  * temperatura de `services.mida`.
  */
-class AzureOpenAIProvider implements MidaStreamingProvider
+class AzureOpenAIProvider implements MidaConfiguredProvider
 {
     private const MAX_ATTEMPTS = 3;
 
@@ -112,6 +112,12 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         return 'azure';
     }
 
+    /** LF-100059 — the deployment is Azure's model identifier. */
+    public function model(): string
+    {
+        return (string) config('services.mida.azure.deployment');
+    }
+
     /** Keep the shared provider and its non-Mida consumers free of turn state. */
     public function withTurnBudget(float $deadline, Closure $assertActive): self
     {
@@ -174,9 +180,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
     private function send(#[SensitiveParameter] array $payload, bool $streaming): Response
 
     {
-        [, $azure] = $this->config();
-
-        $formatKey = rtrim((string) $azure['endpoint'], '/')."|{$azure['deployment']}|{$azure['api_version']}";
+        $formatKey = $this->formatKey();
         if ($this->responseFormat !== null && ! isset($this->responseFormatRejected[$formatKey])) {
             $payload['response_format'] = $this->responseFormat;
         }
@@ -191,12 +195,12 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                 if ($streaming) {
                     $request = $request->withOptions(['stream' => true]);
                 }
-                $timeout = $streaming ? 120 : ($this->requestTimeoutSeconds ?? 60);
+                $timeout = $streaming ? $this->streamTimeoutSeconds() : ($this->requestTimeoutSeconds ?? $this->defaultTimeoutSeconds());
                 if ($this->turnDeadline !== null) {
                     $remaining = $this->remainingSeconds();
                     $timeout = min($timeout, $remaining);
                     $request = $request->withOptions([
-                        'connect_timeout' => min(10.0, $remaining),
+                        'connect_timeout' => min($this->connectTimeoutSeconds(), $remaining),
                         'read_timeout' => min((float) $timeout, $remaining),
                         'progress' => function (...$unused): void {
                             $this->assertActive();
@@ -205,7 +209,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                 }
                 $response = $request->timeout($timeout)->post($this->url(), $payload);
             } catch (ConnectionException $e) {
-                Log::error('Mida Azure OpenAI connection failed', [
+                Log::error('Mida '.$this->label().' connection failed', [
                     'exception' => $e::class,
                     'streaming' => $streaming,
                     'latency_ms' => (int) round((microtime(true) - $requestStartedAt) * 1000),
@@ -224,8 +228,8 @@ class AzureOpenAIProvider implements MidaStreamingProvider
             // An error body on a streaming request is a normal JSON body; the
             // stream never started, so reading it whole is safe.
             if ($this->responseFormatFallback && $response->status() === 400 && isset($payload['response_format']) && self::rejectsResponseFormat($response)) {
-                Log::warning('Azure OpenAI deployment rejected response_format — retrying once without it', [
-                    'deployment' => $azure['deployment'],
+                Log::warning($this->label().' deployment rejected response_format — retrying once without it', [
+                    'deployment' => $this->model(),
 
                 ]);
                 unset($payload['response_format']);
@@ -246,7 +250,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
                     $wait = $this->rateLimitWait($response, $rateLimitedAttempts, $waited);
                     if ($wait !== null) {
                         if ($this->rateLimitBudgetSeconds !== null) {
-                            Log::warning('Azure OpenAI 429 — a aguardar capacidade', [
+                            Log::warning($this->label().' 429 — a aguardar capacidade', [
                                 'attempt' => $rateLimitedAttempts,
                                 'wait_s' => round($wait, 1),
                                 'waited_s' => round($waited, 1),
@@ -312,6 +316,38 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         $this->assertActive();
     }
 
+    /**
+     * LF-100059 — the hooks below are what FireworksProvider changes; the
+     * request loop, 429 policy, JSON-mode fallback and SSE assembly are shared.
+     */
+    protected function label(): string
+    {
+        return 'Azure OpenAI';
+    }
+
+    protected function defaultTimeoutSeconds(): int
+    {
+        return 60;
+    }
+
+    protected function streamTimeoutSeconds(): int
+    {
+        return 120;
+    }
+
+    protected function connectTimeoutSeconds(): float
+    {
+        return 10.0;
+    }
+
+    /** Identifies the endpoint+model that rejected `response_format` in this instance. */
+    protected function formatKey(): string
+    {
+        [, $azure] = $this->config();
+
+        return rtrim((string) $azure['endpoint'], '/')."|{$azure['deployment']}|{$azure['api_version']}";
+    }
+
     private function config(): array
     {
         $cfg = config('services.mida');
@@ -324,7 +360,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         return [$cfg, $azure];
     }
 
-    private function url(): string
+    protected function url(): string
     {
         [, $azure] = $this->config();
 
@@ -333,7 +369,7 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         return "{$endpoint}/openai/deployments/{$azure['deployment']}/chat/completions?api-version={$azure['api_version']}";
     }
 
-    private function headers(): array
+    protected function headers(): array
     {
         [, $azure] = $this->config();
 
@@ -343,10 +379,10 @@ class AzureOpenAIProvider implements MidaStreamingProvider
         ];
     }
 
-    private function payload(#[SensitiveParameter] array $messages, #[SensitiveParameter] array $tools): array
+    protected function payload(#[SensitiveParameter] array $messages, #[SensitiveParameter] array $tools): array
 
     {
-        [$cfg] = $this->config();
+        $cfg = config('services.mida');
 
         $payload = [
             'messages' => $messages,
@@ -367,14 +403,17 @@ class AzureOpenAIProvider implements MidaStreamingProvider
     {
         $code = json_decode($body, true)['error']['code'] ?? null;
 
-        return $code === 'context_length_exceeded' || str_contains($body, 'context_length_exceeded');
+        // LF-100059 — Fireworks answers the same 400 without Azure's code, only
+        // with the OpenAI-style message («… maximum context length …»).
+        return $code === 'context_length_exceeded' || str_contains($body, 'context_length_exceeded')
+            || str_contains(mb_strtolower($body), 'maximum context length');
     }
 
     private function httpFailure(int $status, #[SensitiveParameter] string $body, bool $streaming, int $rateLimitedAttempts, float $waited, int $latencyMs): RuntimeException
 
 
     {
-        Log::error('Mida Azure OpenAI error', [
+        Log::error('Mida '.$this->label().' error', [
             'status' => $status,
             'streaming' => $streaming,
 
