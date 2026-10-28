@@ -1545,10 +1545,7 @@ class CreditSimulatorController extends Controller
                 continue;
             }
 
-            // LF-1529: the scenario's TAN and spread (the "TAN"/"Spread" rows of
-            // the map, see CreditSimulatorService::scenarioDefinitions()), split
-            // as Euribor + spread within the insurer's limits.
-            $rates = RealVidaHabitacaoSimulator::ratesFor((float) $def['tan'], isset($def['spread']) ? (float) $def['spread'] : null);
+            $rates = self::quoteRates($def);
 
             try {
                 $quote = $insurer->quoteMonthly([
@@ -1630,13 +1627,14 @@ class CreditSimulatorController extends Controller
      * O prémio depende do par (spread, euribor) de cada cenário (ver
      * quoteScenarios), e a TAN é recalculada da config a cada pedido. Sem as
      * taxas na chave, uma Euribor alterada com a simulação aberta mostrava a TAN
-     * nova ao lado de um prémio cotado com a antiga (LF-100555). Os pares saem de
-     * scenarioDefinitions(), os MESMOS que seguem para o segurador.
+     * nova ao lado de um prémio cotado com a antiga (LF-100555). The pairs are
+     * the ones quoteRates() sends to the insurer (LF-1529), so a change in how a
+     * TAN is split also invalidates quotes already cached in a session.
      */
     private function quotesKey(array $inputs): string
     {
         $rates = array_map(
-            fn (array $def) => [$def['type'], $def['spread'] ?? 0, $def['euribor']],
+            fn (array $def) => [$def['type'], self::quoteRates($def)],
             CreditSimulatorService::scenarioDefinitions()
         );
 
@@ -1650,6 +1648,21 @@ class CreditSimulatorController extends Controller
             // aberta além da meia-noite não pode ficar com a cotação de ontem.
             RealVidaHabitacaoSimulator::futureStartDate(null),
         ]));
+    }
+
+    /**
+     * LF-1529 — a scenario's TAN and spread (the "TAN"/"Spread" rows of the
+     * results, see CreditSimulatorService::scenarioDefinitions()) as the Euribor
+     * + spread pair the insurer accepts. One source for the quote and its cache key.
+     *
+     * @return array{euribor: float, spread: float}
+     */
+    private static function quoteRates(array $def): array
+    {
+        return RealVidaHabitacaoSimulator::ratesFor(
+            (float) $def['tan'],
+            isset($def['spread']) ? (float) $def['spread'] : null
+        );
     }
 
     private function creditDisclosure(): array
