@@ -36,7 +36,7 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  *     Admin → Consentimentos de Marketing, agora com a ligação à lead.
  *   - Os restantes: UMA LINHA POR LEAD VISÍVEL com email (Lead::visibleTo,
  *     logo Lead::visibleScopeIds), com o estado e a data lidos SÓ das linhas
- *     ligadas a essa lead (MarketingConsent::latestLinkedToLeads: a lead, as
+ *     ligadas a essa lead (MarketingConsent::decidingLinkedToLeads: a lead, as
  *     suas simulações, o RGPD do seu processo); sem nenhuma, «Sem registo»
  *     sem data. Nunca por email: qualquer consultor pode criar uma lead com
  *     um email qualquer, e uma linha de outro formulário diria que essa
@@ -90,12 +90,12 @@ class LeadConsentController extends Controller
     public static function marketingStates(User $user, Collection $leads): array
     {
         if (self::seesWholeRegister($user)) {
-            $byEmail = MarketingConsent::latestForEmails($leads->pluck('email'));
+            $byEmail = MarketingConsent::decidingForEmails($leads->pluck('email'));
 
             return $leads->mapWithKeys(fn (Lead $l) => [$l->id => $l->marketingStateUsing($byEmail)])->all();
         }
 
-        $linked = MarketingConsent::latestLinkedToLeads($leads);
+        $linked = MarketingConsent::decidingLinkedToLeads($leads);
 
         return $leads->mapWithKeys(fn (Lead $l) => [$l->id => $l->marketingStateLinked($linked)])->all();
     }
@@ -318,7 +318,7 @@ class LeadConsentController extends Controller
         }
 
         $leads = $query->get();
-        $linked = MarketingConsent::latestLinkedToLeads($leads);
+        $linked = MarketingConsent::decidingLinkedToLeads($leads);
 
         return $leads
             ->map(function (Lead $lead) use ($linked) {

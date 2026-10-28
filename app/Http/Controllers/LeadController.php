@@ -1417,6 +1417,8 @@ class LeadController extends Controller
             fputcsv($handle, CsvValue::row($columns), ';');
 
             $query->orderByDesc('created_at')->orderByDesc('id')->chunk(500, function ($leads) use ($handle, $withSimulation) {
+                // LF-100569: the deciding consent rows of the chunk in one query, not one per lead.
+                $consents = $withSimulation ? MarketingConsent::decidingForEmails($leads->pluck('email')) : collect();
                 foreach ($leads as $lead) {
                     $row = [
                         $lead->id,
@@ -1437,7 +1439,7 @@ class LeadController extends Controller
                             $sim?->birth_date_2?->format('Y-m-d'),
                             $sim?->data_consent ? 'Sim' : 'Não',
                             $sim?->privacy_consent ? 'Sim' : 'Não',
-                            Lead::marketingStateLabel($lead->marketingState()),
+                            Lead::marketingStateLabel($lead->marketingStateUsing($consents)),
                             $sim?->requestLabel() ?? '',
                         ]);
                     } else {
