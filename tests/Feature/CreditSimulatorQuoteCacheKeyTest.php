@@ -73,8 +73,8 @@ class CreditSimulatorQuoteCacheKeyTest extends TestCase
 
         $this->assertGreaterThan($before, count($this->calls), 'Euribor alterada: a cotação tem de ser refeita');
         $new = array_slice($this->calls, $before);
-        $expected = config('credit_simulator.rates.euribor_6m') + (float) config('credit_simulator.rates.spread');
-        $this->assertEquals($expected, $new[0]['euribor'], 'o prémio é cotado com a taxa nova');
+        // LF-1529: the insurer gets the Euribor itself, the spread goes apart.
+        $this->assertEqualsWithDelta(config('credit_simulator.rates.euribor_6m'), $new[0]['euribor'], 0.0001, 'o prémio é cotado com a taxa nova');
 
         // E volta a estabilizar com a taxa nova.
         $stable = count($this->calls);

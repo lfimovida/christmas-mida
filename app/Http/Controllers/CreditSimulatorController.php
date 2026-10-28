@@ -1545,16 +1545,19 @@ class CreditSimulatorController extends Controller
                 continue;
             }
 
+            // LF-1529: the scenario's TAN and spread (the "TAN"/"Spread" rows of
+            // the map, see CreditSimulatorService::scenarioDefinitions()), split
+            // as Euribor + spread within the insurer's limits.
+            $rates = RealVidaHabitacaoSimulator::ratesFor((float) $def['tan'], isset($def['spread']) ? (float) $def['spread'] : null);
+
             try {
                 $quote = $insurer->quoteMonthly([
                     'birth_date_1' => $inputs['birth_date_1'],
                     'birth_date_2' => $inputs['birth_date_2'],
                     'capital' => $inputs['loan_amount'],
                     'term_years' => $inputs['term_years'],
-                    // Os MESMOS valores que vão para as linhas "Spread"/"TAN"
-                    // do mapa — ver CreditSimulatorService::scenarioDefinitions().
-                    'spread' => $def['spread'] ?? 0,
-                    'euribor' => $def['euribor'],
+                    'spread' => $rates['spread'],
+                    'euribor' => $rates['euribor'],
                 ]);
                 $liveCalls++;
                 $monthly = $quote['monthly'] ?? null;

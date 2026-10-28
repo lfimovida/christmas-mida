@@ -116,8 +116,9 @@ class CreditSimulatorTest extends TestCase
                 ->andReturnUsing(function (array $input) {
                     // Prémio "sensível à taxa": 20 € + a TAN enviada, para o
                     // teste distinguir cotações feitas com pares diferentes.
+                    // LF-1529: the TAN goes as Euribor + spread, so both add up.
                     return [
-                        'monthly' => round(20 + (float) $input['euribor'], 2),
+                        'monthly' => round(20 + (float) $input['euribor'] + (float) $input['spread'], 2),
                         'annual' => null,
                         'raw' => [],
                     ];
