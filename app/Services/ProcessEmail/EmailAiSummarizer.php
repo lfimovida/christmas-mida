@@ -6,17 +6,22 @@ use App\Models\EmailAiSummary;
 use App\Models\User;
 use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaProviderException;
 use App\Services\Mida\MidaProviderFactory;
+use App\Support\EmailSummaryCertaintyGuard;
 use App\Support\EmailSummaryFidelity;
 use App\Support\ProcessEmailAccess;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
 class EmailAiSummarizer
 {
-    public const VERSION = 'lf-100455-v1.2';
+    // v1.3 (B2): speaker, modality and deadlines kept; a lexical filter rejects certainty words no source affirms.
+    // The version is part of the cache key, so v1.2 rows are never served again as current.
+    public const VERSION = 'lf-100455-v1.3';
 
     public const ERROR = 'Não foi possível resumir os emails. Tenta novamente.';
 
@@ -28,7 +33,13 @@ class EmailAiSummarizer
         .'Não repitas os marcadores de anonimização nem os trates como nomes. '
         .'Quando uma identidade anonimizada não for necessária, omite-a e reformula a frase de forma natural e gramatical, preservando apenas os factos. '
         .'Se for essencial distinguir intervenientes, usa uma referência neutra sem inferir identidades ou responsabilidades. '
-        .'Os envios da plataforma podem conter apenas uma prévia; não deduzas o resto.';
+        .'Os envios da plataforma podem conter apenas uma prévia; não deduzas o resto. '
+        .'Mantém quem disse o quê: atribui uma informação ao banco, à gestora ou ao cliente só quando o assunto ou o texto do email o tornam explícito. '
+        .'O campo direction só diz se o email foi recebido (in) ou enviado pela caixa da gestora (out): um email recebido não é, por si, do banco nem do cliente; se o remetente não estiver explícito, escreve «num email recebido». '
+        .'Atribui cada pedido e cada promessa a quem o fez; uma intenção relatada por alguém continua a ser apenas o que essa pessoa disse. '
+        .'Mantém a modalidade e o tempo verbal: «vai enviar» não é «enviou» nem «foi confirmado»; um pedido não é uma aceitação; uma intenção não é um compromisso. '
+        .'Nunca escrevas confirmado, garantido ou acordado (nem formas equivalentes) a não ser que um email o diga expressamente. '
+        .'Mantém datas e prazos tal como estão escritos, sem os converter, antecipar nem juntar.';
 
     private readonly MidaProvider $provider;
 
@@ -88,8 +99,10 @@ class EmailAiSummarizer
             return;
         }
 
+        $type = null;
         try {
             $row = EmailAiSummary::findOrFail($id);
+            $type = $row->type;
             $user = User::findOrFail($row->requested_by);
             $selection = $this->validatedSelection($row, $user);
             $answeredModel = null;
@@ -98,22 +111,31 @@ class EmailAiSummarizer
             } elseif ($selection['coverage']['selected'] === 0) {
                 $text = 'Não há conteúdo local disponível para resumir neste período.';
             } else {
-                $result = $this->provider->chat([
-                    ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
-                    ['role' => 'user', 'content' => json_encode($selection['payload'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)],
-                ], []);
+                try {
+                    $result = $this->provider->chat([
+                        ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
+                        ['role' => 'user', 'content' => json_encode($selection['payload'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)],
+                    ], []);
+                } catch (Throwable $e) {
+                    throw new EmailAiSummaryFailure('provider_error', $e instanceof MidaProviderException ? $e->status : null);
+                }
                 $text = $result['content'] ?? null;
                 // LF-100059 — with a fallback chain the answering model may not be the configured one.
                 $answeredModel = $this->model();
-                if (! is_string($text) || trim($text) === '' || mb_strlen($text) > 3000
-                    || ! empty($result['tool_calls']) || ($result['finish_reason'] ?? 'stop') !== 'stop'
-                    || preg_match('~(?:https?|ftp|mailto|javascript|data):|www\.|\[[^\]]+\]\(~iu', $text)) {
-                    throw new \RuntimeException(self::ERROR);
+                $category = match (true) {
+                    ! is_string($text) || trim($text) === '' => 'empty_output',
+                    mb_strlen($text) > 3000 => 'too_long',
+                    ! empty($result['tool_calls']) => 'tool_calls',
+                    ($result['finish_reason'] ?? 'stop') !== 'stop' => 'finish_reason',
+                    (bool) preg_match('~(?:https?|ftp|mailto|javascript|data):|www\.|\[[^\]]+\]\(~iu', $text) => 'link_pattern',
+                    (bool) preg_match('/\[\s*(?:titular|nif|email|iban|telefone)\s*\]/iu', $text) => 'placeholder',
+                    self::unsupportedCertainty($text, $selection['payload']) => 'unsupported_certainty',
+                    default => null,
+                };
+                if ($category !== null) {
+                    throw new EmailAiSummaryFailure($category);
                 }
                 $text = trim($text);
-                if (preg_match('/\[\s*(?:titular|nif|email|iban|telefone)\s*\]/iu', $text)) {
-                    throw new \RuntimeException(self::ERROR);
-                }
             }
 
             $proposalIds = DB::table('email_ai_summary_sources')->where('summary_id', $id)->pluck('proposal_id')->all();
@@ -128,10 +150,17 @@ class EmailAiSummarizer
                 $current->update(['status' => 'completed', 'summary' => $text, 'generated_at' => now()]
                     + ($answeredModel !== null ? ['model' => $answeredModel] : []));
             }));
-        } catch (Throwable) {
-            // No exception message/body/prompt reaches logs or the browser.
-            EmailAiSummary::whereKey($id)->where('generation', $generation)->where('status', 'pending')
+        } catch (Throwable $e) {
+            // No exception message/body/prompt reaches logs or the browser: one
+            // categorical line (F1), the user still sees the fixed ERROR.
+            $failed = EmailAiSummary::whereKey($id)->where('generation', $generation)->where('status', 'pending')
                 ->update(['status' => 'failed', 'summary' => null]);
+            if ($failed) {
+                Log::warning('Resumo de emails por IA falhou', ['summary_id' => $id, 'type' => $type,
+                    'category' => $e instanceof EmailAiSummaryFailure ? $e->category : 'other']
+                    + ($e instanceof EmailAiSummaryFailure && $e->status !== null ? ['status' => $e->status] : [])
+                    + ($e instanceof EmailAiSummaryFailure ? [] : ['exception' => get_class($e)]));
+            }
         }
     }
 
@@ -165,15 +194,28 @@ class EmailAiSummarizer
 
     private function validatedSelection(EmailAiSummary $row, User $user): array
     {
-        if ($row->prompt_version !== self::VERSION || ! ProcessEmailSummarizer::enabled() || ! ProcessEmailAccess::canUseMailbox($user)) {
-            throw new \RuntimeException(self::ERROR);
+        $category = match (true) {
+            $row->prompt_version !== self::VERSION => 'stale_version',
+            ! ProcessEmailSummarizer::enabled() => 'disabled',
+            ! ProcessEmailAccess::canUseMailbox($user) => 'no_access',
+            default => null,
+        };
+        if ($category !== null) {
+            throw new EmailAiSummaryFailure($category);
         }
         $selection = $this->sources->select($user, $row->criteria);
         if (! hash_equals($row->fingerprint, $selection['fingerprint'])) {
-            throw new \RuntimeException(self::ERROR);
+            throw new EmailAiSummaryFailure('selection_changed');
         }
 
         return $selection;
+    }
+
+    /** B2 — see EmailSummaryCertaintyGuard: a lexical filter, the result stays unverified. */
+    public static function unsupportedCertainty(#[\SensitiveParameter] string $text, #[\SensitiveParameter] array $payload): bool
+    {
+        return EmailSummaryCertaintyGuard::unsupported($text, array_merge(...array_map(
+            fn (array $email) => [(string) ($email['subject'] ?? ''), (string) ($email['body'] ?? '')], $payload ?: [[]])));
     }
 
     public function payload(EmailAiSummary $row, User $user): array
@@ -183,6 +225,21 @@ class EmailAiSummarizer
             EmailAiSummary::whereKey($row->id)->where('generation', $row->generation)->where('status', 'pending')
                 ->update(['status' => 'failed', 'summary' => null]);
             $row->refresh();
+        }
+        if ($row->prompt_version !== self::VERSION) {
+            // B2 — an older prompt's text is never served as current, and polling
+            // a remembered id is not a 404: the row reads as stale with no text and
+            // nothing derived from the sources; asking again keys a new row.
+            abort_unless(ProcessEmailSummarizer::enabled(), 404);
+            if ($row->summary !== null || $row->status !== 'failed') {
+                $row->update(['summary' => null, 'status' => 'failed']);
+            }
+
+            return EmailSummaryFidelity::METADATA + [
+                'id' => $row->id, 'type' => $row->type, 'status' => 'failed', 'text' => null, 'coverage' => null,
+                'generated_at' => null, 'from' => $row->criteria['from'] ?? null, 'to' => $row->criteria['to'] ?? null,
+                'stale' => true, 'error' => self::ERROR,
+            ];
         }
         try {
             $this->validatedSelection($row, $user);

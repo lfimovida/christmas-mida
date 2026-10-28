@@ -40,6 +40,9 @@ class MidaChatService
     /** An answer in the prompt's history was built from untrusted tool content. */
     private bool $untrustedHistory = false;
 
+    /** The notice for shown previews this turn cancelled (beginTurn), or null. */
+    private ?string $turnCancelled = null;
+
     public const EMAIL_CONTEXT_NOTICE = 'Contexto limitado aos emails disponíveis; pode conter prévias ou texto truncado. Anexos não analisados. Pendências são possíveis inferências, não o estado oficial do processo. Consulta de fontes locais, sem confirmação da sincronização ou do estado atual da caixa externa.';
 
     private readonly MidaProvider $provider;
@@ -75,7 +78,7 @@ class MidaChatService
      */
     public function send(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, array $client = []): MidaMessage
     {
-        return MidaPrivateQueries::run(fn () => $this->staleAware(fn () => $this->withTurnTelemetry((int) $conversation->id, fn () => $this->converse($conversation, $user, $userText, null, $client))));
+        return MidaPrivateQueries::run(fn () => $this->writeAware($conversation, $user, $userText, null, fn () => $this->staleAware(fn () => $this->withTurnTelemetry((int) $conversation->id, fn () => $this->converse($conversation, $user, $userText, null, $client)))));
     }
 
     /**
@@ -89,7 +92,109 @@ class MidaChatService
      */
     public function stream(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, callable $emit, array $client = []): MidaMessage
     {
-        return MidaPrivateQueries::run(fn () => $this->staleAware(fn () => $this->withTurnTelemetry((int) $conversation->id, fn () => $this->converse($conversation, $user, $userText, $emit, $client))));
+        return MidaPrivateQueries::run(fn () => $this->writeAware($conversation, $user, $userText, $emit, fn () => $this->staleAware(fn () => $this->withTurnTelemetry((int) $conversation->id, fn () => $this->converse($conversation, $user, $userText, $emit, $client)))));
+    }
+
+    /**
+     * Once a confirmed write has committed, the turn always ends with the
+     * server's own record of it (MidaWriteGate::executedNotice), persisted, so
+     * a reload shows it too. A later failure (the provider, the deadline, a
+     * disconnect, post-commit bookkeeping) is logged and replaced by that
+     * record: a generic «Tente novamente» would invite the user to repeat a
+     * write that already happened. Repeating the reference is refused anyway
+     * (ALREADY_USED). Likewise a turn that cancelled shown previews and then
+     * failed still says so, next to the failure.
+     *
+     * The record goes through the same owner fence as every answer: an
+     * Inactive actor or one who no longer owns the conversation gets nothing
+     * persisted or emitted (the write stays committed and is logged).
+     */
+    private function writeAware(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, ?callable $emit, callable $turn): MidaMessage
+    {
+        // Fresh per-turn state: nothing committed or cancelled yet.
+        $this->tools->forTurn(null);
+        $this->turnCancelled = null;
+        $lastMessageId = (int) $conversation->messages()->max('id');
+        try {
+            return $turn();
+        } catch (Throwable $e) {
+            $writes = $this->tools->committedWrites();
+            $executed = MidaWriteGate::executedNotice($writes);
+            if ($executed === null && $this->turnCancelled === null) {
+                throw $e;
+            }
+            if (! $e instanceof MidaProviderException) {
+                // ask() already reported provider failures.
+                $this->reporter->captureTurnFailure($e, $user, (int) $conversation->id, $executed !== null ? 'after_confirmed_write' : 'after_cancelled_preview');
+            }
+            Log::warning($executed !== null ? 'Mida turn failed after a confirmed write' : 'Mida turn failed after cancelling a preview', [
+                'conversation_id' => (int) $conversation->id,
+                'exception' => $e::class,
+                'writes' => count($writes),
+            ]);
+            // After a write, never invite a retry. A cancellation changed
+            // nothing: the failure itself is still reported.
+            $content = $executed ?? $this->turnCancelled."\n\n".MidaProviderException::publicFailure($e);
+
+            return $this->recordedAnswer($conversation, $user, $userText, $content, $lastMessageId, $emit, $e);
+        }
+    }
+
+    /**
+     * The persisted answer of a turn that failed after its confirmed write or
+     * cancellation: the answer already saved this turn when it carries the
+     * record, else a new one with the record alone. Persisted and emitted only
+     * while the actor is an active owner of the conversation.
+     */
+    private function recordedAnswer(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, string $record, int $lastMessageId, ?callable $emit, Throwable $failure): MidaMessage
+    {
+        $store = app(MidaFragmentStore::class);
+        $turnRows = $conversation->messages()->where('id', '>', $lastMessageId)->orderBy('id')->get();
+        $saved = null;
+        foreach ($turnRows->where('role', 'assistant') as $row) {
+            try {
+                if (str_contains($store->rendered((int) $row->id), $record)) {
+                    $saved = $row;
+                }
+            } catch (Throwable) {
+                // Not readable: the server's own answer below.
+            }
+        }
+        try {
+            return $store->emitValidated($conversation, $user, [], [], function () use ($conversation, $user, $userText, $record, $turnRows, $saved, $emit): MidaMessage {
+                $fresh = $user->fresh();
+                if (! $fresh || $fresh->hasRole('Inactive')) {
+                    throw new RuntimeException('A conversa já não está disponível.');
+                }
+                if ($saved !== null) {
+                    $saved->navigation = null;
+
+                    return $saved;
+                }
+                $metadata = ['untrusted_content' => false, 'memory_ids' => [], 'memory_versions' => []];
+                if (! $turnRows->contains('role', 'user')) {
+                    $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => $metadata]);
+                }
+                $assistant = $conversation->messages()->create(['role' => 'assistant', 'content' => $record, 'tokens_used' => 0, 'tool_calls' => $metadata]);
+                $assistant->navigation = null;
+                if ($emit) {
+                    try {
+                        $emit('delta', ['text' => $record]);
+                    } catch (Throwable) {
+                        // The client is gone: the persisted answer shows on reload.
+                    }
+                }
+
+                return $assistant;
+            });
+        } catch (RuntimeException $fence) {
+            Log::warning('Mida turn record withheld: the actor no longer owns the conversation or is inactive', [
+                'conversation_id' => (int) $conversation->id,
+                'exception' => $fence::class,
+            ]);
+
+            throw new RuntimeException('A conversa já não está disponível.', 0, $failure);
+        }
     }
 
     /**
@@ -175,8 +280,9 @@ class MidaChatService
             $user = $user->fresh(['roles']) ?? throw new RuntimeException('A conversa já não está disponível.');
         }
 
-        // Anything but a confirmation cancels the conversation's pending writes.
-        app(MidaWriteGate::class)->beginTurn($userText, $user, (int) $conversation->id);
+        // Anything but a confirmation cancels the conversation's pending writes,
+        // and the answer says so (only when a shown preview was cancelled).
+        $cancelled = $this->turnCancelled = MidaWriteGate::cancelledNotice(app(MidaWriteGate::class)->beginTurn($userText, $user, (int) $conversation->id));
         // A bare «sim» never executes a write. While the previous answer has
         // pending actions, the server answers it itself, without the model.
         if (MidaConfirmation::parse($userText) === []
@@ -208,6 +314,9 @@ class MidaChatService
             $content = $navigation
                 ? 'A abrir '.$navigation['label'].'…'
                 : (json_decode($result['content'], true)['error'] ?? 'Não foi possível abrir essa página.');
+            if ($cancelled !== null) {
+                $content = $cancelled."\n\n".$content;
+            }
             $assistant = $conversation->messages()->create([
                 'role' => 'assistant', 'content' => $content, 'tokens_used' => 0,
                 'tool_calls' => ['memory_ids' => [], 'memory_versions' => [], 'untrusted_content' => false],
@@ -499,6 +608,9 @@ class MidaChatService
         if ($toolEvidence !== []) {
             $validateContext();
         }
+        // Server-owned lines, ahead of whatever the model wrote: what a
+        // confirmed write did, or which shown previews this message cancelled.
+        $serverNotice = implode("\n\n", array_filter([MidaWriteGate::executedNotice($this->tools->committedWrites()), $cancelled]));
         $toolMetadata = ['source_role' => MidaProvenance::roleFingerprint($user), 'tool_evidence' => $toolEvidence,
             'tool_lead_ids' => app(MidaToolEvidence::class)->leadIds($toolEvidence)];
         // Later turns must not learn memories from an untrusted answer. Always
@@ -510,7 +622,7 @@ class MidaChatService
             $fragments = $emailReply
                 ? ($emailFailed ? [] : $this->generateEmailFragments($conversation, $user, $userText, $sources, $snapshots, $totalTokens, $deadline))
                 : $this->responseFragments($final, $sources, $dependencies, $memoryVersions, $toolEvidence);
-            $fragments = array_merge($fragments, $memoryNotices);
+            $fragments = array_merge($serverNotice === '' ? [] : [['content' => $serverNotice]], $fragments, $memoryNotices);
             foreach ($writeActions as $block) {
                 // Server-rendered, bound to the same sources as the answer: a
                 // revoked source removes the block, and so its presentation.
@@ -635,10 +747,13 @@ class MidaChatService
             // data.content). Emitir outro delta duplicaria a frase.
         }
 
-        $content = $final['content'] ?: ($writeActions === [] ? 'Não consegui gerar uma resposta. Tente reformular a pergunta.' : '');
+        $content = $final['content'] ?: ($writeActions === [] && $serverNotice === '' ? 'Não consegui gerar uma resposta. Tente reformular a pergunta.' : '');
         if ($writeActions !== []) {
             // The user sees each action as the server describes it, whatever the model wrote.
             $content = ltrim($content."\n\n".implode("\n\n", $writeActions));
+        }
+        if ($serverNotice !== '') {
+            $content = rtrim($serverNotice."\n\n".$content);
         }
         if ($memoryVersions !== [] && $dependencies === []) {
             $assistant = $store->legacyTurn($conversation, $user, $userText, $content, $totalTokens, $memoryVersions, $toolEvidence,
