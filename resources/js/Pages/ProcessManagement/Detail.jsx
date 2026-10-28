@@ -105,6 +105,7 @@ import {
 } from '@/lib/simulationMap';
 import { useHolderNouns, holderNounsFor } from "@/lib/holderNouns";
 import FineSourceWarning from '@/Components/ProcessManagement/FineSourceWarning';
+import FineCoverageWarning from '@/Components/ProcessManagement/FineCoverageWarning';
 import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineClampActiveIdx, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
@@ -3956,6 +3957,8 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                 purpose: data?.fine_purpose || '',
                 // LF-100447 — a FINE lida por OCR/imagens pede confirmação com o documento.
                 source: data?.source || 'text',
+                // LF-1524 — páginas lidas / total: avisa quando ficaram páginas por ler.
+                coverage: data?.coverage || null,
                 ...FINE_CHOICE_RESET,
             });
         } catch (err) {
@@ -5472,6 +5475,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                         </div>
 
                         <FineSourceWarning source={fineReview.source} />
+                        <FineCoverageWarning coverage={fineReview.coverage} />
 
                         {/* LF-1108 — o banco desta FINE. O mais provável (BankNameMatcher
                             sobre o mutuante da Secção 1) vem pré-selecionado; a GC pode
@@ -6835,7 +6839,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 if (fileRef.current) fileRef.current.value = '';
             },
             // A refusal (e.g. the slot changed meanwhile) keeps the dialog open.
-            onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'PDF, máx. 20MB.', type: 'error' }),
+            onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'A FINE tem de ser um ficheiro PDF.', type: 'error' }),
             onFinish: () => setUploading(false),
         });
     };

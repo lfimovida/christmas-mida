@@ -271,9 +271,15 @@ class InsuranceProposalEmissionController extends Controller
             $currentIndex = array_search($proposal['current_route'], $stepKeys);
 
             if ($currentIndex !== false) {
-                // Remove all steps that have an index greater than the current route
+                // Remove the insured people after the current one (this person
+                // answered «no» to adding another). LF-100561 — only them: the
+                // product step (IBAN, splitting, plan…) does not depend on who
+                // the insured people are, and wiping it made every return to a
+                // person look like the answers were lost. Identity documents
+                // follow the person (reconcileInsuranceSessionDocuments).
                 $proposal['steps'] = array_filter($steps, function ($key) use ($stepKeys, $currentIndex) {
-                    return array_search($key, $stepKeys, true) <= $currentIndex;
+                    return array_search($key, $stepKeys, true) <= $currentIndex
+                        || !str_ends_with($key, '-insured-person');
                 }, ARRAY_FILTER_USE_KEY);
 
                 // Update the session with cleaned steps

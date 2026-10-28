@@ -16,8 +16,9 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
     const { data, setData, post, processing, errors } = useForm({
         requested_capital: stepData?.requested_capital || "",
         financing_type: stepData?.financing_type || "",
-        down_payment: stepData?.down_payment || "",
-        acquisition_value: stepData?.acquisition_value || "",
+        // LF-100561 — a stored 0 is an answer: `|| ""` showed it as empty.
+        down_payment: stepData?.down_payment ?? "",
+        acquisition_value: stepData?.acquisition_value ?? "",
         notes: stepData?.notes || "",
     });
 

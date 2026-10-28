@@ -335,7 +335,12 @@ class AcademyConsultantContractReviewTest extends TestCase
 
         $attempt->refresh();
         $this->assertLessThanOrEqual(5, (float) $attempt->score, 'A mesma pergunta não pode contar mais do que uma vez');
-        $this->assertSame(1, $attempt->answers()->count(), 'Uma resposta por pergunta');
+        // LF-100564 — a gravação é agora uma só transação: a inserção repetida
+        // desfaz também a primeira resposta (antes ficava 1, a meio), por isso a
+        // tentativa continua «em curso», sem respostas nem nota, e pode ser
+        // entregue de novo. Nunca mais do que uma resposta por pergunta.
+        $this->assertSame(0, $attempt->answers()->count(), 'A entrega falhada não deixa respostas a meio');
+        $this->assertSame('in_progress', $attempt->status);
         $this->assertDatabaseMissing('academy_consultant_contracts', ['trainee_id' => $trainee->id]);
         Notification::assertSentTimes(AcademyContractReadyNotification::class, 0);
     }

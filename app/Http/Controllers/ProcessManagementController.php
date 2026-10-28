@@ -10174,7 +10174,8 @@ class ProcessManagementController extends Controller
             // Um dos cinco cenários de taxa (LF-343). Cada PDF de FINE traz um
             // só cenário (LF-100181); NULL = cenário não identificado.
             'scenario_type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
-            'file' => ['required', 'file', 'mimes:pdf', 'max:20480'],
+            // LF-1524 — FINE_MAX_UPLOAD_MB (era 20 MB fixo), o mesmo da análise.
+            'file' => ['required', 'file', 'mimes:pdf', 'max:' . self::fineMaxUploadKb()],
             // LF-100380 — the same choice as the analysed submission when this
             // bank already has a FINE in this scenario.
             'fine_action'     => ['nullable', 'string', \Illuminate\Validation\Rule::in(['replace', 'new_offer', 'main'])],
@@ -10182,7 +10183,7 @@ class ProcessManagementController extends Controller
             'offer_label'     => ['nullable', 'string', 'max:' . \App\Models\BankFine::OFFER_LABEL_MAX, 'required_if:fine_action,new_offer'],
         ], [
             'file.mimes' => 'A FINE tem de ser um ficheiro PDF.',
-            'file.max' => 'A FINE não pode exceder 20MB.',
+            'file.max' => self::fineTooLargeMessage(),
             'scenario_type.in' => 'Cenário inválido.',
             'fine_action.in' => 'Escolha substituir a FINE existente ou criar um novo cenário de comparação.',
             'replace_fine_id.required_if' => 'Escolha a FINE a substituir.',
@@ -12263,6 +12264,17 @@ class ProcessManagementController extends Controller
         ];
     }
 
+    /** LF-1524 — o tamanho máximo de uma FINE carregada, em KB (regra `max` do Laravel). */
+    private static function fineMaxUploadKb(): int
+    {
+        return max(1, (int) config('services.fine.max_upload_mb', 40)) * 1024;
+    }
+
+    private static function fineTooLargeMessage(): string
+    {
+        return 'A FINE não pode exceder ' . max(1, (int) config('services.fine.max_upload_mb', 40)) . ' MB.';
+    }
+
     /**
      * FINE auto-analysis (Phase 1): accept an uploaded FINE PDF for a bank row of
      * the Mapa de Simulações, run it through the extraction service, store the
@@ -12294,7 +12306,9 @@ class ProcessManagementController extends Controller
         $this->assertNotRgpdWithdrawn($proposal);
 
         $validated = $request->validate([
-            'fine' => 'required|file|mimes:pdf|max:20480', // 20 MB
+            // LF-1524 — FINE_MAX_UPLOAD_MB (era 20 MB fixo; uma FINE de 87 páginas
+            // digitalizada a 150 dpi tem ~30 MB).
+            'fine' => 'required|file|mimes:pdf|max:' . self::fineMaxUploadKb(),
             'scenario_index' => 'nullable|integer|min:0',
             'bank_name' => 'nullable|string|max:255',
             // Same linkage as uploadFine: when the analysed column maps to a known
@@ -12311,7 +12325,7 @@ class ProcessManagementController extends Controller
             'fine.required' => 'A FINE é obrigatória.',
             'fine.file' => 'A FINE tem de ser um ficheiro PDF.',
             'fine.mimes' => 'A FINE tem de ser um ficheiro PDF.',
-            'fine.max' => 'A FINE não pode exceder 20MB.',
+            'fine.max' => self::fineTooLargeMessage(),
         ]);
 
         $file = $request->file('fine');
@@ -12419,6 +12433,10 @@ class ProcessManagementController extends Controller
                 'extracted' => $result['extracted'],
                 // De onde veio o texto (text|ocr|vision): o diálogo de revisão avisa a GC para confirmar com o documento.
                 'source' => $result['source'] ?? 'text',
+                // LF-1524 — páginas lidas / total: com menos do que o total, o
+                // diálogo diz «Só foram lidas as páginas 1–N de M». null = um
+                // resultado sem esta informação (nada a dizer).
+                'coverage' => $result['coverage'] ?? null,
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
             ] + $this->fineBankMismatch($result['extracted'] ?? [], $validated['bank_name'] ?? null)
               + $this->fineBankSuggestion($result['extracted'] ?? [], $validated['bank_options'] ?? []));

@@ -100,17 +100,10 @@ class CCDocumentController extends Controller
             // (titular_token). If the session holds someone else in that slot
             // now (another tab changed the people), refuse instead of filing
             // the file on whoever sits there.
-            $titularStep = self::insuranceTitularStep($validated['titular_type'], (int) $validated['titular_index'], $proposal['steps'] ?? []);
-            if ($titularStep !== null) {
-                $expected = self::insuranceTitularToken($titularStep, $titularData);
-                if (!hash_equals($expected, (string) ($validated['titular_token'] ?? ''))) {
-                    $message = 'A página está desatualizada: as pessoas da proposta mudaram. Recarregue a página e carregue o documento de novo.';
-                    if ($request->header('X-Inertia')) {
-                        return redirect()->back()->withErrors(['file' => $message]);
-                    }
-                    return response()->json(['success' => false, 'message' => $message], 409);
-                }
+            if ($stale = $this->staleTitularResponse($request, $validated, $proposal)) {
+                return $stale;
             }
+            $titularStep = self::insuranceTitularStep($validated['titular_type'], (int) $validated['titular_index'], $proposal['steps'] ?? []);
 
             $file = $request->file('file');
             $user = Auth::user();
@@ -208,6 +201,7 @@ class CCDocumentController extends Controller
             'titular_index' => 'required|integer|min:0',
             'document_type' => 'required|in:' . implode(',', IdentityDocumentTypeEnum::values()),
             'side' => 'required|in:front,back,single',
+            'titular_token' => 'nullable|string|max:128',
         ], [
             'titular_type.required' => 'Tipo de titular é obrigatório.',
             'titular_type.in' => 'Tipo de titular inválido.',
@@ -232,6 +226,13 @@ class CCDocumentController extends Controller
                     'success' => false,
                     'message' => 'No proposal session found'
                 ], 400);
+            }
+
+            // LF-100561 — same rule as the upload: «Remover ficheiro» on a page
+            // that still shows someone else in this slot must not remove the
+            // file of the person who sits there now.
+            if ($stale = $this->staleTitularResponse($request, $validated, $proposal, 'delete')) {
+                return $stale;
             }
 
             $key = "{$validated['titular_type']}_{$validated['titular_index']}_{$validated['document_type']}_{$validated['side']}";
@@ -654,6 +655,34 @@ class CCDocumentController extends Controller
     /**
      * Get titular from session data
      */
+    /**
+     * The 409 for an insurance upload/delete whose titular_token is not the
+     * person now in that slot (a page left open while the people changed), or
+     * null when the request may go on. Funding slots carry no token.
+     */
+    private function staleTitularResponse(Request $request, array $validated, array $proposal, string $action = 'upload')
+    {
+        $steps = $proposal['steps'] ?? [];
+        $titularStep = self::insuranceTitularStep($validated['titular_type'], (int) $validated['titular_index'], $steps);
+        if ($titularStep === null) {
+            return null;
+        }
+
+        $expected = self::insuranceTitularToken($titularStep, $steps[$titularStep] ?? null);
+        if (hash_equals($expected, (string) ($validated['titular_token'] ?? ''))) {
+            return null;
+        }
+
+        $message = 'A página está desatualizada: as pessoas da proposta mudaram. ' . ($action === 'delete'
+            ? 'Recarregue a página antes de remover o documento.'
+            : 'Recarregue a página e carregue o documento de novo.');
+        if ($request->header('X-Inertia')) {
+            return redirect()->back()->withErrors(['file' => $message]);
+        }
+
+        return response()->json(['success' => false, 'message' => $message], 409);
+    }
+
     private function getTitularFromSession(string $titularType, int $index, array $proposal): ?array
     {
         $steps = $proposal['steps'] ?? [];

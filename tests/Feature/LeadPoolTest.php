@@ -440,8 +440,6 @@ class LeadPoolTest extends TestCase
 
         $names = fn ($leads) => collect($leads)->pluck('name')->sort()->values()->all();
 
-        // Se uma resgatada conta ou não em «Centro LF» fica por decidir (LF-100481).
-
         foreach ([[], ['origin' => 'resgatadas']] as $query) {
             $this->actingAs($ceo)
                 ->get(route('leads.index', $query))
@@ -452,6 +450,67 @@ class LeadPoolTest extends TestCase
                         && collect($leads)->firstWhere('name', 'Ativa')['is_resgatada'] === false)
                 );
         }
+    }
+
+    /**
+     * LF-100481 — uma resgatada está no centro para ser apanhada
+     * (isAvailableInPool), por isso aparece no separador Centro LF, com o selo
+     * «Resgatada», e conta no número do separador. De qualquer origem (Q2 por
+     * omissão): o que manda é o pool_state, não o `source`.
+     */
+    public function test_a_rescued_lead_shows_in_centro_lf_with_the_badge(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $this->poolLead(['name' => 'Ativa']);
+        $this->poolLead(['name' => 'Recuperada', 'pool_state' => 'resgatada', 'resgatada_at' => now()]);
+        $this->poolLead(['name' => 'Recuperada microsite', 'source' => 'microsite', 'pool_state' => 'resgatada', 'resgatada_at' => now()]);
+        // No centro mas não resgatada nem do Centro LF: fica na sua origem.
+        $this->poolLead(['name' => 'Microsite no centro', 'source' => 'microsite']);
+        // Resgatada de microsite que voltou a ser apanhada (por este consultor,
+        // para ele a ver): já não está no centro, por isso não entra no
+        // separador nem no número dele. É o availableInPool() que a tira.
+        $this->poolLead(['name' => 'Resgatada reapanhada', 'source' => 'microsite', 'pool_state' => 'distributed',
+            'assigned_consultant_id' => $consultant->id, 'resgatada_at' => now()]);
+
+        $expected = ['Ativa', 'Recuperada', 'Recuperada microsite'];
+        $names = fn ($leads) => collect($leads)->pluck('name')->sort()->values()->all();
+
+        $this->actingAs($consultant)
+            ->get(route('leads.index', ['origin' => 'centro_lf']))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('filters.origin', 'centro_lf')
+                ->where('leads', fn ($leads) => $names($leads) === $expected)
+                ->where('leads', fn ($leads) => collect($leads)->where('is_resgatada', true)->pluck('name')->sort()->values()->all()
+                    === ['Recuperada', 'Recuperada microsite'])
+                ->where('origins', fn ($origins) => collect($origins)->firstWhere('id', 'centro_lf')['count'] === 3
+                    && collect($origins)->firstWhere('id', 'microsite')['count'] === 1)
+            );
+    }
+
+    /**
+     * LF-100481 — o separador e o «Apanhar» seguem a MESMA regra: toda a
+     * resgatada que o modelo dá como disponível no centro está no separador,
+     * e o número do separador conta-as.
+     */
+    public function test_centro_lf_tab_counts_every_rescued_lead_available_in_the_pool(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->poolLead(['name' => 'Sem resposta', 'pool_state' => 'distributed', 'assigned_consultant_id' => $consultant->id]);
+
+        $this->actingAs($ceo)->post(route('leads.rescue', $lead->id))->assertRedirect();
+        $this->assertTrue($lead->refresh()->isAvailableInPool());
+
+        $rescuedInPool = Lead::query()->availableInPool()->whereNotNull('resgatada_at')->pluck('id')->all();
+        $this->assertSame([$lead->id], $rescuedInPool);
+
+        $this->actingAs($consultant)
+            ->get(route('leads.index', ['origin' => 'centro_lf']))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('leads', fn ($leads) => collect($leads)->where('is_resgatada', true)->pluck('id')->all() === $rescuedInPool
+                    && collect($leads)->firstWhere('id', $lead->id)['in_pool'] === true)
+                ->where('origins', fn ($origins) => collect($origins)->firstWhere('id', 'centro_lf')['count'] === count($rescuedInPool))
+            );
     }
 
     public function test_priority_and_rating_quick_toggle(): void

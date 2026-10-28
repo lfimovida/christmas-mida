@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\CCDocumentController;
 use App\Models\Document;
 use App\Models\GeneralSetting;
 use App\Models\User;
@@ -150,6 +151,15 @@ class EmissionDraftRestoreFilePathTest extends TestCase
         $this->assertArrayHasKey('steps', session('proposal'), 'the draft was not restored');
     }
 
+    /** The token the CC page renders for policyholder/0 (LF-100561: delete checks it too). */
+    private function policyholderToken(): string
+    {
+        $steps = $this->insuranceSteps();
+        $step = CCDocumentController::insuranceTitularStep('policyholder', 0, $steps);
+
+        return CCDocumentController::insuranceTitularToken($step, $steps[$step]);
+    }
+
     private function assertVictimUntouched(): void
     {
         Storage::disk('local')->assertExists(self::VICTIM);
@@ -185,6 +195,7 @@ class EmissionDraftRestoreFilePathTest extends TestCase
                 'titular_index' => 0,
                 'document_type' => 'cc',
                 'side' => 'front',
+                'titular_token' => $this->policyholderToken(),
             ])->assertOk();
 
             $this->assertVictimUntouched();
@@ -232,6 +243,7 @@ class EmissionDraftRestoreFilePathTest extends TestCase
                 'titular_index' => 0,
                 'document_type' => 'cc',
                 'side' => 'front',
+                'titular_token' => $this->policyholderToken(),
             ])->assertOk();
             $this->assertVictimUntouched();
         }

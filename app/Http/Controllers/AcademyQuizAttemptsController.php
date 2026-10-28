@@ -256,70 +256,96 @@ class AcademyQuizAttemptsController extends Controller
             'answers.*.text_answer' => 'nullable|string',
         ]);
 
-        $totalScore = 0;
-        $maxScore = 0;
-        // LF-16 (correção do fluxo de testes) — um teste em que TODAS as perguntas
-        // são de correção automática (escolha múltipla / verdadeiro-falso, sem a
-        // opção "Outra") não tem nada para o formador avaliar à mão. Sem esta
-        // distinção a tentativa ficava presa em "Submetido" à espera de uma
-        // avaliação que nunca podia acontecer (o formulário de avaliação só
-        // aparece quando há perguntas manuais), e o formando nunca via a nota —
-        // que, no entanto, já estava calculada. Correção manual = pergunta de
-        // texto OU opção "Outra" escolhida (a regra do formulário de avaliação).
-        // As perguntas de texto contam-se no TESTE, não nas respostas enviadas:
-        // um pedido que omita uma resposta aberta não pode transformar o teste
-        // em correção automática e saltar o formador.
-        $needsManualGrading = $attempt->quiz->questions->contains(fn ($q) => $q->tipo === 'text');
+        // LF-100564 — duas entregas simultâneas da mesma tentativa (duplo clique,
+        // dois separadores) passavam ambas a verificação «ainda em curso» acima:
+        // a tentativa era corrigida duas vezes (respostas duplicadas, nota e aviso
+        // de reprovação repetidos). A correção e a gravação correm agora numa
+        // transação que começa por bloquear a linha do formando (como o start(),
+        // LF-100400) e volta a ler o estado da tentativa já com o bloqueio: a
+        // segunda entrega encontra-a entregue e não faz nada, devolvendo o
+        // resultado da primeira. Os avisos saem depois do commit, nunca dentro.
+        $graded = DB::transaction(function () use ($attempt, $trainee, $validated) {
+            AcademyTrainee::whereKey($trainee->id)->lockForUpdate()->first();
 
-        // Process each answer
-        foreach ($validated['answers'] as $answerData) {
-            $question = $attempt->quiz->questions->find($answerData['question_id']);
-            if (!$question) continue;
-
-            $maxScore += $question->pontuacao;
-
-            $isCorrect = null;
-            $pointsObtained = 0;
-
-            // Auto-validate option-based questions
-            if (in_array($question->tipo, ['multiple_choice', 'true_false']) && $answerData['selected_option_id']) {
-                $selectedOption = $question->options->find($answerData['selected_option_id']);
-
-                // If "Other" option is selected, mark for manual grading
-                if ($selectedOption && $selectedOption->is_other_option) {
-                    $isCorrect = null; // Requires manual grading
-                    $pointsObtained = 0; // No points until trainer grades
-                    $needsManualGrading = true;
-                } else {
-                    $isCorrect = $selectedOption ? $selectedOption->is_correct : false;
-                    $pointsObtained = $isCorrect ? $question->pontuacao : 0;
-                    $totalScore += $pointsObtained;
-                }
-            } elseif ($question->tipo === 'text') {
-                // Resposta aberta: só o formador a pode pontuar.
-                $needsManualGrading = true;
+            $currentStatus = AcademyQuizAttempt::whereKey($attempt->id)->lockForUpdate()->value('status');
+            if ($currentStatus !== 'in_progress') {
+                return null;
             }
 
-            // Create answer record
-            $attempt->answers()->create([
-                'question_id' => $answerData['question_id'],
-                'selected_option_id' => $answerData['selected_option_id'] ?? null,
-                'text_answer' => $answerData['text_answer'] ?? null,
-                'is_correct' => $isCorrect,
-                'pontuacao_obtida' => $pointsObtained,
+            $totalScore = 0;
+            $maxScore = 0;
+            // LF-16 (correção do fluxo de testes) — um teste em que TODAS as perguntas
+            // são de correção automática (escolha múltipla / verdadeiro-falso, sem a
+            // opção "Outra") não tem nada para o formador avaliar à mão. Sem esta
+            // distinção a tentativa ficava presa em "Submetido" à espera de uma
+            // avaliação que nunca podia acontecer (o formulário de avaliação só
+            // aparece quando há perguntas manuais), e o formando nunca via a nota —
+            // que, no entanto, já estava calculada. Correção manual = pergunta de
+            // texto OU opção "Outra" escolhida (a regra do formulário de avaliação).
+            // As perguntas de texto contam-se no TESTE, não nas respostas enviadas:
+            // um pedido que omita uma resposta aberta não pode transformar o teste
+            // em correção automática e saltar o formador.
+            $needsManualGrading = $attempt->quiz->questions->contains(fn ($q) => $q->tipo === 'text');
+
+            // Process each answer
+            foreach ($validated['answers'] as $answerData) {
+                $question = $attempt->quiz->questions->find($answerData['question_id']);
+                if (!$question) continue;
+
+                $maxScore += $question->pontuacao;
+
+                $isCorrect = null;
+                $pointsObtained = 0;
+
+                // Auto-validate option-based questions
+                if (in_array($question->tipo, ['multiple_choice', 'true_false']) && $answerData['selected_option_id']) {
+                    $selectedOption = $question->options->find($answerData['selected_option_id']);
+
+                    // If "Other" option is selected, mark for manual grading
+                    if ($selectedOption && $selectedOption->is_other_option) {
+                        $isCorrect = null; // Requires manual grading
+                        $pointsObtained = 0; // No points until trainer grades
+                        $needsManualGrading = true;
+                    } else {
+                        $isCorrect = $selectedOption ? $selectedOption->is_correct : false;
+                        $pointsObtained = $isCorrect ? $question->pontuacao : 0;
+                        $totalScore += $pointsObtained;
+                    }
+                } elseif ($question->tipo === 'text') {
+                    // Resposta aberta: só o formador a pode pontuar.
+                    $needsManualGrading = true;
+                }
+
+                // Create answer record
+                $attempt->answers()->create([
+                    'question_id' => $answerData['question_id'],
+                    'selected_option_id' => $answerData['selected_option_id'] ?? null,
+                    'text_answer' => $answerData['text_answer'] ?? null,
+                    'is_correct' => $isCorrect,
+                    'pontuacao_obtida' => $pointsObtained,
+                ]);
+            }
+
+            // Update attempt. Sem perguntas de correção manual, a tentativa é
+            // finalizada já como "Avaliado" (nota automática) e o formando vê o
+            // resultado na hora; com perguntas manuais, fica "Submetido" à espera do
+            // formador.
+            $attempt->update([
+                'completed_at' => now(),
+                'score' => $totalScore,
+                'status' => $needsManualGrading ? 'completed' : 'graded',
+                'evaluated_at' => $needsManualGrading ? null : now(),
             ]);
+
+            return [$totalScore, $needsManualGrading];
+        });
+
+        if ($graded === null) {
+            // Quem chega aqui é sempre o formando (firstOrFail acima).
+            return redirect()->route('academy.trainee.quiz-attempts.show', $attempt->id);
         }
 
-        // Update attempt. Sem perguntas de correção manual, a tentativa é
-        // finalizada já como "Avaliado" (nota automática) e o formando vê o
-        // resultado na hora; com perguntas manuais, fica "Submetido" à espera do
-        // formador.
-        $attempt->update([
-            'completed_at' => now(),
-            'score' => $totalScore,
-            'status' => $needsManualGrading ? 'completed' : 'graded',
-            'evaluated_at' => $needsManualGrading ? null : now(),
-        ]);
+        [$totalScore, $needsManualGrading] = $graded;
 
         // A nota automática é a final: se reprova, o aviso do LF-072 tem de sair
         // aqui, porque esta tentativa nunca vai passar pela avaliação do formador.
