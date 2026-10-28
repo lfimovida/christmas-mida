@@ -85,11 +85,27 @@ class MidaToolRegistry
 
     private bool $staleRefused = false;
 
+    /** @var list<array{reference: string, tool: string}> confirmed writes of this turn that committed */
+    private array $committedWrites = [];
+
     public function forTurn(#[\SensitiveParameter] ?string $userText, array $client = []): void
     {
         $this->turnText = $userText;
         $this->turnClient = $client;
         $this->staleRefused = false;
+        $this->committedWrites = [];
+    }
+
+    /**
+     * The confirmed writes of this turn that committed, in order. Recorded the
+     * moment the transaction commits, before any bookkeeping, so a turn that
+     * fails afterwards still knows the write happened (MidaChatService).
+     *
+     * @return list<array{reference: string, tool: string}>
+     */
+    public function committedWrites(): array
+    {
+        return $this->committedWrites;
     }
 
     /** A confirmed write of this turn was refused because its record changed (MidaWriteGate::STALE). */
@@ -685,6 +701,7 @@ class MidaToolRegistry
                 $gate->recordConsumedState($action, app(MidaToolEvidence::class)->resultDigest($replay),
                     $this->evidenceRecord($name, $previewArgs, is_array($decoded) ? $decoded : [], $user)['digest'] ?? null);
                 DB::commit();
+                $this->committedWrites[] = ['reference' => (string) $action->reference, 'tool' => $name];
             } catch (\Throwable $e) {
                 DB::rollBack();
                 throw $e;
