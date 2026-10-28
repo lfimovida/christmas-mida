@@ -959,6 +959,50 @@ class Proposal extends Model
             : null;
     }
 
+    /**
+     * #691 F4: the ONE rule that decides whether staff may run (and confirm)
+     * the OCR of a titular's Cartão de Cidadão. null = allowed; otherwise the
+     * pt-PT reason shown to the user. Change the policy here and nowhere else:
+     * the extract/confirm endpoints (ExtractsCitizenCard, before AND after the
+     * provider call) and the detail page's «Extrair dados do CC» controls all
+     * read this method.
+     *
+     * Positive gate, fail closed: THAT titular must have a live consent on this
+     * process — his most recent non-superseded row, signed and neither refused
+     * nor withdrawn. Pending, missing (no row ever, including pre-flow legacy
+     * processes and the pre-22/05/2026 single-consent shape), superseded,
+     * refused or withdrawn all refuse. A withdrawal by any titular of the
+     * process also refuses (the process is being purged), and so does the
+     * terminal «Recusado RGPD» stage. Manual entry of the same fields is not
+     * affected: only the automated processing of the document is.
+     */
+    public function citizenCardOcrConsentRefusal(int $accountHolderId): ?string
+    {
+        if ($this->rgpdRefusedWriteRefusal() !== null || $this->rgpdWithdrawn()) {
+            return 'O consentimento RGPD foi recusado ou retirado neste processo: a leitura automática do CC não está disponível.';
+        }
+
+        $consent = $this->proposalRgpdConsents()
+            ->where('account_holder_id', $accountHolderId)
+            ->whereNull('superseded_at')
+            ->latest('id')
+            ->first();
+
+        if ($consent === null || $consent->signed_at === null) {
+            if ($consent?->rejected_at !== null) {
+                return 'Este titular recusou o consentimento RGPD: a leitura automática do CC não está disponível.';
+            }
+
+            return 'Este titular ainda não assinou o consentimento RGPD: a leitura automática do CC só fica disponível depois da assinatura.';
+        }
+
+        if ($consent->rejected_at !== null) {
+            return 'Este titular retirou o consentimento RGPD: a leitura automática do CC não está disponível.';
+        }
+
+        return null;
+    }
+
     public function outgoingSendRefusal(): ?string
     {
         if (in_array($this->stage, self::COMPLETED_STAGES, true)) {

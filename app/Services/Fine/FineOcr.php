@@ -368,19 +368,32 @@ class FineOcr
         return $count > 0 ? $count : 2;
     }
 
-    /** Diretórios de OCR/imagem que um crash deixou para trás (RGPD: páginas de clientes). */
-    public static function sweepStale(): void
+    /**
+     * Diretórios de OCR/imagem que um crash deixou para trás (RGPD: páginas de
+     * clientes, incluindo as do CC). Corre no início de cada OCR/FINE e, para
+     * não depender de haver um próximo, de hora a hora (fine:sweep-ocr-temp).
+     * Devolve quantos diretórios saíram; um que não sai fica para a próxima.
+     */
+    public static function sweepStale(): int
     {
+        $removed = 0;
         foreach (array_unique([sys_get_temp_dir(), self::tmpBase()]) as $base) {
             foreach (glob($base . '/fine_{ocrrun,vision}_*', GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $old) {
-                if (filemtime($old) < time() - self::STALE_AFTER) {
-                    foreach (glob($old . '/*') ?: [] as $file) {
+                $mtime = @filemtime($old);
+                if ($mtime !== false && $mtime < time() - self::STALE_AFTER) {
+                    foreach (glob($old . '/{,.}[!.]*', GLOB_BRACE) ?: [] as $file) {
                         @unlink($file);
                     }
-                    @rmdir($old);
+                    if (@rmdir($old)) {
+                        $removed++;
+                    } else {
+                        Log::warning('FINE OCR: stale temp directory could not be removed');
+                    }
                 }
             }
         }
+
+        return $removed;
     }
 
     /** Onde ficam os diretórios e os bloqueios do OCR (FINE_OCR_TMP_DIR; por omissão o /tmp). */

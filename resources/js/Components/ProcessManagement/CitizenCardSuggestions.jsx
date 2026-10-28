@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import axios from 'axios';
 import { router, usePage } from '@inertiajs/react';
-import { CC_OCR_FIELDS, citizenCardResponseMatches, selectedCitizenCardFields } from '@/lib/citizenCardOcr';
+import { CC_OCR_FIELDS, citizenCardRefusalMessage, citizenCardResponseMatches, selectedCitizenCardFields } from '@/lib/citizenCardOcr';
 import Modal from '@/Components/Modal';
 
 const labels = { name: 'Nome completo', birth_date: 'Data de nascimento' };
@@ -13,6 +13,13 @@ const readingStatus = {
     readable: 'Sugestão sujeita à tua confirmação.',
 };
 const unavailable = 'Não foi possível extrair os dados do CC. O documento mantém-se carregado; podes preencher os dados manualmente.';
+
+// #691 F3: shown instead of the controls when the backend says this titular's
+// RGPD consent does not allow the reading (the endpoints refuse it anyway).
+export function CitizenCardOcrUnavailable({ reason }) {
+    if (!reason) return null;
+    return <p className="px-3 py-2 text-xs text-neutral-600" data-cc-ocr-unavailable="">{reason}</p>;
+}
 
 export function CitizenCardExtractionCheckbox({ checked, onChange, disabled = false }) {
     return <label className="flex items-center gap-2 px-3 py-3 text-sm text-neutral-800">
@@ -68,8 +75,8 @@ export function useCitizenCardOcr(proposalId, holderId, scope = '') {
             if (!active(token)) return;
             if (!citizenCardResponseMatches(data, proposalId, holderId, documentId)) throw new Error('Invalid document scope');
             setState({ key, result: data, token });
-        } catch {
-            if (active(token)) setState({ key, error: unavailable });
+        } catch (error) {
+            if (active(token)) setState({ key, error: citizenCardRefusalMessage(error) || unavailable });
         }
     };
     const confirm = async (fields) => {
@@ -86,11 +93,34 @@ export function useCitizenCardOcr(proposalId, holderId, scope = '') {
             if (!active(snapshot.token)) return;
             setState({ key, saved: true });
             router.reload({ preserveScroll: true, preserveState: true });
-        } catch {
-            if (active(snapshot.token)) setState({ key, error: 'Não foi possível guardar as sugestões. Os dados ou o documento podem ter mudado. Confirma os dados manualmente ou carrega novamente o CC.' });
+        } catch (error) {
+            if (active(snapshot.token)) setState({ key, error: citizenCardRefusalMessage(error) || 'Não foi possível guardar as sugestões. Os dados ou o documento podem ter mudado. Confirma os dados manualmente ou carrega novamente o CC.' });
         }
     };
     return { begin, extract, confirm, state: state?.key === key ? state : null };
+}
+
+const shown = (field, value) => {
+    if (!value) return 'Por preencher';
+    if (field === 'birth_date') {
+        const [y, m, d] = String(value).slice(0, 10).split('-');
+        return d && m && y ? `${d}/${m}/${y}` : String(value);
+    }
+    return String(value);
+};
+
+// #691 F3: say exactly what the click writes on the titular — each chosen field,
+// its value now and the value it will have — before the confirm button.
+export function CitizenCardConfirmationSummary({ current = {}, chosen = {} }) {
+    const fields = CC_OCR_FIELDS.filter((field) => Object.prototype.hasOwnProperty.call(chosen, field));
+    if (!fields.length) return <p className="mt-4 text-neutral-600">Nenhum campo escolhido: nada será alterado.</p>;
+    return <div className="mt-4 rounded-lg bg-neutral-50 p-3" aria-label="O que vai ser guardado">
+        <p className="font-semibold">Ao confirmar, a ficha do titular fica assim:</p>
+        <ul className="mt-1 list-disc pl-5">
+            {fields.map((field) => <li key={field}>{labels[field]}: «{shown(field, current?.[field])}» passa a «{shown(field, chosen[field])}»</li>)}
+        </ul>
+        <p className="mt-1 text-xs text-neutral-600">Os campos não escolhidos ficam como estão.</p>
+    </div>;
 }
 
 export default function CitizenCardSuggestions({ state, onConfirm }) {
@@ -123,6 +153,7 @@ export default function CitizenCardSuggestions({ state, onConfirm }) {
                     <p className="mt-1 text-xs text-neutral-600">{readingStatus[suggestion?.status] || readingStatus.missing}</p>
                 </div>;
             })}
+            <CitizenCardConfirmationSummary current={result.current} chosen={selectedCitizenCardFields(draft, selected)} />
             <button type="button" disabled={state.saving || !Object.keys(selectedCitizenCardFields(draft, selected)).length} onClick={() => onConfirm(selectedCitizenCardFields(draft, selected))} className="mt-4 rounded-full bg-primary px-4 py-2 font-semibold text-white disabled:opacity-50">
                 {state.saving ? 'A guardar…' : 'Confirmar e guardar campos escolhidos'}
             </button>

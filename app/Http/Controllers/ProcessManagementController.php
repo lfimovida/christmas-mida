@@ -4529,9 +4529,25 @@ class ProcessManagementController extends Controller
                 // Cron-driven timeout after 7 days.
                 return 'expired_timeout';
             })(),
+            // #691 F3: the EFFECTIVE «Extrair dados do CC» capability — the
+            // feature flag and, per titular, the same consent rule the OCR
+            // endpoints enforce (null = allowed, else the pt-PT reason).
+            // Permissions stay on the page (effectivePermissions).
+            'citizenCardOcr' => (function () use ($proposal) {
+                $enabled = \App\Services\CitizenCard\CitizenCardExtractionService::enabled();
+                $holders = [];
+                $details = $proposal->proposalDetails;
+                if ($enabled && $details instanceof \App\Models\FundingProposal) {
+                    foreach ($details->accountHolders ?? collect() as $holder) {
+                        $holders[$holder->id] = $proposal->citizenCardOcrConsentRefusal((int) $holder->id);
+                    }
+                }
+
+                return ['enabled' => $enabled, 'holders' => (object) $holders];
+            })(),
             // One entry per account holder. Frontend uses this to render the
             // per-holder status pill + resend button.
-            'rgpdConsentsByHolder' => (function () use ($proposal, $isCoordinator, $requiredChecklist, $sharedChecklist, $canViewDocuments) {
+            'rgpdConsentsByHolder' =>(function () use ($proposal, $isCoordinator, $requiredChecklist, $sharedChecklist, $canViewDocuments) {
                 $details = $proposal->proposalDetails;
                 if (!$details) {
                     return [];
