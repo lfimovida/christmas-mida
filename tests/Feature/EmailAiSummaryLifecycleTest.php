@@ -250,9 +250,15 @@ class EmailAiSummaryLifecycleTest extends TestCase
         $row = $service->request($this->gc, $criteria);
         $service->generate($row->id, $row->generation);
         $row->update(['prompt_version' => 'lf-100455-v1', 'cache_key' => hash('sha256', 'legacy cache fixture')]);
-        $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $row->id))->assertNotFound();
+        // B2 — a remembered id from an older prompt reads as stale, never as current text nor as a 404.
+        $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $row->id))->assertOk()
+            ->assertJsonPath('stale', true)->assertJsonPath('status', 'failed')->assertJsonPath('text', null)
+            ->assertJsonPath('coverage', null)->assertJsonPath('error', EmailAiSummarizer::ERROR);
         $this->assertNull($row->fresh()->summary);
-        $this->assertNotSame($row->id, $service->request($this->gc, $criteria)->id);
+        $fresh = $service->request($this->gc, $criteria);
+        $this->assertNotSame($row->id, $fresh->id);
+        $this->assertSame(EmailAiSummarizer::VERSION, $fresh->prompt_version);
+        $this->assertSame('pending', $fresh->status);
     }
 
     public function test_eligible_log_preview_is_used_when_duplicate_process_source_has_no_local_body(): void
