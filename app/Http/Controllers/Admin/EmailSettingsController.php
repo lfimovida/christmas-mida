@@ -114,13 +114,14 @@ class EmailSettingsController extends Controller
             // LF-100383: accessor on RealEstateProcess — the consultant the card
             // shows (assigned, else creator), else the CEO.
             'responsible_consultant_id' => 'Consultor Responsável (atribuído → criador → CEO)',
-            // LF-100445: who asked Mida for a module video (AcademyVideoGeneration).
-            // Without it the page shows the stored field as "no field chosen" and an
+            // LF-100445 + LF-100512: both AcademyVideoGeneration (video asked of Mida)
+            // and MidaMeeting (Mida sent to a meeting) keep the requester in
+            // `requested_by`; the key is the model column the recipient is read
+            // from, so it cannot be renamed. One key, one label naming both —
+            // a duplicate array key silently kept only the last one. Without the
+            // entry the page shows the stored field as "no field chosen" and an
             // edit silently drops the recipient (same trap as LF-148).
-            'requested_by' => 'Quem pediu (vídeo gerado pela Mida)',
-            // LF-100512: a ata da reunião vai a quem enviou a Mida (MidaMeeting).
-            // Sem a entrada, editar o tipo no backoffice deixava cair o destinatário.
-            'requested_by' => 'Quem enviou a Mida à reunião',
+            'requested_by' => 'Quem pediu (vídeo da Mida / Mida à reunião)',
             'form_email' => 'Email do Formulário (dinâmico)', // Only shown for recruitment_candidate_confirmation in frontend
         ];
 

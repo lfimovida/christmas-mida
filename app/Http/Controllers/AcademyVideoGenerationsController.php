@@ -36,15 +36,24 @@ class AcademyVideoGenerationsController extends Controller
     }
 
     /** Volta a pedir uma versão que falhou (o mesmo guião, a mesma versão). */
-    public function retry(VideoGenerationService $service, $moduleId, $generationId)
+    public function retry($moduleId, $generationId)
     {
         $generation = AcademyVideoGeneration::where('module_id', $moduleId)->findOrFail($generationId);
         if ($generation->status !== AcademyVideoGeneration::FAILED) {
             return back()->with('error', 'Só se pode repetir um vídeo cuja geração falhou.');
         }
 
-        $generation->forceFill(['status' => AcademyVideoGeneration::QUEUED, 'error' => null, 'finished_at' => null])->save();
-        $service->dispatch($generation);
+        // created_at/dispatched_at recomeçam: a varredura de desistência do sync
+        // conta a espera desde aqui, não desde o pedido original (senão matava
+        // a repetição de um pedido com mais de uma hora). A entrega ao worker
+        // é do sync, não deste pedido web.
+        $generation->forceFill([
+            'status' => AcademyVideoGeneration::QUEUED,
+            'error' => null,
+            'finished_at' => null,
+            'dispatched_at' => null,
+            'created_at' => now(),
+        ])->save();
 
         return back()->with(...$this->flash($generation->refresh()));
     }
@@ -88,7 +97,7 @@ class AcademyVideoGenerationsController extends Controller
         return match ($generation->status) {
             AcademyVideoGeneration::GENERATING => ['success', 'A Mida está a gerar o vídeo. Avisamos quando estiver pronto (normalmente 1 a 3 minutos por cada 3 minutos de vídeo).'],
             AcademyVideoGeneration::FAILED => ['error', 'O gerador recusou o pedido: '.$generation->error],
-            default => ['success', 'Pedido guardado. O gerador de vídeos não respondeu agora; tentamos de novo a cada minuto.'],
+            default => ['success', 'Pedido guardado. A Mida começa dentro de um minuto e avisamos quando o vídeo estiver pronto.'],
         };
     }
 }

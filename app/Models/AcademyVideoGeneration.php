@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
  * guião. Cada pedido é uma versão (o guião é a fonte e fica guardado); o vídeo
  * pronto entra no módulo como um AcademyModuleVideo normal (`video_id`).
  *
- * Estados: queued (à espera de o worker aceitar) → generating → ready | failed.
+ * Estados: queued (à espera de o worker aceitar) → generating → ready | failed | superseded.
  * Quem muda o estado: VideoGenerationService (pedido, worker, callbacks).
  */
 class AcademyVideoGeneration extends Model
@@ -18,6 +18,8 @@ class AcademyVideoGeneration extends Model
     public const GENERATING = 'generating';
     public const READY = 'ready';
     public const FAILED = 'failed';
+    /** Chegou depois de uma versão mais nova do mesmo título: não entrou no módulo. */
+    public const SUPERSEDED = 'superseded';
 
     public const PENDING = [self::QUEUED, self::GENERATING];
 

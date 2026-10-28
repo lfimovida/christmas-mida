@@ -63,12 +63,18 @@ class AcademyVideoGenerationTest extends TestCase
         ]);
     }
 
-    private function requestVideo(array $overrides = [])
+    /** Pede o vídeo; o pedido fica em espera e o cron (`$sync`) entrega-o ao worker. */
+    private function requestVideo(array $overrides = [], bool $sync = true)
     {
-        return $this->actingAs($this->director)->post(route('academy.modules.video-generations.store', $this->module->id), $overrides + [
+        $response = $this->actingAs($this->director)->post(route('academy.modules.video-generations.store', $this->module->id), $overrides + [
             'titulo' => 'ITA e ITP',
             'script' => "Olá! Neste vídeo vamos ver a ITA.\n\n**ITA.** Invalidez total e absoluta.",
         ]);
+        if ($sync) {
+            $this->artisan('academy:video-generations-sync')->assertSuccessful();
+        }
+
+        return $response;
     }
 
     private function deliver(AcademyVideoGeneration $g, ?string $token, array $fields)
@@ -156,7 +162,7 @@ class AcademyVideoGenerationTest extends TestCase
         AcademyVideoGeneration::query()->delete();
         $this->workerStatus = 422;
         $this->workerBody = ['error' => 'script vazio'];
-        $this->requestVideo()->assertSessionHas('error');
+        $this->requestVideo();
 
         $g = AcademyVideoGeneration::sole();
         $this->assertSame(AcademyVideoGeneration::FAILED, $g->status);
@@ -280,6 +286,7 @@ class AcademyVideoGenerationTest extends TestCase
         $this->actingAs($this->director)
             ->post(route('academy.modules.video-generations.retry', [$this->module->id, $g->id]))
             ->assertRedirect();
+        $this->artisan('academy:video-generations-sync')->assertSuccessful();
         $newToken = $this->lastToken;
         $g->refresh();
         $this->assertSame(AcademyVideoGeneration::GENERATING, $g->status);
@@ -332,5 +339,97 @@ class AcademyVideoGenerationTest extends TestCase
                 ->has('videoGenerations', 1)
                 ->where('videoGenerations.0.status', 'generating')
                 ->missing('videoGenerations.0.callback_token_hash'));
+    }
+
+    public function test_requesting_a_video_does_not_call_the_worker_inside_the_web_request(): void
+    {
+        $this->requestVideo([], false)->assertRedirect()->assertSessionHas('success');
+
+        Http::assertNothingSent();
+        $g = AcademyVideoGeneration::sole();
+        $this->assertSame(AcademyVideoGeneration::QUEUED, $g->status);
+        $this->assertSame(0, $g->attempts);
+    }
+
+    public function test_a_retry_survives_the_give_up_sweep(): void
+    {
+        $this->requestVideo();
+        $g = AcademyVideoGeneration::sole();
+        $token = $this->lastToken;
+        $this->deliver($g, $token, ['status' => 'failed', 'error' => 'boom'])->assertOk();
+        // O pedido original tem 2 h: já passou o prazo de desistência.
+        AcademyVideoGeneration::whereKey($g->id)->update(['created_at' => now()->subHours(2), 'dispatched_at' => now()->subHours(2)]);
+        $this->workerStatus = 503;
+
+        $this->actingAs($this->director)
+            ->post(route('academy.modules.video-generations.retry', [$this->module->id, $g->id]))
+            ->assertRedirect();
+        $this->artisan('academy:video-generations-sync')->assertSuccessful();
+
+        // Voltou à fila (o worker devolveu 503) e a varredura não o matou logo.
+        $this->assertSame(AcademyVideoGeneration::QUEUED, $g->refresh()->status);
+    }
+
+    public function test_an_older_version_landing_after_a_newer_one_leaves_the_module_video_alone(): void
+    {
+        $this->requestVideo();
+        $v1 = AcademyVideoGeneration::sole();
+        $token1 = $this->lastToken;
+        $this->requestVideo(['script' => 'Guião v2.']);
+        $v2 = AcademyVideoGeneration::where('version', 2)->sole();
+        $token2 = $this->lastToken;
+
+        $this->deliver($v2, $token2, ['status' => 'ready', 'video' => $this->mp4(), 'duration' => 120])->assertOk();
+        $video = AcademyModuleVideo::sole();
+        $v2Path = $video->path;
+        $v2Name = $video->original_name;
+
+        // A v1 chega depois da v2.
+        $this->deliver($v1, $token1, ['status' => 'ready', 'video' => $this->mp4(), 'duration' => 50])->assertOk();
+
+        $video->refresh();
+        $this->assertSame(1, AcademyModuleVideo::count());
+        $this->assertSame($v2Path, $video->path);
+        $this->assertSame($v2Name, $video->original_name);
+        $this->assertEqualsWithDelta(120, $video->duration, 0.01);
+        $this->assertSame($video->id, $v2->refresh()->video_id);
+        $this->assertSame('superseded', $v1->refresh()->status);
+        $this->assertNull($v1->video_id);
+        $this->assertCount(1, Storage::disk('private')->allFiles('academy/module-videos'));
+        // Uma entrega repetida da v1 continua inofensiva.
+        $this->deliver($v1, $token1, ['status' => 'ready', 'video' => $this->mp4(), 'duration' => 50])->assertOk();
+        $this->assertSame($v2Path, $video->refresh()->path);
+    }
+
+    public function test_an_in_place_replacement_applies_the_section_and_order_of_the_new_generation(): void
+    {
+        $a = $this->module->sections()->create(['titulo' => 'A', 'ordem' => 0]);
+        $b = $this->module->sections()->create(['titulo' => 'B', 'ordem' => 1]);
+        $this->requestVideo(['section_id' => $a->id]);
+        $v1 = AcademyVideoGeneration::sole();
+        $this->deliver($v1, $this->lastToken, ['status' => 'ready', 'video' => $this->mp4()])->assertOk();
+        $video = AcademyModuleVideo::sole();
+        $this->assertSame($a->id, $video->section_id);
+
+        $this->requestVideo(['script' => 'v2', 'section_id' => $b->id]);
+        $v2 = AcademyVideoGeneration::where('version', 2)->sole();
+        $this->deliver($v2, $this->lastToken, ['status' => 'ready', 'video' => $this->mp4()])->assertOk();
+
+        $video->refresh();
+        $this->assertSame($b->id, $video->section_id);
+        $this->assertSame(1, AcademyModuleVideo::count());
+    }
+
+    public function test_the_email_settings_dropdown_label_for_requested_by_names_both_uses(): void
+    {
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+
+        $this->actingAs($ceo)->get(route('admin.email-settings.index'))
+            ->assertInertia(function ($page) {
+                $label = $page->toArray()['props']['userRelatedFields']['requested_by'];
+                $this->assertStringContainsString('vídeo', $label);
+                $this->assertStringContainsString('reunião', $label);
+            });
     }
 }

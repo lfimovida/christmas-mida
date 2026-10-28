@@ -17,6 +17,7 @@ export const STATUS = {
     generating: { label: 'A gerar…', className: 'bg-amber-100 text-amber-900' },
     ready: { label: 'Pronto', className: 'bg-green-100 text-green-800' },
     failed: { label: 'Falhou', className: 'bg-red-100 text-red-800' },
+    superseded: { label: 'Substituído por versão mais recente', className: 'bg-neutral-100 text-neutral-800' },
 };
 
 export const isPending = (g) => g.status === 'queued' || g.status === 'generating';

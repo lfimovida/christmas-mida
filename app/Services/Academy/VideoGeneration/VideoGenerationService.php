@@ -17,8 +17,8 @@ use Illuminate\Support\Str;
 /**
  * LF-100445 — o ciclo de vida de um vídeo de formação gerado pela Mida.
  *
- *  request()   o staff cola o guião: nasce uma versão `queued` e tenta-se já
- *              entregá-la ao worker (dispatch()).
+ *  request()   o staff cola o guião: nasce uma versão `queued`; o cron
+ *              (academy:video-generations-sync) entrega-a ao worker (dispatch()).
  *  dispatch()  entrega ao worker com um token novo (só o sha256 fica). Falha
  *              repetível (rede, 429, 5xx, worker por configurar) → fica
  *              `queued` e o academy:video-generations-sync volta a tentar; um
@@ -59,8 +59,11 @@ class VideoGenerationService
             ]);
         });
 
-        $this->dispatch($generation);
-
+        // Não se fala com o worker dentro do pedido web (connect 5 s + read 15 s
+        // deixavam o botão pendurado ~20 s): em produção não há `queue:work`
+        // (QUEUE_CONNECTION=sync, e defer() em mod_php não liberta o cliente),
+        // por isso o pedido fica `queued` e o academy:video-generations-sync,
+        // que corre todos os minutos, entrega-o ao worker.
         return $generation->refresh();
     }
 
@@ -120,12 +123,40 @@ class VideoGenerationService
 
         $replacedPath = null;
         $result = DB::transaction(function () use ($generation, $file, $path, $duration, &$replacedPath) {
+            // Trava o módulo primeiro (como request()) e só depois o pedido: as
+            // entregas de versões do mesmo título passam uma a uma.
+            $module = AcademyModule::whereKey($generation->module_id)->lockForUpdate()->firstOrFail();
             $locked = AcademyVideoGeneration::whereKey($generation->id)->lockForUpdate()->firstOrFail();
             if ($locked->status === AcademyVideoGeneration::READY && $locked->video) {
                 return [$locked->video, false];
             }
 
-            $module = AcademyModule::findOrFail($locked->module_id);
+            // Uma versão MAIS NOVA do mesmo título já entrou no módulo: esta
+            // chegou tarde e não pode repor o vídeo antigo por cima.
+            $newer = AcademyVideoGeneration::where('module_id', $locked->module_id)
+                ->where('titulo', $locked->titulo)
+                ->where('version', '>', $locked->version)
+                ->where('status', AcademyVideoGeneration::READY)
+                ->whereNotNull('video_id')
+                ->orderByDesc('version')
+                ->first();
+            if ($newer || $locked->status === AcademyVideoGeneration::SUPERSEDED) {
+                $current = $newer?->video
+                    ?? AcademyVideoGeneration::where('module_id', $locked->module_id)->where('titulo', $locked->titulo)
+                        ->where('version', '>', $locked->version)->where('status', AcademyVideoGeneration::READY)
+                        ->orderByDesc('version')->first()?->video;
+                if ($locked->status !== AcademyVideoGeneration::SUPERSEDED) {
+                    $locked->forceFill([
+                        'status' => AcademyVideoGeneration::SUPERSEDED,
+                        'video_id' => null,
+                        'duration' => $duration,
+                        'error' => null,
+                        'finished_at' => now(),
+                    ])->save();
+                }
+
+                return [$current ?? $module->videos()->orderByDesc('id')->firstOrFail(), false];
+            }
             $attributes = [
                 'titulo' => $locked->titulo,
                 'path' => $path,
@@ -138,7 +169,7 @@ class VideoGenerationService
             // A versão anterior deste título, se ainda estiver no módulo.
             $previous = AcademyVideoGeneration::where('module_id', $locked->module_id)
                 ->where('titulo', $locked->titulo)
-                ->where('id', '!=', $locked->id)
+                ->where('version', '<', $locked->version)
                 ->where('status', AcademyVideoGeneration::READY)
                 ->whereNotNull('video_id')
                 ->orderByDesc('version')
@@ -147,13 +178,16 @@ class VideoGenerationService
 
             if ($video) {
                 $replacedPath = $video->path;
-                $video->update($attributes);
+                // A secção e a ordem escolhidas neste pedido valem também na
+                // substituição no mesmo lugar.
+                $video->update($attributes + [
+                    'section_id' => $this->validSection($module, $locked),
+                    'ordem' => $this->orderFor($module, $locked, $video),
+                ]);
             } else {
                 $video = $module->videos()->create($attributes + [
                     'ordem' => (int) $module->videos()->max('ordem') + 1,
-                    'section_id' => $locked->section_id && $module->sections()->whereKey($locked->section_id)->exists()
-                        ? $locked->section_id
-                        : null,
+                    'section_id' => $this->validSection($module, $locked),
                 ]);
             }
 
@@ -181,6 +215,27 @@ class VideoGenerationService
         $this->notify($generation->refresh());
 
         return $video;
+    }
+
+    private function validSection(AcademyModule $module, AcademyVideoGeneration $generation): ?int
+    {
+        return $generation->section_id && $module->sections()->whereKey($generation->section_id)->exists()
+            ? $generation->section_id
+            : null;
+    }
+
+    /**
+     * A «ordem» do pedido: o pedido não guarda uma ordem própria (entra no fim
+     * da secção escolhida). Mudou de secção → fim da nova secção; a mesma → fica.
+     */
+    private function orderFor(AcademyModule $module, AcademyVideoGeneration $generation, AcademyModuleVideo $video): int
+    {
+        $section = $this->validSection($module, $generation);
+        if ($section === $video->section_id) {
+            return (int) $video->ordem;
+        }
+
+        return (int) $module->videos()->where('id', '!=', $video->id)->max('ordem') + 1;
     }
 
     public function failed(AcademyVideoGeneration $generation, string $reason): void
