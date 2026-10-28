@@ -12647,8 +12647,12 @@ class ProcessManagementController extends Controller
             $validated['duracao'],
             \App\Services\Insurance\RealVidaHabitacaoSimulator::MAX_TERM_YEARS
         );
-        $spread = \App\Services\Fine\FineFieldMapper::parsePercent($validated['spread'] ?? null);
-        $euribor = \App\Services\Fine\FineFieldMapper::parsePercent($validated['euribor'] ?? null);
+        // LF-1529: the map's «TAN» row travels as `euribor` but is the whole
+        // rate; the insurer gets it split as Euribor + spread within its limits.
+        $rates = \App\Services\Insurance\RealVidaHabitacaoSimulator::ratesFor(
+            \App\Services\Fine\FineFieldMapper::parsePercent($validated['euribor'] ?? null),
+            \App\Services\Fine\FineFieldMapper::parsePercent($validated['spread'] ?? null)
+        );
 
         // Revisão L-19 (LF-100211): com a leitura estrita, uma Duração com dois
         // números («35 anos (420 meses)») dá null e o simulador respondia «Falta
@@ -12703,8 +12707,8 @@ class ProcessManagementController extends Controller
                 'birth_date_2' => $birth($second),
                 'capital' => $capital,
                 'term_years' => (int) ($termYears ?? 0),
-                'spread' => $spread,
-                'euribor' => $euribor,
+                'spread' => $rates['spread'],
+                'euribor' => $rates['euribor'],
                 // LF-1145: as coberturas (ITP 60%, Doenças Graves) e a
                 // actualização do capital vêm das Configurações Gerais — sem
                 // elas o SOAP cotava só Morte + IAD com o capital fixo, metade
