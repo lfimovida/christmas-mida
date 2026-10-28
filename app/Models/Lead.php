@@ -448,9 +448,12 @@ class Lead extends Model
      *   'unknown'   — nunca foi perguntado (lead sem passo de contacto do
      *                 simulador e sem linha no registo).
      *
-     * Lê-se a linha mais recente do email — o critério do latestFor() do
-     * #195/#209 — em vez da caixa gravada na simulação, porque a caixa
-     * congela a submissão e não acompanha nem a confirmação nem a retirada.
+     * Lê-se a linha que decide o email (MarketingConsent::decidingFor) em vez
+     * da caixa gravada na simulação, porque a caixa congela a submissão e não
+     * acompanha nem a confirmação nem a retirada. LF-100569: an active row
+     * decides over a newer unconfirmed one or a newer «no», as
+     * MarketingConsent::hasActiveConsent() does for sends; otherwise the most
+     * recent answer (latestFor(), #195/#209).
      * Sem email (lead só com telefone) ou sem linha no registo, a caixa da
      * simulação é a única prova: um «sim» sem confirmação vale «por
      * confirmar», nunca «Sim» — e, sem email, «sem email para confirmar».
@@ -464,13 +467,13 @@ class Lead extends Model
             return $fromFlag;
         }
 
-        return self::marketingStateFrom(MarketingConsent::latestFor($email), $fromFlag);
+        return self::marketingStateFrom(MarketingConsent::decidingFor($email), $fromFlag);
     }
 
     /**
-     * LF-1402 — a mesma decisão do marketingState() a partir da linha mais
-     * recente já carregada (a lista do Centro de Leads carrega-as todas de uma
-     * vez, MarketingConsent::latestForEmails). `$fallback` é o que vale sem
+     * LF-1402 — a mesma decisão do marketingState() a partir da linha que
+     * decide, já carregada (a lista do Centro de Leads carrega-as todas de uma
+     * vez, MarketingConsent::decidingForEmails). `$fallback` é o que vale sem
      * linha no registo: a caixa da simulação, ou 'unknown'.
      */
     public static function marketingStateFrom(?MarketingConsent $consent, string $fallback = 'unknown'): string
@@ -480,21 +483,21 @@ class Lead extends Model
 
     /**
      * LF-1402 — o marketingState() com as linhas do registo já carregadas
-     * (MarketingConsent::latestForEmails, chave = email em minúsculas).
+     * (MarketingConsent::decidingForEmails, chave = email em minúsculas).
      */
-    public function marketingStateUsing(\Illuminate\Support\Collection $latestByEmail): string
+    public function marketingStateUsing(\Illuminate\Support\Collection $decidingByEmail): string
     {
         $email = mb_strtolower(trim((string) $this->email));
 
         return self::marketingStateFrom(
-            $email === '' ? null : $latestByEmail->get($email),
+            $email === '' ? null : $decidingByEmail->get($email),
             $this->marketingStateFallback()
         );
     }
 
     /**
      * LF-1402 — o estado lido só das linhas ligadas a esta lead
-     * (MarketingConsent::latestLinkedToLeads, chave = id da lead). É o que vê
+     * (MarketingConsent::decidingLinkedToLeads, chave = id da lead). É o que vê
      * quem não tem o registo inteiro: nada que venha de outro formulário com o
      * mesmo email.
      */

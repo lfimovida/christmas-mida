@@ -193,13 +193,39 @@ class MarketingConsent extends Model
     }
 
     /**
-     * LF-1402 — a linha mais recente de cada email, de uma só vez (o critério
-     * do latestFor(), sem uma consulta por lead). Chave: o email em minúsculas.
+     * LF-100569 — the row that decides an address's state in the Lead Centre:
+     * the most recent active row (confirmed, not withdrawn) if there is one,
+     * otherwise the most recent answer. Mirrors hasActiveConsent(): a newer
+     * opt-in still awaiting confirmation, or a newer «no» on another form, does
+     * not undo a confirmed consent — only a withdrawal does, and withdrawAll()
+     * stamps every row of the address.
+     */
+    public static function decidingFor(string $email): ?self
+    {
+        return static::where('email', Str::lower(trim($email)))
+            ->active()
+            ->latest('id')
+            ->first() ?? static::latestFor($email);
+    }
+
+    /**
+     * LF-100569 — whether $row replaces $current as the deciding row, reading
+     * rows by ascending id: an active row is never replaced by a newer
+     * inactive one.
+     */
+    private static function decidesOver(?self $current, self $row): bool
+    {
+        return $current === null || $row->isActive() || ! $current->isActive();
+    }
+
+    /**
+     * LF-1402 — a linha que decide cada email, de uma só vez (o critério do
+     * decidingFor(), sem uma consulta por lead). Chave: o email em minúsculas.
      *
      * @param  iterable<string|null>  $emails
      * @return \Illuminate\Support\Collection<string, self>
      */
-    public static function latestForEmails(iterable $emails): \Illuminate\Support\Collection
+    public static function decidingForEmails(iterable $emails): \Illuminate\Support\Collection
     {
         $emails = collect($emails)
             ->map(fn ($e) => Str::lower(trim((string) $e)))
@@ -216,23 +242,42 @@ class MarketingConsent extends Model
                 ->whereIn('email', $chunk->all())
                 ->groupBy('email')
                 ->selectRaw('MAX(id) as id');
+            $latestActiveIds = static::query()
+                ->whereIn('email', $chunk->all())
+                ->active()
+                ->groupBy('email')
+                ->selectRaw('MAX(id) as id');
 
-            return static::query()->whereIn('id', $latestIds)->get();
+            $deciding = collect();
+            static::query()
+                ->whereIn('id', $latestIds)
+                ->orWhereIn('id', $latestActiveIds)
+                ->orderBy('id')
+                ->get()
+                ->each(function (self $row) use ($deciding) {
+                    if (self::decidesOver($deciding->get($row->email), $row)) {
+                        $deciding->put($row->email, $row);
+                    }
+                });
+
+            return $deciding->values();
         })->keyBy('email');
     }
 
     /**
-     * LF-1402 — a linha mais recente LIGADA a cada lead (não ao email): as que
-     * a própria lead gerou — a lead em si (financiamento, simulador de
-     * crédito), as suas simulações, a sua LeadCreditSimulation, e o
-     * consentimento RGPD do processo dessa lead. Uma linha de outro formulário
-     * com o mesmo email (ex.: recrutamento) nunca conta: um email plantado
-     * numa lead não pode revelar o que essa pessoa fez noutro sítio.
+     * LF-1402 — a linha que decide cada lead, lida só entre as linhas LIGADAS
+     * à lead (não ao email): as que a própria lead gerou — a lead em si
+     * (financiamento, simulador de crédito), as suas simulações, a sua
+     * LeadCreditSimulation, e o consentimento RGPD do processo dessa lead.
+     * Uma linha de outro formulário com o mesmo email (ex.: recrutamento)
+     * nunca conta: um email plantado numa lead não pode revelar o que essa
+     * pessoa fez noutro sítio. Among those rows, the decidingFor() rule
+     * applies (LF-100569).
      *
      * @param  \Illuminate\Support\Collection<int, Lead>  $leads
      * @return \Illuminate\Support\Collection<int, self>  chave: id da lead
      */
-    public static function latestLinkedToLeads(\Illuminate\Support\Collection $leads): \Illuminate\Support\Collection
+    public static function decidingLinkedToLeads(\Illuminate\Support\Collection $leads): \Illuminate\Support\Collection
     {
         if ($leads->isEmpty()) {
             return collect();
@@ -270,14 +315,17 @@ class MarketingConsent extends Model
             ->orderBy('id')
             ->get();
 
-        $latest = collect();
+        $deciding = collect();
         foreach ($rows as $row) {
             foreach ($owners[$row->consentable_type][$row->consentable_id] ?? [] as $leadId) {
-                $latest->put($leadId, $row); // por id crescente: fica a mais recente
+                // By ascending id: the most recent row, unless an active one came before it.
+                if (self::decidesOver($deciding->get($leadId), $row)) {
+                    $deciding->put($leadId, $row);
+                }
             }
         }
 
-        return $latest;
+        return $deciding;
     }
 
     /**
