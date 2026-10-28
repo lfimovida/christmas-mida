@@ -237,6 +237,9 @@ services:
       MIDA_RETENTION_PURGE_ENABLED: ${MIDA_RETENTION_PURGE_ENABLED:-false}
       MIDA_MEET_WORKER_URL: ${MIDA_MEET_WORKER_URL}
       MIDA_MEET_WORKER_TOKEN: ${MIDA_MEET_WORKER_TOKEN}
+      # OCR temp dir must be the one app writes to: the hourly fine:sweep-ocr-temp
+      # runs here (empty = storage/app/ocr-tmp on the shared storage volume).
+      FINE_OCR_TMP_DIR: ${FINE_OCR_TMP_DIR}
       # Migrações (LF-100121): quem migra é o contentor `app`. Este espera (com
       # limite de tempo) que não haja migrações pendentes e só depois arranca o
       # scheduler, para não correr tarefas contra um esquema meio migrado.
