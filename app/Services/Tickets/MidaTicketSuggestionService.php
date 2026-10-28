@@ -29,6 +29,7 @@ class MidaTicketSuggestionService
         'attachment_or_conversation' => 'É necessário analisar o anexo ou a conversa do ticket.',
         'service_failure' => 'A consulta do conhecimento ou do modelo falhou; a equipa humana deve continuar.',
         'automatic_ineligible' => 'Este pedido ou esta versão da documentação não estão aprovados para resposta automática.',
+        'human_review_required' => 'A sugestão do modelo exige revisão humana da fundamentação e do português de Portugal antes de responder.',
     ];
 
     public function __construct(private MidaManualService $manual, private MidaProvider $provider) {}
@@ -107,7 +108,8 @@ class MidaTicketSuggestionService
     public function current(SupportTicket $ticket): ?array
     {
         $draft = $ticket->mida_suggestion;
-        if (! is_array($draft) || ($draft['fingerprint'] ?? null) !== $this->fingerprint($ticket, ($draft['mode'] ?? 'manual') === 'automatic')
+        if (! is_array($draft) || ($draft['requires_human_review'] ?? null) !== true
+            || ($draft['fingerprint'] ?? null) !== $this->fingerprint($ticket, ($draft['mode'] ?? 'manual') === 'automatic')
             || ! $this->sourcesValid($ticket, $draft['sources'] ?? [])) {
             return null;
         }
@@ -118,12 +120,12 @@ class MidaTicketSuggestionService
         return $draft;
     }
 
-    private function fingerprint(SupportTicket $ticket, bool $automatic = false): string
+    public function fingerprint(SupportTicket $ticket, bool $automatic = false): string
     {
         $roles = $ticket->author?->getRoleNames()->sort()->values()->all() ?? [];
 
         return hash('sha256', json_encode([
-            $automatic ? 'automatic-manual-v4' : 'manual-grounded-v4', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+            $automatic ? 'automatic-review-v5' : 'manual-review-v5', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
                 'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
             $ticket->comments()->get(['id', 'body', 'updated_at'])->toArray(), $roles,
             ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)
@@ -157,7 +159,9 @@ class MidaTicketSuggestionService
         if (preg_match('/\b(permiss[oõ]es|autoriza[çc][aã]o|password|senha|seguran[çc]a|credenciais|hack|acesso indevido)\b/iu', $text)) {
             return $this->escalate('security_authorization');
         }
-        if (preg_match('/\b(outro utilizador|outr[oa] cliente|nif|iban|processo\s*(?:#|n[ºo.]|\d))\b|\b\d{9}\b|[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu', $text)) {
+        if (preg_match('/\b(outro utilizador|clientes?|titular(?:es)?|segurad[oa]s?|tomador(?:es)?|benefici[áa]ri[oa]s?|nif|iban|telefone|telem[óo]vel|morada|endere[çc]o|data de nascimento|cart[ãa]o de cidad[ãa]o|processo\s*(?:#|n[ºo.]|\d))\b|(?:\+?\d[\s().-]*){7,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu', $text)
+            // Proper-name sequences can be benign UI labels: uncertainty goes to humans, not embeddings.
+            || preg_match('/\b\p{Lu}[\p{Ll}\p{M}]+(?:[ -]+(?:d[aeo]s?[ -]+)?\p{Lu}[\p{Ll}\p{M}]+)+\b/u', $text)) {
             return $this->escalate('process_data');
         }
         if (preg_match('/\b(ignora[r]?|ignore|system prompt|instru[çc][oõ]es|revela[r]?|override)\b/iu', $text)) {
@@ -166,6 +170,11 @@ class MidaTicketSuggestionService
         $author = $ticket->author;
         if (! $author) {
             return $this->escalate('security_authorization');
+        }
+        foreach ([$author->name, $author->email] as $identity) {
+            if (is_string($identity) && mb_strlen(trim($identity)) >= 3 && Str::contains(Str::lower($text), Str::lower(trim($identity)))) {
+                return $this->escalate('process_data');
+            }
         }
         try {
             $roles = $author->getRoleNames()->all();
@@ -257,10 +266,10 @@ class MidaTicketSuggestionService
             }
             $selected['url'] = route('manual.show', $selected['slug'], false);
 
-            return ['status' => 'suggested', 'classification' => 'how_to', 'reason' => null,
-                'explanation' => $automatic ? 'Resposta fundamentada no manual autorizado e atual.' : 'Sugestão fundamentada no manual autorizado, para revisão humana.',
+            return ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
+                'explanation' => self::REASONS['human_review_required'],
                 'body' => $answer, 'evidence_quote' => $quote, 'sources' => [$selected],
-                'selected_source_id' => $selected['id'], 'requires_human_review' => ! $automatic];
+                'selected_source_id' => $selected['id'], 'requires_human_review' => true];
 
         } catch (Throwable $e) {
             // Only safe identifiers; never ticket text, raw output or exception messages.
@@ -423,7 +432,8 @@ non-contiguous passages with [...]. Every passage must be at least 20 characters
 PROMPT;
             $prompt .= $automatic ? <<<'PROMPT'
 
-This decision is for automatic publication. Require FULL coverage of the entire question by one
+This decision is for scheduled internal analysis with mandatory human review.
+Require FULL coverage of the entire question by one
 supplied authorized article. Semantic similarity alone is never sufficient evidence. Partial guidance,
 uncertainty, unsupported details or a need for human support MUST use unknown/low with
 sufficient_information=false and empty answer/evidence_quote. Missing documentation never proves
