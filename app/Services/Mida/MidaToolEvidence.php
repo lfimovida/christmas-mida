@@ -80,6 +80,9 @@ final class MidaToolEvidence
                 ? array_values(array_filter([(int) ($decoded['lead_id'] ?? $args['lead_id'] ?? 0)])) : []);
         if ($kind === 'preview') {
             $payload['record'] = $registry->evidenceRecord($tool, $args, is_array($decoded) ? $decoded : [], $user);
+            if ($wasPreview && isset($result['write_action_id'])) {
+                $payload['action_id'] = (int) $result['write_action_id'];
+            }
         }
 
         return Crypt::encryptString(json_encode($payload, JSON_THROW_ON_ERROR));
@@ -151,6 +154,24 @@ final class MidaToolEvidence
         }, $receipts);
     }
 
+    /** Drop the preview receipts of these write actions (superseded by the turn's own write). */
+    public function withoutActions(#[SensitiveParameter] array $receipts, array $actionIds): array
+    {
+        if ($actionIds === []) {
+            return $receipts;
+        }
+
+        return array_values(array_filter($receipts, function ($receipt) use ($actionIds) {
+            try {
+                $payload = json_decode(Crypt::decryptString($receipt), true, flags: JSON_THROW_ON_ERROR);
+            } catch (\Throwable) {
+                return true;
+            }
+
+            return ! (($payload['kind'] ?? null) === 'preview' && in_array((int) ($payload['action_id'] ?? 0), $actionIds, true));
+        }));
+    }
+
     public function leadIds(#[SensitiveParameter] array $receipts): array
     {
         $ids = [];
@@ -167,6 +188,33 @@ final class MidaToolEvidence
         return array_values(array_unique(array_map('intval', $ids)));
     }
 
+    /**
+     * Processes whose locks valid() may need. Replaying a process preview or
+     * read takes the process lock (MidaFragmentStore::snapshot), and the lock
+     * hierarchy is processes before users. Callers that validate receipts under
+     * a user lock must therefore take these process locks first.
+     */
+    public function processIds(#[SensitiveParameter] array $receipts): array
+    {
+        $ids = [];
+        foreach ($receipts as $receipt) {
+            try {
+                $payload = json_decode(Crypt::decryptString((string) $receipt), true, flags: JSON_THROW_ON_ERROR);
+                $ids = array_merge($ids, $payload['process_ids'] ?? []);
+            } catch (\Throwable) {
+                // An unreadable receipt stays fail-closed in valid().
+            }
+        }
+
+        return array_values(array_unique(array_filter(array_map('intval', $ids), static fn ($id) => $id > 0)));
+    }
+
+    /** The same, for every receipt stored in a message's metadata. */
+    public function metadataProcessIds(#[SensitiveParameter] array $metadata): array
+    {
+        return $this->processIds($this->receipts($metadata));
+    }
+
     public function valid(#[SensitiveParameter] array $receipts, User $user): bool
     {
         foreach ($receipts as $receipt) {
@@ -181,10 +229,7 @@ final class MidaToolEvidence
                     || ($processIds !== [] && $store->withdrawnProcessIds($processIds) !== [])
                     || array_intersect(array_map('intval', $payload['lead_ids'] ?? []), $store->pendingWithdrawalLeadIds()) !== []
                     || in_array(hash('sha256', $receipt), $store->pendingWithdrawalReceiptHashes(), true)
-                    || ! hash_equals($payload['digest'], $this->currentDigest($payload, $user))) {
-                    return false;
-                }
-                if (! empty($payload['record']) && ! $registry->evidenceRecordValid($payload['record'], $user)) {
+                    || ! $this->sourceCurrent($payload, $user)) {
                     return false;
                 }
             } catch (\Throwable) {
@@ -334,6 +379,39 @@ final class MidaToolEvidence
             return $this->digest($registry->execute($tool, $payload['args'], $user));
         }
         throw new \RuntimeException('Invalid MIDA source receipt.');
+    }
+
+    /**
+     * The source still matches the receipt. A preview whose own confirmed write
+     * changed it («de: média» became «alta») was consumed, not revoked: it also
+     * matches the state that write produced (MidaWriteGate), and only that one.
+     * Owner, role, tool, withdrawal and tombstone checks run before this.
+     */
+    private function sourceCurrent(#[SensitiveParameter] array $payload, User $user): bool
+    {
+        $registry = app(MidaToolRegistry::class);
+        $consumed = null;
+        if ($payload['kind'] === 'preview' && isset($payload['action_id'])) {
+            $consumed = app(MidaWriteGate::class)->consumedAction((int) $payload['action_id'], (int) $payload['owner']);
+        }
+        $current = $this->currentDigest($payload, $user);
+        if (! hash_equals($payload['digest'], $current)
+            && ! ($consumed && is_string($consumed->consumed_digest) && hash_equals($consumed->consumed_digest, MidaWriteGate::keyed($current)))) {
+            return false;
+        }
+        if (empty($payload['record'])) {
+            return true;
+        }
+        $record = $registry->evidenceRecordDigest($payload['record'], $user);
+
+        return $record !== null && (hash_equals($payload['record']['digest'], $record)
+            || ($consumed && is_string($consumed->consumed_record) && hash_equals($consumed->consumed_record, MidaWriteGate::keyed($record))));
+    }
+
+    /** The comparable form of a tool result (ok + decoded content). */
+    public function resultDigest(#[SensitiveParameter] array $result): string
+    {
+        return $this->digest($result);
     }
 
     private function digest(#[SensitiveParameter] array $result): string

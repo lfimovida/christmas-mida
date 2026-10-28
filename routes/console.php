@@ -14,6 +14,15 @@ Schedule::command('mida:retry-withdrawal-purges --limit=25')
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA withdrawal cleanup remains pending; retry required.'));
 
+// Write-confirmation rows: expired previews and orphans (hashes and ids only).
+Schedule::command('mida:prune-write-actions')
+    ->dailyAt('03:15')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA write-confirmation cleanup failed; retry required.'));
+
 // Activation requires approved scope, a first dry-run and a runtime opt-in.
 Schedule::command('mida:prune-private-history')
     ->dailyAt('03:30')

@@ -74,6 +74,18 @@ class MidaToolRegistry
         $this->conversationId = $conversationId;
     }
 
+    /** The user's message of the current chat turn: a write needs their confirmation (MidaWriteGate). */
+    private ?string $turnText = null;
+
+    /** What the client said about the turn: shown_message_id, voice (MidaWriteGate::authorize). */
+    private array $turnClient = [];
+
+    public function forTurn(#[\SensitiveParameter] ?string $userText, array $client = []): void
+    {
+        $this->turnText = $userText;
+        $this->turnClient = $client;
+    }
+
     /**
      * Short PT-PT progress phrase per tool, streamed to the UI as soon as the
      * call starts (SSE `tool` event) so the user sees what Mida is doing instead
@@ -438,6 +450,9 @@ class MidaToolRegistry
             // MidaController enforces MidaAccess; no private business page is needed.
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
+            // LF-1163: the public credit simulator's own IMT + Selo formula (open to
+            // everyone); it reads no process, client or business data.
+            $name === 'calculate_deed_taxes' => true,
             default => false,
         };
 
@@ -513,7 +528,19 @@ class MidaToolRegistry
             'search_internal_docs' => app(MidaToolEvidence::class)->internalStamp(),
             default => null,
         };
-        $result = $this->execute($name, $args, $user);
+        $action = null;
+        // A tool the role may not use is refused by execute() with its own reason.
+        if ($this->isWriteTool($name) && ! $this->isDryRun($args) && $this->mayUseTool($name, $user)) {
+            // The backend, not the model, decides whether a write may run.
+            $gate = app(MidaWriteGate::class);
+            $action = $gate->authorize($name, $args, $user, $this->conversationId, $this->turnText, $this->turnClient);
+            if (is_string($action)) {
+                return $this->fail($action);
+            }
+            $result = $this->executeConfirmedWrite($gate, $action, $name, $args, $user);
+        } else {
+            $result = $this->execute($name, $args, $user);
+        }
         if (! ($result['ok'] ?? false)) {
             // A diagnostic link is useful to an authorized direct caller, but
             // failed tools have no source receipt. Never send its private bytes
@@ -561,12 +588,92 @@ class MidaToolRegistry
 
             return $result;
         }
+        if ($this->isWriteTool($name) && $this->isDryRun($args)) {
+            $issued = app(MidaWriteGate::class)->issue($name, $args, $result, $user, $this->conversationId);
+            if ($issued !== null) {
+                // The block is server metadata: the content (and its receipt
+                // digest) stays exactly what a replay of the preview returns.
+                $result['write_action_id'] = $issued['id'];
+                $result['write_action_block'] = $issued['block'];
+            }
+        }
         $receipt = app(MidaToolEvidence::class)->capture($name, $args, $result, $user, $manualBefore);
         if ($receipt !== null) {
             $result['tool_evidence'] = $receipt;
         }
 
         return $result;
+    }
+
+    /**
+     * Consume the confirmed preview and write in one transaction: a second
+     * confirm (or a retry) finds the preview consumed and never writes twice.
+     * A failed write rolls the consumption back, so the user can try again.
+     */
+    private function executeConfirmedWrite(MidaWriteGate $gate, object $action, string $name, #[\SensitiveParameter] array $args, User $user): array
+    {
+        $processIds = array_map('intval', json_decode($action->process_ids, true) ?: []);
+        $leadIds = array_map('intval', json_decode((string) $action->lead_ids, true) ?: []);
+
+        return app(MidaFragmentStore::class)->withWriteLocks($processIds, $leadIds, function () use ($gate, $action, $name, $args, $user) {
+            DB::beginTransaction();
+            try {
+                // authorize() replayed the preview before these locks. Lock the
+                // record first (a platform update waits for us, or committed
+                // before us), then compare its current state with what the user
+                // saw: any change in between refuses the write (STALE).
+                $this->lockWriteRecord($name, $args);
+                $current = $this->execute($name, ['dry_run' => true] + $args, $user);
+                if (! ($current['ok'] ?? false)
+                    || ! hash_equals($action->preview_digest, (string) MidaWriteGate::keyed(app(MidaToolEvidence::class)->resultDigest($current)))) {
+                    DB::rollBack();
+
+                    return $this->fail(MidaWriteGate::STALE);
+                }
+                if (! $gate->consume($action)) {
+                    DB::rollBack();
+
+                    return $this->fail(MidaWriteGate::ALREADY_USED);
+                }
+                $result = $this->execute($name, $args, $user);
+                if (! ($result['ok'] ?? false)) {
+                    DB::rollBack();
+
+                    return $result;
+                }
+                // The consumed preview in the history stays valid for this new
+                // state only: any later change of the source still invalidates
+                // it. Recorded in the write's transaction, so no reader ever
+                // sees the write without it. A replay that now fails (a create
+                // finds its own record) is recorded as that exact state.
+                $previewArgs = ['dry_run' => true] + $args;
+                $replay = $this->execute($name, $previewArgs, $user);
+                $decoded = json_decode((string) ($replay['content'] ?? ''), true);
+                $gate->recordConsumedState($action, app(MidaToolEvidence::class)->resultDigest($replay),
+                    $this->evidenceRecord($name, $previewArgs, is_array($decoded) ? $decoded : [], $user)['digest'] ?? null);
+                DB::commit();
+            } catch (\Throwable $e) {
+                DB::rollBack();
+                throw $e;
+            }
+            $result['superseded_action_ids'] = $gate->supersedeSiblings($action);
+
+            return $result;
+        });
+    }
+
+    /** Row lock (FOR UPDATE) on the record a confirmed write changes, when it has one. */
+    private function lockWriteRecord(string $name, array $args): void
+    {
+        [$model, $id] = match (true) {
+            isset(self::PROCESS_ARGUMENT[$name]) => [Proposal::class, (int) ($args[self::PROCESS_ARGUMENT[$name]] ?? 0)],
+            isset(self::LEAD_ARGUMENT[$name]) => [\App\Models\Lead::class, (int) ($args['lead_id'] ?? 0)],
+            in_array($name, ['cancel_policy', 'reactivate_policy'], true) => [Policy::class, (int) ($args['policy_id'] ?? $args['id'] ?? 0)],
+            default => [null, 0],
+        };
+        if ($model !== null && $id > 0) {
+            DB::table((new $model)->getTable())->where('id', $id)->lockForUpdate()->first(['id']);
+        }
     }
 
     /** Record anchors for successful mutations; receipts never repeat a write. */
@@ -594,9 +701,17 @@ class MidaToolRegistry
 
     public function evidenceRecordValid(array $record, User $user): bool
     {
+        $digest = $this->evidenceRecordDigest($record, $user);
+
+        return $digest !== null && hash_equals($record['digest'], $digest);
+    }
+
+    /** The current digest of a receipt's record, or null when it is gone or withdrawn. */
+    public function evidenceRecordDigest(array $record, User $user): ?string
+    {
         $row = $this->evidenceRow($record['kind'], (int) $record['id'], $user);
 
-        return $row !== null && hash_equals($record['digest'], hash('sha256', json_encode($row, JSON_THROW_ON_ERROR)));
+        return $row === null ? null : hash('sha256', json_encode($row, JSON_THROW_ON_ERROR));
     }
 
     private function evidenceRow(string $kind, int $id, User $user): ?array

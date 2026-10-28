@@ -110,14 +110,97 @@ final class MidaProvenance
         return $sources;
     }
 
+    /**
+     * The user's own message confirms the previous answer («sim, confirma»),
+     * unambiguously (MidaConfirmation). Carries the preview's context.
+     */
+    public static function isConfirmation(#[SensitiveParameter] string $text): bool
+    {
+        return MidaConfirmation::isConfirmation($text);
+    }
+
+    /**
+     * The preference to remember is in the user's own words of this turn: the
+     * message asks to remember, and every content word of the value matches
+     * a word the user wrote (first four letters, so «prefere» matches
+     * «prefiro»). A value the model took from a document fails this.
+     */
+    public static function userStatedPreference(#[SensitiveParameter] string $userText, #[SensitiveParameter] array $args): bool
+    {
+        $words = static function (string $text): array {
+            $ascii = strtolower((string) \Illuminate\Support\Str::ascii($text));
+
+            return preg_split('/[^a-z0-9]+/', $ascii, -1, PREG_SPLIT_NO_EMPTY);
+        };
+        $said = $words($userText);
+        if (! preg_match('/\b(lembr|memoriz|guard|regist|nao te esquec|fica a saber|a partir de agora|de agora em diante)/', implode(' ', $said))) {
+            return false;
+        }
+        // Every word counts, short ones included («o NIF ao zé»): words under
+        // four letters must match exactly, longer ones by their first four.
+        $exact = array_flip($said);
+        $prefixes = array_flip(array_map(fn ($word) => substr($word, 0, 4), $said));
+        $function = ['o', 'a', 'os', 'as', 'um', 'uma', 'e', 'de', 'do', 'da', 'dos', 'das', 'em', 'no', 'na', 'nos', 'nas',
+            'que', 'se', 'por', 'com', 'me', 'te', 'lhe', 'ser', 'para', 'quando', 'utilizador', 'prefere', 'pede',
+            'gosta', 'quer', 'deve', 'como'];
+        // Negations and comparatives change the meaning: the value must carry
+        // exactly the ones the user said (outside «não te esqueças»), no more,
+        // no fewer. «prefiro respostas curtas» never becomes «menos curtas».
+        $modifiers = ['nao', 'nunca', 'jamais', 'nem', 'sem', 'mais', 'menos', 'muito', 'pouco', 'demasiado', 'sempre'];
+        $count = static function (array $list) use ($modifiers): array {
+            $found = array_values(array_filter($list, fn ($word) => in_array($word, $modifiers, true)));
+            sort($found);
+
+            return $found;
+        };
+        $value = $words((string) ($args['value'] ?? ''));
+        $saidWithoutTrigger = $words(preg_replace('/n[ãa]o\s+te\s+esque\w*/iu', ' ', $userText));
+        if ($count($value) !== $count($saidWithoutTrigger)) {
+            return false;
+        }
+        foreach ($value as $word) {
+            if (in_array($word, $function, true)) {
+                continue;
+            }
+            if (strlen($word) < 4 ? ! isset($exact[$word]) : ! isset($prefixes[substr($word, 0, 4)])) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * The question points back at the context of an earlier turn rather than
+     * at the latest answer only: «qual era o processo que estávamos a
+     * analisar?», «voltando ao processo de há pouco», «continua com o
+     * anterior». Matched on the user's own words, never on model output.
+     */
+    public static function refersToEarlierContext(#[SensitiveParameter] string $question): bool
+    {
+        return (bool) preg_match('/\b(?:est[áa]vamos|estivemos|tínhamos|tinhamos|fal[áa]mos|analis[áa]mos|vimos|discutimos|consult[áa]mos|abrimos'
+            .'|de\s+h[áa]\s+(?:pouco|bocado)|h[áa]\s+bocado|de\s+antes|o\s+anterior|a\s+anterior|(?:o|a)\s+(?:mesmo|mesma)'
+            .'|voltando\s+ao?|volta(?:r|mos)?\s+ao?|retom(?:a|ar|emos)|continua(?:r|mos)?|onde\s+(?:í|i)amos|onde\s+fic[áa]mos)\b/iu', $question);
+    }
+
     public static function carried(MidaConversation $conversation, ?string $question = null): array
     {
-        // Only an explicit follow-up imports the latest answer's context.
+        // Only an explicit follow-up imports earlier process context.
         // A fresh question lets tools resolve the requested source afresh.
-        if ($question !== null && ! preg_match('/\b(?:este|esse|esta|essa|estes|esses|estas|essas|neste|nesse|nesta|nessa|nestes|nesses|nestas|nessas|deste|desse|desta|dessa|anterior|anteriores|mesmo|mesma|responde|reescreve|traduz|resume|o\s+que\s+achas|e\s+agora|continua|explica\s+(?:apenas\s+)?(?:a|o|as|os)\s+(?:nota|notas|resposta|resultado))\b/iu', $question)) {
+        // Answering the previous preview («sim, confirma») is such a follow-up:
+        // the write protocol needs that answer's process to repeat the call.
+        $backReference = $question !== null && self::refersToEarlierContext($question);
+        if ($question !== null && ! $backReference && ! self::isConfirmation($question)
+            && ! preg_match('/\b(?:este|esse|esta|essa|estes|esses|estas|essas|neste|nesse|nesta|nessa|nestes|nesses|nestas|nessas|deste|desse|desta|dessa|anterior|anteriores|mesmo|mesma|responde|reescreve|traduz|resume|o\s+que\s+achas|e\s+agora|continua|explica\s+(?:apenas\s+)?(?:a|o|as|os)\s+(?:nota|notas|resposta|resultado))\b/iu', $question)) {
             return [];
         }
-        $last = $conversation->messages()->where('role', 'assistant')->orderByDesc('id')->value('id');
+        // A reference to earlier context reaches the latest answer that had
+        // process context, even past a general answer in between (or the
+        // «não tenho esse histórico» that the question was reacting to).
+        // Access and withdrawal are re-checked by the caller (snapshot).
+        $last = $conversation->messages()->where('role', 'assistant')
+            ->when($backReference, fn ($query) => $query->whereIn('id', DB::table('mida_message_proposals')->select('mida_message_id')))
+            ->orderByDesc('id')->value('id');
 
         return DB::table('mida_message_proposals')
             ->where('mida_message_id', $last)
