@@ -267,6 +267,38 @@ class LeadMarketingConsentCentreTest extends TestCase
         $this->assertSame('withdrawn', $lead->marketingStateUsing(MarketingConsent::decidingForEmails(['cliente@example.test'])));
     }
 
+    /**
+     * LF-100569 — uma linha ligada à lead mas de OUTRO endereço (o 2.º titular
+     * do processo, ou o email antigo antes de a lead ser editada) não decide o
+     * estado do email da lead: a retirada desse email carimba só as suas
+     * linhas, e uma linha ativa de outra pessoa diria «Sim (confirmado)» a
+     * quem já não pode receber marketing.
+     */
+    public function test_a_linked_row_of_another_address_never_outranks_the_leads_own_withdrawal(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->lead('antigo@example.test', $consultant);
+        $this->consent('antigo@example.test', ['confirmed_at' => now()->subDays(10)] + $this->linkedTo($lead));
+        $lead->forceFill(['email' => 'novo@example.test'])->save();
+        $this->consent('novo@example.test', ['confirmed_at' => now()->subDay()] + $this->linkedTo($lead));
+        MarketingConsent::withdrawAll('novo@example.test');
+
+        $this->assertSame('withdrawn', $lead->marketingState());
+
+        foreach ([$consultant, $this->makeUser('CEO')] as $viewer) {
+            $this->actingAs($viewer)
+                ->get(route('leads.index', ['view' => 'list']))
+                ->assertInertia(fn (AssertableInertia $page) => $page
+                    ->where('leads', fn ($leads) => collect($leads)->firstWhere('id', $lead->id)['marketing_state'] === 'withdrawn'));
+        }
+
+        $this->actingAs($consultant)
+            ->get(route('leads.consents'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('consents.data.0.lead_id', $lead->id)
+                ->where('consents.data.0.state', 'withdrawn'));
+    }
+
     public function test_marketing_filter_keeps_only_leads_in_that_state(): void
     {
         $consultant = $this->makeUser('Consultant');

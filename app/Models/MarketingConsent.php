@@ -202,20 +202,23 @@ class MarketingConsent extends Model
      */
     public static function decidingFor(string $email): ?self
     {
-        return static::where('email', Str::lower(trim($email)))
-            ->active()
-            ->latest('id')
-            ->first() ?? static::latestFor($email);
+        $email = Str::lower(trim($email));
+
+        return $email === '' ? null : static::decidingForEmails([$email])->get($email);
     }
 
     /**
      * LF-100569 — whether $row replaces $current as the deciding row, reading
      * rows by ascending id: an active row is never replaced by a newer
-     * inactive one.
+     * inactive one. With $email, only an active row OF THAT ADDRESS has that
+     * priority: a withdrawal stamps only the rows of the address that
+     * withdrew, so another address's active row must not outrank it.
      */
-    private static function decidesOver(?self $current, self $row): bool
+    private static function decidesOver(?self $current, self $row, ?string $email = null): bool
     {
-        return $current === null || $row->isActive() || ! $current->isActive();
+        $wins = fn (self $r) => $r->isActive() && ($email === null || $r->email === $email);
+
+        return $current === null || $wins($row) || ! $wins($current);
     }
 
     /**
@@ -271,8 +274,11 @@ class MarketingConsent extends Model
      * LeadCreditSimulation, e o consentimento RGPD do processo dessa lead.
      * Uma linha de outro formulário com o mesmo email (ex.: recrutamento)
      * nunca conta: um email plantado numa lead não pode revelar o que essa
-     * pessoa fez noutro sítio. Among those rows, the decidingFor() rule
-     * applies (LF-100569).
+     * pessoa fez noutro sítio. LF-100569: the decidingFor() rule, where only
+     * an active row of the lead's own address outranks a newer row (the second
+     * holder's RGPD row, or a row recorded before the lead's email was edited,
+     * is another address, and a withdrawal only stamps the rows of the address
+     * that withdrew).
      *
      * @param  \Illuminate\Support\Collection<int, Lead>  $leads
      * @return \Illuminate\Support\Collection<int, self>  chave: id da lead
@@ -315,11 +321,12 @@ class MarketingConsent extends Model
             ->orderBy('id')
             ->get();
 
+        $emails = $leads->mapWithKeys(fn ($l) => [$l->id => Str::lower(trim((string) $l->email))]);
         $deciding = collect();
         foreach ($rows as $row) {
             foreach ($owners[$row->consentable_type][$row->consentable_id] ?? [] as $leadId) {
-                // By ascending id: the most recent row, unless an active one came before it.
-                if (self::decidesOver($deciding->get($leadId), $row)) {
+                // By ascending id: the most recent row, unless an active row of the lead's address came before it.
+                if (self::decidesOver($deciding->get($leadId), $row, $emails[$leadId])) {
                     $deciding->put($leadId, $row);
                 }
             }
