@@ -199,7 +199,7 @@ class RealEstateAgentController extends Controller
         // LF-100376: antes da validação (o pedido expurgado não tem nome nem
         // email, e o «campo obrigatório» escondia a razão). Relida abaixo.
         if (\App\Models\Lead::anyProcessRgpdLocked(\App\Models\Lead::where('real_estate_lead_id', $lead->id)->pluck('proposal_id'))) {
-            abort(403, \App\Models\Lead::RGPD_WITHDRAWN_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
+            abort(403, \App\Models\Lead::RGPD_REFUSED_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
         }
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
@@ -220,7 +220,7 @@ class RealEstateAgentController extends Controller
         \Illuminate\Support\Facades\DB::transaction(function () use ($lead, $validated) {
             $proposalIds = \App\Models\Lead::where('real_estate_lead_id', $lead->id)->pluck('proposal_id');
             if (\App\Models\Lead::anyProcessRgpdLocked($proposalIds, lock: true)) {
-                abort(403, \App\Models\Lead::RGPD_WITHDRAWN_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
+                abort(403, \App\Models\Lead::RGPD_REFUSED_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
             }
             $lead->update($validated);
         });

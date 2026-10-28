@@ -16,10 +16,14 @@ class Lead extends Model
 
     /**
      * LF-100376: a frase da recusa quando a lead (ou o pedido do site
-     * imobiliário que a trouxe) é de um processo «Recusado RGPD» — a retirada
-     * já a expurgou (RgpdConsentWithdrawalService::anonymiseOriginatingLeads).
+     * imobiliário que a trouxe) é de um processo «Recusado RGPD».
+     *
+     * LF-100570: the stage is reached three ways — consent never signed
+     * (rgpd:check-expired), refused on the public page, or withdrawn after
+     * signing — and only the withdrawal purges the lead. The sentence names
+     * the stage only, so it is true in all three.
      */
-    public const RGPD_WITHDRAWN_EDIT_REFUSAL = 'O titular retirou o consentimento RGPD (Recusado RGPD): os dados desta lead foram expurgados e já não podem ser editados.';
+    public const RGPD_REFUSED_EDIT_REFUSAL = 'Este processo está em «Recusado RGPD»: os dados desta lead já não podem ser editados.';
 
     /**
      * Estados FECHADOS do pipeline: a lead deixou de ser trabalhada (ganha ou
