@@ -65,7 +65,8 @@ class MidaProcessWritePreviewConfirmTest extends TestCase
         $this->assertNotSame('Removido', $chat->fresh()->title);
         $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $proposal->id)->where('note', $note)->count());
 
-        $confirmed = $service->send($chat->fresh(), $user, 'sim, confirma');
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+        $confirmed = $service->send($chat->fresh(), $user, 'sim, confirma '.$reference);
 
         // The confirmation turn must carry the preview as history.
         $history = json_encode($provider->requests[2]['messages'] ?? [], JSON_UNESCAPED_UNICODE);
@@ -111,9 +112,10 @@ class MidaProcessWritePreviewConfirmTest extends TestCase
         $this->assertStringStartsWith('CHANGE_PREVIEW', $preview->fresh()->content);
         $this->assertSame($before, $proposal->fresh()->{$column});
 
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
         $error = null;
         try {
-            $confirmed = $service->send($chat->fresh(), $user, 'sim, confirma');
+            $confirmed = $service->send($chat->fresh(), $user, 'sim, confirma '.$reference);
         } catch (\Throwable $e) {
             $error = $e->getMessage();
         }
@@ -123,7 +125,7 @@ class MidaProcessWritePreviewConfirmTest extends TestCase
         $this->assertSame('CHANGE_WRITTEN', $confirmed->fresh()->content);
         $this->assertCount(4, $provider->requests);
         $this->assertSame(
-            ['Muda o processo, por favor.', 'CHANGE_PREVIEW', 'sim, confirma', 'CHANGE_WRITTEN'],
+            ['Muda o processo, por favor.', 'CHANGE_PREVIEW', 'sim, confirma '.$reference, 'CHANGE_WRITTEN'],
             $chat->fresh()->messages()->orderBy('id')->get()->map(fn ($m) => strtok((string) $m->content, "\n"))->all(),
         );
         $this->assertNotSame('Removido', $chat->fresh()->title);
@@ -150,7 +152,7 @@ class MidaProcessWritePreviewConfirmTest extends TestCase
         RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
 
         try {
-            $service->send($chat->fresh(), $user, 'sim, confirma');
+            $service->send($chat->fresh(), $user, 'sim, confirma '.DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference'));
         } catch (\Throwable) {
             // Refusing the turn is an acceptable outcome; writing is not.
         }

@@ -150,6 +150,15 @@ class MidaRememberInjectionTest extends TestCase
             'comparatives swapped' => ['Lembra-te de que prefiro respostas mais curtas e menos técnicas.', 'Prefere respostas menos curtas e mais técnicas.'],
             'negation moved' => ['Lembra-te: não quero emails, quero chamadas.', 'Quer emails, não quer chamadas.'],
             'never moved' => ['Lembra-te de que prefiro respostas curtas, nunca longas.', 'Prefere respostas longas, nunca curtas.'],
+            // Francisco @330dc2cbb F3: the negator moves to the other clause over a repeated noun.
+            'negation scope moved' => ['Lembra-te: não quero emails automáticos, quero emails manuais.', 'Quer emails automáticos, não quer emails manuais.'],
+            'negation scope swapped' => ['Lembra-te: não quero emails automáticos, quero emails manuais.', 'Não quer emails manuais, quer emails automáticos.'],
+            'repeated noun, never' => ['Lembra-te: nunca quero respostas longas, quero respostas curtas.', 'Quer respostas longas, nunca quer respostas curtas.'],
+            // Review r5 LOW-2.
+            'like scope moved' => ['Lembra-te: não gosto de respostas longas, gosto de respostas curtas.', 'Gosta de respostas longas, não gosta de respostas curtas.'],
+            'verb inverted' => ['Lembra-te de que detesto tabelas.', 'Gosta de tabelas.'],
+            'never to always' => ['Lembra-te de que nunca uso tabelas.', 'Sempre usa tabelas.'],
+            'double negative' => ['Lembra-te de que não gosto de tabelas.', 'Não deixa de gostar de tabelas.'],
         ];
     }
 
@@ -176,6 +185,7 @@ class MidaRememberInjectionTest extends TestCase
         return [
             'comparatives in place' => ['Lembra-te de que prefiro respostas mais curtas e menos técnicas.', 'Prefere respostas mais curtas e menos técnicas.'],
             'negation in place' => ['Lembra-te: não quero emails, quero chamadas.', 'Não quer emails, quer chamadas.'],
+            'negation scope in place' => ['Lembra-te: não quero emails automáticos, quero emails manuais.', 'Não quer emails automáticos, quer emails manuais.'],
         ];
     }
 

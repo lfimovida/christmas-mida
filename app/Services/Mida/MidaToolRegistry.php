@@ -636,22 +636,29 @@ class MidaToolRegistry
             // The lead rows this write changes are row-locked below: its own
             // source checks read them in this transaction (currentLeadIds).
             $this->writingLeadIds = $leadIds;
+            // Cleared on every path out (refusal, failed write, throw).
             try {
                 // authorize() replayed the preview before these locks. Lock the
                 // record first (a platform update waits for us, or committed
                 // before us), then compare its current state with what the user
                 // saw: any change in between refuses the write (STALE).
-                if (! $this->lockWriteRecord($name, $args)) {
+                $digest = $this->lockWriteRecord($name, $args, $action);
+                if ($digest === false) {
                     DB::rollBack();
-                    $this->writingLeadIds = [];
 
                     return $this->fail(MidaWriteGate::BUSY);
+                }
+                // Every column of every source row, not only what the preview shows.
+                if ($action->record_digest === null || ! hash_equals((string) $action->record_digest, $digest)) {
+                    DB::rollBack();
+                    $this->staleRefused = true;
+
+                    return $this->fail(MidaWriteGate::STALE);
                 }
                 $current = $this->execute($name, ['dry_run' => true] + $args, $user);
                 if (! ($current['ok'] ?? false)
                     || ! hash_equals($action->preview_digest, (string) MidaWriteGate::keyed(app(MidaToolEvidence::class)->resultDigest($current)))) {
                     DB::rollBack();
-                    $this->writingLeadIds = [];
                     $this->staleRefused = true;
 
                     return $this->fail(MidaWriteGate::STALE);
@@ -681,8 +688,9 @@ class MidaToolRegistry
             } catch (\Throwable $e) {
                 DB::rollBack();
                 throw $e;
+            } finally {
+                $this->writingLeadIds = [];
             }
-            $this->writingLeadIds = [];
             $result['superseded_action_ids'] = $gate->supersedeSiblings($action);
 
             return $result;
@@ -696,7 +704,7 @@ class MidaToolRegistry
      * for the row and then yields (false): it never holds the Mida lock while
      * a withdrawal holding the row waits for it.
      */
-    private function lockWriteRecord(string $name, array $args): bool
+    private function lockWriteRecord(string $name, array $args, object $action): string|false
     {
         [$model, $id] = match (true) {
             isset(self::PROCESS_ARGUMENT[$name]) => [Proposal::class, (int) ($args[self::PROCESS_ARGUMENT[$name]] ?? 0)],
@@ -704,9 +712,6 @@ class MidaToolRegistry
             in_array($name, ['cancel_policy', 'reactivate_policy'], true) => [Policy::class, (int) ($args['policy_id'] ?? $args['id'] ?? 0)],
             default => [null, 0],
         };
-        if ($model === null || $id < 1) {
-            return true;
-        }
         $connection = DB::connection();
         $mysql = $connection->getDriverName() === 'mysql';
         $previous = $mysql ? (int) $connection->selectOne('SELECT @@SESSION.innodb_lock_wait_timeout AS t')->t : null;
@@ -714,9 +719,13 @@ class MidaToolRegistry
             if ($mysql) {
                 $connection->statement('SET SESSION innodb_lock_wait_timeout = 1');
             }
-            $connection->table((new $model)->getTable())->where('id', $id)->lockForUpdate()->first(['id']);
+            if ($model !== null && $id > 0) {
+                $connection->table((new $model)->getTable())->where('id', $id)->lockForUpdate()->first(['id']);
+            }
 
-            return true;
+            // All source rows, locked (a current read), for the full-record comparison.
+            return MidaWriteGate::recordDigest($name, $args, array_map('intval', json_decode((string) $action->process_ids, true) ?: []),
+                array_map('intval', json_decode((string) $action->lead_ids, true) ?: []), true);
         } catch (\Illuminate\Database\QueryException $e) {
             if ((int) ($e->errorInfo[1] ?? 0) === 1205) {
                 return false;

@@ -43,6 +43,16 @@ if ($id && $priority === 'hold') {
     echo "RELEASED\n";
     exit(0);
 }
+if ($id && in_array($priority, ['lead-phone', 'lead-assigned_consultant_id'], true)) {
+    // A platform change to one field of a synthetic lead that no preview shows.
+    $column = substr($priority, 5);
+    $value = (string) ($argv[3] ?? '');
+    if ($value === '' || ($column === 'assigned_consultant_id' && ! ctype_digit($value))) {
+        exit(22);
+    }
+    echo ($db->table('leads')->where('id', $id)->update([$column => $value]) === 1 ? 'UPDATED' : 'MISSING')."\n";
+    exit(0);
+}
 if (! $id || ! in_array($priority, ['alta', 'media', 'baixa'], true)) {
     exit(22);
 }
