@@ -696,7 +696,7 @@ class LeadController extends Controller
         // internas (addNote) continuam, como no processo (LF-100472).
         // Relida debaixo do bloqueio antes de gravar (abaixo).
         if (Lead::anyProcessRgpdLocked([$lead->proposal_id])) {
-            abort(403, Lead::RGPD_WITHDRAWN_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
+            abort(403, Lead::RGPD_REFUSED_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
         }
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : null]);
@@ -736,7 +736,7 @@ class LeadController extends Controller
         // por cima do expurgo.
         DB::transaction(function () use ($lead) {
             if (Lead::anyProcessRgpdLocked([$lead->proposal_id], lock: true)) {
-                abort(403, Lead::RGPD_WITHDRAWN_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
+                abort(403, Lead::RGPD_REFUSED_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
             }
             $lead->save();
         });
