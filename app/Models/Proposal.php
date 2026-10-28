@@ -7,6 +7,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class Proposal extends Model
@@ -258,6 +259,52 @@ class Proposal extends Model
                 $proposal->number = self::generateNumber();
             }
         });
+
+        // LF-100571: a deleted process keeps its number forever. Without this,
+        // deleting the highest-numbered process handed its number to the next
+        // one, and every link issued by number for the deleted process (emails,
+        // notifications) opened somebody else's.
+        static::deleting(function (Proposal $proposal) {
+            $number = (string) $proposal->number;
+            if ((int) $proposal->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
+                && ctype_digit($number)
+            ) {
+                self::raiseNumberHighWater((int) $number);
+            }
+        });
+    }
+
+    /** Scope of the credit row in process_number_sequences. */
+    private const NUMBER_SEQUENCE_SCOPE = 'credit';
+
+    /**
+     * LF-100571. Records $number as given, so generateNumber() never hands it
+     * out again even once no row carries it.
+     */
+    private static function raiseNumberHighWater(int $number): void
+    {
+        if (! Schema::hasTable('process_number_sequences')) {
+            return;
+        }
+
+        $now = now();
+        $row = DB::table('process_number_sequences')
+            ->where('scope', self::NUMBER_SEQUENCE_SCOPE)
+            ->lockForUpdate()
+            ->first();
+
+        if (! $row) {
+            DB::table('process_number_sequences')->insert([
+                'scope'       => self::NUMBER_SEQUENCE_SCOPE,
+                'last_number' => $number,
+                'created_at'  => $now,
+                'updated_at'  => $now,
+            ]);
+        } elseif ((int) $row->last_number < $number) {
+            DB::table('process_number_sequences')
+                ->where('id', $row->id)
+                ->update(['last_number' => $number, 'updated_at' => $now]);
+        }
     }
 
     /**
@@ -343,7 +390,16 @@ class Proposal extends Model
 
         $lastSeq = $last ? (int) Str::afterLast($last->number, '.') : 0;
 
-        return (string) (max($lastSeq, self::NUMBER_SEQUENCE_FLOOR) + 1);
+        // LF-100571: numbers of deleted processes still count as given. The
+        // table may not exist yet while older migrations (the LF-349 backfill)
+        // number processes during a migrate run.
+        $deletedHigh = Schema::hasTable('process_number_sequences')
+            ? (int) DB::table('process_number_sequences')
+                ->where('scope', self::NUMBER_SEQUENCE_SCOPE)
+                ->value('last_number')
+            : 0;
+
+        return (string) (max($lastSeq, $deletedHigh, self::NUMBER_SEQUENCE_FLOOR) + 1);
     }
 
     /**
