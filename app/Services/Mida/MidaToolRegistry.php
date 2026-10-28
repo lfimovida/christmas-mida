@@ -80,10 +80,22 @@ class MidaToolRegistry
     /** What the client said about the turn: shown_message_id, voice (MidaWriteGate::authorize). */
     private array $turnClient = [];
 
+    /** Leads a confirmed write is changing in the open transaction (row-locked by it). */
+    private array $writingLeadIds = [];
+
+    private bool $staleRefused = false;
+
     public function forTurn(#[\SensitiveParameter] ?string $userText, array $client = []): void
     {
         $this->turnText = $userText;
         $this->turnClient = $client;
+        $this->staleRefused = false;
+    }
+
+    /** A confirmed write of this turn was refused because its record changed (MidaWriteGate::STALE). */
+    public function staleWriteRefused(): bool
+    {
+        return $this->staleRefused;
     }
 
     /**
@@ -535,6 +547,10 @@ class MidaToolRegistry
             $gate = app(MidaWriteGate::class);
             $action = $gate->authorize($name, $args, $user, $this->conversationId, $this->turnText, $this->turnClient);
             if (is_string($action)) {
+                // The record changed since the preview (seen before the locks; a
+                // changed process also erases the answer that showed the block).
+                $this->staleRefused = $this->staleRefused || in_array($action, [MidaWriteGate::SOURCE_CHANGED, MidaWriteGate::NOT_VISIBLE], true);
+
                 return $this->fail($action);
             }
             $result = $this->executeConfirmedWrite($gate, $action, $name, $args, $user);
@@ -615,18 +631,28 @@ class MidaToolRegistry
         $processIds = array_map('intval', json_decode($action->process_ids, true) ?: []);
         $leadIds = array_map('intval', json_decode((string) $action->lead_ids, true) ?: []);
 
-        return app(MidaFragmentStore::class)->withWriteLocks($processIds, $leadIds, function () use ($gate, $action, $name, $args, $user) {
+        return app(MidaFragmentStore::class)->withWriteLocks($processIds, $leadIds, function () use ($gate, $action, $name, $args, $user, $leadIds) {
             DB::beginTransaction();
+            // The lead rows this write changes are row-locked below: its own
+            // source checks read them in this transaction (currentLeadIds).
+            $this->writingLeadIds = $leadIds;
             try {
                 // authorize() replayed the preview before these locks. Lock the
                 // record first (a platform update waits for us, or committed
                 // before us), then compare its current state with what the user
                 // saw: any change in between refuses the write (STALE).
-                $this->lockWriteRecord($name, $args);
+                if (! $this->lockWriteRecord($name, $args)) {
+                    DB::rollBack();
+                    $this->writingLeadIds = [];
+
+                    return $this->fail(MidaWriteGate::BUSY);
+                }
                 $current = $this->execute($name, ['dry_run' => true] + $args, $user);
                 if (! ($current['ok'] ?? false)
                     || ! hash_equals($action->preview_digest, (string) MidaWriteGate::keyed(app(MidaToolEvidence::class)->resultDigest($current)))) {
                     DB::rollBack();
+                    $this->writingLeadIds = [];
+                    $this->staleRefused = true;
 
                     return $this->fail(MidaWriteGate::STALE);
                 }
@@ -656,14 +682,21 @@ class MidaToolRegistry
                 DB::rollBack();
                 throw $e;
             }
+            $this->writingLeadIds = [];
             $result['superseded_action_ids'] = $gate->supersedeSiblings($action);
 
             return $result;
         });
     }
 
-    /** Row lock (FOR UPDATE) on the record a confirmed write changes, when it has one. */
-    private function lockWriteRecord(string $name, array $args): void
+    /**
+     * Row lock (FOR UPDATE) on the record a confirmed write changes, when it
+     * has one. The write already holds the Mida lock; a withdrawal takes the
+     * row first and then the Mida lock. So the write waits at most one second
+     * for the row and then yields (false): it never holds the Mida lock while
+     * a withdrawal holding the row waits for it.
+     */
+    private function lockWriteRecord(string $name, array $args): bool
     {
         [$model, $id] = match (true) {
             isset(self::PROCESS_ARGUMENT[$name]) => [Proposal::class, (int) ($args[self::PROCESS_ARGUMENT[$name]] ?? 0)],
@@ -671,8 +704,28 @@ class MidaToolRegistry
             in_array($name, ['cancel_policy', 'reactivate_policy'], true) => [Policy::class, (int) ($args['policy_id'] ?? $args['id'] ?? 0)],
             default => [null, 0],
         };
-        if ($model !== null && $id > 0) {
-            DB::table((new $model)->getTable())->where('id', $id)->lockForUpdate()->first(['id']);
+        if ($model === null || $id < 1) {
+            return true;
+        }
+        $connection = DB::connection();
+        $mysql = $connection->getDriverName() === 'mysql';
+        $previous = $mysql ? (int) $connection->selectOne('SELECT @@SESSION.innodb_lock_wait_timeout AS t')->t : null;
+        try {
+            if ($mysql) {
+                $connection->statement('SET SESSION innodb_lock_wait_timeout = 1');
+            }
+            $connection->table((new $model)->getTable())->where('id', $id)->lockForUpdate()->first(['id']);
+
+            return true;
+        } catch (\Illuminate\Database\QueryException $e) {
+            if ((int) ($e->errorInfo[1] ?? 0) === 1205) {
+                return false;
+            }
+            throw $e;
+        } finally {
+            if ($mysql) {
+                $connection->statement('SET SESSION innodb_lock_wait_timeout = '.$previous);
+            }
         }
     }
 
@@ -3573,6 +3626,14 @@ class MidaToolRegistry
 
         return MidaPrivateQueries::run(fn () => MidaPrivateQueries::run(function () use ($gate, $records, $ids, $pending, $store): array {
             $current = Lead::on($gate->getName())->whereKey($ids)->with(['assignedConsultant:id,name', 'owner:id,name'])->get()->keyBy('id');
+            // A confirmed write changes its lead inside its own, still open
+            // transaction, which autocommit cannot see. That row is locked by
+            // the write: read it here (a current read), never the old commit.
+            $writing = DB::transactionLevel() > 0 ? array_values(array_intersect($ids, $this->writingLeadIds)) : [];
+            if ($writing !== []) {
+                $current = Lead::whereKey($writing)->lockForUpdate()->with(['assignedConsultant:id,name', 'owner:id,name'])->get()->keyBy('id')
+                    ->union($current->except($writing));
+            }
             $missing = array_values(array_diff($ids, $current->keys()->map(fn ($id) => (int) $id)->all()));
             if ($missing !== []) {
                 // A caller can own new, uncommitted leads invisible to autocommit.

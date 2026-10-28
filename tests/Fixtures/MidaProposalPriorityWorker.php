@@ -31,10 +31,21 @@ try {
 }
 $id = filter_var($argv[1] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
 $priority = $argv[2] ?? '';
+$db = $app['db']->connection();
+if ($id && $priority === 'hold') {
+    // Hold the process row (as a platform transaction or a withdrawal does) for N seconds.
+    $seconds = max(1, min(20, (int) ($argv[3] ?? 3)));
+    $db->beginTransaction();
+    $db->table('proposals')->where('id', $id)->lockForUpdate()->first(['id']);
+    echo "HELD\n";
+    sleep($seconds);
+    $db->commit();
+    echo "RELEASED\n";
+    exit(0);
+}
 if (! $id || ! in_array($priority, ['alta', 'media', 'baixa'], true)) {
     exit(22);
 }
-$db = $app['db']->connection();
 $db->statement('SET SESSION innodb_lock_wait_timeout = 1');
 try {
     $db->table('proposals')->where('id', $id)->update(['priority' => $priority]);

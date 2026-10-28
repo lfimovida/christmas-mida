@@ -38,6 +38,7 @@ class MidaProviderException extends RuntimeException
             'Mida lifecycle lock unavailable.' => 'A Mida está a atualizar o contexto. Tente novamente dentro de instantes.',
             'A conversa já não está disponível.' => 'A conversa já não está disponível.',
             'O contexto da Mida deixou de estar disponível.' => 'O contexto da Mida deixou de estar disponível.',
+            MidaWriteGate::STALE_PUBLIC => MidaWriteGate::STALE_PUBLIC,
             default => self::publicMessage($exception instanceof self ? $exception->status : null),
         };
     }

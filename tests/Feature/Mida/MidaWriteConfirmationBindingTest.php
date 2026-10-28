@@ -435,10 +435,10 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $args = ['process_id' => $proposal->id, 'priority' => 'alta'];
         $this->provider()
             ->willCallTool('update_process_priority', $args + ['dry_run' => true])
-            ->willAnswer('Quer que altere?')
+            ->willAnswer('Vou subir a prioridade.')
             ->willAnswer('Combinado.')
             ->willCallTool('update_process_priority', $args + ['dry_run' => true], 'call_2')
-            ->willAnswer('Quer que altere?')
+            ->willAnswer('Vou subir a prioridade.')
             ->willCallTool('update_process_priority', $args + ['dry_run' => false], 'call_3')
             ->willAnswer('ALTERADO');
         $service = app(MidaChatService::class);
@@ -499,11 +499,11 @@ class MidaWriteConfirmationBindingTest extends TestCase
         \App\Models\GeneralSetting::updateOrCreate(['key' => 'mida_visible_roles'], ['value' => '["CEO"]', 'type' => 'json']);
         $this->provider()
             ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
-            ->willAnswer('Quer que adicione esta nota?')
+            ->willAnswer('Vou adicionar esta nota.')
             ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
             ->willAnswer('NO_ID')
             ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true), 'call_3')
-            ->willAnswer('Quer que adicione esta nota?')
+            ->willAnswer('Vou adicionar esta nota.')
             ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_4')
             ->willAnswer('WRITTEN');
         $this->postJson('/web-api/mida/conversations/'.$chat->id.'/messages', ['message' => 'Adiciona a nota.'])->assertOk();
@@ -539,13 +539,44 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $this->assertSame(1, $this->notes($proposal, self::NOTE));
     }
 
-    public static function confirmationQuestions(): array
+    /** Review r4: only the server's own prompt may ask; any question or request in the prose needs the reference. */
+    public static function solicitingProse(): array
     {
-        return [['Quer que adicione esta nota?'], ['Posso avançar?'], ['Confirma?'], ['Vou registar a nota. Quer que grave?']];
+        return [
+            'email question' => ['Quer que eu envie um email ao cliente a avisar?'],
+            'other write question' => ['Quer que atualize também o telefone do cliente?'],
+            'request without question mark' => ['Diga sim se quiser ver os documentos primeiro.'],
+            'full-width question mark' => ['Quer ver os documentos ？'],
+            'inverted question mark' => ['¿Ver os documentos'],
+            'the model asks for this confirmation' => ['Quer que adicione esta nota?'],
+            'may I' => ['Posso avançar'],
+        ];
     }
 
-    #[DataProvider('confirmationQuestions')]
-    public function test_a_bare_yes_under_the_confirmation_question_is_accepted(string $prose): void
+    #[DataProvider('solicitingProse')]
+    public function test_a_bare_yes_under_prose_that_asks_anything_needs_the_reference(string $prose): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('soliciting');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
+            ->willAnswer($prose)
+            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
+            ->willAnswer('AFTER');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota.');
+        $service->send($chat->fresh(), $user, 'sim');
+
+        $this->assertSame(0, $this->notes($proposal, self::NOTE), $prose);
+        $this->assertToolError($provider, 3, MidaWriteGate::REFERENCE_REQUIRED);
+    }
+
+    public static function statementProse(): array
+    {
+        return [['Vou adicionar esta nota ao processo.'], ['A nota fica registada no processo 5005.'], ['']];
+    }
+
+    #[DataProvider('statementProse')]
+    public function test_a_bare_yes_under_the_server_prompt_is_accepted(string $prose): void
     {
         [$user, $proposal, $chat] = $this->fixture('confirm-question');
         $this->provider()

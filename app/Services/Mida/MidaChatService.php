@@ -56,7 +56,7 @@ class MidaChatService
      */
     public function send(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, array $client = []): MidaMessage
     {
-        return MidaPrivateQueries::run(fn () => $this->converse($conversation, $user, $userText, null, $client));
+        return MidaPrivateQueries::run(fn () => $this->staleAware(fn () => $this->converse($conversation, $user, $userText, null, $client)));
     }
 
     /**
@@ -70,7 +70,24 @@ class MidaChatService
      */
     public function stream(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, callable $emit, array $client = []): MidaMessage
     {
-        return MidaPrivateQueries::run(fn () => $this->converse($conversation, $user, $userText, $emit, $client));
+        return MidaPrivateQueries::run(fn () => $this->staleAware(fn () => $this->converse($conversation, $user, $userText, $emit, $client)));
+    }
+
+    /**
+     * A confirmed write refused as STALE changed nothing, but the record's
+     * change also invalidates the turn's context. Tell the user what happened
+     * (MidaWriteGate::STALE_PUBLIC), not «o contexto deixou de estar disponível».
+     */
+    private function staleAware(callable $turn): MidaMessage
+    {
+        try {
+            return $turn();
+        } catch (RuntimeException $e) {
+            if ($this->tools->staleWriteRefused() && ! $e instanceof MidaProviderException) {
+                throw new RuntimeException(MidaWriteGate::STALE_PUBLIC, 0, $e);
+            }
+            throw $e;
+        }
     }
 
     // -------------------------------------------------------------- the turn --
