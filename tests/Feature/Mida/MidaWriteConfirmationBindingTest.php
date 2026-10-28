@@ -617,6 +617,26 @@ class MidaWriteConfirmationBindingTest extends TestCase
         }
     }
 
+    /** A withdrawal purges leads while it holds owner locks: no lock-order violation, the action is gone. */
+    public function test_a_lead_purge_under_owner_locks_keeps_the_lock_order(): void
+    {
+        $user = $this->staff('CEO', 'lead-order-binding@synthetic.test');
+        $this->actingAs($user);
+        $lead = \App\Models\Lead::create(['name' => 'Synthetic Order Lead', 'owner_id' => $user->id, 'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $this->provider()
+            ->willCallTool('add_lead_note', ['lead_id' => $lead->id, 'note' => self::NOTE, 'dry_run' => true])
+            ->willAnswer('Quer que adicione esta nota?');
+        app(MidaChatService::class)->send($chat, $user, 'Adiciona a nota ao lead.');
+        $this->assertTrue(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->exists());
+        $store = app(MidaFragmentStore::class);
+        $locked = new \ReflectionMethod($store, 'locked');
+
+        $locked->invoke($store, fn () => $store->purgeLeadEvidence([], [$lead->id]), [], [(int) $user->id]);
+
+        $this->assertFalse(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->exists());
+    }
+
     // ---------------------------------------------------------------- helpers --
 
     private function fixture(string $tag): array

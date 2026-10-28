@@ -206,7 +206,7 @@ final class MidaFragmentStore
                         $clear();
                     }
                     $finished = true;
-                }, [], $this->planOwnerIds($plan));
+                }, [], $this->planOwnerIds($plan), array_map('intval', $plan['lead_ids'] ?? []));
             }, [$id]);
 
             return $finished;
@@ -331,7 +331,7 @@ final class MidaFragmentStore
                 $this->gate()->table('mida_process_lifecycles')->where('proposal_id', $id)->where('version', $token)
                     ->update(['pending_erasure' => null, 'version' => $token + 1, 'updated_at' => now(),
                         'revoked_receipts' => $this->erasedReceiptHashes($row, $pending['plan'])]);
-            }, [$id], $this->pendingOwnerIds($id));
+            }, [$id], $this->pendingOwnerIds($id), $this->pendingLeadIds($id));
         } finally {
             $this->releaseErasure($id, $token);
         }
@@ -383,7 +383,7 @@ final class MidaFragmentStore
                     'pending_erasure' => null, 'updated_at' => now(),
                     'revoked_receipts' => $unchanged ? ($row->revoked_receipts ?? null) : $this->erasedReceiptHashes($row, $pending['plan']),
                 ]);
-            }, [$id], $this->pendingOwnerIds($id));
+            }, [$id], $this->pendingOwnerIds($id), $this->pendingLeadIds($id));
         } finally {
             $this->releaseErasure($id, $token);
         }
@@ -1022,7 +1022,11 @@ final class MidaFragmentStore
     public function purgeLeadEvidence(array $messageIds, array $leadIds): void
     {
         // Nothing may be confirmed for a withdrawn lead, with or without messages.
-        $this->locked(fn () => app(MidaWriteGate::class)->purgeLeads($leadIds), [], [], $leadIds);
+        // A withdrawal already holds these lead locks with its process lock;
+        // a lead not in its plan is purged under whatever is held rather than
+        // breaking the lock order (the purge itself never depends on the lock).
+        $purge = fn () => app(MidaWriteGate::class)->purgeLeads($leadIds);
+        $this->inLockOrder($leadIds) ? $this->locked($purge, [], [], $leadIds) : $purge();
         if ($messageIds === [] || $leadIds === []) {
             return;
         }
@@ -1535,6 +1539,14 @@ final class MidaFragmentStore
         return $this->planOwnerIds($plan);
     }
 
+    /** The leads of a pending withdrawal plan: their locks are taken with the process lock (process < lead < user). */
+    private function pendingLeadIds(int $proposalId): array
+    {
+        $plan = json_decode($this->lifecycle($proposalId)?->pending_erasure ?? 'null', true)['plan'] ?? [];
+
+        return array_map('intval', $plan['lead_ids'] ?? []);
+    }
+
     private function planOwnerIds(array $plan): array
     {
         $ids = array_map('intval', $plan['memory_ids'] ?? []);
@@ -1696,6 +1708,26 @@ final class MidaFragmentStore
                 $this->releaseResourceLock($name, $connection);
             }
         }
+    }
+
+    /** Can these lead locks be taken now without breaking the lock order? */
+    private function inLockOrder(array $leadIds): bool
+    {
+        $prefix = $this->lockPrefix();
+        $held = array_keys($this->heldResourceLocks);
+        foreach (array_unique(array_map('intval', $leadIds)) as $id) {
+            $key = $prefix.'lead:'.$id;
+            if ($id <= 0 || isset($this->heldResourceLocks[$key])) {
+                continue;
+            }
+            foreach ($held as $other) {
+                if (self::lockRank($other) > 1 || (self::lockRank($other) === 1 && strcmp($other, $key) > 0)) {
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     private static function lockRank(string $key): int
