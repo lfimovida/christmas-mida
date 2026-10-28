@@ -234,6 +234,42 @@ class CreditProcessNumberingTest extends TestCase
         $this->assertSame('5003', $this->makeProposal()->number);
     }
 
+    /**
+     * The migration seeds the one 'credit' row from the highest number in use,
+     * so generateNumber() can lock it from the first create after the deploy
+     * (an unlocked read let a create overlapping a delete take the deleted
+     * number). Replaying the migration keeps a single row.
+     */
+    public function test_the_migration_seeds_one_credit_row_from_the_highest_number(): void
+    {
+        $this->makeProposal();
+        $this->makeProposal();
+        $this->makeProposal(self::SECTOR_INSURANCE);
+        DB::table('process_number_sequences')->delete();
+
+        $migration = require database_path('migrations/2026_10_28_220000_create_process_number_sequences_table.php');
+        $migration->up();
+        $migration->up();
+
+        $rows = DB::table('process_number_sequences')->get();
+        $this->assertCount(1, $rows);
+        $this->assertSame('credit', $rows[0]->scope);
+        $this->assertSame(5002, (int) $rows[0]->last_number);
+    }
+
+    public function test_deleting_raises_the_seeded_row_instead_of_adding_another(): void
+    {
+        $this->makeProposal();
+        $last = $this->makeProposal();
+
+        $last->delete();
+
+        $rows = DB::table('process_number_sequences')->where('scope', 'credit')->get();
+        $this->assertCount(1, $rows);
+        $this->assertSame(5002, (int) $rows[0]->last_number);
+        $this->assertSame('5003', $this->makeProposal()->number);
+    }
+
     public function test_the_ceo_deleting_the_last_process_from_the_detail_page_does_not_free_its_number(): void
     {
         $this->seed(\Database\Seeders\RolesSeeder::class);
