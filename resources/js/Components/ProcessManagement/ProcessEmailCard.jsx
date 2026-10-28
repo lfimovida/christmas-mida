@@ -14,6 +14,7 @@ import {
     dayLabel,
 } from "@/lib/processEmail";
 import { useHolderNouns } from "@/lib/holderNouns";
+import { EMAIL_SUMMARY_NOTICE } from "@/lib/emailAiSummary";
 
 // LF-100372 + LF-100393 — o email do processo, nos dois sentidos.
 //
@@ -334,6 +335,7 @@ function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDone }) {
             {summary ? (
                 <>
                     <p className="font-bold">Resumo do dia da MIDA{summary.stale ? " — há emails novos desde este resumo" : ""}</p>
+                    <p className="mt-1 font-semibold">{EMAIL_SUMMARY_NOTICE}</p>
                     <p className="mt-1 whitespace-pre-wrap">{summary.text}</p>
                 </>
             ) : null}

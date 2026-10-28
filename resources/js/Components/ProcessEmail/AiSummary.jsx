@@ -3,7 +3,7 @@ import { usePage } from "@inertiajs/react";
 import { FaSpinner } from "react-icons/fa";
 import SecondaryButton from "@/Components/SecondaryButton";
 import PrimaryButton from "@/Components/PrimaryButton";
-import { emailSummaryId, getEmailSummary, requestEmailSummary, staticSummaryError } from "@/lib/emailAiSummary";
+import { EMAIL_SUMMARY_NOTICE, emailSummaryId, getEmailSummary, requestEmailSummary, staticSummaryError } from "@/lib/emailAiSummary";
 
 const ptDate = (value) => value ? new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "";
 
@@ -117,6 +117,7 @@ function Summary({ payload, label = "Resumir com a MIDA", disabled = false, init
                 {!empty && summary.generated_at && <time dateTime={summary.generated_at} className="text-xs text-neutral-700">Gerado em {ptDate(summary.generated_at)}</time>}
             </div>
             {empty ? <p className="mt-1 text-neutral-600">Não foi necessário gerar um resumo.</p> : <>
+                <p className="mt-2 font-semibold text-neutral-800">{EMAIL_SUMMARY_NOTICE}</p>
                 <p className="mt-2 whitespace-pre-wrap break-words text-neutral-800 [overflow-wrap:anywhere]">{summary.text}</p>
                 {summary.stale && <p className="mt-2 text-neutral-600">Há informação nova desde este resumo.</p>}
                 {coverage && <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-neutral-700">

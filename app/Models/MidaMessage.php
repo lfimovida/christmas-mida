@@ -48,7 +48,17 @@ class MidaMessage extends Model
             $store->prepareMessages(new \Illuminate\Database\Eloquent\Collection([$this]));
         }
 
-        return $this->visibleContent;
+        $content = $this->visibleContent;
+        // Decorate only after the existing visibility fence. Old email replies
+        // retain this server-owned footer; do not rewrite historical bytes or
+        // infer that user messages or removed content are generated summaries.
+        if ($this->role === 'assistant' && is_string($content)
+            && str_contains($content, "\n\nFontes consultadas: ")
+            && str_contains($content, \App\Services\Mida\MidaChatService::EMAIL_CONTEXT_NOTICE)) {
+            return \App\Support\EmailSummaryFidelity::label($content);
+        }
+
+        return $content;
     }
 
     protected $casts = [

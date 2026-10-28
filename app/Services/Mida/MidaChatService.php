@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\Contracts\MidaStreamingProvider;
+use App\Support\EmailSummaryFidelity;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Throwable;
@@ -38,7 +39,7 @@ class MidaChatService
     /** An answer in the prompt's history was built from untrusted tool content. */
     private bool $untrustedHistory = false;
 
-    private const EMAIL_CONTEXT_NOTICE ='Contexto limitado aos emails disponíveis; pode conter prévias ou texto truncado. Anexos não analisados. Pendências são possíveis inferências, não o estado oficial do processo. Consulta de fontes locais, sem confirmação da sincronização ou do estado atual da caixa externa.';
+    public const EMAIL_CONTEXT_NOTICE = 'Contexto limitado aos emails disponíveis; pode conter prévias ou texto truncado. Anexos não analisados. Pendências são possíveis inferências, não o estado oficial do processo. Consulta de fontes locais, sem confirmação da sincronização ou do estado atual da caixa externa.';
 
     private readonly MidaProvider $provider;
 
@@ -796,7 +797,7 @@ class MidaChatService
             $content = preg_replace('~\[([^\]]*)\]\([^)]*\)|(?:https?://|www\.)\S+~iu', '$1', $this->emailNarrative((string) ($response['content'] ?? ''), $footer)) ?? '';
             $allowedRefs = array_column($dependencies, 'ref');
             $content = preg_replace_callback('/\[(E\d+)\]/', fn ($match) => in_array($match[1], $allowedRefs, true) ? $match[0] : '', $content);
-            $content .= $footer;
+            $content = EmailSummaryFidelity::label($content.$footer);
             $fragments[] = ['proposal_id' => $id, 'content' => $content, 'email_dependencies' => $dependencies];
         }
 
@@ -805,7 +806,8 @@ class MidaChatService
 
     private function emailNarrative(string $content, string $footer): string
     {
-        $content = rtrim($content);
+        // The delivery notice is not email evidence and must not accumulate in prompts.
+        $content = rtrim(EmailSummaryFidelity::withoutNotice($content));
         while (str_ends_with($content, $footer)) {
             $content = rtrim(substr($content, 0, -strlen($footer)));
         }

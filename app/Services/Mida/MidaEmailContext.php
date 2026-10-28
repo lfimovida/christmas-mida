@@ -188,11 +188,13 @@ final class MidaEmailContext
             // Local source timestamps have second precision and the lower bound is exclusive.
             $args['from'] = $start->subSecond();
         } elseif ($mode === 'since_last_visit') {
-            $visit = DB::table('email_mailbox_visits')->where('user_id', $user->id)->value('visited_at');
+            $visit = DB::selectOne("SET STATEMENT time_zone = '+00:00' FOR SELECT visited_at FROM email_mailbox_visits WHERE user_id = ?", [$user->id], false)?->visited_at;
             if (! $visit) {
                 throw ValidationException::withMessages(['email_context' => 'Não existe uma última visita registada. Indica um dia ou um período.']);
             }
-            $args['from'] = Carbon::parse($visit, config('app.timezone'));
+            // The mailbox writer stores UTC, not Lisbon wall time. Convert the
+            // instant before querying sources whose timestamps use local time.
+            $args['from'] = Carbon::parse($visit, 'UTC')->setTimezone(config('app.timezone'));
             $args['to'] = $now;
         }
         $to = $this->date($args['to'] ?? Carbon::now(config('app.timezone')));
