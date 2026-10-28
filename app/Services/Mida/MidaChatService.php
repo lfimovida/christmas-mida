@@ -73,6 +73,20 @@ class MidaChatService
         return MidaPrivateQueries::run(fn () => $this->staleAware(fn () => $this->converse($conversation, $user, $userText, $emit, $client)));
     }
 
+    /** A turn the server answers itself (no model, no sources). */
+    private function fixedAnswer(MidaConversation $conversation, User $user, #[\SensitiveParameter] string $userText, string $content, ?callable $emit): MidaMessage
+    {
+        $metadata = ['untrusted_content' => false, 'memory_ids' => [], 'memory_versions' => []];
+        $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => $metadata]);
+        $assistant = $conversation->messages()->create(['role' => 'assistant', 'content' => $content, 'tokens_used' => 0, 'tool_calls' => $metadata]);
+        $assistant->navigation = null;
+        if ($emit) {
+            app(MidaFragmentStore::class)->emitValidated($conversation, $user, [], [], fn () => $emit('delta', ['text' => $content]));
+        }
+
+        return $assistant;
+    }
+
     /**
      * A confirmed write refused as STALE changed nothing, but the record's
      * change also invalidates the turn's context. Tell the user what happened
@@ -106,6 +120,12 @@ class MidaChatService
 
         // Anything but a confirmation cancels the conversation's pending writes.
         app(MidaWriteGate::class)->beginTurn($userText, $user, (int) $conversation->id);
+        // A bare «sim» never executes a write. While the previous answer has
+        // pending actions, the server answers it itself, without the model.
+        if (MidaConfirmation::parse($userText) === []
+            && ($references = app(MidaWriteGate::class)->pendingReferences((int) $conversation->id, $user)) !== []) {
+            return $this->fixedAnswer($conversation, $user, $userText, MidaWriteGate::tapOrReference($references), $emit);
+        }
         $carried = MidaProvenance::carried($conversation, $userText);
         $store = app(MidaFragmentStore::class);
         $emailMode = app(MidaEmailLifecycle::class)->conversationHasEmails((int) $conversation->id);

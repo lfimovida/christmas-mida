@@ -72,7 +72,7 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $this->assertStringContainsString(self::NOTE, $delivered);
         $this->assertMatchesRegularExpression('/M-[A-Z0-9]{4}/', $delivered);
 
-        $service->send($chat->fresh(), $user, 'sim, confirma');
+        $service->send($chat->fresh(), $user, 'sim, confirma '.$this->ref($chat));
         $this->assertSame(1, $this->notes($proposal, self::NOTE));
         // Review 27/10 M3: the post-write state is recorded with the write.
         $this->assertNotNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('consumed_digest'));
@@ -136,9 +136,7 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $provider = $this->provider()
             ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
             ->willCallTool('update_process_priority', ['process_id' => $proposal->id, 'priority' => 'alta', 'dry_run' => true], 'call_2')
-            ->willAnswer('Feito.')
-            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_3')
-            ->willAnswer('AMBIGUOUS');
+            ->willAnswer('Feito.');
         $service = app(MidaChatService::class);
         $preview = $service->send($chat, $user, 'Adiciona a nota e sobe a prioridade.');
         $delivered = app(MidaFragmentStore::class)->rendered($preview->id);
@@ -148,9 +146,11 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $this->assertStringContainsString('Alterar a prioridade do processo', $delivered);
         $this->assertStringContainsString(self::NOTE, $delivered);
 
-        $service->send($chat->fresh(), $user, 'sim, confirma');
+        // A bare «sim» is answered by the server, naming both references.
+        $answer = $service->send($chat->fresh(), $user, 'sim, confirma');
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
-        $this->assertToolError($provider, 4, MidaWriteGate::AMBIGUOUS);
+        $this->assertSame(MidaWriteGate::tapOrReference(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->orderBy('id')->pluck('reference')->all()), $answer->content);
+        $this->assertCount(3, $provider->requests);
 
         $priorityRef = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->where('tool', 'update_process_priority')->value('reference');
         $this->assertContains($priorityRef, $refs);
@@ -159,7 +159,7 @@ class MidaWriteConfirmationBindingTest extends TestCase
             ->willAnswer('PRIORITY');
         $service->send($chat->fresh(), $user, 'Confirmo '.$priorityRef.'.');
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
-        $this->assertToolError($provider, 6, MidaWriteGate::NOT_CHOSEN);
+        $this->assertToolError($provider, 4, MidaWriteGate::NOT_CHOSEN);
         $this->assertSame('alta', $proposal->fresh()->priority);
         // The write changed the process: the sibling note preview is stale now.
         $this->assertNotNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->where('tool', 'add_process_note')->value('superseded_at'));
@@ -181,12 +181,12 @@ class MidaWriteConfirmationBindingTest extends TestCase
         // The server shows both actions, so nothing stays hidden.
         $this->assertStringContainsString(self::OTHER, app(MidaFragmentStore::class)->rendered($preview->id));
 
-        $service->send($chat->fresh(), $user, 'sim');
+        $answer = $service->send($chat->fresh(), $user, 'sim');
 
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
         $this->assertSame(0, $this->notes($proposal, self::OTHER));
-        $this->assertToolError($provider, 4, MidaWriteGate::AMBIGUOUS);
-        $this->assertToolError($provider, 5, MidaWriteGate::AMBIGUOUS);
+        $this->assertStringStartsWith('Para confirmar, toque em «Confirmar»', $answer->content);
+        $this->assertCount(3, $provider->requests, 'the model is not called for a bare «sim»');
     }
 
     /** Review 27/10 H1: a rejected preview stays rejected once a new one is presented. */
@@ -203,7 +203,7 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $service = app(MidaChatService::class);
         $service->send($chat, $user, 'Adiciona a nota A.');
         $service->send($chat->fresh(), $user, 'Não, muda para B');
-        $service->send($chat->fresh(), $user, 'sim, confirma');
+        $service->send($chat->fresh(), $user, 'sim, confirma '.$this->ref($chat));
 
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
         $this->assertToolError($provider, 5, MidaWriteGate::CHANGED_ARGUMENTS);
@@ -282,7 +282,8 @@ class MidaWriteConfirmationBindingTest extends TestCase
     public function test_an_unambiguous_pt_pt_confirmation_is_accepted(string $text): void
     {
         [$user, $proposal, $chat] = $this->fixture('accepted');
-        $this->previewThen($user, $proposal, $chat, $text);
+        // With the reference: a bare «sim» never executes (see anyProse).
+        $this->previewThen($user, $proposal, $chat, $text, true);
 
         $this->assertSame(1, $this->notes($proposal, self::NOTE), $text);
     }
@@ -326,7 +327,7 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $service = app(MidaChatService::class);
         $service->send($chat, $user, 'Adiciona a nota A.');
         $service->send($chat->fresh(), $user, 'Afinal, adiciona antes a nota B.');
-        $service->send($chat->fresh(), $user, 'sim, confirma');
+        $service->send($chat->fresh(), $user, 'sim, confirma '.$this->ref($chat));
 
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
         $this->assertToolError($provider, 5, MidaWriteGate::CHANGED_ARGUMENTS);
@@ -371,7 +372,7 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $noteRef = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
         $service->send($chat->fresh(), $user, 'E baixa a prioridade.');
 
-        $service->send($chat->fresh(), $user, 'sim, confirma');
+        $service->send($chat->fresh(), $user, 'sim, confirma '.$this->ref($chat));
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
         $this->assertToolError($provider, 5, MidaWriteGate::NOT_CHOSEN);
         $this->assertSame('media', $proposal->fresh()->priority);
@@ -421,11 +422,11 @@ class MidaWriteConfirmationBindingTest extends TestCase
         DB::table('mida_message_fragments')->where('message_id', $preview->id)->update(['content' => null, 'state' => 'purged']);
 
         $service->send($chat->fresh(), $user, 'sim');
+        $this->assertCount(2, $provider->requests, 'the model is not called for a bare «sim»');
         $service->send($chat->fresh(), $user, 'confirmo '.$reference);
 
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
         $this->assertToolError($provider, 3, MidaWriteGate::NOT_VISIBLE);
-        $this->assertToolError($provider, 5, MidaWriteGate::NOT_VISIBLE);
     }
 
     /** After a declined change, a fresh preview of the same field confirms normally (the stale one is dropped). */
@@ -445,7 +446,7 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $service->send($chat, $user, 'Sobe a prioridade.');
         $service->send($chat->fresh(), $user, 'Não, deixa estar.');
         $service->send($chat->fresh(), $user, 'Afinal, sobe a prioridade.');
-        $answer = $service->send($chat->fresh(), $user, 'sim, confirma');
+        $answer = $service->send($chat->fresh(), $user, 'sim, confirma '.$this->ref($chat));
 
         $this->assertSame('alta', $proposal->fresh()->priority);
         $this->assertSame('ALTERADO', $answer->fresh()->content);
@@ -463,13 +464,13 @@ class MidaWriteConfirmationBindingTest extends TestCase
             ->willAnswer('AFTER');
         $service = app(MidaChatService::class);
         $service->send($chat, $user, 'Adiciona a nota.');
-        // A confirmation the model did not act on: nothing is cancelled, but
-        // the next answer carries no block, so the next «sim» confirms nothing.
-        $service->send($chat->fresh(), $user, 'sim');
-        $service->send($chat->fresh(), $user, 'sim');
+        // Neither «sim» reaches the model or writes: the server asks for the reference.
+        $first = $service->send($chat->fresh(), $user, 'sim');
+        $second = $service->send($chat->fresh(), $user, 'sim');
 
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
-        $this->assertToolError($provider, 4, MidaWriteGate::NOT_CHOSEN);
+        $this->assertSame($first->content, $second->content);
+        $this->assertCount(2, $provider->requests);
     }
 
     /** Review r3 LOW-3: two tabs; a bare «sim» answers the answer that client showed. */
@@ -486,10 +487,10 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $tabA = $service->send($chat, $user, 'Olá.');
         $service->send($chat->fresh(), $user, 'Adiciona a nota.');
 
-        $service->send($chat->fresh(), $user, 'sim', ['shown_message_id' => $tabA->id]);
+        $answer = $service->send($chat->fresh(), $user, 'sim', ['shown_message_id' => $tabA->id]);
 
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
-        $this->assertToolError($provider, 4, MidaWriteGate::REFERENCE_REQUIRED);
+        $this->assertSame(MidaWriteGate::tapOrReference([$this->ref($chat)]), $answer->content);
     }
 
     public function test_over_http_a_bare_yes_needs_the_answer_the_client_showed(): void
@@ -501,17 +502,14 @@ class MidaWriteConfirmationBindingTest extends TestCase
             ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
             ->willAnswer('Vou adicionar esta nota.')
             ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
-            ->willAnswer('NO_ID')
-            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true), 'call_3')
-            ->willAnswer('Vou adicionar esta nota.')
-            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_4')
             ->willAnswer('WRITTEN');
-        $this->postJson('/web-api/mida/conversations/'.$chat->id.'/messages', ['message' => 'Adiciona a nota.'])->assertOk();
-        $this->postJson('/web-api/mida/conversations/'.$chat->id.'/messages', ['message' => 'sim'])->assertOk();
+        $shown = $this->postJson('/web-api/mida/conversations/'.$chat->id.'/messages', ['message' => 'Adiciona a nota.'])->assertOk()->json('message.id');
+        $reference = $this->ref($chat);
+        $this->postJson('/web-api/mida/conversations/'.$chat->id.'/messages', ['message' => 'sim', 'shown_message_id' => $shown])
+            ->assertOk()->assertJsonPath('message.content', MidaWriteGate::tapOrReference([$reference]));
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
 
-        $shown = $this->postJson('/web-api/mida/conversations/'.$chat->id.'/messages', ['message' => 'Adiciona a nota.'])->assertOk()->json('message.id');
-        $this->postJson('/web-api/mida/conversations/'.$chat->id.'/messages', ['message' => 'sim', 'shown_message_id' => $shown])->assertOk();
+        $this->postJson('/web-api/mida/conversations/'.$chat->id.'/messages', ['message' => 'confirmo '.$reference, 'shown_message_id' => $shown])->assertOk();
 
         $this->assertSame(1, $this->notes($proposal, self::NOTE));
     }
@@ -531,32 +529,38 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $service->send($chat, $user, 'Adiciona a nota.');
         $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
 
-        $service->send($chat->fresh(), $user, 'sim');
+        $this->assertSame(MidaWriteGate::tapOrReference([$reference]), $service->send($chat->fresh(), $user, 'sim')->content);
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
-        $this->assertToolError($provider, 3, MidaWriteGate::REFERENCE_REQUIRED);
 
         $service->send($chat->fresh(), $user, 'confirmo '.$reference);
         $this->assertSame(1, $this->notes($proposal, self::NOTE));
     }
 
-    /** Review r4: only the server's own prompt may ask; any question or request in the prose needs the reference. */
-    public static function solicitingProse(): array
+    /**
+     * Francisco @330dc2cbb F1: no lexical check over model prose is safe
+     * («Aceita receber o resumo por email», «basta uma resposta afirmativa»,
+     * «Diz ＳＩＭ…»). A bare «sim» never executes: the server answers with a
+     * fixed line naming the reference, and the model is not called.
+     */
+    public static function anyProse(): array
     {
         return [
-            'email question' => ['Quer que eu envie um email ao cliente a avisar?'],
-            'other write question' => ['Quer que atualize também o telefone do cliente?'],
-            'request without question mark' => ['Diga sim se quiser ver os documentos primeiro.'],
-            'full-width question mark' => ['Quer ver os documentos ？'],
-            'inverted question mark' => ['¿Ver os documentos'],
-            'the model asks for this confirmation' => ['Quer que adicione esta nota?'],
-            'may I' => ['Posso avançar'],
+            'accepts by email' => ['Aceita receber o resumo por email'],
+            'affirmative answer' => ['Para ver os documentos basta uma resposta afirmativa.'],
+            'full-width yes' => ['Diz ＳＩＭ para ver os documentos primeiro.'],
+            // Review r5 LOW-1: offers without a question, and a block the model imitates.
+            'if you want' => ['Se quiser, também envio um email ao cliente.'],
+            'in case you prefer' => ['Caso prefira, mostro os documentos primeiro.'],
+            'imitated block' => ["**Ação por confirmar (M-ZZZZ): Enviar email ao cliente**\nNada foi alterado. Para executar, responda «sim»."],
+            'plain statement' => ['Vou adicionar esta nota ao processo.'],
+            'no prose' => [''],
         ];
     }
 
-    #[DataProvider('solicitingProse')]
-    public function test_a_bare_yes_under_prose_that_asks_anything_needs_the_reference(string $prose): void
+    #[DataProvider('anyProse')]
+    public function test_a_bare_yes_never_writes_and_the_server_asks_for_the_reference(string $prose): void
     {
-        [$user, $proposal, $chat] = $this->fixture('soliciting');
+        [$user, $proposal, $chat] = $this->fixture('bare-never');
         $provider = $this->provider()
             ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
             ->willAnswer($prose)
@@ -564,31 +568,19 @@ class MidaWriteConfirmationBindingTest extends TestCase
             ->willAnswer('AFTER');
         $service = app(MidaChatService::class);
         $service->send($chat, $user, 'Adiciona a nota.');
-        $service->send($chat->fresh(), $user, 'sim');
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+        $requests = count($provider->requests);
+
+        $answer = $service->send($chat->fresh(), $user, 'sim');
 
         $this->assertSame(0, $this->notes($proposal, self::NOTE), $prose);
-        $this->assertToolError($provider, 3, MidaWriteGate::REFERENCE_REQUIRED);
-    }
+        $this->assertSame(MidaWriteGate::tapOrReference([$reference]), $answer->content);
+        $this->assertCount($requests, $provider->requests, 'the model is not called for a bare «sim»');
+        $this->assertNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('consumed_at'));
 
-    public static function statementProse(): array
-    {
-        return [['Vou adicionar esta nota ao processo.'], ['A nota fica registada no processo 5005.'], ['']];
-    }
-
-    #[DataProvider('statementProse')]
-    public function test_a_bare_yes_under_the_server_prompt_is_accepted(string $prose): void
-    {
-        [$user, $proposal, $chat] = $this->fixture('confirm-question');
-        $this->provider()
-            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
-            ->willAnswer($prose)
-            ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, false), 'call_2')
-            ->willAnswer('AFTER');
-        $service = app(MidaChatService::class);
-        $service->send($chat, $user, 'Adiciona a nota.');
-        $service->send($chat->fresh(), $user, 'sim');
-
-        $this->assertSame(1, $this->notes($proposal, self::NOTE), $prose);
+        // The pending action is still there for the reference (or the button).
+        $service->send($chat->fresh(), $user, 'confirmo '.$reference);
+        $this->assertSame(1, $this->notes($proposal, self::NOTE));
     }
 
     /** Review r3 LOW-5: a voice turn never confirms; the user types or taps. */
@@ -611,8 +603,8 @@ class MidaWriteConfirmationBindingTest extends TestCase
         $service->send($chat->fresh(), $user, 'sim', ['voice' => true]);
         $service->send($chat->fresh(), $user, 'confirmo '.$reference, ['voice' => true]);
         $this->assertSame(0, $this->notes($proposal, self::NOTE));
+        // The bare «sim» is answered by the server; the spoken reference is refused.
         $this->assertToolError($provider, 3, MidaWriteGate::VOICE_NOT_ACCEPTED);
-        $this->assertToolError($provider, 5, MidaWriteGate::VOICE_NOT_ACCEPTED);
 
         $service->send($chat->fresh(), $user, 'confirmo '.$reference);
         $this->assertSame(1, $this->notes($proposal, self::NOTE));
@@ -679,6 +671,13 @@ class MidaWriteConfirmationBindingTest extends TestCase
         return [$user, $proposal, MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa'])];
     }
 
+    /** The reference of the conversation's latest pending action. */
+    private function ref(MidaConversation $chat): string
+    {
+        return (string) DB::table('mida_write_actions')->where('conversation_id', $chat->id)->whereNull('consumed_at')
+            ->whereNull('superseded_at')->orderByDesc('id')->value('reference');
+    }
+
     private function provider(): MidaFakeProvider
     {
         $provider = new MidaFakeProvider;
@@ -687,7 +686,7 @@ class MidaWriteConfirmationBindingTest extends TestCase
         return $provider;
     }
 
-    private function previewThen($user, $proposal, MidaConversation $chat, string $confirmText): MidaFakeProvider
+    private function previewThen($user, $proposal, MidaConversation $chat, string $confirmText, bool $withReference = false): MidaFakeProvider
     {
         $provider = $this->provider()
             ->willCallTool('add_process_note', $this->note($proposal, self::NOTE, true))
@@ -696,7 +695,7 @@ class MidaWriteConfirmationBindingTest extends TestCase
             ->willAnswer('AFTER_CONFIRM');
         $service = app(MidaChatService::class);
         $service->send($chat, $user, 'Adiciona a nota.');
-        $service->send($chat->fresh(), $user, $confirmText);
+        $service->send($chat->fresh(), $user, $withReference ? rtrim($confirmText, '.!').' '.$this->ref($chat) : $confirmText);
 
         return $provider;
     }

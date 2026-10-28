@@ -260,7 +260,11 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         const gen = turnGenRef.current;
         // O servidor só aceita um «sim» para a resposta que ESTE separador
         // mostrou, e nunca executa uma ação a partir de voz (MidaWriteGate).
-        const client = { shown_message_id: lastShownAnswerId(messagesRef.current), voice: lastInputVoiceRef.current };
+        // A marca de voz é DESTE turno: lida e limpa aqui, para que um ditado
+        // largado enquanto o turno carrega não mude a do turno em curso.
+        const turnVoice = lastInputVoiceRef.current;
+        lastInputVoiceRef.current = false;
+        const client = { shown_message_id: lastShownAnswerId(messagesRef.current), voice: turnVoice };
 
         setInput("");
         setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text }]);
@@ -282,7 +286,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 if (gen !== turnGenRef.current) return;   // mudou a pessoa: esta resposta não é para aqui
                 const assistant = res.data.message;
                 setMessages((m) => [...m, assistant]);
-                const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
+                const wantSpoken = speakRepliesRef.current || conversationRef.current || turnVoice;
                 if (wantSpoken && !String(assistant?.content ?? "").startsWith("⚠️")) {
                     voiceRef.current?.speak?.(assistant.content);
                 }
@@ -298,7 +302,6 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 { id: `e-${Date.now()}`, role: "assistant", content: `⚠️ ${msg}` },
             ]);
         } finally {
-            lastInputVoiceRef.current = false;
             if (gen === turnGenRef.current) {
                 setLoading(false);
                 loadConversations();
@@ -351,7 +354,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         let full = "";
         let pending = "";          // not yet spoken
         let navigation = null;
-        const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
+        const wantSpoken = speakRepliesRef.current || conversationRef.current || Boolean(client?.voice);
 
         const handle = (evt, dataText) => {
             // Uma fatia que chega depois de a pessoa ter mudado não escreve

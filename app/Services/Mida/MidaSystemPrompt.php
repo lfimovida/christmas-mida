@@ -42,8 +42,8 @@ class MidaSystemPrompt
                 .implode(', ', $availableWriteTools).'. '
                 .'PROTOCOLO DE ESCRITA — obrigatório, leia com atenção: '
                 .'(1) Toda a ferramenta de escrita TEM de ser chamada primeiro com dry_run=true. Isto devolve uma pré-visualização sem gravar nada. '
-                .'(2) Resuma a pré-visualização ao utilizador em linguagem clara. NÃO PEÇA confirmação no seu texto nem faça perguntas: o servidor junta no fim da resposta o bloco «Ação por confirmar», que já pede a confirmação (um «sim» a uma pergunta sua não executa nada). '
-                ."(3) Só depois de o utilizador confirmar claramente (ex.: 'sim', 'confirmo', 'ok', 'avança') volte a chamar a MESMA ferramenta com os MESMOS argumentos mais dry_run=false. "
+                .'(2) Resuma a pré-visualização ao utilizador em linguagem clara. NÃO PEÇA confirmação no seu texto nem faça perguntas: o servidor junta no fim da resposta o bloco «Ação por confirmar», que já pede a confirmação. '
+                ."(3) Só depois de o utilizador confirmar com a referência da ação ('confirmo M-XXXX'; o botão «Confirmar» envia-a) volte a chamar a MESMA ferramenta com os MESMOS argumentos mais dry_run=false. Um 'sim' sozinho não executa nada: quem o recebe é o servidor. "
                 .'(4) Se o utilizador não confirmar ou pedir alterações, NÃO chame com dry_run=false — ajuste os argumentos e faça nova pré-visualização. '
                 .'(5) NUNCA salte o passo de pré-visualização, mesmo que o utilizador pareça decidido logo à primeira. '
                 .'(6) As ferramentas de escrita aplicam exatamente as mesmas permissões e validações da aplicação. Se uma ferramenta devolver erro de permissão, explique-o ao utilizador; não tente contornar. '

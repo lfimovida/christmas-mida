@@ -141,7 +141,7 @@ class MidaWriteGateConcurrencyTest extends TestCase
         });
         $provider->willCallTool('add_process_note', $this->noteArgs($proposal, false), 'call_2')->willAnswer('FAILED');
 
-        app(MidaChatService::class)->send($chat->fresh(), $user, 'sim, confirma');
+        app(MidaChatService::class)->send($chat->fresh(), $user, 'sim, confirma '.$this->pendingRef($chat));
 
         $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $proposal->id)->count());
         $this->assertNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('consumed_at'));
@@ -164,7 +164,7 @@ class MidaWriteGateConcurrencyTest extends TestCase
     public function test_a_change_committed_between_authorize_and_the_write_is_refused_as_stale(): void
     {
         [$user, $proposal, $chat] = $this->priorityPreviewed('stale');
-        $action = app(MidaWriteGate::class)->authorize('update_process_priority', $this->priorityArgs($proposal), $user, $chat->id, 'sim, confirma');
+        $action = app(MidaWriteGate::class)->authorize('update_process_priority', $this->priorityArgs($proposal), $user, $chat->id, 'sim, confirma '.$this->pendingRef($chat));
         $this->assertIsObject($action, is_string($action) ? $action : '');
 
         $this->assertSame('UPDATED', $this->otherConnectionSetsPriority($proposal->id));
@@ -179,7 +179,7 @@ class MidaWriteGateConcurrencyTest extends TestCase
     public function test_a_change_during_the_write_waits_for_its_row_lock(): void
     {
         [$user, $proposal, $chat] = $this->priorityPreviewed('during');
-        $action = app(MidaWriteGate::class)->authorize('update_process_priority', $this->priorityArgs($proposal), $user, $chat->id, 'sim, confirma');
+        $action = app(MidaWriteGate::class)->authorize('update_process_priority', $this->priorityArgs($proposal), $user, $chat->id, 'sim, confirma '.$this->pendingRef($chat));
         $this->assertIsObject($action, is_string($action) ? $action : '');
         $during = null;
         $this->mock(ProcessManagementController::class, function ($mock) use ($proposal, &$during) {
@@ -232,11 +232,133 @@ class MidaWriteGateConcurrencyTest extends TestCase
         $service->send($chat, $user, 'Trata da lead.');
         $this->assertNotNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('presented_at'));
 
-        $service->send($chat->fresh(), $user, 'sim');
+        $service->send($chat->fresh(), $user, 'sim '.$this->pendingRef($chat));
 
         $messages = $provider->requests[3]['messages'] ?? [];
         $this->assertTrue($written($lead->fresh(), $user), $tool.': '.(end($messages)['content'] ?? ''));
         $this->assertNotNull(DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('consumed_at'));
+    }
+
+    public static function sourceChanges(): array
+    {
+        return [
+            'note, phone' => ['add_lead_note', ['note' => 'SYNTHETIC_LEAD_NOTE'], 'phone', '939999999'],
+            'note, consultant' => ['add_lead_note', ['note' => 'SYNTHETIC_LEAD_NOTE'], 'assigned_consultant_id', 'OTHER'],
+            'convert, phone' => ['convert_lead', [], 'phone', '939999999'],
+            'convert, consultant' => ['convert_lead', [], 'assigned_consultant_id', 'OTHER'],
+        ];
+    }
+
+    /**
+     * Francisco @330dc2cbb F2: the preview shows only some fields. Any change
+     * to the full source record after the preview refuses the write (STALE):
+     * nothing written, nothing consumed. The change comes from another
+     * connection and is committed.
+     */
+    #[\PHPUnit\Framework\Attributes\DataProvider('sourceChanges')]
+    public function test_a_change_to_any_field_of_the_source_record_is_stale(string $tool, array $extra, string $column, string $value): void
+    {
+        $user = $this->staff('CEO', 'lead-stale-'.$tool.'-'.$column.'@synthetic.test');
+        $other = $this->staff('Consultant', 'lead-stale-other-'.$tool.'-'.$column.'@synthetic.test');
+        $this->actingAs($user);
+        $lead = \App\Models\Lead::create(['name' => 'Synthetic Stale Lead', 'owner_id' => $user->id, 'phone' => '912345678',
+            'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $args = ['lead_id' => $lead->id] + $extra;
+        $provider = (new MidaFakeProvider)
+            ->willCallTool($tool, $args + ['dry_run' => true])
+            ->willAnswer('Vou tratar da lead.')
+            ->willCallTool($tool, $args + ['dry_run' => false], 'call_2')
+            ->willAnswer('Feito.');
+        $this->app->instance(MidaProvider::class, $provider);
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Trata da lead.');
+        $action = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->first();
+        $before = DB::table('lead_activities')->where('lead_id', $lead->id)->count();
+
+        $worker = new Process([PHP_BINARY, base_path('tests/Fixtures/MidaProposalPriorityWorker.php'), (string) $lead->id, 'lead-'.$column,
+            $value === 'OTHER' ? (string) $other->id : $value], base_path(), \Tests\Support\MidaTestDatabase::workerEnvironment(app()), timeout: 30);
+        $this->assertSame(0, $worker->run(), $worker->getErrorOutput().$worker->getOutput());
+        $this->assertSame('UPDATED', trim($worker->getOutput()));
+        $service->send($chat->fresh(), $user, 'confirmo '.$action->reference);
+
+        $messages = $provider->requests[3]['messages'] ?? [];
+        // Refused as STALE under the lock, or earlier when the change also
+        // altered the block the user saw (NOT_VISIBLE). Never written.
+        $this->assertContains(json_decode((string) (end($messages)['content'] ?? ''), true)['error'] ?? null, [MidaWriteGate::STALE, MidaWriteGate::NOT_VISIBLE]);
+        $this->assertNull(DB::table('mida_write_actions')->where('id', $action->id)->value('consumed_at'));
+        $this->assertNull($lead->fresh()->proposal_id);
+        $this->assertSame($before, DB::table('lead_activities')->where('lead_id', $lead->id)->count());
+    }
+
+    /** A lead note previewed and presented; returns the authorised action, before any lock. */
+    private function leadNoteAuthorized(string $tag): array
+    {
+        $user = $this->staff('CEO', 'lead-branch-'.$tag.'@synthetic.test');
+        $this->actingAs($user);
+        $lead = \App\Models\Lead::create(['name' => 'Synthetic Branch Lead', 'owner_id' => $user->id, 'phone' => '912345678',
+            'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        $chat = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+        $args = ['lead_id' => $lead->id, 'note' => 'SYNTHETIC_BRANCH_NOTE'];
+        $this->app->instance(MidaProvider::class, (new MidaFakeProvider)->willCallTool('add_lead_note', $args + ['dry_run' => true])->willAnswer('Vou adicionar a nota.'));
+        app(MidaChatService::class)->send($chat, $user, 'Adiciona a nota à lead.');
+        $action = app(MidaWriteGate::class)->authorize('add_lead_note', $args + ['dry_run' => false], $user, $chat->id, 'confirmo '.$this->pendingRef($chat));
+        $this->assertIsObject($action, is_string($action) ? $action : '');
+
+        return [$user, $lead, $args + ['dry_run' => false], $action];
+    }
+
+    private function confirmedLeadWrite(object $action, array $args, $user): array
+    {
+        $registry = app(\App\Services\Mida\MidaToolRegistry::class);
+
+        return (new \ReflectionMethod($registry, 'executeConfirmedWrite'))->invoke($registry, app(MidaWriteGate::class), $action, 'add_lead_note', $args, $user);
+    }
+
+    /** Review r5 LOW-3: the written-lead marker is cleared on every way out, here ALREADY_USED. */
+    public function test_the_written_lead_marker_is_cleared_when_the_preview_was_already_used(): void
+    {
+        [$user, $lead, $args, $action] = $this->leadNoteAuthorized('already-used');
+        DB::table('mida_write_actions')->where('id', $action->id)->update(['consumed_at' => now()]);
+
+        $result = $this->confirmedLeadWrite($action, $args, $user);
+
+        $this->assertSame(MidaWriteGate::ALREADY_USED, json_decode($result['content'], true)['error'] ?? null);
+        $registry = app(\App\Services\Mida\MidaToolRegistry::class);
+        $this->assertSame([], (new \ReflectionProperty($registry, 'writingLeadIds'))->getValue($registry));
+    }
+
+    /** Review r5 gap: a lead field no preview shows changes after authorize, before the row lock. */
+    public function test_a_lead_change_after_authorize_is_stale_under_the_lock(): void
+    {
+        [$user, $lead, $args, $action] = $this->leadNoteAuthorized('after-authorize');
+        $worker = new Process([PHP_BINARY, base_path('tests/Fixtures/MidaProposalPriorityWorker.php'), (string) $lead->id, 'lead-phone', '939999999'],
+            base_path(), \Tests\Support\MidaTestDatabase::workerEnvironment(app()), timeout: 30);
+        $this->assertSame(0, $worker->run(), $worker->getErrorOutput().$worker->getOutput());
+
+        $result = $this->confirmedLeadWrite($action, $args, $user);
+
+        $this->assertSame(MidaWriteGate::STALE, json_decode($result['content'], true)['error'] ?? null);
+        $this->assertNull(DB::table('mida_write_actions')->where('id', $action->id)->value('consumed_at'));
+        $this->assertFalse(DB::table('lead_activities')->where('lead_id', $lead->id)->where('note', 'SYNTHETIC_BRANCH_NOTE')->exists());
+    }
+
+    /**
+     * Review r5 gap: a withdrawal that names the lead commits after authorize.
+     * The lead row is unchanged (the digest cannot see it); the pending
+     * withdrawal read on the gate must still refuse the written lead.
+     */
+    public function test_a_withdrawal_pending_for_the_written_lead_refuses_the_write(): void
+    {
+        [$user, $lead, $args, $action] = $this->leadNoteAuthorized('pending-withdrawal');
+        DB::connection('mida_lifecycle_gate')->table('mida_process_lifecycles')->insert(['proposal_id' => 990000 + (int) $lead->id, 'version' => 1,
+            'pending_erasure' => json_encode(['kind' => 'consent_withdrawal', 'plan' => ['lead_ids' => [(int) $lead->id]]]), 'created_at' => now(), 'updated_at' => now()]);
+
+        $result = $this->confirmedLeadWrite($action, $args, $user);
+
+        $this->assertFalse($result['ok'] ?? false, $result['content'] ?? '');
+        $this->assertNull(DB::table('mida_write_actions')->where('id', $action->id)->value('consumed_at'));
+        $this->assertFalse(DB::table('lead_activities')->where('lead_id', $lead->id)->where('note', 'SYNTHETIC_BRANCH_NOTE')->exists());
     }
 
     /**
@@ -247,7 +369,7 @@ class MidaWriteGateConcurrencyTest extends TestCase
     public function test_a_confirmed_write_yields_when_the_row_is_held(): void
     {
         [$user, $proposal, $chat] = $this->priorityPreviewed('yield');
-        $action = app(MidaWriteGate::class)->authorize('update_process_priority', $this->priorityArgs($proposal), $user, $chat->id, 'sim, confirma');
+        $action = app(MidaWriteGate::class)->authorize('update_process_priority', $this->priorityArgs($proposal), $user, $chat->id, 'sim, confirma '.$this->pendingRef($chat));
         $this->assertIsObject($action, is_string($action) ? $action : '');
         $holder = new Process([PHP_BINARY, base_path('tests/Fixtures/MidaProposalPriorityWorker.php'), (string) $proposal->id, 'hold', '6'], base_path(),
             \Tests\Support\MidaTestDatabase::workerEnvironment(app()), timeout: 30);
@@ -284,7 +406,7 @@ class MidaWriteGateConcurrencyTest extends TestCase
             ->willAnswer('AFTER'));
 
         try {
-            app(MidaChatService::class)->send($chat->fresh(), $user, 'sim');
+            app(MidaChatService::class)->send($chat->fresh(), $user, 'sim '.$this->pendingRef($chat));
             $public = null;
         } catch (\RuntimeException $e) {
             $public = \App\Services\Mida\MidaProviderException::publicFailure($e);
@@ -313,7 +435,7 @@ class MidaWriteGateConcurrencyTest extends TestCase
 
             // So the gate fails closed on a non-transactional table.
             $provider->willCallTool('add_process_note', $this->noteArgs($proposal, false), 'call_2')->willAnswer('REFUSED');
-            app(MidaChatService::class)->send($chat->fresh(), $user, 'sim, confirma');
+            app(MidaChatService::class)->send($chat->fresh(), $user, 'sim, confirma '.$this->pendingRef($chat));
             $this->assertSame(0, DB::table('process_notes')->where('proposal_id', $proposal->id)->count());
             $messages = $provider->requests[3]['messages'];
             $this->assertSame(MidaWriteGate::UNAVAILABLE, json_decode(end($messages)['content'], true)['error'] ?? null);
@@ -396,5 +518,12 @@ class MidaWriteGateConcurrencyTest extends TestCase
         $this->assertSame(0, $worker->run(), $worker->getErrorOutput().$worker->getOutput());
 
         return trim($worker->getOutput());
+    }
+
+    /** A bare «sim» never executes: confirmations name the pending action's reference. */
+    private function pendingRef(MidaConversation $chat): string
+    {
+        return (string) DB::table('mida_write_actions')->where('conversation_id', $chat->id)->whereNull('consumed_at')
+            ->whereNull('superseded_at')->orderByDesc('id')->value('reference');
     }
 }

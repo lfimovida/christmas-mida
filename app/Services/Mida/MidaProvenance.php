@@ -141,38 +141,45 @@ final class MidaProvenance
         $exact = array_flip($said);
         $prefixes = array_flip(array_map(fn ($word) => substr($word, 0, 4), $said));
         $function = ['o', 'a', 'os', 'as', 'um', 'uma', 'e', 'de', 'do', 'da', 'dos', 'das', 'em', 'no', 'na', 'nos', 'nas',
-            'que', 'se', 'por', 'com', 'me', 'te', 'lhe', 'ser', 'para', 'quando', 'utilizador', 'prefere', 'pede',
-            'gosta', 'quer', 'deve', 'como'];
+            'que', 'se', 'por', 'com', 'me', 'te', 'lhe', 'ser', 'para', 'quando', 'utilizador', 'como'];
         // Negations and comparatives change the meaning: the value must carry
         // exactly the ones the user said (outside «não te esqueças»), no more,
         // no fewer. «prefiro respostas curtas» never becomes «menos curtas».
-        // Each modifier is bound to the next content word it qualifies
-        // («mais curtas», «não … emails»): moving one to another word changes
-        // the meaning, so the (modifier, word) pairs must be the user's.
-        $modifiers = ['nao', 'nunca', 'jamais', 'nem', 'sem', 'mais', 'menos', 'muito', 'pouco', 'demasiado', 'sempre'];
-        $verbs = ['quer', 'gost', 'pref', 'pede', 'deve', 'gosto', 'acho', 'sou', 'esta', 'fica', 'tenh', 'quei'];
-        $count = static function (array $list) use ($modifiers, $verbs, $function): array {
-            $pairs = [];
-            foreach ($list as $i => $word) {
-                if (! in_array($word, $modifiers, true)) {
-                    continue;
-                }
-                $target = '';
-                foreach (array_slice($list, $i + 1) as $next) {
-                    if (! in_array($next, $modifiers, true) && ! in_array($next, $function, true) && ! in_array(substr($next, 0, 4), $verbs, true)) {
-                        $target = substr($next, 0, 4);
-                        break;
+        // Polarity is exact (Francisco @330dc2cbb F3). Each negator, comparative
+        // or intensifier is read with its scope: the content words after it
+        // up to the end of its clause («não quero emails automáticos, …» →
+        // não ⟶ emails, automáticos). The value must carry the same modifiers,
+        // in the same order, over the same words. A moved, added, dropped or
+        // swapped one («quer emails automáticos, não quer emails manuais»),
+        // «nunca» → «sempre» or a double negative is refused. Verbs carry
+        // polarity too («detesto» ≠ «gosta»), so they must be the user's own.
+        $modifiers = ['nao', 'nunca', 'jamais', 'nem', 'sem', 'mais', 'menos', 'muito', 'pouco', 'demasiado', 'sempre', 'nada', 'nenhum', 'nenhuma', 'ninguem'];
+        $verbs = ['quer', 'gost', 'pref', 'pede', 'deve', 'acho', 'esta', 'fica', 'tenh', 'quei'];
+        $sequence = static function (string $text) use ($modifiers, $verbs, $function): array {
+            $ascii = strtolower((string) \Illuminate\Support\Str::ascii($text));
+            $out = [];
+            foreach (preg_split('/[,.;:!?\n]+|\b(?:e|mas|ou|porque|pois)\b/', $ascii) as $clause) {
+                $list = preg_split('/[^a-z0-9]+/', $clause, -1, PREG_SPLIT_NO_EMPTY);
+                foreach ($list as $i => $word) {
+                    if (! in_array($word, $modifiers, true)) {
+                        continue;
                     }
+                    $scope = [];
+                    foreach (array_slice($list, $i + 1) as $next) {
+                        if (strlen($next) >= 4 && ! in_array($next, $modifiers, true) && ! in_array($next, $function, true)
+                            && ! in_array(substr($next, 0, 4), $verbs, true)) {
+                            $scope[] = substr($next, 0, 4);
+                        }
+                    }
+                    sort($scope);
+                    $out[] = $word.'>'.implode(',', $scope);
                 }
-                $pairs[] = $word.'>'.$target;
             }
-            sort($pairs);
 
-            return $pairs;
+            return $out;
         };
         $value = $words((string) ($args['value'] ?? ''));
-        $saidWithoutTrigger = $words(preg_replace('/n[ãa]o\s+te\s+esque\w*/iu', ' ', $userText));
-        if ($count($value) !== $count($saidWithoutTrigger)) {
+        if ($sequence((string) ($args['value'] ?? '')) !== $sequence((string) preg_replace('/n[ãa]o\s+te\s+esque\w*/iu', ' ', $userText))) {
             return false;
         }
         foreach ($value as $word) {

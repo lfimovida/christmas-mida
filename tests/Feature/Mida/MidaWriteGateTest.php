@@ -110,8 +110,9 @@ class MidaWriteGateTest extends TestCase
             ->willAnswer('RETRIED');
         $service = app(MidaChatService::class);
         $service->send($chat, $user, 'Adiciona a nota.');
-        $service->send($chat->fresh(), $user, 'sim, confirma');
-        $service->send($chat->fresh(), $user, 'sim, confirma outra vez');
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
+        $service->send($chat->fresh(), $user, 'sim, confirma '.$reference);
+        $service->send($chat->fresh(), $user, 'sim, confirma outra vez '.$reference);
 
         $this->assertSame(1, $this->notes($proposal));
         $this->assertToolResult($provider, 4, MidaWriteGate::ALREADY_USED);
@@ -193,7 +194,7 @@ class MidaWriteGateTest extends TestCase
         return $provider;
     }
 
-    private function previewThen($user, $proposal, MidaConversation $chat, array $confirmArgs, ?\Closure $between = null, string $confirmText = 'sim, confirma'): MidaFakeProvider
+    private function previewThen($user, $proposal, MidaConversation $chat, array $confirmArgs, ?\Closure $between = null, ?string $confirmText = null): MidaFakeProvider
     {
         $provider = $this->provider()
             ->willCallTool('add_process_note', $this->noteArgs($proposal, true))
@@ -202,10 +203,12 @@ class MidaWriteGateTest extends TestCase
             ->willAnswer('AFTER_CONFIRM');
         $service = app(MidaChatService::class);
         $service->send($chat, $user, 'Adiciona a nota.');
+        // A bare «sim» never executes: the confirmation names the reference.
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->value('reference');
         if ($between) {
             $between();
         }
-        $service->send($chat->fresh(), $user, $confirmText);
+        $service->send($chat->fresh(), $user, $confirmText ?? 'sim, confirma '.$reference);
 
         return $provider;
     }

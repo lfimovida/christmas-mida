@@ -73,13 +73,7 @@ final class MidaWriteGate
 
     public const NOT_VISIBLE ='Esta ação não foi executada: a pré-visualização já não está visível para o utilizador. Mostre uma nova pré-visualização e peça confirmação.';
 
-    /** Question marks of any script: ASCII, full-width, inverted, Arabic, small, reversed, emoji. */
-    private const QUESTION_MARKS = '/[?？¿؟﹖⸮❓❔⁇⁈⁉]/u';
-
-    /** Words that ask the user for an answer («quer…», «diga sim…», «posso…»). */
-    private const SOLICITING = '/(?<![\p{L}\p{N}])(sim|diga|digas|responda|respondas|confirme|confirma|quer|queres|deseja|desejas|pretende|pretendes|posso|podemos|prefere|preferes|indique|escolha|avise|concorda)(?![\p{L}\p{N}])/u';
-
-    public const REFERENCE_REQUIRED = 'Esta ação não foi executada: neste caso um «sim» não chega. Peça ao utilizador que escreva a referência da ação («confirmo M-XXXX») ou toque em «Confirmar» na ação.';
+    public const REFERENCE_REQUIRED = 'Esta ação não foi executada: um «sim» não executa ações. Peça ao utilizador que toque em «Confirmar» na ação ou escreva «confirmo M-XXXX».';
 
     public const VOICE_NOT_ACCEPTED = 'Esta ação não foi executada: uma confirmação por voz não executa ações. Peça ao utilizador que toque em «Confirmar» na ação ou escreva «confirmo M-XXXX».';
 
@@ -174,6 +168,7 @@ final class MidaWriteGate
             'process_ids' => json_encode($processIds),
             'lead_ids' => json_encode($leadIds),
             'reference' => $reference,
+            'record_digest' => self::recordDigest($tool, $args, $processIds, $leadIds),
             'block_hash' => self::keyed(hash('sha256', $block)),
             'expires_at' => now()->addMinutes(self::TTL_MINUTES),
             'created_at' => now(),
@@ -208,7 +203,7 @@ final class MidaWriteGate
                 : (is_scalar($value) ? (string) $value : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
             $lines[] = '- '.$label.': '.preg_replace('/\s*\R\s*/u', ' ', $text);
         }
-        $lines[] = 'Nada foi alterado. Para executar, responda «sim» ou «confirmo '.$reference.'».';
+        $lines[] = 'Nada foi alterado. Para executar, toque em «Confirmar» ou escreva «confirmo '.$reference.'».';
 
         return implode("\n", $lines);
     }
@@ -336,32 +331,18 @@ final class MidaWriteGate
         if (! empty($client['voice'])) {
             return self::VOICE_NOT_ACCEPTED;
         }
-        $bare = $references === [];
-        if (! $bare) {
+        if ($references !== []) {
             $action = $pending->firstWhere('reference', $references[0]);
             if (! $action) {
                 return $rows()->where('reference', $references[0])->whereNotNull('superseded_at')->whereNull('consumed_at')->exists()
                     ? self::SUPERSEDED : self::NOT_CONFIRMED;
             }
         } else {
-            // A bare «sim» answers the immediately previous answer only, and
-            // only when that answer presented exactly one pending action. An
-            // answer without a block («quer ver os documentos?») confirms nothing.
-            $previous = (int) DB::table('mida_messages')->where('conversation_id', $conversationId)
-                ->where('role', 'assistant')->max('id');
-            // Another tab may have shown a newer answer than the one this
-            // user replied to: «sim» answers only what their tab showed.
-            if (array_key_exists('shown_message_id', $client) && (int) ($client['shown_message_id'] ?? 0) !== $previous) {
-                return self::REFERENCE_REQUIRED;
-            }
-            $chosen = $pending->filter(fn ($row) => (int) $row->presented_message_id === $previous)->values();
-            if ($chosen->count() > 1) {
-                return self::AMBIGUOUS;
-            }
-            $action = $chosen->first();
-            if (! $action) {
-                return self::NOT_CHOSEN;
-            }
+            // A bare «sim» never executes a write (Francisco @330dc2cbb F1):
+            // nothing in model-written prose can be trusted to say what it
+            // answers. The chat answers it with tapOrReference(); a model that
+            // calls the write anyway gets this refusal.
+            return self::REFERENCE_REQUIRED;
         }
         if ($action->tool !== $tool) {
             return self::NOT_CHOSEN;
@@ -392,13 +373,6 @@ final class MidaWriteGate
         }
         if (! hash_equals((string) $action->block_hash, (string) self::keyed(hash('sha256', $block))) || ! str_contains($visible, $block)) {
             return self::NOT_VISIBLE;
-        }
-        // A bare «sim» answers the last thing the user read. It executes only
-        // when that is the server's own prompt: the block ends the answer and
-        // the model's prose above it asks nothing (no «?» of any script, no
-        // «quer…», «diga sim…», «posso…»). Anything else needs the reference.
-        if ($bare && ! self::onlyServerAsks($visible, $block)) {
-            return self::REFERENCE_REQUIRED;
         }
 
         return $action;
@@ -544,7 +518,8 @@ final class MidaWriteGate
             Log::error('Mida write-confirmation tables are missing or not InnoDB: Mida writes are refused.', ['engines' => $engines->all()]);
         }
 
-        return $this->available = $innodb;
+        // record_digest (2026_10_28_090000): without it a write could not be checked against its full source.
+        return $this->available = $innodb && Schema::hasColumn('mida_write_actions', 'record_digest');
     }
 
     private function tableExists(): bool
@@ -564,16 +539,50 @@ final class MidaWriteGate
         return $reference;
     }
 
-    /** The block ends the answer and the prose above it asks or requests nothing. */
-    private static function onlyServerAsks(#[SensitiveParameter] string $visible, string $block): bool
+    /**
+     * Keyed digest of the FULL source rows a write action touches: every
+     * column of each process and lead it targets (and of the policy for the
+     * policy tools), not only the fields its preview shows. Taken at preview
+     * time and again under the write's row locks: any difference is STALE.
+     */
+    public static function recordDigest(string $tool, #[SensitiveParameter] array $args, array $processIds, array $leadIds, bool $lock = false): string
     {
-        $visible = rtrim($visible);
-        if (! str_ends_with($visible, $block)) {
-            return false;
+        $rows = [];
+        $policyId = in_array($tool, ['cancel_policy', 'reactivate_policy'], true) ? (int) ($args['policy_id'] ?? $args['id'] ?? 0) : 0;
+        foreach (['proposals' => $processIds, 'leads' => $leadIds, 'policies' => $policyId > 0 ? [$policyId] : []] as $table => $ids) {
+            $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+            sort($ids);
+            if ($ids === []) {
+                continue;
+            }
+            $query = DB::table($table)->whereIn('id', $ids)->orderBy('id');
+            foreach (($lock ? $query->lockForUpdate() : $query)->get() as $row) {
+                $rows[$table][(int) $row->id] = (array) $row;
+            }
+            // A row that disappeared is a change too.
+            $rows[$table]['ids'] = $ids;
         }
-        $prose = mb_strtolower(substr($visible, 0, strlen($visible) - strlen($block)));
 
-        return ! preg_match(self::QUESTION_MARKS, $prose) && ! preg_match(self::SOLICITING, $prose);
+        return self::keyed(hash('sha256', json_encode($rows, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)));
+    }
+
+    /** References of the conversation's pending actions (the bare «sim» answer names them). */
+    public function pendingReferences(int $conversationId, User $user): array
+    {
+        if (! $this->available()) {
+            return [];
+        }
+        return DB::table('mida_write_actions')->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
+            ->whereNotNull('presented_message_id')->whereNull('consumed_at')->whereNull('superseded_at')
+            ->where('expires_at', '>', now())->orderBy('id')->pluck('reference')->all();
+    }
+
+    /** The server's fixed answer to a bare «sim» while actions are pending: name their references. */
+    public static function tapOrReference(array $references): string
+    {
+        $named = implode(' ou ', array_map(fn ($ref) => '«confirmo '.$ref.'»', $references));
+
+        return 'Para confirmar, toque em «Confirmar» ou escreva '.$named.'.';
     }
 
     private static function leadIds(string $tool, array $args, array $decoded): array
