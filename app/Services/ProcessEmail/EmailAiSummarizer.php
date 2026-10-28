@@ -8,6 +8,7 @@ use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaProviderException;
 use App\Services\Mida\MidaProviderFactory;
+use App\Support\EmailSummaryCertaintyGuard;
 use App\Support\EmailSummaryFidelity;
 use App\Support\ProcessEmailAccess;
 use Illuminate\Support\Facades\DB;
@@ -18,7 +19,7 @@ use Throwable;
 
 class EmailAiSummarizer
 {
-    // v1.3 (B2): speaker, modality and deadlines kept; certainty no source states is rejected.
+    // v1.3 (B2): speaker, modality and deadlines kept; a lexical filter rejects certainty words no source affirms.
     // The version is part of the cache key, so v1.2 rows are never served again as current.
     public const VERSION = 'lf-100455-v1.3';
 
@@ -33,18 +34,12 @@ class EmailAiSummarizer
         .'Quando uma identidade anonimizada não for necessária, omite-a e reformula a frase de forma natural e gramatical, preservando apenas os factos. '
         .'Se for essencial distinguir intervenientes, usa uma referência neutra sem inferir identidades ou responsabilidades. '
         .'Os envios da plataforma podem conter apenas uma prévia; não deduzas o resto. '
-        .'Mantém quem disse o quê: indica se a informação vem do banco, da gestora ou do cliente, conforme o sentido (direction) e o texto de cada email. '
+        .'Mantém quem disse o quê: atribui uma informação ao banco, à gestora ou ao cliente só quando o assunto ou o texto do email o tornam explícito. '
+        .'O campo direction só diz se o email foi recebido (in) ou enviado pela caixa da gestora (out): um email recebido não é, por si, do banco nem do cliente; se o remetente não estiver explícito, escreve «num email recebido». '
         .'Atribui cada pedido e cada promessa a quem o fez; uma intenção relatada por alguém continua a ser apenas o que essa pessoa disse. '
         .'Mantém a modalidade e o tempo verbal: «vai enviar» não é «enviou» nem «foi confirmado»; um pedido não é uma aceitação; uma intenção não é um compromisso. '
         .'Nunca escrevas confirmado, garantido ou acordado (nem formas equivalentes) a não ser que um email o diga expressamente. '
         .'Mantém datas e prazos tal como estão escritos, sem os converter, antecipar nem juntar.';
-
-    /** Word stem => the summary forms that claim it as settled. */
-    private const CERTAINTY = [
-        'confirm' => 'ad[oa]s?|ou|aram|a[cç][aã]o|a[cç][oõ]es',
-        'garant' => 'id[oa]s?|iu|iram',
-        'acord' => 'ad[oa]s?|ou|aram',
-    ];
 
     private readonly MidaProvider $provider;
 
@@ -216,21 +211,11 @@ class EmailAiSummarizer
         return $selection;
     }
 
-    /**
-     * B2 — certainty (confirmado/garantido/acordado and their verb forms) that
-     * no selected source states. A cheap lexical guard, not a fidelity check:
-     * the result stays unverified either way.
-     */
+    /** B2 — see EmailSummaryCertaintyGuard: a lexical filter, the result stays unverified. */
     public static function unsupportedCertainty(#[\SensitiveParameter] string $text, #[\SensitiveParameter] array $payload): bool
     {
-        $sources = mb_strtolower(implode("\n", array_map(fn (array $email) => ($email['subject'] ?? '')."\n".($email['body'] ?? ''), $payload)));
-        foreach (self::CERTAINTY as $stem => $forms) {
-            if (preg_match('/\b'.$stem.'(?:'.$forms.')\b/iu', $text) && ! str_contains($sources, $stem)) {
-                return true;
-            }
-        }
-
-        return false;
+        return EmailSummaryCertaintyGuard::unsupported($text, array_merge(...array_map(
+            fn (array $email) => [(string) ($email['subject'] ?? ''), (string) ($email['body'] ?? '')], $payload ?: [[]])));
     }
 
     public function payload(EmailAiSummary $row, User $user): array

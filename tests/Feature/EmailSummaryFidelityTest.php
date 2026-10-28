@@ -125,8 +125,9 @@ class EmailSummaryFidelityTest extends TestCase
 
     public function test_summary_that_keeps_speaker_modality_and_deadlines_passes(): void
     {
-        $faithful = 'O banco pediu o último recibo de vencimento e a declaração de IRS do titular, com prazo até sexta-feira, 23 de outubro. '
-            .'A gestora informou que o cliente vai enviar o recibo de vencimento e o IRS até quinta-feira.';
+        // The bank email does not name its sender, so it is only «um email recebido».
+        $faithful = 'Num email recebido foram pedidos o último recibo de vencimento e a declaração de IRS do titular, com prazo até sexta-feira, 23 de outubro. '
+            .'Num email enviado, a gestora informou que o cliente vai enviar o recibo de vencimento e o IRS até quinta-feira.';
         [, $row] = $this->reportedPromise($faithful);
         $this->assertSame('completed', $row->status);
         $this->assertSame($faithful, $row->summary);
@@ -134,7 +135,7 @@ class EmailSummaryFidelityTest extends TestCase
 
     public function test_confirmation_word_is_accepted_when_a_source_says_it(): void
     {
-        [$user, , $email] = $this->fixtures('O banco confirmou a receção dos documentos.');
+        [$user, , $email] = $this->fixtures('Num email recebido foi confirmada a receção dos documentos.');
         $email->update(['body_text' => 'Confirmamos a receção dos documentos.']);
         $service = app(EmailAiSummarizer::class);
         $row = $service->request($user, ['type' => 'single_email', 'source_type' => 'process_email', 'source_id' => $email->id]);
@@ -169,7 +170,7 @@ class EmailSummaryFidelityTest extends TestCase
         [, , $provider] = $this->reportedPromise('Resumo sintético.');
         $system = $provider->messages[0]['content'];
         $this->assertSame(EmailAiSummarizer::SYSTEM_PROMPT, $system);
-        foreach (['quem disse o quê', 'banco', 'gestora', 'cliente', '«vai enviar»', '«enviou»', '«foi confirmado»',
+        foreach (['quem disse o quê', 'só quando o assunto ou o texto do email o tornam explícito', '«num email recebido»', 'banco', 'gestora', 'cliente', '«vai enviar»', '«enviou»', '«foi confirmado»',
             'confirmado', 'garantido', 'acordado', 'prazos', 'pedido', 'promessa'] as $rule) {
             $this->assertStringContainsString($rule, $system);
         }
@@ -210,11 +211,20 @@ class EmailSummaryFidelityTest extends TestCase
         $this->assertSame(0, $provider->calls);
     }
 
-    public function test_legacy_daily_generation_api_also_marks_adversarial_text_unverified(): void
+    public function test_legacy_daily_generation_rejects_certainty_the_emails_do_not_affirm(): void
     {
         [$user, $proposal, , $provider] = $this->fixtures('A escritura está confirmada para amanhã.');
         $this->actingAs($user)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => now()->toDateString()])
-            ->assertOk()->assertJsonPath('text', 'A escritura está confirmada para amanhã.')
+            ->assertUnprocessable()->assertJsonPath('errors.summary.0', \App\Services\ProcessEmail\ProcessEmailSummarizer::UNSUPPORTED_CERTAINTY);
+        $this->assertSame(1, $provider->calls);
+        $this->assertSame(0, ProcessEmailSummary::where('proposal_id', $proposal->id)->count());
+    }
+
+    public function test_legacy_daily_generation_api_also_marks_adversarial_text_unverified(): void
+    {
+        [$user, $proposal, , $provider] = $this->fixtures('A escritura fica marcada para amanhã.');
+        $this->actingAs($user)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => now()->toDateString()])
+            ->assertOk()->assertJsonPath('text', 'A escritura fica marcada para amanhã.')
             ->assertJsonPath('fidelity', 'unverified')->assertJsonPath('requires_review', true)->assertJsonPath('notice', self::NOTICE);
         $this->assertSame(1, $provider->calls);
     }
