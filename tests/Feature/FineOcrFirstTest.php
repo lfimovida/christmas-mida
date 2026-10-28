@@ -347,7 +347,7 @@ class FineOcrFirstTest extends TestCase
     {
         $stale = $this->tmp . '/fine_ocrrun_' . bin2hex(random_bytes(8));
         $fresh = $this->tmp . '/fine_ocrrun_' . bin2hex(random_bytes(8));
-        $staleVision = sys_get_temp_dir() . '/fine_vision_' . bin2hex(random_bytes(8));
+        $staleVision = $this->tmp . '/fine_vision_' . bin2hex(random_bytes(8));
         foreach ([$stale, $fresh, $staleVision] as $d) {
             mkdir($d, 0700);
         }
@@ -860,7 +860,8 @@ class FineOcrFirstTest extends TestCase
         $this->assertSame(60, $fine['ocr_step_timeout_seconds']);
         $this->assertSame(10, $fine['ocr_nice']);
         $this->assertSame(2400, $fine['ocr_scale_to']);
-        $this->assertSame('', $fine['ocr_tmp_dir']);
+        // #691 F5: on the storage volume the scheduler shares, not a container's /tmp.
+        $this->assertSame(storage_path('app/ocr-tmp'), $fine['ocr_tmp_dir']);
         $this->assertSame(90, $fine['vision_after_ocr_seconds']);
         $this->assertSame(['tesseract', 'pdfinfo', 'pdfunite', 'por'], [$fine['tesseract_bin'], $fine['pdfinfo_bin'], $fine['pdfunite_bin'], $fine['ocr_lang']]);
     }

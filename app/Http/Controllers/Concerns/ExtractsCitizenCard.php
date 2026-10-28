@@ -143,7 +143,7 @@ trait ExtractsCitizenCard
      */
     private function refuseCitizenCardWithoutConsent(Proposal $proposal, AccountHolder $holder): void
     {
-        $reason = $proposal->citizenCardOcrConsentRefusal((int) $holder->id);
+        $reason = $proposal->citizenCardOcrConsentRefusal((int) $holder->id, lock: true);
         if ($reason !== null) {
             throw new CitizenCardConsentRefused($reason);
         }

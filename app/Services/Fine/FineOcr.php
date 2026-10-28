@@ -377,30 +377,62 @@ class FineOcr
     public static function sweepStale(): int
     {
         $removed = 0;
-        foreach (array_unique([sys_get_temp_dir(), self::tmpBase()]) as $base) {
-            foreach (glob($base . '/fine_{ocrrun,vision}_*', GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $old) {
-                $mtime = @filemtime($old);
-                if ($mtime !== false && $mtime < time() - self::STALE_AFTER) {
-                    foreach (glob($old . '/{,.}[!.]*', GLOB_BRACE) ?: [] as $file) {
-                        @unlink($file);
-                    }
-                    if (@rmdir($old)) {
-                        $removed++;
-                    } else {
-                        Log::warning('FINE OCR: stale temp directory could not be removed');
-                    }
-                }
+        $base = realpath(self::tmpDir());
+        if ($base === false) {
+            return 0;
+        }
+        // GLOB_ONLYDIR follows symlinks: a link is skipped, and nothing outside
+        // the resolved base is ever deleted.
+        foreach (glob($base . '/fine_{ocrrun,vision}_*', GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $old) {
+            $real = realpath($old);
+            if (is_link($old) || $real === false || dirname($real) !== $base) {
+                continue;
+            }
+            $mtime = @filemtime($real);
+            if ($mtime === false || $mtime >= time() - self::STALE_AFTER) {
+                continue;
+            }
+            foreach (glob($real . '/{,.}[!.]*', GLOB_BRACE) ?: [] as $file) {
+                // unlink() on a link removes the link, never its target.
+                @unlink($file);
+            }
+            if (@rmdir($real)) {
+                $removed++;
+            } else {
+                Log::warning('FINE OCR: stale temp directory could not be removed');
             }
         }
 
         return $removed;
     }
 
-    /** Onde ficam os diretórios e os bloqueios do OCR (FINE_OCR_TMP_DIR; por omissão o /tmp). */
+    /**
+     * The ONE directory for OCR/FINE/CC page files and the OCR slot locks.
+     * services.fine.ocr_tmp_dir: FINE_OCR_TMP_DIR, else storage/app/ocr-tmp
+     * (config/services.php). By default it is on the storage volume, which the
+     * `app` container (where the OCR runs) shares with the `scheduler` (where
+     * fine:sweep-ocr-temp runs); a container's own /tmp is invisible to the
+     * other. Created 0700 by the process user (www-data in both containers);
+     * storage/app is never web-served. If it cannot be created the OCR still
+     * runs in the system temp dir, with a warning.
+     */
+    public static function tmpDir(): string
+    {
+        $dir = rtrim(trim((string) config('services.fine.ocr_tmp_dir', '')), '/');
+        if ($dir === '') {
+            $dir = storage_path('app/ocr-tmp');
+        }
+        if (! is_dir($dir) && ! @mkdir($dir, 0700, true) && ! is_dir($dir)) {
+            Log::warning('FINE OCR: temp dir could not be created; using the system temp dir');
+
+            return sys_get_temp_dir();
+        }
+
+        return $dir;
+    }
+
     private static function tmpBase(): string
     {
-        $dir = trim((string) config('services.fine.ocr_tmp_dir', ''));
-
-        return $dir !== '' && is_dir($dir) ? rtrim($dir, '/') : sys_get_temp_dir();
+        return self::tmpDir();
     }
 }

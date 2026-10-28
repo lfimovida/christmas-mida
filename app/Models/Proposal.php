@@ -976,17 +976,28 @@ class Proposal extends Model
      * terminal «Recusado RGPD» stage. Manual entry of the same fields is not
      * affected: only the automated processing of the document is.
      */
-    public function citizenCardOcrConsentRefusal(int $accountHolderId): ?string
+    public function citizenCardOcrConsentRefusal(int $accountHolderId, bool $lock = false): ?string
     {
-        if ($this->rgpdRefusedWriteRefusal() !== null || $this->rgpdWithdrawn()) {
+        // One read of the live consents for both questions below. With $lock
+        // (the OCR endpoints, inside their transaction) it is a locking, current
+        // read: a supersede/withdrawal committed after the transaction's read
+        // view opened is seen, or MariaDB's snapshot isolation refuses it with
+        // 1020, which the endpoint answers as 409 — never a stale "signed".
+        $live = $this->proposalRgpdConsents()
+            ->whereNull('superseded_at')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->orderByDesc('id')
+            ->get();
+
+        // rgpdWithdrawn(), from the same rows: the terminal stage, or a titular
+        // who signed and then left.
+        $withdrawn = $this->stage === 'Recusado RGPD'
+            || $live->contains(fn ($c) => $c->signed_at !== null && $c->rejected_at !== null);
+        if ($this->rgpdRefusedWriteRefusal() !== null || $withdrawn) {
             return 'O consentimento RGPD foi recusado ou retirado neste processo: a leitura automática do CC não está disponível.';
         }
 
-        $consent = $this->proposalRgpdConsents()
-            ->where('account_holder_id', $accountHolderId)
-            ->whereNull('superseded_at')
-            ->latest('id')
-            ->first();
+        $consent = $live->first(fn ($c) => (int) $c->account_holder_id === $accountHolderId);
 
         if ($consent === null || $consent->signed_at === null) {
             if ($consent?->rejected_at !== null) {

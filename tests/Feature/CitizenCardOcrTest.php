@@ -519,6 +519,32 @@ class CitizenCardOcrTest extends TestCase
         return [$holder, $document];
     }
 
+    /** #691 F3: the detail page's effective capability, per titular of THIS process. */
+    public function test_f3_detail_page_prop_carries_the_flag_and_each_holders_consent_state(): void
+    {
+        // The detail page reads every platform role.
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        [$proposal, $holder, $document] = $this->fixture();
+        [$second] = $this->secondHolder($proposal, $document);
+        $this->consent($proposal, $second, ['signed_at' => null]);
+        [, $otherHolder] = $this->fixture();
+        $actor = $this->user();
+        $prop = fn () => $this->actingAs($actor)->get("/processos/detalhe/{$proposal->id}")
+            ->assertOk()->viewData('page')['props']['proposal']['citizenCardOcr'];
+
+        $on = json_decode(json_encode($prop()), true);
+        $this->assertTrue($on['enabled']);
+        $this->assertEqualsCanonicalizing([(string) $holder->id, (string) $second->id], array_map('strval', array_keys($on['holders'])));
+        $this->assertNull($on['holders'][$holder->id], 'signed titular: allowed');
+        $this->assertStringContainsString('ainda não assinou', $on['holders'][$second->id], 'pending titular: the reason');
+        $this->assertArrayNotHasKey($otherHolder->id, $on['holders'], 'no titular of another process');
+
+        config(['services.citizen_card.enabled' => false]);
+        $off = json_decode(json_encode($prop()), true);
+        $this->assertFalse($off['enabled']);
+        $this->assertSame([], $off['holders']);
+    }
+
     public function test_f4_signed_consent_of_that_holder_allows_extraction_and_confirmation(): void
     {
         [$proposal, $holder, $document] = $this->fixture();

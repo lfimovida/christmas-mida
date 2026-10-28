@@ -20,8 +20,10 @@ done
 mkdir -p \
     storage/framework/{sessions,views,cache,testing} \
     storage/logs \
-    storage/app/{public,private,temp} \
+    storage/app/{public,private,temp,ocr-tmp} \
     bootstrap/cache
+# OCR/FINE/CC page files (#691 F5): owner-only; the chown below gives it to www-data.
+chmod 700 storage/app/ocr-tmp
 # Ownership is (re)applied AFTER the artisan block below, not here — see the
 # comment above that chown. This one only fixes up what a previous deploy left
 # behind, so artisan starts from a sane tree.
