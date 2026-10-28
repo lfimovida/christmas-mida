@@ -702,7 +702,10 @@ class EmailAiSummaryHttpTest extends TestCase
         $response = $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $row->id))->assertOk();
         $this->assertStringNotContainsString('CUSTOMER_SECRET_MARKER_847291', $response->getContent());
         Log::shouldNotHaveReceived('error');
-        Log::shouldNotHaveReceived('warning');
+        // F1 — one categorical line only, never the exception message.
+        Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context) => $context === [
+            'summary_id' => $row->id, 'type' => 'single_email', 'category' => 'provider_error']
+            && ! str_contains($message.json_encode($context), 'CUSTOMER_SECRET_MARKER_847291'));
     }
 
     public function test_second_holder_withdrawal_erases_completed_multi_process_summary(): void
@@ -772,7 +775,10 @@ class EmailAiSummaryHttpTest extends TestCase
         $response = $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $row->id))->assertOk();
         $this->assertStringNotContainsString('CUSTOMER_SECRET_MARKER_847291', $response->getContent());
         Log::shouldNotHaveReceived('error');
-        Log::shouldNotHaveReceived('warning');
+        // F1 — the exception class names the failure; its SQL, bindings and message stay out.
+        Log::shouldHaveReceived('warning')->once()->withArgs(fn (string $message, array $context) => $context === [
+            'summary_id' => $row->id, 'type' => 'single_email', 'category' => 'other', 'exception' => \Illuminate\Database\QueryException::class]
+            && ! str_contains($message.json_encode($context), 'CUSTOMER_SECRET_MARKER_847291'));
     }
 
     public function test_async_response_is_pending_before_provider_even_with_sync_queue(): void
