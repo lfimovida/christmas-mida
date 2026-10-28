@@ -46,7 +46,10 @@ class MidaHistoryBatchTest extends TestCase
         $batched = $store->readMessages($messages, fn () => $messages->pluck('content')->all());
         $batchedQueries = $this->queries() - $before;
         $this->assertSame($unbatched, $batched);
-        $this->assertLessThan(20, $batchedQueries);
+        // 19 before B4. Inside a caller's transaction (RefreshDatabase opens
+        // one) the private section adds two statements per batch, never per
+        // row: save-and-switch-off snapshot isolation, and restore it.
+        $this->assertLessThan(22, $batchedQueries);
         $this->assertGreaterThan($batchedQueries * 4, $unbatchedQueries);
 
         config(['services.mida.enabled' => true]);

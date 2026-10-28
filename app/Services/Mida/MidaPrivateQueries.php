@@ -111,6 +111,10 @@ final class MidaPrivateQueries
      * cannot change once open. So for the length of this section only, the
      * session reads current rows as MySQL 8 does, then the value is restored.
      * Depth is per PDO session: only the outermost section restores it.
+     *
+     * Two statements per outermost section, never per row: one SET saves the
+     * session value in a session variable and switches it off (MariaDB runs
+     * the assignments left to right), the other puts the saved value back.
      */
     private static function beginCurrentReads(Connection $connection): Closure
     {
@@ -123,7 +127,7 @@ final class MidaPrivateQueries
             self::$currentReads[$key]++;
         } else {
             try {
-                $value = $connection->selectOne('SELECT @@session.innodb_snapshot_isolation AS value')->value ?? null;
+                $connection->statement('SET @mida_saved_snapshot_isolation = @@session.innodb_snapshot_isolation, SESSION innodb_snapshot_isolation = OFF');
             } catch (QueryException $exception) {
                 // 1193 unknown variable: MySQL, whose locking reads are current.
                 if ((int) ($exception->errorInfo[1] ?? 0) === 1193) {
@@ -132,10 +136,6 @@ final class MidaPrivateQueries
 
                 throw $exception;
             }
-            if ((int) $value !== 1) {
-                return static fn () => null;
-            }
-            $connection->statement('SET SESSION innodb_snapshot_isolation = OFF');
             self::$currentReads[$key] = 1;
         }
 
@@ -147,7 +147,7 @@ final class MidaPrivateQueries
             try {
                 // A reconnected session already starts with the server default.
                 if ($connection->getRawPdo() === $pdo) {
-                    $connection->statement('SET SESSION innodb_snapshot_isolation = ON');
+                    $connection->statement('SET SESSION innodb_snapshot_isolation = @mida_saved_snapshot_isolation');
                 }
             } catch (\Throwable) {
                 // Never hand back a session that may still be OFF: retire it,

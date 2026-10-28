@@ -132,6 +132,24 @@ class MidaPrivateQueriesSnapshotIsolationTest extends TestCase
         $this->assertSame(1, $this->snapshotIsolation());
     }
 
+    public function test_a_section_puts_back_the_value_the_session_had_before(): void
+    {
+        $this->oldSnapshotAfterConcurrentCleanup();
+        DB::statement('SET SESSION innodb_snapshot_isolation = OFF');
+        try {
+            $version = MidaPrivateQueries::run(function (): int {
+                $this->assertSame(0, $this->snapshotIsolation());
+
+                return (int) DB::table('mida_process_lifecycles')->where('proposal_id', 1)->lockForUpdate()->value('version');
+            });
+            $this->assertSame(2, $version);
+            // Saved and restored, never forced to ON.
+            $this->assertSame(0, $this->snapshotIsolation());
+        } finally {
+            DB::statement('SET SESSION innodb_snapshot_isolation = ON');
+        }
+    }
+
     public function test_a_session_whose_snapshot_isolation_cannot_be_restored_is_retired_and_never_reused(): void
     {
         $other = $this->oldSnapshotAfterConcurrentCleanup();
