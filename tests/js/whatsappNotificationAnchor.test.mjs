@@ -110,12 +110,15 @@ async function clickOn(text) {
     return visits.map((v) => v.url);
 }
 
-const detail = (processId) => `/__route__/process.detail/${JSON.stringify({ processId })}`;
+const detail = (params) => `/__route__/process.detail/${JSON.stringify(params)}`;
 const byId = (id) => `/__route__/process.detail.by-id/${JSON.stringify({ id })}`;
 
-await test('WhatsApp com número: vai direto ao detalhe pelo número, com a âncora da conversa', async () => {
+// LF-100571 (DEV rehearsal): the number link also carries the id it was
+// issued for, so a number reused after a deletion is refused (404) instead of
+// opening the process that inherited it.
+await test('WhatsApp com número: vai direto ao detalhe pelo número e pelo id do processo, com a âncora da conversa', async () => {
     const visits = await clickOn('processo nº 5066');
-    assert.deepStrictEqual(visits, [detail('5066') + '#conversa-whatsapp'], `visitas: ${JSON.stringify(visits)}`);
+    assert.deepStrictEqual(visits, [detail({ processId: '5066', id: 333 }) + '#conversa-whatsapp'], `visitas: ${JSON.stringify(visits)}`);
 });
 
 await test('WhatsApp sem número (etiqueta «GC <id>»): nunca usa a etiqueta como chave, abre pelo id', async () => {
