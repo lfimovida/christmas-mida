@@ -153,6 +153,11 @@ trait ExtractsCitizenCard
             // In particular: provider bodies, SQL bindings and decrypted bytes
             // must not reach error reporting, traces or the browser.
             $status = $error instanceof HttpExceptionInterface ? $error->getStatusCode() : 503;
+            // The transaction has rolled back; require a fresh human review instead of retrying writes.
+            if ($error instanceof \Illuminate\Database\QueryException
+                && in_array((int) ($error->errorInfo[1] ?? 0), [1020, 1213], true)) {
+                $status = 409;
+            }
             if ($error instanceof \Illuminate\Database\Eloquent\ModelNotFoundException) {
                 $status = 404;
             }
