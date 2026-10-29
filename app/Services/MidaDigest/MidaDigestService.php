@@ -243,7 +243,7 @@ class MidaDigestService
             if (! $user->hasRole('Trainee')) {
                 return null; // no calendar route they can open
             }
-            $classIds = $trainee->enrollments()->pluck('class_id')->all();
+            $classIds = $trainee->activeEnrollments()->pluck('class_id')->all();
             $query->where(fn ($q) => $q->where('trainee_id', $trainee->id)->orWhereIn('class_id', $classIds));
             $url = route('academy.trainee.schedule');
         } else {

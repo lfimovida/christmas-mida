@@ -2444,7 +2444,7 @@ class MidaToolRegistry
             ? AcademyTrainer::where('user_id', $user->id)->first() : null;
 
         if ($trainee) {
-            $classIds = $trainee->enrollments()->pluck('class_id')->all();
+            $classIds = $trainee->activeEnrollments()->pluck('class_id')->all();
             $query->where(fn ($q) => $q->where('trainee_id', $trainee->id)->orWhereIn('class_id', $classIds));
         } elseif ($trainer) {
             $query->where('formador_id', $trainer->id);
