@@ -15,7 +15,7 @@ import { config } from './config.js';
 import * as store from './store.js';
 import { VARIANTS, buildCreateBotPayload, lastStatus } from './recall.js';
 import { Meeting, newSid, newToken, defaultDeps, platformStatus } from './meeting.js';
-import { requireAuthorization, authorizationValid, syntheticAuthorization, PROVIDER_CAPTURE_HOLD } from './authorization.js';
+import { requireAuthorization, authorizationValid, mediaAuthorized, syntheticAuthorization, PROVIDER_CAPTURE_HOLD } from './authorization.js';
 import { bestTranscript, transcriptText, reportMarkdown } from './report.js';
 import { kbSize, reloadKb } from './kb.js';
 import { legacyAdminRouter } from './legacy-admin.js';
@@ -23,7 +23,7 @@ import { assetAvailability, THREE_FILES } from './assets.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ACTIONS = ['mute', 'unmute', 'suggestions_on', 'suggestions_off', 'leave', 'say', 'simulate', 'retry_minutes'];
+const ACTIONS = ['mute', 'unmute', 'suggestions_on', 'suggestions_off', 'leave', 'say', 'simulate', 'retry_minutes', 'start_capture', 'stop_capture'];
 const ARTIFACTS = ['recording', 'transcript', 'minutes'];
 const GENERATION_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -104,6 +104,8 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
 
     /** Create a Meeting and its Recall bot (now, or scheduled when joinAt is > 10 min ahead). */
     async function launchMeeting({ meetingUrl, gpu, proactive, joinAt = null, invite = null, platform = null }) {
+        const controlled = deps.syntheticOnly !== true || platform?.captureMode === 'controlled';
+        if (controlled && (!platform || typeof deps.verifyCaptureAuthority !== 'function')) requireAuthorization({});
         const sid = platform ? sidForUuid(platform.uuid) : newSid();
         const meta = {
             sid, meetingUrl, createdAt: new Date().toISOString(), avatarToken: newToken(),
@@ -111,13 +113,14 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
             generation: platform?.generation || crypto.randomUUID(), creation: { status: 'pending', generation: platform?.generation || null, requestedAt: new Date().toISOString() },
         };
         if (deps.syntheticOnly === true) meta.authorization = syntheticAuthorization(meta.generation);
-        requireAuthorization(meta, { syntheticOnly: !!deps.syntheticOnly });
+        if (!controlled) requireAuthorization(meta, { syntheticOnly: !!deps.syntheticOnly });
         if (platform) {
             Object.assign(meta, {
                 uuid: platform.uuid.toLowerCase(), title: platform.title, platform: platform.platform, language: platform.language,
                 callbackUrl: platform.callbackUrl, callbackToken: platform.callbackToken, muted: !!platform.muted,
             });
         }
+        if (controlled) meta.captureMode = 'controlled';
         const previous = meetings.get(sid);
         if (previous) {
             // A new bot for a uuid whose meeting failed: the old session's files move to sessions/<n>/ so the
@@ -132,7 +135,8 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         meta.creating = true;
         store.saveMeta(meta); // durable intent exists before the external side effect
         try {
-            const bot = await deps.recall.createBot(buildCreateBotPayload({ meetingUrl, sid, avatarUrl: avatarUrlFor(meta), gpu, joinAt, generation: meta.generation }));
+            const permit = m.captureControl ? await m.captureControl.prepareJoin() : undefined;
+            const bot = await deps.recall.createBot(buildCreateBotPayload({ meetingUrl, sid, avatarUrl: avatarUrlFor(meta), gpu, joinAt, generation: meta.generation }), permit);
             delete meta.creating;
             meta.botId = bot.id;
             meta.creation = { status: 'created', generation: meta.generation, botId: bot.id, createdAt: new Date().toISOString() };
@@ -150,6 +154,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
             m.error('create bot failed: ' + e.message);
             if (unknown) { meta.status = 'created'; m.save(); m.sendState(); }
             else m.onStatus('error');
+            if (e.status === 423) throw e;
         }
         return m;
     }
@@ -262,7 +267,12 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         const generation = String(b.generation || '');
         if (!GENERATION_RE.test(generation)) return res.status(422).json({ error: 'generation UUID required' });
         // Check before idempotent retries too: stored metadata cannot authorize real capture.
-        try { requireAuthorization(existing?.meta || { generation, authorization: deps.syntheticOnly === true ? syntheticAuthorization(generation) : null }, deps); }
+        const controlled = deps.syntheticOnly !== true || b.capture_mode === 'controlled' || !!existing?.captureControl;
+        try {
+            if (controlled) {
+                if (typeof deps.verifyCaptureAuthority !== 'function' || existing?.captureControl?.snapshot().state === 'blocked') requireAuthorization({});
+            } else requireAuthorization(existing?.meta || { generation, authorization: syntheticAuthorization(generation) }, deps);
+        }
         catch (e) { return res.status(423).json({ error: e.message, error_code: e.code, authorization_status: existing?.meta.authorization?.status || 'pending' }); }
         if (store.readRelease(b.uuid.toLowerCase())) return res.status(409).json({ error_code: 'uuid_already_released' });
         if (!existing && store.hasMeta(sidForUuid(b.uuid))) return res.status(409).json({ error_code: 'stored_metadata_unavailable' });
@@ -289,15 +299,17 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         if (activeCount(existing) >= config.maxMeetings) {
             return res.status(503).set('Retry-After', '60').json({ error: `worker busy: ${config.maxMeetings} meetings already joining or live` });
         }
-        const m = await launchMeeting({
+        let m;
+        try { m = await launchMeeting({
             meetingUrl: b.join_url, gpu: b.variant === 'web_gpu', proactive: o.proactive_chat !== false,
             joinAt: b.join_at ? new Date(b.join_at).toISOString() : null,
             platform: {
                 uuid: b.uuid, title: b.title || null, platform: b.platform || null, language: b.language || config.speech.sttLanguage,
                 callbackUrl: b.callback_url, callbackToken: b.callback_token, muted: o.mute === true,
                 generation,
+                captureMode: controlled ? 'controlled' : null,
             },
-        });
+        }); } catch (e) { return res.status(e.status === 423 ? 423 : 502).json({ error: 'Admission not verified', error_code: e.code || PROVIDER_CAPTURE_HOLD }); }
         if (!m.meta.botId) return res.status(m.meta.creation?.status === 'creation_unknown' ? 503 : 502).json({ error_code: m.meta.creation?.status === 'creation_unknown' ? 'creation_unknown' : 'creation_failed', error: 'recall unavailable', status: 'failed' });
         res.status(201).json({ bot_id: m.meta.botId, avatar_url: avatarUrlFor(m.meta) });
     });
@@ -329,7 +341,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
 
     api.post('/meetings/:uuid/reconcile', async (req, res) => {
         const m = byUuid(req, res); if (!m) return;
-        try { requireAuthorization(m.meta, deps); }
+        try { if (!m.captureControl) requireAuthorization(m.meta, deps); }
         catch (e) { return res.status(423).json({ error: e.message, error_code: e.code }); }
         if (m.meta.creation?.status !== 'creation_unknown') return res.status(409).json({ error_code: 'not_creation_unknown' });
         if (req.body?.generation !== m.meta.generation || !GENERATION_RE.test(String(req.body?.generation || ''))) return res.status(409).json({ error_code: 'generation_mismatch' });
@@ -341,6 +353,15 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
             const bound = [...meetings.values()].find((x) => x !== m && x.meta.botId === req.body.bot_id);
             if (bound) return res.status(409).json({ error_code: 'bot_already_bound' });
             m.meta.botId = req.body.bot_id; m.meta.creation = { status: 'reconciled', generation: m.meta.generation, botId: req.body.bot_id, reconciledAt: new Date().toISOString() }; delete m.meta.creating; m.save();
+            if (m.captureControl) {
+                if (!Array.isArray(bot.recordings) || bot.recordings.length || lastStatus(bot)?.code === 'in_call_recording') {
+                    m.captureControl.fail('unexpected_provider_capture');
+                    m.sendState();
+                    return res.status(409).json({ error_code: 'unexpected_provider_capture' });
+                }
+                // Reconcile identity, never grant capture or repeat creation.
+                m.onStatus(lastStatus(bot)?.code || 'ready');
+            }
             return res.json({ ok: true, bot_id: req.body.bot_id, state: m.state() });
         } catch (e) { return res.status(409).json({ error_code: 'bot_unavailable' }); }
     });
@@ -367,8 +388,11 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         if (!m) return;
         if (!generationGuard(m, req, res)) return;
         const action = String(req.body?.action || '');
-        if (!['mute', 'unmute', 'leave'].includes(action)) {
-            try { requireAuthorization(m.meta, { syntheticOnly: !!deps.syntheticOnly }); }
+        if (!['mute', 'unmute', 'leave', 'start_capture', 'stop_capture'].includes(action)) {
+            try {
+                if (action !== 'retry_minutes' && !mediaAuthorized(m.meta, deps)) requireAuthorization({});
+                requireAuthorization(m.meta, deps);
+            }
             catch (e) { return res.status(423).json({ error: e.message, error_code: e.code }); }
         }
         const text = String(req.body?.text || '').trim().slice(0, 600);
@@ -378,6 +402,14 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         let retry;
         try {
             switch (action) {
+                case 'start_capture':
+                case 'stop_capture': {
+                    if (!m.captureControl) return res.status(423).json({ error_code: PROVIDER_CAPTURE_HOLD });
+                    if (action === 'start_capture') await m.captureControl.start(req.body);
+                    else await m.captureControl.stop({ generation: req.body.generation, request_id: req.body.request_id });
+                    m.sendState();
+                    break;
+                }
                 case 'mute': if (!m.meta.muted) m.silence('plataforma'); break;
                 case 'unmute': if (m.meta.muted) m.resume('plataforma'); break;
                 case 'suggestions_on': m.setSuggestions(true, 'plataforma'); break;
@@ -390,7 +422,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
                 default: break;
             }
         } catch (e) {
-            return res.status(action === 'retry_minutes' && e.status === 409 ? 409 : 502).json({ error: e.message.slice(0, 300) });
+            return res.status([409, 422, 423].includes(e.status) ? e.status : 502).json({ error: e.message.slice(0, 300), error_code: e.code || 'worker_action_failed' });
         }
         res.json({ ok: true, state: m.state(), ...(retry ? { retry } : {}) });
     });
@@ -405,7 +437,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         if (kind === 'recording') {
             const p = m.meta.recording && store.file(m.sid, m.meta.recording);
             if (!p || !fs.existsSync(p)) return res.status(404).json({ error: 'no recording yet' });
-            return res.type('video/mp4').sendFile(path.resolve(p));
+            return res.type(m.meta.recording.toLowerCase().endsWith('.mp3') ? 'audio/mpeg' : 'video/mp4').sendFile(path.resolve(p));
         }
         if (kind === 'transcript') {
             const { lines, source } = bestTranscript(m.sid, m.meta);
@@ -475,7 +507,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
         const signedWs = url.pathname === '/ws/recall' && recallSignatureOk({ headers: req.headers }, Buffer.alloc(0));
         if (url.pathname === '/ws/recall' && (signedWs || (unsignedRecallAllowed() && safeEq(q.token, config.webhookSecret)))) {
             meeting = meetings.get(q.sid || '') || null;
-            if (meeting && q.generation === meeting.meta.generation && authorizationValid(meeting.meta, { syntheticOnly: !!deps.syntheticOnly })) {
+            if (meeting && q.generation === meeting.meta.generation && mediaAuthorized(meeting.meta, deps)) {
                 const replay = signedWs ? recallReplay(req.headers['webhook-id'], Buffer.alloc(0)) : { duplicate: false };
                 if (replay && !replay.duplicate) kind = 'recall';
             }
@@ -483,8 +515,9 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
             kind = 'avatar';
         }
         if (!kind) {
-            socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
-            return socket.destroy();
+            // Finish a complete HTTP rejection before closing. Destroying the
+            // socket immediately after write can truncate it at an upstream proxy.
+            return socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\nCache-Control: no-store\r\n\r\n');
         }
         wss.handleUpgrade(req, socket, head, (ws) => {
             if (kind === 'recall') {
@@ -496,7 +529,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
                     // A websocket URL identifies an expected sid, but payload bot binding is authoritative.
                     // Never let a missing/foreign bot id fall back into this meeting.
                     const m = findByBot(msg.data?.bot?.id);
-                    if (m && m === meeting && q.generation === m.meta.generation && authorizationValid(m.meta, { syntheticOnly: !!deps.syntheticOnly })) {
+                    if (m && m === meeting && q.generation === m.meta.generation && mediaAuthorized(m.meta, deps)) {
                         try { m.onRecallEvent(msg); } catch { console.error('recall websocket event failed'); }
                     }
                 });
@@ -537,11 +570,12 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     const worker = {
         app, server, meetings, launchMeeting, cancelMeeting, pollAll, sweep, invites,
         byUuid: (uuid) => meetings.get(sidForUuid(uuid)),
-        listen: (port = config.port) => new Promise((r) => server.listen(port, () => r(server.address().port))),
+        listen: (port = config.port, host = undefined) => new Promise((r) => server.listen(port, host, () => r(server.address().port))),
         async close() {
             if (pollTimer) clearInterval(pollTimer);
             if (sweepTimer) clearInterval(sweepTimer);
             for (const m of meetings.values()) m.close();
+            await Promise.all([...meetings.values()].map(m => m.captureControl?.safetyTask).filter(Boolean));
             for (const c of wss.clients) c.terminate();
             await new Promise((r) => server.close(() => r()));
         },

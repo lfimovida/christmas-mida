@@ -37,6 +37,7 @@ import AssignmentCard from "@/Components/AssignmentCard";
 import { financingTypesFor, financingTypeLabel, isCompanyFinancingType } from "@/lib/financingTypes";
 import { holdersIntegrityBanner, holderDocsStatusLine, docsBannerAction, DOCS_LINE_PENDING } from "@/lib/processHolderIntegrity";
 import axios from "axios";
+import { citizenCardFirst } from "@/lib/citizenCardOcr";
 import {
     SIM_DEFAULT_BANKS,
     SIM_EXPENSE_ROWS,
@@ -74,6 +75,15 @@ import {
     SIM_TAX_KEY,
     simTaxSetCell,
     simTaxCopyToOthers,
+    // LF-1163 — IMT + Imposto do Selo calculados por coluna (simulador de crédito).
+    SIM_TAX_SOURCE_KEY,
+    SIM_TAX_SOURCE_CALCULATED,
+    simFinancingTypeHasDeed,
+    simDeedTaxAutoTargets,
+    simDeedTaxApply,
+    simFineApplyCell,
+    simDeedTaxLedger,
+    SIM_TAB_UID,
     simMatchingScenarioIndex,
     simTokenAfterServerTab,
     simMergeReturnedColumns,
@@ -95,6 +105,7 @@ import {
 } from '@/lib/simulationMap';
 import { useHolderNouns, holderNounsFor } from "@/lib/holderNouns";
 import FineSourceWarning from '@/Components/ProcessManagement/FineSourceWarning';
+import FineCoverageWarning from '@/Components/ProcessManagement/FineCoverageWarning';
 import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineClampActiveIdx, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
@@ -3156,6 +3167,8 @@ function buildSimMapPayload(scenarios) {
                     // "próprio" já não governa nada (vai vazia; ver o comum acima).
                     impostosEscritura: s.expenses.impostosEscritura?.[origIndex] || "",
                     impostosEscrituraProprio: "",
+                    // LF-1163: "calculado_lf" quando é o nosso cálculo de IMT + Selo.
+                    impostosEscrituraFonte: s.expenses.impostosEscrituraFonte?.[origIndex] || "",
                     // Total mensal recorrente — VAZIO enquanto faltar uma das
                     // parcelas (prestação / seguro de vida / multirriscos). Um
                     // "0,00€" gravado aqui viajava para o relatório FINE (que lê
@@ -3394,7 +3407,16 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
         return [simBlankScenario(0, capital, isTransfer, acquisition, null, exclusiveBankColumn)];
     };
 
-    const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
+    // LF-1163: os impostos de escritura já pedidos, por separador (identidade
+    // estável, não a posição — ver simDeedTaxLedger). O mapa com que a página
+    // abre fica registado como está: abrir um processo não recalcula nada.
+    const deedTaxLedger = useRef(null);
+    if (!deedTaxLedger.current) deedTaxLedger.current = simDeedTaxLedger();
+    const [scenarios, setScenarios] = useState(() => {
+        const list = buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition);
+        deedTaxLedger.current.prime(list);
+        return list;
+    });
 
     // Auto-save plumbing: refs so the debounce/flush logic always sees the latest
     // state without re-subscribing effects on every keystroke.
@@ -3449,6 +3471,9 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
         const keepIdx = pendingHere
             ? pending.idx
             : simMatchingScenarioIndex(rebuilt, previous, activeIdx);
+        // LF-1163: o eco de uma gravação são os mesmos separadores (herdam a
+        // identidade e os pedidos em curso); outro mapa conta como aberto agora.
+        deedTaxLedger.current.carry(rebuilt, scenariosRef.current);
         setScenarios(rebuilt);
         setActiveIdx(Math.min(Math.max(keepIdx, 0), rebuilt.length - 1));
         // Freshly-loaded backend state IS the saved baseline — not dirty.
@@ -3703,7 +3728,12 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                     proposed: info.value,
                     current,
                     confidence: conf,
-                    low: conf == null || conf < threshold,
+                    // LF-100212 — o servidor também confere valores e coerência
+                    // (FineValueChecks): os motivos vêm em `review`, em pt-PT.
+                    review: Array.isArray(info.review) ? info.review : [],
+                    // Notas só informativas (montante vs. pedido): sem «Rever».
+                    notes: Array.isArray(info.notes) ? info.notes : [],
+                    low: conf == null || conf < threshold || (Array.isArray(info.review) && info.review.length > 0),
                     // Default: keep out fields that would overwrite a value the GC
                     // already typed — those start unchecked so nothing is lost by
                     // accident; empty cells, and cells still holding the process
@@ -3927,6 +3957,8 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                 purpose: data?.fine_purpose || '',
                 // LF-100447 — a FINE lida por OCR/imagens pede confirmação com o documento.
                 source: data?.source || 'text',
+                // LF-1524 — páginas lidas / total: avisa quando ficaram páginas por ler.
+                coverage: data?.coverage || null,
                 ...FINE_CHOICE_RESET,
             });
         } catch (err) {
@@ -4147,9 +4179,8 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                     // célula do BPI e só essa (08/09 — o Selo sobre o crédito muda
                     // com o montante que cada banco aprova). Para os levar às outras
                     // colunas há a ação "copiar para as outras colunas" na célula.
-                    if (clone[f.bucket] && clone[f.bucket][f.col]) {
-                        clone[f.bucket][f.col][col] = f.proposed;
-                    }
+                    // LF-1163: the bank's deed-tax figure stops being «calculated».
+                    simFineApplyCell(clone, f.bucket, f.col, col, f.proposed);
                 }
                 // Auto-simulação do seguro (LF-1099): com os dados ACABADOS de
                 // aplicar nesta coluna. Nunca por cima de um valor que a GC
@@ -4259,6 +4290,90 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
             });
         } finally {
             setFineSubmitting(false);
+        }
+    };
+
+    // ---- LF-1163: impostos de escritura (IMT + Imposto do Selo) calculados ----
+    // A conta é a do simulador de crédito (mesma tabela de IMT, mesmas taxas de
+    // Selo, no servidor): este editor só pede e escreve. Pré-preenche as colunas
+    // com oferta cuja célula está vazia ou já era nossa, e acompanha a aquisição,
+    // o empréstimo e a duração quando mudam; nunca escreve sobre um valor da GC.
+    // Só reage a MUDANÇAS feitas nesta sessão (uma FINE aplicada, uma célula
+    // editada): abrir um processo não reescreve sozinho um mapa já gravado —
+    // que pode já estar na página do cliente. Para esse há «calcular» na célula.
+    const [deedTaxInfo, setDeedTaxInfo] = useState({}); // "banco|col" → resposta (pressupostos)
+    const [deedTaxBusy, setDeedTaxBusy] = useState(null);
+    const requestDeedTaxes = async (target) => {
+        const { data } = await axios.post(route('process.deed-taxes', { id: proposalId }), {
+            valor_aquisicao: target.valorAquisicao,
+            loan_amount: target.valorEmprestimo,
+            duracao: target.duracao,
+        });
+        return data;
+    };
+    const deedTaxTitle = (info) => [
+        'Calculado com a tabela de IMT e as taxas de Imposto do Selo do simulador de crédito.',
+        ...(info?.assumptions || []),
+        info?.estimated ? 'Tabela ainda por confirmar pela L&F: é uma estimativa.' : null,
+        'Pode escrever outro valor por cima.',
+    ].filter(Boolean).join(' ');
+    // Crédito Pessoal / ao Consumo: sem escritura, nada a calcular (nem sozinho, nem na célula).
+    const deedTaxApplies = simFinancingTypeHasDeed(financingType);
+    const deedTaxAutoKey = canEdit && proposalId && deedTaxApplies
+        ? JSON.stringify(simDeedTaxAutoTargets(activeScenario).map(t => [t.col, t.key]))
+        : '[]';
+    useEffect(() => {
+        if (!canEdit || !proposalId || !activeScenario || !deedTaxApplies) return undefined;
+        // Por identidade do separador: apagar um separador já não faz o
+        // seguinte herdar os pedidos (e as lacunas) da posição dele.
+        const pending = deedTaxLedger.current.pending(activeScenario);
+        if (pending.length === 0) return undefined;
+        const tabUid = activeScenario[SIM_TAB_UID];
+        const timer = setTimeout(async () => {
+            for (const t of pending) {
+                deedTaxLedger.current.mark(tabUid, t);
+                try {
+                    const data = await requestDeedTaxes(t);
+                    setDeedTaxInfo(prev => ({ ...prev, [`${t.bank}|${t.col}`]: data }));
+                    setScenarios(prev => prev.map(sc => {
+                        if (sc?.[SIM_TAB_UID] !== tabUid || sc.banks?.[t.col] !== t.bank) return sc;
+                        const clone = JSON.parse(JSON.stringify(sc));
+                        // Reavaliado à chegada: a GC pode ter escrito entretanto.
+                        return simDeedTaxApply(clone, t.col, simFmtMoney(data.total)) ? clone : sc;
+                    }));
+                } catch {
+                    // Sem empréstimo/duração legíveis: a célula fica como está, para a GC.
+                }
+            }
+        }, 600);
+        return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [deedTaxAutoKey, activeIdx]);
+    // Ação explícita na célula: calcula e escreve, mesmo por cima de um valor à mão.
+    const calculateDeedTaxes = async (bankIndex) => {
+        if (!proposalId) return;
+        const ex = activeScenario.expenses;
+        setDeedTaxBusy(bankIndex);
+        try {
+            const data = await requestDeedTaxes({
+                valorAquisicao: ex.valorAquisicao?.[bankIndex] || '',
+                valorEmprestimo: ex.valorEmprestimo?.[bankIndex] || '',
+                duracao: ex.duracao?.[bankIndex] || '',
+            });
+            setDeedTaxInfo(prev => ({ ...prev, [`${banks[bankIndex]}|${bankIndex}`]: data }));
+            setActive(sc => {
+                if (!sc.expenses[SIM_TAX_SOURCE_KEY]) sc.expenses[SIM_TAX_SOURCE_KEY] = sc.banks.map(() => '');
+                sc.expenses[SIM_TAX_SOURCE_KEY][bankIndex] = SIM_TAX_SOURCE_CALCULATED;
+                simDeedTaxApply(sc, bankIndex, simFmtMoney(data.total));
+            });
+        } catch (err) {
+            handleToast({
+                message: 'Não foi possível calcular os impostos',
+                description: err?.response?.data?.message || 'Preencha o valor à mão.',
+                type: 'error',
+            });
+        } finally {
+            setDeedTaxBusy(null);
         }
     };
 
@@ -5010,6 +5125,10 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                             if (expense.key === 'seguroVida' && s.expenses.seguroVidaFonte) {
                                                 s.expenses.seguroVidaFonte[bankIndex] = '';
                                             }
+                                            // LF-1163: e deixa de ser o nosso cálculo de IMT + Selo.
+                                            if (expense.key === SIM_TAX_KEY && s.expenses[SIM_TAX_SOURCE_KEY]) {
+                                                s.expenses[SIM_TAX_SOURCE_KEY][bankIndex] = '';
+                                            }
                                         })}
                                         onBlur={expense.kind === 'duration' ? undefined : () => setActive(s => {
                                             const v = s.expenses[expense.key][bankIndex];
@@ -5034,6 +5153,38 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                         >
                                             copiar para as outras colunas
                                         </button>
+                                    )}
+                                    {/* LF-1163: o valor calculado diz que o é (e com que
+                                        pressupostos); senão, a ação para o calcular. */}
+                                    {expense.key === SIM_TAX_KEY && proposalId && !simBankIsCurrentLoan(bank) && !deedTaxApplies && (
+                                        <span
+                                            className="text-xs text-neutral-500 text-center"
+                                            title={`Num ${financingTypeLabel(financingType)} não há escritura de imóvel: os impostos de escritura não se calculam.`}
+                                            data-testid="deed-tax-no-deed"
+                                        >
+                                            sem escritura
+                                        </span>
+                                    )}
+                                    {expense.key === SIM_TAX_KEY && proposalId && !simBankIsCurrentLoan(bank) && deedTaxApplies && (
+                                        activeScenario.expenses[SIM_TAX_SOURCE_KEY]?.[bankIndex] === SIM_TAX_SOURCE_CALCULATED ? (
+                                            <span
+                                                className="text-xs text-success bg-green-50 rounded-lg px-1.5 py-0.5 text-center"
+                                                title={deedTaxTitle(deedTaxInfo[`${bank}|${bankIndex}`])}
+                                                data-testid="deed-tax-calculated"
+                                            >
+                                                calculado (IMT + Selo)
+                                            </span>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => calculateDeedTaxes(bankIndex)}
+                                                disabled={deedTaxBusy != null}
+                                                title="Calcular o IMT e o Imposto do Selo com o Valor de Aquisição, o Valor do empréstimo e a Duração desta coluna (tabela do simulador de crédito)"
+                                                className="self-center text-xs text-neutral-600 hover:text-neutral-900 underline underline-offset-2 disabled:opacity-50 inline-flex items-center gap-1"
+                                            >
+                                                {deedTaxBusy === bankIndex ? (<><FaSpinner className="animate-spin" /> a calcular…</>) : 'calcular'}
+                                            </button>
+                                        )
                                     )}
                                     {expense.key === 'custosOperacao' && dpaCompositionHint(bank)}
                                     {/* Seguro de vida: calculado pelo NOSSO simulador (Real
@@ -5324,6 +5475,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                         </div>
 
                         <FineSourceWarning source={fineReview.source} />
+                        <FineCoverageWarning coverage={fineReview.coverage} />
 
                         {/* LF-1108 — o banco desta FINE. O mais provável (BankNameMatcher
                             sobre o mutuante da Secção 1) vem pré-selecionado; a GC pode
@@ -5504,6 +5656,12 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                                 Assinale este campo só se a FINE é que está certa.
                                             </p>
                                         )}
+                                        {f.review?.map((reason, ri) => (
+                                            <p key={ri} className="mt-1 text-xs text-amber-700">{reason}. Confirme com a FINE.</p>
+                                        ))}
+                                        {f.notes?.map((note, ni) => (
+                                            <p key={`n${ni}`} className="mt-1 text-xs text-neutral-600">{note}.</p>
+                                        ))}
                                     </div>
                                 </label>
                             ))}
@@ -6202,7 +6360,7 @@ function WhatsAppSamePhoneNotice({ meta = null }) {
             {others.map((p, i) => (
                 <span key={p.id}>
                     {i > 0 && ", "}
-                    <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
+                    <a href={creditRoute("process.detail", { processId: p.key || p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
                     ({p.stage})
                 </span>
             ))}
@@ -6277,7 +6435,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, userId = n
                     {meta.other_processes_same_phone.map((p, i) => (
                         <span key={p.id}>
                             {i > 0 && ", "}
-                            <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">
+                            <a href={creditRoute("process.detail", { processId: p.key || p.id })} className="font-bold underline underline-offset-2">
                                 {p.number}
                             </a>{" "}
                             ({p.stage})
@@ -6681,7 +6839,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 if (fileRef.current) fileRef.current.value = '';
             },
             // A refusal (e.g. the slot changed meanwhile) keeps the dialog open.
-            onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'PDF, máx. 20MB.', type: 'error' }),
+            onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'A FINE tem de ser um ficheiro PDF.', type: 'error' }),
             onFinish: () => setUploading(false),
         });
     };
@@ -7695,6 +7853,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const isRgpdRejected = proposal?.stage === 'Recusado RGPD';
     const rgpdConsent = proposal?.rgpdConsent;
     const rgpdConsentsByHolder = proposal?.rgpdConsentsByHolder || [];
+    // #691 F3: effective «Extrair dados do CC» state (flag + per-titular RGPD consent).
+    const citizenCardOcr = proposal?.citizenCardOcr ?? null;
     const docsRequest = proposal?.docsRequest || {};
     // LF-1460 — documentos do imóvel para a avaliação (null sem acesso aos documentos).
     const propertyDocsRequest = proposal?.propertyDocsRequest || null;
@@ -8184,7 +8344,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 }
                 return { ...c, category_status: status };
             })
-            .sort((a, b) => a.order - b.order);
+            .sort((a, b) => citizenCardFirst(a, b) || a.order - b.order);
     };
 
     // Identity type per titular, and whether this process was registered with
@@ -8242,7 +8402,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         for (const log of (bankEmailLogs || [])) {
             // A failed attempt (LF-1118) is not something the bank "heard".
             if (log.failed) continue;
-            if (log.bank_name && !out[log.bank_name]) out[log.bank_name] = log.sent_at_formatted;
+            // By the bank's current registry name (LF-100133).
+            const name = log.current_bank_name || log.bank_name;
+            if (name && !out[name]) out[name] = log.sent_at_formatted;
         }
         return out;
     }, [bankEmailLogs]);
@@ -8318,7 +8480,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 byId.set(r.required_document_id, { id: r.required_document_id, title: r.title, is_per_holder: r.is_per_holder !== false, is_cc_slot: !!r.is_cc_slot });
             }
         }
-        let opts = [...byId.values()];
+        let opts = [...byId.values()].sort(citizenCardFirst);
         // LF-253: quem só pode submeter (o Consultor, canViewDocuments=false) não
         // carrega identificação por aqui — o slot do Cartão de Cidadão encaminha
         // para cc-documents.upload, vedado à rede comercial (403 → 500). Fica fora
@@ -8654,7 +8816,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // Vigia o servidor enquanto a página está aberta: o cliente pode submeter os
     // documentos (e a etapa mudar sozinha) sem esta sessão ter feito nada.
     useLiveProcessState({
-        processId: proposal?.id ?? processId,
+        processId: proposal?.number || proposal?.id || processId,
         revision: stateRevision,
         paused: isSaving
             || isDeleting
@@ -9371,6 +9533,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 {showDocsPanel && (
                                     <section id="docs-request-section" className="mb-6 sm:mb-8">
                                         <ClientSubmittedDocsCard
+                                            canExtractCitizenCard={!!effectivePermissions.canViewDocuments && !!effectivePermissions.canEditAccountHolder && !isRgpdRejected}
+                                            citizenCardOcr={citizenCardOcr}
                                             groups={docGroups}
                                             proposalId={proposal?.id}
                                             // LF-100442 — advanced by the team: the client submitted nothing.
@@ -9477,6 +9641,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 {showOtherDocsCard && (
                                     <section className="mb-6 sm:mb-8">
                                         <OtherDocumentsCard
+                                            canExtractCitizenCard={!!effectivePermissions.canViewDocuments && !!effectivePermissions.canEditAccountHolder && !isRgpdRejected}
+                                            citizenCardOcr={citizenCardOcr}
                                             rgpdWithdrawn={isRgpdRejected}
                                             rgpdRejectionKind={proposal?.rgpdRejectionKind}
                                             proposalId={proposal?.id}
@@ -9623,6 +9789,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             em «Emails». */}
                                         <ProcessTimeline
                                             proposalId={proposal?.id}
+                                            detailKey={proposal?.number || proposal?.id}
                                             revision={stateRevision}
                                             userId={auth?.user?.id}
                                             canAddNote={effectivePermissions.canAddProcessNote}

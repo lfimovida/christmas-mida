@@ -294,7 +294,7 @@ class RgpdFinePurgeTest extends TestCase
      * meio expurgados. (Os bytes já apagados não voltam — apagar ficheiros não
      * é transacional, e isso já é verdade para purgeDocuments().)
      */
-    public function test_a_failure_later_in_the_transaction_rolls_the_purge_back(): void
+    public function test_a_primary_recording_failure_does_not_start_the_fine_purge(): void
     {
         [$proposal, $consent] = $this->makeConsentedProcess();
         $fine = $this->plantSubmittedFine($proposal);
@@ -322,17 +322,15 @@ class RgpdFinePurgeTest extends TestCase
         $this->assertSame(1, BankSendDraft::where('proposal_id', $proposal->id)->count());
         $this->assertNull($consent->fresh()->rejected_at);
 
-        // E o PREÇO desta ordem, escrito para quem decidir mudá-la: os bytes
-        // foram apagados dentro da transação e não voltam com o rollback. A
-        // FINE volta a aparecer no detalhe, com o nome original e um link — e
-        // esse link já não tem ficheiro. Tem de dar 404, nunca 500.
-        Storage::disk('private')->assertMissing($fine->path);
+        // No bytes are erased until the withdrawal and its recovery intent are recorded.
+        Storage::disk('private')->assertExists($fine->path);
+        $this->assertDatabaseMissing('rgpd_withdrawal_erasures', ['proposal_id' => $proposal->id]);
 
         $staff = User::factory()->create();
         $staff->assignRole('CEO');
         $this->actingAs($staff)
             ->get(route('process.fines.view', ['id' => $proposal->id, 'fineId' => $fine->id]))
-            ->assertNotFound();
+            ->assertOk();
     }
 
     /**

@@ -325,17 +325,18 @@ class CreditProcessFinishersPackageMTest extends TestCase
 
         $proposal = $this->makeCreditProposal($consultant);
 
-        // Simula o ficheiro temporário deixado pelo passo de upload da emissão.
-        \Illuminate\Support\Facades\Storage::disk('local')->put('temp/important-documents/x.pdf', '%PDF-1.4 teste');
-
-        $session = [
-            'important_document' => [
-                'temp_path'     => 'temp/important-documents/x.pdf',
-                'original_name' => 'Documento Importante.pdf',
-                'size'          => 14,
-                'mime_type'     => 'application/pdf',
-            ],
-        ];
+        // O ficheiro temporário deixado pelo passo de upload da emissão, pelo
+        // próprio endpoint: só um temporário da pasta desta sessão é gravado
+        // (LF-100554).
+        \Illuminate\Support\Facades\Storage::fake('local');
+        $this->withSession(['proposal' => ['steps' => []]])
+            ->post(route('proposal.upload-important-doc'), [
+                'file' => UploadedFile::fake()->create('Documento Importante.pdf', 14, 'application/pdf'),
+            ])
+            ->assertSessionHasNoErrors();
+        $session = session('proposal');
+        $tempPath = $session['important_document']['temp_path'];
+        \Illuminate\Support\Facades\Storage::disk('local')->assertExists($tempPath);
 
         \App\Http\Controllers\CCDocumentController::persistImportantDocumentFromSession($proposal, $session);
 
@@ -351,7 +352,7 @@ class CreditProcessFinishersPackageMTest extends TestCase
         \Illuminate\Support\Facades\Storage::disk('private')->assertExists($doc->path);
         \Illuminate\Support\Facades\Storage::disk('public')->assertMissing($doc->path);
         // O ficheiro temporário é limpo após persistir.
-        \Illuminate\Support\Facades\Storage::disk('local')->assertMissing('temp/important-documents/x.pdf');
+        \Illuminate\Support\Facades\Storage::disk('local')->assertMissing($tempPath);
     }
 
     /**

@@ -597,7 +597,7 @@ class AcademyQuizzesController extends Controller
         }
 
         // Get enrolled class IDs
-        $enrolledClassIds = AcademyClassEnrollment::where('trainee_id', $trainee->id)
+        $enrolledClassIds = AcademyClassEnrollment::active()->where('trainee_id', $trainee->id)
             ->pluck('class_id')
             ->toArray();
 
@@ -674,7 +674,7 @@ class AcademyQuizzesController extends Controller
             // Trainers only see trainees enrolled in their classes
             $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id')->toArray();
             $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
-                $q->whereIn('class_id', $trainerClassIds);
+                $q->active()->whereIn('class_id', $trainerClassIds);
             })->with(['user:id,name,email', 'candidate:id,nome_completo,email'])->get();
         } else {
             // Academy Directors see all classes and trainees

@@ -65,4 +65,24 @@ test('com o cenário resolvido a página é a de sempre', () => {
     assert.ok(html.includes('410,00€'), 'com o total do CGD');
 });
 
+// LF-100127 — processo concluído: o link fecha por inteiro. O servidor só manda
+// `linkUnavailable` (sem nome, sem mapa, sem FINEs); mesmo que mandasse
+// cenários, a página não os mostra.
+test('processo concluído: a página diz que o link já não está disponível e não mostra nada do processo', () => {
+    const html = plain(renderPage(BankChoice, {
+        token: 'tok',
+        linkUnavailable: true,
+        isClosed: true,
+        clientName: 'João Silva',
+        scenarios: [{ index: 0, name: null, type: 'fixa', loan_amount: '150000,00€', banks: [bank('CGD')], finesByBank: { CGD: 7 } }],
+        defaultView: 'mensal',
+    }));
+
+    assert.ok(html.includes('Este link já não está disponível'), 'o estado é explícito');
+    assert.ok(html.includes('contacte a sua Gestora de Crédito'), 'em pt-PT formal, com o que fazer');
+    assert.ok(!html.includes('Despesas Totais'), 'não há tabela de comparação');
+    assert.ok(!html.includes('Ver FINE'), 'não há links para as FINEs');
+    assert.ok(!html.includes('João Silva'), 'nem o nome do cliente');
+});
+
 console.log(`\n${passed} testes OK`);

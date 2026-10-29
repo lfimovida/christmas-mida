@@ -34,10 +34,11 @@
 
     // Revisão do PR #400: com os destinatários do Admin (papel ou «incluir
     // superior»), a cópia pode chegar a um coordenador — e os coordenadores
-    // nunca veem o cliente (ClientContactVisibility::NEVER_ROLES, LF-100324).
-    // Para eles vai só o número da apólice, sem o nome do tomador.
-    $hideClient = ($notifiable ?? null) instanceof \App\Models\User
-        && $notifiable->hasAnyRole(\App\Services\Reminders\ClientContactVisibility::NEVER_ROLES);
+    // não veem o cliente das carteiras dos outros (ClientContactVisibility::
+    // NEVER_ROLES, LF-100324). Para eles vai só o número da apólice.
+    // LF-100353 — o dono vê os seus clientes seja qual for o cargo: a mesma
+    // função que a lista «Apólices em Risco» usa linha a linha.
+    $hideClient = \App\Notifications\PolicyPaymentAtRiskNotification::hidesClientFrom($notifiable ?? null, $data);
 @endphp
 
 @section('title', 'Apólices em Risco')

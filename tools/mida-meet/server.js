@@ -6,9 +6,18 @@ import { config, assertConfig } from './lib/config.js';
 import * as store from './lib/store.js';
 import { createWorker } from './lib/app.js';
 import { kbSize, reloadKb } from './lib/kb.js';
+import { defaultDeps } from './lib/meeting.js';
+import { platformAuthority, platformAuthorityConfigured } from './lib/platform-authority.js';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 
+export async function startWorker(deps) {
 assertConfig();
-const worker = createWorker();
+// Capture authority (André 29/10): the platform's organiser declaration, asked per meeting
+// (lib/platform-authority.js). An injected authority (local pilot, tests) is never replaced.
+if (!deps?.verifyCaptureAuthority && platformAuthorityConfigured()) deps = platformAuthority(deps || defaultDeps());
+const worker = createWorker(deps ? { deps } : {});
+deps?.attachWorker?.(worker);
 
 // IMAP auto-join (prototype feature), off unless MIDA_MEET_INVITES=1. In P3 invites create the meeting
 // through the platform API instead of launching a bot here.
@@ -22,7 +31,7 @@ if (config.invites) {
     }
 }
 
-const port = await worker.listen(config.port);
+const port = await worker.listen(config.port, process.env.MIDA_MEET_LISTEN_HOST);
 console.log(`mida-meet worker listening on ${port}; ${worker.meetings.size} meetings; kb ${kbSize()} chunks; legacy admin ${config.legacyAdmin ? 'on' : 'off'}; invites ${config.invites ? 'on' : 'off'}`);
 
 // Knowledge base: copy a new DATA_DIR/kb.json in place, then `kill -HUP <pid>` (or POST /api/kb/reload).
@@ -37,3 +46,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
         setTimeout(() => process.exit(0), 5000).unref();
     });
 }
+return worker;
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await startWorker();

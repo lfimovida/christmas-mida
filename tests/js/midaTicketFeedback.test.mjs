@@ -1,0 +1,119 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { bundleDir } from './bundleDir.mjs';
+import { act, render } from './reactHarness.mjs';
+
+async function load() {
+    const root = fileURLToPath(new URL('../..', import.meta.url));
+    const outfile = join(bundleDir('mida-ticket-feedback-'), 'bundle.mjs');
+    const stubs = new Map([
+        ['@inertiajs/react', `import React from 'react'; export const Head = () => null; export const Link = ({children, ...p}) => <a {...p}>{children}</a>; export const router = { reload: (p) => globalThis.__ticketReloads.push(p) }; export function useForm(data) { return { data, errors: {}, processing: false, transform(fn) { this.payload = fn(); }, post(url, options) { globalThis.__ticketFeedback.push({url, data: this.payload, options}); } }; }`],
+        ['@/Layouts/AuthenticatedLayout', `export default ({children}) => <main>{children}</main>;`],
+        ['@/Components/InputError', `export default ({message}) => message ? <p>{message}</p> : null;`],
+        ['@/Components/PrimaryButton', `export default (p) => <button {...p}>{p.children}</button>;`],
+        ['@/Components/Tickets/TicketStatusBadge', `export default () => null;`],
+        ['@/Components/Tickets/MidaTicketSuggestion', `export default () => null;`],
+        ['@/Components/toast', `export const toastFlash = () => {};`],
+        ['@/lib/tickets', `export const formatTicketDate = () => ''; export const formatTicketFileSize = () => '';`],
+    ]);
+    await build({ entryPoints: [join(root, 'resources/js/Pages/Tickets/Show.jsx')], outfile, bundle: true, format: 'esm', platform: 'node', jsx: 'automatic', external: ['react', 'react-dom/server', 'react/jsx-runtime'], logLevel: 'silent', plugins: [{ name: 'ticket-show-stubs', setup(b) {
+        b.onResolve({ filter: /.*/ }, ({ path }) => stubs.has(path) ? { path, namespace: 'stub' } : undefined);
+        b.onLoad({ filter: /.*/, namespace: 'stub' }, ({ path }) => ({ contents: stubs.get(path), loader: 'jsx' }));
+    } }] });
+    return (await import(pathToFileURL(outfile).href)).default;
+}
+
+const props = { auth: { user: { id: 1 } }, ticket: { id: 15, status: 'aberto', reference: 'TK-15', is_own: true }, comments: [{ id: 2, is_mida: true, body: 'Clique em Guardar.', can_feedback: true }] };
+function nodes(tree, type) {
+    return (tree.children || []).flatMap(child => [...(child.type === type ? [child] : []), ...nodes(child, type)]);
+}
+
+test('author gets two feedback choices; history remains after human handoff', async () => {
+    const Show = await load();
+    globalThis.route = (name, id) => `/tickets/${id}/${name}`;
+    const html = renderToStaticMarkup(React.createElement(Show, props));
+    assert.match(html, /Resolveu/);
+    assert.match(html, /Não resolveu/);
+    const done = renderToStaticMarkup(React.createElement(Show, { ...props, comments: [{ ...props.comments[0], can_feedback: false, feedback: 'unresolved' }] }));
+    assert.match(done, /Clique em Guardar/);
+    assert.match(done, /equipa de suporte vai continuar/);
+    assert.doesNotMatch(done, />Resolveu<|>Não resolveu</);
+});
+
+test('same-tick feedback clicks submit only once with the original comment id', async () => {
+    const Show = await load();
+    globalThis.__ticketFeedback = [];
+    const tree = render(React.createElement(Show, props));
+    const choices = nodes(tree, 'button').filter(n => n.props.type === 'button');
+    act(() => { choices[1].props.onClick(); choices[0].props.onClick(); });
+    assert.equal(globalThis.__ticketFeedback.length, 1);
+    assert.deepEqual(globalThis.__ticketFeedback[0].data, { comment_id: 2, feedback: 'unresolved' });
+});
+
+test('polls queued analysis only and leaves reply editor out of partial reload', async () => {
+    const Show = await load();
+    const set = globalThis.setInterval;
+    const clear = globalThis.clearInterval;
+    const timers = [];
+    globalThis.__ticketReloads = [];
+    globalThis.setInterval = (fn, delay) => { timers.push({ fn, delay }); return 1; };
+    globalThis.clearInterval = () => {};
+    try {
+        render(React.createElement(Show, { ...props, midaPending: false }));
+        assert.equal(timers.length, 0);
+        render(React.createElement(Show, { ...props, midaPending: true }));
+        assert.equal(timers.length, 1);
+        assert.equal(timers[0].delay, 5000);
+        timers[0].fn();
+        assert.deepEqual(globalThis.__ticketReloads[0].only, ['ticket', 'comments', 'midaAutomation', 'midaPending']);
+    } finally {
+        globalThis.setInterval = set;
+        globalThis.clearInterval = clear;
+    }
+});
+
+test('renders Markdown in automatic and human replies without changing identity or sources', async () => {
+    const Show = await load();
+    const automatic = { ...props.comments[0], body: 'Abra **Processos de Crédito** e consulte *a etapa*.', sources: [{ title: 'Processos de Crédito', url: '/manual/processos-de-credito' }] };
+    const human = { id: 3, is_mida: false, author_name: 'Duarte', body: 'Confirme **os documentos**.' };
+    const html = renderToStaticMarkup(React.createElement(Show, { ...props, comments: [automatic, human] }));
+    assert.match(html, /<strong>Processos de Crédito<\/strong>/);
+    assert.match(html, /<em>a etapa<\/em>/);
+    assert.match(html, /<strong>os documentos<\/strong>/);
+    assert.doesNotMatch(html, /\*\*Processos de Crédito\*\*/);
+    assert.match(html, />MIDA<\/span>/);
+    assert.match(html, />Duarte<\/span>/);
+    assert.equal((html.match(/Assistência automática MIDA/g) || []).length, 1);
+    assert.match(html, /Fontes consultadas:/);
+    assert.match(html, /href="\/manual\/processos-de-credito"/);
+    assert.equal(automatic.body, 'Abra **Processos de Crédito** e consulte *a etapa*.');
+});
+
+test('preserves paragraphs, line breaks, lists and legacy plain messages', async () => {
+    const Show = await load();
+    const body = 'Primeira linha\nSegunda linha\n\nOutro parágrafo  \nQuebra explícita\n\n- Um\n- Dois\n\n1. Primeiro\n2. Segundo';
+    const html = renderToStaticMarkup(React.createElement(Show, { ...props, comments: [{ ...props.comments[0], body }] }));
+    assert.match(html, /whitespace-pre-wrap[^>]*>Primeira linha\nSegunda linha<\/p>/);
+    assert.match(html, /Outro parágrafo<br\s*\/?>\nQuebra explícita/);
+    assert.match(html, /<ul class="list-disc[^>]*>\n<li>Um<\/li>\n<li>Dois<\/li>/);
+    assert.match(html, /<ol class="list-decimal[^>]*>\n<li>Primeiro<\/li>/);
+    const plain = 'Mensagem antiga, sem formatação.\nLinha seguinte.';
+    const legacy = renderToStaticMarkup(React.createElement(Show, { ...props, comments: [{ id: 3, is_mida: false, author_name: 'Duarte', body: plain }] }));
+    assert.ok(legacy.includes(plain));
+});
+
+test('allows safe links and renders code as text while blocking active HTML and unsafe URLs', async () => {
+    const Show = await load();
+    const body = '[manual](/manual/documentos) [site](https://example.test/help) [section](#resposta) [js](javascript:alert%281%29) [data](data:text/html,evil) [vb](vbscript:evil) [protocol](//evil.test)\n\n![tracking](https://evil.test/pixel)\n\n<script>alert(1)</script>\n<iframe src="https://evil.test"></iframe>\n<img src=x onerror=alert(1)>\n<svg onload=alert(1)></svg>\n\n```js\nalert("literal");\n```';
+    const html = renderToStaticMarkup(React.createElement(Show, { ...props, comments: [{ ...props.comments[0], body }] }));
+    assert.match(html, /href="\/manual\/documentos"/);
+    assert.match(html, /href="https:\/\/example\.test\/help"[^>]*target="_blank"[^>]*rel="noopener noreferrer"/);
+    assert.match(html, /href="#resposta"/);
+    assert.doesNotMatch(html, /<(?:script|iframe|img|svg)\b|href="(?:javascript:|data:|vbscript:|\/\/)|\son(?:error|load)=/i);
+    assert.match(html, /<code class="language-js">alert\(&quot;literal&quot;\);/);
+});

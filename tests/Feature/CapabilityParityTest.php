@@ -25,11 +25,14 @@ use App\Http\Middleware\NewsManagementAccess;
 use App\Http\Middleware\RequiredDocumentsSettingsAccess;
 use App\Http\Middleware\RoleMiddleware;
 use App\Http\Middleware\StaffManagementAccess;
+use App\Models\GeneralSetting;
 use App\Models\Lead;
 use App\Models\RealEstateProcess;
 use App\Models\Role;
 use App\Models\SupportTicket;
 use App\Models\User;
+use App\Policies\MidaMeetingFinancePolicy;
+use App\Policies\MidaMeetingPolicy;
 use App\Services\Commissions\GenericCommissionMethods;
 use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
@@ -38,6 +41,7 @@ use App\Support\Capabilities\RouteCapabilities;
 use App\Support\HomepageNavigationAccess;
 use App\Support\IdentityDocumentAccess;
 use App\Support\MidaAccess;
+use App\Support\MidaMeetingAccess;
 use App\Support\OrganogramaAccess;
 use App\Support\ProcessEmailAccess;
 use App\Support\ProcessManagementAccess;
@@ -49,13 +53,13 @@ use Database\Seeders\RolesSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Gate;
-use Inertia\Testing\AssertableInertia;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Route;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route as RouteFacade;
 use Illuminate\Support\Str;
+use Inertia\Testing\AssertableInertia;
 use Spatie\Permission\Models\Permission;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Tests\TestCase;
@@ -120,6 +124,13 @@ class CapabilityParityTest extends TestCase
         'paymentsInternal' => 'pagamentos.internos',
         'paymentsConsultant' => 'pagamentos.consultores',
         'processEmail' => 'email_processos.usar',
+        'midaMeetings' => 'mida.reunioes',
+        'midaMeetingFinance' => 'mida.reunioes_financeiro',
+        // LF-1161: o formando, ou quem foi convertido e tem contrato assinado
+        // (users.academy_contract_id, qualquer cargo). A parte por PAPEL é o
+        // formando = academia.formando; a do convertido não é de papel e os
+        // utilizadores deste teste não têm contrato.
+        'myContract' => 'academia.formando',
     ];
 
     /** permissions.js => capacidade (isCEO é identidade do papel, não capacidade). */
@@ -202,9 +213,46 @@ class CapabilityParityTest extends TestCase
     public function test_the_literals_that_run_overrides_equal_the_code_defaults(): void
     {
         $this->assertEqualsCanonicalizing(MidaAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['mida.usar']);
+        $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], CapabilitiesSeeder::GRANTS['mida.reunioes']);
+        $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], CapabilitiesSeeder::GRANTS['mida.reunioes_financeiro']);
+        $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], MidaMeetingAccess::roles());
+        $this->assertEqualsCanonicalizing(ProcessEmailAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['email_processos.usar']);
+        GeneralSetting::updateOrCreate(['key' => MidaMeetingAccess::SETTING_KEY], ['value' => json_encode(['Consultant']), 'type' => 'json']);
+        $this->assertSame(['Consultant'], MidaMeetingAccess::roles());
 
         foreach (CapabilitiesSeeder::ATTRIBUTES as $role => $attributes) {
             $this->assertSame(VisibilityScope::DEFAULTS[$role] ?? null, $attributes['visibility_scope'], "{$role}.visibility_scope");
+        }
+    }
+
+    public function test_meeting_capability_copies_follow_existing_role_settings_and_policies(): void
+    {
+        foreach ($this->users as $user) {
+            $this->assertSame(app(MidaMeetingPolicy::class)->viewAny($user)->allowed(), $this->capabilityAnswer($user, 'mida.reunioes'));
+            $this->assertSame(app(MidaMeetingFinancePolicy::class)->viewAny($user)->allowed(), $this->capabilityAnswer($user, 'mida.reunioes_financeiro'));
+        }
+        GeneralSetting::updateOrCreate(['key' => MidaMeetingAccess::SETTING_KEY], ['value' => json_encode(['Consultant']), 'type' => 'json']);
+        $this->seed(CapabilitiesSeeder::class);
+        foreach ($this->users as $role => $user) {
+            $this->assertSame($role === 'Consultant', $this->capabilityAnswer($user->fresh(), 'mida.reunioes'));
+            $this->assertSame($role === 'Consultant', app(MidaMeetingPolicy::class)->viewAny($user)->allowed());
+        }
+    }
+
+    /**
+     * LF-100454: quem vê a caixa de email é a definição «Quem vê a caixa de
+     * email» (por omissão CEO e SuperAdmin). A capacidade é uma cópia dela,
+     * como a mida.reunioes: gravar a definição e correr o seeder muda as duas.
+     */
+    public function test_process_email_capability_copies_the_mailbox_setting(): void
+    {
+        GeneralSetting::updateOrCreate(['key' => ProcessEmailAccess::SETTING_KEY], ['value' => json_encode(['CreditTeamManager', 'CreditManager']), 'type' => 'json']);
+        $this->seed(CapabilitiesSeeder::class);
+
+        foreach ($this->users as $role => $user) {
+            $user = $user->fresh();
+            $this->assertSame(in_array($role, ['CreditTeamManager', 'CreditManager'], true), ProcessEmailAccess::canUseMailbox($user), "{$role} hoje");
+            $this->assertSame(ProcessEmailAccess::canUseMailbox($user), $this->capabilityAnswer($user, 'email_processos.usar'), $role);
         }
     }
 
@@ -218,6 +266,7 @@ class CapabilityParityTest extends TestCase
     {
         $patterns = [
             '/[\'"]mida\.usar[\'"]/',
+            '/[\'"]email_processos\.usar[\'"]/',
             '/->visibility_scope\b/',
             '/roles\.visibility_scope/',
             '/(pluck|value|where|whereIn|select|orderBy|get|getAttribute|getRawOriginal|only)\(\s*[\'"]visibility_scope[\'"]/',
@@ -738,6 +787,8 @@ class CapabilityParityTest extends TestCase
             'academia.formador' => $any(AcademyTraineeFormacaoController::REPLY_ROLES),
             'mida.usar' => fn (User $u) => MidaAccess::allowsUser($u),
             'mida.modo_deus' => $any(MidaAccess::GOD_MODE_ROLES),
+            'mida.reunioes' => fn (User $u) => app(MidaMeetingPolicy::class)->viewAny($u)->allowed(),
+            'mida.reunioes_financeiro' => fn (User $u) => app(MidaMeetingFinancePolicy::class)->viewAny($u)->allowed(),
         ];
     }
 

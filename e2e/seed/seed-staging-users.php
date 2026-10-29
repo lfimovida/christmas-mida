@@ -40,11 +40,21 @@ function refuse(string $why): never
 }
 
 // ---- Guardas: só stagings. -------------------------------------------------
+// APP_URL tal como o contentor o tem (config pode vir em cache); sem ele, recusa.
+$envUrl = trim((string) getenv('APP_URL'));
 $appUrl = (string) config('app.url');
+if ($envUrl === '' && $appUrl === '') {
+    refuse('APP_URL ilegível (falha fechada)');
+}
 $appEnv = (string) config('app.env');
 $resource = (string) getenv('COOLIFY_RESOURCE_UUID');
 $dbName = (string) config('database.connections.' . config('database.default') . '.database');
 
+foreach ([$envUrl, $appUrl] as $u) {
+    if ($u !== '' && stripos($u, 'lf.outsmartis.dev') !== false) {
+        refuse("APP_URL {$u} é o DEV (lf.outsmartis.dev)");
+    }
+}
 if (preg_match('~//(lf\.outsmartis\.dev|([a-z0-9-]+\.)?lfimovida\.pt)\b~i', $appUrl)) {
     refuse("APP_URL {$appUrl} é DEV ou produção");
 }
@@ -54,8 +64,9 @@ if (! preg_match('~//lf-staging-[a-z0-9-]+\.outsmartis\.dev\b~i', $appUrl)) {
 if ($appEnv === 'production') {
     refuse('APP_ENV=production');
 }
-if ($resource === 'bbo06wn4h3qix4r3qj5crp20') {
-    refuse('este contentor é o DEV (bbo06wn4h3qix4r3qj5crp20)');
+// O DEV mudou de Coolify a 26/10 (uuid novo): a lista tem os dois; o domínio acima é a guarda real.
+if (in_array($resource, ['bbo06wn4h3qix4r3qj5crp20', 'r9n59otj4oqyb8zhosmunqpb'], true)) {
+    refuse("este contentor é o DEV ({$resource})");
 }
 
 $password = (string) getenv('E2E_SEED_PASSWORD');

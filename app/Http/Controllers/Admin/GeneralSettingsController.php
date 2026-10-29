@@ -9,7 +9,9 @@ use App\Support\MidaMeetingAccess;
 use App\Support\ProcessEmailAccess;
 use App\Support\VisibilityScope;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 
 class GeneralSettingsController extends Controller
@@ -32,7 +34,8 @@ class GeneralSettingsController extends Controller
     {
         $this->checkAccess();
 
-        $settings = GeneralSetting::all()->mapWithKeys(function ($setting) {
+        $rows = GeneralSetting::all()->keyBy('key');
+        $settings = $rows->mapWithKeys(function ($setting) {
             return [$setting->key => [
                 'value' => $this->castValue($setting->value, $setting->type),
                 'type' => $setting->type,
@@ -42,6 +45,7 @@ class GeneralSettingsController extends Controller
 
         return Inertia::render('Admin/GeneralSettings', [
             'settings' => $settings,
+            'vhEuriborVersion' => GeneralSetting::vhEuriborVersion($rows->get('vh_default_euribor')),
             // Catalogue for the Mida voice picker: value => label + the emotions it accepts.
             'midaVoices' => config('services.mida.speech.voices', []),
             // Cargos da plataforma para o seletor «Quem vê a Mida». Lidos da BD
@@ -88,7 +92,8 @@ class GeneralSettingsController extends Controller
         $validated = $request->validate([
             'cc_upload_mandatory' => 'required|boolean',
             'cc_upload_mandatory_funding' => 'required|boolean',
-            'vh_default_euribor' => 'nullable|numeric|min:0|max:5',
+            'vh_default_euribor' => GeneralSetting::VH_EURIBOR_RULE,
+            'vh_euribor_version' => 'nullable|string|size:64',
             // LF-1145 — covers of the map's life-insurance quote.
             'life_quote_itp60' => 'required|boolean',
             'life_quote_doencas_graves' => 'required|boolean',
@@ -114,6 +119,21 @@ class GeneralSettingsController extends Controller
             'visibility_scope' => 'nullable|array',
             'visibility_scope.*' => ['string', Rule::in(array_keys(VisibilityScope::VALUES))],
         ]);
+
+        // Check before any other form writes: a cached form must not undo an
+        // external approval or another editor's housing Euribor change.
+        if (isset($validated['vh_default_euribor'])) {
+            DB::transaction(function () use ($validated) {
+                $row = GeneralSetting::where('key', 'vh_default_euribor')->lockForUpdate()->firstOrFail();
+                $version = $validated['vh_euribor_version'] ?? null;
+                if (! is_string($version) || ! hash_equals(GeneralSetting::vhEuriborVersion($row), $version)) {
+                    throw ValidationException::withMessages([
+                        'vh_default_euribor' => 'A Euribor de Vida Habitação foi alterada ou o formulário está desatualizado. Recarregue a página e reveja a alteração. Nada foi guardado.',
+                    ]);
+                }
+                GeneralSetting::setValue('vh_default_euribor', (string) $validated['vh_default_euribor']);
+            });
+        }
 
         // Âmbito de visibilidade por cargo: só os cargos que a definição
         // governa são gravados (uma chave inventada no pedido é ignorada), e o
@@ -201,10 +221,6 @@ class GeneralSettingsController extends Controller
 
         GeneralSetting::setValue('cc_upload_mandatory', $validated['cc_upload_mandatory']);
         GeneralSetting::setValue('cc_upload_mandatory_funding', $validated['cc_upload_mandatory_funding']);
-
-        if (isset($validated['vh_default_euribor'])) {
-            GeneralSetting::setValue('vh_default_euribor', (string) $validated['vh_default_euribor']);
-        }
 
         foreach (['life_quote_itp60', 'life_quote_doencas_graves', 'life_quote_update_capital'] as $lifeKey) {
             GeneralSetting::setValue($lifeKey, (bool) $validated[$lifeKey]);

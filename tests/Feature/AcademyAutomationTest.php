@@ -735,7 +735,8 @@ class AcademyAutomationTest extends TestCase
             'attendances' => [['trainee_id' => $trainee->id, 'status' => 'present']],
         ]);
 
-        $this->assertDatabaseMissing('academy_class_enrollments', ['class_id' => $class2->id, 'trainee_id' => $trainee->id]);
+        // LF-100440 — a inscrição desfeita fica «dropped», não é apagada.
+        $this->assertDatabaseHas('academy_class_enrollments', ['class_id' => $class2->id, 'trainee_id' => $trainee->id, 'status' => 'dropped']);
         $attendance = AcademyScheduleAttendance::where('session_id', $session->id)->first();
         $this->assertNull($attendance->advanced_at);
         $this->assertNull($attendance->advanced_to_schedule_id);

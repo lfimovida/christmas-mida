@@ -192,6 +192,167 @@ class MarketingConsent extends Model
             ->first();
     }
 
+    /**
+     * LF-100569 — the row that decides an address's state in the Lead Centre:
+     * the most recent active row (confirmed, not withdrawn) if there is one,
+     * otherwise the most recent answer. Mirrors hasActiveConsent(): a newer
+     * opt-in still awaiting confirmation, or a newer «no» on another form, does
+     * not undo a confirmed consent — only a withdrawal does, and withdrawAll()
+     * stamps every row of the address.
+     */
+    public static function decidingFor(string $email): ?self
+    {
+        $email = Str::lower(trim($email));
+
+        return $email === '' ? null : static::decidingForEmails([$email])->get($email);
+    }
+
+    /**
+     * LF-100569 — whether $row replaces $current as the deciding row, reading
+     * rows by ascending id: an active row is never replaced by a newer
+     * inactive one. With $email, only an active row OF THAT ADDRESS has that
+     * priority: a withdrawal stamps only the rows of the address that
+     * withdrew, so another address's active row must not outrank it.
+     */
+    private static function decidesOver(?self $current, self $row, ?string $email = null): bool
+    {
+        $wins = fn (self $r) => $r->isActive() && ($email === null || $r->email === $email);
+
+        return $current === null || $wins($row) || ! $wins($current);
+    }
+
+    /**
+     * LF-1402 — a linha que decide cada email, de uma só vez (o critério do
+     * decidingFor(), sem uma consulta por lead). Chave: o email em minúsculas.
+     *
+     * @param  iterable<string|null>  $emails
+     * @return \Illuminate\Support\Collection<string, self>
+     */
+    public static function decidingForEmails(iterable $emails): \Illuminate\Support\Collection
+    {
+        $emails = collect($emails)
+            ->map(fn ($e) => Str::lower(trim((string) $e)))
+            ->filter(fn ($e) => $e !== '')
+            ->unique()
+            ->values();
+
+        if ($emails->isEmpty()) {
+            return collect();
+        }
+
+        return $emails->chunk(500)->flatMap(function ($chunk) {
+            $latestIds = static::query()
+                ->whereIn('email', $chunk->all())
+                ->groupBy('email')
+                ->selectRaw('MAX(id) as id');
+            $latestActiveIds = static::query()
+                ->whereIn('email', $chunk->all())
+                ->active()
+                ->groupBy('email')
+                ->selectRaw('MAX(id) as id');
+
+            $deciding = collect();
+            static::query()
+                ->whereIn('id', $latestIds)
+                ->orWhereIn('id', $latestActiveIds)
+                ->orderBy('id')
+                ->get()
+                ->each(function (self $row) use ($deciding) {
+                    if (self::decidesOver($deciding->get($row->email), $row)) {
+                        $deciding->put($row->email, $row);
+                    }
+                });
+
+            return $deciding->values();
+        })->keyBy('email');
+    }
+
+    /**
+     * LF-1402 — a linha que decide cada lead, lida só entre as linhas LIGADAS
+     * à lead (não ao email): as que a própria lead gerou — a lead em si
+     * (financiamento, simulador de crédito), as suas simulações, a sua
+     * LeadCreditSimulation, e o consentimento RGPD do processo dessa lead.
+     * Uma linha de outro formulário com o mesmo email (ex.: recrutamento)
+     * nunca conta: um email plantado numa lead não pode revelar o que essa
+     * pessoa fez noutro sítio. LF-100569: the decidingFor() rule, where only
+     * an active row of the lead's own address outranks a newer row (the second
+     * holder's RGPD row, or a row recorded before the lead's email was edited,
+     * is another address, and a withdrawal only stamps the rows of the address
+     * that withdrew).
+     *
+     * @param  \Illuminate\Support\Collection<int, Lead>  $leads
+     * @return \Illuminate\Support\Collection<int, self>  chave: id da lead
+     */
+    public static function decidingLinkedToLeads(\Illuminate\Support\Collection $leads): \Illuminate\Support\Collection
+    {
+        if ($leads->isEmpty()) {
+            return collect();
+        }
+
+        $leadIds = $leads->pluck('id')->all();
+        // [morph class => [consentable id => [lead ids]]]
+        $owners = [(new Lead)->getMorphClass() => collect($leadIds)->mapWithKeys(fn ($id) => [$id => [$id]])->all()];
+
+        $byLeadColumn = [Simulation::class, LeadCreditSimulation::class];
+        foreach ($byLeadColumn as $class) {
+            $owners[(new $class)->getMorphClass()] = $class::query()
+                ->whereIn('lead_id', $leadIds)
+                ->get(['id', 'lead_id'])
+                ->groupBy('id')
+                ->map(fn ($rows) => $rows->pluck('lead_id')->all())
+                ->all();
+        }
+
+        $leadsByProposal = $leads->filter(fn ($l) => $l->proposal_id)->groupBy('proposal_id')->map(fn ($ls) => $ls->pluck('id')->all());
+        $owners[(new ProposalRgpdConsent)->getMorphClass()] = $leadsByProposal->isEmpty() ? [] : ProposalRgpdConsent::query()
+            ->whereIn('proposal_id', $leadsByProposal->keys()->all())
+            ->get(['id', 'proposal_id'])
+            ->mapWithKeys(fn ($c) => [$c->id => $leadsByProposal[$c->proposal_id] ?? []])
+            ->all();
+
+        $rows = static::query()
+            ->where(function ($q) use ($owners) {
+                foreach ($owners as $type => $ids) {
+                    if ($ids !== []) {
+                        $q->orWhere(fn ($w) => $w->where('consentable_type', $type)->whereIn('consentable_id', array_keys($ids)));
+                    }
+                }
+            })
+            ->orderBy('id')
+            ->get();
+
+        $emails = $leads->mapWithKeys(fn ($l) => [$l->id => Str::lower(trim((string) $l->email))]);
+        $deciding = collect();
+        foreach ($rows as $row) {
+            foreach ($owners[$row->consentable_type][$row->consentable_id] ?? [] as $leadId) {
+                // By ascending id: the most recent row, unless an active row of the lead's address came before it.
+                if (self::decidesOver($deciding->get($leadId), $row, $emails[$leadId])) {
+                    $deciding->put($leadId, $row);
+                }
+            }
+        }
+
+        return $deciding;
+    }
+
+    /**
+     * LF-1402 — o estado desta linha no vocabulário do Centro de Leads
+     * (Lead::marketingState / Lead::marketingStateLabel). A ordem dos testes
+     * é a do marketingState(): uma recusa nunca passa a «Retirado».
+     */
+    public function leadCentreState(): string
+    {
+        if (! $this->consented) {
+            return 'declined';
+        }
+
+        if ($this->withdrawn_at !== null) {
+            return 'withdrawn';
+        }
+
+        return $this->confirmed_at !== null ? 'confirmed' : 'pending';
+    }
+
     // -----------------------------------------------------------------------
     // Package FF — double opt-in, withdrawal, and the read side that decides
     // whether an address may be marketed to. This is the gate the first send

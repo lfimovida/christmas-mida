@@ -160,18 +160,41 @@ class AtRiskCoordinatorClientIdentityTest extends TestCase
     }
 
     /**
-     * Lida da constante, não copiada: um papel acrescentado a NEVER_ROLES ganha
-     * aqui um caso sozinho, e o caso só passa se a lista de risco, a pesquisa e
-     * a Mida lhe tirarem o cliente — é a prova de que há UMA lista.
+     * LF-100353 — os casos de «esconde o cliente» têm de ser sobre uma apólice
+     * ALHEIA: desde a decisão do André (20/10, opção a) o dono vê o seu cliente
+     * seja qual for o cargo. Norte e Sul não têm equipa em getTeamMembers, por
+     * isso a única linha que lhes chega à lista é a própria (withRowInScope
+     * torna-os donos) — os casos deles vivem em AtRiskOwnerSeesOwnClientTest,
+     * que testa a apólice alheia ao nível da função partilhada e do sino
+     * (lido de NEVER_ROLES: um papel novo na lista ganha lá o seu caso).
      */
-    public static function neverRoles(): array
+    private const NEVER_ROLES_WITH_TEAM = ['Coordinator', 'NationalCoordinator'];
+
+    public static function neverRolesWithTeam(): array
     {
         $cases = [];
-        foreach (ClientContactVisibility::NEVER_ROLES as $role) {
+        foreach (array_intersect(ClientContactVisibility::NEVER_ROLES, self::NEVER_ROLES_WITH_TEAM) as $role) {
             $cases[$role] = [$role];
         }
 
         return $cases;
+    }
+
+    /** Âncora do recorte acima: Norte e Sul só chegam à própria carteira. */
+    public function test_norte_e_sul_so_veem_a_propria_carteira(): void
+    {
+        foreach (array_diff(ClientContactVisibility::NEVER_ROLES, self::NEVER_ROLES_WITH_TEAM) as $role) {
+            $viewer = $this->user($role);
+            $this->consultant->forceFill(['supervisor_id' => $viewer->id])->save();
+            [$scope] = AtRiskPolicyService::scopeFor($viewer->fresh());
+            $this->assertSame([$viewer->id], $scope, $role);
+        }
+        foreach (self::NEVER_ROLES_WITH_TEAM as $role) {
+            $viewer = $this->user($role);
+            $this->consultant->forceFill(['supervisor_id' => $viewer->id])->save();
+            [$scope] = AtRiskPolicyService::scopeFor($viewer->fresh());
+            $this->assertContains($this->consultant->id, $scope, $role);
+        }
     }
 
     public function test_a_lista_de_quem_nunca_ve_o_cliente_tem_os_quatro_coordenadores(): void
@@ -194,7 +217,7 @@ class AtRiskCoordinatorClientIdentityTest extends TestCase
         }
     }
 
-    /** @dataProvider neverRoles */
+    /** @dataProvider neverRolesWithTeam */
     public function test_coordenador_nao_recebe_nome_nif_nem_contacto_do_tomador(string $role): void
     {
         [$props, $row] = $this->atRisk($this->coordinator($role));
@@ -209,7 +232,7 @@ class AtRiskCoordinatorClientIdentityTest extends TestCase
         $this->assertTrue($props['clientDataHidden']);
     }
 
-    /** @dataProvider neverRoles */
+    /** @dataProvider neverRolesWithTeam */
     public function test_coordenador_nao_confirma_um_cliente_pesquisando_pelo_nif_ou_nome(string $role): void
     {
         $coordinator = $this->coordinator($role);
@@ -299,7 +322,7 @@ class AtRiskCoordinatorClientIdentityTest extends TestCase
      * A regra do repo: a Mida segue o que a plataforma oferece. A página já não
      * dá o tomador a um Coordenador; as ferramentas de risco também não.
      *
-     * @dataProvider neverRoles
+     * @dataProvider neverRolesWithTeam
      */
     public function test_mida_nao_da_o_tomador_a_quem_nao_ve_o_cliente(string $role): void
     {

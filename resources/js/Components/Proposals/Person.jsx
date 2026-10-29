@@ -18,6 +18,9 @@ import { fillFormWithTestData } from "@/Utils/testDataFiller";
 import { COUNTRIES } from "@/data/countries";
 import { detectEntityTypeFromNIF } from "@/Utils/entityType";
 
+// The wizard's step for each insured person (proposal.<ordinal>-insured-person).
+const INSURED_STEP_ORDINALS = { 1: "first", 2: "second", 3: "third", 4: "fourth" };
+
 const FIELDS_HIDDEN_FOR_COMPANY = [
     "identity_document_type",
     "citizen_card",
@@ -73,7 +76,11 @@ const Person = forwardRef(function Person({
                 ? ""
                 : stepData.resides_in_portugal,
         residence_country: stepData?.residence_country || "",
-        add_new_insured_person: null,
+        // LF-100561 — the stored answer, so returning to the step shows it;
+        // only while the question is shown (a hidden «Sim» would still be sent).
+        add_new_insured_person: allowMoreInsuredPersons && typeof stepData?.add_new_insured_person === "boolean"
+            ? stepData.add_new_insured_person
+            : null,
     });
 
     // Whether the user has manually picked the entity type. Once true, the NIF
@@ -682,10 +689,13 @@ const Person = forwardRef(function Person({
                             const response = await fetch(route('proposal.session-data'));
                             const sessionData = await response.json();
                             
-                            // Merge current form data with session data
-                            const stepKey = isPolicyHolder 
-                                ? 'proposal.policyholder' 
-                                : `proposal.${currentInsuredPerson === 1 ? 'first' : 'second'}-insured-person`;
+                            // Merge current form data with session data.
+                            // LF-100561 — every insured person keeps its own
+                            // step: a draft saved on the 3rd/4th was stored as
+                            // the 2nd, overwriting it.
+                            const stepKey = isPolicyHolder
+                                ? 'proposal.policyholder'
+                                : `proposal.${INSURED_STEP_ORDINALS[currentInsuredPerson]}-insured-person`;
                             
                             const proposalData = {
                                 steps: {

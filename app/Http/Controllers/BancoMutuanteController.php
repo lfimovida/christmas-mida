@@ -109,7 +109,9 @@ class BancoMutuanteController extends Controller
             $logoUrl = Storage::url($request->file('logo')->store('bancos', 'public'));
         }
 
-        DB::transaction(function () use ($banco, $data, $logoUrl) {
+        $previousName = (string) $banco->bank_name;
+
+        DB::transaction(function () use ($banco, $data, $logoUrl, $previousName) {
             $banco->update([
                 'bank_name' => $data['bank_name'],
                 'gestor_nome' => $data['gestor_nome'] ?? null,
@@ -132,10 +134,42 @@ class BancoMutuanteController extends Controller
                     'observacoes' => $row['observacoes'] ?? null,
                 ]);
             }
+
+            self::carryProcessRowsToNewName($previousName, $data['bank_name']);
         });
 
         return redirect()->route('bancos-mutuantes.index')
             ->with('success', 'Banco atualizado.');
+    }
+
+    /**
+     * LF-100133: the per-process rows still keyed by the bank's NAME follow a
+     * rename — the bank's reply / reminder opt-out (proposal_bank_responses) and
+     * the manager contact the GC set on that process (proposal_bank_managers).
+     * Left on the old name, a bank later created under that name would inherit
+     * them (the renamed bank, which already replied, is chased again), and the
+     * process's own manager email vanished from the send grid.
+     *
+     * A process that already holds a row under the new name keeps both: the
+     * (proposal_id, bank_name) pair is unique, and BankIdentity still reads the
+     * old row through the process's history.
+     */
+    private static function carryProcessRowsToNewName(string $from, string $to): void
+    {
+        // Same name up to case/spaces: the collation already matches it, and
+        // BankIdentity compares names normalised.
+        if (mb_strtolower(trim($from)) === mb_strtolower(trim($to))) {
+            return;
+        }
+
+        foreach (['proposal_bank_responses', 'proposal_bank_managers'] as $table) {
+            $taken = DB::table($table)->where('bank_name', $to)->pluck('proposal_id')->all();
+
+            DB::table($table)
+                ->where('bank_name', $from)
+                ->whereNotIn('proposal_id', $taken)
+                ->update(['bank_name' => $to, 'updated_at' => now()]);
+        }
     }
 
     /**
