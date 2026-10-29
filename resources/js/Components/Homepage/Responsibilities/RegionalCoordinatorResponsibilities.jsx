@@ -2,6 +2,7 @@ import ResponsibilityContainer from "../ResponsibilityContainer";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import SimulateCard from "../ResponsibilityCards/Simulate";
+import SimulationHistoryCard from "../ResponsibilityCards/SimulationHistory";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import DocumentsCard from "../ResponsibilityCards/Documents";
@@ -27,6 +28,7 @@ export default function RegionalCoordinatorResponsibilities({ user }) {
             <DashboardCard invertColors />
             <NationalRankingCard invertColors />
             <SimulateCard invertColors />
+            <SimulationHistoryCard invertColors />
             <ProcessManagementCard invertColors />
             <ReviewProposalsCard invertColors />
             <DocumentsCard invertColors />

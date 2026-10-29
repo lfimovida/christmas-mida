@@ -1,6 +1,7 @@
 import ResponsibilityContainer from "../../ResponsibilityContainer";
 import SimulateCard from "../../ResponsibilityCards/Simulate";
 import SimulationsCard from "../../ResponsibilityCards/Simulations";
+import SimulationHistoryCard from "../../ResponsibilityCards/SimulationHistory";
 import LeadCenterCard from "../../ResponsibilityCards/LeadCenter";
 import OrganizationalChartCard from "../../ResponsibilityCards/OrganizationalChart";
 import EmitProposalsCard from "../../ResponsibilityCards/EmitProposals";
@@ -47,6 +48,7 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
             <SimulateCard />
             <SimulationsCard />
             <LeadCenterCard />
+            <SimulationHistoryCard />
             {<OrganizationalChartCard />}
             <EmitProposalsCard />
             {/* LF-1398: lista de candidatos + adicionar para CEO, Diretor de
