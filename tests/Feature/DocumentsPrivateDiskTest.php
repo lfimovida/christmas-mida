@@ -295,27 +295,38 @@ class DocumentsPrivateDiskTest extends TestCase
     }
 
     /**
-     * Without a usable previous screen (no Referer, the failing URL itself, or
-     * another site) the user lands on the homepage, never in a redirect loop on
-     * the same download URL.
+     * Without a screen to go back to (no Referer: a new tab opened with
+     * rel=noreferrer or a typed URL; the failing URL itself; another site) the
+     * page is the sentence with a way home, never a redirect to some other URL:
+     * the session's previous URL can be another document's preview, and
+     * redirecting there would open the wrong file.
      */
-    public function test_without_a_usable_previous_screen_the_notice_lands_on_the_homepage(): void
+    public function test_without_a_previous_screen_the_sentence_page_offers_the_homepage(): void
     {
         Storage::fake('private');
         Storage::fake('public');
 
         $ceo = $this->makeUser('CEO');
+        $other = Document::create([
+            'name' => 'Outro', 'path' => 'documents/outro.pdf', 'size' => 8, 'is_public' => false,
+        ]);
+        Storage::disk('private')->put($other->path, '%PDF-1.4');
         $document = Document::create([
             'name' => 'Sem ficheiro', 'path' => 'documents/desaparecido.pdf', 'size' => 10, 'is_public' => false,
         ]);
         $url = route('documents.download', $document->id);
 
+        // The other document's preview is the last GET the session saw.
+        $this->actingAs($ceo)->withHeaders(['Sec-Fetch-Dest' => 'iframe'])->get(route('documents.view', $other->id))->assertOk();
+
         foreach ([[], ['Referer' => $url], ['Referer' => 'https://example.com/documentos']] as $headers) {
             $this->actingAs($ceo)
                 ->withHeaders(['Sec-Fetch-Dest' => 'document'] + $headers)
                 ->get($url)
-                ->assertRedirect(route('homepage'))
-                ->assertSessionHas('error', self::MISSING_FILE_NOTICE);
+                ->assertNotFound()
+                ->assertSee(self::MISSING_FILE_NOTICE)
+                ->assertSee(route('homepage'), false)
+                ->assertSessionMissing('error');
         }
     }
 
@@ -333,13 +344,16 @@ class DocumentsPrivateDiskTest extends TestCase
             'name' => 'Sem ficheiro', 'path' => 'documents/desaparecido.pdf', 'size' => 10, 'is_public' => false,
         ]);
 
-        foreach (['iframe', 'image'] as $dest) {
+        // No Sec-Fetch-Dest (a browser without fetch metadata) may be a preview
+        // too: it gets the sentence, never the app inside the frame.
+        foreach ([['Sec-Fetch-Dest' => 'iframe'], ['Sec-Fetch-Dest' => 'image'], []] as $headers) {
             $response = $this->actingAs($ceo)
-                ->withHeaders(['Sec-Fetch-Dest' => $dest, 'Referer' => route('documents')])
+                ->withHeaders($headers + ['Referer' => route('documents')])
                 ->get(route('documents.view', $document->id));
 
             $response->assertNotFound()->assertSee(self::MISSING_FILE_NOTICE);
             $this->assertStringNotContainsString('Página não encontrada', $response->getContent());
+            $this->assertStringNotContainsString('Voltar à página inicial', $response->getContent());
         }
     }
 

@@ -919,40 +919,45 @@ class DocumentsController extends Controller
     }
 
     /**
-     * Answer a file that cannot be served where the user asked for it. These
-     * routes are plain links, so a click is a page navigation: back to the
-     * screen it came from with the notice as a flash toast. A preview (iframe,
-     * image) would render that redirect, the whole app, inside the frame, so it
-     * gets the sentence itself with the error status. Without a usable previous
-     * screen (none, this same URL, another site) the notice lands on the
-     * homepage instead of looping on the failing URL.
+     * Answer a file that cannot be served where the user asked for it. A click
+     * on one of these plain links is a page navigation whose Referer is the
+     * screen holding the link: back there with the notice as a flash toast.
+     * Everything else gets the sentence itself with the error status: a preview
+     * (iframe, image) would render a redirect, the whole app, inside the frame;
+     * a browser that sends no Sec-Fetch-Dest may be such a preview; and with no
+     * Referer (a new tab opened with rel=noreferrer, a typed URL) there is no
+     * screen to go back to. The session's previous URL is deliberately not a
+     * fallback: it can be another document's preview or download.
      */
     private function fileUnavailable(string $message, int $status)
     {
         $request = request();
-        $destination = $request->header('Sec-Fetch-Dest');
+        $isPage = $request->header('Sec-Fetch-Dest') === 'document';
+        $referer = $request->headers->get('referer');
 
-        if ($destination !== null && $destination !== 'document') {
-            return response(
-                '<!DOCTYPE html><html lang="pt"><head><meta charset="utf-8"></head>'
-                    . '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;'
-                    . 'padding:1rem;box-sizing:border-box;font-family:system-ui,sans-serif;color:#525252;text-align:center">'
-                    . e($message) . '</body></html>',
-                $status,
-                [
-                    'Content-Type' => 'text/html; charset=UTF-8',
-                    'X-Content-Type-Options' => 'nosniff',
-                    'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
-                ]
-            );
+        if ($isPage && $referer
+            && $referer !== $request->fullUrl()
+            && parse_url($referer, PHP_URL_HOST) === $request->getHost()) {
+            return redirect()->to($referer)->with('error', $message);
         }
 
-        $previous = $request->headers->get('referer') ?: $request->session()->previousUrl();
-        $usable = $previous
-            && $previous !== $request->fullUrl()
-            && parse_url($previous, PHP_URL_HOST) === $request->getHost();
+        $homeLink = $isPage
+            ? '<p style="margin:1rem 0 0"><a href="' . e(route('homepage')) . '" style="color:#262626">Voltar à página inicial</a></p>'
+            : '';
 
-        return redirect()->to($usable ? $previous : route('homepage'))->with('error', $message);
+        return response(
+            '<!DOCTYPE html><html lang="pt"><head><meta charset="utf-8">'
+                . '<meta name="viewport" content="width=device-width, initial-scale=1"></head>'
+                . '<body style="margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;'
+                . 'padding:1rem;box-sizing:border-box;font-family:system-ui,sans-serif;color:#525252;text-align:center">'
+                . '<p style="margin:0">' . e($message) . '</p>' . $homeLink . '</body></html>',
+            $status,
+            [
+                'Content-Type' => 'text/html; charset=UTF-8',
+                'X-Content-Type-Options' => 'nosniff',
+                'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
+            ]
+        );
     }
 
     /** Separado para os testes (como root, is_readable() é sempre verdadeiro). */
