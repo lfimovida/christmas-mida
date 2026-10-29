@@ -189,7 +189,13 @@ export default function SimulationsHistory({ auth, simulations, summary = [], me
                                                         <button
                                                             type="button"
                                                             className="text-primary hover:underline text-left"
-                                                            onClick={() => apply({ membro: String(s.user_id) })}
+                                                            onClick={() => {
+                                                                // LF-100572 — the select follows the list, so
+                                                                // the next «Filtrar» keeps this person.
+                                                                const next = { ...form, membro: String(s.user_id) };
+                                                                setForm(next);
+                                                                apply({}, next);
+                                                            }}
                                                         >
                                                             {s.name}
                                                         </button>
