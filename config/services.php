@@ -551,9 +551,9 @@ return [
 
     // All three gates require an explicit decision before sending CC images to Azure.
     'citizen_card' => [
-        'enabled' => env('CC_EXTRACTION_ENABLED', false),
-        'legal_approved' => env('CC_EXTRACTION_LEGAL_APPROVED', false),
-        'provider_approved' => env('CC_EXTRACTION_PROVIDER_APPROVED', false),
+        'enabled' => EnvDefault::get('CC_EXTRACTION_ENABLED', false),
+        'legal_approved' => EnvDefault::get('CC_EXTRACTION_LEGAL_APPROVED', false),
+        'provider_approved' => EnvDefault::get('CC_EXTRACTION_PROVIDER_APPROVED', false),
     ],
 
     // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the

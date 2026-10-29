@@ -123,6 +123,10 @@ services:
       FIREWORKS_TIMEOUT: ${FIREWORKS_TIMEOUT}
       FIREWORKS_STREAM_TIMEOUT: ${FIREWORKS_STREAM_TIMEOUT}
       FIREWORKS_CONNECT_TIMEOUT: ${FIREWORKS_CONNECT_TIMEOUT}
+      # #691 — leitura do CC por OCR. Os três a true ligam-na; vazio = desligada.
+      CC_EXTRACTION_ENABLED: ${CC_EXTRACTION_ENABLED}
+      CC_EXTRACTION_LEGAL_APPROVED: ${CC_EXTRACTION_LEGAL_APPROVED}
+      CC_EXTRACTION_PROVIDER_APPROVED: ${CC_EXTRACTION_PROVIDER_APPROVED}
       # Who, among the roles that SEE Mida (a business setting, not env), also
       # gets the 3D avatar and the voice. Comma-separated Spatie role names;
       # unset/empty falls back to CEO,MarketingDirector; `none` = nobody.
