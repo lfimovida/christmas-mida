@@ -7,11 +7,10 @@ import Modal from "@/Components/Modal";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
-import { hasHousingManagementAccess } from "@/Utils/permissions";
 import { roomCountLabel } from "@/lib/propertyDisplay";
 import { Button } from "@/Components/ui/button";
 
-export default function HousesIndex({ auth, houses: initialHouses, agents }) {
+export default function HousesIndex({ auth, houses: initialHouses, agents, canManageHouses }) {
     const [activeTab, setActiveTab] = useState("ativas"); // "ativas", "inativas", or "pendentes"
     const [showRejectModal, setShowRejectModal] = useState(false);
     const [rejectingHouseId, setRejectingHouseId] = useState(null);
@@ -20,11 +19,9 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
         rejection_reason: '',
     });
 
-    const isManager = hasHousingManagementAccess(auth.user) &&
-        auth.user?.roles?.some(role => {
-            const roleName = typeof role === 'string' ? role : role?.name;
-            return ['CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'MarketingDirector', 'RealEstateManager'].includes(roleName);
-        });
+    // LF-100576: who manages houses (sees «Pendentes», approves and rejects)
+    // comes from the server's HousePolicy, not from role lists kept here.
+    const isManager = canManageHouses === true;
 
     // Check if user is RealEstateAgent
     const isRealEstateAgent = auth.user?.roles?.some(role => {
@@ -32,11 +29,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
         return roleName === 'RealEstateAgent';
     });
 
-    // Check if user can approve/reject (only MarketingDirector and RealEstateManager)
-    const canApproveReject = auth.user?.roles?.some(role => {
-        const roleName = typeof role === 'string' ? role : role?.name;
-        return ['MarketingDirector', 'RealEstateManager', 'OperationsDirector'].includes(roleName);
-    });
+    const canApproveReject = isManager;
 
     const [searchTerm, setSearchTerm] = useState("");
     const [filterListingType, setFilterListingType] = useState("");
@@ -346,7 +339,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents }) {
                                                         </div>
                                                     </Link>
                                                     <div className="flex flex-col sm:flex-row gap-2" onClick={(e) => e.stopPropagation()}>
-                                                        {/* Only MarketingDirector and RealEstateManager can approve/reject */}
+                                                        {/* Approve/reject: whoever HousePolicy lets manage (LF-100576) */}
                                                         {canApproveReject && (house.status === 'pending' || house.status === 'pending_changes') && (
                                                             <>
                                                                 <Button variant="primary"

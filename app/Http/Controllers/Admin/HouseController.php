@@ -70,6 +70,9 @@ class HouseController extends Controller
         return Inertia::render('Admin/Houses/Index', [
             'houses' => $houses,
             'agents' => $agents,
+            // LF-100576: the page shows «Aprovar»/«Rejeitar» and «Pendentes»
+            // to whoever the HousePolicy lets manage, instead of its own lists.
+            'canManageHouses' => \App\Policies\HousePolicy::isManager(Auth::user()),
         ]);
     }
 
@@ -280,6 +283,7 @@ class HouseController extends Controller
                 'rejection_reason' => $house->rejection_reason ?? null,
             ],
             'agents' => $agents,
+            'canManageHouses' => \App\Policies\HousePolicy::isManager(Auth::user()), // LF-100576
         ]);
     }
 
@@ -497,7 +501,14 @@ class HouseController extends Controller
             // alteração pendente anterior.
             $pendingChanges = $house->pending_changes ?: [];
             foreach ($houseData as $key => $value) {
-                if ($house->$key != $value) {
+                // LF-100576: the request arrives trimmed (TrimStrings), the
+                // stored text may not be — reject() writes "\n\nRejeitado: …".
+                // A difference only in leading/trailing whitespace is no change.
+                $stored = $house->$key;
+                if (is_string($stored) && is_string($value) && trim($stored) === trim($value)) {
+                    continue;
+                }
+                if ($stored != $value) {
                     $pendingChanges[$key] = [
                         'old' => $house->$key,
                         'new' => $value
