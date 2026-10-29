@@ -5,7 +5,9 @@
 //
 // Correr: `node tests/js/housesApproveButtonsFollowServer.test.mjs`
 import assert from 'node:assert';
+import React from 'react';
 import { loadPage, renderPage, plain } from './renderPage.mjs';
+import { render, act } from './reactHarness.mjs';
 
 let passed = 0;
 function test(name, fn) {
@@ -27,17 +29,40 @@ const pendingHouse = {
     images: [], documents: [],
 };
 
-const listHtml = (role, canManageHouses) => {
-    const auth = { user: userWith(role) };
-    // The list opens on «Ativas»; a pending house only shows there when it is
-    // also active, which is enough to see the action buttons of its card.
-    const house = { ...pendingHouse, is_active: true, status: 'approved' };
-    return plain(renderPage(Index, {
-        auth,
-        houses: [house, { ...pendingHouse, id: 10 }],
+const listHtml = (role, canManageHouses) => plain(renderPage(Index, {
+    auth: { user: userWith(role) },
+    houses: [pendingHouse],
+    agents: [],
+    canManageHouses,
+}));
+
+// The list opens on «Ativas», where a pending house never shows: open the
+// «Pendentes» tab as a person would, then read the card's buttons.
+const textOf = (node) => (node.text ?? '') + (node.children ?? []).map(textOf).join(' ');
+const findAll = (node, pred, acc = []) => {
+    for (const child of node.children ?? []) {
+        if (pred(child)) acc.push(child);
+        findAll(child, pred, acc);
+    }
+    return acc;
+};
+// The real layout subscribes to window events in its effects; nothing fires here.
+const listeners = { addEventListener() {}, removeEventListener() {}, dispatchEvent() { return true; } };
+globalThis.window ??= { ...listeners, location: { href: 'http://localhost/', pathname: '/admin/imoveis', search: '' }, matchMedia: () => ({ matches: false, ...listeners }), innerWidth: 1440 };
+globalThis.document ??= { ...listeners, body: { classList: { add() {}, remove() {} }, style: {} }, documentElement: { style: {} }, querySelector: () => null, cookie: '' };
+
+const pendingTabText = (role, canManageHouses) => {
+    const root = render(React.createElement(Index, {
+        auth: { user: userWith(role) },
+        houses: [pendingHouse],
         agents: [],
         canManageHouses,
     }));
+    const tab = findAll(root, (n) => n.type === 'button' && /^\s*Pendentes/.test(textOf(n)))[0];
+    assert.ok(tab, 'the «Pendentes» tab must exist for this profile');
+    act(() => tab.props.onClick());
+
+    return textOf(root);
 };
 
 const editHtml = (role, canManageHouses) => plain(renderPage(Edit, {
@@ -56,6 +81,14 @@ test('o CEO, que o servidor deixa aprovar, vê «Aprovar» e «Rejeitar» na fic
 
 test('o CEO vê o separador «Pendentes» na lista de casas', () => {
     assert.ok(listHtml('CEO', true).includes('Pendentes ('));
+});
+
+test('no separador «Pendentes» da lista, o cartão da casa tem «Aprovar» e «Rejeitar» para o CEO', () => {
+    const out = pendingTabText('CEO', true);
+
+    assert.ok(out.includes('Casa pendente') || out.includes('Rua de Teste 1'), 'the pending house is listed');
+    assert.ok(out.includes('Aprovar'), 'the card must offer «Aprovar» to the CEO');
+    assert.ok(out.includes('Rejeitar'));
 });
 
 test('o Diretor de Operações, que aprova, também vê o separador «Pendentes»', () => {

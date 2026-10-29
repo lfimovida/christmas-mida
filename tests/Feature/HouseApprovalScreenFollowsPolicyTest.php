@@ -116,7 +116,7 @@ class HouseApprovalScreenFollowsPolicyTest extends TestCase
             ->assertRedirect();
         $house->refresh();
         $this->assertSame('approved', $house->status);
-        $this->assertStringContainsString('Rejeitado: Fotografias em falta', $house->private_notes);
+        $this->assertSame('Rejeitado: Fotografias em falta', $house->private_notes, 'no leading blank lines on empty notes');
 
         // The edit form sends the notes back as they are shown; the request
         // trims them. Only the description really changes.
@@ -138,6 +138,20 @@ class HouseApprovalScreenFollowsPolicyTest extends TestCase
         $pending = $house->refresh()->pending_changes;
         $this->assertSame(['description'], array_keys($pending), 'only the description is a real change');
         $this->assertSame('Texto corrigido', $pending['description']['new']);
+    }
+
+    public function test_a_rejection_keeps_the_existing_notes_above_it(): void
+    {
+        $manager = $this->userWithRole('RealEstateManager');
+        $house = $this->house(['private_notes' => "Chave na portaria.\n"]);
+
+        $this->actingAs($manager)
+            ->post(route('admin.houses.reject', $house->id), ['rejection_reason' => 'Sem certificado'])
+            ->assertRedirect();
+
+        $house->refresh();
+        $this->assertSame('rejected', $house->status);
+        $this->assertSame("Chave na portaria.\n\nRejeitado: Sem certificado", $house->private_notes);
     }
 
     public function test_a_real_change_to_the_private_notes_still_waits_for_approval(): void

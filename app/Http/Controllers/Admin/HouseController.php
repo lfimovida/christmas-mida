@@ -502,7 +502,8 @@ class HouseController extends Controller
             $pendingChanges = $house->pending_changes ?: [];
             foreach ($houseData as $key => $value) {
                 // LF-100576: the request arrives trimmed (TrimStrings), the
-                // stored text may not be — reject() writes "\n\nRejeitado: …".
+                // stored text may not be (rows rejected before this change
+                // start with "\n\nRejeitado: …").
                 // A difference only in leading/trailing whitespace is no change.
                 $stored = $house->$key;
                 if (is_string($stored) && is_string($value) && trim($stored) === trim($value)) {
@@ -764,19 +765,25 @@ class HouseController extends Controller
             'rejection_reason' => 'nullable|string|max:500',
         ]);
 
+        // LF-100576: the blank-line separator only goes between existing notes
+        // and the rejection; on empty notes it made the text start with "\n\n".
+        $notes = trim((string) $house->private_notes);
+        $rejectionNote = ($notes === '' ? '' : $notes . "\n\n")
+            . 'Rejeitado: ' . ($validated['rejection_reason'] ?? 'Sem razão especificada');
+
         // If there are pending changes, clear them and keep house approved
         if ($house->hasPendingChanges()) {
             $house->update([
                 'pending_changes' => null,
                 'status' => 'approved',
-                'private_notes' => ($house->private_notes ?? '') . "\n\nRejeitado: " . ($validated['rejection_reason'] ?? 'Sem razão especificada')
+                'private_notes' => $rejectionNote,
             ]);
         } else {
             // Reject new house
             $house->update([
                 'status' => 'rejected',
                 'is_active' => false,
-                'private_notes' => ($house->private_notes ?? '') . "\n\nRejeitado: " . ($validated['rejection_reason'] ?? 'Sem razão especificada')
+                'private_notes' => $rejectionNote,
             ]);
         }
 

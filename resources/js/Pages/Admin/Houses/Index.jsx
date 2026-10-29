@@ -29,8 +29,6 @@ export default function HousesIndex({ auth, houses: initialHouses, agents, canMa
         return roleName === 'RealEstateAgent';
     });
 
-    const canApproveReject = isManager;
-
     const [searchTerm, setSearchTerm] = useState("");
     const [filterListingType, setFilterListingType] = useState("");
     const [filterCity, setFilterCity] = useState("");
@@ -340,7 +338,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents, canMa
                                                     </Link>
                                                     <div className="flex flex-col sm:flex-row gap-2" onClick={(e) => e.stopPropagation()}>
                                                         {/* Approve/reject: whoever HousePolicy lets manage (LF-100576) */}
-                                                        {canApproveReject && (house.status === 'pending' || house.status === 'pending_changes') && (
+                                                        {isManager && (house.status === 'pending' || house.status === 'pending_changes') && (
                                                             <>
                                                                 <Button variant="primary"
                                                                     onClick={() => handleApprove(house.id)}
