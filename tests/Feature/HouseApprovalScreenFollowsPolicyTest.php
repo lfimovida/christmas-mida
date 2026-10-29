@@ -140,6 +140,36 @@ class HouseApprovalScreenFollowsPolicyTest extends TestCase
         $this->assertSame('Texto corrigido', $pending['description']['new']);
     }
 
+    public function test_a_house_rejected_before_this_change_gets_no_phantom_private_notes_change(): void
+    {
+        // Rows rejected before LF-100576 start with "\n\nRejeitado: …".
+        $agent = $this->userWithRole('RealEstateAgent');
+        $house = $this->house([
+            'agent_id' => $agent->id,
+            'status' => 'approved',
+            'is_active' => true,
+            'description' => 'Texto antigo',
+            'private_notes' => "\n\nRejeitado: Fotografias em falta",
+        ]);
+
+        $this->actingAs($agent)->put(route('admin.houses.update', $house->id), [
+            'title' => $house->title,
+            'listing_type' => $house->listing_type,
+            'location' => $house->location,
+            'city' => $house->city,
+            'property_type' => $house->property_type,
+            'price' => $house->price,
+            'bedrooms' => $house->bedrooms,
+            'bathrooms' => $house->bathrooms,
+            'area' => $house->area,
+            'description' => 'Texto corrigido',
+            'private_notes' => $house->private_notes,
+            'is_active' => true,
+        ])->assertRedirect(route('admin.houses.index'));
+
+        $this->assertSame(['description'], array_keys($house->refresh()->pending_changes ?? []));
+    }
+
     public function test_a_rejection_keeps_the_existing_notes_above_it(): void
     {
         $manager = $this->userWithRole('RealEstateManager');
