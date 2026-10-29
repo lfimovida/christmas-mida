@@ -581,6 +581,9 @@ class RgpdRetentionInventoryTest extends TestCase
         // nenhum endereço em claro. Não há titular de crédito; saem por tempo.
         'mail_guard_state' => self::MAIL_GUARD,
         'mail_guard_locks' => self::MAIL_GUARD,
+        // LF-100571 — o último número de processo usado por âmbito (credit, …),
+        // para não reutilizar o número de um processo apagado. Só contadores.
+        'process_number_sequences' => 'contador de numeração por âmbito; sem dados de titulares',
         // LF-100443: configuracao e conhecimento partilhado, nao contexto de processos.
         'mida_data_sources'                   => 'catalogo e estado operacional das fontes; sem dados de titulares de processos',
         'mida_data_source_audits'             => 'auditoria administrativa das fontes e autoria por colaborador; sem conteudo dos PDFs ou dados de processos',
