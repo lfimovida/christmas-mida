@@ -53,17 +53,47 @@ final class ProcessManagementAccess
         if ($role === 'Trainee' && MockModeService::isMockModeEnabled()) {
             return $base->whereRaw('1 = 0');
         }
-        if (in_array($role, self::SEES_EVERY_PROCESS_ROLES, true)) {
-            return $base;
-        }
-        if (in_array($role, ['Consultant', 'AdministrativeCoordinator'], true)) {
-            return $base->where(fn ($q) => $q->where('creator_id', $user->id)->orWhere('assigned_id', $user->id));
-        }
         if ($role === 'CreditTeamManager') {
             return $base->where(fn ($q) => $q->where('credit_manager_id', $user->id)->orWhere('creator_id', $user->id)->orWhere('assigned_id', $user->id));
         }
-        $ids = RegionalCoordinators::teamMembers($user)->pluck('id')->push($user->id)->all();
+        $ids = self::scopePersonIds($user);
+        if ($ids === null) {
+            return $base;
+        }
         return $base->where(fn ($q) => $q->whereIn('creator_id', $ids)->orWhereIn('assigned_id', $ids));
+    }
+
+    /**
+     * As pessoas (criador / responsável) a que proposalsQuery() reduz os
+     * processos deste utilizador; null quando o âmbito do papel não é um
+     * conjunto de pessoas (vê tudo; a GC, por atribuição) e [] para o Formando
+     * em demonstração (não vê nenhum real). É a MESMA lista que a consulta
+     * aplica — a etiqueta da página (activeListFilters) lê-a daqui em vez de
+     * a adivinhar (LF-100264).
+     *
+     * Para os papéis de estrutura é a equipa de VER (getTeamViewScope): um
+     * Diretor de Equipa vê os processos da estrutura toda; editar continua no
+     * canEditProposal() do controlador, com getTeamMembers().
+     *
+     * @return int[]|null
+     */
+    public static function scopePersonIds(User $user): ?array
+    {
+        $role = $user->getRoleNames()->first();
+        if ($role === 'Trainee' && MockModeService::isMockModeEnabled()) {
+            return [];
+        }
+        if (in_array($role, self::SEES_EVERY_PROCESS_ROLES, true) || $role === 'CreditTeamManager') {
+            return null;
+        }
+        if (in_array($role, ['Consultant', 'AdministrativeCoordinator'], true)) {
+            return [(int) $user->id];
+        }
+
+        return array_values(array_unique(array_map(
+            'intval',
+            RegionalCoordinators::teamViewScope($user)->pluck('id')->push($user->id)->all()
+        )));
     }
 
     /**
@@ -76,9 +106,9 @@ final class ProcessManagementAccess
      * sequenciais o chip era um oráculo da lista de pessoas da empresa.
      *
      * Decisão: nenhum papel resolve o nome de quem não vê. Quem vê todos os
-     * processos resolve qualquer id; a rede comercial resolve a sua estrutura;
-     * a Gestora de Crédito resolve quem aparece nos processos que lhe cabem;
-     * quem só vê os seus resolve-se a si.
+     * processos resolve qualquer id; a rede comercial resolve a sua estrutura
+     * de VER (teamViewScope, LF-100264); a Gestora de Crédito resolve quem
+     * aparece nos processos que lhe cabem; quem só vê os seus resolve-se a si.
      *
      * @param  array<int|string>  $ids
      * @return array<int>
@@ -111,7 +141,7 @@ final class ProcessManagementAccess
             return array_values(array_intersect($ids, $reached));
         }
 
-        $scope = RegionalCoordinators::teamMembers($user)->pluck('id')->map(fn ($id) => (int) $id)->push((int) $user->id)->all();
+        $scope = RegionalCoordinators::teamViewScope($user)->pluck('id')->map(fn ($id) => (int) $id)->push((int) $user->id)->all();
 
         return array_values(array_intersect($ids, $scope));
     }
