@@ -8,6 +8,7 @@ use App\Models\Document;
 use App\Models\FundingProposal;
 use App\Models\FundingRequiredDocument;
 use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
 use App\Services\CitizenCard\CitizenCardExtractionService;
@@ -54,8 +55,21 @@ class CitizenCardOcrTest extends TestCase
         return $user;
     }
 
+    /** #691 F4: by default the holder's RGPD consent is signed (the gate is open). */
+    private function consent(Proposal $proposal, AccountHolder $holder, array $state = []): ProposalRgpdConsent
+    {
+        return ProposalRgpdConsent::create($state + [
+            'proposal_id' => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'client_email' => $holder->email,
+            'client_name' => $holder->name,
+            'sent_at' => now()->subDay(),
+            'signed_at' => now()->subHour(),
+        ]);
+    }
+
     /** @return array{Proposal, AccountHolder, Document} */
-    private function fixture(): array
+    private function fixture(bool $signedConsent = true): array
     {
         $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
         if (! $status) {
@@ -102,6 +116,9 @@ class CitizenCardOcrTest extends TestCase
             'document_side' => 'front',
             'is_sensitive' => true,
         ]);
+        if ($signedConsent) {
+            $this->consent($proposal, $holder);
+        }
 
         return [$proposal, $holder, $document];
     }
@@ -481,6 +498,200 @@ class CitizenCardOcrTest extends TestCase
         $this->confirm($actor, $proposal, $holder, $document, $forged, ['name' => 'Nome Forjado'])->assertStatus(409);
         $this->confirm($actor, $proposal, $holder, $document, $forged, [])->assertUnprocessable();
         $this->confirm($actor, $proposal, $holder, $document, $forged, ['name' => 'Nome Forjado'], ['revision' => ''])->assertUnprocessable();
+        $this->assertSame('Titular Sintético', $holder->fresh()->name);
+    }
+    /** A second titular on the same process, with his own CC document. */
+    private function secondHolder(Proposal $proposal, Document $template): array
+    {
+        $holder = new AccountHolder;
+        $holder->forceFill([
+            'funding_proposal_id' => AccountHolder::findOrFail($template->account_holder_id)->funding_proposal_id,
+            'name' => 'Segundo Titular Sintético',
+            'birth_date' => '1982-01-02',
+            'email' => 'synthetic2@example.test',
+            'phone_number' => '910000002',
+            'first_holder' => false,
+        ])->save();
+        $document = $template->replicate();
+        $document->account_holder_id = $holder->id;
+        $document->save();
+
+        return [$holder, $document];
+    }
+
+    /** #691 F3: the detail page's effective capability, per titular of THIS process. */
+    public function test_f3_detail_page_prop_carries_the_flag_and_each_holders_consent_state(): void
+    {
+        // The detail page reads every platform role.
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        [$proposal, $holder, $document] = $this->fixture();
+        [$second] = $this->secondHolder($proposal, $document);
+        $this->consent($proposal, $second, ['signed_at' => null]);
+        [, $otherHolder] = $this->fixture();
+        $actor = $this->user();
+        $prop = fn () => $this->actingAs($actor)->get("/processos/detalhe/{$proposal->id}")
+            ->assertOk()->viewData('page')['props']['proposal']['citizenCardOcr'];
+
+        $on = json_decode(json_encode($prop()), true);
+        $this->assertTrue($on['enabled']);
+        $this->assertEqualsCanonicalizing([(string) $holder->id, (string) $second->id], array_map('strval', array_keys($on['holders'])));
+        $this->assertNull($on['holders'][$holder->id], 'signed titular: allowed');
+        $this->assertStringContainsString('ainda não assinou', $on['holders'][$second->id], 'pending titular: the reason');
+        $this->assertArrayNotHasKey($otherHolder->id, $on['holders'], 'no titular of another process');
+
+        config(['services.citizen_card.enabled' => false]);
+        $off = json_decode(json_encode($prop()), true);
+        $this->assertFalse($off['enabled']);
+        $this->assertSame([], $off['holders']);
+    }
+
+    /** #691 F5: no usable OCR temp dir = the CC OCR is unavailable (503); no page file lands anywhere. */
+    public function test_f5_unusable_ocr_temp_dir_refuses_the_cc_extraction_without_writing_any_file(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $pdf = "%PDF-1.4\n% synthetic only";
+        Storage::disk('private')->put($document->path, Crypt::encrypt($pdf));
+        $document->update(['size' => strlen($pdf)]);
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        $root = storage_path('framework/testing/ocr-refuse-'.bin2hex(random_bytes(6)));
+        mkdir($root, 0700, true);
+        // A recording pdfinfo: proves no PDF was handed to the tools.
+        $marker = $root.'/pdfinfo-called';
+        file_put_contents($root.'/pdfinfo', "#!/bin/sh\ntouch ".escapeshellarg($marker)."\necho 'Pages: 1'\n");
+        chmod($root.'/pdfinfo', 0700);
+        file_put_contents($root.'/a-file', 'x');
+        // A base whose lf-ocr is a symlink to somewhere else.
+        $linked = $root.'/linked';
+        $target = $root.'/target';
+        mkdir($linked, 0755);
+        mkdir($target, 0700);
+        symlink($target, $linked.'/lf-ocr');
+        config(['services.fine.pdfinfo_bin' => $root.'/pdfinfo']);
+        $snapshot = fn () => array_merge(
+            glob(sys_get_temp_dir().'/fine_{ocrrun,vision}_*', GLOB_BRACE) ?: [],
+            glob(storage_path('app/ocr-tmp').'/*') ?: [],
+            glob($linked.'/*') ?: [],
+            glob($target.'/*') ?: [],
+        );
+        $before = $snapshot();
+
+        try {
+            // Cannot be created (a file is in the way); lf-ocr is a symlink.
+            foreach ([$root.'/a-file/ocr-tmp', $linked] as $dir) {
+                config(['services.fine.ocr_tmp_dir' => $dir]);
+                $response = $this->extract($this->user(), $proposal, $holder, $document);
+                $response->assertStatus(503)->assertJsonMissingPath('suggestions');
+                $this->assertStringContainsString('indisponível', $response->json('message'));
+            }
+            $this->assertFileDoesNotExist($marker);
+            $this->assertSame($before, $snapshot(), 'no page file was written anywhere');
+            $this->assertSame('Titular Sintético', $holder->fresh()->name);
+        } finally {
+            foreach ([$marker, $root.'/pdfinfo', $root.'/a-file'] as $file) {
+                @unlink($file);
+            }
+            @unlink($linked.'/lf-ocr');
+            @rmdir($linked);
+            @rmdir($target);
+            @rmdir($root);
+        }
+    }
+
+    public function test_f4_signed_consent_of_that_holder_allows_extraction_and_confirmation(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mockExtraction();
+        $result = $this->extract($actor, $proposal, $holder, $document)->assertOk()->json();
+
+        $this->confirm($actor, $proposal, $holder, $document, $result, ['name' => 'Nome Confirmado'])->assertOk();
+        $this->assertSame('Nome Confirmado', $holder->fresh()->name);
+        $this->assertNull($proposal->fresh()->citizenCardOcrConsentRefusal($holder->id));
+    }
+
+    /** @return array<string, array{array<string, mixed>|null, string}> */
+    public static function refusedConsentStates(): array
+    {
+        return [
+            'no consent row' => [null, 'ainda não assinou'],
+            'pending' => [['signed_at' => null], 'ainda não assinou'],
+            'refused before signing' => [['signed_at' => null, 'rejected_at' => now(), 'rejected_ip' => '203.0.113.1'], 'recusou'],
+            'superseded only' => [['superseded_at' => now()], 'ainda não assinou'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('refusedConsentStates')]
+    public function test_f4_holder_without_a_live_signed_consent_is_refused_before_the_provider_call(?array $state, string $phrase): void
+    {
+        [$proposal, $holder, $document] = $this->fixture(signedConsent: false);
+        if ($state !== null) {
+            $this->consent($proposal, $holder, $state);
+        }
+        $this->mock(CitizenCardExtractionService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('extract'));
+
+        $response = $this->extract($this->user(), $proposal, $holder, $document);
+        $response->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
+        $this->assertStringContainsString($phrase, $response->json('message'));
+    }
+
+    public function test_f4_withdrawn_consent_is_refused(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture(signedConsent: false);
+        $this->consent($proposal, $holder, ['rejected_at' => now()]);
+        $this->mock(CitizenCardExtractionService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('extract'));
+
+        $response = $this->extract($this->user(), $proposal, $holder, $document);
+        $response->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
+        $this->assertStringContainsString('retirado', $response->json('message'));
+    }
+
+    public function test_f4_the_gate_is_per_holder(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        [$second, $secondDocument] = $this->secondHolder($proposal, $document);
+        $this->consent($proposal, $second, ['signed_at' => null]);
+        $actor = $this->user();
+        $this->mockExtraction();
+
+        $this->extract($actor, $proposal, $second, $secondDocument)->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
+        $this->extract($actor, $proposal, $holder, $document)->assertOk();
+    }
+
+    public function test_f4_another_holder_withdrawing_closes_the_process_for_ocr(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        [$second] = $this->secondHolder($proposal, $document);
+        $this->consent($proposal, $second, ['rejected_at' => now()]);
+        $this->mock(CitizenCardExtractionService::class, fn (MockInterface $mock) => $mock->shouldNotReceive('extract'));
+
+        $this->extract($this->user(), $proposal, $holder, $document)->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
+    }
+
+    public function test_f4_consent_withdrawn_during_the_provider_call_discards_the_result(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $this->mockExtraction(function () use ($proposal, $holder) {
+            ProposalRgpdConsent::where('proposal_id', $proposal->id)->where('account_holder_id', $holder->id)
+                ->update(['rejected_at' => now()]);
+
+            return $this->suggestions();
+        });
+
+        $response = $this->extract($this->user(), $proposal, $holder, $document);
+        $response->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
+        $this->assertStringNotContainsString('Nome Sintético Extraído', $response->getContent());
+    }
+
+    public function test_f4_confirmation_after_consent_withdrawal_writes_nothing(): void
+    {
+        [$proposal, $holder, $document] = $this->fixture();
+        $actor = $this->user();
+        $this->mockExtraction();
+        $result = $this->extract($actor, $proposal, $holder, $document)->assertOk()->json();
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->update(['rejected_at' => now()]);
+
+        $this->confirm($actor, $proposal, $holder, $document, $result, ['name' => 'Nome Sem Consentimento'])
+            ->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
         $this->assertSame('Titular Sintético', $holder->fresh()->name);
     }
 }

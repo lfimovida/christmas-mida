@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Concerns;
 
+use App\Exceptions\CitizenCardConsentRefused;
 use App\Models\AccountHolder;
 use App\Models\Document;
 use App\Models\FundingRequiredDocument;
@@ -99,6 +100,9 @@ trait ExtractsCitizenCard
         abort_if(IdentityDocumentAccess::refusal(Auth::user(), $proposal) !== null, 403);
         $holder = AccountHolder::whereHas('fundingProposal', fn ($q) => $q->where('proposal_id', $proposal->id))
             ->lockForUpdate()->findOrFail($holderId);
+        // F4: positive RGPD gate for THIS titular, re-read on every call — so
+        // a consent withdrawn while the provider was reading discards the result.
+        $this->refuseCitizenCardWithoutConsent($proposal, $holder);
         $document = Document::where('proposal_id', $proposal->id)->where('account_holder_id', $holder->id)
             ->whereNull('purged_at')->lockForUpdate()->findOrFail($documentId);
         $ccSlot = $document->funding_required_document_id
@@ -132,6 +136,19 @@ trait ExtractsCitizenCard
             'revision' => $revision, 'document_revision' => $docRevision];
     }
 
+    /**
+     * The policy itself is Proposal::citizenCardOcrConsentRefusal(); this only
+     * turns its reason into the endpoint's response (409: a state that can
+     * change, as opposed to the 403 of a terminal refusal).
+     */
+    private function refuseCitizenCardWithoutConsent(Proposal $proposal, AccountHolder $holder): void
+    {
+        $reason = $proposal->citizenCardOcrConsentRefusal((int) $holder->id, lock: true);
+        if ($reason !== null) {
+            throw new CitizenCardConsentRefused($reason);
+        }
+    }
+
     private function citizenCardPayload(array $context): array
     {
         return [
@@ -149,6 +166,9 @@ trait ExtractsCitizenCard
         try {
             $result = $work();
             $response = $result instanceof \Illuminate\Http\JsonResponse ? $result : response()->json($result);
+        } catch (CitizenCardConsentRefused $refusal) {
+            // A fixed, data-free pt-PT reason (the RGPD consent gate).
+            $response = response()->json(['message' => $refusal->getMessage(), 'reason' => 'rgpd_consent'], 409);
         } catch (Throwable $error) {
             // In particular: provider bodies, SQL bindings and decrypted bytes
             // must not reach error reporting, traces or the browser.

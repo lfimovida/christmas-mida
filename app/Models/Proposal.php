@@ -959,6 +959,61 @@ class Proposal extends Model
             : null;
     }
 
+    /**
+     * #691 F4: the ONE rule that decides whether staff may run (and confirm)
+     * the OCR of a titular's Cartão de Cidadão. null = allowed; otherwise the
+     * pt-PT reason shown to the user. Change the policy here and nowhere else:
+     * the extract/confirm endpoints (ExtractsCitizenCard, before AND after the
+     * provider call) and the detail page's «Extrair dados do CC» controls all
+     * read this method.
+     *
+     * Positive gate, fail closed: THAT titular must have a live consent on this
+     * process — his most recent non-superseded row, signed and neither refused
+     * nor withdrawn. Pending, missing (no row ever, including pre-flow legacy
+     * processes and the pre-22/05/2026 single-consent shape), superseded,
+     * refused or withdrawn all refuse. A withdrawal by any titular of the
+     * process also refuses (the process is being purged), and so does the
+     * terminal «Recusado RGPD» stage. Manual entry of the same fields is not
+     * affected: only the automated processing of the document is.
+     */
+    public function citizenCardOcrConsentRefusal(int $accountHolderId, bool $lock = false): ?string
+    {
+        // One read of the live consents for both questions below. With $lock
+        // (the OCR endpoints, inside their transaction) it is a locking, current
+        // read: a supersede/withdrawal committed after the transaction's read
+        // view opened is seen, or MariaDB's snapshot isolation refuses it with
+        // 1020, which the endpoint answers as 409 — never a stale "signed".
+        $live = $this->proposalRgpdConsents()
+            ->whereNull('superseded_at')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->orderByDesc('id')
+            ->get();
+
+        // rgpdWithdrawn(), from the same rows: the terminal stage, or a titular
+        // who signed and then left.
+        $withdrawn = $this->stage === 'Recusado RGPD'
+            || $live->contains(fn ($c) => $c->signed_at !== null && $c->rejected_at !== null);
+        if ($this->rgpdRefusedWriteRefusal() !== null || $withdrawn) {
+            return 'O consentimento RGPD foi recusado ou retirado neste processo: a leitura automática do CC não está disponível.';
+        }
+
+        $consent = $live->first(fn ($c) => (int) $c->account_holder_id === $accountHolderId);
+
+        if ($consent === null || $consent->signed_at === null) {
+            if ($consent?->rejected_at !== null) {
+                return 'Este titular recusou o consentimento RGPD: a leitura automática do CC não está disponível.';
+            }
+
+            return 'Este titular ainda não assinou o consentimento RGPD: a leitura automática do CC só fica disponível depois da assinatura.';
+        }
+
+        if ($consent->rejected_at !== null) {
+            return 'Este titular retirou o consentimento RGPD: a leitura automática do CC não está disponível.';
+        }
+
+        return null;
+    }
+
     public function outgoingSendRefusal(): ?string
     {
         if (in_array($this->stage, self::COMPLETED_STAGES, true)) {

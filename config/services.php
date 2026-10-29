@@ -703,8 +703,11 @@ return [
         // de um OCR que falhou ou de um texto de OCR sem FINE: ela leva 2–4 min e
         // o pedido web tem 300 s. Mais vale a mensagem que diz o que fazer.
         'vision_after_ocr_seconds' => max(0, (int) EnvDefault::get('FINE_VISION_AFTER_OCR_SECONDS', 90)),
-        // Diretório do OCR (páginas de clientes, 0700); vazio = o /tmp do sistema.
-        'ocr_tmp_dir' => trim((string) EnvDefault::get('FINE_OCR_TMP_DIR')),
+        // Diretório do OCR/FINE/CC (páginas de clientes, 0700). Por omissão no
+        // volume storage, partilhado pelos contentores app (onde o OCR corre) e
+        // scheduler (onde o fine:sweep-ocr-temp varre o que um crash deixou);
+        // o /tmp de cada contentor não se vê do outro (#691 F5).
+        'ocr_tmp_dir' => trim((string) EnvDefault::get('FINE_OCR_TMP_DIR', fn () => storage_path('app/ocr-tmp'))),
         // `nice` dos processos de OCR (0 = sem nice).
         'ocr_nice' => max(0, min(19, (int) EnvDefault::get('FINE_OCR_NICE', 10))),
     ],

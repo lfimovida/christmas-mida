@@ -111,8 +111,8 @@ class CitizenCardExtractionService
     private function pdfImages(#[\SensitiveParameter] string $bytes): array
     {
         // Same binaries and crash-purge namespace as FINE; no second OCR architecture.
-        $base = trim((string) config('services.fine.ocr_tmp_dir', ''));
-        $base = $base !== '' && is_dir($base) ? $base : sys_get_temp_dir();
+        // The same resolver as FINE, so the hourly sweep (scheduler) sees it.
+        $base = FineOcr::tmpDir();
         FineOcr::sweepStale();
         $dir = rtrim($base, '/\\').'/fine_vision_'.bin2hex(random_bytes(12));
         if (! @mkdir($dir, 0700)) {

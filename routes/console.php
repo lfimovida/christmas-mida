@@ -33,6 +33,14 @@ Schedule::command('mida:prune-private-history')
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA retention cleanup failed; retry required.'));
 
+// #691 F5: crash leftovers of the OCR/FINE temp dirs (client document pages),
+// swept even when no later OCR run would do it. Per server: the dirs are local.
+Schedule::command('fine:sweep-ocr-temp')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('OCR temp cleanup failed; retry required.'));
+
 Schedule::command('settings:detect-external')
     ->dailyAt('18:30')->timezone('Europe/Lisbon')
     ->onOneServer()->withoutOverlapping(180);

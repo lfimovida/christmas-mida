@@ -158,3 +158,47 @@ test('both upload paths condition extraction on checkbox and retain ordinary upl
     assert.match(source, /const shouldExtract = !!side && identityTwoSided && extractData/);
     assert.equal((source.match(/if \(shouldExtract\) void ocr.extract/g) || []).length, 2);
 });
+
+// #691 F3 — the controls follow the EFFECTIVE capability from the backend.
+test('access helper: flag off or no permission hides, refused consent shows the reason, unknown holder fails closed', async () => {
+    const { citizenCardOcrAccess, citizenCardRefusalMessage } = await import('../../resources/js/lib/citizenCardOcr.js');
+    const ocr = { enabled: true, holders: { 2: null, 3: 'Este titular ainda não assinou o consentimento RGPD.' } };
+    assert.deepEqual(citizenCardOcrAccess(ocr, 2, true), { visible: true, allowed: true, reason: null });
+    assert.deepEqual(citizenCardOcrAccess(ocr, '3', true), { visible: true, allowed: false, reason: 'Este titular ainda não assinou o consentimento RGPD.' });
+    assert.equal(citizenCardOcrAccess(ocr, 2, false).visible, false);
+    assert.equal(citizenCardOcrAccess({ ...ocr, enabled: false }, 2, true).visible, false);
+    assert.equal(citizenCardOcrAccess(null, 2, true).allowed, false);
+    const unknown = citizenCardOcrAccess(ocr, 99, true);
+    assert.equal(unknown.allowed, false);
+    assert.match(unknown.reason, /não está disponível/);
+    assert.equal(citizenCardRefusalMessage({ response: { data: { reason: 'rgpd_consent', message: 'Motivo sintético' } } }), 'Motivo sintético');
+    assert.equal(citizenCardRefusalMessage({ response: { data: { message: 'Outro' } } }), null);
+});
+
+test('a titular whose consent refuses the OCR sees the reason instead of the extraction checkbox', () => {
+    const reason = 'Este titular ainda não assinou o consentimento RGPD: a leitura automática do CC só fica disponível depois da assinatura.';
+    const root = render(React.createElement(IdentitySlots, { proposalId: 1, holderId: 2, identityType: 'cc', canUpload: true, canExtractCitizenCard: false, citizenCardOcrReason: reason }));
+    assert.equal(all(root, 'input').some((input) => input.props.type === 'checkbox'), false);
+    const textOf = (node) => (node.text !== undefined ? node.text : (node.children ?? []).map(textOf).join(''));
+    assert.ok(textOf(root).includes(reason));
+});
+
+test('a consent refusal from the server is shown as is, not as the generic failure', async () => {
+    const hook = mountHook();
+    globalThis.ccOcrPost = () => Promise.reject({ response: { status: 409, data: { reason: 'rgpd_consent', message: 'Este titular retirou o consentimento RGPD.' } } });
+    let token;
+    act(() => { token = hook().begin(); });
+    await act(async () => { await hook().extract(9, token); });
+    assert.equal(hook().state.error, 'Este titular retirou o consentimento RGPD.');
+});
+
+test('the confirmation summary states each chosen field, its current and its new value', () => {
+    const root = render(React.createElement(Suggestions, { state: { result: result() }, onConfirm: () => {} }));
+    const textOf = (node) => (node.text !== undefined ? node.text : (node.children ?? []).map(textOf).join(''));
+    assert.match(textOf(root), /Nenhum campo escolhido: nada será alterado\./);
+    act(() => all(root, 'input').find((input) => input.props.type === 'checkbox').props.onChange({ target: { checked: true } }));
+    const text = textOf(root);
+    assert.match(text, /Ao confirmar, a ficha do titular fica assim:/);
+    assert.match(text, /Nome completo: «Nome sintético atual» passa a «Nome sintético sugerido»/);
+    assert.doesNotMatch(text, /Data de nascimento: «/);
+});

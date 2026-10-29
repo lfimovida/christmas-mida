@@ -21,6 +21,9 @@ export const usePage = () => ({ props: { flash: { success: 'Decisão registada.'
 export const useForm = data => ({ data, errors: {}, clearErrors() {}, setError() {}, setData() {} });
 `);
 writeFileSync(layout, 'export default function Layout({ children }) { return children; }');
+// The decision confirmation (#578) is a Radix dialog; nothing is asked in a static render.
+const ask = join(dir, 'ask.mjs');
+writeFileSync(ask, 'export function useAskDialog() { return [async () => false, null]; }');
 const outfile = join(dir, 'page.mjs');
 await build({
     entryPoints: [resolve(root, 'resources/js/Pages/Admin/DynamicSettings.jsx')],
@@ -30,6 +33,7 @@ await build({
         '@': resolve(root, 'resources/js'),
         '@inertiajs/react': inertia,
         '@/Layouts/AuthenticatedLayout': layout,
+        '@/Components/AskDialog': ask,
     },
 });
 const DynamicSettings = (await import(pathToFileURL(outfile).href)).default;
@@ -54,7 +58,9 @@ for (const status of ['pending', 'reviewed', 'approved', 'rejected', 'stale']) {
         assert.match(html, /Decisão registada\./);
         assert.match(html, /Validação sintética/);
         assert.match(html, /CEO sintético/);
-        assert.match(html, /2026-10-07T15:00:00Z/);
+        // #691 F7: the decision time in Lisbon, dd/mm/aaaa hh:mm, not raw ISO.
+        assert.match(html, /07\/10\/2026 16:00/);
+        assert.doesNotMatch(html, /2026-10-07T15:00:00Z/);
     });
 }
 test('complete listing does not display a redundant return link', () => {

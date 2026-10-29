@@ -29,7 +29,8 @@ import { Button } from '@/Components/ui/button';
 import { fieldClass } from '@/lib/fieldStyles';
 import { cn } from '@/lib/utils';
 import { useHolderNouns } from "@/lib/holderNouns";
-import CitizenCardSuggestions, { CitizenCardExtractionAction, CitizenCardExtractionCheckbox, useCitizenCardOcr } from './CitizenCardSuggestions';
+import CitizenCardSuggestions, { CitizenCardExtractionAction, CitizenCardExtractionCheckbox, CitizenCardOcrUnavailable, useCitizenCardOcr } from './CitizenCardSuggestions';
+import { citizenCardOcrAccess } from '@/lib/citizenCardOcr';
 
 // On a type whose documents are paused (Documentos Exigidos) no documents
 // request goes out, so the client has no documents page: nothing the team
@@ -173,7 +174,7 @@ function deleteDocumentDescription(name, { clientVisible = true, canReject = tru
 // A titular's identification before the client submits: Cartão de Cidadão has two
 // sides (front and back), every other type is a single document. Each slot shows
 // the file or, when missing, the control to upload it.
-export function IdentitySlots({ files = [], proposalId, holderId, identityType, canUpload, canDelete, onDelete, canExtractCitizenCard = false }) {
+export function IdentitySlots({ files = [], proposalId, holderId, identityType, canUpload, canDelete, onDelete, canExtractCitizenCard = false, citizenCardOcrReason = null }) {
     const [uploading, setUploading] = useState(null);
     const [extractData, setExtractData] = useState(true);
     const ocr = useCitizenCardOcr(proposalId, holderId, `${identityType}:${canExtractCitizenCard}`);
@@ -282,6 +283,7 @@ export function IdentitySlots({ files = [], proposalId, holderId, identityType, 
             </div>
             <div className="divide-y divide-neutral-50 bg-white">
                 {isTwoSided && canUpload && canExtractCitizenCard && <CitizenCardExtractionCheckbox checked={extractData} onChange={setExtractData} disabled={!!uploading} />}
+                {isTwoSided && !canExtractCitizenCard && <CitizenCardOcrUnavailable reason={citizenCardOcrReason} />}
                 {slots.map((s) => row(s.side, s.label, fileFor(s.side)))}
                 {extras.map((f) => row(`extra-${f.id}`, 'Enviado pelo cliente', f))}
             </div>
@@ -412,7 +414,10 @@ export default function ClientSubmittedDocsCard({
     showSubmissionChrome = true,
     // Restore identification deleted by mistake: only before the client submits.
     canManageIdentity = false,
+    // The page's permission check; the effective state per titular also needs
+    // citizenCardOcr (backend: feature flag + RGPD consent, #691 F3).
     canExtractCitizenCard = false,
+    citizenCardOcr = null,
     // Read-only outcome of the whole-documentation verdict.
     approvedAt = null,
     rejectionHistory = [],
@@ -1411,7 +1416,8 @@ export default function ClientSubmittedDocsCard({
                                 holderId={group.holderId}
                                 identityType={group.identityType}
                                 canUpload={canManageIdentity}
-                                canExtractCitizenCard={canExtractCitizenCard}
+                                canExtractCitizenCard={citizenCardOcrAccess(citizenCardOcr, group.holderId, canExtractCitizenCard).allowed}
+                                citizenCardOcrReason={citizenCardOcrAccess(citizenCardOcr, group.holderId, canExtractCitizenCard).reason}
                                 canDelete={canDelete}
                                 onDelete={(f) => setDeleteTarget({
                                     id: f.id,
@@ -1495,7 +1501,11 @@ export default function ClientSubmittedDocsCard({
                                                 </div>
                                             )}
                                             <div className="w-[216px] shrink-0 flex flex-wrap items-center gap-2 justify-center">
-                                                {cat.is_cc_slot && canExtractCitizenCard && (!f.identity_document_type || f.identity_document_type === 'cc') && <CitizenCardExtractionAction key={`${proposalId}:${group.holderId}:${f.id}`} proposalId={proposalId} holderId={group.holderId} documentId={f.id} />}
+                                                {cat.is_cc_slot && (!f.identity_document_type || f.identity_document_type === 'cc') && (() => {
+                                                    const access = citizenCardOcrAccess(citizenCardOcr, group.holderId, canExtractCitizenCard);
+                                                    if (access.allowed) return <CitizenCardExtractionAction key={`${proposalId}:${group.holderId}:${f.id}`} proposalId={proposalId} holderId={group.holderId} documentId={f.id} />;
+                                                    return access.visible ? <span className="text-xs text-neutral-600" title={access.reason}>Extração do CC indisponível</span> : null;
+                                                })()}
                                                 <a
                                                     href={route('documents.view', f.id)}
                                                     target="_blank"
@@ -2092,7 +2102,8 @@ export default function ClientSubmittedDocsCard({
 // ---------------------------------------------------------------------------
 export function OtherDocumentsCard({
     proposalId,
-    canExtractCitizenCard = false,
+    canExtractCitizenCard: canExtractCitizenCardOnPage = false,
+    citizenCardOcr = null,
     categoryOptions = [],
     holderOptions = [],
     existingDocuments = [],
@@ -2147,6 +2158,8 @@ export function OtherDocumentsCard({
     const identity = identitySlotsByHolder[holderId] || { type: 'cc', sides: {} };
     const identityTwoSided = identity.type === 'cc';
     const [extractData, setExtractData] = useState(true);
+    const ccAccess = citizenCardOcrAccess(citizenCardOcr, holderId, canExtractCitizenCardOnPage);
+    const canExtractCitizenCard = ccAccess.allowed;
     const ocr = useCitizenCardOcr(proposalId, holderId, `${categoryId}:${identity.type}:${canExtractCitizenCard}`);
     const identitySides = identityTwoSided
         ? [{ side: 'front', label: 'Frente do CC' }, { side: 'back', label: 'Verso do CC' }]
@@ -2427,6 +2440,7 @@ export function OtherDocumentsCard({
                     </div>
                     )}
                     {canUpload && isIdentity && identityTwoSided && canExtractCitizenCard && <CitizenCardExtractionCheckbox checked={extractData} onChange={setExtractData} disabled={uploading} />}
+                    {canUpload && isIdentity && identityTwoSided && !canExtractCitizenCard && <CitizenCardOcrUnavailable reason={ccAccess.reason} />}
                     {canExtractCitizenCard && <CitizenCardSuggestions state={ocr.state} onConfirm={ocr.confirm} />}
 
                     {/* Zona de drag-drop — desativada quando não é possível carregar

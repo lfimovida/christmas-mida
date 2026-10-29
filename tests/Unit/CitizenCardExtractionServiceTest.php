@@ -246,7 +246,7 @@ class CitizenCardExtractionServiceTest extends TestCase
             $result = $this->pdfService(2)->extract("%PDF-1.4\n% synthetic only", 'application/pdf');
             $this->assertSame('Pessoa Sintética', $result['name']['value']);
             Http::assertSent(fn ($request) => count($request['messages'][1]['content']) === 2);
-            $this->assertSame([], glob($dir.'/*'));
+            $this->assertSame([], glob($dir.'/lf-ocr/*'));
             foreach ([$this->pdfService(3), $this->pdfService(1, true)] as $service) {
                 try {
                     $service->extract("%PDF-1.4\n% synthetic only", 'application/pdf');
@@ -254,11 +254,79 @@ class CitizenCardExtractionServiceTest extends TestCase
                 } catch (RuntimeException $exception) {
                     $this->assertNull($exception->getPrevious());
                 }
-                $this->assertSame([], glob($dir.'/*'));
+                $this->assertSame([], glob($dir.'/lf-ocr/*'));
             }
             Http::assertSentCount(1);
         } finally {
+            @rmdir($dir.'/lf-ocr');
             rmdir($dir);
+        }
+    }
+
+    /** #691: a shared or 0755 FINE_OCR_TMP_DIR keeps working, inside our own 0700 lf-ocr. */
+    public function test_a_0755_configured_base_works_in_its_own_0700_subfolder(): void
+    {
+        $base = sys_get_temp_dir().'/cc-synthetic-open-'.bin2hex(random_bytes(8));
+        mkdir($base, 0755);
+        chmod($base, 0755);
+        config(['services.fine.ocr_tmp_dir' => $base]);
+        Http::fake(['*' => Http::response($this->response($this->fields()), 200)]);
+        try {
+            $result = $this->pdfService(1)->extract("%PDF-1.4\n% synthetic only", 'application/pdf');
+            $this->assertSame('Pessoa Sintética', $result['name']['value']);
+            $this->assertSame($base.'/lf-ocr', \App\Services\Fine\FineOcr::tmpDir());
+            $this->assertSame('700', substr(sprintf('%o', fileperms($base.'/lf-ocr')), -3));
+            $this->assertSame([], glob($base.'/lf-ocr/*'));
+            $this->assertSame([$base.'/lf-ocr'], glob($base.'/*'), 'nothing is written beside it');
+        } finally {
+            @rmdir($base.'/lf-ocr');
+            @rmdir($base);
+        }
+    }
+
+    public function test_an_existing_lf_ocr_folder_of_ours_is_tightened_to_0700(): void
+    {
+        $base = sys_get_temp_dir().'/cc-synthetic-loose-'.bin2hex(random_bytes(8));
+        mkdir($base.'/lf-ocr', 0700, true);
+        chmod($base.'/lf-ocr', 0777);
+        config(['services.fine.ocr_tmp_dir' => $base]);
+        try {
+            $this->assertSame($base.'/lf-ocr', \App\Services\Fine\FineOcr::tmpDir());
+            clearstatcache();
+            $this->assertSame('700', substr(sprintf('%o', fileperms($base.'/lf-ocr')), -3));
+        } finally {
+            @rmdir($base.'/lf-ocr');
+            @rmdir($base);
+        }
+    }
+
+    public function test_a_symlinked_lf_ocr_is_refused_and_nothing_reaches_its_target(): void
+    {
+        $base = sys_get_temp_dir().'/cc-synthetic-link-'.bin2hex(random_bytes(8));
+        $target = $base.'-target';
+        mkdir($base, 0700);
+        mkdir($target, 0700);
+        symlink($target, $base.'/lf-ocr');
+        config(['services.fine.ocr_tmp_dir' => $base]);
+        Http::fake(['*' => Http::response($this->response($this->fields()), 200)]);
+        try {
+            try {
+                \App\Services\Fine\FineOcr::tmpDir();
+                $this->fail('A symlinked lf-ocr must be refused.');
+            } catch (RuntimeException) {
+            }
+            try {
+                $this->pdfService(1)->extract("%PDF-1.4\n% synthetic only", 'application/pdf');
+                $this->fail('The CC OCR must be unavailable.');
+            } catch (RuntimeException $exception) {
+                $this->assertNull($exception->getPrevious());
+            }
+            $this->assertSame([], glob($target.'/*'));
+            Http::assertNothingSent();
+        } finally {
+            @unlink($base.'/lf-ocr');
+            @rmdir($target);
+            @rmdir($base);
         }
     }
 }

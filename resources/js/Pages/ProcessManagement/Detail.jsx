@@ -7853,6 +7853,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const isRgpdRejected = proposal?.stage === 'Recusado RGPD';
     const rgpdConsent = proposal?.rgpdConsent;
     const rgpdConsentsByHolder = proposal?.rgpdConsentsByHolder || [];
+    // #691 F3: effective «Extrair dados do CC» state (flag + per-titular RGPD consent).
+    const citizenCardOcr = proposal?.citizenCardOcr ?? null;
     const docsRequest = proposal?.docsRequest || {};
     // LF-1460 — documentos do imóvel para a avaliação (null sem acesso aos documentos).
     const propertyDocsRequest = proposal?.propertyDocsRequest || null;
@@ -9532,6 +9534,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     <section id="docs-request-section" className="mb-6 sm:mb-8">
                                         <ClientSubmittedDocsCard
                                             canExtractCitizenCard={!!effectivePermissions.canViewDocuments && !!effectivePermissions.canEditAccountHolder && !isRgpdRejected}
+                                            citizenCardOcr={citizenCardOcr}
                                             groups={docGroups}
                                             proposalId={proposal?.id}
                                             // LF-100442 — advanced by the team: the client submitted nothing.
@@ -9639,6 +9642,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     <section className="mb-6 sm:mb-8">
                                         <OtherDocumentsCard
                                             canExtractCitizenCard={!!effectivePermissions.canViewDocuments && !!effectivePermissions.canEditAccountHolder && !isRgpdRejected}
+                                            citizenCardOcr={citizenCardOcr}
                                             rgpdWithdrawn={isRgpdRejected}
                                             rgpdRejectionKind={proposal?.rgpdRejectionKind}
                                             proposalId={proposal?.id}
