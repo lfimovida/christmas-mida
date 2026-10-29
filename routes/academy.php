@@ -278,6 +278,8 @@ Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function 
     // LF-100170 — o meu contrato de consultor: devolução assinada + BI/CC. Ver
     // a página e os ficheiros está no grupo abaixo (LF-1161); entregar é só do formando.
     Route::post('/contrato/submeter', [AcademyConsultantContractController::class, 'submit'])->name('academy.trainee.contract.submit');
+    // LF-1509 — confirmar/completar os dados da minuta antes de a descarregar.
+    Route::post('/contrato/confirmar-dados', [AcademyConsultantContractController::class, 'confirmData'])->name('academy.trainee.contract.confirm');
 
     // Área do Formando — "A Minha Formação" (XD): player sem avanço + sidebar
     // "Conteúdo da Formação | Mida" + separadores Vista Geral / Perguntas e

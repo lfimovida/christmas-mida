@@ -127,6 +127,25 @@ class AppServiceProvider extends ServiceProvider
                 ),
             });
 
+        // LF-1509 — a leitura do Cartão de Cidadão do formando usa o mesmo
+        // deployment, com temperatura 0 e JSON mode como a FINE: a mesma
+        // imagem dá os mesmos valores. Resposta curta (cinco campos).
+        // Corre no GET da página do formando (um worker do Apache em mod_php
+        // fica preso enquanto espera), por isso: UMA tentativa, sem esperar o
+        // Retry-After de um 429 (rateLimitMaxAttempts 1), e 20 s por pedido.
+        // Falhar só deixa o formulário a pedir o que falta.
+        $this->app->when(\App\Services\Academy\CitizenCardReader::class)
+            ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
+            ->give(fn () => match (config('services.mida.provider', 'azure')) {
+                default => new \App\Services\Mida\AzureOpenAIProvider(
+                    maxTokens: 400,
+                    rateLimitMaxAttempts: 1,
+                    temperature: 0.0,
+                    responseFormat: ['type' => 'json_object'],
+                    requestTimeoutSeconds: \App\Services\Academy\CitizenCardReader::REQUEST_TIMEOUT_SECONDS,
+                ),
+            });
+
         // LF-100211 (decisão André, 11/09) — o rascunho do relatório gasta a
         // mesma quota por minuto que a FINE (costuma ser gerado logo a seguir a
         // aplicá-la), por isso espera pelo 429 com a mesma política longa. O
