@@ -61,6 +61,9 @@ const HELPERS = new Set([
     // (a forma «contentor `min-h-screen` com a acção no fundo»). É material do
     // teste, não um teste: quem a corre é o avisoCookiesReservaEspaco.
     'fixtures/cookieNoticePage.jsx',
+    // LF-100571 — a página de fixture do whatsappNotificationAnchor (a
+    // notificação de WhatsApp abre a âncora da conversa). Material do teste.
+    'fixtures/whatsappNotificationPage.jsx',
     // LF-100361 — stubs que o homepageRoleCards troca pelo layout e pelo botão
     // de responsabilidade (opção replaceModules do renderPage). Material do
     // teste, não testes.
