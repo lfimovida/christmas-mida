@@ -12,8 +12,8 @@ use Tests\TestCase;
  * The Coordenador Nacional has no «Área Administrativa», «Área de Marketing»
  * or «Geral» on the homepage, and the pages behind their cards may not open
  * by URL either (NationalCoordinatorBlockedRoutes). «Rever Propostas» is
- * refused by its own rule (ReviewProposalsAccess) — covered in
- * HomepageCardRouteCoherenceTest.
+ * decided by its own rule (ReviewProposalsAccess), which serves the role again
+ * since LF-1503 — covered in HomepageCardRouteCoherenceTest.
  */
 class NationalCoordinatorBlockedRoutesTest extends TestCase
 {
@@ -65,7 +65,8 @@ class NationalCoordinatorBlockedRoutesTest extends TestCase
         $this->actingAs($this->userWithRole('NationalCoordinator'))
             ->get(route('homepage'))
             ->assertInertia(fn ($page) => $page
-                ->where('routeAccess.reviewProposals', false)
+                // LF-1503 — «Rever Propostas» is not on this list.
+                ->where('routeAccess.reviewProposals', true)
                 ->where('routeAccess.ranking', false)
                 ->where('routeAccess.documents', false)
                 ->where('routeAccess.calendar', false)

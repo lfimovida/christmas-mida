@@ -97,6 +97,56 @@ final class ProcessManagementAccess
     }
 
     /**
+     * LF-100290 — dos ids pedidos, os das pessoas que este âmbito alcança: as
+     * únicas cujo NOME a lista pode mostrar num chip de filtro.
+     *
+     * Espelha proposalsQuery() ramo a ramo. Um id fora do âmbito sai daqui como
+     * um id que não existe: sem isso, `?consultant_id=<id>` escrito à mão punha
+     * «A mostrar apenas <nome>» por cima de um quadro a 0, e com ids
+     * sequenciais o chip era um oráculo da lista de pessoas da empresa.
+     *
+     * Decisão: nenhum papel resolve o nome de quem não vê. Quem vê todos os
+     * processos resolve qualquer id; a rede comercial resolve a sua estrutura
+     * de VER (teamViewScope, LF-100264); a Gestora de Crédito resolve quem
+     * aparece nos processos que lhe cabem; quem só vê os seus resolve-se a si.
+     *
+     * @param  array<int|string>  $ids
+     * @return array<int>
+     */
+    public static function peopleInScope(User $user, array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn ($id) => $id > 0)));
+        if ($ids === []) {
+            return [];
+        }
+
+        $role = $user->getRoleNames()->first();
+        if ($role === 'Trainee' && MockModeService::isMockModeEnabled()) {
+            return [];
+        }
+        if (in_array($role, self::SEES_EVERY_PROCESS_ROLES, true)) {
+            return $ids;
+        }
+        if (in_array($role, ['Consultant', 'AdministrativeCoordinator'], true)) {
+            return array_values(array_intersect($ids, [(int) $user->id]));
+        }
+        if ($role === 'CreditTeamManager') {
+            $reached = self::proposalsQuery($user)
+                ->where(fn ($q) => $q->whereIn('creator_id', $ids)->orWhereIn('assigned_id', $ids))
+                ->get(['creator_id', 'assigned_id'])
+                ->flatMap(fn ($p) => [(int) $p->creator_id, (int) $p->assigned_id])
+                ->push((int) $user->id)
+                ->all();
+
+            return array_values(array_intersect($ids, $reached));
+        }
+
+        $scope = RegionalCoordinators::teamViewScope($user)->pluck('id')->map(fn ($id) => (int) $id)->push((int) $user->id)->all();
+
+        return array_values(array_intersect($ids, $scope));
+    }
+
+    /**
      * LF-100446 — os documentos NÃO-identidade de um processo de crédito
      * (recibos, IRS, extratos, mapa do BdP, documentos do imóvel, respostas do
      * cliente por email, ficheiros da conversa WhatsApp). UMA regra para a

@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Models\ProposalEmailLog;
+use App\Services\Commissions\BaseCommissionCalculator;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
@@ -35,6 +36,12 @@ abstract class TestCase extends BaseTestCase
         // LF-1473: a suite corre como APP_ENV=testing, onde a guarda do WhatsApp
         // não deixaria sair nada. Desliga-se aqui; WhatsAppSandboxGuardTest liga-a.
         $app['config']->set('services.whatsapp.dev_guard', false);
+
+        // LF-100521: the mail guard's own store (MailGuardStore) is a database
+        // store in the app; in the suite it lives in memory, fresh for every
+        // test, like the default array cache. MailGuardStoreTest puts it back
+        // on its tables.
+        $app['config']->set('cache.stores.mail_guard', ['driver' => 'array', 'serialize' => false]);
 
         return $app;
     }
@@ -169,6 +176,11 @@ abstract class TestCase extends BaseTestCase
         // velha colava-se ao processo de outro teste com o mesmo id (o aviso
         // passava a «Os emails … NÃO foram enviados», no plural).
         ProposalEmailLog::takeRecordedFailures();
+
+        // LF-100424: o mesmo para o memo do início da cobertura de recibos das
+        // comissões (lido da DB uma vez por processo). Cada teste monta os seus
+        // recibos; sem isto, o limite resolvido num teste valia para o seguinte.
+        BaseCommissionCalculator::forgetReceiptCoverage();
 
         try {
             return parent::setUpTraits();

@@ -140,6 +140,9 @@ class MidaMeeting extends Model
             'notification_last_attempt_at' => 'datetime',
             'notification_sent_at' => 'datetime',
             'creation_requires_reconciliation' => 'boolean',
+            'organizer_authority_by' => 'integer',
+            'organizer_authority_at' => 'datetime',
+            'organizer_authority_revoked_at' => 'datetime',
         ];
     }
 

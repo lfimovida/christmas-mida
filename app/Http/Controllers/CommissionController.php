@@ -731,7 +731,7 @@ class CommissionController extends Controller
             if (!$user->hasRole('CEO')) {
                 return response()->json([
                     'success' => false,
-                    'error' => 'Unauthorized',
+                    'error' => 'Não tem permissão para esta ação.',
                 ], 403);
             }
 

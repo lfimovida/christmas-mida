@@ -22,3 +22,4 @@ project-files
 deploy.sh
 SHARED_HOSTING_SETUP.md
 .dockerignore
+mobile

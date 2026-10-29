@@ -62,9 +62,9 @@ class MailCircuitBreakerTest extends TestCase
             'mail.default' => 'lf_breaker_test',
         ]);
         Mail::forgetMailers();
-        Cache::forget(MailCircuitBreaker::DOWN_KEY);
-        Cache::forget(MailCircuitBreaker::CAUSE_KEY);
-        Cache::forget(MailCircuitBreaker::RECOVERING_KEY);
+        \App\Support\MailGuardStore::cache()->forget(MailCircuitBreaker::DOWN_KEY);
+        \App\Support\MailGuardStore::cache()->forget(MailCircuitBreaker::CAUSE_KEY);
+        \App\Support\MailGuardStore::cache()->forget(MailCircuitBreaker::RECOVERING_KEY);
     }
 
     protected function tearDown(): void
@@ -186,7 +186,7 @@ class MailCircuitBreakerTest extends TestCase
     public function test_a_timeout_and_a_421_also_arm_it(): void
     {
         foreach (['timeout', 'greeting_421', 'empty_response'] as $mode) {
-            Cache::forget(MailCircuitBreaker::DOWN_KEY);
+            \App\Support\MailGuardStore::cache()->forget(MailCircuitBreaker::DOWN_KEY);
             $this->transport->mode = $mode;
             try {
                 Mail::raw('x', fn ($m) => $m->to('a@example.invalid'));
@@ -272,7 +272,7 @@ class MailCircuitBreakerTest extends TestCase
         }
         $this->assertSame(2, $this->transport->calls, 'uma prova, e só uma');
         $this->assertTrue(MailCircuitBreaker::isDown());
-        $this->assertNull(Cache::get(MailCircuitBreaker::PROBE_KEY));
+        $this->assertNull(\App\Support\MailGuardStore::cache()->get(MailCircuitBreaker::PROBE_KEY));
 
         $this->travel(59)->minutes();
         $this->assertTrue(MailCircuitBreaker::isDown(), 'rearmado por uma hora, não por um minuto');
@@ -405,6 +405,106 @@ class MailCircuitBreakerTest extends TestCase
     }
 
     /**
+     * LF-100515 — gravar uma nota interna (sem destinatário nem canal) não
+     * espera pelo email «Nova nota» à gestão de crédito: a resposta está pronta
+     * antes do envio, vai auto-delimitada, e o sino gerido continua a ser
+     * gravado (depois da resposta) — um só por nota (LF-100453).
+     */
+    public function test_an_internal_note_responds_before_the_team_email_is_attempted(): void
+    {
+        $this->seedType('process_note_added', ['recipient_type' => 'roles', 'recipient_roles' => ['CreditManager'], 'user_related_field' => null]);
+        $proposal = $this->makeProposal('Documentos Aprovados');
+        $gc = User::factory()->create();
+        $gc->assignRole('CreditManager');
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $proposal->forceFill(['creator_id' => $gc->id, 'assigned_id' => $gc->id])->save();
+
+        ReleaseClientEarly::$sapi = 'apache2handler';
+        $this->transport->mode = 'hang';
+        $this->transport->hangSeconds = 2.0;
+
+        $handledAt = null;
+        $handledResponse = null;
+        Event::listen(RequestHandled::class, function (RequestHandled $e) use (&$handledAt, &$handledResponse) {
+            $handledAt = microtime(true);
+            $handledResponse = $e->response;
+        });
+
+        $start = microtime(true);
+        $this->actingAs($ceo)
+            ->postJson(route('process.add-note', ['id' => $proposal->id]), ['note' => 'Nota interna.'])
+            ->assertOk();
+
+        $this->assertNotNull($handledAt);
+        $this->assertLessThan(1.0, $handledAt - $start, 'a gravação da nota esperou pelo email');
+        $this->assertSame(1, $this->transport->calls, 'o email à gestão saiu (depois da resposta)');
+        $this->assertGreaterThanOrEqual($handledAt, $this->transport->startedAt[0], 'o envio começou antes de a resposta estar pronta');
+        $this->assertSame((string) strlen($handledResponse->getContent()), $handledResponse->headers->get('Content-Length'));
+        $this->assertSame('close', $handledResponse->headers->get('Connection'));
+
+        $this->assertSame(1, \App\Models\ProcessNote::where('proposal_id', $proposal->id)->count());
+        $this->assertSame(1, $gc->notifications()->count(), 'um só sino por nota');
+        $this->assertSame(\App\Notifications\ProcessNoteAddedNotification::class, $gc->notifications()->first()->type);
+    }
+
+    /** Com o disjuntor armado a nota grava-se na mesma, e o sino também. */
+    public function test_breaker_armed_an_internal_note_still_saves_with_its_bell(): void
+    {
+        $this->seedType('process_note_added', ['recipient_type' => 'roles', 'recipient_roles' => ['CreditManager'], 'user_related_field' => null]);
+        $proposal = $this->makeProposal('Documentos Aprovados');
+        $gc = User::factory()->create();
+        $gc->assignRole('CreditManager');
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+
+        MailCircuitBreaker::trip(new TransportException('Connection to "x" timed out.'));
+
+        $this->actingAs($ceo)
+            ->postJson(route('process.add-note', ['id' => $proposal->id]), ['note' => 'Nota interna.'])
+            ->assertOk();
+
+        $this->assertSame(0, $this->transport->calls);
+        $this->assertSame(1, \App\Models\ProcessNote::where('proposal_id', $proposal->id)->count());
+        $this->assertSame(1, $gc->notifications()->count(), 'o sininho foi criado');
+    }
+
+    /**
+     * An \Error in the managed copy (not a mail failure: a bug) must not take
+     * the LF-332 bell down with it — both run in the same after-response job.
+     */
+    public function test_an_error_in_the_managed_copy_still_delivers_the_owner_bell(): void
+    {
+        $this->seedType('process_note_added', ['recipient_type' => 'roles', 'recipient_roles' => ['CreditManager'], 'user_related_field' => null]);
+        $proposal = $this->makeProposal('Documentos Aprovados');
+        $gc = User::factory()->create();
+        $gc->assignRole('CreditManager');
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $proposal->forceFill(['creator_id' => $gc->id, 'assigned_id' => $gc->id])->save();
+
+        // Only after the response: the request itself also reads the type (isEnabled).
+        $responded = false;
+        Event::listen(RequestHandled::class, function () use (&$responded) {
+            $responded = true;
+        });
+        Event::listen('eloquent.retrieved: ' . EmailNotificationType::class, function () use (&$responded) {
+            if ($responded) {
+                throw new \Error('bug in the managed copy');
+            }
+        });
+
+        $this->actingAs($ceo)
+            ->postJson(route('process.add-note', ['id' => $proposal->id]), ['note' => 'Nota interna.'])
+            ->assertOk();
+
+        $this->assertSame(1, \App\Models\ProcessNote::where('proposal_id', $proposal->id)->count());
+        $this->assertSame(0, $this->transport->calls);
+        $this->assertSame(1, $gc->notifications()->count(), 'o sino LF-332 do responsável chegou');
+        $this->assertSame(\App\Notifications\ProcessNoteSiteAlertNotification::class, $gc->notifications()->first()->type);
+    }
+
+    /**
      * Os terminating() acumulam-se num processo que serve vários pedidos: o
      * aviso de um pedido não pode voltar a sair no terminate do seguinte.
      */
@@ -446,7 +546,7 @@ class MailCircuitBreakerTest extends TestCase
         $this->assertSame(1, $this->transport->calls, 'só a prova tentou ligar');
         $this->assertSame(MailCircuitBreaker::REASON, $second);
         $this->assertFalse(MailCircuitBreaker::recovering(), 'a prova passou: sai do meio-aberto');
-        $this->assertNull(Cache::get(MailCircuitBreaker::PROBE_KEY));
+        $this->assertNull(\App\Support\MailGuardStore::cache()->get(MailCircuitBreaker::PROBE_KEY));
 
         Mail::raw('c', fn ($m) => $m->to('c@example.invalid'));
         $this->assertSame(2, $this->transport->calls);
@@ -466,7 +566,7 @@ class MailCircuitBreakerTest extends TestCase
         $this->assertSame(1, $this->transport->calls);
         $this->assertTrue(MailCircuitBreaker::isDown());
         $this->assertTrue(MailCircuitBreaker::recovering());
-        $this->assertNull(Cache::get(MailCircuitBreaker::PROBE_KEY));
+        $this->assertNull(\App\Support\MailGuardStore::cache()->get(MailCircuitBreaker::PROBE_KEY));
     }
 
     /** Sem falha recente não há cadeado: dois envios ao mesmo tempo tentam os dois. */

@@ -10,6 +10,7 @@ use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use App\Services\DocumentStorageService;
+use App\Services\Mida\MidaFragmentStore;
 use App\Support\ProcessNotificationLinks;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -644,77 +645,80 @@ class SecondHolderService
         // deletion so the consents of the titular leaving don't count.
         $restoredTo = null;
 
-        DB::transaction(function () use ($proposal, $holder, $actor, $holderName, &$restoredTo) {
-            // A linha do PROCESSO primeiro, sempre: o RgpdConsentWithdrawalService
-            // bloqueia-a à entrada da retirada e só depois mexe nos titulares.
-            // Esta transação fazia o contrário (titulares primeiro, processo no
-            // fim) — dois bloqueios sobre as mesmas duas tabelas em ordem oposta,
-            // que é um ciclo de deadlock: o InnoDB desfaz uma das transações, e
-            // se a vítima fosse a retirada o apagamento do titular falhava
-            // (revisão de 11/09).
-            // Relida debaixo do bloqueio: o stageAfterRemoval() e a reposição da
-            // etapa decidem sobre ESTE estado, não sobre o do início do pedido.
-            // (setRawAttributes e não refresh(): o proposalDetails é uma relação
-            // posta à mão, que o refresh() não sabe recarregar.)
-            $proposal->setRawAttributes(Proposal::whereKey($proposal->id)->lockForUpdate()->first()->getAttributes(), true);
+        $store = app(MidaFragmentStore::class);
+        $store->invalidateProcess($proposal, function () use ($proposal, $holder, $actor, &$restoredTo): void {
+            DB::transaction(function () use ($proposal, $holder, $actor, &$restoredTo): void {
+                // A linha do PROCESSO primeiro, sempre: o RgpdConsentWithdrawalService
+                // bloqueia-a à entrada da retirada e só depois mexe nos titulares.
+                // Esta transação fazia o contrário (titulares primeiro, processo no
+                // fim) — dois bloqueios sobre as mesmas duas tabelas em ordem oposta,
+                // que é um ciclo de deadlock: o InnoDB desfaz uma das transações, e
+                // se a vítima fosse a retirada o apagamento do titular falhava
+                // (revisão de 11/09).
+                // Relida debaixo do bloqueio: o stageAfterRemoval() e a reposição da
+                // etapa decidem sobre ESTE estado, não sobre o do início do pedido.
+                // (setRawAttributes e não refresh(): o proposalDetails é uma relação
+                // posta à mão, que o refresh() não sabe recarregar.)
+                $proposal->setRawAttributes(Proposal::whereKey($proposal->id)->lockForUpdate()->first()->getAttributes(), true);
 
-            foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
-                DocumentStorageService::deleteDocument($document);
-            }
+                foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
+                    DocumentStorageService::deleteDocument($document);
+                }
 
-            // LF-100517: antes dos consentimentos — o NIF e o telefone que ele
-            // preencheu na página RGPD só existem lá.
-            self::deleteHolderNotifications($proposal, $holder);
+                // LF-100517: before deleting consent, where the holder's
+                // submitted NIF and phone may still be needed for matching.
+                self::deleteHolderNotifications($proposal, $holder);
 
-            ProposalRgpdConsent::where('proposal_id', $proposal->id)
-                ->where('account_holder_id', $holder->id)
-                ->delete();
+                ProposalRgpdConsent::where('proposal_id', $proposal->id)
+                    ->where('account_holder_id', $holder->id)
+                    ->delete();
 
-            self::anonymiseWhatsAppMessages($proposal, $holder);
+                self::anonymiseWhatsAppMessages($proposal, $holder);
 
-            self::purgeClientEmailTraces($proposal, $holder);
+                self::purgeClientEmailTraces($proposal, $holder);
 
-            // LF-100488: o resto do rasto dele neste processo — as linhas de
-            // histórico que o nomeiam e os logs de email de qualquer tipo
-            // que lhe foram endereçados.
-            self::purgeHistoryAndEmailLogs($proposal, $holder);
+                // LF-100488: o resto do rasto dele neste processo — as linhas de
+                // histórico que o nomeiam e os logs de email de qualquer tipo
+                // que lhe foram endereçados.
+                self::purgeHistoryAndEmailLogs($proposal, $holder);
 
-            // LF-1459: os links «Responder com o documento assinado» deste
-            // titular morrem com ele — sem titular, o que ali entrasse não
-            // teria dono. Só se fecham; o registo do envio fica.
-            \App\Models\ProcessClientEmailLink::where('proposal_id', $proposal->id)
-                ->where('account_holder_id', $holder->id)
-                ->update([
-                    'token'           => null,
-                    'recipient_email' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
-                    'recipient_name'  => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
-                    'closed_at'       => DB::raw('COALESCE(closed_at, NOW())'),
-                    'updated_at'      => now(),
+                // LF-1459: os links «Responder com o documento assinado» deste
+                // titular morrem com ele — sem titular, o que ali entrasse não
+                // teria dono. Só se fecham; o registo do envio fica.
+                \App\Models\ProcessClientEmailLink::where('proposal_id', $proposal->id)
+                    ->where('account_holder_id', $holder->id)
+                    ->update([
+                        'token'           => null,
+                        'recipient_email' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                        'recipient_name'  => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                        'closed_at'       => DB::raw('COALESCE(closed_at, NOW())'),
+                        'updated_at'      => now(),
+                    ]);
+
+                $holder->delete();
+
+                // Um processo fechado (ex.: expurgado por retirada) fica fechado:
+                // remover o titular acrescentado apaga os dados dele, mas nunca
+                // tira o processo de «Recusado RGPD».
+                $restoredTo = in_array($proposal->stage, self::CLOSED_STAGES, true)
+                    ? null
+                    : self::stageAfterRemoval($proposal);
+                if ($restoredTo !== null && $restoredTo !== $proposal->stage) {
+                    $proposal->stage = $restoredTo;
+                    $proposal->save();
+                } else {
+                    $restoredTo = null;
+                }
+
+                ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => $actor->id,
+                    'description'        => 'Titular acrescentado removido. Os documentos e o consentimento RGPD dele foram apagados.'
+                        . ($restoredTo ? ' Processo reposto em «' . $restoredTo . '».' : ''),
                 ]);
-
-            $holder->delete();
-
-            // Um processo fechado (ex.: expurgado por retirada) fica fechado:
-            // remover o titular acrescentado apaga os dados dele, mas nunca
-            // tira o processo de «Recusado RGPD».
-            $restoredTo = in_array($proposal->stage, self::CLOSED_STAGES, true)
-                ? null
-                : self::stageAfterRemoval($proposal);
-            if ($restoredTo !== null && $restoredTo !== $proposal->stage) {
-                $proposal->stage = $restoredTo;
-                $proposal->save();
-            } else {
-                $restoredTo = null;
-            }
-
-            ProposalStatusHistory::create([
-                'proposal_id'        => $proposal->id,
-                'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id'            => $actor->id,
-                'description'        => 'Titular acrescentado removido. Os documentos e o consentimento RGPD dele foram apagados.'
-                    . ($restoredTo ? ' Processo reposto em «' . $restoredTo . '».' : ''),
-            ]);
-        });
+            });
+        }, $holder);
 
         return ['holder_name' => $holderName, 'restored_to' => $restoredTo];
     }

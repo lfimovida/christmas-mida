@@ -87,7 +87,9 @@ class ProcessEmailAccessRolesTest extends TestCase
         $migration = require database_path('migrations/2026_10_09_120000_seed_process_email_access_roles_setting.php');
 
         GeneralSetting::where('key', ProcessEmailAccess::SETTING_KEY)->delete();
-        $this->assertSame(['CEO'], ProcessEmailAccess::visibleRoles(), 'sem linha: o valor por omissão');
+        // LF-100539: sem linha, o valor por omissão de hoje (CEO + SuperAdmin);
+        // a migração de deploy 11 continua a gravar o que gravava.
+        $this->assertSame(['CEO', 'SuperAdmin'], ProcessEmailAccess::visibleRoles(), 'sem linha: o valor por omissão');
         $migration->up();
         $this->assertSame(['CEO'], GeneralSetting::getValue(ProcessEmailAccess::SETTING_KEY));
 
@@ -167,7 +169,8 @@ class ProcessEmailAccessRolesTest extends TestCase
         $ops = $this->staff('OperationsDirector', 'ops@lfimovida.pt');
         $this->processEmailRoles(['CEO', 'Consultant', 'OperationsDirector', 'SuperAdmin', 'Fantasma']);
 
-        $this->assertSame(['CEO'], ProcessEmailAccess::visibleRoles());
+        // LF-100539: o SuperAdmin passou a ser um cargo admitido (só a caixa).
+        $this->assertSame(['CEO', 'SuperAdmin'], ProcessEmailAccess::visibleRoles());
         foreach ([$consultant, $ops] as $refused) {
             $this->actingAs($refused)->get(route('process-email.inbox'))->assertNotFound();
         }
@@ -185,20 +188,20 @@ class ProcessEmailAccessRolesTest extends TestCase
             ->assertInertia(fn (Assert $page) => $page
                 ->where('processEmailAccess.current', ['CEO'])
                 ->where('processEmailAccess.roles', fn ($roles) => collect($roles)->pluck('name')->sort()->values()->all()
-                    === ['CEO', 'CreditManager', 'CreditTeamManager']));
+                    === ['CEO', 'CreditManager', 'CreditTeamManager', 'SuperAdmin']));
 
         $this->actingAs($this->ceo)
             ->put(route('admin.general-settings.update'), $this->settingsPayload([
                 'process_email_access_roles' => ['CEO', 'CreditManager', 'Consultant', 'SuperAdmin', 'Fantasma'],
             ]))
             ->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame(['CreditManager', 'CEO'], GeneralSetting::getValue(ProcessEmailAccess::SETTING_KEY));
+        $this->assertSame(['CreditManager', 'CEO', 'SuperAdmin'], GeneralSetting::getValue(ProcessEmailAccess::SETTING_KEY));
         $this->actingAs($this->cm)->get(route('process-email.inbox'))->assertOk();
 
         // Um pedido sem a chave (separador antigo) não mexe na lista.
         $this->actingAs($this->ceo)->put(route('admin.general-settings.update'), $this->settingsPayload())
             ->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame(['CreditManager', 'CEO'], GeneralSetting::getValue(ProcessEmailAccess::SETTING_KEY));
+        $this->assertSame(['CreditManager', 'CEO', 'SuperAdmin'], GeneralSetting::getValue(ProcessEmailAccess::SETTING_KEY));
 
         // Desmarcar tudo (o formulário envia JSON: [] chega) = ninguém.
         $this->actingAs($this->ceo)->putJson(route('admin.general-settings.update'), $this->settingsPayload([

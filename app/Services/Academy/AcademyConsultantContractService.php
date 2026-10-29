@@ -264,7 +264,9 @@ class AcademyConsultantContractService
         $c = $trainee->candidate;
         $u = $trainee->user;
 
-        $birth = $c?->data_nascimento ?? $u?->birth_date;
+        // A candidatura ganha quando tem valor; um valor só com espaços conta
+        // como em falta e cai para o utilizador (só campos que existem nos dois).
+        $birth = $c?->data_nascimento ?: $u?->birth_date;
         if ($birth && !$birth instanceof Carbon) {
             try {
                 $birth = Carbon::parse($birth);
@@ -276,21 +278,37 @@ class AcademyConsultantContractService
         $ccValidity = $c?->validade_cc;
         $codigoPostal = trim((string) ($c?->codigo_postal ?? ''));
         $localidade = trim((string) ($c?->localidade ?? ''));
+        $issued = now()->locale('pt_PT');
 
         return [
-            'nome' => $c?->nome_completo ?: ($u?->name ?? ''),
+            'nome' => $this->firstFilled($c?->nome_completo, $u?->name),
             'data_nascimento' => $birth?->format('d/m/Y') ?? '',
-            'nif' => $c?->nif ?: ($u?->taxpayer_number ?? ''),
-            'numero_cc' => $c?->numero_cc ?? '',
+            'nif' => $this->firstFilled($c?->nif, $u?->taxpayer_number),
+            'numero_cc' => $this->firstFilled($c?->numero_cc),
             'validade_cc' => $ccValidity?->format('d/m/Y') ?? '',
-            'morada' => $c?->morada ?: ($u?->morada ?? ''),
+            'morada' => $this->firstFilled($c?->morada, $u?->morada),
             'codigo_postal_localidade' => trim($codigoPostal . ' ' . $localidade),
-            'email' => $c?->email ?: ($u?->email ?? ''),
-            'telemovel' => $c?->telemovel ?: ($c?->contacto ?: ($u?->phone_number ?? '')),
-            'iban' => $u?->iban ?? '',
-            'cargo' => $c?->cargo_pretendido ?: 'Consultor',
-            'data_emissao' => now()->format('d/m/Y'),
+            'email' => $this->firstFilled($c?->email, $u?->email),
+            'telemovel' => $this->firstFilled($c?->telemovel, $c?->contacto, $u?->phone_number),
+            'iban' => $this->firstFilled($u?->iban),
+            'cargo' => $this->firstFilled($c?->cargo_pretendido) ?: 'Consultor',
+            'data_emissao' => $issued->format('d/m/Y'),
+            'data_emissao_extenso' => $issued->isoFormat('D [de] MMMM [de] YYYY'),
+            'local_celebracao' => trim((string) config('academy.contract_place', '')),
         ];
+    }
+
+    /** O primeiro valor não vazio (depois de aparar), ou '' — nunca null. */
+    private function firstFilled(mixed ...$values): string
+    {
+        foreach ($values as $value) {
+            $value = trim((string) $value);
+            if ($value !== '') {
+                return $value;
+            }
+        }
+
+        return '';
     }
 
     // ------------------------------------------------------------------
@@ -732,7 +750,17 @@ class AcademyConsultantContractService
                 . ' — só era guardada para conferir a assinatura do contrato.');
         }
 
-        if (!$path || !Storage::disk(self::DISK)->exists($path)) {
+        if (!$path) {
+            abort(404, 'Ficheiro não encontrado.');
+        }
+
+        $fullPath = Storage::disk(self::DISK)->path($path);
+
+        // O registo tem caminho mas o disco não o mostra: ficheiro apagado, ou
+        // pasta criada por um processo CLI como root (0700) e intransponível
+        // para o processo web. Continua a ser 404 para o utilizador, mas deixa rasto.
+        if (!$this->fileExists($path)) {
+            $this->logUnreadable('Contrato de consultor: caminho no registo mas o ficheiro não existe para o processo web', $contract, $kind, $path, $fullPath);
             abort(404, 'Ficheiro não encontrado.');
         }
 
@@ -741,12 +769,52 @@ class AcademyConsultantContractService
             $name .= '.' . $ext;
         }
 
-        return response()->file(Storage::disk(self::DISK)->path($path), [
+        // LF-1507/LF-1508 — o ficheiro existe mas o processo web não o consegue
+        // ler (ex.: gravado por um processo CLI como root, modo 0600). Sem esta
+        // guarda o BinaryFileResponse rebenta com «File must be readable.» (500
+        // não tratado). Não é um 404: o recurso existe, o servidor é que falha.
+        if (!$this->isReadableFile($fullPath)) {
+            $this->logUnreadable('Contrato de consultor: ficheiro existe mas não é legível pelo processo web', $contract, $kind, $path, $fullPath);
+            abort(500, 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.');
+        }
+
+        return response()->file($fullPath, [
             'Content-Type' => $mime,
             'Content-Disposition' => 'inline; filename="' . $name . '"',
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
         ]);
+    }
+
+    /** Diagnóstico sem PII: dono/permissões do ficheiro e da pasta e o utilizador do processo. */
+    private function logUnreadable(string $message, AcademyConsultantContract $contract, string $kind, string $path, string $fullPath): void
+    {
+        $dir = dirname($fullPath);
+
+        Log::error($message, [
+            'contract_id' => $contract->id,
+            'kind' => $kind,
+            'path' => $path,
+            'file_owner_uid' => @fileowner($fullPath) ?: null,
+            'file_perms' => file_exists($fullPath) ? substr(sprintf('%o', @fileperms($fullPath)), -4) : null,
+            'dir_owner_uid' => @fileowner($dir) ?: null,
+            'dir_perms' => is_dir($dir) ? substr(sprintf('%o', @fileperms($dir)), -4) : null,
+            'dir_traversable' => is_dir($dir) && is_executable($dir),
+            'process_uid' => function_exists('posix_geteuid') ? posix_geteuid() : null,
+            'sapi' => PHP_SAPI,
+        ]);
+    }
+
+    /** Separado para os testes (como root a pasta nunca é intransponível). */
+    protected function fileExists(string $path): bool
+    {
+        return Storage::disk(self::DISK)->exists($path);
+    }
+
+    /** Separado para os testes (como root, is_readable() é sempre verdadeiro). */
+    protected function isReadableFile(string $fullPath): bool
+    {
+        return is_file($fullPath) && is_readable($fullPath);
     }
 
     private function putPrivate(string $path, string $bytes): void

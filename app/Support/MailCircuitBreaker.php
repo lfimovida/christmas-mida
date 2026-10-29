@@ -2,7 +2,6 @@
 
 namespace App\Support;
 
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Mailer\Exception\HttpTransportException;
 use Symfony\Component\Mailer\Exception\TransportException;
@@ -22,9 +21,14 @@ use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
  * utilizador vê «NÃO foi enviado»).
  *
  * Não dispara: um 5xx a recusar um destinatário ou o remetente — é o nosso
- * pedido, o servidor respondeu. O disjuntor só envolve os mailers configurados
- * (config/mail.php, ver BreakerMailManager); o SMTP próprio de cada gestora
- * (Mail::build, LF-100372) é outro servidor e fica de fora.
+ * pedido, o servidor respondeu.
+ *
+ * LF-100510 — o SMTP próprio de cada gestora (Mail::build, LF-100372) passa
+ * também por aqui, com as chaves do SEU servidor ($host, hostKey()) e não com
+ * a global `mail:down`: uma gestora com um SMTP externo em baixo não desliga o
+ * email da plataforma. Só a falha de ligação arma o de um servidor; a
+ * palavra-passe recusada de uma gestora é dela (MailLoginGuard, por conta) e
+ * não pode parar as outras caixas do mesmo servidor.
  *
  * LF-100519 — a refused authentication (535) ALSO arms the breaker, but for
  * AUTH_DOWN_SECONDS (one hour), not one minute. The mail host bans the source
@@ -66,7 +70,7 @@ final class MailCircuitBreaker
      */
     public const RECOVERING_KEY = 'mail:recovering';
 
-    /** O cadeado da tentativa de prova (Cache::add: só um ganha). */
+    /** O cadeado da tentativa de prova (MailGuardStore::cache()->add: só um ganha). */
     public const PROBE_KEY = 'mail:probing';
 
     /** The reason recorded on every send the breaker blocked (connection failure). */
@@ -76,16 +80,16 @@ final class MailCircuitBreaker
     public const REASON_AUTH = 'autenticação recusada pelo servidor de email';
 
     /** O disjuntor está armado (houve uma falha de ligação há menos de DOWN_SECONDS). */
-    public static function isDown(): bool
+    public static function isDown(?string $host = null): bool
     {
-        return self::downUntil() !== null;
+        return self::downUntil($host) !== null;
     }
 
     /** Até quando (ISO 8601), ou null se o servidor não está marcado como em baixo. */
-    public static function downUntil(): ?string
+    public static function downUntil(?string $host = null): ?string
     {
         try {
-            $until = Cache::get(self::DOWN_KEY);
+            $until = MailGuardStore::cache()->get(self::hostKey(self::DOWN_KEY, $host));
         } catch (\Throwable) {
             return null; // uma cache em baixo não pode parar o email
         }
@@ -93,10 +97,13 @@ final class MailCircuitBreaker
         return is_string($until) && $until !== '' ? $until : null;
     }
 
-    /** Arms the breaker after a connection failure. $context: technical ids/names only, never addresses. */
-    public static function trip(\Throwable $cause, array $context = []): void
+    /**
+     * Arms the breaker after a connection failure. $context: technical ids/names only, never addresses.
+     * LF-100510: with $host, only that server's breaker (a manager's own SMTP).
+     */
+    public static function trip(\Throwable $cause, array $context = [], ?string $host = null): void
     {
-        self::arm(self::CAUSE_CONNECTION, self::DOWN_SECONDS, $cause, $context);
+        self::arm(self::CAUSE_CONNECTION, self::DOWN_SECONDS, $cause, $context, $host);
     }
 
     /**
@@ -109,21 +116,21 @@ final class MailCircuitBreaker
         self::arm(self::CAUSE_AUTH, self::AUTH_DOWN_SECONDS, $cause, $context);
     }
 
-    private static function arm(string $why, int $seconds, \Throwable $cause, array $context): void
+    private static function arm(string $why, int $seconds, \Throwable $cause, array $context, ?string $host = null): void
     {
         $until = now()->addSeconds($seconds);
 
         try {
-            Cache::put(self::DOWN_KEY, $until->toIso8601String(), $until);
-            Cache::put(self::CAUSE_KEY, $why, $until);
+            MailGuardStore::cache()->put(self::hostKey(self::DOWN_KEY, $host), $until->toIso8601String(), $until);
+            MailGuardStore::cache()->put(self::hostKey(self::CAUSE_KEY, $host), $why, $until);
             // Fica até um envio passar (recovered()); o dia é só um tecto.
-            Cache::put(self::RECOVERING_KEY, true, now()->addDay());
+            MailGuardStore::cache()->put(self::hostKey(self::RECOVERING_KEY, $host), true, now()->addDay());
         } catch (\Throwable) {
             // sem cache não há disjuntor; o envio continua a falhar como antes
         }
 
         $mailer = (string) ($context['mailer'] ?? config('mail.default'));
-        $host = $context['host'] ?? config("mail.mailers.{$mailer}.host");
+        $host ??= $context['host'] ?? config("mail.mailers.{$mailer}.host");
 
         Log::warning(
             ($why === self::CAUSE_AUTH
@@ -140,10 +147,10 @@ final class MailCircuitBreaker
     }
 
     /** Why the breaker is armed: CAUSE_CONNECTION, CAUSE_AUTH or null (not armed). */
-    public static function cause(): ?string
+    public static function cause(?string $host = null): ?string
     {
         try {
-            $cause = Cache::get(self::CAUSE_KEY);
+            $cause = MailGuardStore::cache()->get(self::hostKey(self::CAUSE_KEY, $host));
         } catch (\Throwable) {
             return null;
         }
@@ -157,7 +164,7 @@ final class MailCircuitBreaker
         return match (true) {
             self::cause() === self::CAUSE_AUTH => self::REASON_AUTH,
             self::cause() === self::CAUSE_CONNECTION => self::REASON,
-            ! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost()) => MailLoginGuard::REASON,
+            ! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost(), MailLoginGuard::defaultSmtpUsername(), MailLoginGuard::POOL_PLATFORM) => MailLoginGuard::REASON,
             default => self::REASON,
         };
     }
@@ -173,23 +180,24 @@ final class MailCircuitBreaker
         if (self::isDown()) {
             return true;
         }
-        // LF-100519: the hourly cap on failed logins for the platform's mail host.
-        if (! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost())) {
+        // LF-100519: the hourly cap on failed logins for the platform's mail host;
+        // LF-100521: the platform's own pool and account on it (never a manager's).
+        if (! MailLoginGuard::allows(MailLoginGuard::defaultSmtpHost(), MailLoginGuard::defaultSmtpUsername(), MailLoginGuard::POOL_PLATFORM)) {
             return true;
         }
 
         try {
-            return self::recovering() && Cache::has(self::PROBE_KEY);
+            return self::recovering() && MailGuardStore::cache()->has(self::PROBE_KEY);
         } catch (\Throwable) {
             return false;
         }
     }
 
     /** Meio-aberto: o disjuntor já expirou mas nenhum envio passou desde a falha. */
-    public static function recovering(): bool
+    public static function recovering(?string $host = null): bool
     {
         try {
-            return (bool) Cache::get(self::RECOVERING_KEY, false);
+            return (bool) MailGuardStore::cache()->get(self::hostKey(self::RECOVERING_KEY, $host), false);
         } catch (\Throwable) {
             return false;
         }
@@ -199,43 +207,57 @@ final class MailCircuitBreaker
      * Reserva a tentativa de prova. Devolve false se outro envio já está a
      * tentar: esse chamador falha logo em vez de prender um worker à espera do
      * mesmo timeout. O cadeado expira sozinho (processo morto a meio).
+     * LF-100510: com $host, o cadeado desse servidor e o $timeout do mailer
+     * construído para ele (Mail::build não tem entrada em config/mail.php).
      */
-    public static function claimProbe(string $mailer = 'smtp'): bool
+    public static function claimProbe(string $mailer = 'smtp', ?string $host = null, ?float $timeout = null): bool
     {
         try {
-            return Cache::add(self::PROBE_KEY, true, self::probeSeconds($mailer));
+            return MailGuardStore::cache()->add(self::hostKey(self::PROBE_KEY, $host), true, self::probeSeconds($mailer, $timeout));
         } catch (\Throwable) {
             return true; // sem cache não há cadeado: tenta, como antes
         }
     }
 
     /** A prova terminou (com ou sem sucesso): larga o cadeado. */
-    public static function releaseProbe(): void
+    public static function releaseProbe(?string $host = null): void
     {
         try {
-            Cache::forget(self::PROBE_KEY);
+            MailGuardStore::cache()->forget(self::hostKey(self::PROBE_KEY, $host));
         } catch (\Throwable) {
         }
     }
 
     /** O servidor respondeu: sai do meio-aberto. */
-    public static function recovered(): void
+    public static function recovered(?string $host = null): void
     {
         try {
-            Cache::forget(self::RECOVERING_KEY);
-            Cache::forget(self::DOWN_KEY);
-            Cache::forget(self::CAUSE_KEY);
+            MailGuardStore::cache()->forget(self::hostKey(self::RECOVERING_KEY, $host));
+            MailGuardStore::cache()->forget(self::hostKey(self::DOWN_KEY, $host));
+            MailGuardStore::cache()->forget(self::hostKey(self::CAUSE_KEY, $host));
         } catch (\Throwable) {
         }
+    }
+
+    /**
+     * LF-100510: the key of one server's breaker (a manager's own SMTP), or
+     * the global key (the platform's mailers) without a host. Host in lower
+     * case, as MailLoginGuard keys it.
+     */
+    public static function hostKey(string $key, ?string $host): string
+    {
+        $host = mb_strtolower(trim((string) $host));
+
+        return $host === '' ? $key : $key . ':host:' . $host;
     }
 
     /**
      * Quanto pode durar uma tentativa: ligar + ler, cada uma até ao timeout do
      * mailer (sem timeout configurado, o default_socket_timeout do PHP).
      */
-    private static function probeSeconds(string $mailer): int
+    private static function probeSeconds(string $mailer, ?float $timeout = null): int
     {
-        $timeout = (float) (config("mail.mailers.{$mailer}.timeout") ?: ini_get('default_socket_timeout') ?: 60);
+        $timeout = (float) ($timeout ?: config("mail.mailers.{$mailer}.timeout") ?: ini_get('default_socket_timeout') ?: 60);
 
         return (int) min(300, max(15, ceil($timeout * 2) + 5));
     }

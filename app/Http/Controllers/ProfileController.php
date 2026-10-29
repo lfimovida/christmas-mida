@@ -24,6 +24,11 @@ class ProfileController extends Controller
             // LF-100331 — o link do microsite vem do helper (hasLiveMicrosite),
             // não do slug cru: um slug antigo de quem saiu da venda abria 404.
             'micrositeUrl' => $request->user()->micrositeUrl(),
+            // LF-1493 — só o estado; o ficheiro sai por business-card.show.
+            'businessCard' => [
+                'userId' => $request->user()->id,
+                'has' => (bool) $request->user()->business_card_path,
+            ],
         ]);
     }
 

@@ -311,6 +311,9 @@ class User extends Authenticatable
         // LF-1161 — cópia desnormalizada de ConsultantContractAccess (o cartão
         // «O Meu Contrato»); a página lê `routeAccess.myContract`, não isto.
         'academy_contract_id',
+        // LF-1493 — caminho do cartão de visita no disco privado; o ficheiro
+        // sai só pela rota autenticada (BusinessCardController), nunca por URL.
+        'business_card_path',
     ];
 
     /**
@@ -326,6 +329,10 @@ class User extends Authenticatable
             'is_interno' => 'boolean',
             'can_access_insurance' => 'boolean',
             'pdeads_eligible_at' => 'datetime',
+            // LF-1411 — «já fez o curso PDEADS» (marcado à mão; ver a migração).
+            'pdeads_course_done' => 'boolean',
+            'pdeads_course_on' => 'date',
+            'pdeads_course_marked_at' => 'datetime',
         ];
     }
 
@@ -448,6 +455,11 @@ class User extends Authenticatable
             }
         });
 
+        // LF-1493 — apagar a conta apaga o cartão de visita do disco privado.
+        static::deleting(function ($user) {
+            $user->purgeBusinessCardFile($user->business_card_path);
+        });
+
         // LF-100185 — apagar a conta apaga a cópia do BI/CC que ela deixou na
         // Academia. O formando fica com user_id a NULL (onDelete('set null')),
         // por isso a linha do contrato — e o ficheiro — sobreviveriam à conta.
@@ -466,6 +478,34 @@ class User extends Authenticatable
                 Log::warning('Falha ao purgar o BI/CC do contrato de Academia ao apagar o utilizador: '.$e->getMessage());
             }
         });
+    }
+
+    /**
+     * LF-1493 — remove um ficheiro de cartão de visita do disco privado.
+     * `delete` devolve false quando o disco falha: fica registado, nunca
+     * silencioso. Um ficheiro já em falta conta como removido.
+     */
+    public function purgeBusinessCardFile(?string $path): bool
+    {
+        if (! $path) {
+            return true;
+        }
+        $disk = \Illuminate\Support\Facades\Storage::disk('private');
+        try {
+            if (! $disk->exists($path)) {
+                return true;
+            }
+            if ($disk->delete($path)) {
+                return true;
+            }
+        } catch (\Throwable $e) {
+            Log::error('LF-1493: falha a apagar o cartão de visita: '.$e->getMessage(), ['user_id' => $this->getKey()]);
+
+            return false;
+        }
+        Log::error('LF-1493: o disco recusou apagar o cartão de visita.', ['user_id' => $this->getKey(), 'path' => $path]);
+
+        return false;
     }
 
     public function sendPasswordResetNotification($token)
@@ -594,26 +634,22 @@ class User extends Authenticatable
      * ciclos o resultado e a ordem são os de sempre (pré-ordem em
      * profundidade).
      */
-    public function getAllSubordinates()
+    public function getAllSubordinates(array &$visited = [])
     {
-        $seen = [(int) $this->id => true];
+        // LF-1506 (revisão) — um ciclo em supervisor_id (A→B→A, dados à mão ou
+        // importados) fazia esta recursão nunca acabar. Cada pessoa entra uma
+        // vez; o próprio utilizador nunca é seu subordinado.
+        $visited[$this->id] = true;
 
-        return $this->collectSubordinates($seen);
-    }
-
-    /** @param array<int, true> $seen ids já recolhidos (e o observador). */
-    private function collectSubordinates(array &$seen)
-    {
         $subordinates = collect();
+        $directSubs = $this->getDirectSubordinates();
 
-        foreach ($this->getDirectSubordinates() as $subordinate) {
-            if (isset($seen[(int) $subordinate->id])) {
+        foreach ($directSubs as $subordinate) {
+            if (isset($visited[$subordinate->id])) {
                 continue;
             }
-            $seen[(int) $subordinate->id] = true;
-
             $subordinates->push($subordinate);
-            $subordinates = $subordinates->merge($subordinate->collectSubordinates($seen));
+            $subordinates = $subordinates->merge($subordinate->getAllSubordinates($visited));
         }
 
         return $subordinates;

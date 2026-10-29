@@ -440,6 +440,9 @@ export default function DocumentsRequest({
     holderNouns = { one: 'titular', many: 'titulares' },
     requiredDocuments,
     propertyRequest = null,
+    // LF-100551: o processo foi concluído — o servidor não manda nada do
+    // processo (nem titulares, nem documentos) e a página diz só isso.
+    linkUnavailable = false,
 }) {
     // Optional documents (is_required === false) don't count towards the required
     // progress nor trigger the "missing documents" warning — they can still be
@@ -504,6 +507,31 @@ export default function DocumentsRequest({
     const awaitingNames = (awaitingRgpdHolders || []).length > 1
         ? `${awaitingRgpdHolders.slice(0, -1).join(', ')} e ${awaitingRgpdHolders[awaitingRgpdHolders.length - 1]}`
         : (awaitingRgpdHolders || [])[0];
+
+    // Um só rodapé partilhado (variante credit) para as duas formas da página.
+    const footer = <GuestFooter variant="credit" />;
+
+    if (linkUnavailable) {
+        return (
+            <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
+                <SeoHead title="Documentos necessários" noindex />
+                <div className="flex-1 w-full px-4 py-8 sm:py-12">
+                    <div className="mx-auto w-full max-w-xl rounded-2xl bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-5 sm:px-10 py-8 sm:py-10">
+                        <div className="mb-5">
+                            <ApplicationLogo className="h-10" />
+                        </div>
+                        <h1 className="text-black font-black text-lg sm:text-2xl">Este link já não está disponível</h1>
+                        <p className="mt-4 text-sm text-neutral-700">
+                            O processo a que este link diz respeito já foi concluído, pelo que os documentos deixaram
+                            de estar acessíveis por esta via. Para qualquer esclarecimento, contacte a sua Gestora de
+                            Crédito.
+                        </p>
+                    </div>
+                </div>
+                {footer}
+            </div>
+        );
+    }
 
     return (
         <div className="min-h-screen bg-neutral-100 flex flex-col font-sans">
@@ -923,7 +951,7 @@ export default function DocumentsRequest({
                 </div>
             </div>
 
-            <GuestFooter variant="credit" />
+            {footer}
 
             {/* Confirmation before submitting an incomplete set — Modal partilhado
                 (LF-100369 B4): Esc e clique fora = «Continuar a carregar», nunca a meio do envio. */}

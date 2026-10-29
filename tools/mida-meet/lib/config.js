@@ -70,6 +70,7 @@ export const config = {
         windowMs: num('MIDA_MEET_RECORDING_RECOVERY_MS', 24 * 60 * 60 * 1000),
         retryMs: num('MIDA_MEET_RECORDING_RETRY_MS', 15 * 60 * 1000),
     },
+    joinNotice: 'Olá, sou a Mida, assistente da L&F. Esta reunião está a ser gravada e transcrita a pedido do organizador. Se não concordar, avise o organizador.',
     greeting: 'Olá, sou a Mida, assistente virtual da LF. Esta reunião está a ser gravada e transcrita para a ata.',
     proactive: { minConfidence: 0.85, cooldownMs: 3 * 60 * 1000, everyNFinals: 4 },
     followUpWindowMs: 8000,

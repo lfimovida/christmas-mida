@@ -24,6 +24,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
     const [sayText, setSayText] = useState("");
     const [simulateText, setSimulateText] = useState("");
     const [busy, setBusy] = useState(false);
+    const captureRequest = useRef(null);
     const lastId = useRef(initialEvents.length ? initialEvents[initialEvents.length - 1].id : 0);
 
     useEffect(() => setMeeting(initialMeeting), [initialMeeting]);
@@ -79,7 +80,9 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
 
     const act = (action, text = null, onDone = null) => {
         setBusy(true);
-        router.post(route("mida-meetings.action", meeting.uuid), text === null ? { action } : { action, text }, {
+        const payload = text === null ? { action } : { action, text };
+        if (["start_capture", "stop_capture"].includes(action)) payload.retry_key = captureRequest.current;
+        router.post(route("mida-meetings.action", meeting.uuid), payload, {
             preserveScroll: true,
             onSuccess: () => onDone && onDone(),
             onError: (errors) => handleToast({ message: errors.text || errors.action || "Não foi possível.", type: "error" }),
@@ -88,6 +91,11 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
     };
 
     const controlsDisabled = busy || meeting.is_finished || !workerConfigured;
+    const capture = meeting.capture || { state: "blocked", provider_confirmed: false };
+    const captureConfirmed = capture.state === "capturing" && capture.provider_confirmed === true;
+    const captureLabel = { requested: "Verificação pedida", joining: "A entrar sem captação", awaiting_authorization: "A aguardar autorização", authorized: "Autorização verificada", starting: "A iniciar captação", capturing: captureConfirmed ? "Captação ativa e confirmada" : "Captação por confirmar", stopping: "A parar captação", stopped: "Captação parada", closed: "Captação encerrada", blocked: "Captação bloqueada ou por confirmar" }[capture.state] || "Captação não verificada";
+    const captureStart = () => { captureRequest.current ||= window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`; act("start_capture", null); };
+    const captureStop = () => { captureRequest.current ||= window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`; act("stop_capture", null); };
     const { transcript, interventions, diagnostics } = meetingEvents(events);
     const speakers = meetingSpeakers(meeting.participants, events);
 
@@ -123,6 +131,25 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                         )}
 
                         <section className="bg-white rounded-lg shadow-sm p-5 mb-6" aria-label="Comandos">
+                            {meeting.information && <div className="mb-4 rounded-lg border border-neutral-200 p-3 text-sm" aria-label="Informação prévia">
+                                <p className="font-semibold">Informação prévia dos participantes</p>
+                                <p>{meeting.information.confirmed_at ? `Declaração registada em ${meetingDate(meeting.information.confirmed_at)}.` : "Declaração por verificar."}</p>
+                                <p>Avisos no perfil: {meeting.information.sent_count}/{meeting.information.internal_count}. A declaração e os avisos não autorizam, por si só, a captação.</p>
+                                {meeting.information.external.length > 0 && <>
+                                    <p className="mt-2 font-semibold">Aviso externo pendente: {meeting.information.external.join(", ")}</p>
+                                    <p>Copie este texto para o convite ou canal previamente acordado. O envio e a evidência ainda precisam de ser verificados.</p>
+                                    <textarea readOnly aria-label="Texto para aviso externo" className="mt-2 w-full rounded-lg border-neutral-300" value={meeting.information.external_notice} rows={4} />
+                                </>}
+                            </div>}
+                            <div className="mb-4 rounded-lg border border-neutral-200 px-3 py-2 text-sm" aria-label="Controlo de captação">
+                                <span className="font-semibold">Estado da captação: </span>{captureLabel}
+                                <p className="mt-1 text-neutral-600">Silenciar só suspende as respostas da MIDA; não para a recolha.</p>
+                                {["joining", "awaiting_authorization"].includes(capture.state) && <span className="ml-2 text-neutral-600">O início da recolha ainda não foi autorizado.</span>}
+                                <div className="mt-2 flex gap-2">
+                                    <SecondaryButton type="button" disabled={busy || !workerConfigured || meeting.is_finished || captureConfirmed} onClick={captureStart}>Pedir verificação</SecondaryButton>
+                                    <DangerButton type="button" disabled={busy || !workerConfigured || (!captureConfirmed && !["starting", "stopping", "blocked"].includes(capture.state))} onClick={captureStop}>Parar captação</DangerButton>
+                                </div>
+                            </div>
                             <div className="flex flex-wrap gap-3 mb-4">
                                 {meeting.muted ? (
                                     <SecondaryButton type="button" disabled={controlsDisabled} onClick={() => act("unmute")}>
@@ -135,7 +162,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                 )}
                                 <SecondaryButton
                                     type="button"
-                                    disabled={controlsDisabled}
+                                    disabled={controlsDisabled || !captureConfirmed}
                                     onClick={() => act(meeting.suggestions_enabled ? "suggestions_off" : "suggestions_on")}
                                 >
                                     {meeting.suggestions_enabled ? "Sugestões: ligadas" : "Sugestões: desligadas"}
@@ -167,7 +194,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                         onChange={(e) => setSayText(e.target.value)}
                                         disabled={controlsDisabled}
                                     />
-                                    <PrimaryButton type="submit" disabled={controlsDisabled || !sayText.trim()}>
+                                    <PrimaryButton type="submit" disabled={controlsDisabled || !captureConfirmed || !sayText.trim()}>
                                         Dizer
                                     </PrimaryButton>
                                 </form>
@@ -185,9 +212,9 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                         value={simulateText}
                                         maxLength={sayMax}
                                         onChange={(e) => setSimulateText(e.target.value)}
-                                        disabled={controlsDisabled}
+                                        disabled={controlsDisabled || !captureConfirmed}
                                     />
-                                    <PrimaryButton type="submit" disabled={controlsDisabled || !simulateText.trim()}>
+                                    <PrimaryButton type="submit" disabled={controlsDisabled || !captureConfirmed || !simulateText.trim()}>
                                         Simular
                                     </PrimaryButton>
                                 </form>
@@ -281,7 +308,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     <h2 className="text-lg font-bold text-primary mb-3">Artefactos</h2>
                                     {/* Só o que a plataforma já tem: um link para um ficheiro que falta dava 404. */}
                                     <ul className="text-sm space-y-1">
-                                        {[["minutes", "Descarregar ata (PDF)"], ["transcript", "Descarregar transcrição (PDF)"], ["recording", "Descarregar gravação (MP4)"]].map(([kind, label]) => (
+                                        {[["minutes", "Descarregar ata (PDF)"], ["transcript", "Descarregar transcrição (PDF)"], ["recording", "Descarregar gravação"]].map(([kind, label]) => (
                                             <li key={kind}>
                                                 {meeting.artifacts?.[kind] ? (
                                                     <a className="text-accent hover:underline" href={route("mida-meetings.artifact", [meeting.uuid, kind]) + (kind === "recording" ? "" : "?pdf=1")}>

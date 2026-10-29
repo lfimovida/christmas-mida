@@ -568,7 +568,8 @@ export const SETTINGS_OPEN: Record<Exclude<RoleKey, 'inactive' | 'deactivationTa
   ],
   financialDirector: ['/admin/definicoes-comissoes', '/admin/vales', '/rvs/sincronizacao', '/comissoes/financeira'],
   adminCoordinator: ['/admin/documentos', '/admin/vales', '/admin/imoveis', '/admin/imobiliario/definicoes'],
-  creditManager: [],
+  // LF-1494 (15/10): a Super Gestora gere as listas de documentos de financiamento.
+  creditManager: ['/admin/documentos-exigidos'],
   creditTeamManager: [],
   teamDirector: [],
   districtDirector: [],
@@ -586,6 +587,21 @@ export const SETTINGS_OPEN: Record<Exclude<RoleKey, 'inactive' | 'deactivationTa
  * homepageTargets() na staging a 28/09/2026: todos abrem com 200 para o
  * próprio papel. Somam-se a `allowed` no smoke (cada um é aberto) e na
  * coerência.
+ *
+ * Acrescentados a 27/10/2026 (LF-100566), cada um conferido em main 4d9f14374
+ * (guarda da rota + controlador + regra do cartão):
+ *   - /mida/reunioes (CEO): MidaMeetingAccess, Definições Gerais, por omissão só o CEO (LF-100512).
+ *   - /mida/financeiro (SuperAdmin): MidaMeetingFinancePolicy CEO+SuperAdmin; o
+ *     cartão «Reuniões MIDA» leva aqui quem não tem as reuniões (LF-100513).
+ *   - /comissoes e /lembretes/apolices-em-risco (Coordenador, Coordenador
+ *     Nacional, Diretor de Operações): HomepageNavigationAccess, «Área
+ *     Comercial» (LF-100353, #651); a rota de comissões só pede sessão, a de
+ *     apólices em risco CanAccessInsurance.
+ *   - /proposta/revisao (Coordenador Nacional): ReviewProposalsAccess::ROLES (LF-1503, 22/10).
+ *   - /painel/analisar e /painel/credito (Diretor de Operações): DashboardAccess (LF-1380, #446).
+ *   - /admin/documentos-exigidos (Super Gestora de Crédito): RequiredDocumentsSettingsAccess
+ *     (LF-1494, 15/10; só as listas de financiamento).
+ *   - /academia/contrato (Formando): ConsultantContractAccess (LF-1161).
  */
 export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
   ceo: [
@@ -627,6 +643,7 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
     '/ranking',
     '/simulacoes',
     '/simular',
+    '/mida/reunioes',
   ],
   superAdmin: [
     '/academia/calendario',
@@ -666,6 +683,7 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
     '/ranking',
     '/simulacoes',
     '/simular',
+    '/mida/financeiro',
   ],
   operationsDirector: [
     '/academia/calendario',
@@ -687,6 +705,10 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
     '/ranking',
     '/simulacoes',
     '/simular',
+    '/comissoes',
+    '/lembretes/apolices-em-risco',
+    '/painel/analisar',
+    '/painel/credito',
   ],
   nationalCoordinator: [
     '/academia/candidatos',
@@ -699,6 +721,9 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
     '/proposta/sector-de-negocio',
     '/simulacoes',
     '/simular',
+    '/comissoes',
+    '/lembretes/apolices-em-risco',
+    '/proposta/revisao',
   ],
   coordinator: [
     '/academia/calendario',
@@ -715,6 +740,10 @@ export const HOMEPAGE_EXTRA: Partial<Record<RoleKey, string[]>> = {
     '/ranking',
     '/simulacoes',
     '/simular',
+    '/comissoes',
+    '/lembretes/apolices-em-risco',
   ],
+  creditManager: ['/admin/documentos-exigidos'],
+  trainee: ['/academia/contrato'],
   realEstateAgent: ['/agente-imobiliario/estatisticas', '/agente-imobiliario/leads'],
 };

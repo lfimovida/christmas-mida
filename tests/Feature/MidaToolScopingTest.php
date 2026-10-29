@@ -10,14 +10,20 @@ use App\Models\FundingProposal;
 use App\Models\GeneralSetting;
 use App\Models\Lead;
 use App\Models\LeadActivity;
+use App\Models\MidaConversation;
 use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Mida\MidaToolRegistry;
+use App\Services\Mida\MidaChatService;
+use App\Services\Mida\Contracts\MidaProvider;
 use Database\Seeders\CommissionStatusSeeder;
 use Database\Seeders\ProposalStatusSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
+use Tests\Fixtures\MidaFakeProvider;
 
 /**
  * Query-level scoping of Mida's read tools.
@@ -39,6 +45,9 @@ class MidaToolScopingTest extends TestCase
     private User $director;
     private User $creditManager;
     private CommissionStatus $pendingPayment;
+
+    // The lifecycle fence commits independently of RefreshDatabase rollback.
+    private static int $linkedDiagnosticSequence = 987654320;
 
     protected function setUp(): void
     {
@@ -71,7 +80,7 @@ class MidaToolScopingTest extends TestCase
         $this->director = User::factory()->create(['name' => 'Diretor de Equipa']);
         $this->director->assignRole('TeamDirector');
 
-        $this->agent = User::factory()->create(['name' => 'Agente Próprio', 'supervisor_id' => $this->director->id]);
+        $this->agent = User::factory()->create(['name' => 'Agente Próprio', 'supervisor_id' => $this->director->id, 'can_access_insurance' => true]);
         $this->agent->assignRole('Consultant');
 
         $this->otherAgent = User::factory()->create(['name' => 'Agente Alheio']);
@@ -296,6 +305,66 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame(2, $data['total']);
         $this->assertSame(1, $data['by_status']['novo']);
         $this->assertSame(1, $data['by_status']['ganho']);
+    }
+
+    /**
+     * LF-100503 — um [Consultor + Super Gestor(a) de Crédito] vê o mesmo no
+     * Centro de Leads (/leads), no separador Leads do dashboard e na Mida. O
+     * Consultant foi criado antes do CreditManager (id mais baixo), por isso
+     * `getRoleNames()->first()` devolvia o Consultant e as cópias da regra só
+     * lhe mostravam as suas.
+     */
+    public function test_multi_role_distributor_counts_agree_on_leads_dashboard_and_mida(): void
+    {
+        // /leads lista os responsáveis possíveis por papel (User::role exige que existam).
+        foreach ([
+            'JuniorDistrictDirector', 'Coordinator', 'OperationsDirector', 'NationalCoordinator',
+            'AdministrativeCoordinator', 'MarketingDirector', 'AcademyDirector', 'CreditTeamManager',
+            'NorthCoordinator', 'SouthCoordinator', 'Trainer', 'Trainee', 'RealEstateManager', 'RealEstateAgent',
+        ] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        $multi = User::factory()->create(['name' => 'Consultor e Gestora']);
+        $multi->assignRole('Consultant');
+        $multi->assignRole('CreditManager');
+        $this->leadFor($multi, 'Lead Própria');
+        $this->leadFor($this->otherAgent, 'Lead Alheia');
+        $this->leadFor($this->agent, 'Lead de Outro', ['status' => 'ganho']);
+
+        $this->actingAs($multi)->get(route('leads.index'))->assertOk()
+            ->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page->has('leads', 3));
+        $this->actingAs($multi)->get(route('dashboard.leads'))->assertOk()
+            ->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page->where('resultados.kpis.total', 3));
+
+        [$ok, $data] = $this->runTool('list_leads', [], $multi);
+        $this->assertTrue($ok);
+        $this->assertSame(3, $data['total_matching']);
+
+        [$ok, $data] = $this->runTool('get_leads_pipeline_counts', [], $multi);
+        $this->assertTrue($ok);
+        $this->assertSame(3, $data['total']);
+    }
+
+    /** LF-100503 — o que pode alterar em /leads, pode pedir à Mida (e o contrário). */
+    public function test_multi_role_distributor_may_update_through_mida_what_leads_lets_them_update(): void
+    {
+        $multi = User::factory()->create();
+        $multi->assignRole('Consultant');
+        $multi->assignRole('CreditManager');
+        $lead = $this->leadFor($this->otherAgent, 'Lead Alheia');
+
+        [$ok, $data] = $this->runTool(
+            'update_lead_status',
+            ['lead_id' => $lead->id, 'status' => 'contactado', 'dry_run' => true],
+            $multi
+        );
+        $this->assertTrue($ok, json_encode($data));
+        $this->assertTrue($data['dry_run']);
+
+        $this->actingAs($multi)
+            ->patch(route('leads.move', $lead->id), ['status' => 'contactado'])
+            ->assertRedirect();
+        $this->assertSame('contactado', $lead->fresh()->status);
     }
 
     // -------------------------------------------------------------- equipa --
@@ -581,7 +650,7 @@ class MidaToolScopingTest extends TestCase
 
         $this->assertTrue($ok, json_encode($data));
         $this->assertArrayHasKey('process_id', $data);
-        $this->assertSame("/processos/detalhe/{$data['process_id']}", $data['url']);
+        $this->assertSame('/processos/detalhe/'.Proposal::findOrFail($data['process_id'])->detailKey(), $data['url']);
 
         $proposal = Proposal::findOrFail($data['process_id']);
         $this->assertSame($this->fundingSectorId(), (int) $proposal->business_sector_id);
@@ -896,6 +965,25 @@ class MidaToolScopingTest extends TestCase
         $this->assertStringContainsString('ativa', $data['error']);
     }
 
+    /** LF-100312 — uma lead ligada a uma proposta de seguro aponta para a revisão dela, não para um processo. */
+    public function test_convert_lead_points_a_linked_insurance_lead_to_its_proposal_review(): void
+    {
+        $this->seedCreditProcessLookups();
+        $insuranceSector = \App\Models\BusinessSector::where('slug', 'insurances')->firstOrFail();
+        $proposal = new Proposal();
+        $proposal->business_sector_id = $insuranceSector->id;
+        $proposal->creator_id = $this->agent->id;
+        $proposal->proposal_status_id = \App\Models\ProposalStatus::where('business_sector_id', $insuranceSector->id)->firstOrFail()->id;
+        $proposal->save();
+        $lead = $this->leadFor($this->agent, 'Cliente Meu', ['status' => 'proposta', 'phone' => '912345678', 'proposal_id' => $proposal->id]);
+
+        [$ok, $data] = $this->runTool('convert_lead', ['lead_id' => $lead->id, 'dry_run' => true], $this->agent);
+
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('/proposta/revisao/proposta/seguros/'.$proposal->id, $data['error']);
+        $this->assertStringNotContainsString('/processos/detalhe/', $data['error']);
+    }
+
     public function test_convert_lead_previews_then_creates_the_credit_process(): void
     {
         $this->seedCreditProcessLookups();
@@ -916,6 +1004,120 @@ class MidaToolScopingTest extends TestCase
         $this->assertArrayHasKey('process_id', $data);
         $this->assertSame(1, Proposal::count());
         $this->assertSame((int) $data['process_id'], (int) $lead->fresh()->proposal_id);
+    }
+
+    public static function linkedDiagnosticSectors(): array
+    {
+        return ['insurance' => [1], 'credit' => [2]];
+    }
+
+    public static function linkedDiagnosticTurns(): array
+    {
+        return ['insurance send' => [1, false], 'insurance stream' => [1, true],
+            'credit send' => [2, false], 'credit stream' => [2, true]];
+    }
+
+    private function linkedDiagnosticLead(int $sector): array
+    {
+        $proposal = new Proposal();
+        $proposal->forceFill([
+            'id' => ++self::$linkedDiagnosticSequence, 'business_sector_id' => $sector,
+            'creator_id' => $this->agent->id, 'assigned_id' => $this->agent->id,
+            'proposal_status_id' => \App\Models\ProposalStatus::where('business_sector_id', $sector)->firstOrFail()->id,
+            'stage' => 'Novo',
+        ])->save();
+        $lead = $this->leadFor($this->agent, 'SYNTHETIC_PRIVATE_DIAGNOSTIC_NAME', [
+            'status' => 'proposta', 'phone' => '912345678', 'proposal_id' => $proposal->id,
+        ]);
+
+        return [$proposal, $lead];
+    }
+
+    #[DataProvider('linkedDiagnosticSectors')]
+    public function test_linked_lead_diagnostic_keeps_the_authorized_direct_contract(int $sector): void
+    {
+        [$proposal, $lead] = $this->linkedDiagnosticLead($sector);
+        $result = $this->registry()->execute('convert_lead', ['lead_id' => $lead->id, 'dry_run' => true], $this->agent);
+
+        $this->assertFalse($result['ok']);
+        $this->assertSame('lead_already_associated', $result['error_code'] ?? null);
+        $this->assertStringContainsString($sector === 1 ? '/proposta/revisao/proposta/seguros/'.$proposal->id : '/processos/detalhe/'.$proposal->detailKey(), json_decode($result['content'], true)['error']);
+        $this->assertSame($proposal->id, $lead->fresh()->proposal_id);
+        $this->assertSame(1, Proposal::count());
+    }
+
+    #[DataProvider('linkedDiagnosticTurns')]
+    public function test_linked_lead_diagnostics_do_not_send_or_persist_private_bytes(int $sector, bool $stream): void
+    {
+        [$proposal, $lead] = $this->linkedDiagnosticLead($sector);
+        config(['services.mida.enabled' => true]);
+        GeneralSetting::updateOrCreate(['key' => 'mida_visible_roles'], ['value' => json_encode(['Consultant']), 'type' => 'json']);
+        $provider = (new MidaFakeProvider)->willCallTool('convert_lead', ['lead_id' => $lead->id, 'dry_run' => true])->willAnswer('Consulte a área de leads.');
+        $this->app->instance(MidaProvider::class, $provider);
+        $chat = MidaConversation::create(['user_id' => $this->agent->id, 'title' => 'Nova conversa']);
+        $service = app(MidaChatService::class);
+        if ($stream) {
+            $service->stream($chat, $this->agent, 'Confirma a conversão pedida.', static function (): void {});
+        } else {
+            $service->send($chat, $this->agent, 'Confirma a conversão pedida.');
+        }
+
+        $this->assertCount(2, $provider->requests);
+        $toolMessages = $provider->messagesWithRole('tool', 1);
+        $this->assertCount(1, $toolMessages);
+        $this->assertSame('Não foi possível converter a lead. Consulte a área de leads na plataforma.', json_decode($toolMessages[0]['content'], true)['error']);
+        foreach ([json_encode($provider->requests, JSON_UNESCAPED_SLASHES), json_encode(DB::table('mida_messages')->get(), JSON_UNESCAPED_SLASHES)] as $bytes) {
+            foreach ([(string) $proposal->id, 'SYNTHETIC_PRIVATE_DIAGNOSTIC_NAME', '/proposta/revisao/proposta/seguros/'.$proposal->id, '/processos/detalhe/'.$proposal->detailKey()] as $private) {
+                $this->assertStringNotContainsString($private, $bytes);
+            }
+        }
+
+        app(\App\Services\Mida\MidaFragmentStore::class)->lifecycleConnection()->table('mida_process_lifecycles')->updateOrInsert(['proposal_id' => $proposal->id], ['version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+        $next = (new MidaFakeProvider)->willAnswer('Resposta geral.');
+        $this->app->instance(MidaProvider::class, $next);
+        app(MidaChatService::class)->send($chat, $this->agent, 'Explica a resposta anterior.');
+        $this->assertStringNotContainsString((string) $proposal->id, json_encode($next->requests));
+    }
+
+    #[DataProvider('linkedDiagnosticSectors')]
+    public function test_linked_lead_diagnostic_does_not_bypass_ownership_or_withdrawal(int $sector): void
+    {
+        [$proposal, $lead] = $this->linkedDiagnosticLead($sector);
+        $args = ['lead_id' => $lead->id, 'dry_run' => true];
+        $foreign = $this->registry()->execute('convert_lead', $args, $this->otherAgent);
+        $this->assertFalse($foreign['ok']);
+        $this->assertArrayNotHasKey('error_code', $foreign);
+        $this->assertStringNotContainsString((string) $proposal->id, $foreign['content']);
+        app(\App\Services\Mida\MidaFragmentStore::class)->lifecycleConnection()->table('mida_process_lifecycles')->updateOrInsert(['proposal_id' => $proposal->id], ['version' => 2, 'revoked' => true, 'created_at' => now(), 'updated_at' => now()]);
+        foreach ([$this->registry()->execute('convert_lead', $args, $this->agent), $this->registry()->executeForChat('convert_lead', $args, $this->agent)] as $revoked) {
+            $this->assertFalse($revoked['ok']);
+            $this->assertArrayNotHasKey('error_code', $revoked);
+            $this->assertStringNotContainsString((string) $proposal->id, $revoked['content']);
+        }
+        $this->assertSame($proposal->id, $lead->fresh()->proposal_id);
+    }
+
+    public function test_linked_insurance_diagnostic_does_not_convert_after_its_association_changes(): void
+    {
+        [$proposal, $lead] = $this->linkedDiagnosticLead(1);
+        $this->actingAs($this->agent);
+        $changed = false;
+        DB::listen(function ($query) use ($lead, &$changed): void {
+            if (! $changed && str_contains($query->sql, 'leads')
+                && str_contains($query->sql, 'business_sector_id') && str_contains($query->sql, 'exists')) {
+                $changed = true;
+                Lead::whereKey($lead->id)->update(['proposal_id' => null]);
+            }
+        });
+
+        $result = $this->registry()->execute('convert_lead', ['lead_id' => $lead->id, 'dry_run' => false], $this->agent);
+
+        $this->assertTrue($changed);
+        $this->assertFalse($result['ok']);
+        $this->assertArrayNotHasKey('error_code', $result);
+        $this->assertSame(1, Proposal::count());
+        $this->assertSame(0, FundingProposal::count());
+        $this->assertNull($lead->fresh()->proposal_id);
     }
 
     // -------------------------------------------------- SEGUROS (start_insurance_proposal) --

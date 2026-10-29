@@ -23,7 +23,7 @@ use Illuminate\Support\Facades\Http;
  */
 class WorkerClient
 {
-    public const ACTIONS = ['mute', 'unmute', 'suggestions_on', 'suggestions_off', 'leave', 'say', 'simulate', 'retry_minutes'];
+    public const ACTIONS = ['mute', 'unmute', 'suggestions_on', 'suggestions_off', 'leave', 'say', 'simulate', 'retry_minutes', 'start_capture', 'stop_capture'];
 
     public function configured(): bool
     {
@@ -42,6 +42,7 @@ class WorkerClient
      */
     public function createMeeting(MidaMeeting $meeting, string $callbackToken): array
     {
+        MeetingInformation::assertReady($meeting);
         $timeout = max(30, (int) config('services.mida_meet.create_timeout', 120));
         $response = $this->send(fn (PendingRequest $http) => $http->timeout($timeout)->post('/api/meetings', [
             'uuid' => $meeting->uuid,
@@ -57,6 +58,7 @@ class WorkerClient
                 'proactive_chat' => (bool) $meeting->suggestions_enabled,
                 'mute' => (bool) $meeting->muted,
             ],
+            'capture_mode' => 'controlled',
         ]), [409, 503]);
 
         if (in_array($response->status(), [409, 503], true)) {
@@ -98,9 +100,12 @@ class WorkerClient
         if (! in_array($action, self::ACTIONS, true)) {
             throw new \InvalidArgumentException("Ação desconhecida: {$action}");
         }
+        if ($action === 'start_capture') {
+            MeetingInformation::assertReady($meeting);
+        }
 
         $payload = ['action' => $action, 'generation' => $meeting->generation];
-        if ($text !== null) {
+        if ($text !== null && ! in_array($action, ['start_capture', 'stop_capture'], true)) {
             $payload['text'] = $text;
         }
         if ($requestId !== null) {
@@ -163,6 +168,18 @@ class WorkerClient
     /** O URL BASE dos callbacks: o worker acrescenta /events, /state e /minutes. */
     public static function callbackUrl(MidaMeeting $meeting): string
     {
+        $origin = trim((string) config('services.mida_meet.callback_origin', ''));
+        if ($origin !== '') {
+            $parts = parse_url($origin);
+            if (! filter_var($origin, FILTER_VALIDATE_URL) || ! is_array($parts) || ($parts['scheme'] ?? '') !== 'https'
+                || empty($parts['host']) || isset($parts['user']) || isset($parts['pass'])
+                || isset($parts['query']) || isset($parts['fragment']) || ! in_array($parts['path'] ?? '', ['', '/'], true)) {
+                throw new WorkerUnavailable('Origem pública dos callbacks inválida.', 423);
+            }
+
+            return rtrim($origin, '/').'/api/mida-meet/'.$meeting->uuid;
+        }
+
         return rtrim(url('/api/mida-meet/'.$meeting->uuid), '/');
     }
 

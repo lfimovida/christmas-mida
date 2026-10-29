@@ -14,7 +14,9 @@ use App\Models\AcademyQuizQuestionOption;
 use App\Models\AcademyTrainee;
 use App\Models\User;
 use App\Notifications\TraineeReprovedNotification;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -359,5 +361,138 @@ class AcademyQuizAutoGradeTest extends TestCase
         $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id))
             ->assertRedirect(route('academy.trainee.quiz-attempts.take', $open->id));
         $this->assertSame(2, AcademyQuizAttempt::where('quiz_id', $quiz->id)->count());
+    }
+
+    /**
+     * LF-100400 — dois arranques simultâneos do mesmo teste criavam duas
+     * tentativas: cada pedido via «nenhuma a meio» antes de o outro gravar a
+     * sua. A guarda é o bloqueio da linha do formando, na mesma transação que
+     * a procura da tentativa a meio e a criação: um segundo pedido espera pelo
+     * primeiro e encontra a tentativa dele. Um teste de um só processo não
+     * consegue intercalar dois pedidos, por isso afirma-se a ordem das
+     * consultas que dá a garantia (bloqueio antes da procura e da criação, as
+     * três dentro da mesma transação).
+     */
+    public function test_start_locks_the_trainee_row_before_looking_up_and_creating_the_attempt(): void
+    {
+        $quiz = $this->quiz();
+        $this->mcq($quiz, 10, 0);
+        AcademyQuizAssignment::create(['quiz_id' => $quiz->id, 'trainee_id' => $this->trainee->id, 'available_from' => now()->subDay()]);
+
+        $baseLevel = DB::transactionLevel();
+        $log = [];
+        DB::listen(function (QueryExecuted $query) use (&$log, $baseLevel) {
+            $log[] = ['sql' => strtolower($query->sql), 'in_tx' => DB::transactionLevel() > $baseLevel];
+        });
+
+        $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id))->assertRedirect();
+
+        $find = function (callable $match) use (&$log): ?int {
+            foreach ($log as $i => $entry) {
+                if ($match($entry['sql'])) {
+                    return $i;
+                }
+            }
+
+            return null;
+        };
+        $lock = $find(fn ($sql) => str_contains($sql, 'from `academy_trainees`') && str_ends_with($sql, 'for update'));
+        $lookup = $find(fn ($sql) => str_contains($sql, 'from `academy_quiz_attempts`') && str_contains($sql, '`status` = ?'));
+        $insert = $find(fn ($sql) => str_starts_with($sql, 'insert into `academy_quiz_attempts`'));
+
+        $this->assertNotNull($lock, 'start() não bloqueia a linha do formando.');
+        $this->assertNotNull($lookup);
+        $this->assertNotNull($insert);
+        $this->assertLessThan($lookup, $lock, 'o bloqueio tem de vir antes da procura da tentativa a meio.');
+        $this->assertLessThan($insert, $lock);
+        foreach ([$lock, $lookup, $insert] as $i) {
+            $this->assertTrue($log[$i]['in_tx'], 'bloqueio, procura e criação têm de correr na mesma transação: '.$log[$i]['sql']);
+        }
+    }
+
+    public function test_a_second_start_while_the_first_is_open_returns_the_same_attempt(): void
+    {
+        $quiz = $this->quiz();
+        $this->mcq($quiz, 10, 0);
+        AcademyQuizAssignment::create(['quiz_id' => $quiz->id, 'trainee_id' => $this->trainee->id, 'available_from' => now()->subDay()]);
+        $start = fn () => $this->actingAs($this->trainee->user)->post(route('academy.trainee.quizzes.start', $quiz->id));
+
+        $start()->assertRedirect();
+        $first = AcademyQuizAttempt::where('quiz_id', $quiz->id)->sole();
+
+        $start()->assertRedirect(route('academy.trainee.quiz-attempts.take', $first->id));
+        $this->assertSame(1, AcademyQuizAttempt::where('quiz_id', $quiz->id)->count());
+    }
+
+    /**
+     * LF-100564 — duas entregas simultâneas da mesma tentativa passavam ambas a
+     * verificação «ainda em curso» e corrigiam-na duas vezes. A guarda é o
+     * bloqueio da linha do formando, na mesma transação que volta a ler o estado
+     * da tentativa e grava respostas e nota. Um teste de um só processo não
+     * intercala dois pedidos: afirma-se a ordem das consultas que dá a garantia.
+     */
+    public function test_submit_locks_the_trainee_row_before_grading_and_saving_the_answers(): void
+    {
+        $quiz = $this->quiz();
+        [$q1, $right1] = $this->mcq($quiz, 10, 0);
+        $attempt = $this->attempt($quiz);
+
+        $baseLevel = DB::transactionLevel();
+        $log = [];
+        DB::listen(function (QueryExecuted $query) use (&$log, $baseLevel) {
+            $log[] = ['sql' => strtolower($query->sql), 'in_tx' => DB::transactionLevel() > $baseLevel];
+        });
+
+        $this->submit($attempt, [['question_id' => $q1->id, 'selected_option_id' => $right1->id]]);
+
+        $find = function (callable $match) use (&$log): ?int {
+            foreach ($log as $i => $entry) {
+                if ($match($entry['sql'])) {
+                    return $i;
+                }
+            }
+
+            return null;
+        };
+        $lock = $find(fn ($sql) => str_contains($sql, 'from `academy_trainees`') && str_ends_with($sql, 'for update'));
+        $recheck = $find(fn ($sql) => str_contains($sql, 'from `academy_quiz_attempts`') && str_ends_with($sql, 'for update'));
+        $answer = $find(fn ($sql) => str_starts_with($sql, 'insert into `academy_quiz_attempt_answers`'));
+        $update = $find(fn ($sql) => str_starts_with($sql, 'update `academy_quiz_attempts`'));
+
+        $this->assertNotNull($lock, 'submit() não bloqueia a linha do formando.');
+        $this->assertNotNull($recheck, 'submit() não volta a ler o estado da tentativa com bloqueio.');
+        $this->assertNotNull($answer);
+        $this->assertNotNull($update);
+        $this->assertLessThan($recheck, $lock, 'o bloqueio do formando tem de vir antes da releitura do estado.');
+        $this->assertLessThan($answer, $recheck);
+        $this->assertLessThan($update, $recheck);
+        foreach ([$lock, $recheck, $answer, $update] as $i) {
+            $this->assertTrue($log[$i]['in_tx'], 'bloqueio, releitura e gravação têm de correr na mesma transação: '.$log[$i]['sql']);
+        }
+    }
+
+    public function test_a_second_submit_of_the_same_attempt_is_a_no_op_that_returns_the_first_result(): void
+    {
+        Notification::fake();
+        $quiz = $this->quiz();
+        [$q1, , $wrong1] = $this->mcq($quiz, 10, 0);
+        $attempt = $this->attempt($quiz);
+        $payload = ['answers' => [['question_id' => $q1->id, 'selected_option_id' => $wrong1->id]]];
+
+        $this->submit($attempt, $payload['answers']);
+        $first = $attempt->fresh();
+
+        // Entrega repetida em sequência: apanhada pela verificação inicial.
+        // A corrida real (as duas passam essa verificação) é a coberta pelo teste
+        // de bloqueio acima e pela corrida de 2 processos descrita no PR.
+        $this->travel(5)->minutes();
+        $this->actingAs($this->trainee->user)
+            ->post(route('academy.trainee.quiz-attempts.submit', $attempt->id), $payload)
+            ->assertRedirect();
+
+        $again = $attempt->fresh();
+        $this->assertSame(1, $again->answers()->count());
+        $this->assertSame($first->score, $again->score);
+        $this->assertEquals($first->completed_at, $again->completed_at);
     }
 }

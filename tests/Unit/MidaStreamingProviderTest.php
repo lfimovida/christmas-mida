@@ -81,6 +81,73 @@ class MidaStreamingProviderTest extends TestCase
         $this->assertSame(120, $result['total_tokens']);
     }
 
+    /** The chunks as SSE frames, cut off: no finish_reason chunk, no [DONE]. */
+    private function truncated(array $chunks): string
+    {
+        $body = '';
+        foreach ($chunks as $chunk) {
+            $body .= 'data: ' . json_encode($chunk, JSON_UNESCAPED_UNICODE) . "\n\n";
+        }
+
+        return $body;
+    }
+
+    private function assertStreamRejected(string $body): array
+    {
+        Http::fake(['*' => Http::response($body, 200)]);
+        $seen = [];
+        try {
+            (new AzureOpenAIProvider())->chatStream([], [], function (string $text) use (&$seen) {
+                $seen[] = $text;
+            });
+            $this->fail('A stream cut before its terminal frame must not become an answer.');
+        } catch (MidaProviderException $e) {
+            $this->assertSame(AzureOpenAIProvider::TRUNCATED_STREAM_MESSAGE, $e->getMessage());
+            $this->assertSame(502, $e->status);
+        }
+
+        return $seen;
+    }
+
+    public function test_a_text_stream_cut_before_its_terminal_frame_is_a_provider_failure(): void
+    {
+        $seen = $this->assertStreamRejected($this->truncated([
+            $this->textChunk('Olá, a nota '),
+            $this->textChunk('foi'),
+        ]));
+
+        $this->assertSame(['Olá, a nota ', 'foi'], $seen);
+    }
+
+    public function test_a_tool_call_stream_cut_mid_arguments_is_a_provider_failure(): void
+    {
+        $this->assertStreamRejected($this->truncated([
+            ['choices' => [['index' => 0, 'delta' => ['tool_calls' => [[
+                'index' => 0, 'id' => 'call_cut', 'function' => ['name' => 'cancel_policy', 'arguments' => '{"policy_id":1'],
+            ]]]]]],
+        ]));
+    }
+
+    public function test_a_tool_call_streamed_after_stop_and_then_cut_is_a_provider_failure(): void
+    {
+        $this->assertStreamRejected($this->truncated([
+            ['choices' => [['index' => 0, 'delta' => ['content' => 'Vou ver.'], 'finish_reason' => 'stop']]],
+            ['choices' => [['index' => 0, 'delta' => ['tool_calls' => [[
+                'index' => 0, 'id' => 'call_cut', 'function' => ['name' => 'cancel_policy', 'arguments' => '{"poli'],
+            ]]]]]],
+        ]));
+    }
+
+    public function test_a_final_done_line_without_its_newline_still_closes_the_stream(): void
+    {
+        Http::fake(['*' => Http::response(rtrim($this->sse([$this->textChunk('Olá.')])), 200)]);
+
+        $result = (new AzureOpenAIProvider())->chatStream([], [], fn () => null);
+
+        $this->assertSame('Olá.', $result['content']);
+        $this->assertSame('stop', $result['finish_reason']);
+    }
+
     public function test_fragmented_tool_call_arguments_are_accumulated_by_index(): void
     {
         Http::fake(['*' => Http::response($this->sse([
@@ -193,6 +260,44 @@ class MidaStreamingProviderTest extends TestCase
             // User-facing text stays PT-PT and never leaks the Azure body.
             $this->assertStringContainsString('Falha ao contactar o serviço de IA', $e->getMessage());
             $this->assertStringNotContainsString('nope', $e->getMessage());
+        }
+    }
+
+    /**
+     * LF-100363 — a conversa que passa a janela do modelo recebe um 400 em
+     * TODOS os pedidos seguintes; a mensagem tem de dizer o que resolve (uma
+     * conversa nova), não um «HTTP 400» genérico. Os dois caminhos.
+     */
+    public function test_context_length_exceeded_tells_the_user_to_start_a_new_conversation(): void
+    {
+        Http::fake(['*' => Http::response(['error' => [
+            'code' => 'context_length_exceeded',
+            'message' => "This model's maximum context length is 128000 tokens.",
+        ]], 400)]);
+
+        foreach (['chat', 'stream'] as $path) {
+            try {
+                $path === 'chat'
+                    ? (new AzureOpenAIProvider())->chat([['role' => 'user', 'content' => 'olá']])
+                    : (new AzureOpenAIProvider())->chatStream([['role' => 'user', 'content' => 'olá']], [], fn () => null);
+                $this->fail("Expected a MidaProviderException ({$path}).");
+            } catch (MidaProviderException $e) {
+                $this->assertSame(400, $e->status);
+                $this->assertSame(AzureOpenAIProvider::CONTEXT_EXCEEDED_MESSAGE, $e->getMessage(), $path);
+                $this->assertStringContainsString('conversa nova', $e->getMessage());
+            }
+        }
+    }
+
+    public function test_any_other_400_keeps_the_generic_message(): void
+    {
+        Http::fake(['*' => Http::response(['error' => ['code' => 'invalid_request', 'message' => 'bad']], 400)]);
+
+        try {
+            (new AzureOpenAIProvider())->chat([['role' => 'user', 'content' => 'olá']]);
+            $this->fail('Expected a MidaProviderException.');
+        } catch (MidaProviderException $e) {
+            $this->assertStringContainsString('HTTP 400', $e->getMessage());
         }
     }
 

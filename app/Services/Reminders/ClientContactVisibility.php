@@ -80,6 +80,37 @@ class ClientContactVisibility
         return $viewer !== null && $viewer->hasAnyRole(self::NEVER_ROLES);
     }
 
+    /**
+     * LF-100353 — a apólice é da carteira de quem está a ver?
+     *
+     * O dono é o consultor da apólice na plataforma (policies.user_id, que o
+     * snapshot RVS copia para owner_user_id). Sem dono não é de ninguém.
+     */
+    public static function ownsClient(?User $viewer, int|string|null $ownerUserId): bool
+    {
+        return $viewer !== null
+            && $ownerUserId !== null && $ownerUserId !== ''
+            && (int) $ownerUserId === (int) $viewer->id;
+    }
+
+    /**
+     * LF-100353 — o predicado por linha: esconde o cliente (nome, NIF) DESTA
+     * apólice a quem está a ver?
+     *
+     * Decisão do André (20/10, opção a): um Coordenador pode ter carteira
+     * própria e vê o nome dos SEUS clientes. NEVER_ROLES continua a esconder
+     * o cliente das apólices da equipa / dos outros, não as de que é dono.
+     * É a função que a lista «Apólices em Risco» (e a Mida, que a lê) e o
+     * sino de «Apólice em risco» usam — uma só, para que o sino nunca dê um
+     * nome que a lista esconde, nem o contrário. O contacto (telefone) não
+     * passa por aqui: segue allows(), que para estes papéis continua a dizer
+     * não.
+     */
+    public static function hidesClientIdentityOf(?User $viewer, int|string|null $ownerUserId): bool
+    {
+        return self::hidesClientIdentity($viewer) && ! self::ownsClient($viewer, $ownerUserId);
+    }
+
     /** O que o papel do utilizador decide antes de olhar para a apólice. */
     public static function roleVerdict(?User $viewer): ?bool
     {

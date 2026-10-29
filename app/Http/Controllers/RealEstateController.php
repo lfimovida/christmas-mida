@@ -77,7 +77,7 @@ class RealEstateController extends Controller
         $settings = RealEstateSetting::getSettings();
         
         if ($settings->is_simplified_mode) {
-            return response()->json(['error' => 'Search not available in simplified mode'], 403);
+            return response()->json(['error' => 'A pesquisa não está disponível no modo simplificado.'], 403);
         }
 
         $query = House::publiclyAdvertised()->with(['images', 'agent', 'documents' => function ($query) {

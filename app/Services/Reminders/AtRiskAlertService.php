@@ -47,7 +47,8 @@ use Illuminate\Support\Facades\Notification;
  *    outros. O tempo total fica no log («duration_ms»).
  *
  * Não lê nem expõe contactos do cliente: só o nome do tomador que a própria
- * Real Vida escreve no relatório.
+ * Real Vida escreve no relatório — e esse só a quem a lista «Apólices em
+ * Risco» o mostra (LF-100353: PolicyPaymentAtRiskNotification::dataFor).
  */
 class AtRiskAlertService
 {
@@ -130,7 +131,11 @@ class AtRiskAlertService
             $payload = $this->payload($items, $owner);
 
             try {
-                $owner->notify(new PolicyPaymentAtRiskNotification($payload));
+                // LF-100353 — o dono vê os seus clientes seja qual for o cargo;
+                // passa pela mesma função que a lista, para nunca divergirem.
+                $owner->notify(new PolicyPaymentAtRiskNotification(
+                    PolicyPaymentAtRiskNotification::dataFor($owner, $payload),
+                ));
             } catch (\Throwable $e) {
                 // Sem registo: a próxima sincronização tenta outra vez. Só vale
                 // com QUEUE_CONNECTION=sync (o da plataforma): com uma fila
@@ -226,10 +231,18 @@ class AtRiskAlertService
             }
 
             try {
+                // LF-100353 — a cópia da carteira de outro vai sem o tomador a
+                // quem a lista o esconde (um Coordenador). Um endereço do Admin
+                // que é de um utilizador decide pelo cargo desse utilizador.
                 if ($recipient instanceof User) {
-                    $recipient->notify(new PolicyPaymentAtRiskNotification($payload));
+                    $recipient->notify(new PolicyPaymentAtRiskNotification(
+                        PolicyPaymentAtRiskNotification::dataFor($recipient, $payload),
+                    ));
                 } else {
-                    Notification::route('mail', $recipient)->notify(new PolicyPaymentAtRiskNotification($payload));
+                    $asUser = User::whereRaw('LOWER(email) = ?', [mb_strtolower(trim($recipient))])->first();
+                    Notification::route('mail', $recipient)->notify(new PolicyPaymentAtRiskNotification(
+                        PolicyPaymentAtRiskNotification::dataFor($asUser, $payload),
+                    ));
                 }
                 $sent++;
             } catch (\Throwable $e) {
