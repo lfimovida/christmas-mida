@@ -223,6 +223,13 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   </div>
                 </div>
 
+                {/* LF-100573: excluding/restoring a line only moves the stored net at the next generation. */}
+                {canManageExclusions && commissionSummary?.exclusions_pending && (
+                  <p className="mx-4 mt-3 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800">
+                    Há linhas excluídas ou restauradas desde a última geração. O Valor Bruto já as tem em conta; o Valor Líquido só é recalculado quando voltar a gerar as comissões deste mês em «Gerar comissões».
+                  </p>
+                )}
+
                 {!isCreditManager && (
                   <div className="px-4 flex items-center gap-2 mt-4">
                     <div className="p-3 bg-sky-100 rounded-lg">
@@ -405,7 +412,7 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                       <button
                                         title="Excluir esta linha do recibo"
                                         onClick={async () => {
-                                          if (!confirm(`Excluir a linha ${policy.policy_number}? Não vai aparecer no PDF nem contar para os totais.`)) return;
+                                          if (!confirm(`Excluir a linha ${policy.policy_number}? Não vai aparecer no PDF nem contar para os totais (o Valor Líquido é recalculado quando voltar a gerar as comissões do mês).`)) return;
                                           try {
                                             await window.axios.post(`/web-api/commission-policy/${policy.id}/exclude`, { reason: '' });
                                             handleToast({ message: 'Linha excluída', type: 'success' });

@@ -1087,6 +1087,9 @@ class CommissionController extends Controller
             'net_amount' => (float) $adjustedNet,
             'commission_refund_total' => (float) $adjustedRefundTotal,
             'total_charged' => (float) $commission->total_charged,
+            // LF-100573: a line was excluded/restored after the last generation;
+            // the stored net only follows at the next «Gerar comissões».
+            'exclusions_pending' => $commission->exclusions_changed_at !== null,
             'cancellation_debt_created' => (float) ($commission->cancellation_debt_created ?? 0),
             'cancellation_debt_deducted' => (float) ($commission->cancellation_debt_deducted ?? 0),
             'debt_balance' => round((float) $debtBalance, 2),
@@ -1233,6 +1236,7 @@ class CommissionController extends Controller
         $policy->excluded_by = $user->id;
         $policy->exclusion_reason = $request->input('reason');
         $policy->save();
+        $this->markExclusionsChanged($policy);
 
         Log::info("CommissionPolicy {$policy->id} excluded by user {$user->id}");
 
@@ -1257,10 +1261,21 @@ class CommissionController extends Controller
         $policy->excluded_by = null;
         $policy->exclusion_reason = null;
         $policy->save();
+        $this->markExclusionsChanged($policy);
 
         Log::info("CommissionPolicy {$policy->id} restored by user {$user->id}");
 
         return response()->json(['success' => true, 'policy' => $policy]);
+    }
+
+    /**
+     * LF-100573 — excluding or restoring a line does not recalculate the
+     * stored gross/net; the next generation does (and recreates the
+     * commission, clearing this). Until then the summary says so.
+     */
+    private function markExclusionsChanged(CommissionPolicy $policy): void
+    {
+        $policy->commission?->forceFill(['exclusions_changed_at' => now()])->save();
     }
 
     // --- Commission Month Publishing (CEO/FD only) ---
