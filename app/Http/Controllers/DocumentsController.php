@@ -18,6 +18,11 @@ use Symfony\Component\HttpFoundation\HeaderUtils;
 
 class DocumentsController extends Controller
 {
+    private const MISSING_FILE_MESSAGE = 'Este documento já não tem ficheiro disponível. Contacte o suporte.';
+
+    // Same wording as AcademyConsultantContractService's unreadable-file error.
+    private const UNREADABLE_FILE_MESSAGE = 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.';
+
     /**
      * Display a listing of documents accessible by the current user
      */
@@ -302,7 +307,9 @@ class DocumentsController extends Controller
                 abort(403, 'Não tem permissão para visualizar este documento.');
             }
 
-            $this->abortIfUnreadable($document);
+            if ($this->fileIsUnreadable($document)) {
+                return $this->fileUnavailable(self::UNREADABLE_FILE_MESSAGE, 500);
+            }
 
             // Sensitive documents (identity docs + client-submitted required
             // documents) are encrypted — decrypt and stream them inline.
@@ -334,7 +341,7 @@ class DocumentsController extends Controller
                 ]);
             }
 
-            abort(404, 'Ficheiro não encontrado.');
+            return $this->fileMissing($document);
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             // Let genuine 403/404 responses through instead of masking them as 500.
             throw $e;
@@ -364,7 +371,9 @@ class DocumentsController extends Controller
                 abort(403, 'Não tem permissão para descarregar este documento.');
             }
 
-            $this->abortIfUnreadable($document);
+            if ($this->fileIsUnreadable($document)) {
+                return $this->fileUnavailable(self::UNREADABLE_FILE_MESSAGE, 500);
+            }
 
             // Sensitive documents are encrypted — decrypt and stream them as a
             // download.
@@ -383,7 +392,7 @@ class DocumentsController extends Controller
                 return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
             }
 
-            abort(404, 'Ficheiro não encontrado.');
+            return $this->fileMissing($document);
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             throw $e;
         } catch (\Exception $e) {
@@ -842,18 +851,28 @@ class DocumentsController extends Controller
     }
 
     /**
-     * A file the web user cannot read (typically written by root through
-     * artisan, or inside a root-owned 0700 folder where exists() says false)
-     * failed after this controller's try/catch: view as a logged 500, download
-     * and the public routes as a 200 dying mid-stream. Missing stays a 404 (the
-     * callers' own check); an existing-but-unreadable file is logged (ids and
-     * mode only, never the name) and answered with the 500 wording of
-     * AcademyConsultantContractService.
+     * The public routes have no screen to go back to: an unreadable file stays
+     * the logged 500 there.
      */
     private function abortIfUnreadable(Document $document): void
     {
+        if ($this->fileIsUnreadable($document)) {
+            abort(500, self::UNREADABLE_FILE_MESSAGE);
+        }
+    }
+
+    /**
+     * A file the web user cannot read (typically written by root through
+     * artisan, or inside a root-owned 0700 folder where exists() says false)
+     * failed after this controller's try/catch: view as a logged 500, download
+     * and the public routes as a 200 dying mid-stream. A missing file is not
+     * this case (false); an existing-but-unreadable one is logged (ids and mode
+     * only, never the name) and true.
+     */
+    private function fileIsUnreadable(Document $document): bool
+    {
         if (!$document->path) {
-            return;
+            return false;
         }
 
         $disk = DocumentStorageService::diskFor($document->path);
@@ -864,12 +883,12 @@ class DocumentsController extends Controller
             // folder the web user cannot enter: only the second is our problem.
             $target = dirname(Storage::disk(DocumentStorageService::DISK)->path($document->path));
             if (!is_dir($target)) {
-                return;
+                return false;
             }
         }
 
         if ($this->isReadableFile($target)) {
-            return;
+            return false;
         }
 
         Log::error('Document file exists but is not readable by the web user', [
@@ -880,7 +899,60 @@ class DocumentsController extends Controller
             'process_uid' => function_exists('posix_geteuid') ? posix_geteuid() : null,
         ]);
 
-        abort(500, 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.');
+        return true;
+    }
+
+    /**
+     * LF-100575: the row exists, the user may open it, but its file is gone.
+     * Logged by id (never the name or path) so the team learns which file to
+     * restore; the user gets a notice instead of a page that reads like a
+     * permissions problem.
+     */
+    private function fileMissing(Document $document)
+    {
+        Log::warning('Document file is missing', [
+            'document_id' => $document->id,
+            'user_id' => Auth::id(),
+        ]);
+
+        return $this->fileUnavailable(self::MISSING_FILE_MESSAGE, 404);
+    }
+
+    /**
+     * Answer a file that cannot be served where the user asked for it. These
+     * routes are plain links, so a click is a page navigation: back to the
+     * screen it came from with the notice as a flash toast. A preview (iframe,
+     * image) would render that redirect, the whole app, inside the frame, so it
+     * gets the sentence itself with the error status. Without a usable previous
+     * screen (none, this same URL, another site) the notice lands on the
+     * homepage instead of looping on the failing URL.
+     */
+    private function fileUnavailable(string $message, int $status)
+    {
+        $request = request();
+        $destination = $request->header('Sec-Fetch-Dest');
+
+        if ($destination !== null && $destination !== 'document') {
+            return response(
+                '<!DOCTYPE html><html lang="pt"><head><meta charset="utf-8"></head>'
+                    . '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;'
+                    . 'padding:1rem;box-sizing:border-box;font-family:system-ui,sans-serif;color:#525252;text-align:center">'
+                    . e($message) . '</body></html>',
+                $status,
+                [
+                    'Content-Type' => 'text/html; charset=UTF-8',
+                    'X-Content-Type-Options' => 'nosniff',
+                    'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
+                ]
+            );
+        }
+
+        $previous = $request->headers->get('referer') ?: $request->session()->previousUrl();
+        $usable = $previous
+            && $previous !== $request->fullUrl()
+            && parse_url($previous, PHP_URL_HOST) === $request->getHost();
+
+        return redirect()->to($usable ? $previous : route('homepage'))->with('error', $message);
     }
 
     /** Separado para os testes (como root, is_readable() é sempre verdadeiro). */
