@@ -26,7 +26,13 @@ globalThis.route = (name, params) => `/__route__/${name}`;
 // creditIntermediary das props partilhadas (LF-100167); sem eles o rodapé
 // rebenta antes de a página chegar a renderizar.
 const INERTIA_STUB = `
-export const router = { post() {}, get() {}, visit() {} };
+export const router = {
+    post() {}, get() {}, visit() {},
+    // Inertia's router.on(event, cb) returns the unsubscribe function. Modules
+    // that listen at import time (lib/emissionVisitQueue.js, LF-100561) call it
+    // as soon as they load; there is no navigation here, so nothing fires.
+    on() { return () => {}; },
+};
 export const usePage = () => ({ props: {
     errors: {},
     auth: { user: null },

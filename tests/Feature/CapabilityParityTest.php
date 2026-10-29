@@ -124,6 +124,11 @@ class CapabilityParityTest extends TestCase
         'processEmail' => 'email_processos.usar',
         'midaMeetings' => 'mida.reunioes',
         'midaMeetingFinance' => 'mida.reunioes_financeiro',
+        // LF-1161: o formando, ou quem foi convertido e tem contrato assinado
+        // (users.academy_contract_id, qualquer cargo). A parte por PAPEL é o
+        // formando = academia.formando; a do convertido não é de papel e os
+        // utilizadores deste teste não têm contrato.
+        'myContract' => 'academia.formando',
     ];
 
     /** permissions.js => capacidade (isCEO é identidade do papel, não capacidade). */
@@ -209,6 +214,7 @@ class CapabilityParityTest extends TestCase
         $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], CapabilitiesSeeder::GRANTS['mida.reunioes']);
         $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], CapabilitiesSeeder::GRANTS['mida.reunioes_financeiro']);
         $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], MidaMeetingAccess::roles());
+        $this->assertEqualsCanonicalizing(ProcessEmailAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['email_processos.usar']);
         GeneralSetting::updateOrCreate(['key' => MidaMeetingAccess::SETTING_KEY], ['value' => json_encode(['Consultant']), 'type' => 'json']);
         $this->assertSame(['Consultant'], MidaMeetingAccess::roles());
 
@@ -232,6 +238,23 @@ class CapabilityParityTest extends TestCase
     }
 
     /**
+     * LF-100454: quem vê a caixa de email é a definição «Quem vê a caixa de
+     * email» (por omissão CEO e SuperAdmin). A capacidade é uma cópia dela,
+     * como a mida.reunioes: gravar a definição e correr o seeder muda as duas.
+     */
+    public function test_process_email_capability_copies_the_mailbox_setting(): void
+    {
+        GeneralSetting::updateOrCreate(['key' => ProcessEmailAccess::SETTING_KEY], ['value' => json_encode(['CreditTeamManager', 'CreditManager']), 'type' => 'json']);
+        $this->seed(CapabilitiesSeeder::class);
+
+        foreach ($this->users as $role => $user) {
+            $user = $user->fresh();
+            $this->assertSame(in_array($role, ['CreditTeamManager', 'CreditManager'], true), ProcessEmailAccess::canUseMailbox($user), "{$role} hoje");
+            $this->assertSame(ProcessEmailAccess::canUseMailbox($user), $this->capabilityAnswer($user, 'email_processos.usar'), $role);
+        }
+    }
+
+    /**
      * mida.usar e roles.visibility_scope são cópias de duas definições que
      * continuam editáveis em Definições Gerais (mida_visible_roles,
      * visibility_scope_by_role). Até a fase 2 substituir as definições, a
@@ -241,6 +264,7 @@ class CapabilityParityTest extends TestCase
     {
         $patterns = [
             '/[\'"]mida\.usar[\'"]/',
+            '/[\'"]email_processos\.usar[\'"]/',
             '/->visibility_scope\b/',
             '/roles\.visibility_scope/',
             '/(pluck|value|where|whereIn|select|orderBy|get|getAttribute|getRawOriginal|only)\(\s*[\'"]visibility_scope[\'"]/',
