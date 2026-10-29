@@ -142,6 +142,12 @@ final class MeetingInformation
         }
         $includesOrganizer = false;
         foreach ($audit['recipients'] as $recipient) {
+            // André 29/10: a guest outside the platform cannot get the in-app notice;
+            // the organiser's declaration (MeetingAuthority) covers them instead.
+            if (is_array($recipient) && ($recipient['user_id'] ?? null) === null
+                && ($recipient['status'] ?? null) === 'external_notice_pending' && MeetingAuthority::present($meeting)) {
+                continue;
+            }
             if (! is_array($recipient) || ($recipient['status'] ?? null) !== 'sent' || empty($recipient['sent_at'])
                 || ! Str::isUuid($recipient['notification_id'] ?? '')) {
                 return false;

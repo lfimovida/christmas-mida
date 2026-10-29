@@ -92,21 +92,28 @@ final class MidaMeetingInformationTest extends TestCase
         Mail::assertNothingSent();
     }
 
-    public function test_external_address_is_prepared_but_keeps_creation_held(): void
+    public function test_external_address_is_covered_by_the_organizer_declaration(): void
     {
         Queue::fake();
         $response = $this->actingAs($this->organizer)->post(route('mida-meetings.store'), $this->createPayload(['invitee_emails' => ['external@example.net']]));
         $response->assertRedirect();
         $meeting = MidaMeeting::latest('id')->first();
         $this->assertNotNull($meeting);
-        $this->assertSame(MidaMeeting::STATUS_FAILED, $meeting->status);
-        Queue::assertNothingPushed();
+        $this->assertNotSame(MidaMeeting::STATUS_FAILED, $meeting->status);
         $this->assertDatabaseCount('notifications', 1);
-        $this->assertFalse(app(\App\Services\MidaMeet\MeetingInformation::class)::ready($meeting));
+        $this->assertTrue(MeetingInformation::ready($meeting));
         $summary = MeetingInformation::summary($meeting);
         $this->assertSame(['external@example.net'], $summary['external']);
         $this->assertStringContainsString('O áudio será processado', $summary['external_notice']);
-        Http::assertNothingSent();
+    }
+
+    public function test_external_address_without_organizer_declaration_keeps_the_meeting_held(): void
+    {
+        Queue::fake();
+        $this->actingAs($this->organizer)->post(route('mida-meetings.store'), $this->createPayload(['invitee_emails' => ['external@example.net']]));
+        $meeting = MidaMeeting::latest('id')->first();
+        $meeting->forceFill(['organizer_authority_by' => null, 'organizer_authority_at' => null])->save();
+        $this->assertFalse(MeetingInformation::ready($meeting->fresh()));
     }
 
     public function test_another_user_or_unconfirmed_declaration_cannot_create_audit(): void
