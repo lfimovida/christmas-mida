@@ -170,7 +170,7 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                                     <div className="flex flex-col sm:flex-row gap-2 flex-shrink-0 w-full sm:w-auto">
                                                         {isPreviewable(item) && (
                                                             <button
-                                                                onClick={() => setPreviewDoc(item)}
+                                                                onClick={() => { setFailedPreviewId(null); setPreviewDoc(item); }}
                                                                 className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                             >
                                                                 Pré-visualizar
