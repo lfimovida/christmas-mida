@@ -21,6 +21,7 @@ import SincronizacaoRVSCard from "../ResponsibilityCards/SincronizacaoRVS";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import SimulateCard from "../ResponsibilityCards/Simulate";
+import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -96,6 +97,8 @@ export default function FinancialDirectorResponsibilities() {
                 specificRoute="dashboard.wallets"
             />}
             <StaffRegistrationsCard invertColors />
+            {/* LF-100195 — guarda-se sozinho (routeAccess.organograma). */}
+            <OrganizationalChartCard invertColors />
             <GenerateCommissionsCard invertColors />
             <SincronizacaoRVSCard invertColors />
             <PoliciesAtRiskCard invertColors />

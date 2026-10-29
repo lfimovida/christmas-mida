@@ -8,6 +8,7 @@ use App\Http\Middleware\StaffManagementAccess;
 use App\Models\User;
 use App\Support\HomepageNavigationAccess;
 use App\Support\NationalCoordinatorBlockedRoutes;
+use App\Support\OrganogramaAccess;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
 use App\Support\RouteRoleGate;
@@ -261,7 +262,8 @@ class MidaSystemPrompt
             $lines[] = 'Academia → /academia (turmas, módulos, vídeos, questionários, calendário de formações).';
         }
         $lines[] = 'Equipa → '.$join([
-            '/organograma' => true,
+            // LF-100195 — a mesma guarda do OrganogramaController.
+            '/organograma' => OrganogramaAccess::allows($user),
             '/equipa' => in_array($role, StaffManagementAccess::ROLES, true),
             '/painel/equipa' => $dashboard('dashboard.team'),
             '/ranking' => $notBlocked,

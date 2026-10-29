@@ -6,6 +6,7 @@ import {
 } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
 import SimulateCard from "../ResponsibilityCards/Simulate";
+import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 
 /**
  * Área do Formando (XD "Formando - Homepage" → "NAVEGA AQUI"): O Meu
@@ -53,6 +54,8 @@ export default function TraineeResponsibilities() {
                 invertColors
             />
             <SimulateCard invertColors />
+            {/* LF-100195 — guarda-se sozinho (routeAccess.organograma). */}
+            <OrganizationalChartCard invertColors />
         </div>
     );
 }
