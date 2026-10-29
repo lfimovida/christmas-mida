@@ -88,11 +88,15 @@ class MidaToolRegistry
     /** @var array<int, array{reference: string, tool: string}> action id => confirmed write of this turn that committed */
     private array $committedWrites = [];
 
+    /** @var array<string, array{id: int, reference: string, block: string}> user|conversation|arguments hash => preview issued in this turn */
+    private array $turnPreviews = [];
+
     /** @var array<int, array{reference: string, tool: string}> action id => confirmed write of this turn that began */
     private array $confirmingWrites = [];
 
     public function forTurn(#[\SensitiveParameter] ?string $userText, array $client = []): void
     {
+        $this->turnPreviews = [];
         $this->turnText = $userText;
         $this->turnClient = $client;
         $this->staleRefused = false;
@@ -643,8 +647,16 @@ class MidaToolRegistry
             return $result;
         }
         if ($this->isWriteTool($name) && $this->isDryRun($args)) {
-            $issued = app(MidaWriteGate::class)->issue($name, $args, $result, $user, $this->conversationId);
+            // The model may call the same preview twice in one turn (DEV 29/10:
+            // one «adiciona uma nota» gave M-2K9D and M-7PP9). The identical
+            // proposal reuses the reference already issued in this turn.
+            $gate = app(MidaWriteGate::class);
+            $turnKey = (int) $user->id.'|'.$this->conversationId.'|'.MidaWriteGate::argumentsHash($name, $args);
+            $previous = $this->turnPreviews[$turnKey] ?? null;
+            $issued = $previous !== null && $gate->reusable($previous, $name, $args, $result, $user, $this->conversationId)
+                ? $previous : $gate->issue($name, $args, $result, $user, $this->conversationId);
             if ($issued !== null) {
+                $this->turnPreviews[$turnKey] = $issued;
                 // The block is server metadata: the content (and its receipt
                 // digest) stays exactly what a replay of the preview returns.
                 $result['write_action_id'] = $issued['id'];

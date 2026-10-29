@@ -605,6 +605,11 @@ class MidaChatService
             $totalTokens += $response['total_tokens'];
             $final = $response;
         }
+        // Tool status codes (no_corpus, fallback_status...) are for the model;
+        // the user reads pt-PT words, whatever the model copied (DEV 29/10).
+        if (is_string($final['content'] ?? null)) {
+            $final['content'] = MidaInternalCodes::humanize($final['content']);
+        }
         if ($toolEvidence !== []) {
             $validateContext();
         }
