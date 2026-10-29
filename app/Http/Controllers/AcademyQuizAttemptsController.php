@@ -27,6 +27,9 @@ class AcademyQuizAttemptsController extends Controller
 
         $hide = function ($questions) {
             foreach ($questions as $question) {
+                // LF-100225 — o formando não vê a chave, mas tem de saber se a
+                // pergunta pede várias respostas (caixas) ou uma só (rádio).
+                $question->setAttribute('allows_multiple', $question->allowsMultipleAnswers());
                 $question->options->each->makeHidden('is_correct');
             }
         };
@@ -253,6 +256,9 @@ class AcademyQuizAttemptsController extends Controller
             'answers' => 'required|array',
             'answers.*.question_id' => 'required|exists:academy_quiz_questions,id',
             'answers.*.selected_option_id' => 'nullable|exists:academy_quiz_question_options,id',
+            // LF-100225 — perguntas com várias respostas certas enviam o conjunto.
+            'answers.*.selected_option_ids' => 'nullable|array',
+            'answers.*.selected_option_ids.*' => 'integer|exists:academy_quiz_question_options,id',
             'answers.*.text_answer' => 'nullable|string',
         ]);
 
@@ -297,9 +303,52 @@ class AcademyQuizAttemptsController extends Controller
                 $isCorrect = null;
                 $pointsObtained = 0;
 
-                // Auto-validate option-based questions
-                if (in_array($question->tipo, ['multiple_choice', 'true_false']) && $answerData['selected_option_id']) {
-                    $selectedOption = $question->options->find($answerData['selected_option_id']);
+                $selectedOptionId = $answerData['selected_option_id'] ?? null;
+                $selectedOptionIds = null;
+
+                // LF-100225 — pergunta com várias respostas certas: tudo ou nada.
+                // Vale os pontos só se o conjunto escolhido for exatamente o das
+                // opções certas; a opção «Outra» continua a ir para o formador.
+                if ($question->tipo === 'multiple_choice' && $question->allowsMultipleAnswers()) {
+                    $validIds = $question->options->pluck('id')->map(fn ($id) => (int) $id)->all();
+                    // Um separador antigo (aberto antes desta mudança) envia só
+                    // `selected_option_id`: vale como conjunto de um elemento.
+                    $rawIds = $answerData['selected_option_ids'] ?? [];
+                    if (! $rawIds && $selectedOptionId) {
+                        $rawIds = [$selectedOptionId];
+                    }
+                    $selectedOptionIds = collect($rawIds)
+                        ->map(fn ($id) => (int) $id)
+                        ->unique()
+                        ->filter(fn ($id) => in_array($id, $validIds, true))
+                        ->sort()
+                        ->values()
+                        ->all();
+                    // `selected_option_id` guarda a opção «Outra» quando está marcada:
+                    // é por ela que o ecrã do formador e o grade() reconhecem uma
+                    // resposta que precisa de correção manual.
+                    $otherId = $question->options->whereIn('id', $selectedOptionIds)->firstWhere('is_other_option', true)?->id;
+                    $selectedOptionId = $otherId ?? ($selectedOptionIds[0] ?? null);
+
+                    if ($selectedOptionIds) {
+                        $selectedOptions = $question->options->whereIn('id', $selectedOptionIds);
+
+                        if ($selectedOptions->contains(fn ($o) => $o->is_other_option)) {
+                            $isCorrect = null; // Requires manual grading
+                            $pointsObtained = 0;
+                            $needsManualGrading = true;
+                        } else {
+                            $correctIds = $question->options->where('is_correct', true)->pluck('id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+                            $isCorrect = $selectedOptionIds === $correctIds;
+                            $pointsObtained = $isCorrect ? $question->pontuacao : 0;
+                            $totalScore += $pointsObtained;
+                        }
+                    } else {
+                        $isCorrect = false;
+                    }
+                } elseif (in_array($question->tipo, ['multiple_choice', 'true_false']) && $selectedOptionId) {
+                    // Auto-validate option-based questions
+                    $selectedOption = $question->options->find($selectedOptionId);
 
                     // If "Other" option is selected, mark for manual grading
                     if ($selectedOption && $selectedOption->is_other_option) {
@@ -319,7 +368,8 @@ class AcademyQuizAttemptsController extends Controller
                 // Create answer record
                 $attempt->answers()->create([
                     'question_id' => $answerData['question_id'],
-                    'selected_option_id' => $answerData['selected_option_id'] ?? null,
+                    'selected_option_id' => $selectedOptionId,
+                    'selected_option_ids' => $selectedOptionIds,
                     'text_answer' => $answerData['text_answer'] ?? null,
                     'is_correct' => $isCorrect,
                     'pontuacao_obtida' => $pointsObtained,
