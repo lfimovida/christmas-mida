@@ -41,7 +41,9 @@ class MidaToolCatalogTest extends TestCase
             }
         };
 
-        $user->forceFill($attributes);
+        // Role catalogue cases assume that the corresponding insurance page
+        // is enabled; explicit attributes can still exercise the denied path.
+        $user->forceFill(array_merge(['can_access_insurance' => true], $attributes));
         $user->fakeRole = $role;
 
         return $user;
@@ -107,10 +109,11 @@ class MidaToolCatalogTest extends TestCase
             'list_at_risk_policies', 'search_policy_holder', 'get_process_pipeline_counts',
             'get_process_documents_status', 'get_fine_summary', 'list_leads',
             'get_leads_pipeline_counts', 'list_team_members', 'get_production_summary',
-            'get_academy_progress', 'list_upcoming_trainings',
+            'list_upcoming_trainings',
         ] as $tool) {
             $this->assertContains($tool, $names);
         }
+        $this->assertNotContains('get_academy_progress', $names, 'The CEO has no personal trainee-progress page.');
     }
 
     public function test_a_consultant_gets_the_self_service_tools_but_no_team_or_fine_tools(): void
@@ -122,7 +125,8 @@ class MidaToolCatalogTest extends TestCase
         $this->assertContains('get_commission_summary', $names);
         $this->assertContains('get_wallet_status', $names);
         $this->assertContains('list_leads', $names);
-        $this->assertContains('get_academy_progress', $names);
+        $this->assertNotContains('get_academy_progress', $names);
+        $this->assertNotContains('list_upcoming_trainings', $names);
 
         // A consultant has no downline and no bank-manager screens.
         $this->assertNotContains('list_team_members', $names);

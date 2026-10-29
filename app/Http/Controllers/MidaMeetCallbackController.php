@@ -75,6 +75,13 @@ class MidaMeetCallbackController extends Controller
             $at = MeetingState::date($e['at'] ?? null) ?? $now;
             $kind = is_string($e['kind'] ?? null) && in_array($e['kind'], MidaMeetingEvent::KINDS, true) ? $e['kind'] : 'state';
             $text = is_scalar($e['text'] ?? null) ? (string) $e['text'] : '';
+            // Organizer declarations originate only in the authenticated platform form.
+            // Legacy callbacks may omit seq, so seq=NULL alone cannot prove that origin.
+            $structured = $kind === 'state' ? json_decode($text, true) : null;
+            if (is_array($structured) && is_string($structured['type'] ?? null)
+                && strtolower($structured['type']) === 'meeting_information') {
+                continue;
+            }
             // `decision` traz o tipo à parte (addressed, answer, proactive-skip…).
             if ($kind === 'decision' && is_string($e['decision'] ?? null) && $e['decision'] !== '') {
                 $text = '['.mb_substr($e['decision'], 0, 40).'] '.$text;

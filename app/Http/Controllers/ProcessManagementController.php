@@ -36,6 +36,8 @@ use Inertia\Response;
 
 class ProcessManagementController extends Controller
 {
+    use Concerns\ExtractsCitizenCard;
+
     /**
      * Stages that mark a credit process as terminated. Active views (priority,
      * issuer, dashboard counts) exclude these — completed processes are reached
@@ -4534,9 +4536,25 @@ class ProcessManagementController extends Controller
                 // Cron-driven timeout after 7 days.
                 return 'expired_timeout';
             })(),
+            // #691 F3: the EFFECTIVE «Extrair dados do CC» capability — the
+            // feature flag and, per titular, the same consent rule the OCR
+            // endpoints enforce (null = allowed, else the pt-PT reason).
+            // Permissions stay on the page (effectivePermissions).
+            'citizenCardOcr' => (function () use ($proposal) {
+                $enabled = \App\Services\CitizenCard\CitizenCardExtractionService::enabled();
+                $holders = [];
+                $details = $proposal->proposalDetails;
+                if ($enabled && $details instanceof \App\Models\FundingProposal) {
+                    foreach ($details->accountHolders ?? collect() as $holder) {
+                        $holders[$holder->id] = $proposal->citizenCardOcrConsentRefusal((int) $holder->id);
+                    }
+                }
+
+                return ['enabled' => $enabled, 'holders' => (object) $holders];
+            })(),
             // One entry per account holder. Frontend uses this to render the
             // per-holder status pill + resend button.
-            'rgpdConsentsByHolder' => (function () use ($proposal, $isCoordinator, $requiredChecklist, $sharedChecklist, $canViewDocuments) {
+            'rgpdConsentsByHolder' =>(function () use ($proposal, $isCoordinator, $requiredChecklist, $sharedChecklist, $canViewDocuments) {
                 $details = $proposal->proposalDetails;
                 if (!$details) {
                     return [];
@@ -5284,7 +5302,13 @@ class ProcessManagementController extends Controller
             // Grouped by scenario ("multiopções") — shared with the public
             // bank-choice page via SimulationMapService so both render the
             // exact same data.
-            'simulationScenarios' => \App\Services\SimulationMapService::scenariosFor($proposal),
+            // LF-100522: each scenario carries its fingerprint so the map can
+            // compare it with bankChoice.selected_scenario_fingerprint without
+            // re-implementing the hash in the browser.
+            'simulationScenarios' => array_map(
+                fn (array $scenario) => $scenario + ['fingerprint' => \App\Services\SimulationMapService::scenarioFingerprint($scenario)],
+                \App\Services\SimulationMapService::scenariosFor($proposal)
+            ),
             // Optimistic-concurrency token for the auto-saving Mapa de Simulações:
             // the max row id (strictly monotonic across delete+recreate saves).
             'simulationMapVersion' => (int) ($simulationMapState?->version ?? 0),
@@ -6572,7 +6596,7 @@ class ProcessManagementController extends Controller
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
+            'name' => self::HOLDER_NAME_RULE,
             'email' => 'required|string|email|max:255',
             'phone' => 'required|string|max:50',
             // RGPD opt-in for the WhatsApp channel (LF-152). Optional — omitted
@@ -6589,7 +6613,7 @@ class ProcessManagementController extends Controller
             // was collected still have it empty. Requiring it here would block
             // editing those holders' name or email until somebody invented a
             // birth date. Same date rules as emission and process creation.
-            'birth_date' => 'nullable|date|before_or_equal:today',
+            'birth_date' => self::HOLDER_BIRTH_DATE_RULE,
         ], [
             'birth_date.date' => 'A data de nascimento deve ser uma data válida.',
             'birth_date.before_or_equal' => 'A data de nascimento deve ser hoje ou no passado.',
@@ -9814,7 +9838,7 @@ class ProcessManagementController extends Controller
      * Assim, uma mensagem só chega ao utilizador quando quem a escreveu o
      * decidiu.
      */
-    private const RGPD_WITHDRAWN_REFUSAL = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
+    public const RGPD_WITHDRAWN_REFUSAL = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
 
     private const REFUSAL_REASON_HEADER = ['X-Refusal-Reason' => '1'];
 
@@ -14193,118 +14217,127 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tem permissão para eliminar processos de crédito.');
         }
 
-        try {
-            DB::beginTransaction();
+        return \App\Models\EmailAiSummary::withProcessLocks([(int) $id], function () use ($id, $user) {
+            $started = false;
+            try {
+                $proposal = Proposal::findOrFail($id);
 
-            $proposal = Proposal::findOrFail($id);
-
-            // Validate that the proposal is actually a funding proposal (credit process)
-            if ($proposal->business_sector_id != 2) {
-                abort(404, 'This is not a credit process');
-            }
-
-            // Load proposal details (don't use with() as proposalDetails() can return null)
-            $proposal->loadProposalDetails();
-            $fundingProposal = $proposal->proposalDetails;
-
-            // Delete associated funding if exists (cascade)
-            $funding = Funding::where('proposal_id', $proposal->id)->first();
-            if ($funding) {
-                $funding->delete();
-            }
-
-            // Delete all documents related to the proposal
-            $documents = Document::where('proposal_id', $proposal->id)->get();
-            foreach ($documents as $document) {
-                DocumentStorageService::deleteDocument($document);
-            }
-
-            // Delete funding proposal details and related data
-            if ($fundingProposal) {
-                // Delete account holders
-                $accountHolders = $fundingProposal->accountHolders()->get();
-                foreach ($accountHolders as $accountHolder) {
-                    $accountHolder->delete();
+                // Validate that the proposal is actually a funding proposal (credit process)
+                if ($proposal->business_sector_id != 2) {
+                    abort(404, 'This is not a credit process');
                 }
 
-                // Delete funding proposal
-                $fundingProposal->delete();
+                // Withdrawal callbacks must commit before opening a new erasure lifecycle.
+                \App\Services\RgpdConsentWithdrawalService::reconcileWithdrawal((int) $proposal->id);
+                \App\Models\EmailAiSummary::purgeProposal((int) $proposal->id);
+                DB::beginTransaction();
+                $started = true;
+                $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
+
+                // Load proposal details (don't use with() as proposalDetails() can return null)
+                $proposal->loadProposalDetails();
+                $fundingProposal = $proposal->proposalDetails;
+
+                // Delete associated funding if exists (cascade)
+                $funding = Funding::where('proposal_id', $proposal->id)->first();
+                if ($funding) {
+                    $funding->delete();
+                }
+
+                // Delete all documents related to the proposal
+                $documents = Document::where('proposal_id', $proposal->id)->get();
+                foreach ($documents as $document) {
+                    DocumentStorageService::deleteDocument($document);
+                }
+
+                // Delete funding proposal details and related data
+                if ($fundingProposal) {
+                    // Delete account holders
+                    $accountHolders = $fundingProposal->accountHolders()->get();
+                    foreach ($accountHolders as $accountHolder) {
+                        $accountHolder->delete();
+                    }
+
+                    // Delete funding proposal
+                    $fundingProposal->delete();
+                }
+
+                // Delete process notes
+                \App\Models\ProcessNote::where('proposal_id', $proposal->id)->delete();
+
+                // Delete simulation maps
+                FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
+
+                // Delete proposal status history
+                ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
+
+                // Delete the WhatsApp ledger (LF-152). The foreign key is
+                // nullOnDelete, so without this the rows SURVIVE the process with
+                // proposal_id nulled — orphaned, unreachable through any screen
+                // (every reader keys on proposal_id) and never pruned, while still
+                // holding the client's phone number and a body snapshot carrying
+                // their name and a live tokenised signing/upload URL. This method
+                // exists to erase the process's data; the table was simply missed.
+                \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
+
+                // The process emails (LF-100372): same reason, no foreign key.
+                \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
+                // Os emails ao cliente (LF-1459): também sem chave estrangeira.
+                \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
+
+                // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
+                // LF-100405): sem FK que apague em MyISAM. Ids e caminhos das FINEs lidos
+                // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
+                // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
+                // reposto mas sem os seus dados.
+                // Delete the proposal
+                $proposal->delete();
+
+                \App\Services\ProcessErasureService::deleteRowsFor($erasure);
+
+                DB::commit();
+
+                // E os ficheiros da conversa (LF-100371), depois do commit: sem as
+                // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
+                \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+                \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
+                \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
+                \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
+
+                Log::info('Credit process deleted by CEO', [
+                    'proposal_id' => $id,
+                    'deleted_by' => $user->id,
+                ]);
+
+                if (request()->header('X-Inertia')) {
+                    return redirect()->route('processes')->with('success', 'Processo eliminado com sucesso.');
+                }
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Credit process deleted successfully',
+                ]);
+
+            } catch (\Exception $e) {
+                if ($started) {
+                    DB::rollBack();
+                }
+                Log::error('Error deleting credit process', [
+                    'exception' => $e::class,
+                    'proposal_id' => $id,
+                    'user_id' => $user->id,
+                ]);
+
+                if (request()->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['error' => 'Ocorreu um erro ao eliminar o processo. Por favor, tente novamente.']);
+                }
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Failed to delete credit process. Please retry.',
+                ], 500);
             }
-
-            // Delete process notes
-            \App\Models\ProcessNote::where('proposal_id', $proposal->id)->delete();
-
-            // Delete simulation maps
-            FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
-
-            // Delete proposal status history
-            ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
-
-            // Delete the WhatsApp ledger (LF-152). The foreign key is
-            // nullOnDelete, so without this the rows SURVIVE the process with
-            // proposal_id nulled — orphaned, unreachable through any screen
-            // (every reader keys on proposal_id) and never pruned, while still
-            // holding the client's phone number and a body snapshot carrying
-            // their name and a live tokenised signing/upload URL. This method
-            // exists to erase the process's data; the table was simply missed.
-            \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
-
-            // The process emails (LF-100372): same reason, no foreign key.
-            \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
-            // Os emails ao cliente (LF-1459): também sem chave estrangeira.
-            \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
-
-            // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
-            // LF-100405): sem FK que apague em MyISAM. Ids e caminhos das FINEs lidos
-            // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
-            // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
-            // reposto mas sem os seus dados.
-            $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
-
-            // Delete the proposal
-            $proposal->delete();
-
-            \App\Services\ProcessErasureService::deleteRowsFor($erasure);
-
-            DB::commit();
-
-            // E os ficheiros da conversa (LF-100371), depois do commit: sem as
-            // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
-            \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
-            \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
-            \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
-            \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
-
-            Log::info('Credit process deleted by CEO', [
-                'proposal_id' => $id,
-                'deleted_by' => $user->id,
-            ]);
-
-            if (request()->header('X-Inertia')) {
-                return redirect()->route('processes')->with('success', 'Processo eliminado com sucesso.');
-            }
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Credit process deleted successfully',
-            ]);
-
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error('Error deleting credit process: ' . $e->getMessage(), [
-                'proposal_id' => $id,
-                'user_id' => $user->id,
-            ]);
-
-            if (request()->header('X-Inertia')) {
-                return redirect()->back()->withErrors(['error' => 'Ocorreu um erro ao eliminar o processo. Por favor, tente novamente.']);
-            }
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to delete credit process: ' . $e->getMessage(),
-            ], 500);
-        }
+        });
     }
 
     /**

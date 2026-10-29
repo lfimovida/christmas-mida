@@ -519,7 +519,7 @@ test("uma resposta a caminho da pessoa ANTERIOR não aterra no painel da nova", 
     // enchê-la — e, com a leitura em voz alta ligada, a dizê-la em voz alta.
     const send = src.slice(src.indexOf("const send = useCallback"), src.indexOf("const sendStreaming = useCallback"));
     assert.ok(/const gen = turnGenRef\.current;/.test(send), "o turno tem de guardar a geração em que começou");
-    assert.ok(/sendStreaming\(id, text, gen\)/.test(send), "e passá-la ao caminho streaming");
+    assert.ok(/sendStreaming\(id, text, gen, client\)/.test(send), "e passá-la ao caminho streaming");
     assert.equal(
         (send.match(/if \(gen !== turnGenRef\.current\) return;/g) || []).length,
         4,

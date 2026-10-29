@@ -4,6 +4,7 @@ import { IoSend } from "react-icons/io5";
 import { usePage } from "@inertiajs/react";
 import { apiUrl } from "@/Utils/apiUrl";
 import MidaMessage from "./MidaMessage";
+import { lastShownAnswerId } from "./confirmation.js";
 import MidaAvatar from "./Avatar/MidaAvatar";
 
 /**
@@ -58,7 +59,7 @@ export default function MidaInlinePanel({ context = null }) {
             const id = await ensureConversation();
             const res = await window.axios.post(
                 apiUrl(`/web-api/mida/conversations/${id}/messages`),
-                { message: payload }
+                { message: payload, shown_message_id: lastShownAnswerId(messages) }
             );
             setMessages((m) => [...m, res.data.message]);
         } catch (e) {
@@ -72,7 +73,7 @@ export default function MidaInlinePanel({ context = null }) {
         } finally {
             setLoading(false);
         }
-    }, [input, loading, context, ensureConversation]);
+    }, [input, loading, context, ensureConversation, messages]);
 
     if (!midaEnabled) {
         return (

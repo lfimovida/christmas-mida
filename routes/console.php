@@ -4,6 +4,46 @@ use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
+use App\Models\MidaDataSource;
+
+// Privacy cleanup runs even with the MIDA UI/provider switched off.
+Schedule::command('mida:retry-withdrawal-purges --limit=25')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA withdrawal cleanup remains pending; retry required.'));
+
+// Write-confirmation rows: expired previews and orphans (hashes and ids only).
+Schedule::command('mida:prune-write-actions')
+    ->dailyAt('03:15')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA write-confirmation cleanup failed; retry required.'));
+
+// Activation requires approved scope, a first dry-run and a runtime opt-in.
+Schedule::command('mida:prune-private-history')
+    ->dailyAt('03:30')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(30)
+    ->when(fn () => \App\Console\Commands\PruneMidaPrivateHistory::purgeEnabled())
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA retention cleanup failed; retry required.'));
+
+// #691 F5: crash leftovers of the OCR/FINE temp dirs (client document pages),
+// swept even when no later OCR run would do it. Per server: the dirs are local.
+Schedule::command('fine:sweep-ocr-temp')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('OCR temp cleanup failed; retry required.'));
+
+Schedule::command('settings:detect-external')
+    ->dailyAt('18:30')->timezone('Europe/Lisbon')
+    ->onOneServer()->withoutOverlapping(180);
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -271,7 +311,7 @@ Schedule::command('tickets:sync-projectstasks')
 Schedule::command('mida:sync-dre --limit=20')
     ->cron('30 5,13,21 * * *')
     ->timezone('Europe/Lisbon')
-    ->when(fn () => (bool) config('services.mida.enabled'))
+    ->when(fn () => (bool) config('services.mida.enabled') && MidaDataSource::isEnabled('dre'))
     ->onOneServer()
     ->withoutOverlapping(60)
     ->runInBackground()
@@ -281,7 +321,7 @@ Schedule::command('mida:sync-dre --limit=20')
 Schedule::command('mida:sync-impic --limit=5')
     ->weeklyOn(1, '05:45')
     ->timezone('Europe/Lisbon')
-    ->when(fn () => (bool) config('services.mida.enabled'))
+    ->when(fn () => (bool) config('services.mida.enabled') && MidaDataSource::isEnabled('impic'))
     ->onOneServer()
     ->withoutOverlapping(60)
     ->runInBackground()
@@ -348,3 +388,10 @@ Schedule::command('mida-meetings:sync --reconcile')
     ->onOneServer()
     ->withoutOverlapping(30)
     ->runInBackground();
+
+// Finish existing authorised erasure plans even when Mida/email AI is disabled.
+// A crashed worker's lease is released by MySQL; active peers keep their lease.
+Schedule::command('mida:reconcile-erasures --limit=100')
+    ->everyFiveMinutes()
+    ->onOneServer()
+    ->withoutOverlapping(10);

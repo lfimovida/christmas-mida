@@ -6,13 +6,24 @@ import NotificationsIndex from '@/Pages/Notifications/Index';
 
 const agora = new Date().toISOString();
 
-window.__PAGE_PROPS__ = { unreadNotificationsCount: 3 };
+window.__PAGE_PROPS__ = { unreadNotificationsCount: 7 };
 // The page marks the notification as read with axios before navigating.
 window.axios = { post: () => Promise.resolve({}) };
 
 const PROCESS = 'App\\Models\\RealEstateProcess';
 const notifications = {
     data: [
+        {
+            id: 'financial', read_at: null, created_at: agora,
+            data: { type: 'dynamic_financial_setting', data: {
+                proposal_id: 79, variable_key: 'vh_default_euribor', provider: 'bpstat',
+                current_value: '2.217', proposed_value: '2.954', reference_date: '2026-08-31',
+            } },
+        },
+        ...['support_ticket_created', 'support_ticket_reply', 'support_ticket_status'].map(type => ({
+            id: type, read_at: null, created_at: agora,
+            data: { type, data: { ticket_id: 42 } },
+        })),
         {
             id: 'docs',
             read_at: null,

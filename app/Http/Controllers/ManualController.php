@@ -11,15 +11,7 @@ class ManualController extends Controller
     /**
      * Roles that unlock the "ver tudo" toggle (see every published article).
      */
-    private const PRIVILEGED = [
-        'CEO',
-        'SuperAdmin',
-        'FinancialDirector',
-        'OperationsDirector',
-        'MarketingDirector',
-        'AcademyDirector',
-        'Trainer',
-    ];
+    private const PRIVILEGED = ManualArticle::PRIVILEGED_ROLES;
 
     /**
      * Roles that can manage (create/edit) the manual.
@@ -85,11 +77,7 @@ class ManualController extends Controller
             ->where('slug', $slug)
             ->firstOrFail();
 
-        $isVisible = $article->is_general
-            || $isPrivileged
-            || (bool) array_intersect($article->roles->pluck('name')->all(), $userRoleNames);
-
-        abort_unless($isVisible, 404);
+        abort_unless($article->isVisibleTo($user), 404);
 
         // Best-effort prev/next within the same visible + category ordering.
         $siblings = ManualArticle::published()

@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Services\Fine\FineExtractionService;
 use App\Services\Fine\FineFieldMapper;
+use App\Services\Fine\FineOcr;
 use App\Services\Mida\AzureOpenAIProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaProviderException;
@@ -316,7 +317,7 @@ class FineVisionFallbackTest extends TestCase
             }
         }
         config(['services.fine.pdftotext_bin' => 'pdftotext', 'services.fine.pdftoppm_bin' => 'pdftoppm']);
-        $tempBefore = glob(sys_get_temp_dir() . '/fine_vision_*') ?: [];
+        $tempBefore = glob(FineOcr::tmpDir() . '/fine_vision_*') ?: [];
         $provider = $this->provider();
 
         (new FineExtractionService($provider, new FineFieldMapper()))->extractFromPdf(base_path('tests/fixtures/fine/type3-no-tounicode.pdf'));
@@ -328,7 +329,7 @@ class FineVisionFallbackTest extends TestCase
         [$width, $height] = getimagesizefromstring($jpeg);
         $this->assertSame(1024, max($width, $height), 'o lado maior é o -scale-to');
         // Os ficheiros temporários das páginas foram apagados (só os desta chamada).
-        $this->assertSame([], array_values(array_diff(glob(sys_get_temp_dir() . '/fine_vision_*') ?: [], $tempBefore)));
+        $this->assertSame([], array_values(array_diff(glob(FineOcr::tmpDir() . '/fine_vision_*') ?: [], $tempBefore)));
     }
 
     // ---- LF-100447: a FINE que não cabe num só pedido lê-se em partes ----

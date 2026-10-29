@@ -42,6 +42,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
     const getNotificationTitle = (notification) => {
         const type = notification.data?.type || '';
         const titles = {
+            'mida_meeting_information': 'Informação sobre reunião com a MIDA',
             'new_lead_created': 'Nova Lead Criada',
             'lead_wants_contact': 'Lead Quer Ser Contactado',
             'real_estate_campaign_lead': 'Nova Lead de Campanha',
@@ -98,6 +99,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'support_ticket_created': 'Novo Ticket',
             'support_ticket_reply': 'Nova Resposta num Ticket',
             'support_ticket_status': 'Estado do Ticket Alterado',
+            'dynamic_financial_setting': 'Alteração de variável financeira',
+            'support_ticket_escalated': 'Ticket para Suporte Humano',
         };
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
@@ -118,6 +121,11 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         const type = notification.data?.type || '';
 
         switch (type) {
+            case 'dynamic_financial_setting': {
+                const variable = { 'rates.euribor_6m': 'Euribor 6 meses', 'rates.euribor_12m': 'Euribor 12 meses', vh_default_euribor: 'Euribor padrão — Vida Habitação', imt_hpp_continente: 'IMT', selo: 'Imposto do Selo' }[data.variable_key] || 'Variável';
+                const change = data.provider === 'dre' ? 'revisão legislativa necessária' : `${data.current_value ?? '—'}% → ${data.proposed_value ?? '—'}%`;
+                return `${variable}: ${change} (referência ${data.reference_date || 'sem data'}; fonte ${data.provider === 'dre' ? 'DRE' : 'BPstat'})`;
+            }
             case 'new_lead_created':
                 return `Nova simulação ${data.simulation_type || ''} criada${data.email ? ` por ${data.email}` : ''}`;
             case 'lead_wants_contact':
@@ -157,6 +165,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return `Há uma nova resposta no ticket ${data.reference || ''}`.trim();
             case 'support_ticket_status':
                 return `O ticket ${data.reference || ''} passou a «${data.status_label || ''}»`;
+            case 'support_ticket_escalated':
+                return `O ticket ${data.reference || ''} necessita de análise pelo suporte humano`;
             case 'process_note_added': {
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
                 const author = data.author_name ? ` por ${data.author_name}` : '';
@@ -381,6 +391,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
             case 'simulator_rates_monthly_reminder':
                 return 'Rever os valores dos simuladores: a Euribor do Vida Habitação, o Imposto do Selo e a TAEG.';
+            case 'mida_meeting_information':
+                return notification.data?.message;
+
             default: {
                 // Fallback: compose a description from the common payload
                 // fields instead of the generic "Nova notificação".
@@ -415,6 +428,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         const data = notification.data?.data || {};
 
         switch (notificationType) {
+            case 'dynamic_financial_setting':
+                router.visit(route('admin.dynamic-settings.index', { proposal: data.proposal_id }));
+                break;
             case 'new_lead_created':
             case 'lead_wants_contact':
                 // Go to simulations page
@@ -423,7 +439,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
             case 'support_ticket_created':
             case 'support_ticket_reply':
-            case 'support_ticket_status': {
+            case 'support_ticket_status':
+            case 'support_ticket_escalated': {
                 const ticketId = data.ticket_id || notification.data?.related_model_id;
                 router.visit(ticketId ? route('tickets.show', ticketId) : route('tickets.index'));
                 break;
@@ -584,6 +601,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 router.visit(data.url || route('reminders.at-risk'));
                 break;
 
+            case 'mida_meeting_information':
+                window.location.assign(route('privacy-policy'));
+                break;
             case 'new_user_registered':
                 // Stay on notifications or go to homepage
                 router.visit(route('homepage'));

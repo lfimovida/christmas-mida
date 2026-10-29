@@ -509,7 +509,7 @@
         },
         "SuperAdmin": {
             "page": "Homepage/CEO",
-            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": false, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": true, "paymentsConsultant": true, "processEmail": true, "midaMeetings": false, "midaMeetingFinance": true, "myContract": false },
+            "routeAccess": { "reviewProposals": false, "ranking": true, "documents": true, "calendar": true, "dashboardLeads": true, "housingManagement": true, "processes": false, "realEstateProcesses": true, "commissionsFinancial": false, "dashboardTeam": false, "pdeadsEligible": false, "financialEscriturados": false, "generateCommissions": false, "rvsSync": false, "paymentsInternal": true, "paymentsConsultant": true, "processEmail": true, "midaMeetings": true, "midaMeetingFinance": true, "myContract": false },
             "props": {
                 "deniedDashboardPanels": ["dashboard.team", "dashboard.ddjs", "dashboard.des", "dashboard.cs", "dashboard.close"],
                 "homepageNavigation": {"atRiskPolicies": true, "personalCommissions": false, "leadCentre": true},
@@ -518,7 +518,7 @@
                 "canManageMidaVisualAssets": false
             },
             "routes": [
-                "mida-meetings.finance",
+                "mida-meetings.index",
                 "dashboard.analyse",
                 "dashboard.contracts",
                 "ranking.index",
@@ -526,6 +526,7 @@
                 "admin.marketing-consents.index",
                 "admin.homepage-content.index",
                 "admin.general-settings.index",
+                "admin.mida.sources.index",
                 "admin.credit-simulator-settings.index",
                 "admin.required-documents.index",
                 "post-training-followup.index",

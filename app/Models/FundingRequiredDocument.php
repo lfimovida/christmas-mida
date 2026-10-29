@@ -63,7 +63,7 @@ class FundingRequiredDocument extends Model
             // pedido novo com o título antigo é um pedido comum.
             if ($doc->kind === null && trim((string) $doc->title) === self::CC_TITLE
                 && Schema::hasColumn($doc->getTable(), 'kind')
-                && !static::where('financing_type', $doc->financing_type)->ccSlot()->exists()) {
+                && ! static::where('financing_type', $doc->financing_type)->ccSlot()->exists()) {
                 $doc->kind = self::KIND_CC;
             }
         });
@@ -97,6 +97,8 @@ class FundingRequiredDocument extends Model
 
     public function scopeForType($query, string $financingType)
     {
-        return $query->where('financing_type', $financingType)->orderBy('order');
+        return $query->where('financing_type', $financingType)
+            ->orderByRaw("CASE WHEN kind = 'cc' THEN 0 ELSE 1 END")
+            ->orderBy('order');
     }
 }

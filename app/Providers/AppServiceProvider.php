@@ -63,14 +63,39 @@ class AppServiceProvider extends ServiceProvider
                 ? new \App\Mail\BreakerMailManager($app)
                 : $manager);
 
-        // Mida AI agent: resolve the chat provider from config. Only Azure
-        // OpenAI is wired today; the contract keeps room for more providers.
+        // Mida AI agent. LF-100059 — the bare MidaProvider is Azure: each AI
+        // consumer picks its own provider in MidaProviderFactory::CONSUMERS,
+        // and only MidaChatService follows MIDA_AI_PROVIDER (#761 review, H2).
+        // Nested lifecycle calls share lock ordering and erasure ownership for
+        // this request/job, without retaining user state across requests.
+        $this->app->scoped(\App\Services\Mida\MidaFragmentStore::class);
+        Event::listen(\Illuminate\Database\Events\TransactionRolledBack::class, static function ($event): void {
+            if (app()->resolved(\App\Services\Mida\MidaFragmentStore::class)) {
+                app(\App\Services\Mida\MidaFragmentStore::class)->transactionRolledBack($event);
+            }
+        });
         $this->app->bind(
             \App\Services\Mida\Contracts\MidaProvider::class,
-            fn () => match (config('services.mida.provider', 'azure')) {
-                default => new \App\Services\Mida\AzureOpenAIProvider(),
-            }
+            fn () => \App\Services\Mida\MidaProviderFactory::forFeature(\App\Services\Mida\MidaProviderFactory::AZURE_ONLY)
         );
+
+        // Ticket decisions require JSON, with no fallback request or automatic retry.
+        $this->app->bind(\App\Services\Tickets\MidaTicketSuggestionService::class, function ($app) {
+            $provider = $app->make(\App\Services\Mida\Contracts\MidaProvider::class);
+            // LF-100059 — the real provider is chosen by MIDA_TICKET_DRAFTS_PROVIDER,
+            // not by the chat's; a fake bound by a test is kept as is.
+            $provider = \App\Services\Mida\MidaProviderFactory::forConsumer(\App\Services\Tickets\MidaTicketSuggestionService::class, $provider, [
+                'maxTokens' => min(700, (int) config('services.mida.max_tokens', 700)),
+                'rateLimitBudgetSeconds' => 0,
+                'rateLimitMaxAttempts' => 1,
+                'responseFormat' => ['type' => 'json_object'],
+                'responseFormatFallback' => false,
+            ]);
+
+            return new \App\Services\Tickets\MidaTicketSuggestionService(
+                $app->make(\App\Services\Mida\MidaManualService::class), $provider,
+            );
+        });
 
         // LF-100372 — as caixas de email das gestoras lêem-se por IMAP; os
         // testes do poller trocam o conector por um falso.
@@ -84,6 +109,7 @@ class AppServiceProvider extends ServiceProvider
         // seu limite de resposta: 2048 tokens chegam para uma conversa, não
         // para o JSON de uma FINE com vários cenários (chegava cortado em
         // produção, «O serviço de IA não devolveu um resultado válido»).
+        // LF-100059 — fica no Azure mesmo com MIDA_AI_PROVIDER=fireworks (visão).
         $this->app->when(\App\Services\Fine\FineExtractionService::class)
             ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
             ->give(fn () => match (config('services.mida.provider', 'azure')) {
@@ -105,6 +131,7 @@ class AppServiceProvider extends ServiceProvider
         // mesma quota por minuto que a FINE (costuma ser gerado logo a seguir a
         // aplicá-la), por isso espera pelo 429 com a mesma política longa. O
         // limite de resposta e a temperatura continuam os da Mida.
+        // LF-100059 — também fica no Azure (dados da FINE, fora deste cartão).
         $this->app->when(\App\Services\Fine\FineReportWriter::class)
             ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
             ->give(fn () => match (config('services.mida.provider', 'azure')) {
@@ -379,6 +406,10 @@ class AppServiceProvider extends ServiceProvider
             'mida-meetings-action' => 30,
             // LF-1493 — carregar o cartão de visita (perfil / ficha).
             'business-card-upload' => 20,
+            // Ler o cartão de cidadão por OCR (ficha do processo) e a sugestão
+            // da Mida num ticket: os 6/minuto que tinham como `throttle:6,1`.
+            'citizen-card-extract' => 6,
+            'tickets-mida-suggest' => 6,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));

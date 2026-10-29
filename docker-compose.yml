@@ -102,6 +102,8 @@ services:
       RV_PASSWORD_VP: ${RV_PASSWORD_VP}
       # Mida (AI agent) — Azure OpenAI. Values set in Coolify per environment.
       MIDA_ENABLED: ${MIDA_ENABLED}
+      MIDA_CONVERSATION_RETENTION_DAYS: ${MIDA_CONVERSATION_RETENTION_DAYS:-90}
+      MIDA_RETENTION_PURGE_ENABLED: ${MIDA_RETENTION_PURGE_ENABLED:-false}
       # DEV opt-in. Leave false in production; releases are never copied between environments.
       MIDA_VISUAL_ASSETS_ENABLED: ${MIDA_VISUAL_ASSETS_ENABLED:-false}
       MIDA_PROVIDER: ${MIDA_PROVIDER}
@@ -109,6 +111,22 @@ services:
       MIDA_AZURE_API_KEY: ${MIDA_AZURE_API_KEY}
       MIDA_AZURE_DEPLOYMENT: ${MIDA_AZURE_DEPLOYMENT}
       MIDA_AZURE_API_VERSION: ${MIDA_AZURE_API_VERSION}
+      # LF-100059 — Fireworks AI (modelos open-source) para as funcionalidades de texto.
+      MIDA_AI_PROVIDER: ${MIDA_AI_PROVIDER}
+      MIDA_EMAIL_SUMMARY_PROVIDER: ${MIDA_EMAIL_SUMMARY_PROVIDER}
+      MIDA_TICKET_DRAFTS_PROVIDER: ${MIDA_TICKET_DRAFTS_PROVIDER}
+      MIDA_AI_FALLBACK_AZURE: ${MIDA_AI_FALLBACK_AZURE}
+      FIREWORKS_API_KEY: ${FIREWORKS_API_KEY}
+      FIREWORKS_BASE_URL: ${FIREWORKS_BASE_URL}
+      FIREWORKS_MODEL: ${FIREWORKS_MODEL}
+      FIREWORKS_FALLBACK_MODEL: ${FIREWORKS_FALLBACK_MODEL}
+      FIREWORKS_TIMEOUT: ${FIREWORKS_TIMEOUT}
+      FIREWORKS_STREAM_TIMEOUT: ${FIREWORKS_STREAM_TIMEOUT}
+      FIREWORKS_CONNECT_TIMEOUT: ${FIREWORKS_CONNECT_TIMEOUT}
+      # #691 — leitura do CC por OCR. Os três a true ligam-na; vazio = desligada.
+      CC_EXTRACTION_ENABLED: ${CC_EXTRACTION_ENABLED}
+      CC_EXTRACTION_LEGAL_APPROVED: ${CC_EXTRACTION_LEGAL_APPROVED}
+      CC_EXTRACTION_PROVIDER_APPROVED: ${CC_EXTRACTION_PROVIDER_APPROVED}
       # Who, among the roles that SEE Mida (a business setting, not env), also
       # gets the 3D avatar and the voice. Comma-separated Spatie role names;
       # unset/empty falls back to CEO,MarketingDirector; `none` = nobody.
@@ -219,8 +237,13 @@ services:
     command: php artisan schedule:work
     environment:
       # Same meeting worker contract as app; recovery/copies run here.
+      MIDA_CONVERSATION_RETENTION_DAYS: ${MIDA_CONVERSATION_RETENTION_DAYS:-90}
+      MIDA_RETENTION_PURGE_ENABLED: ${MIDA_RETENTION_PURGE_ENABLED:-false}
       MIDA_MEET_WORKER_URL: ${MIDA_MEET_WORKER_URL}
       MIDA_MEET_WORKER_TOKEN: ${MIDA_MEET_WORKER_TOKEN}
+      # OCR temp dir must be the one app writes to: the hourly fine:sweep-ocr-temp
+      # runs here (empty = storage/app/ocr-tmp on the shared storage volume).
+      FINE_OCR_TMP_DIR: ${FINE_OCR_TMP_DIR}
       # Migrações (LF-100121): quem migra é o contentor `app`. Este espera (com
       # limite de tempo) que não haja migrações pendentes e só depois arranca o
       # scheduler, para não correr tarefas contra um esquema meio migrado.

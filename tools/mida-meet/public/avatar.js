@@ -2,9 +2,10 @@
 // audio + video into the call). The server sends finished TTS audio plus Azure viseme timings; the
 // mouth follows audio.currentTime. WebGL missing (or ?mode=2d) → static portrait with a pulse.
 const q = new URLSearchParams(location.search);
-const STATE_PT = { idle: 'A ouvir', listening: 'A ouvir…', thinking: 'A pensar…', speaking: 'A falar' };
+const STATE_PT = { idle: 'Em espera', listening: 'A ouvir…', thinking: 'A pensar…', speaking: 'A falar' };
 const stateEl = document.getElementById('state');
 const captionEl = document.getElementById('caption');
+const captureEl = document.getElementById('rec');
 let ws = null;
 let muted = false;
 let current = null; // { id, audio, visemes, url }
@@ -12,6 +13,16 @@ let avatar = null; // 3D controller, or null in 2D mode
 
 const send = (obj) => ws && ws.readyState === 1 && ws.send(JSON.stringify(obj));
 const report = (text) => { console.log('[mida]', text); send({ type: 'log', text }); };
+
+function setCapture(capture) {
+    const active = capture?.state === 'capturing' && capture.provider_confirmed === true;
+    const labels = { requested: 'Captação não autorizada', joining: 'Captação não autorizada',
+        awaiting_authorization: 'A aguardar autorização de captação', authorized: 'Captação ainda não iniciada',
+        starting: 'Início da captação por confirmar', stopping: 'Paragem da captação por confirmar',
+        stopped: 'Captação parada', closed: 'Reunião encerrada', blocked: 'Captação bloqueada; estado do fornecedor por confirmar' };
+    captureEl.textContent = active ? 'Gravação e transcrição ativas' : labels[capture?.state] || 'Estado da captação por confirmar';
+    captureEl.classList.toggle('active', active);
+}
 
 function setState(s) {
     stateEl.textContent = muted ? 'Em silêncio' : STATE_PT[s] || s;
@@ -83,10 +94,12 @@ function connect() {
     socket.onmessage = (ev) => {
         if (ws !== socket) return;
         const msg = JSON.parse(ev.data);
-        if (msg.type === 'hello') { muted = !!msg.muted; setState('idle'); }
+        if (msg.type === 'hello') { muted = !!msg.muted; setCapture(msg.capture); setState('idle'); }
+        if (msg.type === 'capture') setCapture(msg.capture);
         if (msg.type === 'speak') speak(msg);
         if (msg.type === 'stop') { stopSpeech(); }
         if (msg.type === 'state') {
+            setCapture(msg.capture);
             muted = !!msg.muted;
             if (muted) stopSpeech();
             if (!current) setState(msg.state);
@@ -95,6 +108,7 @@ function connect() {
     socket.onclose = (event) => {
         if (ws !== socket) return;
         stopSpeech();
+        setCapture(null);
         const reason = String(event?.reason || '').toLowerCase();
         if (event?.code === 1000 && reason.includes('meeting ended')) return;
         setTimeout(connect, 1500);

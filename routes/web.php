@@ -361,6 +361,17 @@ Route::middleware('auth')->group(function () {
         Route::delete('/{release}', [\App\Http\Controllers\Admin\MidaVisualAssetsController::class, 'destroy'])->whereNumber('release')->middleware('authz:manage')->name('destroy');
     });
 
+    // LF-100443 — MIDA knowledge sources are managed by SuperAdmin only.
+    Route::middleware('role:SuperAdmin')->prefix('admin/mida/fontes')->name('admin.mida.sources.')->group(function () {
+        Route::get('/', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'index'])->name('index');
+        Route::post('/', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'store'])->name('store');
+        Route::get('/{source}', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'show'])->name('show');
+        Route::put('/{source}', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'update'])->name('update');
+        Route::post('/{source}/documents', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'storeDocument'])->name('documents.store');
+        Route::delete('/{source}/documents/{document}', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'destroyDocument'])->whereNumber('document')->name('documents.destroy');
+        Route::get('/{source}/documents/{document}/download', [\App\Http\Controllers\Admin\MidaDataSourcesController::class, 'downloadDocument'])->whereNumber('document')->name('documents.download');
+    });
+
     Route::get('/perfil', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/perfil', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/perfil', [ProfileController::class, 'destroy'])->name('profile.destroy');
@@ -775,6 +786,12 @@ Route::middleware('auth')->group(function () {
             ->name('process.docs.download-selected');
 
         // CC Document routes for existing proposals
+        Route::post('/{proposalId}/titulares/{holderId}/cc/{documentId}/extrair', [\App\Http\Controllers\ProcessManagementController::class, 'extractCitizenCard'])
+            ->middleware(['authz:citizenCardContext', 'throttle:citizen-card-extract', \App\Http\Middleware\CitizenCardPrivacy::class])
+            ->name('process.cc-ocr.extract');
+        Route::post('/{proposalId}/titulares/{holderId}/cc/{documentId}/confirmar', [\App\Http\Controllers\ProcessManagementController::class, 'confirmCitizenCard'])
+            ->middleware(['authz:citizenCardContext', \App\Http\Middleware\CitizenCardPrivacy::class])
+            ->name('process.cc-ocr.confirm');
         Route::post('/{proposalId}/cc-documents', [\App\Http\Controllers\CCDocumentController::class, 'uploadForExistingProposal'])->middleware('authz:checkProposalAccess')->name('proposals.cc-documents.upload');
         Route::delete('/cc-documents/{documentId}', [\App\Http\Controllers\CCDocumentController::class, 'delete'])->middleware('authz:checkProposalAccess')->name('proposals.cc-documents.delete');
 
@@ -845,6 +862,12 @@ Route::middleware('auth')->group(function () {
         // os emails da caixa ligada (MailboxController; só os DELA).
         Route::get('/email', [\App\Http\Controllers\MailboxController::class, 'index'])
             ->name('process-email.inbox');
+        Route::post('/email/resumos-ia', [\App\Http\Controllers\EmailAiSummaryController::class, 'store'])
+            ->middleware(['authz:assertCanUseMailbox', 'throttle:process-email-summarize'])
+            ->name('process-email.ai-summary');
+        Route::get('/email/resumos-ia/{summaryId}', [\App\Http\Controllers\EmailAiSummaryController::class, 'show'])
+            ->whereNumber('summaryId')
+            ->name('process-email.ai-summary-status');
         Route::post('/email/enviar', [\App\Http\Controllers\MailboxController::class, 'send'])
             ->middleware(['authz:assertCanUseMailbox', 'throttle:process-email-send'])
             ->name('process-email.send');
@@ -1438,10 +1461,14 @@ Route::middleware('auth')->group(function () {
             ->middleware(['authz:findVisible', 'throttle:tickets-comment'])
             ->name('tickets.comment');
         Route::get('/tickets/{ticket}/anexo', [\App\Http\Controllers\SupportTicketController::class, 'attachment'])->whereNumber('ticket')->name('tickets.attachment');
+        Route::post('/tickets/{ticket}/mida-feedback', [\App\Http\Controllers\SupportTicketController::class, 'feedback'])
+            ->whereNumber('ticket')->middleware(['authz:findVisible', 'throttle:tickets-comment'])->name('tickets.mida-feedback');
     });
     Route::group(['prefix' => 'admin/tickets', 'middleware' => ['verified', 'role:SuperAdmin|CEO']], function () {
         Route::get('/', [\App\Http\Controllers\SupportTicketController::class, 'manage'])->name('admin.tickets.index');
         Route::patch('/{ticket}', [\App\Http\Controllers\SupportTicketController::class, 'update'])->whereNumber('ticket')->name('admin.tickets.update');
+        Route::post('/{ticket}/mida-sugestao', [\App\Http\Controllers\SupportTicketController::class, 'suggest'])
+            ->whereNumber('ticket')->middleware('throttle:tickets-mida-suggest')->name('admin.tickets.suggest');
     });
 
     // LF-100513 — leitura financeira independente; policy direta, sem Gate::before.
@@ -1562,6 +1589,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/excecao-gc', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'storeCreditGcException'])->name('admin.commission-settings.credit-gc-exception');
         Route::get('/historico', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'history'])->name('admin.commission-settings.history');
     });
+
+    Route::get('admin/variaveis-dinamicas', [\App\Http\Controllers\Admin\DynamicSettingsController::class, 'index'])
+        ->name('admin.dynamic-settings.index');
+    Route::post('admin/variaveis-dinamicas/{proposal}/decidir', [\App\Http\Controllers\Admin\DynamicSettingsController::class, 'decide'])
+        ->middleware('authz:canDecide')
+        ->whereNumber('proposal')->name('admin.dynamic-settings.decide');
 
     // LF-264 (A1/A2/A3) — valores regulatórios do simulador de crédito
     // (escalões de IMT, Imposto do Selo, apresentação da TAEG). CEO/SuperAdmin.
@@ -1925,4 +1958,3 @@ require __DIR__ . '/emit_proposals.php';
 require __DIR__ . '/proposals.php';
 require __DIR__ . '/staff.php';
 require __DIR__ . '/academy.php';
-

@@ -843,6 +843,8 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
         type: sc.type || null,
         // LF-1467: identidade de um cenário extra do mesmo tipo (null = o de sempre).
         key: sc.key || null,
+        // LF-100522: a impressão que o servidor calculou (ver simScenarioFingerprint).
+        serverFingerprint: sc.fingerprint || null,
         // LF-1150: IMT + Imposto do Selo do cenário. "" num mapa gravado antes
         // desta funcionalidade — cada coluna vale o que já lá estava.
         impostosEscrituraComum: sc.impostos_escritura_comum || "",
@@ -1060,14 +1062,34 @@ export function simBankColumnIndex(scenario, bankName) {
 }
 
 /**
- * Espelho JS de SimulationMapService::scenarioFingerprint() (PHP): o tipo de
- * taxa do cenário, ou o nome livre quando não tem tipo. Identifica QUE produto
- * está num separador, independentemente da posição.
+ * Impressão digital de um cenário, como o servidor a guarda.
+ *
+ * LF-100522: para um cenário sem tipo o servidor usa um hash do nome
+ * (`name#sha256`) e o navegador NÃO o recalcula: cada cenário que vem do
+ * servidor traz a sua impressão (`serverFingerprint`, de
+ * SimulationMapService::scenarioFingerprint). Só os separadores criados nesta
+ * página, sem impressão do servidor, caem no cálculo local — e esse só sabe a
+ * forma dos cenários com tipo (`type:<tipo>#<chave>`, LF-1467).
  */
 export function simScenarioFingerprint(scenario) {
+    if (scenario?.serverFingerprint) return scenario.serverFingerprint;
     const type = String(scenario?.type ?? '').trim();
-    if (type !== '') return `type:${type}`;
+    if (type !== '') {
+        const key = String(scenario?.key ?? '').trim();
+        return `type:${type}${key !== '' ? `#${key}` : ''}`;
+    }
     return `name:${String(scenario?.name ?? '').trim()}`;
+}
+
+/**
+ * Espelho de SimulationMapService::fingerprintMatches(): a impressão guardada
+ * é a atual do cenário, ou (só sem tipo) a forma antiga `name:<nome>` dos links
+ * enviados antes do LF-100522.
+ */
+export function simFingerprintMatches(stored, scenario) {
+    if (stored === simScenarioFingerprint(scenario)) return true;
+    const type = String(scenario?.type ?? '').trim();
+    return type === '' && stored === `name:${String(scenario?.name ?? '').trim()}`;
 }
 
 /**
@@ -1096,7 +1118,7 @@ export function simChosenBankColumn(scenario, scenarioIdx, bankChoice) {
     const selectedIdx = bankChoice?.selected_scenario_index;
     if (selectedIdx !== null && selectedIdx !== undefined && Number(selectedIdx) !== scenarioIdx) return -1;
     const fingerprint = bankChoice?.selected_scenario_fingerprint;
-    if (fingerprint && simScenarioFingerprint(scenario) !== fingerprint) return -1;
+    if (fingerprint && !simFingerprintMatches(fingerprint, scenario)) return -1;
 
     const target = simBankNormalize(chosen);
     const targetIsCurrent = simBankIsCurrentLoan(chosen);

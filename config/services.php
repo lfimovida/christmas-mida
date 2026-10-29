@@ -108,6 +108,8 @@ return [
     'mida_meet' => [
         'worker_url' => EnvDefault::get('MIDA_MEET_WORKER_URL', ''),
         'worker_token' => EnvDefault::get('MIDA_MEET_WORKER_TOKEN', ''),
+        // Local pilot: expose callbacks only, while the platform UI stays private.
+        'callback_origin' => EnvDefault::get('MIDA_MEET_CALLBACK_ORIGIN', ''),
         'timeout' => (int) EnvDefault::get('MIDA_MEET_WORKER_TIMEOUT', 15),
         // O POST de criação: o worker responde 202 enquanto a Recall cria o bot
         // (até ~5 min) e a plataforma repete; corre fora do pedido do ecrã.
@@ -133,9 +135,39 @@ return [
     ],
 
     'mida' => [
+        'email_context_enabled' => EnvDefault::get('MIDA_EMAIL_CONTEXT_ENABLED', false),
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
+        // Approved 90-day quarantine window; normal conversation scope is pending.
+        // Keep the effective purge off until scope approval and the first dry-run.
+        'retention_days' => EnvDefault::get('MIDA_CONVERSATION_RETENTION_DAYS', 90),
+        'retention_purge_enabled' => EnvDefault::get('MIDA_RETENTION_PURGE_ENABLED', false),
+        // LF-100457: manual generation by existing ticket managers; never automatic sending.
+        'ticket_drafts_enabled' => EnvDefault::get('MIDA_TICKET_DRAFTS_ENABLED', false),
+
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
-        'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),
+        // LF-100059 — fornecedor de IA por funcionalidade de TEXTO: `azure` (por
+        // omissão) ou `fireworks`. MIDA_PROVIDER é o nome antigo do do chat e
+        // continua a valer quando MIDA_AI_PROVIDER não está definida. A FINE, a
+        // OCR do CC e os embeddings ficam sempre no Azure (MidaProviderFactory).
+        'provider' => strtolower(trim((string) EnvDefault::get('MIDA_AI_PROVIDER', fn () => EnvDefault::get('MIDA_PROVIDER', 'azure')))),
+        // Resumos de email e rascunhos de tickets levam dados de clientes: só
+        // mudam com uma decisão explícita, nunca por arrasto do chat.
+        'email_summary_provider' => strtolower(trim((string) EnvDefault::get('MIDA_EMAIL_SUMMARY_PROVIDER', 'azure'))),
+        'ticket_drafts_provider' => strtolower(trim((string) EnvDefault::get('MIDA_TICKET_DRAFTS_PROVIDER', 'azure'))),
+        // Se o Fireworks falhar (429/5xx/sem ligação, depois das suas tentativas),
+        // repetir no Azure — só com isto a true e o Azure configurado.
+        'fallback_azure' => filter_var(EnvDefault::get('MIDA_AI_FALLBACK_AZURE', false), FILTER_VALIDATE_BOOLEAN),
+        'fireworks' => [
+            'api_key' => env('FIREWORKS_API_KEY'),
+            'base_url' => EnvDefault::get('FIREWORKS_BASE_URL', 'https://api.fireworks.ai/inference/v1'),
+            'model' => EnvDefault::get('FIREWORKS_MODEL', 'accounts/fireworks/models/deepseek-v4p1-flash'),
+            // Segundo modelo no Fireworks quando o primeiro falha (vazio = nenhum).
+            'fallback_model' => EnvDefault::get('FIREWORKS_FALLBACK_MODEL', ''),
+            // Os mesmos tempos do Azure: 60 s por pedido, 120 s em streaming, 10 s para ligar.
+            'timeout' => (int) EnvDefault::get('FIREWORKS_TIMEOUT', 60),
+            'stream_timeout' => (int) EnvDefault::get('FIREWORKS_STREAM_TIMEOUT', 120),
+            'connect_timeout' => (int) EnvDefault::get('FIREWORKS_CONNECT_TIMEOUT', 10),
+        ],
         // When on, Mida knows her own origin story (created by Francisco with
         // his daughter Luana's help) and tells it when asked where she came
         // from. Flag-gated so it can be turned on/off per environment.
@@ -282,7 +314,7 @@ return [
                 'series_i' => [
                     'allowed_document_types' => [
                         'Lei', 'Decreto-Lei', 'Decreto Regulamentar', 'Portaria',
-                        'Resolução do Conselho de Ministros', 'Lei Orgânica',
+                        'Resolução do Conselho de Ministros', 'Lei Orgânica', 'Declaração de Retificação',
                     ],
                     // The RSS concatenates issuer and summary without a field
                     // separator. Only exact, known prefixes are extracted.
@@ -292,6 +324,11 @@ return [
                         'Finanças',
                     ],
                     'topics' => [
+                        'fiscal' => [
+                            'imposto municipal sobre as transmissões onerosas', 'cimt',
+                            'imposto municipal sobre transmissões', 'imt',
+                            'imposto do selo', 'orçamento do estado',
+                        ],
                         'insurance' => [
                             'atividade seguradora', 'empresas de seguros', 'contrato de seguro',
                             'contratos de seguro', 'distribuição de seguros', 'mediação de seguros',
@@ -512,6 +549,13 @@ return [
         'auto_reply_enabled' => env('BANK_EMAIL_AUTO_REPLY_ENABLED', false),
     ],
 
+    // All three gates require an explicit decision before sending CC images to Azure.
+    'citizen_card' => [
+        'enabled' => EnvDefault::get('CC_EXTRACTION_ENABLED', false),
+        'legal_approved' => EnvDefault::get('CC_EXTRACTION_LEGAL_APPROVED', false),
+        'provider_approved' => EnvDefault::get('CC_EXTRACTION_PROVIDER_APPROVED', false),
+    ],
+
     // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the
     // Mida Azure OpenAI deployment for extraction — no separate AI stack. Inert
     // until FINE_EXTRACTION_ENABLED is on AND Mida's Azure endpoint/key are set.
@@ -659,8 +703,11 @@ return [
         // de um OCR que falhou ou de um texto de OCR sem FINE: ela leva 2–4 min e
         // o pedido web tem 300 s. Mais vale a mensagem que diz o que fazer.
         'vision_after_ocr_seconds' => max(0, (int) EnvDefault::get('FINE_VISION_AFTER_OCR_SECONDS', 90)),
-        // Diretório do OCR (páginas de clientes, 0700); vazio = o /tmp do sistema.
-        'ocr_tmp_dir' => trim((string) EnvDefault::get('FINE_OCR_TMP_DIR')),
+        // Diretório do OCR/FINE/CC (páginas de clientes, 0700). Por omissão no
+        // volume storage, partilhado pelos contentores app (onde o OCR corre) e
+        // scheduler (onde o fine:sweep-ocr-temp varre o que um crash deixou);
+        // o /tmp de cada contentor não se vê do outro (#691 F5).
+        'ocr_tmp_dir' => trim((string) EnvDefault::get('FINE_OCR_TMP_DIR', fn () => storage_path('app/ocr-tmp'))),
         // `nice` dos processos de OCR (0 = sem nice).
         'ocr_nice' => max(0, min(19, (int) EnvDefault::get('FINE_OCR_NICE', 10))),
     ],

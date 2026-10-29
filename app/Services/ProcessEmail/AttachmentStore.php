@@ -282,9 +282,12 @@ class AttachmentStore
      */
     public static function deleteRowsFor(int $proposalId): void
     {
+        // Erase derivatives before mutating sources that may be MyISAM.
+        \App\Models\EmailAiSummary::purgeProposal($proposalId);
         ProcessEmailAttachment::where('proposal_id', $proposalId)->delete();
         ProcessEmail::where('proposal_id', $proposalId)->delete();
         \App\Models\ProcessEmailSummary::where('proposal_id', $proposalId)->delete();
+        \App\Models\EmailAiSummary::purgeProposal($proposalId);
     }
 
     public static function purgeFilesFor(int $proposalId): void

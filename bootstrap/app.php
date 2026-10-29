@@ -107,7 +107,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->group('api', [
             \App\Http\Middleware\EnsureApiSession::class, // Ensure session is available for API routes
-            \Illuminate\Routing\Middleware\ThrottleRequests::class . ':api', // Rate limiting
+            \Illuminate\Routing\Middleware\ThrottleRequests::class.':api', // Rate limiting
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class, // For session-based API auth (Sanctum)
             // LF-100349 — as rotas `auth:web` do grupo api (/api/news,
             // /api/commission-policies, /api/commission-summary, mock-mode)
@@ -163,6 +163,17 @@ return Application::configure(basePath: dirname(__DIR__))
         // forgetIncome), porque lá não existe sequer campo de rendimento.
         $exceptions->dontFlash(['income_1', 'income_2']);
 
+        // MIDA alone handles private failures through its existing reporter.
+        // Every other module continues through Laravel/Sentry unchanged.
+        $exceptions->report(function (\Throwable $e) {
+            if (! request()->is('web-api/mida/*')) {
+                return null;
+            }
+            app(\App\Services\Mida\MidaErrorReporter::class)->captureTurnFailure($e, \Illuminate\Support\Facades\Auth::user(), null, 'unhandled');
+
+            return false;
+        });
+
         // Only forward unhandled exceptions to Glitchtip outside of local —
         // we don't want dev-laptop errors filling the shared Discord channel.
         if (env('APP_ENV', 'production') !== 'local') {
@@ -206,7 +217,7 @@ return Application::configure(basePath: dirname(__DIR__))
             if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json([
                     'message' => 'Não autenticado. Por favor, inicie sessão.',
-                    'error' => 'Unauthenticated'
+                    'error' => 'Unauthenticated',
                 ], 401);
             }
 
@@ -219,7 +230,7 @@ return Application::configure(basePath: dirname(__DIR__))
             if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json([
                     'message' => 'CSRF token mismatch. Please refresh and try again.',
-                    'error' => 'Token Mismatch'
+                    'error' => 'Token Mismatch',
                 ], 419);
             }
 
@@ -272,8 +283,8 @@ return Application::configure(basePath: dirname(__DIR__))
                     $previous = $fallback;
                 }
 
-                if ($isAcademyUpload && !str_contains($previous, 'upload_error=')) {
-                    $previous .= (str_contains($previous, '?') ? '&' : '?') . 'upload_error=' . $limitMb;
+                if ($isAcademyUpload && ! str_contains($previous, 'upload_error=')) {
+                    $previous .= (str_contains($previous, '?') ? '&' : '?').'upload_error='.$limitMb;
                 }
 
                 return redirect()->to($previous, 303);
@@ -362,20 +373,20 @@ return Application::configure(basePath: dirname(__DIR__))
             }
 
             // Only hide errors in production (when APP_DEBUG is false)
-            if (!config('app.debug')) {
+            if (! config('app.debug')) {
                 // Log the error for debugging purposes
                 \Illuminate\Support\Facades\Log::error('Application Error', [
-                    'message' => $e->getMessage(),
                     'file' => $e->getFile(),
                     'line' => $e->getLine(),
-                    'trace' => $e->getTraceAsString(),
-                ]);
+                ] + ($request->is('web-api/mida/*')
+                    ? ['exception_class' => $e::class]
+                    : ['message' => $e->getMessage(), 'trace' => $e->getTraceAsString()]));
 
                 // Return generic error message
                 if ($request->expectsJson() || $request->is('api/*')) {
                     return response()->json([
                         'message' => 'Ocorreu um erro. Por favor, tente novamente mais tarde.',
-                        'error' => 'Internal Server Error'
+                        'error' => 'Internal Server Error',
                     ], 500);
                 }
 
@@ -387,4 +398,3 @@ return Application::configure(basePath: dirname(__DIR__))
             return null;
         });
     })->create();
-

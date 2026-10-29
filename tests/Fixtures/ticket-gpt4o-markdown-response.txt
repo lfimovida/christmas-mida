@@ -1,0 +1,11 @@
+```json
+{
+  "classification": "how_to",
+  "sufficient_information": true,
+  "requires_action": false,
+  "cross_user_data": false,
+  "outdated_or_conflicting": false,
+  "confidence": "high",
+  "source_id": 2
+}
+```

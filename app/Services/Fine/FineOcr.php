@@ -3,6 +3,7 @@
 namespace App\Services\Fine;
 
 use Closure;
+use RuntimeException;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
@@ -65,6 +66,13 @@ class FineOcr
         $this->pagesTotal = 0;
         $this->pagesRead = 0;
         if (! (bool) config('services.fine.ocr_enabled', true)) {
+            return null;
+        }
+        // #691: no usable shared temp dir = no OCR (never the system /tmp,
+        // which the hourly sweep cannot see). Same outcome as an OCR failure.
+        try {
+            self::tmpDir();
+        } catch (RuntimeException) {
             return null;
         }
 
@@ -368,26 +376,120 @@ class FineOcr
         return $count > 0 ? $count : 2;
     }
 
-    /** Diretórios de OCR/imagem que um crash deixou para trás (RGPD: páginas de clientes). */
-    public static function sweepStale(): void
+    /**
+     * Diretórios de OCR/imagem que um crash deixou para trás (RGPD: páginas de
+     * clientes, incluindo as do CC). Corre no início de cada OCR/FINE e, para
+     * não depender de haver um próximo, de hora a hora (fine:sweep-ocr-temp).
+     * Devolve quantos diretórios saíram; um que não sai fica para a próxima.
+     */
+    public static function sweepStale(): int
     {
-        foreach (array_unique([sys_get_temp_dir(), self::tmpBase()]) as $base) {
-            foreach (glob($base . '/fine_{ocrrun,vision}_*', GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $old) {
-                if (filemtime($old) < time() - self::STALE_AFTER) {
-                    foreach (glob($old . '/*') ?: [] as $file) {
-                        @unlink($file);
-                    }
-                    @rmdir($old);
-                }
+        $removed = 0;
+        try {
+            $base = realpath(self::tmpDir());
+        } catch (RuntimeException) {
+            // Already logged by tmpDir(); nothing can have been written there.
+            return 0;
+        }
+        if ($base === false) {
+            return 0;
+        }
+        // GLOB_ONLYDIR follows symlinks: a link is skipped, and nothing outside
+        // the resolved base is ever deleted.
+        foreach (glob($base . '/fine_{ocrrun,vision}_*', GLOB_BRACE | GLOB_ONLYDIR) ?: [] as $old) {
+            $real = realpath($old);
+            if (is_link($old) || $real === false || dirname($real) !== $base) {
+                continue;
+            }
+            $mtime = @filemtime($real);
+            if ($mtime === false || $mtime >= time() - self::STALE_AFTER) {
+                continue;
+            }
+            foreach (glob($real . '/{,.}[!.]*', GLOB_BRACE) ?: [] as $file) {
+                // unlink() on a link removes the link, never its target.
+                @unlink($file);
+            }
+            if (@rmdir($real)) {
+                $removed++;
+            } else {
+                Log::warning('FINE OCR: stale temp directory could not be removed');
             }
         }
+
+        return $removed;
     }
 
-    /** Onde ficam os diretórios e os bloqueios do OCR (FINE_OCR_TMP_DIR; por omissão o /tmp). */
+    /**
+     * The ONE directory for OCR/FINE/CC page files and the OCR slot locks.
+     * services.fine.ocr_tmp_dir: FINE_OCR_TMP_DIR, else storage/app/ocr-tmp
+     * (config/services.php). By default it is on the storage volume, which the
+     * `app` container (where the OCR runs) shares with the `scheduler` (where
+     * fine:sweep-ocr-temp runs); a container's own /tmp is invisible to the
+     * other. Created 0700 by the process user (www-data in both containers);
+     * storage/app is never web-served.
+     *
+     * Whatever the base is (FINE_OCR_TMP_DIR may be a shared /tmp or any 0755
+     * folder), the OCR works only in `<base>/lf-ocr`: a directory this process
+     * user creates and owns, kept at 0700. It is refused (logged, then thrown)
+     * when it cannot be created, is a symlink or not a real directory, belongs
+     * to another uid, cannot be made 0700 or is not writable. Never a fallback
+     * to the system temp dir, where the sweep cannot reach it: callers treat the
+     * refusal as the OCR being unavailable.
+     *
+     * @throws RuntimeException
+     */
+    public static function tmpDir(): string
+    {
+        $base = rtrim(trim((string) config('services.fine.ocr_tmp_dir', '')), '/');
+        if ($base === '') {
+            $base = storage_path('app/ocr-tmp');
+        }
+        if (! is_dir($base) && ! @mkdir($base, 0700, true) && ! is_dir($base)) {
+            self::refuseTmpDir('the OCR temp base could not be created');
+        }
+
+        $dir = $base.'/'.self::WORK_DIR;
+        // mkdir never follows a symlink in the last component: an existing link
+        // makes it fail, and the lstat below rejects it either way.
+        if (! is_link($dir) && ! is_dir($dir)) {
+            @mkdir($dir, 0700);
+        }
+        clearstatcache(true, $dir);
+        $stat = @lstat($dir);
+        if ($stat === false || ($stat['mode'] & 0170000) !== 0040000) {
+            self::refuseTmpDir('the OCR work dir is missing, a symlink or not a directory');
+        }
+        $uid = function_exists('posix_geteuid') ? posix_geteuid() : null;
+        if ($uid === null || $stat['uid'] !== $uid) {
+            self::refuseTmpDir('the OCR work dir is not owned by this process user');
+        }
+        if (($stat['mode'] & 0777) !== 0700) {
+            @chmod($dir, 0700);
+            clearstatcache(true, $dir);
+            $mode = @fileperms($dir);
+            if ($mode === false || ($mode & 0777) !== 0700) {
+                self::refuseTmpDir('the OCR work dir could not be made 0700');
+            }
+        }
+        if (! is_writable($dir)) {
+            self::refuseTmpDir('the OCR work dir is not writable');
+        }
+
+        return $dir;
+    }
+
+    /** The subfolder of the configured base the OCR owns. */
+    private const WORK_DIR = 'lf-ocr';
+
+    private static function refuseTmpDir(string $why): never
+    {
+        Log::error('FINE OCR: '.$why.'; OCR refused');
+
+        throw new RuntimeException('OCR temp dir unavailable');
+    }
+
     private static function tmpBase(): string
     {
-        $dir = trim((string) config('services.fine.ocr_tmp_dir', ''));
-
-        return $dir !== '' && is_dir($dir) ? rtrim($dir, '/') : sys_get_temp_dir();
+        return self::tmpDir();
     }
 }

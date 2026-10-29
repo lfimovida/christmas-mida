@@ -3,6 +3,48 @@ import { test } from 'node:test';
 import { meetingEvents, meetingSpeakers, minutesWarnings } from '../../resources/js/lib/midaMeetings.js';
 import { loadComponent, loadPage, renderPage, plain } from './renderPage.mjs';
 
+test('profile displays the full database meeting notice without granting a meeting link', async () => {
+    const Notifications = await loadPage('Notifications/Index.jsx');
+    const html = renderPage(Notifications, {
+        auth: { user: { id: 2, name: 'Convidado', roles: ['Consultant'] } },
+        notifications: { data: [{ id: 'notice', read_at: null, created_at: '2026-10-20T12:00:00Z',
+            data: { type: 'mida_meeting_information', message: 'O áudio será processado para criar uma transcrição e uma ata. Os resultados terão acessos restritos.' } }] },
+    });
+    assert.match(plain(html), /Informação sobre reunião com a MIDA/);
+    assert.match(plain(html), /O áudio será processado para criar uma transcrição e uma ata/);
+    assert.match(plain(html), /Os resultados terão acessos restritos/);
+    assert.doesNotMatch(html, /href="[^"]*mida-meetings.show/);
+});
+
+test('meeting invitation renders an unchecked required declaration and explicit invitee notice', async () => {
+    const Index = await loadPage('Mida/Reunioes/Index.jsx');
+    const html = renderPage(Index, {
+        auth: { user: { id: 1, name: 'CEO', roles: ['CEO'] } }, workerConfigured: true,
+        informationNotice: { version: 'test-version', text: 'Declaração de informação previamente aprovada.' },
+    });
+    const declaration = html.match(/<input[^>]*type="checkbox"[^>]*required=""[^>]*>/)?.[0];
+    assert.ok(declaration, 'a declaração tem de ser obrigatória');
+    assert.doesNotMatch(declaration, /checked/);
+    assert.match(plain(html), /Declaração de informação previamente aprovada/);
+    assert.match(plain(html), /não constitui consentimento individual/);
+    assert.match(plain(html), /não é importada do Zoom/);
+});
+
+test('meeting detail distinguishes delivered information from capture authority and prepares external notice', async () => {
+    const Show = await loadPage('Mida/Reunioes/Show.jsx');
+    const html = renderPage(Show, {
+        auth: { user: { id: 1, name: 'CEO', roles: ['CEO'] } }, workerConfigured: true,
+        meeting: { uuid: 'meeting-test', title: 'Teste', status: 'joining', is_finished: false,
+            information: { ready: false, confirmed_at: '2026-10-20T12:00:00Z', sent_count: 1, internal_count: 1,
+                external: ['convidado@example.test'], external_notice: 'Aviso externo a comunicar antes da reunião.' } },
+        events: [],
+    });
+    assert.match(plain(html), /Avisos no perfil: 1\/1/);
+    assert.match(plain(html), /convidado@example.test/);
+    assert.match(html, /Aviso externo a comunicar antes da reunião/);
+    assert.match(plain(html), /não autoriza/);
+});
+
 test('meeting diagnostics never become business decisions and historical events remain intact', () => {
     const events = [
         { id: 1, kind: 'decision', text: '[addressed] addressed: wake word' },
