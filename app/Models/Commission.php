@@ -116,7 +116,7 @@ class Commission extends Model
     }
 
     /**
-     * LF-100573 — a line was excluded or restored after this commission was
+     * LF-100574 — a line was excluded or restored after this commission was
      * generated, so the stored gross/net only follow at the next generation
      * (which recreates the commission). An exclusion re-applied by a
      * generation keeps its original, earlier excluded_at.

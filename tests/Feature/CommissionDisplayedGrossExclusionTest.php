@@ -18,7 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * LF-100573 — the gross shown for a commission («Comissão Bruta», «Resumo da
+ * LF-100574 — the gross shown for a commission («Comissão Bruta», «Resumo da
  * Comissão», the month list, the PDF total, Mida) leaves the rows the DF
  * excluded out, like the stored net does. Excluding or restoring a row only
  * changes the stored totals at the next generation, so until then the

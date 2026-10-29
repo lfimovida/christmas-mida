@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Schema;
 return new class extends Migration
 {
     /**
-     * LF-100573: when a line that was excluded at this commission's generation
+     * LF-100574: when a line that was excluded at this commission's generation
      * was restored. Restoring does not recalculate the stored gross/net — only
      * the next generation does, and a generation recreates the commission row,
      * so this is null again afterwards. (A line excluded after the generation

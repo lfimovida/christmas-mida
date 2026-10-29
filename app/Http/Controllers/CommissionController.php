@@ -1088,7 +1088,7 @@ class CommissionController extends Controller
             'net_amount' => (float) $adjustedNet,
             'commission_refund_total' => (float) $adjustedRefundTotal,
             'total_charged' => (float) $commission->total_charged,
-            // LF-100573: a line was excluded/restored after the last generation;
+            // LF-100574: a line was excluded/restored after the last generation;
             // the stored net only follows at the next «Gerar comissões».
             'exclusions_pending' => $commission->hasExclusionChangesSinceGeneration(),
             'cancellation_debt_created' => (float) ($commission->cancellation_debt_created ?? 0),
@@ -1257,7 +1257,7 @@ class CommissionController extends Controller
             return response()->json(['error' => 'Não é possível restaurar linhas de um mês de comissões já pago ou com recibos carregados.'], 400);
         }
 
-        // LF-100573: a line that was already excluded when the commission was
+        // LF-100574: a line that was already excluded when the commission was
         // generated is out of the stored totals; restoring it leaves them stale
         // until the next generation. Undoing an exclusion made after the
         // generation changes nothing stored, so it is not marked.
