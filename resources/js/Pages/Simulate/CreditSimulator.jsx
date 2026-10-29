@@ -74,9 +74,11 @@ export default function CreditSimulator({ auth, prefill = {}, limits = {}, displ
                                 <Calculator className="w-8 h-8 text-primary" />
                                 <h1 className="text-3xl font-bold text-primary">Simulador de Crédito</h1>
                             </div>
-                            {/* LF-1404 — cada simulação fica no histórico (só o resumo). */}
+                            {/* LF-1404 — cada simulação fica no histórico (só o resumo).
+                                LF-100572 — no `tipo`: whoever sees insurance opens with both
+                                (a credit-only profile only ever gets credit). */}
                             <Link
-                                href={route("simulations.history", { tipo: "credit" })}
+                                href={route("simulations.history")}
                                 className="text-sm font-bold text-primary hover:underline"
                             >
                                 Histórico de simulações

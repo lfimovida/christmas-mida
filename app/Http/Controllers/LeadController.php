@@ -696,7 +696,7 @@ class LeadController extends Controller
         // internas (addNote) continuam, como no processo (LF-100472).
         // Relida debaixo do bloqueio antes de gravar (abaixo).
         if (Lead::anyProcessRgpdLocked([$lead->proposal_id])) {
-            abort(403, Lead::RGPD_WITHDRAWN_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
+            abort(403, Lead::RGPD_REFUSED_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
         }
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : null]);
@@ -736,7 +736,7 @@ class LeadController extends Controller
         // por cima do expurgo.
         DB::transaction(function () use ($lead) {
             if (Lead::anyProcessRgpdLocked([$lead->proposal_id], lock: true)) {
-                abort(403, Lead::RGPD_WITHDRAWN_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
+                abort(403, Lead::RGPD_REFUSED_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
             }
             $lead->save();
         });
@@ -1417,6 +1417,8 @@ class LeadController extends Controller
             fputcsv($handle, CsvValue::row($columns), ';');
 
             $query->orderByDesc('created_at')->orderByDesc('id')->chunk(500, function ($leads) use ($handle, $withSimulation) {
+                // LF-100569: the deciding consent rows of the chunk in one query, not one per lead.
+                $consents = $withSimulation ? MarketingConsent::decidingForEmails($leads->pluck('email')) : collect();
                 foreach ($leads as $lead) {
                     $row = [
                         $lead->id,
@@ -1437,7 +1439,7 @@ class LeadController extends Controller
                             $sim?->birth_date_2?->format('Y-m-d'),
                             $sim?->data_consent ? 'Sim' : 'Não',
                             $sim?->privacy_consent ? 'Sim' : 'Não',
-                            Lead::marketingStateLabel($lead->marketingState()),
+                            Lead::marketingStateLabel($lead->marketingStateUsing($consents)),
                             $sim?->requestLabel() ?? '',
                         ]);
                     } else {

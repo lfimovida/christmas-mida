@@ -3833,6 +3833,13 @@ class ProcessManagementController extends Controller
         // LF-100373: by number first, the id only as a legacy fallback - use filtered query
         $baseQuery = $this->getFilteredProposalsQuery();
         $proposal = Proposal::findByDetailKey($baseQuery, $processId) ?? abort(404);
+        // LF-100571: a link built from a stored number may carry the id it was
+        // issued for; if that number now belongs to another process (the
+        // original was deleted and its number reused), refuse rather than open
+        // somebody else's process.
+        if ($request->filled('id') && (string) $request->query('id') !== (string) $proposal->id) {
+            abort(404);
+        }
         $proposal->load(['creator', 'assignee']);
 
         // External users (rede comercial) cannot view client documents in credit processes

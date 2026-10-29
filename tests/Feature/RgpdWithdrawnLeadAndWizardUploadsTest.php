@@ -113,6 +113,57 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
             ->assertRedirect();
     }
 
+    // ---- LF-100570: a recusa é verdadeira em todos os caminhos para «Recusado RGPD» ----
+
+    private const PROCESS_LOCKED_REFUSAL = 'Este processo está em «Recusado RGPD»: os dados desta lead já não podem ser editados.';
+
+    /**
+     * A process closed by rgpd:check-expired (consent never signed) or by an
+     * explicit refusal on the public page: nothing was withdrawn and the lead
+     * was never purged, so it still carries the person's data.
+     */
+    private function intactLeadOnExpiredProcess(User $owner): Lead
+    {
+        $lead = $this->leadOnProcess('Recusado RGPD', $owner);
+        $lead->forceFill(['name' => 'Rita Prazo', 'email' => 'rita@example.test', 'phone' => '+351913000111'])->save();
+
+        return $lead;
+    }
+
+    public function test_an_expired_consent_lead_refusal_claims_no_withdrawal_and_no_purge(): void
+    {
+        $ceo = $this->user('CEO');
+        $lead = $this->intactLeadOnExpiredProcess($ceo);
+
+        $res = $this->actingAs($ceo)
+            ->putJson(route('leads.update', $lead->id), $this->editPayload())
+            ->assertStatus(403);
+
+        $this->assertSame(self::PROCESS_LOCKED_REFUSAL, $res->json('message'));
+
+        $lead->refresh();
+        $this->assertSame('Rita Prazo', $lead->name);
+        $this->assertSame('rita@example.test', $lead->email);
+        $this->assertSame('+351913000111', $lead->phone);
+    }
+
+    public function test_an_expired_consent_real_estate_inquiry_refusal_claims_no_withdrawal_and_no_purge(): void
+    {
+        $agent = $this->user('RealEstateAgent');
+        $inquiry = $this->realEstateLeadOnProcess('Recusado RGPD', $agent);
+        $intact = ['name' => 'Rita Prazo', 'email' => 'rita@example.test', 'phone' => '+351913000111'];
+        $inquiry->forceFill($intact)->save();
+        // Never purged: the linked lead keeps its data too.
+        Lead::where('real_estate_lead_id', $inquiry->id)->firstOrFail()->forceFill($intact)->save();
+
+        $res = $this->actingAs($agent)
+            ->putJson(route('real-estate-agent.leads.update', $inquiry->id), $this->realEstatePayload())
+            ->assertStatus(403);
+
+        $this->assertSame(self::PROCESS_LOCKED_REFUSAL, $res->json('message'));
+        $this->assertSame('Rita Prazo', $inquiry->fresh()->name);
+    }
+
     private function putAged(string $path, int $hoursAgo): void
     {
         Storage::disk('local')->put($path, '%PDF CC');

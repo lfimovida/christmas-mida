@@ -126,6 +126,25 @@ class ProcessDetailKeyTest extends TestCase
         $this->assertSame($this->b->id, $this->openedId($this->consultantB, '/processos/detalhe/5300'));
     }
 
+    /**
+     * LF-100571. A link built from a stored number also carries the id it was
+     * issued for. If that number now belongs to another process (the original
+     * was deleted and the number reused), the page refuses instead of opening
+     * somebody else's process.
+     */
+    public function test_a_number_link_that_carries_another_process_id_is_not_found(): void
+    {
+        $this->actingAs($this->manager)->get('/processos/detalhe/5001?id=5001')->assertNotFound();
+        $this->actingAs($this->manager)->get('/processos/detalhe/5001?id=999')->assertNotFound();
+    }
+
+    public function test_a_number_link_with_its_own_id_or_without_one_still_opens(): void
+    {
+        $this->assertSame($this->a->id, $this->openedId($this->manager, '/processos/detalhe/5001?id=6000'));
+        $this->assertSame($this->a->id, $this->openedId($this->manager, '/processos/detalhe/5001'));
+        $this->assertSame($this->b->id, $this->openedId($this->consultantB, '/processos/detalhe/5300?id=5001'));
+    }
+
     public function test_the_timeline_is_resolved_by_the_same_key_as_the_detail(): void
     {
         config(['process_timeline.enabled' => true]);

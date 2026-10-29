@@ -45,11 +45,17 @@ const resumo = (row) => {
     }
     const parts = [];
     if (row.amount !== null) parts.push(`Prémio ${formatarCurrency(row.amount)}`);
-    if (row.capital) parts.push(`Capital ${row.capital}`);
+    // LF-100572 — `simulations.capital` is stored as text («150000»). Only a
+    // plain number is formatted: «150.000» would read as 150 €, so anything
+    // else is shown as typed.
+    if (row.capital) {
+        const capital = String(row.capital);
+        parts.push(`Capital ${/^\d+$/.test(capital) ? formatarCurrency(Number(capital)) : capital}`);
+    }
     return parts.join(" · ") || "—";
 };
 
-export default function SimulationsHistory({ auth, simulations, summary = [], members = [], filters = {}, canSeeInsurance = true }) {
+export default function SimulationsHistory({ auth, simulations, summary = [], members = [], filters = {}, canSeeInsurance = true, network = false }) {
     const [form, setForm] = useState({
         membro: filters.membro ?? "",
         tipo: filters.tipo ?? "all",
@@ -91,12 +97,15 @@ export default function SimulationsHistory({ auth, simulations, summary = [], me
                         <div className="bg-white shadow-sm sm:rounded-lg p-6 text-neutral-900">
                             <h1 className="text-3xl font-bold text-primary mb-2">Histórico de simulações</h1>
                             <p className="text-sm text-neutral-700 mb-6">
-                                {hasTeam
-                                    ? "As simulações feitas por si e pela sua equipa nos simuladores internos. Estas simulações não entram no Centro de Leads."
-                                    : "As simulações que fez nos simuladores internos. Estas simulações não entram no Centro de Leads."}
+                                {network
+                                    ? "As simulações feitas na rede nos simuladores internos. Estas simulações não entram no Centro de Leads."
+                                    : hasTeam
+                                      ? "As simulações feitas por si e pela sua equipa nos simuladores internos. Estas simulações não entram no Centro de Leads."
+                                      : "As simulações que fez nos simuladores internos. Estas simulações não entram no Centro de Leads."}
                             </p>
 
-                            <form onSubmit={submit} className="grid gap-4 md:grid-cols-5 items-end" aria-label="Filtros">
+                            {/* LF-100572 — five columns from 768 px cut «Seguros e crédito» to «Seguros». */}
+                            <form onSubmit={submit} className="grid gap-4 md:grid-cols-2 xl:grid-cols-5 items-end" aria-label="Filtros">
                                 {hasTeam && (
                                     <label className="block text-sm font-medium text-neutral-800">
                                         Membro
@@ -105,7 +114,7 @@ export default function SimulationsHistory({ auth, simulations, summary = [], me
                                             value={form.membro}
                                             onChange={(e) => setForm({ ...form, membro: e.target.value })}
                                         >
-                                            <option value="">Toda a equipa</option>
+                                            <option value="">{network ? "Toda a rede" : "Toda a equipa"}</option>
                                             {members.map((m) => (
                                                 <option key={m.id} value={m.id}>
                                                     {m.id === auth.user.id ? `${m.name} (eu)` : m.name}
@@ -152,7 +161,10 @@ export default function SimulationsHistory({ auth, simulations, summary = [], me
 
                         {hasTeam && (
                             <div className="bg-white shadow-sm sm:rounded-lg p-6 text-neutral-900">
-                                <h2 className="text-xl font-bold text-primary mb-4">Contagens por pessoa no período</h2>
+                                <h2 className={cn("text-xl font-bold text-primary", network ? "mb-1" : "mb-4")}>Contagens por pessoa no período</h2>
+                                {network && (
+                                    <p className="text-sm text-neutral-700 mb-4">Só aparecem as pessoas com simulações no período.</p>
+                                )}
                                 <div className="overflow-x-auto">
                                     <table className="min-w-full text-sm">
                                         <thead>
@@ -164,13 +176,26 @@ export default function SimulationsHistory({ auth, simulations, summary = [], me
                                             </tr>
                                         </thead>
                                         <tbody>
+                                            {summary.length === 0 && (
+                                                <tr>
+                                                    <td colSpan={canSeeInsurance ? 4 : 3} className="py-4 text-center text-neutral-700">
+                                                        Ninguém fez simulações no período escolhido.
+                                                    </td>
+                                                </tr>
+                                            )}
                                             {summary.map((s) => (
                                                 <tr key={s.user_id} className="border-b border-neutral-100">
                                                     <td className="py-2 pr-4">
                                                         <button
                                                             type="button"
                                                             className="text-primary hover:underline text-left"
-                                                            onClick={() => apply({ membro: String(s.user_id) })}
+                                                            onClick={() => {
+                                                                // LF-100572 — the select follows the list, so
+                                                                // the next «Filtrar» keeps this person.
+                                                                const next = { ...form, membro: String(s.user_id) };
+                                                                setForm(next);
+                                                                apply({}, next);
+                                                            }}
                                                         >
                                                             {s.name}
                                                         </button>

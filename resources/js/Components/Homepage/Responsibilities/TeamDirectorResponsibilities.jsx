@@ -1,6 +1,7 @@
 import { usePage } from "@inertiajs/react";
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import SimulateCard from "../ResponsibilityCards/Simulate";
+import SimulationHistoryCard from "../ResponsibilityCards/SimulationHistory";
 import LeadCenterCard from "../ResponsibilityCards/LeadCenter";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
 import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
@@ -31,6 +32,7 @@ export default function TeamDirectorResponsibilities({ user }) {
             {<DashboardCard invertColors />}
             <SimulateCard invertColors />
             <LeadCenterCard invertColors />
+            <SimulationHistoryCard invertColors />
             <EmitProposalsCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />

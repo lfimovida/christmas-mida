@@ -7,6 +7,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class Proposal extends Model
@@ -258,6 +259,50 @@ class Proposal extends Model
                 $proposal->number = self::generateNumber();
             }
         });
+
+        // LF-100571: a deleted process keeps its number forever. Without this,
+        // deleting the highest-numbered process handed its number to the next
+        // one, and every link issued by number for the deleted process (emails,
+        // notifications) opened somebody else's.
+        static::deleting(function (Proposal $proposal) {
+            $number = (string) $proposal->number;
+            if ((int) $proposal->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
+                && ctype_digit($number)
+            ) {
+                self::raiseNumberHighWater((int) $number);
+            }
+        });
+    }
+
+    /** Scope of the credit row in process_number_sequences. */
+    private const NUMBER_SEQUENCE_SCOPE = 'credit';
+
+    /**
+     * LF-100571. Records $number as given, so generateNumber() never hands it
+     * out again even once no row carries it.
+     */
+    private static function raiseNumberHighWater(int $number): void
+    {
+        if (! Schema::hasTable('process_number_sequences')) {
+            return;
+        }
+
+        // The migration seeds the row; insertOrIgnore only covers a table
+        // restored without it. Then a single UPDATE: it takes the row lock
+        // that generateNumber() also takes first, so a create overlapping
+        // this delete waits for it and sees the raised value.
+        DB::table('process_number_sequences')->insertOrIgnore([
+            'scope'       => self::NUMBER_SEQUENCE_SCOPE,
+            'last_number' => 0,
+            'created_at'  => now(),
+            'updated_at'  => now(),
+        ]);
+        DB::table('process_number_sequences')
+            ->where('scope', self::NUMBER_SEQUENCE_SCOPE)
+            ->update([
+                'last_number' => DB::raw('GREATEST(last_number, ' . $number . ')'),
+                'updated_at'  => now(),
+            ]);
     }
 
     /**
@@ -331,6 +376,22 @@ class Proposal extends Model
      */
     public static function generateNumber(): string
     {
+        // LF-100571: numbers of deleted processes still count as given. The
+        // sequence row is locked BEFORE the proposals scan, in the same order
+        // as a delete (deleting hook, then the row), so a create overlapping
+        // the deletion of the highest process waits and reads the raised
+        // value instead of an older snapshot. The table may not exist yet
+        // while older migrations (the LF-349 backfill) number processes.
+        $deletedHigh = 0;
+        if (Schema::hasTable('process_number_sequences')) {
+            $sequence = DB::table('process_number_sequences')
+                ->where('scope', self::NUMBER_SEQUENCE_SCOPE);
+            if (DB::transactionLevel() > 0) {
+                $sequence->lockForUpdate();
+            }
+            $deletedHigh = (int) $sequence->value('last_number');
+        }
+
         $query = self::whereNotNull('number')
             ->where('number', '!=', '')
             ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC");
@@ -343,7 +404,7 @@ class Proposal extends Model
 
         $lastSeq = $last ? (int) Str::afterLast($last->number, '.') : 0;
 
-        return (string) (max($lastSeq, self::NUMBER_SEQUENCE_FLOOR) + 1);
+        return (string) (max($lastSeq, $deletedHigh, self::NUMBER_SEQUENCE_FLOOR) + 1);
     }
 
     /**
