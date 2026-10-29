@@ -15,6 +15,7 @@ use App\Models\InsuranceCoverage;
 use App\Models\InsurancePlan;
 use App\Models\InsuranceRisk;
 use App\Models\Proposal;
+use App\Support\EmissionCitizenCard;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -418,6 +419,7 @@ class InsuranceProposalEmissionController extends Controller
         session()->put('proposal', $proposal);
 
         return Inertia::render('Proposal/Insurances/PersonForm', [
+            'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal),
             'genders' => Gender::all(),
             'isPolicyHolder' => true,
             'stepData' => $this->getStepStoredData() ?? $this->leadPrefill($proposal),
@@ -432,6 +434,7 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
         session()->put('proposal', $proposal);
 
         # Perform validations here
@@ -449,6 +452,7 @@ class InsuranceProposalEmissionController extends Controller
         $policyHolderIsAnInsuredPerson = $proposal['steps']['proposal.policyholder-question']['is_first_insured'];
 
         return Inertia::render('Proposal/Insurances/PersonForm', [
+            'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal),
             'genders' => Gender::all(),
             // A lead convertida é o tomador: só preenche a 1.ª pessoa segura
             // quando o tomador é essa pessoa.
@@ -470,6 +474,7 @@ class InsuranceProposalEmissionController extends Controller
         $proposal = session()->get('proposal');
 
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
         session()->put('proposal', $proposal);
 
 
@@ -493,6 +498,7 @@ class InsuranceProposalEmissionController extends Controller
         $can_add_more_people = $number_of_insured_people_allowed > 2;
 
         return Inertia::render('Proposal/Insurances/PersonForm', [
+            'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal),
             'genders' => Gender::all(),
             'stepData' => $this->getStepStoredData(),
             'previousRoute' => $proposal['previous_route'],
@@ -512,6 +518,7 @@ class InsuranceProposalEmissionController extends Controller
         $proposal = session()->get('proposal');
 
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
         session()->put('proposal', $proposal);
 
         if ($request->input('add_new_insured_person')) {
@@ -529,6 +536,7 @@ class InsuranceProposalEmissionController extends Controller
         session()->put('proposal', $proposal);
 
         return Inertia::render('Proposal/Insurances/PersonForm', [
+            'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal),
             'genders' => Gender::all(),
             'stepData' => $this->getStepStoredData(),
             'previousRoute' => $proposal['previous_route'],
@@ -547,6 +555,7 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
         session()->put('proposal', $proposal);
 
         if ($request->input('add_new_insured_person')) {
@@ -564,6 +573,7 @@ class InsuranceProposalEmissionController extends Controller
         session()->put('proposal', $proposal);
 
         return Inertia::render('Proposal/Insurances/PersonForm', [
+            'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal),
             'genders' => Gender::all(),
             'stepData' => $this->getStepStoredData(),
             'previousRoute' => $proposal['previous_route'],
@@ -581,6 +591,7 @@ class InsuranceProposalEmissionController extends Controller
 
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
         session()->put('proposal', $proposal);
         return $this->choosePageToGoAfterAddingInsuredPeople();
     }

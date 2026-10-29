@@ -75,6 +75,9 @@ export function useCitizenCardOcr(proposalId, holderId, scope = '') {
             if (!active(token)) return;
             if (!citizenCardResponseMatches(data, proposalId, holderId, documentId)) throw new Error('Invalid document scope');
             setState({ key, result: data, token });
+            // LF-1556 — data.matches: all coincides and the server marked the
+            // titular as checked; the button is gone on the next page load (no
+            // reload here, it would close this message).
         } catch (error) {
             if (active(token)) setState({ key, error: citizenCardRefusalMessage(error) || unavailable });
         }
@@ -136,7 +139,8 @@ export default function CitizenCardSuggestions({ state, onConfirm }) {
         {state.processing && <p role="status">A extrair os dados do CC… Podes continuar a trabalhar no processo.</p>}
         {state.error && <p role="alert">{state.error}</p>}
         {state.saved && <p role="status">Campos escolhidos guardados.</p>}
-        {result && <>
+        {result?.matches === true && <p role="status">Os dados do titular coincidem com o Cartão de Cidadão. Não há nada a alterar.</p>}
+        {result && result.matches !== true && <>
             <p className="font-semibold">Confirma os dados extraídos antes de guardar.</p>
             <p className="mt-1 text-neutral-600">Seleciona apenas os campos que pretendes guardar. Os dados atuais mantêm-se até confirmares.</p>
             {CC_OCR_FIELDS.map((field) => {

@@ -127,6 +127,7 @@ services:
       CC_EXTRACTION_ENABLED: ${CC_EXTRACTION_ENABLED}
       CC_EXTRACTION_LEGAL_APPROVED: ${CC_EXTRACTION_LEGAL_APPROVED}
       CC_EXTRACTION_PROVIDER_APPROVED: ${CC_EXTRACTION_PROVIDER_APPROVED}
+      CC_EXTRACTION_EMISSION_ENABLED: ${CC_EXTRACTION_EMISSION_ENABLED}
       # Who, among the roles that SEE Mida (a business setting, not env), also
       # gets the 3D avatar and the voice. Comma-separated Spatie role names;
       # unset/empty falls back to CEO,MarketingDirector; `none` = nobody.

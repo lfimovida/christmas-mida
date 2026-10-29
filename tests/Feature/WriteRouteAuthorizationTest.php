@@ -98,6 +98,8 @@ class WriteRouteAuthorizationTest extends TestCase
         'POST proposta/sector-de-negocio-post' => 'Passo do assistente; escreve no rascunho da própria sessão.',
         'POST proposta/upload-cc' => 'CC carregado para o rascunho em sessão (disco privado), ainda sem proposta.',
         'DELETE proposta/delete-cc' => 'Remove o CC do rascunho em sessão, ainda sem proposta.',
+        'POST proposta/cc-primeiro/ler' => 'LF-1556: o CC do passo da pessoa no rascunho em sessão, ainda sem proposta; a leitura vai só na resposta.',
+        'DELETE proposta/cc-primeiro' => 'LF-1556: remove o CC do passo da pessoa do rascunho em sessão, ainda sem proposta.',
         'POST proposta/upload-documento-importante' => 'Documento carregado para o rascunho em sessão.',
         'DELETE proposta/delete-documento-importante' => 'Remove um documento do rascunho em sessão.',
         'POST proposta/seguros/tipo-de-seguro-post' => 'Passo do assistente de seguros; rascunho em sessão.',

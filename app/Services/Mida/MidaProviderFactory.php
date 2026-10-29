@@ -69,6 +69,7 @@ final class MidaProviderFactory
         \App\Services\Fine\FineExtractionService::class => self::AZURE_ONLY,
         \App\Services\Fine\FineReportWriter::class => self::AZURE_ONLY,
         \App\Services\CitizenCard\CitizenCardExtractionService::class => self::AZURE_ONLY,
+        \App\Services\CitizenCard\CitizenCardReader::class => self::AZURE_ONLY,
         \App\Services\Mida\MidaEmbedder::class => self::AZURE_ONLY,
         \App\Console\Commands\MidaEvalCommand::class => self::AZURE_ONLY,
     ];

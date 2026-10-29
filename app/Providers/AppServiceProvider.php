@@ -146,6 +146,23 @@ class AppServiceProvider extends ServiceProvider
                 ),
             });
 
+        // LF-1556 — o leitor partilhado do CC na emissão de propostas: o mesmo
+        // deployment, temperatura 0 e JSON mode, dados sensíveis (nada do pedido
+        // nem da resposta vai para o log do fornecedor), UMA tentativa e 30 s —
+        // o consultor está à espera no passo do CC, e falhar só deixa o
+        // formulário por preencher à mão.
+        $this->app->when(\App\Services\CitizenCard\CitizenCardReader::class)
+            ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
+            ->give(fn () => new \App\Services\Mida\AzureOpenAIProvider(
+                maxTokens: 500,
+                rateLimitBudgetSeconds: 0,
+                rateLimitMaxAttempts: 1,
+                temperature: 0.0,
+                responseFormat: ['type' => 'json_object'],
+                requestTimeoutSeconds: 30,
+                sensitiveData: true,
+            ));
+
         // LF-100211 (decisão André, 11/09) — o rascunho do relatório gasta a
         // mesma quota por minuto que a FINE (costuma ser gerado logo a seguir a
         // aplicá-la), por isso espera pelo 429 com a mesma política longa. O

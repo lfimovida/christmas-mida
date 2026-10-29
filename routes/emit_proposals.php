@@ -4,6 +4,7 @@ use App\Http\Controllers\ProposalEmissionController;
 use App\Http\Controllers\InsuranceProposalEmissionController;
 use App\Http\Controllers\FundingProposalEmissionController;
 use App\Http\Controllers\CCDocumentController;
+use App\Http\Controllers\EmissionCitizenCardController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware(['auth', 'proposal'])->group(function () {
@@ -112,6 +113,10 @@ Route::middleware(['auth', 'proposal'])->group(function () {
         // CC Document upload routes
         Route::post('/upload-cc', [CCDocumentController::class, 'uploadDuringCreation'])->name('proposal.upload-cc');
         Route::delete('/delete-cc', [CCDocumentController::class, 'deleteDuringCreation'])->name('proposal.delete-cc');
+
+        // LF-1556 — o CC como primeiro passo de cada pessoa (com a leitura ativa).
+        Route::post('/cc-primeiro/ler', [EmissionCitizenCardController::class, 'read'])->middleware('throttle:20,1')->name('proposal.cc-first.read');
+        Route::delete('/cc-primeiro', [EmissionCitizenCardController::class, 'discard'])->name('proposal.cc-first.discard');
 
         // LF-249 — secção exclusiva "Documento Importante" na emissão (single slot).
         Route::post('/upload-documento-importante', [CCDocumentController::class, 'uploadImportantDuringCreation'])->name('proposal.upload-important-doc');

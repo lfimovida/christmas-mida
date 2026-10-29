@@ -187,7 +187,7 @@ class ProposalEmissionController extends Controller
             // Identity documents are keyed by titular type/index, which mean
             // different people in each wizard — they belong to the abandoned
             // proposal, not to this one.
-            unset($proposal['cc_documents']);
+            unset($proposal['cc_documents'], $proposal['cc_first']);
         }
 
         $proposal['steps'][$proposal['current_route']] = $validated;
@@ -315,7 +315,7 @@ class ProposalEmissionController extends Controller
         // LF-100554 hotfix — the draft comes from the browser, so it never
         // brings file paths into the session: the delete and submit endpoints
         // act on the temp_path they find there. Files are uploaded again.
-        unset($draftData['cc_documents'], $draftData['important_document']);
+        unset($draftData['cc_documents'], $draftData['important_document'], $draftData['cc_first']);
         $draftData = self::withoutTempPaths($draftData);
         // LF-100376: o rascunho guarda o caminho dos ficheiros temporários (CC,
         // documento importante), mas o proposals:purge-abandoned-uploads apaga-os

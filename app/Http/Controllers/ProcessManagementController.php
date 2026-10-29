@@ -4568,14 +4568,18 @@ class ProcessManagementController extends Controller
             'citizenCardOcr' => (function () use ($proposal) {
                 $enabled = \App\Services\CitizenCard\CitizenCardExtractionService::enabled();
                 $holders = [];
+                // LF-1556 — per titular, whether «Extrair dados do CC» still has
+                // something to do (a field to fill, or a CC not yet checked).
+                $review = [];
                 $details = $proposal->proposalDetails;
                 if ($enabled && $details instanceof \App\Models\FundingProposal) {
                     foreach ($details->accountHolders ?? collect() as $holder) {
                         $holders[$holder->id] = $proposal->citizenCardOcrConsentRefusal((int) $holder->id);
+                        $review[$holder->id] = \App\Support\CitizenCardHolderReview::needed($proposal, $holder);
                     }
                 }
 
-                return ['enabled' => $enabled, 'holders' => (object) $holders];
+                return ['enabled' => $enabled, 'holders' => (object) $holders, 'review' => (object) $review];
             })(),
             // One entry per account holder. Frontend uses this to render the
             // per-holder status pill + resend button.
