@@ -108,6 +108,7 @@ final class CapabilityCatalogue
         'apolices.em_risco' => 'Cartão de apólices em risco na página inicial',
         'apolices.em_risco_ver_todas' => 'Ver as apólices em risco de toda a empresa',
         'clientes.contactos_completos' => 'Ver sempre os contactos completos dos clientes',
+        'organograma.ver' => 'Abrir o organograma',
         'organograma.mudar_supervisor' => 'Mudar o superior de qualquer pessoa no organograma',
 
         // -------------------------------------------------------------- Equipa

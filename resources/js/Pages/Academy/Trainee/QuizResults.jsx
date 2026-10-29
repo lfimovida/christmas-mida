@@ -169,7 +169,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                 <div className="space-y-2 ml-4">
                                                                     {(() => {
                                                                         return question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                                            const isSelected = answer?.selected_option_id === option.id;
+                                                                            const isSelected = answer?.selected_option_ids?.length ? answer.selected_option_ids.includes(option.id) : answer?.selected_option_id === option.id;
 
                                                                             // Skip rendering "Other" option in the list - will show below with text
                                                                             if (option.is_other_option && isSelected) {

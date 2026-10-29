@@ -140,6 +140,23 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Leitura do Cartão de Cidadão para a minuta (LF-1509)
+    |--------------------------------------------------------------------------
+    |
+    | Quando a candidatura não tem o n.º do CC, a validade, o NIF, o nome ou a
+    | data de nascimento, a cópia do CC que o formando já carregou (cc_frente /
+    | cc_verso) é lida UMA vez pelo mesmo deployment Azure OpenAI da Mida e da
+    | FINE, antes de o formando confirmar os dados. Desligado por omissão: as
+    | imagens de um documento de identificação saem para o Azure, e isso liga-se
+    | de propósito (ACADEMY_CONTRACT_CC_READING_ENABLED=true). Desligado, o
+    | formulário de confirmação continua a aparecer e pede o que faltar.
+    |
+    */
+
+    'contract_cc_reading_enabled' => (bool) EnvDefault::get('ACADEMY_CONTRACT_CC_READING_ENABLED', false),
+
+    /*
+    |--------------------------------------------------------------------------
     | Recrutamento — retenção do currículo (LF-319)
     |--------------------------------------------------------------------------
     |

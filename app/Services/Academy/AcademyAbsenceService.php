@@ -112,7 +112,8 @@ class AcademyAbsenceService
                     || $enrollment->quizAttempts()->exists();
 
                 if (!$participated) {
-                    $enrollment->delete();
+                    // LF-100440 — sem apagar inscrições: fica «desistiu».
+                    $enrollment->update(['status' => AcademyClassEnrollment::STATUS_DROPPED]);
                 }
             }
         }

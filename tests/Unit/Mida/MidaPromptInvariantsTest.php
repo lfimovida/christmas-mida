@@ -31,6 +31,8 @@ class MidaPromptInvariantsTest extends TestCase
         foreach (['disabled significa fonte desativada', 'no_corpus significa fonte ativa', 'no_matches significa pesquisa executada', 'unavailable significa fonte direta indisponível', 'failed significa erro', 'disabled_sources não foram consultadas'] as $rule) {
             $this->assertStringContainsString($rule, $prompt);
         }
+        // DEV 29/10: the codes are for the model, never for the user.
+        $this->assertStringContainsString('nunca os escreva na resposta', $prompt);
     }
 
     private function promptFor(string $role, string $name = 'Ana Ferreira'): string

@@ -63,6 +63,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'housingManagement' => 'admin.houses.index',
         // LF-100338
         'processes' => 'processes',
+        // LF-100195 — o cartão «Organograma» (OrganogramaAccess).
+        'organograma' => 'organograma.index',
         // LF-1166 — Processos de Imobiliário.
         'realEstateProcesses' => 'real-estate.processes',
         'commissionsFinancial' => 'commissions.financial',
@@ -98,6 +100,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'dashboardLeads' => 'homepage',
         'housingManagement' => 'homepage',
         'processes' => 404,
+        'organograma' => 404,
         'realEstateProcesses' => 403,
         'commissionsFinancial' => 403,
         'dashboardTeam' => 'dashboard',

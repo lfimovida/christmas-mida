@@ -56,6 +56,8 @@ const CARDS = {
     // LF-100197 — Pagamentos Internos / Consultores.
     paymentsInternal: { route: 'payments.internal', card: 'InternalPayments' },
     paymentsConsultant: { route: 'payments.consultant', card: 'ConsultantPayments' },
+    // LF-100195 — o cartão «Organograma» (OrganogramaAccess).
+    organograma: { route: 'organograma.index', card: 'OrganizationalChart' },
 };
 
 const keyOf = (name) => CARDS[name].key ?? name;

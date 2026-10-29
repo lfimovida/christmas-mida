@@ -16,6 +16,7 @@ import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFol
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
+import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 
 export default function ConsultantResponsibilities() {
 
@@ -39,6 +40,8 @@ export default function ConsultantResponsibilities() {
             {<CalendarCard invertColors />}
             <CreditCard invertColors />
             <NationalRankingCard invertColors />
+            {/* LF-100195 — guarda-se sozinho (routeAccess.organograma). */}
+            <OrganizationalChartCard invertColors />
             <ClientAnniversariesCard invertColors />
             {/* Beside Aniversários: the two /lembretes lists, both scoped to the
                 viewer's own book by AtRiskPolicyService::scopeFor(). */}

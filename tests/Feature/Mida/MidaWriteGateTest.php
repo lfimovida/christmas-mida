@@ -78,6 +78,53 @@ class MidaWriteGateTest extends TestCase
         $this->assertToolResult($provider, 3, MidaWriteGate::CHANGED_ARGUMENTS);
     }
 
+    /** DEV 29/10: one «adiciona uma nota» gave two pending previews (M-2K9D, M-7PP9) in the same turn. */
+    public function test_two_identical_previews_in_one_turn_give_one_pending_action(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('duplicate');
+        $provider = $this->provider()
+            ->willCallTool('add_process_note', $this->noteArgs($proposal, true))
+            ->willCallTool('add_process_note', ['note' => self::NOTE, 'dry_run' => true, 'process_id' => $proposal->id], 'call_2')
+            ->willAnswer('PREVIEW')
+            ->willCallTool('add_process_note', $this->noteArgs($proposal, false), 'call_3')
+            ->willAnswer('WRITTEN');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona a nota.');
+
+        $actions = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->get();
+        $this->assertCount(1, $actions);
+        $reference = (string) $actions[0]->reference;
+        // Presented: the one server block reached the answer the user sees.
+        $this->assertNotNull($actions[0]->presented_at);
+        $this->assertSame([$reference], app(MidaWriteGate::class)->pendingReferences($chat->id, $user));
+
+        // A bare «sim» still never confirms; the reference does, once.
+        $service->send($chat->fresh(), $user, 'sim, confirma '.$reference);
+        $this->assertSame(1, $this->notes($proposal));
+    }
+
+    public function test_a_different_argument_or_another_turn_is_a_new_preview(): void
+    {
+        [$user, $proposal, $chat] = $this->fixture('distinct');
+        $this->provider()
+            ->willCallTool('add_process_note', $this->noteArgs($proposal, true))
+            ->willCallTool('add_process_note', ['process_id' => $proposal->id, 'note' => 'OUTRA NOTA', 'dry_run' => true], 'call_2')
+            ->willAnswer('TWO_PREVIEWS')
+            ->willCallTool('add_process_note', $this->noteArgs($proposal, true), 'call_3')
+            ->willAnswer('NEXT_TURN');
+        $service = app(MidaChatService::class);
+        $service->send($chat, $user, 'Adiciona as duas notas.');
+        $first = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->orderBy('id')->pluck('reference')->all();
+        $this->assertCount(2, array_unique($first));
+
+        $service->send($chat->fresh(), $user, 'Afinal só a primeira, mostra outra vez.');
+        $rows = DB::table('mida_write_actions')->where('conversation_id', $chat->id)->orderBy('id')->get();
+        $this->assertCount(3, $rows);
+        $this->assertNotContains($rows[2]->reference, $first);
+        $this->assertNotNull($rows[0]->superseded_at);
+        $this->assertNull($rows[2]->superseded_at);
+    }
+
     public function test_an_expired_preview_is_refused(): void
     {
         [$user, $proposal, $chat] = $this->fixture('expired');

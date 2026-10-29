@@ -495,7 +495,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                 <p className="text-sm font-medium text-neutral-800 mb-2">Opções da Pergunta:</p>
                                                                 <div className="space-y-2 ml-4 mb-3">
                                                                     {question.options?.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                                        const isSelected = answer?.selected_option_id === option.id;
+                                                                        const isSelected = answer?.selected_option_ids?.length ? answer.selected_option_ids.includes(option.id) : answer?.selected_option_id === option.id;
                                                                         const isOtherOption = option.is_other_option;
                                                                         const isCorrectOption = option.is_correct;
 
@@ -619,7 +619,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                             <p className="text-sm font-medium text-neutral-800 mb-2">Resposta do Formando:</p>
                                                             <div className="space-y-2 ml-4">
                                                                 {question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                                    const isSelected = answer?.selected_option_id === option.id;
+                                                                    const isSelected = answer?.selected_option_ids?.length ? answer.selected_option_ids.includes(option.id) : answer?.selected_option_id === option.id;
                                                                     const isCorrectOption = option.is_correct;
 
                                                                     return (
@@ -759,7 +759,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                     {question.options && question.options.length > 0 && (
                                                         <div className="space-y-2 ml-4">
                                                             {question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                                const isSelected = answer?.selected_option_id === option.id;
+                                                                const isSelected = answer?.selected_option_ids?.length ? answer.selected_option_ids.includes(option.id) : answer?.selected_option_id === option.id;
                                                                 const isCorrectOption = option.is_correct;
 
                                                                 return (

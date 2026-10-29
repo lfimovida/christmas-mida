@@ -203,6 +203,8 @@ class AcademyClassesController extends Controller
         $class = AcademyClass::with([
             'trainer.user:id,name',
             'additionalTrainers.user:id,name',
+            // LF-100440 — quem desistiu não aparece na lista da turma.
+            'enrollments' => fn ($q) => $q->active(),
             'enrollments.trainee.user:id,name,email',
             'enrollments.trainee.candidate:id,nome_completo,email',
         ])->findOrFail($id);
@@ -241,6 +243,7 @@ class AcademyClassesController extends Controller
         }
 
         // Get trainees not enrolled in this class
+        // (show() já só carrega as inscrições ativas: quem desistiu pode voltar a ser inscrito.)
         $enrolledTraineeIds = $class->enrollments->pluck('trainee_id')->toArray();
         // LF-100398 — só o que o seletor usa (id, nome, email).
         $availableTrainees = AcademyTrainee::with(['user:id,name,email', 'candidate:id,nome_completo,email'])
@@ -271,20 +274,7 @@ class AcademyClassesController extends Controller
         ]);
 
         foreach ($validated['trainee_ids'] as $traineeId) {
-            // Check if already enrolled
-            $existing = AcademyClassEnrollment::where('class_id', $id)
-                ->where('trainee_id', $traineeId)
-                ->first();
-
-            if (!$existing) {
-                AcademyClassEnrollment::create([
-                    'class_id' => $id,
-                    'trainee_id' => $traineeId,
-                    'enrollment_date' => now(),
-                    'attendance_count' => 0,
-                    'absences_count' => 0,
-                    'status' => 'enrolled',
-                ]);
+            if ($this->enrollOrReactivate((int) $id, (int) $traineeId)) {
 
                 // Update trainee's current class and status
                 $trainee = AcademyTrainee::with(['candidate', 'user'])->find($traineeId);
@@ -305,6 +295,43 @@ class AcademyClassesController extends Controller
         }
 
         return redirect()->back()->with('success', 'Formandos inscritos com sucesso.');
+    }
+
+    /**
+     * LF-100440 — inscreve o formando na turma. Se já tem uma inscrição que
+     * desistiu («dropped»), reativa-a (a chave única class_id+trainee_id não
+     * admite outra linha e as tentativas de teste continuam ligadas a ela).
+     * Devolve false quando já estava inscrito (nada a fazer).
+     */
+    private function enrollOrReactivate(int $classId, int $traineeId): bool
+    {
+        $existing = AcademyClassEnrollment::where('class_id', $classId)
+            ->where('trainee_id', $traineeId)
+            ->first();
+
+        if (!$existing) {
+            AcademyClassEnrollment::create([
+                'class_id' => $classId,
+                'trainee_id' => $traineeId,
+                'enrollment_date' => now(),
+                'attendance_count' => 0,
+                'absences_count' => 0,
+                'status' => 'enrolled',
+            ]);
+
+            return true;
+        }
+
+        if ($existing->status !== AcademyClassEnrollment::STATUS_DROPPED) {
+            return false;
+        }
+
+        $existing->update([
+            'status' => 'enrolled',
+            'enrollment_date' => now(),
+        ]);
+
+        return true;
     }
 
     /**
@@ -360,7 +387,9 @@ class AcademyClassesController extends Controller
             ->where('class_id', $id)
             ->update(['class_id' => null]);
 
-        $enrollment->delete();
+        // LF-100440 — «desistiu»: a inscrição fica (com as tentativas de teste e
+        // as notas); só deixa de contar como estando na turma.
+        $enrollment->update(['status' => AcademyClassEnrollment::STATUS_DROPPED]);
 
         // Revert status to 'registered' if no active enrollments remain
         $remaining = AcademyClassEnrollment::where('trainee_id', $traineeId)
@@ -403,19 +432,7 @@ class AcademyClassesController extends Controller
         ]);
 
         foreach ($validated['trainee_ids'] as $traineeId) {
-            $existing = AcademyClassEnrollment::where('class_id', $class->id)
-                ->where('trainee_id', $traineeId)
-                ->first();
-
-            if (!$existing) {
-                AcademyClassEnrollment::create([
-                    'class_id' => $class->id,
-                    'trainee_id' => $traineeId,
-                    'enrollment_date' => now(),
-                    'attendance_count' => 0,
-                    'absences_count' => 0,
-                    'status' => 'enrolled',
-                ]);
+            if ($this->enrollOrReactivate($class->id, (int) $traineeId)) {
 
                 // Update trainee's current class and status
                 $trainee = AcademyTrainee::with(['candidate', 'user'])->find($traineeId);
@@ -465,7 +482,9 @@ class AcademyClassesController extends Controller
             ->where('class_id', $class->id)
             ->update(['class_id' => null]);
 
-        $enrollment->delete();
+        // LF-100440 — «desistiu»: a inscrição fica (com as tentativas de teste e
+        // as notas); só deixa de contar como estando na turma.
+        $enrollment->update(['status' => AcademyClassEnrollment::STATUS_DROPPED]);
 
         // Revert status to 'registered' if no active enrollments remain
         $remaining = AcademyClassEnrollment::where('trainee_id', $traineeId)

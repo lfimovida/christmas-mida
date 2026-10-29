@@ -269,7 +269,8 @@ class DocumentsController extends Controller
         if ($proposal->creator_id === $user->id || $proposal->assigned_id === $user->id) {
             return true;
         }
-        $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+        // LF-100264: só serve view() e download() — é VER, com a equipa de ver.
+        $teamMemberIds = $user->getTeamViewScope()->pluck('id')->toArray();
         return in_array($proposal->creator_id, $teamMemberIds, true)
             || in_array($proposal->assigned_id, $teamMemberIds, true);
     }
