@@ -1,0 +1,143 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BusinessSector;
+use App\Models\Commission;
+use App\Models\CommissionPolicy;
+use App\Models\CommissionStatus;
+use App\Models\InsuranceType;
+use App\Models\Policy;
+use App\Models\PolicyStatus;
+use App\Models\User;
+use App\Services\Commissions\BaseCommissionCalculator;
+use App\Services\Commissions\CommissionSummary;
+use App\Services\Commissions\CommissionToDBConverter;
+use Database\Seeders\RolesSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+/**
+ * LF-100573 — the gross shown for a commission («Comissão Bruta», «Resumo da
+ * Comissão», the month list, the PDF total, Mida) leaves the rows the DF
+ * excluded out, like the stored net does. Excluding or restoring a row only
+ * changes the stored totals at the next generation, so until then the
+ * summary says so (`exclusions_pending`).
+ */
+class CommissionDisplayedGrossExclusionTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $ceo;
+    private User $consultant;
+    private Policy $kept;
+    private Policy $excluded;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(RolesSeeder::class);
+        BaseCommissionCalculator::forgetReceiptCoverage();
+        CommissionStatus::firstWhere('slug', 'pending-receipt')
+            ?? CommissionStatus::forceCreate(['name' => 'Pendente de Recibo', 'slug' => 'pending-receipt']);
+
+        $sector = BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'insurances']);
+        $type = InsuranceType::forceCreate(['business_sector_id' => $sector->id, 'name' => 'Vida', 'slug' => 'vida', 'rv_code' => 'VH']);
+        $status = PolicyStatus::forceCreate(['name' => 'Ativa']);
+
+        $this->ceo = User::factory()->create(['can_access_insurance' => true]);
+        $this->ceo->assignRole('CEO');
+        $this->consultant = User::factory()->create();
+        $this->consultant->assignRole('Consultant');
+
+        foreach (['kept' => '07/555881', 'excluded' => '07/555882'] as $prop => $number) {
+            $this->{$prop} = Policy::create([
+                'number' => $number,
+                'start_date' => '2026-07-02',
+                'base_api' => 100,
+                'complementary_api' => 0,
+                'taxpayer_number' => '123456789',
+                'insurance_type_id' => $type->id,
+                'policy_status_id' => $status->id,
+                'user_id' => $this->consultant->id,
+            ]);
+        }
+    }
+
+    /** July 2026: 60 € + 40 € of personal production, net 100 €. */
+    private function generate(): Commission
+    {
+        $summary = new CommissionSummary(7, 2026);
+        $summary->total_api = 1000;
+        $summary->gross_commission = 100;
+        $summary->net_amount = 100;
+        foreach ([[$this->kept, 60], [$this->excluded, 40]] as [$policy, $amount]) {
+            $summary->getPersonal()->addActivePolicy(['policy' => $policy, 'total_api' => 500, 'total_commission' => $amount]);
+        }
+        CommissionToDBConverter::saveToDatabase($summary, $this->consultant->id);
+
+        return Commission::where('user_id', $this->consultant->id)->where('year', 2026)->where('month', 7)->firstOrFail();
+    }
+
+    private function row(Commission $commission): CommissionPolicy
+    {
+        return CommissionPolicy::where('commission_id', $commission->id)->where('policy_number', '07/555882')->firstOrFail();
+    }
+
+    private function summary(Commission $commission)
+    {
+        return $this->actingAs($this->ceo)->getJson('/web-api/commission-summary/' . $commission->id)->assertOk();
+    }
+
+    public function test_after_an_exclusion_and_a_regeneration_the_gross_shown_agrees_with_the_net(): void
+    {
+        $this->actingAs($this->ceo)->postJson('/web-api/commission-policy/' . $this->row($this->generate())->id . '/exclude', ['reason' => 'teste'])->assertOk();
+        $commission = $this->generate();
+
+        // The stored totals already leave the excluded row out (gross 60 €,
+        // net 57 € after the 5% retention).
+        $this->assertEqualsWithDelta(60.00, (float) $commission->gross_commission, 0.001);
+        $this->assertEqualsWithDelta(57.00, (float) $commission->net_amount, 0.001);
+        $summary = $this->summary($commission);
+        $this->assertEqualsWithDelta(60.00, $summary->json('gross_commission'), 0.001, '«Valor Bruto» still counts the excluded row.');
+        $this->assertEqualsWithDelta(57.00, $summary->json('net_amount'), 0.001);
+        $this->assertFalse($summary->json('exclusions_pending'));
+
+        $list = $this->actingAs($this->ceo)->getJson('/web-api/commission-list?year=2026&month=7')->assertOk();
+        $this->assertEqualsWithDelta(60.00, collect($list->json('commissions'))->firstWhere('id', $commission->id)['gross_commission'], 0.001);
+    }
+
+    public function test_excluding_a_row_is_flagged_until_the_month_is_generated_again(): void
+    {
+        $commission = $this->generate();
+        $this->assertFalse($this->summary($commission)->json('exclusions_pending'));
+
+        $this->actingAs($this->ceo)->postJson('/web-api/commission-policy/' . $this->row($commission)->id . '/exclude', ['reason' => 'teste'])->assertOk();
+
+        $summary = $this->summary($commission);
+        $this->assertTrue($summary->json('exclusions_pending'));
+        $this->assertEqualsWithDelta(60.00, $summary->json('gross_commission'), 0.001);
+        $this->assertEqualsWithDelta(100.00, $summary->json('net_amount'), 0.001, 'Excluding does not recalculate the stored net.');
+
+        $this->assertFalse($this->summary($this->generate())->json('exclusions_pending'));
+    }
+
+    public function test_restoring_a_row_is_flagged_until_the_month_is_generated_again(): void
+    {
+        $this->actingAs($this->ceo)->postJson('/web-api/commission-policy/' . $this->row($this->generate())->id . '/exclude', ['reason' => 'teste'])->assertOk();
+        $commission = $this->generate();
+
+        $this->actingAs($this->ceo)->postJson('/web-api/commission-policy/' . $this->row($commission)->id . '/restore')->assertOk();
+
+        $summary = $this->summary($commission);
+        $this->assertTrue($summary->json('exclusions_pending'));
+        $this->assertEqualsWithDelta(100.00, $summary->json('gross_commission'), 0.001);
+        $this->assertEqualsWithDelta(57.00, $summary->json('net_amount'), 0.001, 'Restoring does not recalculate the stored net.');
+
+        $summary = $this->summary($this->generate());
+        $this->assertFalse($summary->json('exclusions_pending'));
+        $this->assertEqualsWithDelta(100.00, $summary->json('gross_commission'), 0.001);
+        $this->assertEqualsWithDelta(100.00, $summary->json('net_amount'), 0.001);
+    }
+}

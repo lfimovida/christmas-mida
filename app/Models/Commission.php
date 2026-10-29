@@ -122,8 +122,12 @@ class Commission extends Model
      */
     public function getActiveOnlyGrossCommission(): float
     {
+        // A row the DF excluded is out of the stored gross/net already
+        // (CommissionToDBConverter): counting it here showed a gross that
+        // still paid the excluded policy, next to a net that did not.
         $activePoliciesCommission = $this->policies
             ->where('status', '!=', 'C')
+            ->whereNull('excluded_at')
             ->whereNotNull('total_commission')
             ->sum('total_commission');
 
