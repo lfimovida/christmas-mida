@@ -188,6 +188,37 @@ final class MidaWriteGate
     }
 
     /**
+     * A preview issued earlier in this same turn can stand for an identical
+     * second call: same user, conversation, tool and arguments, the same
+     * preview payload (so the same block) and the row still pending and not
+     * yet presented. Anything else, including a row a confirmed write of this
+     * turn superseded, needs a new preview.
+     *
+     * @param  array{id: int, reference: string, block: string}  $issued
+     */
+    public function reusable(array $issued, string $tool, #[SensitiveParameter] array $args, #[SensitiveParameter] array $result, User $user, ?int $conversationId): bool
+    {
+        $decoded = json_decode((string) ($result['content'] ?? ''), true);
+        if (! $this->available() || $conversationId === null || ! ($result['ok'] ?? false) || ! is_array($decoded) || ($decoded['dry_run'] ?? null) !== true) {
+            return false;
+        }
+        $block = self::block($tool, $issued['reference'], is_array($decoded['preview'] ?? null) ? $decoded['preview'] : []);
+        if (! hash_equals($issued['block'], $block)) {
+            return false;
+        }
+        $action = DB::table('mida_write_actions')->where('id', $issued['id'])
+            ->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)->where('tool', $tool)
+            ->whereNull('presented_at')->whereNull('consumed_at')->whereNull('superseded_at')
+            ->where('expires_at', '>', now())->first();
+
+        return $action !== null
+            && hash_equals((string) $action->args_hash, self::argumentsHash($tool, $args))
+            && hash_equals((string) $action->preview_digest, (string) self::keyed(app(MidaToolEvidence::class)->resultDigest($result)))
+            && hash_equals((string) $action->record_digest, self::recordDigest($tool, $args,
+                array_values(array_map('intval', array_keys($result['process_versions'] ?? []))), self::leadIds($tool, $args, $decoded)));
+    }
+
+    /**
      * What the user sees of an action, rendered by the server from the tool's
      * own preview payload (never from the model's text).
      */
