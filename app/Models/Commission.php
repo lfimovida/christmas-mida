@@ -116,6 +116,33 @@ class Commission extends Model
     }
 
     /**
+     * LF-100573 — a line was excluded or restored after this commission was
+     * generated, so the stored gross/net only follow at the next generation
+     * (which recreates the commission). An exclusion re-applied by a
+     * generation keeps its original, earlier excluded_at.
+     */
+    public function hasExclusionChangesSinceGeneration(): bool
+    {
+        if ($this->exclusions_restored_at !== null) {
+            return true;
+        }
+
+        return $this->policies->contains(fn (CommissionPolicy $row) => $this->wasExcludedAfterGeneration($row));
+    }
+
+    /** The line was excluded when this commission was generated (re-applied by it). */
+    public function wasExcludedAtGeneration(CommissionPolicy $row): bool
+    {
+        return $row->excluded_at !== null && ! $this->wasExcludedAfterGeneration($row);
+    }
+
+    private function wasExcludedAfterGeneration(CommissionPolicy $row): bool
+    {
+        return $row->excluded_at !== null && $this->created_at !== null
+            && \Carbon\Carbon::parse($row->excluded_at)->gt($this->created_at);
+    }
+
+    /**
      * Calculate the active-only gross commission (matching PDF logic).
      * Sum of active policy commissions + fundings + royals + bonus receivable.
      * Requires: policies, commissionFundings, commissionFundingTotals, commissionInsuranceTotals to be loaded.

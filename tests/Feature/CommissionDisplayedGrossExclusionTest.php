@@ -85,6 +85,19 @@ class CommissionDisplayedGrossExclusionTest extends TestCase
         return CommissionPolicy::where('commission_id', $commission->id)->where('policy_number', '07/555882')->firstOrFail();
     }
 
+    /** The DF acts a minute after the generation, as on the real screen. */
+    private function exclude(Commission $commission): void
+    {
+        $this->travel(1)->minutes();
+        $this->actingAs($this->ceo)->postJson('/web-api/commission-policy/' . $this->row($commission)->id . '/exclude', ['reason' => 'teste'])->assertOk();
+    }
+
+    private function restore(Commission $commission): void
+    {
+        $this->travel(1)->minutes();
+        $this->actingAs($this->ceo)->postJson('/web-api/commission-policy/' . $this->row($commission)->id . '/restore')->assertOk();
+    }
+
     private function summary(Commission $commission)
     {
         return $this->actingAs($this->ceo)->getJson('/web-api/commission-summary/' . $commission->id)->assertOk();
@@ -92,7 +105,7 @@ class CommissionDisplayedGrossExclusionTest extends TestCase
 
     public function test_after_an_exclusion_and_a_regeneration_the_gross_shown_agrees_with_the_net(): void
     {
-        $this->actingAs($this->ceo)->postJson('/web-api/commission-policy/' . $this->row($this->generate())->id . '/exclude', ['reason' => 'teste'])->assertOk();
+        $this->exclude($this->generate());
         $commission = $this->generate();
 
         // The stored totals already leave the excluded row out (gross 60 €,
@@ -113,7 +126,7 @@ class CommissionDisplayedGrossExclusionTest extends TestCase
         $commission = $this->generate();
         $this->assertFalse($this->summary($commission)->json('exclusions_pending'));
 
-        $this->actingAs($this->ceo)->postJson('/web-api/commission-policy/' . $this->row($commission)->id . '/exclude', ['reason' => 'teste'])->assertOk();
+        $this->exclude($commission);
 
         $summary = $this->summary($commission);
         $this->assertTrue($summary->json('exclusions_pending'));
@@ -125,10 +138,12 @@ class CommissionDisplayedGrossExclusionTest extends TestCase
 
     public function test_restoring_a_row_is_flagged_until_the_month_is_generated_again(): void
     {
-        $this->actingAs($this->ceo)->postJson('/web-api/commission-policy/' . $this->row($this->generate())->id . '/exclude', ['reason' => 'teste'])->assertOk();
+        $this->exclude($this->generate());
         $commission = $this->generate();
+        $updatedAt = (string) $commission->updated_at;
 
-        $this->actingAs($this->ceo)->postJson('/web-api/commission-policy/' . $this->row($commission)->id . '/restore')->assertOk();
+        $this->restore($commission);
+        $this->assertSame($updatedAt, (string) $commission->fresh()->updated_at, 'Restoring recalculated nothing; the commission must not look updated.');
 
         $summary = $this->summary($commission);
         $this->assertTrue($summary->json('exclusions_pending'));
@@ -136,6 +151,18 @@ class CommissionDisplayedGrossExclusionTest extends TestCase
         $this->assertEqualsWithDelta(57.00, $summary->json('net_amount'), 0.001, 'Restoring does not recalculate the stored net.');
 
         $summary = $this->summary($this->generate());
+        $this->assertFalse($summary->json('exclusions_pending'));
+        $this->assertEqualsWithDelta(100.00, $summary->json('gross_commission'), 0.001);
+        $this->assertEqualsWithDelta(100.00, $summary->json('net_amount'), 0.001);
+    }
+
+    public function test_undoing_an_exclusion_before_the_next_generation_leaves_nothing_pending(): void
+    {
+        $commission = $this->generate();
+        $this->exclude($commission);
+        $this->restore($commission);
+
+        $summary = $this->summary($commission);
         $this->assertFalse($summary->json('exclusions_pending'));
         $this->assertEqualsWithDelta(100.00, $summary->json('gross_commission'), 0.001);
         $this->assertEqualsWithDelta(100.00, $summary->json('net_amount'), 0.001);

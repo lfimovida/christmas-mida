@@ -224,9 +224,11 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                 </div>
 
                 {/* LF-100573: excluding/restoring a line only moves the stored net at the next generation. */}
-                {canManageExclusions && commissionSummary?.exclusions_pending && (
+                {commissionSummary?.exclusions_pending && (
                   <p className="mx-4 mt-3 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800">
-                    Há linhas excluídas ou restauradas desde a última geração. O Valor Bruto já as tem em conta; o Valor Líquido só é recalculado quando voltar a gerar as comissões deste mês em «Gerar comissões».
+                    {canManageExclusions
+                      ? 'Há linhas excluídas ou restauradas desde a última geração. O Valor Líquido só é recalculado quando voltar a gerar as comissões deste mês em «Gerar comissões».'
+                      : 'Foram alteradas linhas desta comissão. O Valor Líquido ainda vai ser atualizado.'}
                   </p>
                 )}
 
@@ -399,6 +401,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                             await window.axios.post(`/web-api/commission-policy/${policy.id}/restore`);
                                             handleToast({ message: 'Linha restaurada', type: 'success' });
                                             queryClient.invalidateQueries(['commission-summary', commissionId]);
+                                            // LF-100573: the gross on the list behind the sheet moves too.
+                                            router.reload({ only: ['monthlySummaries', 'commissions'], preserveScroll: true });
                                           } catch (e) {
                                             // LF-100434 — a recusa de mês fechado vem com a razão em pt-PT.
                                             handleToast({ message: e?.response?.data?.error || 'Erro ao restaurar', type: 'error' });
@@ -417,6 +421,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                                             await window.axios.post(`/web-api/commission-policy/${policy.id}/exclude`, { reason: '' });
                                             handleToast({ message: 'Linha excluída', type: 'success' });
                                             queryClient.invalidateQueries(['commission-summary', commissionId]);
+                                            // LF-100573: the gross on the list behind the sheet moves too.
+                                            router.reload({ only: ['monthlySummaries', 'commissions'], preserveScroll: true });
                                           } catch (e) {
                                             handleToast({ message: e?.response?.data?.error || 'Erro ao excluir', type: 'error' });
                                           }

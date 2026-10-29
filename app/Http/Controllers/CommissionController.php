@@ -24,6 +24,7 @@ use App\Services\Rvs\RvsSnapshotSync;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
 use Carbon\Carbon;
 use Inertia\Inertia;
 use Maatwebsite\Excel\Facades\Excel;
@@ -1089,7 +1090,7 @@ class CommissionController extends Controller
             'total_charged' => (float) $commission->total_charged,
             // LF-100573: a line was excluded/restored after the last generation;
             // the stored net only follows at the next «Gerar comissões».
-            'exclusions_pending' => $commission->exclusions_changed_at !== null,
+            'exclusions_pending' => $commission->hasExclusionChangesSinceGeneration(),
             'cancellation_debt_created' => (float) ($commission->cancellation_debt_created ?? 0),
             'cancellation_debt_deducted' => (float) ($commission->cancellation_debt_deducted ?? 0),
             'debt_balance' => round((float) $debtBalance, 2),
@@ -1236,7 +1237,6 @@ class CommissionController extends Controller
         $policy->excluded_by = $user->id;
         $policy->exclusion_reason = $request->input('reason');
         $policy->save();
-        $this->markExclusionsChanged($policy);
 
         Log::info("CommissionPolicy {$policy->id} excluded by user {$user->id}");
 
@@ -1257,26 +1257,30 @@ class CommissionController extends Controller
             return response()->json(['error' => 'Não é possível restaurar linhas de um mês de comissões já pago ou com recibos carregados.'], 400);
         }
 
-        $policy->excluded_at = null;
-        $policy->excluded_by = null;
-        $policy->exclusion_reason = null;
-        $policy->save();
-        $this->markExclusionsChanged($policy);
+        // LF-100573: a line that was already excluded when the commission was
+        // generated is out of the stored totals; restoring it leaves them stale
+        // until the next generation. Undoing an exclusion made after the
+        // generation changes nothing stored, so it is not marked.
+        $excludedAtGeneration = $policy->commission?->wasExcludedAtGeneration($policy) ?? false;
+
+        DB::transaction(function () use ($policy, $excludedAtGeneration) {
+            $policy->excluded_at = null;
+            $policy->excluded_by = null;
+            $policy->exclusion_reason = null;
+            $policy->save();
+
+            if ($excludedAtGeneration) {
+                // Query update: the commission's own updated_at must not move,
+                // no amount was recalculated.
+                Commission::whereKey($policy->commission_id)->toBase()->update(['exclusions_restored_at' => now()]);
+            }
+        });
 
         Log::info("CommissionPolicy {$policy->id} restored by user {$user->id}");
 
         return response()->json(['success' => true, 'policy' => $policy]);
     }
 
-    /**
-     * LF-100573 — excluding or restoring a line does not recalculate the
-     * stored gross/net; the next generation does (and recreates the
-     * commission, clearing this). Until then the summary says so.
-     */
-    private function markExclusionsChanged(CommissionPolicy $policy): void
-    {
-        $policy->commission?->forceFill(['exclusions_changed_at' => now()])->save();
-    }
 
     // --- Commission Month Publishing (CEO/FD only) ---
 
