@@ -13999,6 +13999,14 @@ class ProcessManagementController extends Controller
             return $proposal->creator_id === $user->id || $proposal->assigned_id === $user->id;
         }
 
+        // LF-1124 (Francisco, 28/08): o DONO do processo — quem o submeteu —
+        // associa o Parceiro seja qual for o papel (ex.: um Diretor de Equipa
+        // no seu próprio processo). Só o criador conta aqui; o atribuído que
+        // não é consultor continua sem permissão.
+        if ($proposal && $user && $proposal->creator_id !== null && $proposal->creator_id === $user->id) {
+            return true;
+        }
+
         return false;
     }
 

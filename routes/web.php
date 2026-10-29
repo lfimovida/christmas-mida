@@ -1081,8 +1081,11 @@ Route::middleware('auth')->group(function () {
         // seu (LF-100085). O middleware não vê a proposta, por isso o scope do
         // consultor é validado no controller — mesmo padrão da rota
         // process.update-credit-manager acima.
+        // LF-1124: o dono do processo (ex.: DE/DDJ que o submeteu) também associa;
+        // a rota admite todos os papéis dos processos e é canAssignBusinessPartner
+        // (403 a terceiros) que decide.
         Route::post('/{id}/parceiro-negocio', [\App\Http\Controllers\ProcessManagementController::class, 'updateBusinessPartner'])
-            ->middleware('role:CreditManager,CEO,CreditTeamManager,Consultant')
+            ->middleware('role:'.implode(',', \App\Support\ProcessManagementAccess::ROLES))
             ->name('process.update-business-partner');
 
         Route::get('/assignable-users', [\App\Http\Controllers\ProcessManagementController::class, 'getAssignableUsers'])
