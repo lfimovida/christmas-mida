@@ -59,7 +59,7 @@ class EmailAiSummaryBatchTest extends TestCase
             $rows[] = ['proposal_id' => $proposal->id, 'user_id' => ($owner ?? $this->gc)->id, 'direction' => 'in',
                 'matched_by' => 'token', 'message_id_hash' => sha1('batch-'.$proposal->id.'-'.$i),
                 'subject' => "Assunto sintético {$i}", 'body_text' => "MARCADOR_{$i}_FIM pedido de documentação.",
-                'sent_at' => now()->subHours(3)->addMinutes($i), 'created_at' => now(), 'updated_at' => now()];
+                'sent_at' => now()->subMinutes($count + 1 - $i), 'created_at' => now(), 'updated_at' => now()];
         }
         foreach (array_chunk($rows, 100) as $chunk) {
             DB::table('process_emails')->insert($chunk);
@@ -230,6 +230,22 @@ class EmailAiSummaryBatchTest extends TestCase
         $this->summarise($this->gc, $this->period(EmailSummarySources::SCOPE_LINKED));
         $this->assertStringNotContainsString('TEXTO_SEM_PROCESSO', $this->fake->requests[0][1]['content']);
         $this->assertStringContainsString('MARCADOR_1_FIM', $this->fake->requests[0][1]['content']);
+    }
+
+    public function test_mailbox_period_keeps_the_process_rule_for_linked_emails_of_her_own_mailbox(): void
+    {
+        [$mine] = $this->creditProcess($this->gc, '1560');
+        $other = $this->staff('CreditTeamManager', 'nova.dona@lfimovida.pt');
+        [$lost] = $this->creditProcess($this->gc, '1561');
+        $this->linkedEmails($mine, 1);
+        ProcessEmail::create(['proposal_id' => $lost->id, 'user_id' => $this->gc->id, 'direction' => 'in', 'matched_by' => 'token',
+            'message_id_hash' => sha1('lost-process'), 'subject' => 'Processo reatribuído', 'body_text' => 'TEXTO_PROCESSO_PERDIDO', 'sent_at' => now()->subMinutes(5)]);
+        $lost->update(['creator_id' => $other->id, 'credit_manager_id' => $other->id, 'assigned_id' => $other->id]);
+
+        $row = $this->summarise($this->gc, $this->period());
+
+        $this->assertSame(1, $row->coverage['total']);
+        $this->assertStringNotContainsString('TEXTO_PROCESSO_PERDIDO', $this->fake->requests[0][1]['content']);
     }
 
     public function test_an_unreadable_unlinked_email_is_reported_as_not_covered(): void

@@ -630,7 +630,7 @@ class ProcessEmailHttpTest extends TestCase
         $this->assertSame(1, ProcessEmailSummary::where('proposal_id', $proposal->id)->count());
     }
 
-    public function test_on_a_busy_day_the_summary_reads_the_latest_emails_and_goes_stale_on_a_new_one(): void
+    public function test_on_a_busy_day_the_summary_reads_every_email_in_batches_and_goes_stale_on_a_new_one(): void
     {
         config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k']);
         $provider = new class implements MidaProvider {
@@ -660,10 +660,15 @@ class ProcessEmailHttpTest extends TestCase
 
         $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertOk();
 
-        // The model reads the most recent ones: the newest is in, the first is out.
-        $sent = $provider->calls[0][1]['content'];
-        $this->assertStringContainsString('mensagem número ' . ($max + 1) . '.', $sent);
-        $this->assertStringNotContainsString('mensagem número 1.', $sent);
+        // LF-1550 — no email is left out: two batches (20 + 1), then one reduce
+        // of the two partial summaries.
+        $this->assertCount(3, $provider->calls);
+        $batches = $provider->calls[0][1]['content'] . "\n" . $provider->calls[1][1]['content'];
+        for ($i = 1; $i <= $max + 1; $i++) {
+            $this->assertSame(1, substr_count($batches, "mensagem número {$i}."), "email {$i}");
+        }
+        $this->assertSame(\App\Services\ProcessEmail\EmailSummaryBatcher::REDUCE_PROMPT, $provider->calls[2][0]['content']);
+        $this->assertCount(2, json_decode($provider->calls[2][1]['content'], true));
 
         $stale = fn () => $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))
             ->json('summaries.' . $day->toDateString() . '.stale');

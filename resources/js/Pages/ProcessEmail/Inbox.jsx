@@ -601,7 +601,6 @@ export function MailboxSummary({ period: currentPeriod, userId = null, notice = 
     return <section className="mb-6 rounded-2xl bg-white p-4 shadow-sm sm:p-6" aria-label="Resumo da caixa de email">
         <h2 className="text-primary font-extrabold text-base sm:text-lg">Resumo da caixa de email</h2>
         {notice && <p className="mt-1 text-xs text-neutral-600">{notice}</p>}
-        <label className="mt-3 flex w-fit items-center gap-2 text-xs font-semibold text-neutral-700"><input type="checkbox" checked={linkedOnly} onChange={e => setLinkedOnly(e.target.checked)} className="rounded border-neutral-300 text-primary focus:ring-primary" />Só emails ligados a processos</label>
         <div className="mt-4 grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-6">
             <div className="min-w-0 rounded-2xl border border-neutral-200 bg-neutral-50 p-3 sm:p-4">
                 <h3 className="text-sm font-bold text-primary">Desde a última visita</h3>
@@ -618,6 +617,7 @@ export function MailboxSummary({ period: currentPeriod, userId = null, notice = 
                 <AiSummary userId={userId} payload={{ type: "period", scope, from: iso(from), to: iso(to) }} label="Resumir período" disabled={!from || !to || !validRange || rangeInvalid} className="[&_button]:w-full sm:[&_button]:w-auto" />
             </div>
         </div>
+        <label className="mt-4 flex w-fit items-center gap-2 text-xs font-semibold text-neutral-700"><input type="checkbox" checked={linkedOnly} onChange={e => setLinkedOnly(e.target.checked)} className="rounded border-neutral-300 text-primary focus:ring-primary" />Só emails ligados a processos</label>
         <details className="mt-4 border-t border-neutral-100 pt-3 text-[11px] text-neutral-600"><summary className="w-fit cursor-pointer rounded-lg font-semibold">O que é incluído no resumo?</summary><p className="mt-2">Por omissão, todos os emails da tua caixa no período, recebidos e enviados, ligados ou não a um processo; o texto dos emails sem processo é lido do servidor de email no momento e não fica guardado. Com «Só emails ligados a processos», são usados os emails de processos autorizados e os envios elegíveis da plataforma. Os anexos ficam fora. Os períodos grandes são resumidos por partes.</p></details>
     </section>;
 }

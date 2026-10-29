@@ -492,13 +492,13 @@ class MailboxController extends Controller
             'truncated'  => (bool) $e->truncated,
             'date_label' => $e->sent_at?->format('d-m-Y H:i'),
             'can_reply'  => ! $withdrawn,
-            // LF-1551 — qualquer email DA CAIXA DELA, ligado ou não: o de um
-            // processo com o texto guardado; o do índice com o texto que o
-            // servidor acabou de dar (lê-se outra vez, na hora, ao resumir).
+            // LF-1551 — também um email do índice (sem processo), com o texto
+            // que o servidor acabou de dar (lê-se outra vez, na hora, ao
+            // resumir). Um email ligado segue a regra do processo.
             'can_summarize' => ProcessEmailSummarizer::enabled() && ! $withdrawn && $e->purged_at === null
                 && ($e->proposal_id === null
                     ? $live !== null && trim((string) $live->text) !== ''
-                    : $proposal !== null && trim((string) $e->body_text) !== ''),
+                    : trim((string) $e->body_text) !== '' && ProcessEmailAccess::allows($user, $proposal)),
             // O estado de envio DESTE email (o interruptor do caminho por onde
             // a resposta sai), o mesmo que o send() aplica.
             'send'       => self::sendState(

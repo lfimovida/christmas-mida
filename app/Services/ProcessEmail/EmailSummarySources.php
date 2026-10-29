@@ -163,18 +163,14 @@ final class EmailSummarySources
 
     private function single(User $user, string $type, int $id, mixed $proposalId, bool $allowUnavailable = false): array
     {
-        // LF-1551 — an email of her OWN mailbox, linked or not (ownEmails is the
-        // inbox's rule: a mailbox-only role never sees the linked ones). A linked
-        // one still needs a process whose holder did not withdraw consent. The
-        // MIDA process context always names its process and keeps the rule below.
+        // LF-1551 — an email of her OWN mailbox that is not linked to a process
+        // (an index row: its text is read live). A linked email keeps the
+        // process rule below, even in her own mailbox: losing the process (or a
+        // consent withdrawal) still makes its summaries unavailable (#561).
         if ($type === 'process_email' && $proposalId === null) {
-            $own = ProcessEmailAccess::ownEmails($user)->whereKey($id)->with('proposal')->first();
-            if ($own && $own->proposal_id === null) {
+            $own = ProcessEmailAccess::ownEmails($user)->whereKey($id)->whereNull('proposal_id')->first();
+            if ($own) {
                 return [$this->normalise($own, $type, live: true)];
-            }
-            if ($own && $own->proposal && ! $own->proposal->rgpdWithdrawn()
-                && ($allowUnavailable || trim((string) $own->body_text) !== '')) {
-                return [$this->normalise($own, $type)];
             }
         }
         if ($type === 'process_email') {
@@ -232,12 +228,13 @@ final class EmailSummarySources
 
     /**
      * LF-1551 — every email of her own mailbox in the period, as the inbox
-     * lists them (ProcessEmailAccess::ownEmails). A linked email whose holder
-     * withdrew consent stays out, as in the process scope.
+     * lists them (ProcessEmailAccess::ownEmails). A linked one keeps the process
+     * rule (a process she is authorised on today, holder consent not withdrawn),
+     * exactly as in the `linked` scope and in single().
      */
     private function mailboxPeriod(User $user, Carbon $from, Carbon $to): \Generator
     {
-        $withdrawn = [];
+        $allowed = [];
         $rows = ProcessEmailAccess::ownEmails($user)->where('sent_at', '>', $from)->where('sent_at', '<=', $to)->with('proposal')->lazyById(100);
         foreach ($rows as $row) {
             if ($row->proposal_id === null) {
@@ -245,8 +242,8 @@ final class EmailSummarySources
 
                 continue;
             }
-            $withdrawn[$row->proposal_id] ??= ! $row->proposal || $row->proposal->rgpdWithdrawn();
-            if (! $withdrawn[$row->proposal_id]) {
+            $allowed[$row->proposal_id] ??= $row->proposal && ProcessEmailAccess::allows($user, $row->proposal) && ! $row->proposal->rgpdWithdrawn();
+            if ($allowed[$row->proposal_id]) {
                 yield $this->normalise($row, 'process_email');
             }
         }
