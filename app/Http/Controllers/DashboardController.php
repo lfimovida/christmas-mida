@@ -1366,9 +1366,15 @@ class DashboardController extends Controller
      * TeamDirector keeps that property: there getTeamMembers() is
      * getDirectSubordinates(), a single query.
      *
-     * (The exposure is not gone from the app — Leads and Cobranças still walk
-     * getAllSubordinates() for a DDJ. It is gone from this tab, which is what
-     * the document claims. See LF-100264.)
+     * LF-100264 — the destination now narrows by getTeamViewScope(), which for
+     * a TeamDirector is the whole subtree, so this block walks
+     * getAllSubordinates() for him too. That walk carries its own cycle guard
+     * (User::getAllSubordinates keeps a $visited set, LF-1506), so a
+     * self-supervising viewer terminates; the cost is one query per node of the DE's tree.
+     * The warning stays: it is still due when the counted set outruns the
+     * list — the «rede inteira» visibility setting, or a person linked only
+     * through the supervisions table, which ProductionStructure follows and
+     * getAllSubordinates() (users.supervisor_id) does not.
      */
     private const DRILLDOWN_TEAM_SCOPED_ROLES = ['TeamDirector'];
 
@@ -1675,43 +1681,34 @@ class DashboardController extends Controller
         //
         // The counters here are built from $scopeIds. The lists they open are
         // not: ProposalsController intersects whatever ids the link carries
-        // with `getTeamMembers() + self` (ProposalsController.php:323), and for
-        // a TeamDirector getTeamMembers() is DIRECT reports only, while for a
-        // JuniorDistrictDirector it is the whole subtree. So a DE whose
-        // consultants have consultants of their own reads "Ativas 56" over a
-        // list of 27, and the switch's own tooltip promised the opposite.
+        // with `getTeamViewScope() + self`. Until LF-100264 that was
+        // getTeamMembers(), DIRECT reports only for a TeamDirector, so a DE
+        // whose consultants have consultants of their own read "Ativas 56"
+        // over a list of 27. André's decision (20/10/2026): for VIEWING a DE's
+        // team is the whole structure below him, so card and list agree; for
+        // EDITING (roles, the staff record, a process) it stays the directs.
         //
-        // It never over-shows — the list is always a subset of what was
-        // counted — so this is an honesty problem, not a visibility hole, and
-        // it is NOT fixed here. getTeamMembers() is the company's authorisation
-        // boundary (24 call sites: StaffController aborts 403 on it when a
-        // director edits somebody's role, and documents, commission receipts,
-        // credit processes and what Mida discloses all hang off it). Widening
-        // it for TeamDirector is a product decision, not a display fix — it is
-        // the three-definitions problem in docs/dashboards/de-ddj.md, open as
-        // LF-100264 and as question 6 of that document.
-        //
-        // What is fixed here is the promise: the tab now says, only when it is
-        // actually true, that the lists are narrower. Computed rather than
-        // written down, so it never appears for a DDJ (whose drill-through does
-        // match) nor for a DE with a flat team, and so it disappears by itself
-        // the day LF-100264 lands.
+        // The warning is still computed rather than dropped, because the two
+        // sets can still differ: the counters follow ProductionStructure (the
+        // supervisions table, else users.supervisor_id), the destination
+        // follows users.supervisor_id. It never over-shows — the list is
+        // always a subset of what was counted — and it appears only when it is
+        // actually true.
         //
         // The role gate is about COST, not correctness — see
-        // DRILLDOWN_TEAM_SCOPED_ROLES. getTeamMembers() is the unguarded
-        // recursion for every role above a Diretor de Equipa, and this tab is
-        // the one place that had defended itself against a supervisor_id cycle.
+        // DRILLDOWN_TEAM_SCOPED_ROLES.
         $drilldownLimited = false;
 
         if (!empty($scopeIds) && in_array($viewerRole, self::DRILLDOWN_TEAM_SCOPED_ROLES, true)) {
-            $drilldownIds = Auth::user()->getTeamMembers()->pluck('id')->push(Auth::id())->unique()->all();
+            // LF-100264: what the destination honours is the VIEW scope.
+            $drilldownIds = Auth::user()->getTeamViewScope()->pluck('id')->push(Auth::id())->unique()->all();
             $drilldownLimited = !empty(array_diff($scopeIds, $drilldownIds));
         }
 
         // LF-100309 — um separador de rede para quem as listas de destino NÃO
         // são de rede (o DE / DDJ a quem a definição deu a rede inteira): o
         // cartão conta a empresa, a lista continua limitada pela estrutura do
-        // papel (getTeamMembers(), LF-100264). O separador diz isso.
+        // papel (getTeamViewScope(), LF-100264). O separador diz isso.
         if (!empty($scopeIds) && $network && !self::readsWholeNetwork(Auth::user())) {
             $drilldownLimited = true;
         }
@@ -2087,7 +2084,7 @@ class DashboardController extends Controller
                 'scope_available' => $scopeAvailable,
                 // True when "Mais >>" opens a list SHORTER than the counter it
                 // sits under, because the destination narrows by
-                // getTeamMembers() and this tab does not. See $drilldownLimited
+                // getTeamViewScope() and this tab does not. See $drilldownLimited
                 // above and LF-100264 — the tab says so instead of pretending.
                 'drilldown_limited' => $drilldownLimited,
                 // What to call these people in a sentence ("os diretores de

@@ -3016,7 +3016,8 @@ class ProcessManagementController extends Controller
         // page to processes she can see, so an issuer outside that scope just
         // yields an empty list.
         if (!in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'CreditTeamManager'])) {
-            $teamMemberIds = \App\Support\RegionalCoordinators::teamMembers($user)->pluck('id')->toArray();
+            // LF-100264: abrir a lista de um emissor é VER — a equipa de ver.
+            $teamMemberIds = \App\Support\RegionalCoordinators::teamViewScope($user)->pluck('id')->toArray();
             $teamMemberIds[] = $user->id;
 
             if (!in_array($issuerUser->id, $teamMemberIds)) {
@@ -3425,11 +3426,35 @@ class ProcessManagementController extends Controller
             }
         }
 
+        // LF-100264 — os ids que a consulta REALMENTE usou: os pedidos menos os
+        // que o âmbito do papel corta. O âmbito vem de
+        // ProcessManagementAccess::scopePersonIds(), a mesma lista com que
+        // proposalsQuery() filtra — não se repete aqui a cascata por papel.
+        // Antes passava os pedidos, e um Diretor de Equipa lia «Inclui as
+        // respetivas equipas» sobre uma lista que as tinha excluído.
+        $scopeIds = ProcessManagementAccess::scopePersonIds(Auth::user());
+        $outOfScopeTeam = null;
+        if ($scopeIds !== null && !empty($teamIds)) {
+            $teamIds = array_values(array_intersect($teamIds, $scopeIds));
+
+            // Nenhum dos pedidos está no âmbito (link velho ou escrito à mão):
+            // a lista vem vazia, mas o estreitamento continua aplicado — o chip
+            // tem de aparecer, ou não há ✕ para o limpar.
+            if (empty($teamIds)) {
+                $outOfScopeTeam = [
+                    'label' => '0 consultores',
+                    'names' => [],
+                    'note' => 'Nenhum dos consultores pedidos está na tua estrutura.',
+                ];
+            }
+        }
+
         return [
             'consultant' => $consultant ? ['id' => $consultant->id, 'name' => $consultant->name] : null,
             // The roots decide the wording: which people the set grew from, and
             // whether their teams came along.
             'team' => $networkTeam
+                ?? $outOfScopeTeam
                 ?? \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
         ];
     }
@@ -13972,6 +13997,14 @@ class ProcessManagementController extends Controller
 
         if ($role === 'Consultant' && $proposal) {
             return $proposal->creator_id === $user->id || $proposal->assigned_id === $user->id;
+        }
+
+        // LF-1124 (Francisco, 28/08): o DONO do processo — quem o submeteu —
+        // associa o Parceiro seja qual for o papel (ex.: um Diretor de Equipa
+        // no seu próprio processo). Só o criador conta aqui; o atribuído que
+        // não é consultor continua sem permissão.
+        if ($proposal && $user && $proposal->creator_id !== null && $proposal->creator_id === $user->id) {
+            return true;
         }
 
         return false;

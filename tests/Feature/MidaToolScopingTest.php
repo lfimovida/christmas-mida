@@ -378,6 +378,79 @@ class MidaToolScopingTest extends TestCase
         $this->assertSame('Agente Próprio', $data['members'][0]['name']);
     }
 
+    /**
+     * LF-100264 — a Mida segue o que a plataforma OFERECE ao papel: para ver,
+     * a equipa de um Diretor de Equipa é a estrutura toda (o separador Equipa,
+     * /processos), por isso as ferramentas de LEITURA chegam ao 2.º nível. As
+     * de ESCRITA continuam nos diretos, como canEditProposal() no controlador.
+     */
+    private function secondLevelUnderTheDirector(): User
+    {
+        $deep = User::factory()->create(['name' => 'Agente de Segundo Nível', 'supervisor_id' => $this->agent->id]);
+        $deep->assignRole('Consultant');
+
+        return $deep;
+    }
+
+    public function test_list_team_members_of_a_team_director_reaches_the_second_level(): void
+    {
+        $deep = $this->secondLevelUnderTheDirector();
+
+        [$ok, $data] = $this->runTool('list_team_members', [], $this->director);
+
+        $this->assertTrue($ok);
+        $this->assertSame(2, $data['total_matching']);
+        $this->assertEqualsCanonicalizing(
+            [$this->agent->id, $deep->id],
+            collect($data['members'])->pluck('id')->all()
+        );
+    }
+
+    public function test_team_production_of_a_team_director_counts_the_second_level(): void
+    {
+        $this->secondLevelUnderTheDirector();
+
+        [$ok, $data] = $this->runTool('get_production_summary', ['scope' => 'team'], $this->director);
+
+        $this->assertTrue($ok);
+        // O próprio, o direto e o de 2.º nível; o alheio fica de fora.
+        $this->assertSame(3, $data['people']);
+    }
+
+    public function test_a_team_director_reads_a_second_level_process_but_cannot_act_on_it(): void
+    {
+        $deep = $this->secondLevelUnderTheDirector();
+        $deepProcess = $this->fundingProposalFor($deep);
+        $ownTeamProcess = $this->fundingProposalFor($this->agent);
+        $outside = $this->fundingProposalFor($this->otherAgent);
+
+        // LER (visibleProposalsQuery): o processo do 2.º nível abre.
+        [$ok, $data] = $this->runTool('get_process', ['id' => $deepProcess->id], $this->director);
+        $this->assertTrue($ok, json_encode($data, JSON_UNESCAPED_UNICODE));
+        $this->assertSame($deepProcess->id, $data['id']);
+
+        [$ok] = $this->runTool('get_process', ['id' => $outside->id], $this->director);
+        $this->assertFalse($ok, 'um processo alheio abriu');
+
+        // ESCREVER (actionableProposalsQuery): nem a pré-visualização.
+        [$ok, $data] = $this->runTool(
+            'update_process_priority',
+            ['process_id' => $deepProcess->id, 'priority' => 'alta', 'dry_run' => true],
+            $this->director
+        );
+        $this->assertFalse($ok);
+        $this->assertStringContainsString('não encontrado', $data['error']);
+
+        // Âncora: no processo do direto a pré-visualização sai.
+        [$ok, $data] = $this->runTool(
+            'update_process_priority',
+            ['process_id' => $ownTeamProcess->id, 'priority' => 'alta', 'dry_run' => true],
+            $this->director
+        );
+        $this->assertTrue($ok, json_encode($data, JSON_UNESCAPED_UNICODE));
+        $this->assertTrue($data['dry_run']);
+    }
+
     public function test_a_consultant_cannot_ask_for_team_production(): void
     {
         [$ok, $data] = $this->runTool('get_production_summary', ['scope' => 'team'], $this->agent);

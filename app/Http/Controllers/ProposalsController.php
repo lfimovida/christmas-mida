@@ -216,7 +216,7 @@ class ProposalsController extends Controller
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
             // Get team members for dropdown - include themselves
-            $teamMembers = $user->getTeamMembers();
+            $teamMembers = $user->getTeamViewScope();
             $teamMemberIds = $teamMembers->pluck('id')->toArray();
             $teamMemberIds[] = $user->id; // Include themselves
             $users = \App\Models\User::whereIn('id', $teamMemberIds)->get(['id', 'name']);
@@ -279,8 +279,9 @@ class ProposalsController extends Controller
 
             // What the query ENDED UP filtering on, which is not always what
             // the link asked for: the team branches below intersect the
-            // parameter with getTeamMembers(), and for a TeamDirector that is
-            // direct reports only. The page announces its narrowing from this,
+            // parameter with getTeamViewScope() (LF-100264: for a TeamDirector
+            // the whole structure, as on the Equipa tab; before it was direct
+            // reports only). The page announces its narrowing from this,
             // never from $requestedUserIds — otherwise the chip describes a set
             // the list does not contain (LF-1391).
             $effectiveUserIds = $requestedUserIds;
@@ -307,7 +308,7 @@ class ProposalsController extends Controller
                 }
             } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
                 // DE and DDJ see their own + team's proposals
-                $teamMembers = $user->getTeamMembers();
+                $teamMembers = $user->getTeamViewScope();
                 $teamMemberIds = $teamMembers->pluck('id')->toArray();
                 $teamMemberIds[] = $user->id; // Include themselves
 
@@ -467,7 +468,7 @@ class ProposalsController extends Controller
                 }
             } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
                 // DE and DDJ see their own + team's policies
-                $teamMembers = $user->getTeamMembers();
+                $teamMembers = $user->getTeamViewScope();
                 $teamMemberIds = $teamMembers->pluck('id')->toArray();
                 $teamMemberIds[] = $user->id; // Include themselves
 
@@ -978,9 +979,10 @@ class ProposalsController extends Controller
             abort(403, 'Só pode ver as suas próprias propostas.');
         }
 
-        // DE and DDJ can view their own and team's proposals (created or assigned)
+        // DE and DDJ can view their own and team's proposals (created or assigned).
+        // LF-100264: VIEW scope — a DE opens what his «Mais >>» lists show.
         if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
-            $teamMembers = $user->getTeamMembers();
+            $teamMembers = $user->getTeamViewScope();
             $teamMemberIds = $teamMembers->pluck('id')->toArray();
             $teamMemberIds[] = $user->id; // Include themselves
 
@@ -1292,7 +1294,9 @@ class ProposalsController extends Controller
         // with a company-wide list of every eligible user's id, name and EMAIL
         // in the props. The rule is enforced in ProcessAssignmentService (the
         // POST goes through it too); this line only mirrors it.
-        $canReassign = ProcessAssignmentService::canReassign($user);
+        // LF-100264 — and only on a proposal inside his EDIT team: a DE now
+        // opens second-level proposals (VIEW) but does not move them.
+        $canReassign = ProcessAssignmentService::canReassignProposal($user, $proposal);
 
         // Get list of assignable users (only if user can reassign)
         $assignableUsers = [];
@@ -2533,6 +2537,12 @@ class ProposalsController extends Controller
         // Only insurance proposals (business_sector_id = 1)
         $proposal = Proposal::where('business_sector_id', 1)->findOrFail($id);
 
+        // LF-100264 — reassigning is an EDIT: the proposal itself has to be in
+        // the editor's team (getTeamMembers), not just the new assignee.
+        if (!ProcessAssignmentService::canReassignProposal($user, $proposal)) {
+            abort(403, 'You cannot reassign this proposal');
+        }
+
         // Check if already assigned to the same user (only if already assigned)
         $currentAssignedId = $proposal->assigned_id;
         if ($currentAssignedId && ProcessAssignmentService::isSameAssignment($currentAssignedId, (int) $validated['assigned_id'])) {
@@ -2711,7 +2721,7 @@ class ProposalsController extends Controller
 
         // DE and DDJ can view their own and team's policies
         if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
-            $teamMembers = $user->getTeamMembers();
+            $teamMembers = $user->getTeamViewScope();
             $teamMemberIds = $teamMembers->pluck('id')->toArray();
             $teamMemberIds[] = $user->id;
 

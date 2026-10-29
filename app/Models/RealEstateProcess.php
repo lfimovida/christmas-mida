@@ -440,7 +440,7 @@ class RealEstateProcess extends Model
 
     /**
      * Quem vê o quê (decisão 06/09, igual ao crédito): consultor/agente só os
-     * seus; papéis de estrutura a sua estrutura (getTeamMembers); direção e o
+     * seus; papéis de estrutura a sua estrutura (getTeamViewScope); direção e o
      * Gestor(a) de Imobiliário tudo. Os restantes papéis não veem nada — o
      * controlador já os travou com 403 antes de chegar aqui.
      */
@@ -461,7 +461,9 @@ class RealEstateProcess extends Model
         }
 
         if ($user->hasAnyRole(self::STRUCTURE_ROLES)) {
-            $ids = $user->getTeamMembers()->pluck('id')->push($user->id)->unique()->all();
+            // LF-100264: listas e detalhe são VER — a equipa de ver. Mexer no
+            // processo continua no canEdit() do controlador (getTeamMembers).
+            $ids = $user->getTeamViewScope()->pluck('id')->push($user->id)->unique()->all();
 
             return $query->where(function ($q) use ($ids) {
                 $q->whereIn('creator_id', $ids)->orWhereIn('assigned_user_id', $ids);
