@@ -10,6 +10,9 @@ import { cn } from "@/lib/utils";
 
 export default function DocumentsIndex({ auth, documents, users, pagination = null, filters = {} }) {
     const [previewDoc, setPreviewDoc] = useState(null);
+    // LF-100575: an <img> cannot show the server's sentence for a missing or
+    // unreadable file, so a failed image preview says it here instead.
+    const [failedPreviewId, setFailedPreviewId] = useState(null);
 
     const isPreviewable = (doc) => {
         const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
@@ -247,10 +250,15 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                         className="w-full h-[70vh] border rounded-lg"
                                         title={previewDoc.name}
                                     />
+                                ) : failedPreviewId === previewDoc.id ? (
+                                    <p className="py-12 text-center text-sm text-neutral-600">
+                                        Não foi possível mostrar este ficheiro. Contacte o suporte.
+                                    </p>
                                 ) : (
                                     <img
                                         src={route('documents.view', previewDoc.id)}
                                         alt={previewDoc.name}
+                                        onError={() => setFailedPreviewId(previewDoc.id)}
                                         className="max-w-full max-h-[70vh] object-contain rounded-lg"
                                     />
                                 )}
