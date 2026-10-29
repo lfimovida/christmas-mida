@@ -173,6 +173,67 @@ class SimulationHistoryTest extends TestCase
             );
     }
 
+    /**
+     * LF-100572 — most of the network has no supervisor_id (on DEV 348 of 382
+     * consultants), so a subtree left the CEO with 19 of 414 people. The CEO
+     * and every coordinator read the whole network, as the dashboard does for
+     * the coordinators (LF-100341).
+     */
+    public function test_the_ceo_and_every_coordinator_see_people_without_a_supervisor(): void
+    {
+        $this->credit($this->other);
+        $this->insurance($this->consultant);
+
+        foreach (['CEO', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'] as $role) {
+            Role::findOrCreate($role, 'web');
+            $viewer = $this->user($role, "Vera {$role}");
+
+            $response = $this->actingAs($viewer)->get(route('simulations.history'));
+
+            $response->assertOk()->assertInertia(fn (AssertableInertia $page) => $page
+                ->has('simulations.data', 2)
+                ->where('network', true)
+            );
+            $props = $response->viewData('page')['props'];
+            $this->assertContains($this->other->id, collect($props['simulations']['data'])->pluck('user_id')->all(), $role);
+            $this->assertContains($this->other->id, collect($props['members'])->pluck('id')->all(), $role);
+
+            // The member filter accepts anyone in the network.
+            $this->actingAs($viewer)->get(route('simulations.history', ['membro' => $this->other->id]))
+                ->assertInertia(fn (AssertableInertia $page) => $page
+                    ->has('simulations.data', 1)
+                    ->where('filters.membro', $this->other->id)
+                );
+        }
+    }
+
+    public function test_network_counts_list_only_the_people_who_simulated(): void
+    {
+        Role::findOrCreate('CEO', 'web');
+        $ceo = $this->user('CEO', 'Francisca CEO');
+        $this->credit($this->other);
+        $this->credit($this->other, '2026-10-12 10:00:00');
+
+        $response = $this->actingAs($ceo)->get(route('simulations.history'));
+
+        $summary = collect($response->viewData('page')['props']['summary']);
+        // 414 rows of zeros would bury the few who simulated.
+        $this->assertSame([$this->other->id], $summary->pluck('user_id')->all());
+        $this->assertSame(2, $summary->first()['credit']);
+    }
+
+    public function test_a_team_director_still_sees_only_the_company_rule_not_the_network(): void
+    {
+        $this->credit($this->other);
+
+        $this->actingAs($this->de)->get(route('simulations.history'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->has('simulations.data', 0)
+                ->where('network', false)
+                ->has('members', 2)
+            );
+    }
+
     public function test_period_and_type_filters(): void
     {
         $this->insurance($this->consultant, '2026-09-15 10:00:00');

@@ -12,7 +12,7 @@ import assert from 'node:assert';
 import { build } from 'esbuild';
 import { renderToStaticMarkup } from 'react-dom/server';
 import React from 'react';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { bundleDir } from './bundleDir.mjs';
 import { join, dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -105,6 +105,39 @@ check('perfil só de crédito: sem filtro «Seguros» nem coluna', () => {
     }));
     assert.ok(!html.includes('Seguros e crédito'));
     assert.ok(!html.includes('>Seguros<'));
+});
+
+// LF-100572 — what the DEV check of #739 found on the page itself.
+check('rede inteira (CEO/coordenadores): diz «rede» e explica que só aparece quem simulou', () => {
+    const html = render(props([teamCredit], {
+        network: true,
+        summary: [{ user_id: 9, name: 'Carla Consultora', insurance: 0, credit: 1, total: 1 }],
+        members: [{ id: 7, name: 'Eu Mesmo' }, { id: 9, name: 'Carla Consultora' }],
+    }));
+    assert.ok(html.includes('Toda a rede'));
+    assert.ok(!html.includes('Toda a equipa'));
+    assert.ok(html.includes('feitas na rede'));
+    assert.ok(html.includes('Só aparecem as pessoas com simulações no período.'));
+});
+
+check('o capital do seguro vem formatado como os outros valores', () => {
+    const html = render(props([mineIns], { summary: [], members: [] }));
+    assert.ok(!html.includes('Capital 50000'), 'capital sem formato');
+    assert.match(html, /Capital 50[\s  .]000,00[\s  ]€/);
+});
+
+check('filtros: em tablet duas colunas, numa linha só em ecrã largo', () => {
+    const html = render(props([], { summary: [], members: [{ id: 7, name: 'Eu Mesmo' }, { id: 9, name: 'Carla Consultora' }] }));
+    const form = html.match(/<form[^>]*aria-label="Filtros"[^>]*>/)[0];
+    assert.ok(!/\bmd:grid-cols-5\b/.test(form), `a 768 px cinco colunas cortam «Seguros e crédito»: ${form}`);
+    assert.ok(/\bmd:grid-cols-2\b/.test(form), form);
+    assert.ok(/\bxl:grid-cols-5\b/.test(form), form);
+});
+
+check('o link do simulador de crédito abre o histórico sem filtrar só crédito', () => {
+    const src = readFileSync(join(root, 'resources/js/Pages/Simulate/CreditSimulator.jsx'), 'utf8');
+    assert.ok(src.includes('route("simulations.history")'));
+    assert.ok(!/simulations\.history",\s*\{\s*tipo/.test(src));
 });
 
 if (failures) {
