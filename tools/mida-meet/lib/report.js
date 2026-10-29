@@ -2,6 +2,7 @@
 import * as store from './store.js';
 import { chat as azureChat } from './azure.js';
 import { config } from './config.js';
+import { EVIDENCE_PROMPT, validateNotes, assembleMinutes } from './grounded-minutes.js';
 
 const fmt = (sec) => {
     if (sec == null || Number.isNaN(sec)) return '--:--';
@@ -68,7 +69,7 @@ const meetingDate = (meta) => new Date([meta.liveAt, meta.joinAt, meta.createdAt
 export const transcriptText = (lines) => lines.map((l) => `[${fmt(l.rel)}] ${l.speaker}: ${l.text}`).join('\n');
 
 // A long meeting in one prompt gets summarised by its last part only, so the transcript is cut
-// into ~15-minute blocks, each block is noted on its own, and the minutes are written from the notes.
+// into ~15-minute blocks. Validated verbatim notes are merged without a second LLM rewrite.
 const BLOCK_SECONDS = 15 * 60;
 
 function blocksOf(lines) {
@@ -80,41 +81,25 @@ function blocksOf(lines) {
     return blocks.filter(Boolean);
 }
 
-async function blockNotes(chat, block, n, total, dateText) {
-    const from = fmt(block[0].rel), to = fmt(block.at(-1).rel);
-    const out = await chat([
-        { role: 'system', content: 'É a Mida, assistente da LF Seguros. Recebe UM bloco de uma reunião mais longa (transcrição automática em Português Europeu, pode ter erros de reconhecimento: corrija pelo contexto, sem inventar). Linhas de "Mida" são intervenções da assistente. Anote TUDO o que for relevante neste bloco, sem resumir em excesso. Responda APENAS em JSON: {"temas": ["tema: o que foi dito, por quem"], "decisoes": ["..."], "tarefas": [{"tarefa": "...", "responsavel": "nome ou null", "prazo": "DD/MM/AAAA ou o prazo tal como dito, senão null"}], "questoes_em_aberto": ["..."]}. Listas vazias quando não houver.' },
-        { role: 'user', content: `Data da reunião: ${dateText}. Converta prazos relativos em DD/MM/AAAA; nunca invente o ano.\nBloco ${n} de ${total} (${from}–${to}).\n\nTranscrição:\n${transcriptText(block)}` },
-    ], { json: true, maxTokens: 1800, temperature: 0.2 });
-    return { from, to, ...out };
-}
-
 /** `chat` is injectable (per-meeting token counting, fakes in tests). */
 export async function generateReport(sid, meta, { chat = azureChat } = {}) {
     const { lines, source, counts } = bestTranscript(sid, meta);
     if (!lines.length) throw new Error('sem transcrição ainda');
-    const participantsSeen = [...new Set(lines.map((l) => l.speaker))];
+    const participantsSeen = [...new Set(lines.map((l) => l.mida ? 'Mida (assistente virtual)' : l.speaker))];
     const dateText = meetingDate(meta);
-    const blocks = blocksOf(lines);
+    const blocks = blocksOf(lines.map((line, i) => ({ ...line, id: `L${i + 1}` })));
     const notes = [];
-    for (let i = 0; i < blocks.length; i++) notes.push(await blockNotes(chat, blocks[i], i + 1, blocks.length, dateText));
-    const out = await chat([
-        { role: 'system', content: 'É a Mida, assistente da LF Seguros. Escreva a ata de uma reunião em Português Europeu (PT-PT) a partir das notas de cada bloco da reunião, por ordem. A ata cobre a reunião INTEIRA: todos os blocos pesam por igual, o início tanto quanto o fim. Junte duplicados, não invente nada que não esteja nas notas. Responda APENAS em JSON com esta forma: {"titulo": "título curto", "participantes": ["nome"], "resumo": "um parágrafo curto por grande tema, pela ordem da reunião", "decisoes": ["..."], "tarefas": [{"tarefa": "...", "responsavel": "nome ou null", "prazo": "DD/MM/AAAA ou o prazo tal como dito, senão null"}], "questoes_em_aberto": ["..."]}. Listas vazias quando não houver.' },
-        { role: 'user', content: `Data da reunião: ${dateText}.\nParticipantes detetados: ${participantsSeen.join(', ')} (a Mida, se aparecer, é a assistente virtual: liste-a como "Mida (assistente virtual)").\n\nNotas por bloco (JSON):\n${JSON.stringify(notes, null, 1)}` },
-    ], { json: true, maxTokens: 4000, temperature: 0.2 });
-    return {
-        generatedAt: new Date().toISOString(),
-        source,
-        counts,
-        lines: lines.length,
-        blocks: notes.length,
-        titulo: out.titulo || 'Reunião',
-        participantes: out.participantes || participantsSeen,
-        resumo: out.resumo || '',
-        decisoes: out.decisoes || [],
-        tarefas: out.tarefas || [],
-        questoes_em_aberto: out.questoes_em_aberto || [],
-    };
+    for (let i = 0; i < blocks.length; i++) {
+        const block = blocks[i];
+        const output = await chat([
+            { role: 'system', content: EVIDENCE_PROMPT },
+            { role: 'user', content: `Data da reunião: ${dateText}. Preserve prazos literais.\nBloco ${i + 1} de ${blocks.length}.\nLinhas (JSON):\n${JSON.stringify(block.map(({ id, rel, speaker, text, mida }) => ({ id, rel, speaker, text, assistente: !!mida })))}` },
+        ], { json: true, maxTokens: 4000, temperature: 0 });
+        if (!['temas', 'decisoes', 'tarefas', 'questoes_em_aberto'].every(key => Array.isArray(output?.[key]))) throw new Error('invalid minutes evidence response');
+        notes.push(validateNotes(output, block));
+    }
+    // Deterministic merge: a second generative pass cannot alter decisions or invent owners.
+    return assembleMinutes(notes, { participants: participantsSeen, source, counts, lines: lines.length });
 }
 
 export function reportMarkdown(r, meta) {
@@ -124,5 +109,6 @@ export function reportMarkdown(r, meta) {
         ? r.tarefas.map((t) => `- ${t.tarefa} — Responsável: ${t.responsavel || 'Por definir'} — Prazo: ${t.prazo || 'Por definir'}`).join('\n')
         : '- (nenhuma)';
     const generated = r.generatedAt ? new Date(r.generatedAt).toLocaleString('pt-PT', { timeZone: 'Europe/Lisbon' }) : 'data desconhecida';
-    return `# Ata — ${r.titulo}\n\nReunião: ${meta.title || meta.meetingUrl}\nGerada: ${generated} (fonte: ${r.source})\n\n## Participantes\n${li(r.participantes)}\n\n## Resumo\n${r.resumo}\n\n## Decisões\n${li(r.decisoes)}\n\n## Tarefas\n${tasks}\n\n## Questões em aberto\n${li(r.questoes_em_aberto)}\n`;
+    const review = r.quality?.requiresHumanReview ? `\n\nRevisão necessária: ${r.quality.notice}` : '';
+    return `# Ata — ${r.titulo}\n\nReunião: ${meta.title || meta.meetingUrl}\nGerada: ${generated} (fonte: ${r.source})${review}\n\n## Participantes\n${li(r.participantes)}\n\n## Resumo\n${r.resumo}\n\n## Decisões\n${li(r.decisoes)}\n\n## Tarefas\n${tasks}\n\n## Questões em aberto\n${li(r.questoes_em_aberto)}\n`;
 }

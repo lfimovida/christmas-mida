@@ -7,6 +7,7 @@ import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import SimulationsCard from "../ResponsibilityCards/Simulations";
+import SimulationHistoryCard from "../ResponsibilityCards/SimulationHistory";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import EmitFundingCard from "../ResponsibilityCards/EmitFunding";
@@ -37,6 +38,7 @@ export default function CreditTeamManagerResponsibilities() {
             <BancosMutuantesCard invertColors />
             <SimulateCard invertColors />
             <SimulationsCard invertColors />
+            <SimulationHistoryCard invertColors />
             <ReviewProposalsCard invertColors />
             <EmitProposalsCard invertColors />
             {isCreditOnly && <EmitFundingCard invertColors />}

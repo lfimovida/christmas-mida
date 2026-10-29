@@ -94,7 +94,12 @@ class SimMapFinePrefillTest extends TestCase
     {
         $branch = $this->scenarioTargetBranch();
 
-        $this->assertStringContainsString('fineNewScenario(next[activeIdx] || next[0], group.type, { isTransfer, seeds: fineColumnSeeds, scenarios: next, ...scenarioExtra })', $branch);
+        // LF-1405 r2: o separador base é o ativo QUANDO a FINE foi analisada (targetIdx).
+        $this->assertMatchesRegularExpression(
+            "/target\\.kind === 'new'[\\s\\S]*next = \\[\\.\\.\\.next, fineNewScenario\\(\\s*next\\[targetIdx\\]\\s*\\|\\|\\s*next\\[0\\]\\s*,\\s*group\\.type\\s*,/",
+            $branch,
+            'the new tab must be appended from the tab that was active at analysis'
+        );
         $this->assertMatchesRegularExpression(
             "/target\\.kind === 'adopt'[\\s\\S]*target\\.kind === 'new'/",
             $branch,
@@ -126,9 +131,30 @@ class SimMapFinePrefillTest extends TestCase
 
         $this->assertSame(2, substr_count($src, 'fineGroupTargets('), 'buildFineGroups and applyFineReview');
         $this->assertStringNotContainsString('scenariosRef.current.find(s => s.type === group.type)', $src);
-        $preview = $this->slice('const buildFineGroups = ', 5000);
-        $this->assertStringContainsString('fineGroupTargets(scenariosRef.current, groups, activeIdx, scenarioOpts)', $preview);
+        // Do início de buildFineGroups à função seguinte: o corpo cresceu e uma
+        // janela fixa de caracteres já não chegava ao fim.
+        $from = strpos($src, 'const buildFineGroups = ');
+        $to = strpos($src, 'const changeFineReviewBank = ', (int) $from);
+        $this->assertNotFalse($from);
+        $this->assertNotFalse($to);
+        $preview = substr($src, $from, $to - $from);
         $this->assertStringContainsString("isNew: !!group.type && target.kind !== 'existing'", $preview);
+
+        // LF-1405 r2: as duas pontas partem do separador ativo QUANDO a FINE foi
+        // analisada — guardado na revisão — e não do ativo no momento do clique.
+        // Pré-visualização: fineGroupTargets(scenariosRef.current, groups, clamp(scenarioOpts.activeIdx ?? activeIdx), scenarioOpts).
+        $this->assertMatchesRegularExpression(
+            '/fineGroupTargets\(\s*scenariosRef\.current\s*,\s*groups\s*,\s*fineClampActiveIdx\(\s*scenarioOpts\.activeIdx \?\? activeIdx\s*,/',
+            $preview
+        );
+        // Aplicação: fineGroupTargets(next, groups, targetIdx, …) com targetIdx = clamp(fineReview.activeIdx ?? activeIdx).
+        $apply = $this->slice('const targetIdx = fineClampActiveIdx(', 400);
+        $this->assertMatchesRegularExpression('/^const targetIdx = fineClampActiveIdx\(\s*fineReview\.activeIdx \?\? activeIdx\s*,/', $apply);
+        $this->assertMatchesRegularExpression('/fineGroupTargets\(\s*next\s*,\s*groups \|\| \[\]\s*,\s*targetIdx\s*,/', $apply);
+        // E o índice guardado é o mesmo nas duas: a análise grava-o na revisão e
+        // nos grupos da pré-visualização; as reconstruções levam o da revisão.
+        $this->assertMatchesRegularExpression('/buildFineGroups\([^;]*\{\s*activeIdx:\s*analysedIdx\s*\}\)\s*,\s*activeIdx:\s*analysedIdx\s*,/', $src);
+        $this->assertSame(0, preg_match_all('/activeIdx:\s*(?!analysedIdx\b|review\.activeIdx\b|prev\.activeIdx\b)[^\s,}]+/', $src), 'every review activeIdx must come from the analysis');
     }
 
     /**

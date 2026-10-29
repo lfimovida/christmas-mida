@@ -13,13 +13,16 @@ use PHPUnit\Framework\TestCase;
  * lista (a Mida manda-o para um ecrã que não tem) ou um cartão novo numa
  * homepage (o cartão não se desenha, porque a prop diz false, e a Mida recusa).
  *
- * A excepção: «Apólices em Risco» vive também em «Gestão Financeira»
- * (TopLevel/FinancialResponsibilities), que o ResponsibilitiesContainer esconde
- * ao Coordinator e ao NationalCoordinator (shouldShowSection) e que a homepage
- * do OperationsDirector desliga (`disableFinancial`). A derivação segue imports,
- * não avalia condições; por isso esses três papéis saem à mão, e o teste
- * confirma no código-fonte que cada um continua escondido. Os limites da
- * derivação estão no docblock de MidaLeadCentreAudienceTest.
+ * «Apólices em Risco» vive em «Gestão Financeira» (TopLevel/Financial-
+ * Responsibilities), que o ResponsibilitiesContainer esconde ao Coordinator e
+ * ao NationalCoordinator (shouldShowSection) e que a homepage do
+ * OperationsDirector desliga (`disableFinancial`) — e, desde LF-100353 (revisão
+ * do #651), também em «Área Comercial», que os três veem. A derivação segue
+ * imports, não avalia condições: antes esses três papéis saíam à mão; agora
+ * chegam ao cartão pela Comercial e contam. O teste continua a confirmar no
+ * código-fonte que a Financeira lhes fica escondida, para que a Comercial seja
+ * de facto o caminho. Os limites da derivação estão no docblock de
+ * MidaLeadCentreAudienceTest.
  */
 class MidaHomepageCardAudienceTest extends TestCase
 {
@@ -31,7 +34,7 @@ class MidaHomepageCardAudienceTest extends TestCase
 
     private const CONTAINER = 'resources/js/Components/Homepage/ResponsibilitiesContainer.jsx';
 
-    /** Homepages que chegam a «Gestão Financeira» pelo contentor mas não a mostram. */
+    /** Homepages que chegam a «Gestão Financeira» pelo contentor mas não a mostram: o cartão de risco chega-lhes pela Comercial. */
     private const FINANCIAL_SECTION_HIDDEN = ['Coordinator', 'NationalCoordinator', 'OperationsDirector'];
 
     private string $card = '';
@@ -88,11 +91,26 @@ class MidaHomepageCardAudienceTest extends TestCase
 
         $expected = HomepageNavigationAccess::AT_RISK_POLICIES_ROLES;
         sort($expected);
-        $this->assertSame($expected, array_values(array_diff($derived, self::FINANCIAL_SECTION_HIDDEN)),
+        $this->assertSame($expected, $derived,
             'O cartão «Apólices em Risco» mudou de homepages; alinhe HomepageNavigationAccess::AT_RISK_POLICIES_ROLES.');
     }
 
-    /** A excepção à mão só vale enquanto o código continuar a esconder a secção a esses papéis. */
+    /**
+     * LF-100572 — «Histórico de Simulações» on every homepage of someone with
+     * a team (decision of 29/10/2026). The page itself opens to every profile,
+     * so no prop gates it: the list here is the whole audience. CEO, SuperAdmin
+     * (as CEO), Coordinator, NationalCoordinator and OperationsDirector reach it
+     * through «Área Comercial».
+     */
+    public function test_simulation_history_card_reaches_every_homepage_with_a_team(): void
+    {
+        $this->assertSame([
+            'CEO', 'Coordinator', 'CreditTeamManager', 'JuniorDistrictDirector', 'NationalCoordinator',
+            'NorthCoordinator', 'OperationsDirector', 'SouthCoordinator', 'TeamDirector',
+        ], $this->derive('ResponsibilityCards/SimulationHistory'));
+    }
+
+    /** A Financeira continua escondida a estes papéis: o cartão de risco chega-lhes pela Comercial, não por lá. */
     public function test_the_hidden_financial_section_is_still_hidden(): void
     {
         $container = (string) file_get_contents(self::repo(self::CONTAINER));
@@ -107,10 +125,10 @@ class MidaHomepageCardAudienceTest extends TestCase
         $operations = (string) file_get_contents(self::repo(self::PAGES . '/OperationsDirector.jsx'));
         $this->assertMatchesRegularExpression('/<ResponsibilitiesContainer\s+disableFinancial\b/', $operations);
 
-        // Os três chegam ao cartão pela «Gestão Financeira», não por outra área.
+        // Os três chegam ao cartão pela «Área Comercial» (LF-100353), que o contentor lhes mostra.
         $this->derive('ResponsibilityCards/PoliciesAtRisk');
         foreach (self::FINANCIAL_SECTION_HIDDEN as $role) {
-            $this->assertSame('FinancialResponsibilities.jsx', $this->reachedVia[$role] ?? null, $role);
+            $this->assertSame('CommercialResponsibilities.jsx', $this->reachedVia[$role] ?? null, $role);
         }
     }
 }

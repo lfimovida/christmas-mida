@@ -15,5 +15,5 @@ test('homepage route keys keep the same order in middleware, route tests and rol
     }
     assert.ok(expected.includes('midaMeetings'));
     // Once #604 lands, both integrations must retain their guards in this order.
-    if (expected.includes('myContract')) assert.deepEqual(expected.slice(-2), ['midaMeetings', 'myContract']);
+    if (expected.includes('myContract')) assert.deepEqual(expected.slice(-3), ['midaMeetings', 'midaMeetingFinance', 'myContract']);
 });

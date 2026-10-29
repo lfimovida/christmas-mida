@@ -1,0 +1,12 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["LXZB233LK4.pt.lfimovida.app"],
+        "components": [
+          { "/": "*" }
+        ]
+      }
+    ]
+  }
+}

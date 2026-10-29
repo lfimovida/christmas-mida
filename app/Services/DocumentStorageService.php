@@ -132,11 +132,13 @@ class DocumentStorageService
      * written before this stay clear with `encrypted = false` and keep being
      * served as-is: read-both, no migration needed).
      */
-    public static function storeEncryptedPersonalFile(UploadedFile $file, string $directory): string
+    public static function storeEncryptedPersonalFile(UploadedFile $file, string $directory, ?string $extension = null): string
     {
         // Content-based, like UploadedFile::store()/hashName(): the client name may lack
         // or lie about the extension, and the extension decides how the file is served.
-        $extension = strtolower($file->guessExtension() ?: $file->getClientOriginalExtension());
+        // A caller that already checked the content against an extension passes it
+        // (LF-319: a .docx that libmagic only sees as a zip would be stored as .zip).
+        $extension = strtolower($extension ?? ($file->guessExtension() ?: $file->getClientOriginalExtension()));
         $path = trim($directory, '/') . '/' . Str::random(40) . ($extension !== '' ? '.' . $extension : '');
 
         // Stores 0600 or throws: never a Document row for bytes that never landed.

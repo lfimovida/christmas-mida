@@ -30,7 +30,7 @@ class AcademyTraineesController extends Controller
         // Filter by class (turma)
         if ($request->has('class_id') && $request->class_id) {
             $query->whereHas('enrollments', function ($q) use ($request) {
-                $q->where('class_id', $request->class_id);
+                $q->active()->where('class_id', $request->class_id);
             });
         }
 
@@ -78,7 +78,7 @@ class AcademyTraineesController extends Controller
 
         // Get trainees enrolled in trainer's classes
         $query = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
-            $q->whereIn('class_id', $trainerClassIds);
+            $q->active()->whereIn('class_id', $trainerClassIds);
         })->with(['candidate:id,nome_completo,email', 'user:id,name,email']);
 
         // Filter by status
@@ -133,7 +133,7 @@ class AcademyTraineesController extends Controller
 
             // Check if trainee is enrolled in any of the trainer's classes
             $trainee = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
-                $q->whereIn('class_id', $trainerClassIds);
+                $q->active()->whereIn('class_id', $trainerClassIds);
             })
             ->with([
                 // LF-100410 — só o que a ficha mostra (antes: NIF, CC, morada, IBAN…).
@@ -406,7 +406,7 @@ class AcademyTraineesController extends Controller
             ],
             'modules' => $modulesPayload,
             'attempts' => $attemptsPayload,
-            'enrollments' => $trainee->enrollments->map(fn ($e) => [
+            'enrollments' => $trainee->enrollments->where('status', '!=', AcademyClassEnrollment::STATUS_DROPPED)->map(fn ($e) => [
                 'id' => $e->id,
                 'turma' => $e->academyClass?->nome,
                 'attendance_count' => $e->attendance_count,

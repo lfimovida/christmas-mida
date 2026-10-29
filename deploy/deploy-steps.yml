@@ -1,0 +1,64 @@
+# Joins the internal network (headscale), updates the service's compose and
+# IMAGE_TAG on Coolify, restarts it and waits for the new image to answer. The
+# Coolify API is only reachable over the internal network; the final check goes
+# to the public address.
+parameters:
+  - name: tagPrefix
+    type: string
+  - name: svcUuid
+    type: string
+  - name: coolifyToken
+    type: string
+  - name: settleSeconds
+    type: number
+
+steps:
+  - script: |
+      set -euo pipefail
+      curl -fsSL https://tailscale.com/install.sh | sh
+      sudo tailscaled --tun=userspace-networking --socks5-server=localhost:1055 \
+        --socket=/tmp/ts.sock --state=/tmp/ts.state >/tmp/tsd.log 2>&1 &
+      trap 'sudo tailscale --socket=/tmp/ts.sock logout >/dev/null 2>&1 || true' EXIT
+      sleep 5
+      sudo tailscale --socket=/tmp/ts.sock up --login-server=https://hs.outsmart.is --authkey="$HS_AUTHKEY" \
+        --hostname="ado-lf-${{ parameters.tagPrefix }}-$(Build.BuildId)" --timeout=60s
+
+      TAG="${{ parameters.tagPrefix }}-$(Build.SourceVersion)"
+      BASE="$(coolifyUrl)/api/v1"
+      SVC="${{ parameters.svcUuid }}"
+      AUTH="Authorization: Bearer $COOLIFY_TOKEN"
+
+      python3 deploy/coolify-compose.py "$(GITEA_REGISTRY)/outsmartis/$(imageRepo)" > /tmp/compose.yml
+      printf '{"docker_compose_raw":"%s"}' "$(base64 -w0 /tmp/compose.yml)" > /tmp/compose.json
+
+      export ALL_PROXY=socks5://localhost:1055
+      # A freshly joined node can take a few seconds to reach Coolify.
+      for i in $(seq 1 12); do curl -s -o /dev/null --max-time 5 "$(coolifyUrl)/api/health" && break; sleep 5; done
+      # Always show the status code: `curl -sf` hid a 401 behind "exit 22".
+      CURL=(curl -sS --fail-with-body -o /dev/null -w "[coolify] %{url_effective} -> HTTP %{http_code}\n")
+      "${CURL[@]}" -H "$AUTH" -H 'Content-Type: application/json' -X PATCH --data @/tmp/compose.json "$BASE/services/$SVC"
+      "${CURL[@]}" -H "$AUTH" -H 'Content-Type: application/json' -X PATCH \
+        -d "{\"key\":\"IMAGE_TAG\",\"value\":\"${TAG}\"}" "$BASE/services/$SVC/envs"
+      # /restart, not /start: on a running service /start is a no-op and leaves
+      # the containers on the old image. A service that was never started needs
+      # a manual first start; the probe below catches that case.
+      "${CURL[@]}" -H "$AUTH" -X POST "$BASE/services/$SVC/restart"
+      unset ALL_PROXY
+
+      # The entrypoint migrates and runs the seeders on every start: the app
+      # answers 502 for a few minutes before it is up.
+      sleep ${{ parameters.settleSeconds }}
+      # A 200 on /up is not enough: if the new service did not start, whatever
+      # still serves the domain answers. versao.txt says which image it is.
+      URL="https://$(APP_HOST)"
+      for i in $(seq 1 40); do
+        CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$URL/up" || echo 000)
+        VERSAO=$(curl -s --max-time 10 "$URL/versao.txt?v=$i" | head -c 80 || true)
+        [[ "$CODE" == 200 && "$VERSAO" == "$TAG" ]] && { echo "##[section]$URL/up -> 200, versao.txt = $TAG"; exit 0; }
+        echo "[$i] /up -> $CODE, versao.txt = '${VERSAO}' (expecting $TAG)"; sleep 20
+      done
+      echo "##[error]$URL is not serving $TAG after the wait"; exit 1
+    displayName: 'headscale + compose + IMAGE_TAG + restart + probe'
+    env:
+      COOLIFY_TOKEN: ${{ parameters.coolifyToken }}
+      HS_AUTHKEY: $(HS_AUTHKEY)

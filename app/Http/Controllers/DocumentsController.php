@@ -269,7 +269,8 @@ class DocumentsController extends Controller
         if ($proposal->creator_id === $user->id || $proposal->assigned_id === $user->id) {
             return true;
         }
-        $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+        // LF-100264: só serve view() e download() — é VER, com a equipa de ver.
+        $teamMemberIds = $user->getTeamViewScope()->pluck('id')->toArray();
         return in_array($proposal->creator_id, $teamMemberIds, true)
             || in_array($proposal->assigned_id, $teamMemberIds, true);
     }
@@ -300,6 +301,8 @@ class DocumentsController extends Controller
             if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para visualizar este documento.');
             }
+
+            $this->abortIfUnreadable($document);
 
             // Sensitive documents (identity docs + client-submitted required
             // documents) are encrypted — decrypt and stream them inline.
@@ -360,6 +363,8 @@ class DocumentsController extends Controller
             if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para descarregar este documento.');
             }
+
+            $this->abortIfUnreadable($document);
 
             // Sensitive documents are encrypted — decrypt and stream them as a
             // download.
@@ -749,6 +754,7 @@ class DocumentsController extends Controller
     public function publicView($id)
     {
         $document = $this->findPubliclyServableDocument($id);
+        $this->abortIfUnreadable($document);
         // is_public is the authorization; the file itself sits on the private
         // disk (LF-100089) and is streamed from here, so an imóvel's public
         // brochure keeps working while its non-public siblings in the same
@@ -771,6 +777,7 @@ class DocumentsController extends Controller
     public function publicDownload($id)
     {
         $document = $this->findPubliclyServableDocument($id);
+        $this->abortIfUnreadable($document);
         $disk = DocumentStorageService::diskFor($document->path);
         if (!$disk) {
             abort(404, 'Ficheiro não encontrado.');
@@ -832,6 +839,54 @@ class DocumentsController extends Controller
             $name,
             str_replace('%', '', Str::ascii($name))
         );
+    }
+
+    /**
+     * A file the web user cannot read (typically written by root through
+     * artisan, or inside a root-owned 0700 folder where exists() says false)
+     * failed after this controller's try/catch: view as a logged 500, download
+     * and the public routes as a 200 dying mid-stream. Missing stays a 404 (the
+     * callers' own check); an existing-but-unreadable file is logged (ids and
+     * mode only, never the name) and answered with the 500 wording of
+     * AcademyConsultantContractService.
+     */
+    private function abortIfUnreadable(Document $document): void
+    {
+        if (!$document->path) {
+            return;
+        }
+
+        $disk = DocumentStorageService::diskFor($document->path);
+        if ($disk) {
+            $target = Storage::disk($disk)->path($document->path);
+        } else {
+            // exists() is false both for a missing file and for one behind a
+            // folder the web user cannot enter: only the second is our problem.
+            $target = dirname(Storage::disk(DocumentStorageService::DISK)->path($document->path));
+            if (!is_dir($target)) {
+                return;
+            }
+        }
+
+        if ($this->isReadableFile($target)) {
+            return;
+        }
+
+        Log::error('Document file exists but is not readable by the web user', [
+            'document_id' => $document->id,
+            'user_id' => Auth::id(),
+            'mode' => substr(sprintf('%o', @fileperms($target) ?: 0), -4),
+            'owner_uid' => @fileowner($target),
+            'process_uid' => function_exists('posix_geteuid') ? posix_geteuid() : null,
+        ]);
+
+        abort(500, 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.');
+    }
+
+    /** Separado para os testes (como root, is_readable() é sempre verdadeiro). */
+    protected function isReadableFile(string $absolutePath): bool
+    {
+        return is_readable($absolutePath);
     }
 
     /**

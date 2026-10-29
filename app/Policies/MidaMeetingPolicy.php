@@ -11,15 +11,14 @@ use Illuminate\Auth\Access\Response;
  * LF-100512 — quem vê, comanda e descarrega as reuniões da Mida.
  *
  *  • Entrar no painel (viewAny/create): os cargos de `mida_meetings_access_roles`
- *    (MidaMeetingAccess; por omissão só o CEO).
+ *    (MidaMeetingAccess; por omissão CEO e SuperAdmin).
  *  • Uma reunião (view/control/artifacts): quem a pediu, ou o CEO, que vê
  *    todas. Alargar a definição a outro cargo (p.ex. Gestora de Crédito) dá-lhe
  *    o painel para as SUAS reuniões, não as atas das reuniões da administração.
  *
- * Invocada DIRETAMENTE pelo MidaMeetingController (authorizeMeeting), não pelo
- * Gate: o Gate::before do AppServiceProvider responde «sim» ao SuperAdmin antes
- * de qualquer policy, e o card diz «por omissão só o CEO». Quem quiser o
- * SuperAdmin acrescenta-o em Definições Gerais.
+ * Invocada DIRETAMENTE pelo MidaMeetingController (authorizeMeeting). A reunião
+ * continua isolada por ownership: o CEO vê todas; o SuperAdmin vê as
+ * suas, salvo se for explicitamente incluído na lista de cargos que vê tudo.
  */
 class MidaMeetingPolicy
 {

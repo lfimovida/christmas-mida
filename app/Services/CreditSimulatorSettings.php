@@ -28,6 +28,8 @@ class CreditSimulatorSettings
 
     /** As chaves geridas pela página de backoffice. */
     public const KEYS = [
+        'rates.euribor_6m',
+        'rates.euribor_12m',
         'imt_hpp_continente',
         'imt_confirmed',
         'imt_confirmed_at',
@@ -147,6 +149,11 @@ class CreditSimulatorSettings
      */
     private static function normalised(array $values): array
     {
+        foreach (['rates.euribor_6m', 'rates.euribor_12m'] as $key) {
+            if (array_key_exists($key, $values)) {
+                $values[$key] = (float) $values[$key];
+            }
+        }
         $float = fn ($v) => $v === null || $v === '' ? null : (float) $v;
 
         if (is_array($values['imt_hpp_continente'] ?? null)) {
@@ -390,11 +397,19 @@ class CreditSimulatorSettings
      *
      * @param  array<string, mixed>  $values
      */
-    public static function put(array $values, ?int $userId, ?string $summary = null): void
+    public static function put(array $values, ?int $userId, ?string $summary = null, ?string $expectedVersion = null): void
     {
-        $previous = self::all();
-
-        DB::transaction(function () use ($values, $userId, $previous, $summary) {
+        DB::transaction(function () use ($values, $userId, $summary, $expectedVersion) {
+            CreditSimulatorSetting::whereIn('key', self::KEYS)->orderBy('key')->lockForUpdate()->get();
+            if ($expectedVersion !== null && ! hash_equals(self::version(), $expectedVersion)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'version' => 'Os valores foram alterados entretanto. Recarregue e reveja a alteração.',
+                ]);
+            }
+            $previous = self::effective();
+            if ($previous === null) {
+                throw new \RuntimeException('Não foi possível ler os valores em vigor.');
+            }
             $changed = [];
 
             foreach ($values as $key => $value) {

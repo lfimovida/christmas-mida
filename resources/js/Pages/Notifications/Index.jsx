@@ -42,6 +42,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
     const getNotificationTitle = (notification) => {
         const type = notification.data?.type || '';
         const titles = {
+            'mida_meeting_information': 'Informação sobre reunião com a MIDA',
             'new_lead_created': 'Nova Lead Criada',
             'lead_wants_contact': 'Lead Quer Ser Contactado',
             'real_estate_campaign_lead': 'Nova Lead de Campanha',
@@ -98,6 +99,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'support_ticket_created': 'Novo Ticket',
             'support_ticket_reply': 'Nova Resposta num Ticket',
             'support_ticket_status': 'Estado do Ticket Alterado',
+            'dynamic_financial_setting': 'Alteração de variável financeira',
+            'support_ticket_escalated': 'Ticket para Suporte Humano',
         };
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
@@ -118,6 +121,11 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         const type = notification.data?.type || '';
 
         switch (type) {
+            case 'dynamic_financial_setting': {
+                const variable = { 'rates.euribor_6m': 'Euribor 6 meses', 'rates.euribor_12m': 'Euribor 12 meses', vh_default_euribor: 'Euribor padrão — Vida Habitação', imt_hpp_continente: 'IMT', selo: 'Imposto do Selo' }[data.variable_key] || 'Variável';
+                const change = data.provider === 'dre' ? 'revisão legislativa necessária' : `${data.current_value ?? '—'}% → ${data.proposed_value ?? '—'}%`;
+                return `${variable}: ${change} (referência ${data.reference_date || 'sem data'}; fonte ${data.provider === 'dre' ? 'DRE' : 'BPstat'})`;
+            }
             case 'new_lead_created':
                 return `Nova simulação ${data.simulation_type || ''} criada${data.email ? ` por ${data.email}` : ''}`;
             case 'lead_wants_contact':
@@ -157,6 +165,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return `Há uma nova resposta no ticket ${data.reference || ''}`.trim();
             case 'support_ticket_status':
                 return `O ticket ${data.reference || ''} passou a «${data.status_label || ''}»`;
+            case 'support_ticket_escalated':
+                return `O ticket ${data.reference || ''} necessita de análise pelo suporte humano`;
             case 'process_note_added': {
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
                 const author = data.author_name ? ` por ${data.author_name}` : '';
@@ -379,6 +389,11 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             }
             case 'trainee_registered':
                 return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
+            case 'simulator_rates_monthly_reminder':
+                return 'Rever os valores dos simuladores: a Euribor do Vida Habitação, o Imposto do Selo e a TAEG.';
+            case 'mida_meeting_information':
+                return notification.data?.message;
+
             default: {
                 // Fallback: compose a description from the common payload
                 // fields instead of the generic "Nova notificação".
@@ -413,6 +428,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
         const data = notification.data?.data || {};
 
         switch (notificationType) {
+            case 'dynamic_financial_setting':
+                router.visit(route('admin.dynamic-settings.index', { proposal: data.proposal_id }));
+                break;
             case 'new_lead_created':
             case 'lead_wants_contact':
                 // Go to simulations page
@@ -421,7 +439,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
             case 'support_ticket_created':
             case 'support_ticket_reply':
-            case 'support_ticket_status': {
+            case 'support_ticket_status':
+            case 'support_ticket_escalated': {
                 const ticketId = data.ticket_id || notification.data?.related_model_id;
                 router.visit(ticketId ? route('tickets.show', ticketId) : route('tickets.index'));
                 break;
@@ -464,7 +483,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'new_funding_proposal': {
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }));
+                    router.visit(route('process.detail.by-id', { id: processId }));
                 } else {
                     router.visit(route('processes'));
                 }
@@ -508,7 +527,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 // Navigate to the specific process if we have the ID
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
-                    router.visit(route('process.detail', { processId }));
+                    router.visit(route('process.detail.by-id', { id: processId }));
                 } else {
                     router.visit(route('processes'));
                 }
@@ -517,9 +536,18 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
 
             case 'whatsapp_client_replied': {
                 // LF-1462: directo à conversa, não ao topo do processo.
+                // LF-100571: by the number, never through /por-id/ — Inertia drops
+                // the hash on a redirect, and the page opened on «Resumo».
+                // «GC <id>» is the label the service writes when there is no
+                // number, not a detail key: that case keeps the id entry.
+                // The id goes along so a number reused after the process was
+                // deleted is refused (404) instead of opening another process.
                 const processId = data.proposal_id || notification.data?.related_model_id;
-                if (processId) {
-                    router.visit(route('process.detail', { processId }) + '#conversa-whatsapp');
+                const number = String(data.proposal_number || '');
+                if (number && !number.startsWith('GC ')) {
+                    router.visit(route('process.detail', { processId: number, ...(processId ? { id: processId } : {}) }) + '#conversa-whatsapp');
+                } else if (processId) {
+                    router.visit(route('process.detail.by-id', { id: processId }) + '#conversa-whatsapp');
                 } else {
                     router.visit(route('processes'));
                 }
@@ -573,6 +601,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 router.visit(data.url || route('reminders.at-risk'));
                 break;
 
+            case 'mida_meeting_information':
+                window.location.assign(route('privacy-policy'));
+                break;
             case 'new_user_registered':
                 // Stay on notifications or go to homepage
                 router.visit(route('homepage'));
@@ -615,6 +646,16 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 router.visit(route('academy.schedule.index'));
                 break;
 
+            // LF-1409: only CEO/SuperAdmin can open the settings pages; for
+            // everyone else (Financial Director) the click stays here.
+            case 'simulator_rates_monthly_reminder': {
+                const roles = (auth?.user?.roles || []).map((r) => r?.name ?? r);
+                if (roles.includes('CEO') || roles.includes('SuperAdmin')) {
+                    router.visit(route('admin.credit-simulator-settings.index'));
+                }
+                break;
+            }
+
             case 'trainee_reproved':
                 if (data.trainee_user_id) {
                     router.visit(route('staff.edit', data.trainee_user_id));
@@ -634,6 +675,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
     // Separate unread and read notifications for better visual organization
     const unreadNotifications = notifications.data?.filter(n => !n.read_at) || [];
     const readNotifications = notifications.data?.filter(n => n.read_at) || [];
+    // LF-100354 — a 1.ª notificação mostrada (as por ler vêm primeiro) não pode
+    // ficar por baixo do aviso de cookies em repouso (CookieConsentBanner).
+    const firstShownId = (unreadNotifications[0] ?? readNotifications[0])?.id;
     const hasBothTypes = unreadNotifications.length > 0 && readNotifications.length > 0;
 
     return (
@@ -688,6 +732,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                         <div
                                             key={notification.id}
                                             id={`notification-${notification.id}`}
+                                            data-lf-keep-above-cookies={notification.id === firstShownId ? '' : undefined}
                                             onClick={() => handleNotificationClick(notification)}
                                             className={`p-6 transition-all duration-200 cursor-pointer border-l-4 ${
                                                 notification.id === highlightId ? 'ring-2 ring-inset ring-primary ' : ''
@@ -750,6 +795,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                                         <div
                                             key={notification.id}
                                             id={`notification-${notification.id}`}
+                                            data-lf-keep-above-cookies={notification.id === firstShownId ? '' : undefined}
                                             onClick={() => handleNotificationClick(notification)}
                                             className={`p-6 transition-all duration-200 cursor-pointer border-l-4 bg-white border-transparent hover:bg-neutral-50 hover:border-neutral-100${
                                                 notification.id === highlightId ? ' ring-2 ring-inset ring-primary' : ''

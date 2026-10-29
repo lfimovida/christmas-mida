@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Models\ProposalEmailLog;
+use App\Services\Commissions\BaseCommissionCalculator;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use RuntimeException;
@@ -175,6 +176,11 @@ abstract class TestCase extends BaseTestCase
         // velha colava-se ao processo de outro teste com o mesmo id (o aviso
         // passava a «Os emails … NÃO foram enviados», no plural).
         ProposalEmailLog::takeRecordedFailures();
+
+        // LF-100424: o mesmo para o memo do início da cobertura de recibos das
+        // comissões (lido da DB uma vez por processo). Cada teste monta os seus
+        // recibos; sem isto, o limite resolvido num teste valia para o seguinte.
+        BaseCommissionCalculator::forgetReceiptCoverage();
 
         try {
             return parent::setUpTraits();

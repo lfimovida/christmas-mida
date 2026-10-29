@@ -102,6 +102,8 @@ services:
       RV_PASSWORD_VP: ${RV_PASSWORD_VP}
       # Mida (AI agent) — Azure OpenAI. Values set in Coolify per environment.
       MIDA_ENABLED: ${MIDA_ENABLED}
+      MIDA_CONVERSATION_RETENTION_DAYS: ${MIDA_CONVERSATION_RETENTION_DAYS:-90}
+      MIDA_RETENTION_PURGE_ENABLED: ${MIDA_RETENTION_PURGE_ENABLED:-false}
       # DEV opt-in. Leave false in production; releases are never copied between environments.
       MIDA_VISUAL_ASSETS_ENABLED: ${MIDA_VISUAL_ASSETS_ENABLED:-false}
       MIDA_PROVIDER: ${MIDA_PROVIDER}
@@ -109,6 +111,22 @@ services:
       MIDA_AZURE_API_KEY: ${MIDA_AZURE_API_KEY}
       MIDA_AZURE_DEPLOYMENT: ${MIDA_AZURE_DEPLOYMENT}
       MIDA_AZURE_API_VERSION: ${MIDA_AZURE_API_VERSION}
+      # LF-100059 — Fireworks AI (modelos open-source) para as funcionalidades de texto.
+      MIDA_AI_PROVIDER: ${MIDA_AI_PROVIDER}
+      MIDA_EMAIL_SUMMARY_PROVIDER: ${MIDA_EMAIL_SUMMARY_PROVIDER}
+      MIDA_TICKET_DRAFTS_PROVIDER: ${MIDA_TICKET_DRAFTS_PROVIDER}
+      MIDA_AI_FALLBACK_AZURE: ${MIDA_AI_FALLBACK_AZURE}
+      FIREWORKS_API_KEY: ${FIREWORKS_API_KEY}
+      FIREWORKS_BASE_URL: ${FIREWORKS_BASE_URL}
+      FIREWORKS_MODEL: ${FIREWORKS_MODEL}
+      FIREWORKS_FALLBACK_MODEL: ${FIREWORKS_FALLBACK_MODEL}
+      FIREWORKS_TIMEOUT: ${FIREWORKS_TIMEOUT}
+      FIREWORKS_STREAM_TIMEOUT: ${FIREWORKS_STREAM_TIMEOUT}
+      FIREWORKS_CONNECT_TIMEOUT: ${FIREWORKS_CONNECT_TIMEOUT}
+      # #691 — leitura do CC por OCR. Os três a true ligam-na; vazio = desligada.
+      CC_EXTRACTION_ENABLED: ${CC_EXTRACTION_ENABLED}
+      CC_EXTRACTION_LEGAL_APPROVED: ${CC_EXTRACTION_LEGAL_APPROVED}
+      CC_EXTRACTION_PROVIDER_APPROVED: ${CC_EXTRACTION_PROVIDER_APPROVED}
       # Who, among the roles that SEE Mida (a business setting, not env), also
       # gets the 3D avatar and the voice. Comma-separated Spatie role names;
       # unset/empty falls back to CEO,MarketingDirector; `none` = nobody.
@@ -139,6 +157,19 @@ services:
       FINE_OCR_SCALE_TO: ${FINE_OCR_SCALE_TO}
       FINE_OCR_TMP_DIR: ${FINE_OCR_TMP_DIR}
       FINE_VISION_AFTER_OCR_SECONDS: ${FINE_VISION_AFTER_OCR_SECONDS}
+      # LF-1524 — ler a FINE toda: partes de texto, prazo da análise, quota por
+      # minuto, lotes de OCR e tamanho do PDF (vazio = o valor por omissão).
+      FINE_CHUNK_MAX_CHARS: ${FINE_CHUNK_MAX_CHARS}
+      FINE_MAX_CHARS: ${FINE_MAX_CHARS}
+      FINE_SKIP_REPAYMENT_TABLES: ${FINE_SKIP_REPAYMENT_TABLES}
+      FINE_TOTAL_BUDGET_SECONDS: ${FINE_TOTAL_BUDGET_SECONDS}
+      FINE_PART_MIN_SECONDS: ${FINE_PART_MIN_SECONDS}
+      FINE_TOKENS_PER_MINUTE: ${FINE_TOKENS_PER_MINUTE}
+      FINE_CHARS_PER_TOKEN: ${FINE_CHARS_PER_TOKEN}
+      FINE_VISION_MAX_PAGES: ${FINE_VISION_MAX_PAGES}
+      FINE_OCR_BATCH_PAGES: ${FINE_OCR_BATCH_PAGES}
+      FINE_OCR_TOTAL_BUDGET_SECONDS: ${FINE_OCR_TOTAL_BUDGET_SECONDS}
+      FINE_MAX_UPLOAD_MB: ${FINE_MAX_UPLOAD_MB}
       # LF-100081 — data de vigência do cancelamento automático da janela de
       # 30 dias. Sem esta variável o comando cai no guarda das 7 dias de folga,
       # que NÃO chega: um processo exatamente no dia 37 fica dentro da folga e
@@ -176,6 +207,7 @@ services:
       PROCESS_EMAIL_MAILBOX_RETENTION_DAYS: ${PROCESS_EMAIL_MAILBOX_RETENTION_DAYS}
       PROCESS_EMAIL_MAX_ATTACHMENT_BYTES_PER_PROCESS: ${PROCESS_EMAIL_MAX_ATTACHMENT_BYTES_PER_PROCESS}
       PROCESS_EMAIL_SIZE_REPORT_WEBHOOK: ${PROCESS_EMAIL_SIZE_REPORT_WEBHOOK}
+      DISCORD_ALERTS_WEBHOOK: ${DISCORD_ALERTS_WEBHOOK}
       # LF-1469 — SÓ DEV: liga a caixa de testes (MAIL_USERNAME/MAIL_PASSWORD) a
       # todos os CEO/CreditManager/CreditTeamManager. Recusa em produção.
       PROCESS_EMAIL_DEV_AUTOLINK: ${PROCESS_EMAIL_DEV_AUTOLINK}
@@ -205,8 +237,13 @@ services:
     command: php artisan schedule:work
     environment:
       # Same meeting worker contract as app; recovery/copies run here.
+      MIDA_CONVERSATION_RETENTION_DAYS: ${MIDA_CONVERSATION_RETENTION_DAYS:-90}
+      MIDA_RETENTION_PURGE_ENABLED: ${MIDA_RETENTION_PURGE_ENABLED:-false}
       MIDA_MEET_WORKER_URL: ${MIDA_MEET_WORKER_URL}
       MIDA_MEET_WORKER_TOKEN: ${MIDA_MEET_WORKER_TOKEN}
+      # OCR temp dir must be the one app writes to: the hourly fine:sweep-ocr-temp
+      # runs here (empty = storage/app/ocr-tmp on the shared storage volume).
+      FINE_OCR_TMP_DIR: ${FINE_OCR_TMP_DIR}
       # Migrações (LF-100121): quem migra é o contentor `app`. Este espera (com
       # limite de tempo) que não haja migrações pendentes e só depois arranca o
       # scheduler, para não correr tarefas contra um esquema meio migrado.
@@ -292,6 +329,7 @@ services:
       PROCESS_EMAIL_MAILBOX_RETENTION_DAYS: ${PROCESS_EMAIL_MAILBOX_RETENTION_DAYS}
       PROCESS_EMAIL_MAX_ATTACHMENT_BYTES_PER_PROCESS: ${PROCESS_EMAIL_MAX_ATTACHMENT_BYTES_PER_PROCESS}
       PROCESS_EMAIL_SIZE_REPORT_WEBHOOK: ${PROCESS_EMAIL_SIZE_REPORT_WEBHOOK}
+      DISCORD_ALERTS_WEBHOOK: ${DISCORD_ALERTS_WEBHOOK}
       # LF-1469 — SÓ DEV: liga a caixa de testes (MAIL_USERNAME/MAIL_PASSWORD) a
       # todos os CEO/CreditManager/CreditTeamManager. Recusa em produção.
       PROCESS_EMAIL_DEV_AUTOLINK: ${PROCESS_EMAIL_DEV_AUTOLINK}

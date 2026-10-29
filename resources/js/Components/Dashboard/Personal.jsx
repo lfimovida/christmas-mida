@@ -181,8 +181,8 @@ export default function PersonalDashboard({ resultados }) {
     // it defaults to the whole team, so a personal count of 5 opened a list of 6.
     // The status id pre-selects the list's own status filter, so "Canceladas"
     // lands on cancelled policies rather than on everything.
-    // No link where «Rever Propostas» refuses the viewer (the Coordenador
-    // Nacional — NationalCoordinatorBlockedRoutes): the counter stays, unlinked.
+    // No link where «Rever Propostas» refuses the viewer (ReviewProposalsAccess;
+    // the Coordenador Nacional is served again since LF-1503): the counter stays, unlinked.
     const canReview = usePage().props?.routeAccess?.reviewProposals !== false;
 
     const policiesLink = (policyStatusId = null) => canReview && route('proposal.review', {

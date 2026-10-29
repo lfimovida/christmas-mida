@@ -1,7 +1,11 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
-import { handleToast } from "@/Components/toast";
+import { handleToast, dismissToast } from "@/Components/toast";
 import { Button } from "@/Components/ui/button";
+import { queueVisit, isSkippedVisit, asInterruptedUpload, notifyDroppedAction, whenPageStays } from "@/lib/emissionVisitQueue";
+import { notifyUnfinishedUpload, uploadToastId } from "@/lib/networkError";
+
+const TOAST_ID = uploadToastId("important");
 
 /**
  * LF-249 — secção exclusiva para anexar UM documento importante ao processo,
@@ -15,6 +19,39 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
     const inputRef = useRef(null);
 
     const pick = () => inputRef.current?.click();
+
+    // The «Carregamento interrompido» notice belongs to this page (see upload()).
+    useEffect(() => () => dismissToast(TOAST_ID), []);
+
+    const upload = (selected) => {
+        dismissToast(TOAST_ID);
+        const formData = new FormData();
+        formData.append("file", selected);
+        setBusy(true);
+        // LF-100561 — same queue as the CC uploads: never cancels one of them.
+        queueVisit(() => new Promise((settled) => router.post(route("proposal.upload-important-doc"), formData, {
+            forceFormData: true,
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => {
+                setFile({ name: selected.name, size: selected.size });
+                handleToast({ message: "Documento importante carregado com sucesso!", type: "success" });
+            },
+            onError: () => handleToast({ message: "Não foi possível carregar o documento.", type: "error" }),
+            onFinish: () => {
+                setBusy(false);
+                settled();
+            },
+        }))).catch((error) => {
+            // Dropped while waiting (another visit started): the section is
+            // released and the user is told, with a retry of the same file.
+            if (!isSkippedVisit(error)) throw error;
+            setBusy(false);
+            whenPageStays().then((stays) => {
+                if (stays) notifyUnfinishedUpload({ toast: handleToast, side: "important", error: asInterruptedUpload(error), retry: () => upload(selected) });
+            });
+        });
+    };
 
     const onSelect = (e) => {
         const selected = e.target.files?.[0];
@@ -32,25 +69,12 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
             return;
         }
 
-        const formData = new FormData();
-        formData.append("file", selected);
-        setBusy(true);
-        router.post(route("proposal.upload-important-doc"), formData, {
-            forceFormData: true,
-            preserveScroll: true,
-            preserveState: true,
-            onSuccess: () => {
-                setFile({ name: selected.name, size: selected.size });
-                handleToast({ message: "Documento importante carregado com sucesso!", type: "success" });
-            },
-            onError: () => handleToast({ message: "Não foi possível carregar o documento.", type: "error" }),
-            onFinish: () => setBusy(false),
-        });
+        upload(selected);
     };
 
     const remove = () => {
         setBusy(true);
-        router.delete(route("proposal.delete-important-doc"), {
+        queueVisit(() => new Promise((settled) => router.delete(route("proposal.delete-important-doc"), {
             preserveScroll: true,
             preserveState: true,
             onSuccess: () => {
@@ -58,7 +82,15 @@ export default function ImportantDocumentUploader({ existingDocument = null }) {
                 handleToast({ message: "Documento importante removido.", type: "success" });
             },
             onError: () => handleToast({ message: "Não foi possível remover o documento.", type: "error" }),
-            onFinish: () => setBusy(false),
+            onFinish: () => {
+                setBusy(false);
+                settled();
+            },
+        }))).catch((error) => {
+            if (!isSkippedVisit(error)) throw error;
+            // Dropped while waiting: the file is still shown, and the user is told.
+            setBusy(false);
+            notifyDroppedAction();
         });
     };
 

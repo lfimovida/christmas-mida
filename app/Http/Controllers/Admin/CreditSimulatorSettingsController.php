@@ -157,6 +157,9 @@ class CreditSimulatorSettingsController extends Controller
             'selo.credito_pct_ate_5_anos' => 'required|numeric|min:0|max:30',
             'selo.credito_pct_5_ou_mais_anos' => 'required|numeric|min:0|max:30',
 
+            'euribor_6m' => 'sometimes|nullable|numeric|min:-2|max:15|decimal:0,4',
+            'euribor_12m' => 'sometimes|nullable|numeric|min:-2|max:15|decimal:0,4',
+
             'taeg_enabled' => 'required|boolean',
             'taeg_charges.seguro_vida' => 'required|boolean',
             'taeg_charges.custos_contratuais' => 'required|boolean',
@@ -265,6 +268,13 @@ class CreditSimulatorSettingsController extends Controller
             $dpaComposition = [];
         }
 
+        $rates = [];
+        foreach (['euribor_6m', 'euribor_12m'] as $rate) {
+            if (array_key_exists($rate, $validated) && $validated[$rate] !== null) {
+                $rates["rates.$rate"] = (float) $validated[$rate];
+            }
+        }
+
         CreditSimulatorSettings::put([
             'imt_hpp_continente' => $brackets,
             'imt_confirmed' => $confirmed,
@@ -284,7 +294,7 @@ class CreditSimulatorSettingsController extends Controller
             'taeg_exemplo_representativo' => (string) ($validated['taeg_exemplo_representativo'] ?? ''),
             'show_total_cost_public' => (bool) $validated['show_total_cost_public'],
             'simulador_publico_ativo' => (bool) $validated['simulador_publico_ativo'],
-        ] + $dpaComposition, $request->user()?->id, $summary);
+        ] + $dpaComposition + $rates, $request->user()?->id, $summary, $validated['version'] ?? null);
 
         if ($confirmationRevoked) {
             return redirect()->back()->with(

@@ -493,6 +493,6 @@ test('widget unmount invalidates pending turns, aborts streaming and releases vo
     assert.equal(aborted, true);
     assert.equal(voiceReleased, true);
     assert.match(src, /signal: controller\.signal/);
-    assert.match(src, /await sendStreaming\(id, text, gen\);\s*if \(gen !== turnGenRef\.current\) return;\s*if \(!streamed\)/,
+    assert.match(src, /await sendStreaming\(id, text, gen, client\);\s*if \(gen !== turnGenRef\.current\) return;\s*if \(!streamed\)/,
         'an unmounted stream must not send a second message through the fallback');
 });

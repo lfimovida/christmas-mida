@@ -205,8 +205,11 @@ export default function BanksCommunicationCard({
     // Banks this process actually emailed, and which of them already replied.
     // Failed attempts (LF-1118) are history rows too, but a bank whose email
     // never left was NOT contacted — it must not count here.
+    //
+    // Keyed by the bank's CURRENT registry name (LF-100133): a bank renamed in
+    // Bancos Mutuantes is still the bank this process already emailed.
     const contactedBankNames = useMemo(
-        () => new Set((bankEmailLogs || []).filter((l) => !l.failed).map((l) => l.bank_name)),
+        () => new Set((bankEmailLogs || []).filter((l) => !l.failed).map((l) => l.current_bank_name || l.bank_name)),
         [bankEmailLogs]
     );
     const responses = bankResponses || {};
@@ -247,7 +250,8 @@ export default function BanksCommunicationCard({
     const reminderCounts = useMemo(() => {
         const counts = {};
         (bankEmailLogs || []).forEach((l) => {
-            if (l.is_reminder && !l.failed) counts[l.bank_name] = (counts[l.bank_name] || 0) + 1;
+            const name = l.current_bank_name || l.bank_name;
+            if (l.is_reminder && !l.failed) counts[name] = (counts[name] || 0) + 1;
         });
         return counts;
     }, [bankEmailLogs]);
