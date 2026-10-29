@@ -1,6 +1,7 @@
 import ResponsibilityContainer from "../../ResponsibilityContainer";
 import SimulateCard from "../../ResponsibilityCards/Simulate";
 import SimulationsCard from "../../ResponsibilityCards/Simulations";
+import SimulationHistoryCard from "../../ResponsibilityCards/SimulationHistory";
 import LeadCenterCard from "../../ResponsibilityCards/LeadCenter";
 import OrganizationalChartCard from "../../ResponsibilityCards/OrganizationalChart";
 import EmitProposalsCard from "../../ResponsibilityCards/EmitProposals";
@@ -46,6 +47,7 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
             )}
             <SimulateCard />
             <SimulationsCard />
+            <SimulationHistoryCard />
             <LeadCenterCard />
             {<OrganizationalChartCard />}
             <EmitProposalsCard />

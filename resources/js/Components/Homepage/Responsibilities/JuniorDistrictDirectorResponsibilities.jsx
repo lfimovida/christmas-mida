@@ -2,6 +2,7 @@ import { usePage } from "@inertiajs/react";
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
 import SimulateCard from "../ResponsibilityCards/Simulate";
+import SimulationHistoryCard from "../ResponsibilityCards/SimulationHistory";
 import LeadCenterCard from "../ResponsibilityCards/LeadCenter";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
@@ -29,6 +30,7 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             {<DashboardCard invertColors />}
             {<NationalRankingCard invertColors />}
             <SimulateCard invertColors />
+            <SimulationHistoryCard invertColors />
             <LeadCenterCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />

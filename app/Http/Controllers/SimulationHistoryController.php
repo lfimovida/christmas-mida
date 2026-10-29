@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\CreditSimulatorService;
+use App\Support\ProductionScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -19,7 +20,8 @@ use Inertia\Inertia;
  * Âmbito: o próprio mais User::getTeamMembers() — a regra que já decide quem
  * um DE/DDJ/CN vê no desempenho da equipa (canViewUserPerformance). Não há
  * regra nova: um Consultor vê só as suas, um DE os consultores diretos, um
- * DDJ/CN/Gestor(a) de Crédito/CEO toda a subárvore (supervisor_id).
+ * DDJ/Gestor(a) de Crédito toda a subárvore (supervisor_id). O CEO e os
+ * coordenadores leem a rede inteira (LF-100572, NETWORK_ROLES).
  *
  * O que se mostra: só o resumo (tipo, data, quem simulou, prémio/capital ou
  * montante/prazo). Nunca o email, o telefone ou o form_data do cliente — numa
@@ -34,11 +36,23 @@ class SimulationHistoryController extends Controller
 {
     private const KINDS = ['all', 'insurance', 'credit'];
 
+    /**
+     * LF-100572 — roles that read the whole network, whoever reports to whom.
+     * Most of the network has no supervisor_id (on DEV 348 of 382 consultants),
+     * so a subtree left the CEO with 19 of 414 people. The coordinators are the
+     * dashboard's network-wide roles (LF-100341); the CEO joins them here
+     * (decision of 29/10/2026). Everyone else keeps getTeamMembers(), the
+     * company rule (LF-100264).
+     */
+    public const NETWORK_ROLES = ['CEO', ...ProductionScope::COORDINATOR_ROLES];
+
     public function index(Request $request)
     {
         $user = $request->user();
+        // By the union of roles, like readsWholeNetwork() (LF-100503).
+        $network = $user->hasAnyRole(self::NETWORK_ROLES);
 
-        $team = $user->getTeamMembers()
+        $team = ($network ? User::query()->get(['id', 'name']) : $user->getTeamMembers())
             ->reject(fn ($member) => $member->id === $user->id)
             ->unique('id')
             ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)
@@ -94,7 +108,11 @@ class SimulationHistoryController extends Controller
             $cre = (int) $mine->where('kind', 'credit')->sum('total');
 
             return ['user_id' => $id, 'name' => $names[$id] ?? '', 'insurance' => $ins, 'credit' => $cre, 'total' => $ins + $cre];
-        })->values();
+        })
+            // Across the whole network, hundreds of zero rows would bury the
+            // few who simulated; a team keeps its zeros (who did not simulate).
+            ->when($network, fn ($rows) => $rows->filter(fn ($row) => $row['total'] > 0))
+            ->values();
 
         return Inertia::render('Simulations/History', [
             'simulations' => $simulations,
@@ -107,6 +125,7 @@ class SimulationHistoryController extends Controller
                 'ate' => $to->toDateString(),
             ],
             'canSeeInsurance' => $insurance,
+            'network' => $network,
         ]);
     }
 

@@ -222,6 +222,15 @@ class SimulationHistoryTest extends TestCase
         $this->assertSame(2, $summary->first()['credit']);
     }
 
+    public function test_mida_describes_the_network_scope_to_the_ceo_and_the_team_scope_to_a_director(): void
+    {
+        Role::findOrCreate('CEO', 'web');
+        $ceo = $this->user('CEO', 'Francisca CEO');
+
+        $this->assertStringContainsString('do próprio e de toda a rede', \App\Services\Mida\MidaSystemPrompt::platformMap($ceo));
+        $this->assertStringContainsString('para quem tem equipa, da sua estrutura', \App\Services\Mida\MidaSystemPrompt::platformMap($this->de));
+    }
+
     public function test_a_team_director_still_sees_only_the_company_rule_not_the_network(): void
     {
         $this->credit($this->other);
