@@ -21,12 +21,15 @@ test('meeting invitation renders an unchecked required declaration and explicit 
     const html = renderPage(Index, {
         auth: { user: { id: 1, name: 'CEO', roles: ['CEO'] } }, workerConfigured: true,
         informationNotice: { version: 'test-version', text: 'Declaração de informação previamente aprovada.' },
+        authorityNotice: { version: 'authority-version', text: 'Declaração de responsabilidade do organizador.' },
     });
-    const declaration = html.match(/<input[^>]*type="checkbox"[^>]*required=""[^>]*>/)?.[0];
-    assert.ok(declaration, 'a declaração tem de ser obrigatória');
-    assert.doesNotMatch(declaration, /checked/);
+    const declarations = html.match(/<input[^>]*type="checkbox"[^>]*required=""[^>]*>/g) || [];
+    assert.equal(declarations.length, 2, 'as duas declarações têm de ser obrigatórias');
+    for (const declaration of declarations) assert.doesNotMatch(declaration, /checked/);
+    assert.ok(declarations.some((d) => /name="authority_confirmed"/.test(d)), 'a declaração de autoridade do organizador é obrigatória');
     assert.match(plain(html), /Declaração de informação previamente aprovada/);
-    assert.match(plain(html), /não constitui consentimento individual/);
+    assert.match(plain(html), /Declaração de responsabilidade do organizador/);
+    assert.match(plain(html), /não constituem consentimento individual/);
     assert.match(plain(html), /não é importada do Zoom/);
 });
 

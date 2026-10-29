@@ -160,7 +160,7 @@ class MidaMeetingsTest extends TestCase
             'join_url' => 'https://us02web.zoom.us/j/123456?pwd=segredo',
             'variant' => 'web_gpu',
             'suggestions_enabled' => true,
-            'information_confirmed' => true, 'information_version' => \App\Services\MidaMeet\MeetingInformation::VERSION,
+            'information_confirmed' => true, 'information_version' => \App\Services\MidaMeet\MeetingInformation::VERSION, 'authority_confirmed' => true, 'authority_version' => \App\Services\MidaMeet\MeetingAuthority::VERSION,
         ])->assertSessionHasNoErrors()->assertRedirect();
 
         // O POST ao worker corre depois da resposta (terminate): já correu aqui.
@@ -324,10 +324,10 @@ class MidaMeetingsTest extends TestCase
     {
         $this->fakeWorker();
         $this->actingAs($this->ceo)->post(route('mida-meetings.store'), [
-            'title' => 'X', 'platform' => 'zoom', 'join_url' => 'https://zoom.us.evil.example/j/1', 'variant' => 'web_gpu', 'information_confirmed' => true, 'information_version' => \App\Services\MidaMeet\MeetingInformation::VERSION,
+            'title' => 'X', 'platform' => 'zoom', 'join_url' => 'https://zoom.us.evil.example/j/1', 'variant' => 'web_gpu', 'information_confirmed' => true, 'information_version' => \App\Services\MidaMeet\MeetingInformation::VERSION, 'authority_confirmed' => true, 'authority_version' => \App\Services\MidaMeet\MeetingAuthority::VERSION,
         ])->assertSessionHasErrors('join_url');
         $this->actingAs($this->ceo)->post(route('mida-meetings.store'), [
-            'title' => 'X', 'platform' => 'teams', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'variant' => 'web_4_core', 'information_confirmed' => true, 'information_version' => \App\Services\MidaMeet\MeetingInformation::VERSION,
+            'title' => 'X', 'platform' => 'teams', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'variant' => 'web_4_core', 'information_confirmed' => true, 'information_version' => \App\Services\MidaMeet\MeetingInformation::VERSION, 'authority_confirmed' => true, 'authority_version' => \App\Services\MidaMeet\MeetingAuthority::VERSION,
         ])->assertSessionHasErrors('join_url');
 
         $this->assertSame(0, MidaMeeting::count());
@@ -347,7 +347,7 @@ class MidaMeetingsTest extends TestCase
         $this->fakeWorker([], fn () => Http::response(['error' => $error], $status));
 
         $this->actingAs($this->ceo)->post(route('mida-meetings.store'), [
-            'title' => 'Falha', 'platform' => 'meet', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'variant' => 'web_4_core', 'information_confirmed' => true, 'information_version' => \App\Services\MidaMeet\MeetingInformation::VERSION,
+            'title' => 'Falha', 'platform' => 'meet', 'join_url' => 'https://meet.google.com/abc-defg-hij', 'variant' => 'web_4_core', 'information_confirmed' => true, 'information_version' => \App\Services\MidaMeet\MeetingInformation::VERSION, 'authority_confirmed' => true, 'authority_version' => \App\Services\MidaMeet\MeetingAuthority::VERSION,
         ])->assertRedirect()->assertSessionHas('success');
 
         $meeting = MidaMeeting::firstOrFail();

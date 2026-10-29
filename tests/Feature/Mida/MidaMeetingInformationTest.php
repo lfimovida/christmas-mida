@@ -53,6 +53,7 @@ final class MidaMeetingInformationTest extends TestCase
             'join_url' => 'https://zoom.us/j/123', 'variant' => 'web_4_core',
             'suggestions_enabled' => true, 'information_confirmed' => true,
             'information_version' => MeetingInformation::VERSION,
+            'authority_confirmed' => true, 'authority_version' => \App\Services\MidaMeet\MeetingAuthority::VERSION,
             'invitee_emails' => [],
         ], $extra);
     }
