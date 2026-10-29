@@ -262,6 +262,7 @@ class ProcessEmailRecorder
                     abort(403, 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.', ['X-Refusal-Reason' => '1']);
                 }
 
+                app(\App\Services\Mida\MidaEmailLifecycle::class)->invalidate('process_email', (int) $email->id);
                 $updated = ProcessEmail::whereKey($email->id)
                     ->whereNull('proposal_id')
                     ->whereNull('purged_at')

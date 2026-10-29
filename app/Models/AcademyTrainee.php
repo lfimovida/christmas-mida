@@ -185,6 +185,12 @@ class AcademyTrainee extends Model
         return $this->hasMany(AcademyClassEnrollment::class, 'trainee_id');
     }
 
+    /** LF-100440 — as turmas em que o formando está (exclui as que deixou). */
+    public function activeEnrollments()
+    {
+        return $this->enrollments()->active();
+    }
+
     public function quizAttempts()
     {
         return $this->hasMany(AcademyQuizAttempt::class, 'trainee_id');

@@ -4,16 +4,19 @@ import ImportantDocumentUploader from "@/Components/Proposals/ImportantDocumentU
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { router, usePage } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
 import { afterIssueRouteName } from "@/Utils/afterIssue";
+import { queueVisit, isSkippedVisit, notifyDroppedAction, dismissDroppedAction } from "@/lib/emissionVisitQueue";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, importantDocument = null }) {
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false }) {
     const routeAccess = usePage().props?.routeAccess;
     const [uploadedFiles, setUploadedFiles] = useState({});
     const [isSubmitting, setIsSubmitting] = useState(false);
+    // LF-100561 — the «Ação interrompida» notice belongs to this page.
+    useEffect(() => dismissDroppedAction, []);
 
     const handleUploadSuccess = (titularKey, side, fileData) => {
         setUploadedFiles(prev => ({
@@ -95,7 +98,8 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         // preserveState: true keeps the CCUploader components mounted on error,
         // so the user does not lose the visual state of files they already
         // uploaded (the files themselves stay in the session either way).
-        router.post(route("proposal.insurance-submit"), { is_draft: false }, {
+        // LF-100561 — after the uploads still in the queue, never cancelling one.
+        queueVisit(() => new Promise((settled) => router.post(route("proposal.insurance-submit"), { is_draft: false }, {
             preserveState: true,
             preserveScroll: true,
             onSuccess: () => {
@@ -123,7 +127,13 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
             },
             onFinish: () => {
                 setIsSubmitting(false);
+                settled();
             },
+        }))).catch((error) => {
+            setIsSubmitting(false);
+            if (!isSkippedVisit(error)) throw error;
+            // Dropped while waiting (another visit on this page): say so.
+            notifyDroppedAction();
         });
     };
 
@@ -142,6 +152,20 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                         </p>
                     </div>
 
+                    {/* LF-100554 — files dropped because the people changed after the upload. */}
+                    {discardedIdentityDocuments.length > 0 && (
+                        <div role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning">
+                            Os documentos de identificação carregados para {discardedIdentityDocuments.join(', ')} foram
+                            removidos porque já não correspondem às pessoas desta proposta. Carregue-os de novo.
+                        </div>
+                    )}
+
+                    {discardedImportantDocument && (
+                        <div role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning">
+                            O documento importante carregado foi removido porque já não pertence a esta proposta. Carregue-o de novo.
+                        </div>
+                    )}
+
                     {titulars.length === 0 ? (
                         <div className="text-center py-8 text-neutral-600">
                             <p>Nenhum titular encontrado. Por favor, volte e complete os dados dos titulares.</p>
@@ -153,6 +177,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                                 titularName={titular.name}
                                 titularType={titular.type}
                                 titularIndex={titular.index}
+                                titularToken={titular.token || null}
                                 documentType={titular.identity_document_type}
                                 existingFront={titular.existingFront || null}
                                 existingBack={titular.existingBack || null}

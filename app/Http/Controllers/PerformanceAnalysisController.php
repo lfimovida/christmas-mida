@@ -729,7 +729,10 @@ class PerformanceAnalysisController extends Controller
                 }
 
         return $performers
-                    ->sortByDesc('api')
+                    ->sortBy([
+                        ['api', 'desc'],
+                        ['id', 'asc'], // Tie-breaker: ascending user ID
+                    ])
             ->take($limit)
                     ->values();
     }

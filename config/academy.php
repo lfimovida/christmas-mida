@@ -155,4 +155,38 @@ return [
 
     'contract_cc_reading_enabled' => (bool) EnvDefault::get('ACADEMY_CONTRACT_CC_READING_ENABLED', false),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Recrutamento — retenção do currículo (LF-319)
+    |--------------------------------------------------------------------------
+    |
+    | O formulário público de recrutamento recebe o currículo do candidato. O
+    | currículo serve para UM fim: decidir a candidatura. De quem é inscrito na
+    | Academia (inscrito, em formação ou concluído), fica. De quem fica
+    | pendente ou é recusado, o comando agendado academy:purge-candidate-cvs
+    | apaga-o (ficheiro e linha) passados N dias sobre o envio. N é este valor.
+    |
+    | Por defeito 180 dias (6 meses), que é também o prazo que o formulário
+    | anuncia ao candidato: a página lê este mesmo valor. ⚠️ Decisão da L&F em
+    | aberto; muda-se por ACADEMY_CANDIDATE_CV_RETENTION_DAYS sem tocar em
+    | código. Lido por EnvDefault::get: a Coolify passa uma variável vazia como
+    | "" e "" tem de valer o defeito, nunca 0. Um valor <= 0 é inválido e o
+    | comando recusa-se a correr (não apaga nada).
+    |
+    */
+
+    /*
+    | Recrutamento — limite do formulário público (LF-319). Cada envio guarda até
+    | 5 MB no disco privado; o `public-forms` (20/min por IP) deixava encher o
+    | disco. Por IP (middleware, conta todos os envios): 10 por hora. Por email
+    | (no controlador, conta só candidaturas guardadas, para um terceiro que
+    | saiba o email não bloquear o candidato com envios inválidos): 3 por dia.
+    */
+
+    'recruitment_form_per_ip_per_hour' => (int) EnvDefault::get('RECRUITMENT_FORM_PER_IP_PER_HOUR', 10),
+
+    'recruitment_form_per_email_per_day' => (int) EnvDefault::get('RECRUITMENT_FORM_PER_EMAIL_PER_DAY', 3),
+
+    'candidate_cv_retention_days' => (int) EnvDefault::get('ACADEMY_CANDIDATE_CV_RETENTION_DAYS', 180),
+
 ];

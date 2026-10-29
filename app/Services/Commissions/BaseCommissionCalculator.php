@@ -439,7 +439,11 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         ];
     }
 
-    protected function computeInsuranceAmount($userCommissionSummary, $isCancelled = false)
+    /**
+     * @param  int|null  $originUserId  o subordinado direto cujo resumo é somado;
+     *                                  entra na line_key de cada linha (LF-100428).
+     */
+    protected function computeInsuranceAmount($userCommissionSummary, $isCancelled = false, ?int $originUserId = null)
     {
         $totalCommission = 0;
         $totalAPI = 0;
@@ -496,6 +500,12 @@ abstract class BaseCommissionCalculator implements CommissionInterface
                     'complementary_rate' => $commissionRates['complementary'],
                     'complementary_commission' => round($policy->getComplementaryCommissionAt($policyDate, $commissionRates['complementary']) * $proportionalFactor, 2),
                     'months_paid' => $monthsCompleted,
+                    // LF-100428: o caminho até esta linha (subordinado + pessoal/
+                    // equipa, e o caminho que ele próprio trazia). A mesma apólice
+                    // pode chegar duas vezes ao balde por caminhos diferentes; é
+                    // isto que deixa a exclusão da DF voltar à SUA linha mesmo que
+                    // a ordem mude ou que os valores coincidam.
+                    'line_key' => self::routeLineKey($originUserId, $getter, $policyObj['line_key'] ?? null),
                 ];
 
                 if ($isCancelled) {
@@ -511,6 +521,20 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         }
 
         return [$totalAPI, $totalCommission, $totalCharged];
+    }
+
+    /**
+     * "u12:P" (pessoal do subordinado #12) ou "u12:T/u30:P" (a equipa do #12,
+     * onde a linha veio do pessoal do #30). Nulo sem subordinado de origem.
+     */
+    private static function routeLineKey(?int $originUserId, string $getter, ?string $innerKey): ?string
+    {
+        if ($originUserId === null) {
+            return $innerKey;
+        }
+        $key = 'u' . $originUserId . ':' . ($getter === 'getPersonal' ? 'P' : 'T');
+
+        return $innerKey !== null && $innerKey !== '' ? $key . '/' . $innerKey : $key;
     }
 
     public function computeFundingAmount($userCommissionSummary) {
@@ -660,8 +684,8 @@ abstract class BaseCommissionCalculator implements CommissionInterface
             }
             $userCommissionSummary = $commissionCalculator->calculate();
 
-            [$totalAPIUser, $totalCommissionToReceiveUser, $totalActiveChargedUser] = $this->computeInsuranceAmount($userCommissionSummary, false);
-            [$totalCancelledAPIUser, $totalCommissionToReturnUser, $totalCancelledChargedUser] = $this->computeInsuranceAmount($userCommissionSummary, true);
+            [$totalAPIUser, $totalCommissionToReceiveUser, $totalActiveChargedUser] = $this->computeInsuranceAmount($userCommissionSummary, false, (int) $subordinate->id);
+            [$totalCancelledAPIUser, $totalCommissionToReturnUser, $totalCancelledChargedUser] = $this->computeInsuranceAmount($userCommissionSummary, true, (int) $subordinate->id);
 
 
 

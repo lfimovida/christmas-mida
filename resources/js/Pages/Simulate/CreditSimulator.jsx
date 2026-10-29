@@ -1,4 +1,4 @@
-import { Head } from "@inertiajs/react";
+import { Head, Link } from "@inertiajs/react";
 import { useState } from "react";
 import axios from "axios";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
@@ -69,9 +69,20 @@ export default function CreditSimulator({ auth, prefill = {}, limits = {}, displ
             <AuthenticatedLayout user={auth.user} news={false}>
                 <div className="py-12">
                     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
-                        <div className="flex items-center gap-3">
-                            <Calculator className="w-8 h-8 text-primary" />
-                            <h1 className="text-3xl font-bold text-primary">Simulador de Crédito</h1>
+                        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+                            <div className="flex items-center gap-3">
+                                <Calculator className="w-8 h-8 text-primary" />
+                                <h1 className="text-3xl font-bold text-primary">Simulador de Crédito</h1>
+                            </div>
+                            {/* LF-1404 — cada simulação fica no histórico (só o resumo).
+                                LF-100572 — no `tipo`: whoever sees insurance opens with both
+                                (a credit-only profile only ever gets credit). */}
+                            <Link
+                                href={route("simulations.history")}
+                                className="text-sm font-bold text-primary hover:underline"
+                            >
+                                Histórico de simulações
+                            </Link>
                         </div>
                         <p className="text-sm text-neutral-600 max-w-3xl">
                             Estimativa rápida com os pressupostos de taxa da casa — os mesmos cálculos do Mapa de

@@ -85,10 +85,13 @@ class MarketingConsentTest extends TestCase
 
     public function test_recruitment_form_links_the_consent_to_the_candidate(): void
     {
+        \Illuminate\Support\Facades\Storage::fake('private'); // LF-319: the form now carries a CV
         $this->post(route('recrutamento.store'), [
             'nomeCompleto' => 'Bruno Costa',
             'email' => 'bruno.costa@gmail.com',
             'contacto' => '+351912345678',
+            'localidade' => 'Lisboa',
+            'curriculo' => \Illuminate\Http\UploadedFile::fake()->createWithContent('cv.pdf', "%PDF-1.4\n%%EOF\n"),
             'marketing_consent' => true,
         ])->assertSessionHasNoErrors();
 
@@ -103,10 +106,13 @@ class MarketingConsentTest extends TestCase
 
     public function test_recruitment_form_defaults_to_no_consent(): void
     {
+        \Illuminate\Support\Facades\Storage::fake('private'); // LF-319: the form now carries a CV
         $this->post(route('recrutamento.store'), [
             'nomeCompleto' => 'Carla Dias',
             'email' => 'carla.dias@gmail.com',
             'contacto' => '+351912345679',
+            'localidade' => 'Lisboa',
+            'curriculo' => \Illuminate\Http\UploadedFile::fake()->createWithContent('cv.pdf', "%PDF-1.4\n%%EOF\n"),
         ])->assertSessionHasNoErrors();
 
         $this->assertFalse(MarketingConsent::latestFor('carla.dias@gmail.com')->consented);

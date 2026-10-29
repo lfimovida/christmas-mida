@@ -32,4 +32,14 @@ final class RegionalCoordinators
     {
         return self::is($user) ? $user->getAllSubordinates() : $user->getTeamMembers();
     }
+
+    /**
+     * getTeamViewScope(), com os regionais a verem a sua estrutura como o
+     * Coordenador. A equipa para VER (LF-100264); teamMembers() fica para
+     * EDITAR.
+     */
+    public static function teamViewScope(User $user): Collection
+    {
+        return self::is($user) ? $user->getAllSubordinates() : $user->getTeamViewScope();
+    }
 }

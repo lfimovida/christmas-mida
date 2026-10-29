@@ -52,7 +52,7 @@ final class MidaMeetingFinancialPanelTest extends TestCase
         ]);
     }
 
-    public function test_ceo_can_read_finance_and_superadmin_only_aggregates_without_gate_bypass(): void
+    public function test_finance_aggregates_do_not_grant_superadmin_access_to_other_owners_meetings(): void
     {
         $ceo = $this->user('CEO');
         $super = $this->user('SuperAdmin');
@@ -76,7 +76,7 @@ final class MidaMeetingFinancialPanelTest extends TestCase
         $this->actingAs($super)->get(route('mida-meetings.finance', ['month' => '2026-10']))
             ->assertInertia(fn (Assert $page) => $page->component('Mida/Financeiro/Index')
                 ->where('finance.totals.EUR', '6.00')->has('finance.lines', 1)
-                ->where('routeAccess.midaMeetingFinance', true)->where('routeAccess.midaMeetings', false)
+                ->where('routeAccess.midaMeetingFinance', true)->where('routeAccess.midaMeetings', true)
                 ->missing('live')->missing('finished')->missing('meeting'));
         $response = $this->getJson(route('mida-meetings.finance-state', ['month' => '2026-10', 'uuid' => $meeting->uuid]))
             ->assertOk()->assertJsonPath('finance.totals.EUR', '6.00')->assertJsonCount(1, 'finance.lines');
@@ -84,7 +84,7 @@ final class MidaMeetingFinancialPanelTest extends TestCase
             'https://zoom.us/j/private', 'meeting_id', 'generation', 'requested_by', 'participants', '"tariff"'] as $private) {
             $this->assertStringNotContainsString($private, $response->getContent());
         }
-        $this->get(route('mida-meetings.index'))->assertForbidden();
+        $this->get(route('mida-meetings.index'))->assertOk();
         $this->actingAs($super)->get(route('mida-meetings.show', $meeting->uuid))->assertForbidden();
         foreach ([$meeting, $other] as $privateMeeting) {
             $this->getJson(route('mida-meetings.state', $privateMeeting->uuid))->assertForbidden();

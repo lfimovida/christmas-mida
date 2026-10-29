@@ -189,6 +189,9 @@ const offerTab = (banks, type, { emptyTaxCol = null } = {}) => {
     // The bank's FINE: its loan, its duration and its deed taxes.
     simFineApplyCell(s, "expenses", "valorEmprestimo", 0, "180000,00€");
     simFineApplyCell(s, "expenses", "duracao", 0, "37");
+    // LF-1127: one FINE writes ONE column — the other bank's cells stay as they were.
+    assert(s.expenses.valorEmprestimo[0] === "180000,00€" && s.expenses.duracao[0] === "37", "the FINE writes its own column");
+    assert(s.expenses.duracao[1] === "30" && s.expenses.prestacao[1] === "900,00€", "and leaves the other bank's column alone");
     assert(simFineApplyCell(s, "expenses", "impostosEscritura", 0, "1080,00€"), "the FINE writes the deed-tax cell");
     assert(s.expenses.impostosEscritura[0] === "1080,00€", "the cell holds the bank's figure");
     assert(s.expenses.impostosEscrituraFonte[0] === "", "and is no longer marked as calculated");

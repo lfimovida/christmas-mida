@@ -36,6 +36,8 @@ use Inertia\Response;
 
 class ProcessManagementController extends Controller
 {
+    use Concerns\ExtractsCitizenCard;
+
     /**
      * Stages that mark a credit process as terminated. Active views (priority,
      * issuer, dashboard counts) exclude these — completed processes are reached
@@ -3014,7 +3016,8 @@ class ProcessManagementController extends Controller
         // page to processes she can see, so an issuer outside that scope just
         // yields an empty list.
         if (!in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'CreditTeamManager'])) {
-            $teamMemberIds = \App\Support\RegionalCoordinators::teamMembers($user)->pluck('id')->toArray();
+            // LF-100264: abrir a lista de um emissor é VER — a equipa de ver.
+            $teamMemberIds = \App\Support\RegionalCoordinators::teamViewScope($user)->pluck('id')->toArray();
             $teamMemberIds[] = $user->id;
 
             if (!in_array($issuerUser->id, $teamMemberIds)) {
@@ -3423,11 +3426,35 @@ class ProcessManagementController extends Controller
             }
         }
 
+        // LF-100264 — os ids que a consulta REALMENTE usou: os pedidos menos os
+        // que o âmbito do papel corta. O âmbito vem de
+        // ProcessManagementAccess::scopePersonIds(), a mesma lista com que
+        // proposalsQuery() filtra — não se repete aqui a cascata por papel.
+        // Antes passava os pedidos, e um Diretor de Equipa lia «Inclui as
+        // respetivas equipas» sobre uma lista que as tinha excluído.
+        $scopeIds = ProcessManagementAccess::scopePersonIds(Auth::user());
+        $outOfScopeTeam = null;
+        if ($scopeIds !== null && !empty($teamIds)) {
+            $teamIds = array_values(array_intersect($teamIds, $scopeIds));
+
+            // Nenhum dos pedidos está no âmbito (link velho ou escrito à mão):
+            // a lista vem vazia, mas o estreitamento continua aplicado — o chip
+            // tem de aparecer, ou não há ✕ para o limpar.
+            if (empty($teamIds)) {
+                $outOfScopeTeam = [
+                    'label' => '0 consultores',
+                    'names' => [],
+                    'note' => 'Nenhum dos consultores pedidos está na tua estrutura.',
+                ];
+            }
+        }
+
         return [
             'consultant' => $consultant ? ['id' => $consultant->id, 'name' => $consultant->name] : null,
             // The roots decide the wording: which people the set grew from, and
             // whether their teams came along.
             'team' => $networkTeam
+                ?? $outOfScopeTeam
                 ?? \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
         ];
     }
@@ -3578,12 +3605,7 @@ class ProcessManagementController extends Controller
 
         $scopeQuery = $this->getFilteredProposalsQuery();
 
-        $proposal = (clone $scopeQuery)
-            ->where(function ($query) use ($processId) {
-                $query->where('number', $processId)
-                    ->orWhere('id', $processId);
-            })
-            ->firstOrFail();
+        $proposal = Proposal::findByDetailKey($scopeQuery, $processId) ?? abort(404);
 
         return response()->json([
             'revision' => $this->processStateRevision($proposal, $scopeQuery),
@@ -3615,12 +3637,7 @@ class ProcessManagementController extends Controller
         }
 
         $user = Auth::user();
-        $proposal = $this->getFilteredProposalsQuery()
-            ->where(function ($query) use ($processId) {
-                $query->where('number', $processId)
-                    ->orWhere('id', $processId);
-            })
-            ->firstOrFail();
+        $proposal = Proposal::findByDetailKey($this->getFilteredProposalsQuery(), $processId) ?? abort(404);
 
         $data = $request->validate([
             'sources'   => 'nullable|array|max:6',
@@ -3689,6 +3706,24 @@ class ProcessManagementController extends Controller
         }
 
         return response()->json($response);
+    }
+
+    /**
+     * LF-100373. Entrada por id para quem só tem o id (notificações guardadas,
+     * ferramentas): o id é lido AQUI como id, nunca como número, e o utilizador
+     * é reencaminhado para o URL canónico (/processos/detalhe/{número}). O
+     * âmbito de visibilidade é o do detalhe: fora dele é 404.
+     */
+    public function detailById(int $id, Request $request)
+    {
+        $this->checkAccess();
+        MockModeService::ensureNotMockMode();
+
+        $proposal = $this->getFilteredProposalsQuery()->whereKey($id)->firstOrFail();
+
+        $query = $request->getQueryString();
+
+        return redirect()->to(route('process.detail', ['processId' => $proposal->detailKey()]) . ($query ? '?' . $query : ''));
     }
 
     /**
@@ -3820,18 +3855,17 @@ class ProcessManagementController extends Controller
         // Fail-safe: Ensure we're NOT in mock mode before database operations
         MockModeService::ensureNotMockMode();
 
-        // Find by number first, then by id - use filtered query
+        // LF-100373: by number first, the id only as a legacy fallback - use filtered query
         $baseQuery = $this->getFilteredProposalsQuery();
-        $proposal = (clone $baseQuery)
-            ->where(function ($query) use ($processId) {
-                $query->where('number', $processId)
-                    ->orWhere('id', $processId);
-            })
-            ->with([
-                'creator',
-                'assignee',
-            ])
-            ->firstOrFail();
+        $proposal = Proposal::findByDetailKey($baseQuery, $processId) ?? abort(404);
+        // LF-100571: a link built from a stored number may carry the id it was
+        // issued for; if that number now belongs to another process (the
+        // original was deleted and its number reused), refuse rather than open
+        // somebody else's process.
+        if ($request->filled('id') && (string) $request->query('id') !== (string) $proposal->id) {
+            abort(404);
+        }
+        $proposal->load(['creator', 'assignee']);
 
         // External users (rede comercial) cannot view client documents in credit processes
         $canViewDocuments = $this->canViewProposalDocuments($proposal);
@@ -4527,9 +4561,25 @@ class ProcessManagementController extends Controller
                 // Cron-driven timeout after 7 days.
                 return 'expired_timeout';
             })(),
+            // #691 F3: the EFFECTIVE «Extrair dados do CC» capability — the
+            // feature flag and, per titular, the same consent rule the OCR
+            // endpoints enforce (null = allowed, else the pt-PT reason).
+            // Permissions stay on the page (effectivePermissions).
+            'citizenCardOcr' => (function () use ($proposal) {
+                $enabled = \App\Services\CitizenCard\CitizenCardExtractionService::enabled();
+                $holders = [];
+                $details = $proposal->proposalDetails;
+                if ($enabled && $details instanceof \App\Models\FundingProposal) {
+                    foreach ($details->accountHolders ?? collect() as $holder) {
+                        $holders[$holder->id] = $proposal->citizenCardOcrConsentRefusal((int) $holder->id);
+                    }
+                }
+
+                return ['enabled' => $enabled, 'holders' => (object) $holders];
+            })(),
             // One entry per account holder. Frontend uses this to render the
             // per-holder status pill + resend button.
-            'rgpdConsentsByHolder' => (function () use ($proposal, $isCoordinator, $requiredChecklist, $sharedChecklist, $canViewDocuments) {
+            'rgpdConsentsByHolder' =>(function () use ($proposal, $isCoordinator, $requiredChecklist, $sharedChecklist, $canViewDocuments) {
                 $details = $proposal->proposalDetails;
                 if (!$details) {
                     return [];
@@ -5223,6 +5273,8 @@ class ProcessManagementController extends Controller
                             || \App\Models\Proposal::STAGE_TO_PENDING_SIDE[$p->stage] !== null)
                         ->map(fn ($p) => [
                             'id'     => $p->id,
+                            // LF-100373: a chave do URL (número cru); 'number' é só a etiqueta.
+                            'key'    => $p->detailKey(),
                             'number' => $p->number ? ('N° GC ' . $p->number) : ('#' . $p->id),
                             'stage'  => $p->stage,
                         ])->values()->all();
@@ -5275,7 +5327,13 @@ class ProcessManagementController extends Controller
             // Grouped by scenario ("multiopções") — shared with the public
             // bank-choice page via SimulationMapService so both render the
             // exact same data.
-            'simulationScenarios' => \App\Services\SimulationMapService::scenariosFor($proposal),
+            // LF-100522: each scenario carries its fingerprint so the map can
+            // compare it with bankChoice.selected_scenario_fingerprint without
+            // re-implementing the hash in the browser.
+            'simulationScenarios' => array_map(
+                fn (array $scenario) => $scenario + ['fingerprint' => \App\Services\SimulationMapService::scenarioFingerprint($scenario)],
+                \App\Services\SimulationMapService::scenariosFor($proposal)
+            ),
             // Optimistic-concurrency token for the auto-saving Mapa de Simulações:
             // the max row id (strictly monotonic across delete+recreate saves).
             'simulationMapVersion' => (int) ($simulationMapState?->version ?? 0),
@@ -6563,7 +6621,7 @@ class ProcessManagementController extends Controller
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
+            'name' => self::HOLDER_NAME_RULE,
             'email' => 'required|string|email|max:255',
             'phone' => 'required|string|max:50',
             // RGPD opt-in for the WhatsApp channel (LF-152). Optional — omitted
@@ -6580,7 +6638,7 @@ class ProcessManagementController extends Controller
             // was collected still have it empty. Requiring it here would block
             // editing those holders' name or email until somebody invented a
             // birth date. Same date rules as emission and process creation.
-            'birth_date' => 'nullable|date|before_or_equal:today',
+            'birth_date' => self::HOLDER_BIRTH_DATE_RULE,
         ], [
             'birth_date.date' => 'A data de nascimento deve ser uma data válida.',
             'birth_date.before_or_equal' => 'A data de nascimento deve ser hoje ou no passado.',
@@ -9805,7 +9863,7 @@ class ProcessManagementController extends Controller
      * Assim, uma mensagem só chega ao utilizador quando quem a escreveu o
      * decidiu.
      */
-    private const RGPD_WITHDRAWN_REFUSAL = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
+    public const RGPD_WITHDRAWN_REFUSAL = 'O titular retirou o consentimento RGPD: este processo já não aceita dados novos do cliente.';
 
     private const REFUSAL_REASON_HEADER = ['X-Refusal-Reason' => '1'];
 
@@ -10164,7 +10222,8 @@ class ProcessManagementController extends Controller
             // Um dos cinco cenários de taxa (LF-343). Cada PDF de FINE traz um
             // só cenário (LF-100181); NULL = cenário não identificado.
             'scenario_type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
-            'file' => ['required', 'file', 'mimes:pdf', 'max:20480'],
+            // LF-1524 — FINE_MAX_UPLOAD_MB (era 20 MB fixo), o mesmo da análise.
+            'file' => ['required', 'file', 'mimes:pdf', 'max:' . self::fineMaxUploadKb()],
             // LF-100380 — the same choice as the analysed submission when this
             // bank already has a FINE in this scenario.
             'fine_action'     => ['nullable', 'string', \Illuminate\Validation\Rule::in(['replace', 'new_offer', 'main'])],
@@ -10172,7 +10231,7 @@ class ProcessManagementController extends Controller
             'offer_label'     => ['nullable', 'string', 'max:' . \App\Models\BankFine::OFFER_LABEL_MAX, 'required_if:fine_action,new_offer'],
         ], [
             'file.mimes' => 'A FINE tem de ser um ficheiro PDF.',
-            'file.max' => 'A FINE não pode exceder 20MB.',
+            'file.max' => self::fineTooLargeMessage(),
             'scenario_type.in' => 'Cenário inválido.',
             'fine_action.in' => 'Escolha substituir a FINE existente ou criar um novo cenário de comparação.',
             'replace_fine_id.required_if' => 'Escolha a FINE a substituir.',
@@ -12253,6 +12312,17 @@ class ProcessManagementController extends Controller
         ];
     }
 
+    /** LF-1524 — o tamanho máximo de uma FINE carregada, em KB (regra `max` do Laravel). */
+    private static function fineMaxUploadKb(): int
+    {
+        return max(1, (int) config('services.fine.max_upload_mb', 40)) * 1024;
+    }
+
+    private static function fineTooLargeMessage(): string
+    {
+        return 'A FINE não pode exceder ' . max(1, (int) config('services.fine.max_upload_mb', 40)) . ' MB.';
+    }
+
     /**
      * FINE auto-analysis (Phase 1): accept an uploaded FINE PDF for a bank row of
      * the Mapa de Simulações, run it through the extraction service, store the
@@ -12284,7 +12354,9 @@ class ProcessManagementController extends Controller
         $this->assertNotRgpdWithdrawn($proposal);
 
         $validated = $request->validate([
-            'fine' => 'required|file|mimes:pdf|max:20480', // 20 MB
+            // LF-1524 — FINE_MAX_UPLOAD_MB (era 20 MB fixo; uma FINE de 87 páginas
+            // digitalizada a 150 dpi tem ~30 MB).
+            'fine' => 'required|file|mimes:pdf|max:' . self::fineMaxUploadKb(),
             'scenario_index' => 'nullable|integer|min:0',
             'bank_name' => 'nullable|string|max:255',
             // Same linkage as uploadFine: when the analysed column maps to a known
@@ -12301,7 +12373,7 @@ class ProcessManagementController extends Controller
             'fine.required' => 'A FINE é obrigatória.',
             'fine.file' => 'A FINE tem de ser um ficheiro PDF.',
             'fine.mimes' => 'A FINE tem de ser um ficheiro PDF.',
-            'fine.max' => 'A FINE não pode exceder 20MB.',
+            'fine.max' => self::fineTooLargeMessage(),
         ]);
 
         $file = $request->file('fine');
@@ -12336,7 +12408,15 @@ class ProcessManagementController extends Controller
 
         try {
             $service = app(\App\Services\Fine\FineExtractionService::class);
-            $result = $service->extractFromPdf(Storage::disk(self::FINE_DISK)->path($storedPath));
+            // LF-100212 — o montante pedido (o mesmo que semeia «Valor do
+            // empréstimo» no mapa): um montante da FINE muito diferente deixa uma nota.
+            $funding = $proposal->proposalDetails instanceof FundingProposal ? $proposal->proposalDetails : null;
+            // Um loan_capital 0 é «não preenchido», não um pedido de 0 €.
+            $result = $service->extractFromPdf(Storage::disk(self::FINE_DISK)->path($storedPath), [
+                'loan_amount' => (float) ($funding?->loan_capital ?? 0) > 0 ? $funding->loan_capital : $funding?->requested_capital,
+                // Os intervalos plausíveis dependem do tipo de crédito.
+                'financing_type' => $funding?->financing_type,
+            ]);
 
             // The client can withdraw consent while the model is still reading
             // the PDF (LF-100183). The purge then clears this row and stamps
@@ -12401,6 +12481,10 @@ class ProcessManagementController extends Controller
                 'extracted' => $result['extracted'],
                 // De onde veio o texto (text|ocr|vision): o diálogo de revisão avisa a GC para confirmar com o documento.
                 'source' => $result['source'] ?? 'text',
+                // LF-1524 — páginas lidas / total: com menos do que o total, o
+                // diálogo diz «Só foram lidas as páginas 1–N de M». null = um
+                // resultado sem esta informação (nada a dizer).
+                'coverage' => $result['coverage'] ?? null,
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
             ] + $this->fineBankMismatch($result['extracted'] ?? [], $validated['bank_name'] ?? null)
               + $this->fineBankSuggestion($result['extracted'] ?? [], $validated['bank_options'] ?? []));
@@ -12611,8 +12695,12 @@ class ProcessManagementController extends Controller
             $validated['duracao'],
             \App\Services\Insurance\RealVidaHabitacaoSimulator::MAX_TERM_YEARS
         );
-        $spread = \App\Services\Fine\FineFieldMapper::parsePercent($validated['spread'] ?? null);
-        $euribor = \App\Services\Fine\FineFieldMapper::parsePercent($validated['euribor'] ?? null);
+        // LF-1529: the map's «TAN» row travels as `euribor` but is the whole
+        // rate; the insurer gets it split as Euribor + spread within its limits.
+        $rates = \App\Services\Insurance\RealVidaHabitacaoSimulator::ratesFor(
+            \App\Services\Fine\FineFieldMapper::parsePercent($validated['euribor'] ?? null),
+            \App\Services\Fine\FineFieldMapper::parsePercent($validated['spread'] ?? null)
+        );
 
         // Revisão L-19 (LF-100211): com a leitura estrita, uma Duração com dois
         // números («35 anos (420 meses)») dá null e o simulador respondia «Falta
@@ -12667,8 +12755,8 @@ class ProcessManagementController extends Controller
                 'birth_date_2' => $birth($second),
                 'capital' => $capital,
                 'term_years' => (int) ($termYears ?? 0),
-                'spread' => $spread,
-                'euribor' => $euribor,
+                'spread' => $rates['spread'],
+                'euribor' => $rates['euribor'],
                 // LF-1145: as coberturas (ITP 60%, Doenças Graves) e a
                 // actualização do capital vêm das Configurações Gerais — sem
                 // elas o SOAP cotava só Morte + IAD com o capital fixo, metade
@@ -13688,7 +13776,7 @@ class ProcessManagementController extends Controller
                         'proposal_number' => $proposal->number,
                         'client_name' => $validated['client_name'],
                         'submitted_by_name' => $proposal->creator?->name,
-                        'detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                        'detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                     ], $proposal->fresh(), null, Auth::id());
                 }
             } catch (\Exception $e) {
@@ -13714,7 +13802,7 @@ class ProcessManagementController extends Controller
             }
 
             // Redirect to the detail page
-            return redirect()->route('process.detail', ['processId' => $proposal->id])
+            return redirect()->route('process.detail', ['processId' => $proposal->detailKey()])
                 ->with('success', 'Processo criado com sucesso!');
         } catch (\Exception $e) {
             DB::rollBack();
@@ -13837,7 +13925,7 @@ class ProcessManagementController extends Controller
                 'client_name' => $firstHolder?->name,
                 'assigned_to_name' => User::find($proposal->assigned_id)?->name,
                 'assigned_by_name' => $user->name,
-                'detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                'detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
             ], $proposal, null, $user->id);
         } catch (\Throwable $e) {
             Log::warning('Failed to send process assigned notification: ' . $e->getMessage());
@@ -13909,6 +13997,14 @@ class ProcessManagementController extends Controller
 
         if ($role === 'Consultant' && $proposal) {
             return $proposal->creator_id === $user->id || $proposal->assigned_id === $user->id;
+        }
+
+        // LF-1124 (Francisco, 28/08): o DONO do processo — quem o submeteu —
+        // associa o Parceiro seja qual for o papel (ex.: um Diretor de Equipa
+        // no seu próprio processo). Só o criador conta aqui; o atribuído que
+        // não é consultor continua sem permissão.
+        if ($proposal && $user && $proposal->creator_id !== null && $proposal->creator_id === $user->id) {
+            return true;
         }
 
         return false;
@@ -14099,7 +14195,7 @@ class ProcessManagementController extends Controller
                     'gc_name'          => $newGc->name,
                     'previous_gc_name' => $oldGc?->name,
                     'assigned_by_name' => $actor->name,
-                    'detail_url'       => url("/processos/detalhe/{$proposal->id}"),
+                    'detail_url'       => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ];
 
                 // To the assigned GC (recipient resolved from credit_manager_id).
@@ -14154,118 +14250,127 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tem permissão para eliminar processos de crédito.');
         }
 
-        try {
-            DB::beginTransaction();
+        return \App\Models\EmailAiSummary::withProcessLocks([(int) $id], function () use ($id, $user) {
+            $started = false;
+            try {
+                $proposal = Proposal::findOrFail($id);
 
-            $proposal = Proposal::findOrFail($id);
-
-            // Validate that the proposal is actually a funding proposal (credit process)
-            if ($proposal->business_sector_id != 2) {
-                abort(404, 'This is not a credit process');
-            }
-
-            // Load proposal details (don't use with() as proposalDetails() can return null)
-            $proposal->loadProposalDetails();
-            $fundingProposal = $proposal->proposalDetails;
-
-            // Delete associated funding if exists (cascade)
-            $funding = Funding::where('proposal_id', $proposal->id)->first();
-            if ($funding) {
-                $funding->delete();
-            }
-
-            // Delete all documents related to the proposal
-            $documents = Document::where('proposal_id', $proposal->id)->get();
-            foreach ($documents as $document) {
-                DocumentStorageService::deleteDocument($document);
-            }
-
-            // Delete funding proposal details and related data
-            if ($fundingProposal) {
-                // Delete account holders
-                $accountHolders = $fundingProposal->accountHolders()->get();
-                foreach ($accountHolders as $accountHolder) {
-                    $accountHolder->delete();
+                // Validate that the proposal is actually a funding proposal (credit process)
+                if ($proposal->business_sector_id != 2) {
+                    abort(404, 'This is not a credit process');
                 }
 
-                // Delete funding proposal
-                $fundingProposal->delete();
+                // Withdrawal callbacks must commit before opening a new erasure lifecycle.
+                \App\Services\RgpdConsentWithdrawalService::reconcileWithdrawal((int) $proposal->id);
+                \App\Models\EmailAiSummary::purgeProposal((int) $proposal->id);
+                DB::beginTransaction();
+                $started = true;
+                $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
+
+                // Load proposal details (don't use with() as proposalDetails() can return null)
+                $proposal->loadProposalDetails();
+                $fundingProposal = $proposal->proposalDetails;
+
+                // Delete associated funding if exists (cascade)
+                $funding = Funding::where('proposal_id', $proposal->id)->first();
+                if ($funding) {
+                    $funding->delete();
+                }
+
+                // Delete all documents related to the proposal
+                $documents = Document::where('proposal_id', $proposal->id)->get();
+                foreach ($documents as $document) {
+                    DocumentStorageService::deleteDocument($document);
+                }
+
+                // Delete funding proposal details and related data
+                if ($fundingProposal) {
+                    // Delete account holders
+                    $accountHolders = $fundingProposal->accountHolders()->get();
+                    foreach ($accountHolders as $accountHolder) {
+                        $accountHolder->delete();
+                    }
+
+                    // Delete funding proposal
+                    $fundingProposal->delete();
+                }
+
+                // Delete process notes
+                \App\Models\ProcessNote::where('proposal_id', $proposal->id)->delete();
+
+                // Delete simulation maps
+                FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
+
+                // Delete proposal status history
+                ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
+
+                // Delete the WhatsApp ledger (LF-152). The foreign key is
+                // nullOnDelete, so without this the rows SURVIVE the process with
+                // proposal_id nulled — orphaned, unreachable through any screen
+                // (every reader keys on proposal_id) and never pruned, while still
+                // holding the client's phone number and a body snapshot carrying
+                // their name and a live tokenised signing/upload URL. This method
+                // exists to erase the process's data; the table was simply missed.
+                \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
+
+                // The process emails (LF-100372): same reason, no foreign key.
+                \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
+                // Os emails ao cliente (LF-1459): também sem chave estrangeira.
+                \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
+
+                // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
+                // LF-100405): sem FK que apague em MyISAM. Ids e caminhos das FINEs lidos
+                // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
+                // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
+                // reposto mas sem os seus dados.
+                // Delete the proposal
+                $proposal->delete();
+
+                \App\Services\ProcessErasureService::deleteRowsFor($erasure);
+
+                DB::commit();
+
+                // E os ficheiros da conversa (LF-100371), depois do commit: sem as
+                // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
+                \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
+                \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
+                \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
+                \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
+
+                Log::info('Credit process deleted by CEO', [
+                    'proposal_id' => $id,
+                    'deleted_by' => $user->id,
+                ]);
+
+                if (request()->header('X-Inertia')) {
+                    return redirect()->route('processes')->with('success', 'Processo eliminado com sucesso.');
+                }
+
+                return response()->json([
+                    'success' => true,
+                    'message' => 'Credit process deleted successfully',
+                ]);
+
+            } catch (\Exception $e) {
+                if ($started) {
+                    DB::rollBack();
+                }
+                Log::error('Error deleting credit process', [
+                    'exception' => $e::class,
+                    'proposal_id' => $id,
+                    'user_id' => $user->id,
+                ]);
+
+                if (request()->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['error' => 'Ocorreu um erro ao eliminar o processo. Por favor, tente novamente.']);
+                }
+
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Failed to delete credit process. Please retry.',
+                ], 500);
             }
-
-            // Delete process notes
-            \App\Models\ProcessNote::where('proposal_id', $proposal->id)->delete();
-
-            // Delete simulation maps
-            FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
-
-            // Delete proposal status history
-            ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
-
-            // Delete the WhatsApp ledger (LF-152). The foreign key is
-            // nullOnDelete, so without this the rows SURVIVE the process with
-            // proposal_id nulled — orphaned, unreachable through any screen
-            // (every reader keys on proposal_id) and never pruned, while still
-            // holding the client's phone number and a body snapshot carrying
-            // their name and a live tokenised signing/upload URL. This method
-            // exists to erase the process's data; the table was simply missed.
-            \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
-
-            // The process emails (LF-100372): same reason, no foreign key.
-            \App\Services\ProcessEmail\AttachmentStore::deleteRowsFor((int) $proposal->id);
-            // Os emails ao cliente (LF-1459): também sem chave estrangeira.
-            \App\Services\ProcessClientEmailService::deleteRowsFor((int) $proposal->id);
-
-            // Log de emails, consentimentos RGPD, FINEs, relatórios, bancos (LF-100163,
-            // LF-100405): sem FK que apague em MyISAM. Ids e caminhos das FINEs lidos
-            // ANTES do delete do processo (com FKs ligadas ele anula/apaga as ligações);
-            // as linhas saem DEPOIS dele, para que um erro nele não deixe o processo
-            // reposto mas sem os seus dados.
-            $erasure = \App\Services\ProcessErasureService::collectFor((int) $proposal->id);
-
-            // Delete the proposal
-            $proposal->delete();
-
-            \App\Services\ProcessErasureService::deleteRowsFor($erasure);
-
-            DB::commit();
-
-            // E os ficheiros da conversa (LF-100371), depois do commit: sem as
-            // linhas e sem o processo, nenhuma retirada os voltaria a alcançar.
-            \App\Services\WhatsAppMediaService::purgeFilesFor((int) $proposal->id);
-            \App\Services\ProcessEmail\AttachmentStore::purgeFilesFor((int) $proposal->id);
-            \App\Services\ProcessClientEmailService::deleteFilesFor((int) $proposal->id);
-            \App\Services\ProcessErasureService::deleteFolderFor((int) $proposal->id, $erasure);
-
-            Log::info('Credit process deleted by CEO', [
-                'proposal_id' => $id,
-                'deleted_by' => $user->id,
-            ]);
-
-            if (request()->header('X-Inertia')) {
-                return redirect()->route('processes')->with('success', 'Processo eliminado com sucesso.');
-            }
-
-            return response()->json([
-                'success' => true,
-                'message' => 'Credit process deleted successfully',
-            ]);
-
-        } catch (\Exception $e) {
-            DB::rollBack();
-            Log::error('Error deleting credit process: ' . $e->getMessage(), [
-                'proposal_id' => $id,
-                'user_id' => $user->id,
-            ]);
-
-            if (request()->header('X-Inertia')) {
-                return redirect()->back()->withErrors(['error' => 'Ocorreu um erro ao eliminar o processo. Por favor, tente novamente.']);
-            }
-
-            return response()->json([
-                'success' => false,
-                'message' => 'Failed to delete credit process: ' . $e->getMessage(),
-            ], 500);
-        }
+        });
     }
 
     /**

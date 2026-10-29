@@ -9,7 +9,9 @@ use App\Services\Mida\MidaExternalSearchService;
 use App\Services\Mida\MidaKnowledgeService;
 use App\Services\Mida\MidaMemoryService;
 use App\Services\Mida\MidaToolRegistry;
+use App\Services\Mida\External\MidaOfficialSourceBlocked;
 use Mockery;
+use Tests\Fixtures\MidaEvalGrader;
 use Tests\TestCase;
 
 class MidaExternalToolTest extends TestCase
@@ -17,7 +19,7 @@ class MidaExternalToolTest extends TestCase
     public function test_external_search_tool_returns_complete_provenance_and_safety_warning(): void
     {
         $external = Mockery::mock(MidaExternalSearchService::class);
-        $external->shouldReceive('hasDocuments')->once()->with('asf')->andReturnTrue();
+        $external->shouldReceive('availability')->once()->with('asf')->andReturn('ready');
         $external->shouldReceive('search')->once()->with('asf', 'distribuição de seguros', 3)->andReturn([[
             'institution' => 'Autoridade de Supervisão de Seguros e Fundos de Pensões',
             'title' => 'Norma Regulamentar n.º 4/2025-R',
@@ -51,6 +53,7 @@ class MidaExternalToolTest extends TestCase
         $content = json_decode($result['content'], true);
 
         $this->assertTrue($result['ok'], $result['content']);
+        $this->assertSame('success', $content['status']);
         $this->assertSame('Autoridade de Supervisão de Seguros e Fundos de Pensões', $content['passages'][0]['institution']);
         $this->assertSame('Norma Regulamentar n.º 4/2025-R', $content['passages'][0]['official_identifier']);
         $this->assertSame('https://www.asf.com.pt/documents/norma.pdf', $content['passages'][0]['official_url']);
@@ -61,14 +64,28 @@ class MidaExternalToolTest extends TestCase
         $this->assertStringContainsString('substituição', $content['note']);
     }
 
+    public function test_disabled_impic_is_reported_as_disabled_instead_of_missing_corpus(): void
+    {
+        $external = Mockery::mock(MidaExternalSearchService::class);
+        $external->shouldReceive('availability')->once()->with('impic')->andReturn('disabled');
+        $external->shouldNotReceive('search');
+        $result = $this->executeRaw('search_impic', $external, Mockery::mock(MidaDreSearchService::class), ['query' => 'mediação']);
+        $this->assertFalse($result['ok']);
+        $content = json_decode($result['content'], true);
+
+        $this->assertSame('disabled', $content['status']);
+        $this->assertStringContainsString('desativada', $content['error']);
+        $this->assertStringNotContainsString('não está carregada', $content['error']);
+    }
+
     public function test_asf_search_falls_back_to_dre_when_direct_corpus_is_unavailable(): void
     {
         $external = Mockery::mock(MidaExternalSearchService::class);
-        $external->shouldReceive('hasDocuments')->once()->with('asf')->andReturnFalse();
+        $external->shouldReceive('availability')->once()->with('asf')->andReturn('no_corpus');
         $external->shouldNotReceive('search');
 
         $dre = Mockery::mock(MidaDreSearchService::class);
-        $dre->shouldReceive('hasDocuments')->once()->andReturnTrue();
+        $dre->shouldReceive('availability')->once()->andReturn('ready');
         $dre->shouldReceive('search')->once()->with(
             'distribuição de seguros',
             3,
@@ -92,11 +109,11 @@ class MidaExternalToolTest extends TestCase
     public function test_bdp_search_falls_back_to_dre_when_direct_corpus_is_unavailable(): void
     {
         $external = Mockery::mock(MidaExternalSearchService::class);
-        $external->shouldReceive('hasDocuments')->once()->with('bdp')->andReturnFalse();
+        $external->shouldReceive('availability')->once()->with('bdp')->andReturn('no_corpus');
         $external->shouldNotReceive('search');
 
         $dre = Mockery::mock(MidaDreSearchService::class);
-        $dre->shouldReceive('hasDocuments')->once()->andReturnTrue();
+        $dre->shouldReceive('availability')->once()->andReturn('ready');
         $dre->shouldReceive('search')->once()->with(
             'intermediação de crédito',
             5,
@@ -111,14 +128,94 @@ class MidaExternalToolTest extends TestCase
         $this->assertStringContainsString('canal oficial complementar', $content['note']);
     }
 
+    public static function fallbackSources(): array
+    {
+        return [['search_asf', 'ASF'], ['search_bdp', 'Banco de Portugal']];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('fallbackSources')]
+    public function test_fallback_reports_direct_and_dre_disabled_states(string $tool, string $label): void
+    {
+        $source = $tool === 'search_asf' ? 'asf' : 'bdp';
+        $external = Mockery::mock(MidaExternalSearchService::class);
+        $external->shouldReceive('availability')->once()->with($source)->andReturn('no_corpus');
+        $external->shouldNotReceive('search');
+        $dre = Mockery::mock(MidaDreSearchService::class);
+        $dre->shouldReceive('availability')->once()->andReturn('disabled');
+
+        $result = $this->executeRaw($tool, $external, $dre, ['query' => 'intermediação', 'limit' => 3]);
+        $content = json_decode($result['content'], true);
+
+        $this->assertFalse($result['ok']);
+        $this->assertSame('disabled', $content['status']);
+        $this->assertSame($label, $content['direct_source']);
+        $this->assertSame('unavailable', $content['direct_source_status']);
+        $this->assertSame('disabled', $content['fallback_status']);
+        $this->assertStringContainsString($label, $content['error']);
+        $this->assertStringContainsString('desativada', $content['error']);
+        $this->assertStringNotContainsString('não está carregada', $content['error']);
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('fallbackSources')]
+    public function test_fallback_reports_direct_unavailable_and_dre_without_corpus(string $tool, string $label): void
+    {
+        $source = $tool === 'search_asf' ? 'asf' : 'bdp';
+        $external = Mockery::mock(MidaExternalSearchService::class);
+        $external->shouldReceive('availability')->once()->with($source)->andReturn('no_corpus');
+        $external->shouldNotReceive('search');
+        $dre = Mockery::mock(MidaDreSearchService::class);
+        $dre->shouldReceive('availability')->once()->andReturn('no_corpus');
+
+        $content = json_decode($this->executeRaw($tool, $external, $dre, ['query' => 'intermediação'])['content'], true);
+
+        $this->assertSame('no_corpus', $content['status']);
+        $this->assertSame('unavailable', $content['direct_source_status']);
+        $this->assertSame('no_corpus', $content['fallback_status']);
+        $this->assertStringContainsString('sem conteúdo indexado', $content['error']);
+    }
+
+    public function test_provider_runtime_error_is_sanitized(): void
+    {
+        $external = Mockery::mock(MidaExternalSearchService::class);
+        $external->shouldReceive('availability')->once()->with('asf')->andReturn('ready');
+        $external->shouldReceive('search')->once()->andThrow(new \RuntimeException('rawsecret stack details'));
+        $reporter = Mockery::mock(MidaErrorReporter::class);
+        $reporter->shouldReceive('toolBreadcrumb')->once();
+        $reporter->shouldReceive('captureToolFailure')->once();
+        $registry = new MidaToolRegistry(Mockery::mock(MidaKnowledgeService::class), Mockery::mock(MidaDreSearchService::class), $external, Mockery::mock(MidaMemoryService::class), $reporter);
+
+        $result = $registry->execute('search_asf', ['query' => 'seguro'], MidaEvalGrader::fakeUser('Consultant'));
+        $content = json_decode($result['content'], true);
+        $this->assertFalse($result['ok']);
+        $this->assertSame('failed', $content['status']);
+        $this->assertStringNotContainsString('rawsecret', $result['content']);
+    }
+
+    public function test_blocked_provider_is_reported_as_unavailable_without_exception_details(): void
+    {
+        $external = Mockery::mock(MidaExternalSearchService::class);
+        $external->shouldReceive('availability')->once()->with('asf')->andReturn('ready');
+        $external->shouldReceive('search')->once()->andThrow(new MidaOfficialSourceBlocked('raw blocked details'));
+        $reporter = Mockery::mock(MidaErrorReporter::class);
+        $reporter->shouldReceive('toolBreadcrumb')->once();
+        $reporter->shouldReceive('captureToolFailure')->once();
+        $registry = new MidaToolRegistry(Mockery::mock(MidaKnowledgeService::class), Mockery::mock(MidaDreSearchService::class), $external, Mockery::mock(MidaMemoryService::class), $reporter);
+
+        $result = $registry->execute('search_asf', ['query' => 'seguro'], MidaEvalGrader::fakeUser('Consultant'));
+        $content = json_decode($result['content'], true);
+        $this->assertFalse($result['ok']);
+        $this->assertSame('unavailable', $content['status']);
+        $this->assertStringNotContainsString('raw blocked details', $result['content']);
+    }
+
     public function test_asf_search_also_falls_back_when_direct_search_has_no_matches(): void
     {
         $external = Mockery::mock(MidaExternalSearchService::class);
-        $external->shouldReceive('hasDocuments')->once()->with('asf')->andReturnTrue();
+        $external->shouldReceive('availability')->once()->with('asf')->andReturn('ready');
         $external->shouldReceive('search')->once()->with('asf', 'governação de fundos de pensões', 5)->andReturn([]);
 
         $dre = Mockery::mock(MidaDreSearchService::class);
-        $dre->shouldReceive('hasDocuments')->once()->andReturnTrue();
+        $dre->shouldReceive('availability')->once()->andReturn('ready');
         $dre->shouldReceive('search')->once()->with(
             'governação de fundos de pensões',
             5,
@@ -138,7 +235,7 @@ class MidaExternalToolTest extends TestCase
     public function test_impic_unavailable_does_not_fall_back_to_dre(): void
     {
         $external = Mockery::mock(MidaExternalSearchService::class);
-        $external->shouldReceive('hasDocuments')->once()->with('impic')->andReturnFalse();
+        $external->shouldReceive('availability')->once()->with('impic')->andReturn('no_corpus');
         $external->shouldNotReceive('search');
 
         $dre = Mockery::mock(MidaDreSearchService::class);

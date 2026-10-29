@@ -3,7 +3,6 @@
 namespace App\Services\Reminders;
 
 use App\Models\Policy;
-use App\Models\Policyholder;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -40,22 +39,39 @@ class BirthdayReminderService
 
         foreach ($policies as $policy) {
             $nif = trim((string) $policy->taxpayer_number);
-            $resolved = $nifMap[$nif] ?? ($policy->proposal_id ? ($proposalMap[$policy->proposal_id] ?? null) : null);
+            // LF-190 — the policy's own proposal first (as ClientContactResolver):
+            // another proposal on the same NIF — abandoned, refused, a typo —
+            // must not move an active policy's birthday. Its record counts first
+            // only when it is the policy's holder (same NIF, or no NIF to tell);
+            // a record typed for someone else (spouse, company) comes after the
+            // NIF match, which also covers policies with no proposal (RVS imports).
+            $own = $policy->proposal_id ? ($proposalMap[$policy->proposal_id] ?? []) : [];
+            $sameHolder = fn (array $r) => $nif === '' || $r['nif'] === '' || $r['nif'] === $nif;
+            $resolved = $this->firstValid(array_filter($own, $sameHolder))
+                ?? $this->firstValid($nifMap[$nif] ?? [])
+                ?? $this->firstValid($own);
             if (! $resolved) {
                 continue;
             }
 
-            $birth = $this->parseBirthDate($resolved['birth_date']);
-            if (! $birth) {
-                continue;
-            }
+            $birth = $resolved['parsed'];
 
             // One reminder per owning consultant per client (a client may hold
             // several policies — we don't want to notify the consultant 3x).
             $key = $policy->user_id . '|' . ($nif !== '' ? $nif : 'p' . $policy->proposal_id);
 
+            // Several active policies of one client with different dates: the
+            // most recently captured record answers for the client.
+            if (isset($clients[$key]) && $this->newer($resolved, $clients[$key]['_rank'])) {
+                $clients[$key]['name'] = $resolved['name'] ?: $policy->holder_name;
+                $clients[$key]['client_phone'] = $resolved['phone'] ?? null;
+                $clients[$key]['birth_date'] = $birth->format('Y-m-d');
+                $clients[$key]['_rank'] = $resolved['rank'];
+            }
+
             if (! isset($clients[$key])) {
                 $clients[$key] = [
+                    '_rank'         => $resolved['rank'],
                     'owner_user_id' => $policy->user_id,
                     'owner_name'    => $policy->user->name ?? null,
                     'owner_phone'   => $policy->user->phone_number ?? null,
@@ -83,7 +99,12 @@ class BirthdayReminderService
             ];
         }
 
-        return collect(array_values($clients));
+        return collect(array_values($clients))
+            ->map(function (array $client) {
+                unset($client['_rank']);
+
+                return $client;
+            });
     }
 
     /**
@@ -169,41 +190,83 @@ class BirthdayReminderService
     }
 
     /**
-     * @return array{0: array<string,array>, 1: array<int,array>}
+     * Candidate birth records, newest first, keyed by NIF and by proposal id.
+     *
+     * LF-190 — every record is kept, not only the first one found: the same NIF
+     * shows up on several policyholders (a second proposal for the same client,
+     * a test repeated with the same NIF), and keeping one row meant the oldest
+     * birth date answered and a date captured or corrected later was never
+     * seen. The caller takes the first candidate whose date parses, so a newer
+     * row with an unreadable date falls back to the next one instead of
+     * dropping the client.
+     *
+     * The NIF map leaves out records of refused and cancelled proposals: a
+     * proposal that never became a policy is not where the client's data is.
+     *
+     * @return array{0: array<string,array<int,array>>, 1: array<int,array<int,array>>}
      */
     protected function buildBirthMaps(): array
     {
-        // NIF -> birth/name (covers imported policies with no proposal).
-        $nifMap = [];
-        Policyholder::query()
-            ->whereNotNull('birth_date')
-            ->where('birth_date', '<>', '')
-            ->get(['taxpayer_number', 'birth_date', 'name', 'phone_number'])
-            ->each(function (Policyholder $ph) use (&$nifMap) {
-                $nif = trim((string) $ph->taxpayer_number);
-                if ($nif === '' || isset($nifMap[$nif])) {
-                    return;
-                }
-                $nifMap[$nif] = ['birth_date' => $ph->birth_date, 'name' => $ph->name, 'phone' => $ph->phone_number];
-            });
-
-        // proposal_id -> birth/name (covers cases where the policy NIF differs
-        // from the policyholder NIF but the proposal link is intact).
-        $proposalMap = [];
-        DB::table('policyholders')
-            ->join('insurance_proposals', 'policyholders.insurance_proposal_id', '=', 'insurance_proposals.id')
+        $rows = DB::table('policyholders')
+            ->leftJoin('insurance_proposals', 'policyholders.insurance_proposal_id', '=', 'insurance_proposals.id')
+            ->leftJoin('proposals', 'insurance_proposals.proposal_id', '=', 'proposals.id')
+            ->leftJoin('proposal_statuses', 'proposals.proposal_status_id', '=', 'proposal_statuses.id')
             ->whereNotNull('policyholders.birth_date')
             ->where('policyholders.birth_date', '<>', '')
-            ->whereNotNull('insurance_proposals.proposal_id')
-            ->get(['insurance_proposals.proposal_id', 'policyholders.birth_date', 'policyholders.name', 'policyholders.phone_number'])
-            ->each(function ($row) use (&$proposalMap) {
-                if (isset($proposalMap[$row->proposal_id])) {
-                    return;
-                }
-                $proposalMap[$row->proposal_id] = ['birth_date' => $row->birth_date, 'name' => $row->name, 'phone' => $row->phone_number];
-            });
+            ->orderByDesc('policyholders.updated_at')
+            ->orderByDesc('policyholders.id')
+            ->get([
+                'policyholders.id', 'policyholders.updated_at', 'policyholders.taxpayer_number',
+                'policyholders.birth_date', 'policyholders.name', 'policyholders.phone_number',
+                'insurance_proposals.proposal_id', 'proposal_statuses.slug as proposal_status',
+            ]);
+
+        $nifMap = [];
+        $proposalMap = [];
+
+        foreach ($rows as $row) {
+            $nif = trim((string) $row->taxpayer_number);
+            $record = [
+                'nif'        => $nif,
+                'birth_date' => $row->birth_date,
+                'name'       => $row->name,
+                'phone'      => $row->phone_number,
+                'rank'       => [(string) $row->updated_at, (int) $row->id],
+            ];
+
+            // proposal_id -> records (the policy's own proposal).
+            if ($row->proposal_id) {
+                $proposalMap[$row->proposal_id][] = $record;
+            }
+
+            // NIF -> records (covers imported policies with no proposal).
+            if ($nif !== '' && ! in_array($row->proposal_status, self::DEAD_PROPOSAL_STATUSES, true)) {
+                $nifMap[$nif][] = $record;
+            }
+        }
 
         return [$nifMap, $proposalMap];
+    }
+
+    /** Proposal statuses whose policyholder data never stands for the client. */
+    private const DEAD_PROPOSAL_STATUSES = ['insurance-refused', 'insurance-cancelled'];
+
+    /** The first (newest) candidate whose birth date parses, with the date attached. */
+    private function firstValid(array $candidates): ?array
+    {
+        foreach ($candidates as $candidate) {
+            if ($parsed = $this->parseBirthDate($candidate['birth_date'])) {
+                return $candidate + ['parsed' => $parsed];
+            }
+        }
+
+        return null;
+    }
+
+    /** Whether $candidate was captured after the record ranked $rank. */
+    private function newer(array $candidate, array $rank): bool
+    {
+        return $candidate['rank'] > $rank;
     }
 
     public function parseBirthDate(?string $value): ?Carbon

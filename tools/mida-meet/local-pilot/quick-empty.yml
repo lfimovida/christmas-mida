@@ -1,0 +1,3 @@
+# Explicit empty configuration for a future authorized Quick Tunnel.
+# No credentials, named tunnel, DNS or shared account configuration.
+{}

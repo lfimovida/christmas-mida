@@ -17,6 +17,17 @@ const STATUS_COLORS = Object.fromEntries(
     Object.keys(LEAD_STATUS_TONE).map((k) => [k, statusBadgeBordered(LEAD_STATUS_TONE, k)]),
 );
 
+// LF-1402 — os estados de Lead::marketingState(), com o texto de Lead::marketingStateLabel().
+const MARKETING_FILTER_OPTIONS = [
+    { id: "", name: "Todos os consentimentos" },
+    { id: "confirmed", name: "Consentiu (confirmado)" },
+    { id: "pending", name: "Pendente de confirmação" },
+    { id: "no_email", name: "Sem email para confirmar" },
+    { id: "withdrawn", name: "Retirado" },
+    { id: "declined", name: "Não consentiu" },
+    { id: "unknown", name: "Sem registo" },
+];
+
 const COLUMN_HEADER = Object.fromEntries(
     Object.keys(LEAD_STATUS_TONE).map((k) => [k, statusTopBorder(LEAD_STATUS_TONE, k)]),
 );
@@ -143,6 +154,15 @@ export default function Index({
                         >
                             Relatório
                         </Link>
+                        {/* LF-1402 — o registo de consentimentos de marketing, com o escopo desta lista. */}
+                        {can?.consents && (
+                            <Link
+                                href={route("leads.consents")}
+                                className="inline-flex items-center rounded-full border border-primary/20 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary-light transition"
+                            >
+                                Consentimentos
+                            </Link>
+                        )}
                         {/* LF-1137 — exportação CSV da origem/pesquisa (e campanha, LF-100243) ativas (a do
                             LF-1131 para as leads do simulador, agora aqui). */}
                         {can?.export && (
@@ -304,6 +324,14 @@ export default function Index({
                             onChange={(e) => applyFilter({ interest: e.target.value })}
                             className="min-w-[10rem]"
                         />
+                        {/* LF-1402 — filtro pelo estado de marketing (registo de consentimentos). */}
+                        <SelectInput
+                            options={MARKETING_FILTER_OPTIONS}
+                            value={filters?.marketing || ""}
+                            onChange={(e) => applyFilter({ marketing: e.target.value || undefined })}
+                            aria-label="Filtrar por consentimento de marketing"
+                            className="min-w-[10rem]"
+                        />
                         {/* LF-100369 E1 — com texto a 200 % o «Procurar» ficava com
                             24 de 200 px à vista: a linha agora parte. */}
                         <form onSubmit={submitSearch} className="flex flex-wrap gap-2">
@@ -428,6 +456,7 @@ export default function Index({
                                     <th className="text-left px-4 py-3 font-bold">Interesse</th>
                                     <th className="text-left px-4 py-3 font-bold">Origem</th>
                                     <th className="text-left px-4 py-3 font-bold">Estado</th>
+                                    <th className="text-left px-4 py-3 font-bold">Marketing</th>
                                     <th className="text-left px-4 py-3 font-bold">Responsável</th>
                                 </tr>
                             </thead>
@@ -441,12 +470,23 @@ export default function Index({
                                         </td>
                                         <td className="px-4 py-3 text-neutral-700">{lead.phone || lead.email || "—"}</td>
                                         <td className="px-4 py-3">{lead.interest_label}</td>
-                                        <td className="px-4 py-3 text-neutral-700">{lead.source_label}</td>
+                                        <td className="px-4 py-3 text-neutral-700">
+                                            <div className="flex flex-wrap items-center gap-1.5">
+                                                <span>{lead.source_label}</span>
+                                                {/* LF-100481 — explains why a lead from another origin sits in the Centro LF tab. */}
+                                                {lead.is_resgatada && (
+                                                    <span className="text-xs uppercase font-bold bg-yellow-100 text-yellow-800 rounded-full px-2 py-0.5">
+                                                        Resgatada
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </td>
                                         <td className="px-4 py-3">
                                             <span className={`text-xs font-semibold rounded-full px-2 py-1 border ${STATUS_COLORS[lead.status]}`}>
                                                 {lead.status_label}
                                             </span>
                                         </td>
+                                        <td className="px-4 py-3 text-neutral-700">{lead.marketing_state_label || "—"}</td>
                                         <td className="px-4 py-3 text-neutral-700">
                                             {lead.assigned_consultant?.name || "—"}
                                         </td>
@@ -454,7 +494,7 @@ export default function Index({
                                 ))}
                                 {leads.length === 0 && (
                                     <tr>
-                                        <td colSpan={6} className="px-4 py-8 text-center text-neutral-600">
+                                        <td colSpan={7} className="px-4 py-8 text-center text-neutral-600">
                                             Nenhuma lead encontrada.
                                         </td>
                                     </tr>

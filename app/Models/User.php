@@ -311,6 +311,9 @@ class User extends Authenticatable
         // LF-1161 — cópia desnormalizada de ConsultantContractAccess (o cartão
         // «O Meu Contrato»); a página lê `routeAccess.myContract`, não isto.
         'academy_contract_id',
+        // LF-1493 — caminho do cartão de visita no disco privado; o ficheiro
+        // sai só pela rota autenticada (BusinessCardController), nunca por URL.
+        'business_card_path',
     ];
 
     /**
@@ -326,6 +329,10 @@ class User extends Authenticatable
             'is_interno' => 'boolean',
             'can_access_insurance' => 'boolean',
             'pdeads_eligible_at' => 'datetime',
+            // LF-1411 — «já fez o curso PDEADS» (marcado à mão; ver a migração).
+            'pdeads_course_done' => 'boolean',
+            'pdeads_course_on' => 'date',
+            'pdeads_course_marked_at' => 'datetime',
         ];
     }
 
@@ -448,6 +455,11 @@ class User extends Authenticatable
             }
         });
 
+        // LF-1493 — apagar a conta apaga o cartão de visita do disco privado.
+        static::deleting(function ($user) {
+            $user->purgeBusinessCardFile($user->business_card_path);
+        });
+
         // LF-100185 — apagar a conta apaga a cópia do BI/CC que ela deixou na
         // Academia. O formando fica com user_id a NULL (onDelete('set null')),
         // por isso a linha do contrato — e o ficheiro — sobreviveriam à conta.
@@ -466,6 +478,34 @@ class User extends Authenticatable
                 Log::warning('Falha ao purgar o BI/CC do contrato de Academia ao apagar o utilizador: '.$e->getMessage());
             }
         });
+    }
+
+    /**
+     * LF-1493 — remove um ficheiro de cartão de visita do disco privado.
+     * `delete` devolve false quando o disco falha: fica registado, nunca
+     * silencioso. Um ficheiro já em falta conta como removido.
+     */
+    public function purgeBusinessCardFile(?string $path): bool
+    {
+        if (! $path) {
+            return true;
+        }
+        $disk = \Illuminate\Support\Facades\Storage::disk('private');
+        try {
+            if (! $disk->exists($path)) {
+                return true;
+            }
+            if ($disk->delete($path)) {
+                return true;
+            }
+        } catch (\Throwable $e) {
+            Log::error('LF-1493: falha a apagar o cartão de visita: '.$e->getMessage(), ['user_id' => $this->getKey()]);
+
+            return false;
+        }
+        Log::error('LF-1493: o disco recusou apagar o cartão de visita.', ['user_id' => $this->getKey(), 'path' => $path]);
+
+        return false;
     }
 
     public function sendPasswordResetNotification($token)
@@ -587,6 +627,12 @@ class User extends Authenticatable
 
     /**
      * Get all subordinates in hierarchy (recursive)
+     *
+     * LF-100264 — com guarda de ciclo: cada pessoa entra uma vez e o próprio
+     * nunca. Sem ela uma linha com supervisor_id = id (ou um ciclo mais
+     * comprido) recursava até esgotar a memória do pedido. Numa hierarquia sem
+     * ciclos o resultado e a ordem são os de sempre (pré-ordem em
+     * profundidade).
      */
     public function getAllSubordinates(array &$visited = [])
     {
@@ -647,11 +693,36 @@ class User extends Authenticatable
     }
 
     /**
+     * A equipa para efeitos de VER (LF-100264, decisão do André de 20/10/2026).
+     *
+     * Para ver, a equipa de um Diretor de Equipa é toda a estrutura abaixo
+     * dele — os diretos e quem está abaixo deles —, para as listas do «Mais >>»
+     * baterem com os contadores do separador Equipa. Para todos os outros
+     * papéis é exatamente getTeamMembers(): o DDJ e os de cima já tinham a
+     * subárvore.
+     *
+     * getTeamMembers() continua a ser a equipa para EDITAR (mudar o cargo,
+     * gravar a ficha, mexer num processo): para um Diretor de Equipa, só os
+     * diretos. Um sítio que lê E escreve com a mesma regra fica em
+     * getTeamMembers() até alguém decidir (ver o PR do LF-100264).
+     */
+    public function getTeamViewScope()
+    {
+        if ($this->roles->first()?->name === 'TeamDirector') {
+            return $this->getAllSubordinates();
+        }
+
+        return $this->getTeamMembers();
+    }
+
+    /**
      * Check if user can view another user's performance
      */
     public function canViewUserPerformance($targetUserId)
     {
-        $teamMembers = $this->getTeamMembers();
+        // LF-100264 — ver a análise de alguém é VER: a Equipa da análise já
+        // lista a estrutura inteira (ProductionStructure::descendantIds).
+        $teamMembers = $this->getTeamViewScope();
 
         return $teamMembers->contains('id', $targetUserId);
     }

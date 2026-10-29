@@ -2,6 +2,7 @@
 
 namespace App\Services\ProcessEmail;
 
+use App\Models\EmailAiSummary;
 use App\Models\ProcessEmail;
 use App\Models\ProcessEmailSummary;
 
@@ -13,12 +14,10 @@ use App\Models\ProcessEmailSummary;
  *
  *  - Resumo por dia do #450 (process_email_summaries): apagado o do dia do
  *    email nesse processo. Um resumo novo pede-se de novo.
- *  - Resumos do #561 (LF-100455, ainda não fundido): QUEM FUNDIR o #561 depois
- *    deste PR acrescenta aqui o apagar das linhas dele que usaram este email
- *    (email_ai_summary_sources por process_email_id, e os resumos que
- *    ficarem sem fontes). Até lá é só o do #450.
+ *  - Resumos do #561: apagados integralmente se usaram este email,
+ *    incluindo todas as ligações das restantes fontes do resumo misto.
  *
- * Chamado DENTRO da transação do unlink, com o processo bloqueado.
+ * Chamado antes da transação da fonte, com o lifecycle do processo bloqueado.
  */
 final class ProcessEmailSummaryInvalidator
 {
@@ -33,8 +32,9 @@ final class ProcessEmailSummaryInvalidator
         self::forgetLf100455Summaries($proposalId, (int) $email->id);
     }
 
-    /** Ponto de encaixe do #561 (LF-100455). Sem efeito até as tabelas dele existirem. */
+    /** Elimina também trabalho pendente e impede escritas tardias no mesmo id. */
     private static function forgetLf100455Summaries(int $proposalId, int $emailId): void
     {
+        EmailAiSummary::purgeSource($proposalId, 'process_email', $emailId);
     }
 }

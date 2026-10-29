@@ -24,6 +24,7 @@ export default function Attempt({ auth, quiz, attempt }) {
             const initialAnswers = quiz.questions.map(question => ({
                 question_id: question.id,
                 selected_option_id: null,
+                selected_option_ids: [],
                 text_answer: '',
             }));
             setData('answers', initialAnswers);
@@ -69,6 +70,20 @@ export default function Attempt({ auth, quiz, attempt }) {
                 return { ...answer, [field]: value };
             }
             return answer;
+        });
+        setData('answers', updatedAnswers);
+    };
+
+    // LF-100225 — pergunta com várias respostas certas: caixas de seleção. Uma
+    // caixa ligada/desligada atualiza o conjunto escolhido.
+    const handleToggleOption = (questionId, optionId, checked) => {
+        const updatedAnswers = data.answers.map(answer => {
+            if (answer.question_id !== questionId) return answer;
+            const current = answer.selected_option_ids || [];
+            const next = checked
+                ? Array.from(new Set([...current, optionId]))
+                : current.filter(id => id !== optionId);
+            return { ...answer, selected_option_ids: next };
         });
         setData('answers', updatedAnswers);
     };
@@ -133,6 +148,7 @@ export default function Attempt({ auth, quiz, attempt }) {
         return data.answers.find(a => a.question_id === questionId) || {
             question_id: questionId,
             selected_option_id: null,
+            selected_option_ids: [],
             text_answer: '',
         };
     };
@@ -220,6 +236,11 @@ export default function Attempt({ auth, quiz, attempt }) {
                                                             </div>
                                                         </div>
                                                         <p className="font-medium mb-3">{question.pergunta}</p>
+                                                        {question.allows_multiple && (
+                                                            <p className="text-sm text-neutral-700 mb-3">
+                                                                Escolha todas as respostas certas.
+                                                            </p>
+                                                        )}
                                                     </div>
 
                                                     {/* Answer Input */}
@@ -236,7 +257,11 @@ export default function Attempt({ auth, quiz, attempt }) {
                                                     ) : (
                                                         <div className="space-y-2 ml-4">
                                                             {question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                                const isOtherOptionSelected = answer.selected_option_id === option.id && option.is_other_option;
+                                                                const isMulti = !!question.allows_multiple;
+                                                                const isChosen = isMulti
+                                                                    ? (answer.selected_option_ids || []).includes(option.id)
+                                                                    : answer.selected_option_id === option.id;
+                                                                const isOtherOptionSelected = isChosen && option.is_other_option;
 
                                                                 return (
                                                                     <div key={option.id} className="space-y-2">
@@ -244,11 +269,13 @@ export default function Attempt({ auth, quiz, attempt }) {
                                                                             className="flex items-center p-3 border border-neutral-100 rounded-lg hover:bg-neutral-50 cursor-pointer"
                                                                         >
                                                                             <input
-                                                                                type="radio"
+                                                                                type={isMulti ? 'checkbox' : 'radio'}
                                                                                 name={`question_${question.id}`}
                                                                                 value={option.id}
-                                                                                checked={answer.selected_option_id === option.id}
-                                                                                onChange={(e) => handleAnswerChange(question.id, 'selected_option_id', parseInt(e.target.value), question)}
+                                                                                checked={isChosen}
+                                                                                onChange={(e) => isMulti
+                                                                                    ? handleToggleOption(question.id, option.id, e.target.checked)
+                                                                                    : handleAnswerChange(question.id, 'selected_option_id', parseInt(e.target.value), question)}
                                                                                 className="mr-3 text-blue-600 focus:ring-blue-500"
                                                                             />
                                                                             <span className="flex-1">{option.opcao}</span>

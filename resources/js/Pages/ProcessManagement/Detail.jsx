@@ -37,6 +37,7 @@ import AssignmentCard from "@/Components/AssignmentCard";
 import { financingTypesFor, financingTypeLabel, isCompanyFinancingType } from "@/lib/financingTypes";
 import { holdersIntegrityBanner, holderDocsStatusLine, docsBannerAction, DOCS_LINE_PENDING } from "@/lib/processHolderIntegrity";
 import axios from "axios";
+import { citizenCardFirst } from "@/lib/citizenCardOcr";
 import {
     SIM_DEFAULT_BANKS,
     SIM_EXPENSE_ROWS,
@@ -104,6 +105,7 @@ import {
 } from '@/lib/simulationMap';
 import { useHolderNouns, holderNounsFor } from "@/lib/holderNouns";
 import FineSourceWarning from '@/Components/ProcessManagement/FineSourceWarning';
+import FineCoverageWarning from '@/Components/ProcessManagement/FineCoverageWarning';
 import { fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineClampActiveIdx, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
@@ -3726,7 +3728,12 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                     proposed: info.value,
                     current,
                     confidence: conf,
-                    low: conf == null || conf < threshold,
+                    // LF-100212 — o servidor também confere valores e coerência
+                    // (FineValueChecks): os motivos vêm em `review`, em pt-PT.
+                    review: Array.isArray(info.review) ? info.review : [],
+                    // Notas só informativas (montante vs. pedido): sem «Rever».
+                    notes: Array.isArray(info.notes) ? info.notes : [],
+                    low: conf == null || conf < threshold || (Array.isArray(info.review) && info.review.length > 0),
                     // Default: keep out fields that would overwrite a value the GC
                     // already typed — those start unchecked so nothing is lost by
                     // accident; empty cells, and cells still holding the process
@@ -3950,6 +3957,8 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                 purpose: data?.fine_purpose || '',
                 // LF-100447 — a FINE lida por OCR/imagens pede confirmação com o documento.
                 source: data?.source || 'text',
+                // LF-1524 — páginas lidas / total: avisa quando ficaram páginas por ler.
+                coverage: data?.coverage || null,
                 ...FINE_CHOICE_RESET,
             });
         } catch (err) {
@@ -5466,6 +5475,7 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                         </div>
 
                         <FineSourceWarning source={fineReview.source} />
+                        <FineCoverageWarning coverage={fineReview.coverage} />
 
                         {/* LF-1108 — o banco desta FINE. O mais provável (BankNameMatcher
                             sobre o mutuante da Secção 1) vem pré-selecionado; a GC pode
@@ -5646,6 +5656,12 @@ export function SimulationMapCard({ processId, proposalId, processNumber = "", c
                                                 Assinale este campo só se a FINE é que está certa.
                                             </p>
                                         )}
+                                        {f.review?.map((reason, ri) => (
+                                            <p key={ri} className="mt-1 text-xs text-amber-700">{reason}. Confirme com a FINE.</p>
+                                        ))}
+                                        {f.notes?.map((note, ni) => (
+                                            <p key={`n${ni}`} className="mt-1 text-xs text-neutral-600">{note}.</p>
+                                        ))}
                                     </div>
                                 </label>
                             ))}
@@ -6344,7 +6360,7 @@ function WhatsAppSamePhoneNotice({ meta = null }) {
             {others.map((p, i) => (
                 <span key={p.id}>
                     {i > 0 && ", "}
-                    <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
+                    <a href={creditRoute("process.detail", { processId: p.key || p.id })} className="font-bold underline underline-offset-2">{p.number}</a>{" "}
                     ({p.stage})
                 </span>
             ))}
@@ -6419,7 +6435,7 @@ function WhatsAppLogCard({ logs = [], meta = null, proposalId = null, userId = n
                     {meta.other_processes_same_phone.map((p, i) => (
                         <span key={p.id}>
                             {i > 0 && ", "}
-                            <a href={creditRoute("process.detail", { processId: p.id })} className="font-bold underline underline-offset-2">
+                            <a href={creditRoute("process.detail", { processId: p.key || p.id })} className="font-bold underline underline-offset-2">
                                 {p.number}
                             </a>{" "}
                             ({p.stage})
@@ -6823,7 +6839,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 if (fileRef.current) fileRef.current.value = '';
             },
             // A refusal (e.g. the slot changed meanwhile) keeps the dialog open.
-            onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'PDF, máx. 20MB.', type: 'error' }),
+            onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'A FINE tem de ser um ficheiro PDF.', type: 'error' }),
             onFinish: () => setUploading(false),
         });
     };
@@ -7837,6 +7853,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const isRgpdRejected = proposal?.stage === 'Recusado RGPD';
     const rgpdConsent = proposal?.rgpdConsent;
     const rgpdConsentsByHolder = proposal?.rgpdConsentsByHolder || [];
+    // #691 F3: effective «Extrair dados do CC» state (flag + per-titular RGPD consent).
+    const citizenCardOcr = proposal?.citizenCardOcr ?? null;
     const docsRequest = proposal?.docsRequest || {};
     // LF-1460 — documentos do imóvel para a avaliação (null sem acesso aos documentos).
     const propertyDocsRequest = proposal?.propertyDocsRequest || null;
@@ -8326,7 +8344,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 }
                 return { ...c, category_status: status };
             })
-            .sort((a, b) => a.order - b.order);
+            .sort((a, b) => citizenCardFirst(a, b) || a.order - b.order);
     };
 
     // Identity type per titular, and whether this process was registered with
@@ -8462,7 +8480,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 byId.set(r.required_document_id, { id: r.required_document_id, title: r.title, is_per_holder: r.is_per_holder !== false, is_cc_slot: !!r.is_cc_slot });
             }
         }
-        let opts = [...byId.values()];
+        let opts = [...byId.values()].sort(citizenCardFirst);
         // LF-253: quem só pode submeter (o Consultor, canViewDocuments=false) não
         // carrega identificação por aqui — o slot do Cartão de Cidadão encaminha
         // para cc-documents.upload, vedado à rede comercial (403 → 500). Fica fora
@@ -8798,7 +8816,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // Vigia o servidor enquanto a página está aberta: o cliente pode submeter os
     // documentos (e a etapa mudar sozinha) sem esta sessão ter feito nada.
     useLiveProcessState({
-        processId: proposal?.id ?? processId,
+        processId: proposal?.number || proposal?.id || processId,
         revision: stateRevision,
         paused: isSaving
             || isDeleting
@@ -9515,6 +9533,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 {showDocsPanel && (
                                     <section id="docs-request-section" className="mb-6 sm:mb-8">
                                         <ClientSubmittedDocsCard
+                                            canExtractCitizenCard={!!effectivePermissions.canViewDocuments && !!effectivePermissions.canEditAccountHolder && !isRgpdRejected}
+                                            citizenCardOcr={citizenCardOcr}
                                             groups={docGroups}
                                             proposalId={proposal?.id}
                                             // LF-100442 — advanced by the team: the client submitted nothing.
@@ -9621,6 +9641,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 {showOtherDocsCard && (
                                     <section className="mb-6 sm:mb-8">
                                         <OtherDocumentsCard
+                                            canExtractCitizenCard={!!effectivePermissions.canViewDocuments && !!effectivePermissions.canEditAccountHolder && !isRgpdRejected}
+                                            citizenCardOcr={citizenCardOcr}
                                             rgpdWithdrawn={isRgpdRejected}
                                             rgpdRejectionKind={proposal?.rgpdRejectionKind}
                                             proposalId={proposal?.id}
@@ -9767,6 +9789,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             em «Emails». */}
                                         <ProcessTimeline
                                             proposalId={proposal?.id}
+                                            detailKey={proposal?.number || proposal?.id}
                                             revision={stateRevision}
                                             userId={auth?.user?.id}
                                             canAddNote={effectivePermissions.canAddProcessNote}
