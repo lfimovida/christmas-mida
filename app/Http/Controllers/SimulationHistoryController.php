@@ -54,8 +54,14 @@ class SimulationHistoryController extends Controller
         // By the union of roles, like readsWholeNetwork() (LF-100503).
         $network = $user->hasAnyRole(self::NETWORK_ROLES);
 
+        // LF-100572 — coordinators read the whole network except the CEO's own
+        // simulations, the line LF-100341 drew for production (ProductionScope).
+        $hidden = $network && ProductionScope::appliesTo($user) && ! $user->hasAnyRole(['CEO', 'SuperAdmin'])
+            ? ProductionScope::excludedOwnerIds()
+            : [];
+
         $team = ($network ? User::query()->get(['id', 'name']) : $user->getTeamMembers())
-            ->reject(fn ($member) => $member->id === $user->id)
+            ->reject(fn ($member) => $member->id === $user->id || in_array((int) $member->id, $hidden, true))
             ->unique('id')
             ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)
             ->values();

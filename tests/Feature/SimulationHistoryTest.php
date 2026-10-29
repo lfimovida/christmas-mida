@@ -208,6 +208,42 @@ class SimulationHistoryTest extends TestCase
         }
     }
 
+    /**
+     * LF-100572 (validation) — coordinators read the whole network except the
+     * CEO's own simulations, as LF-100341 decided for production. The CEO and
+     * SuperAdmin still see them.
+     */
+    public function test_coordinators_do_not_see_the_ceo_simulations(): void
+    {
+        Role::findOrCreate('CEO', 'web');
+        $ceo = $this->user('CEO', 'Francisca CEO');
+        $this->insurance($ceo);
+        $this->credit($ceo);
+        $this->credit($this->other);
+
+        foreach (['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'] as $role) {
+            Role::findOrCreate($role, 'web');
+            $viewer = $this->user($role, "Vera {$role}");
+
+            $props = $this->actingAs($viewer)->get(route('simulations.history'))->viewData('page')['props'];
+            $this->assertSame([$this->other->id], collect($props['simulations']['data'])->pluck('user_id')->all(), $role);
+            $this->assertNotContains($ceo->id, collect($props['members'])->pluck('id')->all(), $role);
+            $this->assertNotContains($ceo->id, collect($props['summary'])->pluck('user_id')->all(), $role);
+
+            // Asking for the CEO by id falls back to the coordinator's scope.
+            $props = $this->actingAs($viewer)->get(route('simulations.history', ['membro' => $ceo->id]))->viewData('page')['props'];
+            $this->assertNull($props['filters']['membro'], $role);
+            $this->assertNotContains($ceo->id, collect($props['simulations']['data'])->pluck('user_id')->all(), $role);
+        }
+
+        Role::findOrCreate('SuperAdmin', 'web');
+        foreach ([$ceo, $this->user('SuperAdmin', 'Sara Admin')] as $viewer) {
+            $props = $this->actingAs($viewer)->get(route('simulations.history'))->viewData('page')['props'];
+            $this->assertCount(3, $props['simulations']['data']);
+            $this->assertContains($ceo->id, collect($props['summary'])->pluck('user_id')->all());
+        }
+    }
+
     public function test_network_counts_list_only_the_people_who_simulated(): void
     {
         Role::findOrCreate('CEO', 'web');
