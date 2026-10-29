@@ -6,6 +6,7 @@ use App\Models\Role;
 use App\Support\Capabilities\CapabilityCatalogue;
 use App\Support\MidaAccess;
 use App\Support\MidaMeetingAccess;
+use App\Support\ProcessEmailAccess;
 use App\Support\VisibilityScope;
 use Illuminate\Database\Seeder;
 use Spatie\Permission\Models\Permission;
@@ -75,7 +76,8 @@ class CapabilitiesSeeder extends Seeder
         'admin.definicoes_gerais' => ['CEO', 'SuperAdmin'],
         'admin.definicoes_comissoes' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
         'admin.simulador_credito' => ['CEO', 'SuperAdmin'],
-        'admin.documentos_exigidos' => ['CEO', 'SuperAdmin'],
+        // RequiredDocumentsSettingsAccess; LF-1494: a Diretora de Crédito também
+        'admin.documentos_exigidos' => ['CEO', 'SuperAdmin', 'CreditManager'],
         // As rotas de fontes internas conservam a guarda role:SuperAdmin.
         'admin.mida_fontes' => ['SuperAdmin'],
         'admin.documentos' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator'],
@@ -106,8 +108,8 @@ class CapabilitiesSeeder extends Seeder
         'comissoes.diagnostico' => self::FINANCE,
         // ComissoesController::FINANCIAL_ROLES
         'comissoes.ver_financeiro' => self::FINANCE,
-        // HomepageNavigationAccess::personalCommissions
-        'comissoes.ver_proprias' => ['Consultant', 'CreditTeamManager', 'JuniorDistrictDirector', 'TeamDirector', 'Trainee'],
+        // HomepageNavigationAccess::PERSONAL_COMMISSIONS_ROLES (LF-1472: as chefias comerciais também)
+        'comissoes.ver_proprias' => ['Consultant', 'Coordinator', 'CreditTeamManager', 'JuniorDistrictDirector', 'NationalCoordinator', 'OperationsDirector', 'TeamDirector', 'Trainee'],
         'salarios.gerir' => self::FINANCE,
         'divida_cancelados.gerir' => self::FINANCE,
         'financeira.escriturados' => self::FINANCE,
@@ -131,9 +133,11 @@ class CapabilitiesSeeder extends Seeder
         'propostas.rever' => ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee'],
         'propostas.atribuir' => ['CreditManager', 'CEO', 'JuniorDistrictDirector', 'TeamDirector'],
         'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO'],
-        // ProcessEmailAccess::ROLES / GLOBAL_ROLES (mais a flag process_email.enabled);
-        // o SuperAdmin só a caixa dele (LF-100539)
-        'email_processos.usar' => ['CreditTeamManager', 'CreditManager', 'CEO', 'SuperAdmin'],
+        // = ProcessEmailAccess::DEFAULT_ROLES (o teste confirma), dentro de
+        // ProcessEmailAccess::ROLES, mais a flag process_email.enabled. LF-100454:
+        // quem vê a caixa é a definição `process_email_access_roles`; run() grava-a
+        // quando existe, e até à fase 2 nada pode ler esta capacidade.
+        'email_processos.usar' => ['CEO', 'SuperAdmin'],
         'email_processos.ver_todos' => ['CreditManager', 'CEO'],
         // IdentityDocumentAccess::TRANSVERSAL_ROLES
         'documentos_identificacao.ver_todos' => ['SuperAdmin', 'CEO', 'CreditManager', 'FinancialDirector', 'AdministrativeCoordinator'],
@@ -150,7 +154,8 @@ class CapabilitiesSeeder extends Seeder
         'leads.distribuir' => ['CEO', 'AdministrativeCoordinator', 'Coordinator', 'NationalCoordinator', 'OperationsDirector', 'FinancialDirector', 'MarketingDirector', 'CreditManager'],
         'leads.administrar' => ['CEO', 'CreditManager'],
         // HomepageNavigationAccess::atRiskPolicies (mais can_access_insurance); AtRiskPolicyService::SEE_ALL_ROLES
-        'apolices.em_risco' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Consultant', 'JuniorDistrictDirector', 'TeamDirector'],
+        // LF-100353: o Coordenador, o Coordenador Nacional e o Diretor de Operações também
+        'apolices.em_risco' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Consultant', 'JuniorDistrictDirector', 'TeamDirector', 'Coordinator', 'NationalCoordinator', 'OperationsDirector'],
         'apolices.em_risco_ver_todas' => self::FINANCE,
         // ClientContactVisibility::FULL_ACCESS_ROLES
         'clientes.contactos_completos' => ['CEO', 'FinancialDirector', 'AdministrativeCoordinator'],
@@ -240,6 +245,7 @@ class CapabilitiesSeeder extends Seeder
         $grants = self::GRANTS;
         $grants['mida.usar'] = MidaAccess::visibleRoles();
         $grants['mida.reunioes'] = MidaMeetingAccess::roles();
+        $grants['email_processos.usar'] = ProcessEmailAccess::visibleRoles();
 
         $visibility = VisibilityScope::settings();
 
