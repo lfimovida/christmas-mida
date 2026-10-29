@@ -31,8 +31,8 @@ export default function TeamDirectorResponsibilities({ user }) {
         <ResponsibilityContainer isOpen>
             {<DashboardCard invertColors />}
             <SimulateCard invertColors />
-            <SimulationHistoryCard invertColors />
             <LeadCenterCard invertColors />
+            <SimulationHistoryCard invertColors />
             <EmitProposalsCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />

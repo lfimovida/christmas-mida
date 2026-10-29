@@ -30,8 +30,8 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             {<DashboardCard invertColors />}
             {<NationalRankingCard invertColors />}
             <SimulateCard invertColors />
-            <SimulationHistoryCard invertColors />
             <LeadCenterCard invertColors />
+            <SimulationHistoryCard invertColors />
             <ReviewProposalsCard invertColors />
             <ProcessManagementCard invertColors />
             <RealEstateProcessesCard invertColors />

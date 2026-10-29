@@ -47,8 +47,8 @@ export default function CommercialResponsibilities({ isOpen, user, userRole }) {
             )}
             <SimulateCard />
             <SimulationsCard />
-            <SimulationHistoryCard />
             <LeadCenterCard />
+            <SimulationHistoryCard />
             {<OrganizationalChartCard />}
             <EmitProposalsCard />
             {/* LF-1398: lista de candidatos + adicionar para CEO, Diretor de
