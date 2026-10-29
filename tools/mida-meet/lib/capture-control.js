@@ -1,4 +1,5 @@
-// No policy authority is shipped here. HTTP claims and disk snapshots cannot grant access.
+// No policy authority is shipped here. HTTP claims and disk snapshots cannot grant access;
+// the authority is an injected verify() (lib/platform-authority.js in production).
 export const CAPTURE_STATES = new Set(['requested', 'joining', 'awaiting_authorization', 'authorized', 'starting', 'capturing', 'stopping', 'stopped', 'closed', 'blocked']);
 export const CAPTURE_HOLD = 'provider_pre_capture_unverified';
 const permits = new WeakMap();
@@ -118,9 +119,16 @@ export class CaptureControl {
         const assisted = this.meta.platform === 'zoom' && host?.procedure === 'host-assisted-locked-solo-v1'
             && host.authenticatedZoomAccount === true && host.onlyHostAndMida === true && host.meetingLocked === true
             && /^[a-f0-9]{64}$/.test(host.zoomAccountHash || '') && host.evidenceHash === proof.evidenceHash;
+        // André 29/10: the organiser's declaration at meeting creation is the authority (platform
+        // MeetingAuthority). It covers the whole room and honestly claims no admission control;
+        // per-participant verification is a separate card.
+        const org = proof.organiserAttestation;
+        const attested = !assisted && org?.procedure === 'organiser-notice-v1' && org.evidenceHash === proof.evidenceHash
+            && Number.isFinite(Date.parse(org.attestedAt)) && proof.admissionsControlled === false
+            && Array.isArray(participants) && participants.length === 0 && Array.isArray(zoomIds) && zoomIds.length === 0;
         if (!/^[a-f0-9]{64}$/i.test(proof.evidenceHash || '') || !text(proof.authorityId) || !text(proof.policyVersion) || !text(proof.noticeVersion)
-            || !Array.isArray(participants) || (!participants.length && !assisted) || participants.length > 512 || !participants.every(text)
-            || new Set(participants).size !== participants.length || proof.admissionsControlled !== true || typeof proof.postProcessingAllowed !== 'boolean'
+            || !Array.isArray(participants) || (!participants.length && !assisted && !attested) || participants.length > 512 || !participants.every(text)
+            || new Set(participants).size !== participants.length || (proof.admissionsControlled !== true && !attested) || typeof proof.postProcessingAllowed !== 'boolean'
             || !Array.isArray(zoomIds) || zoomIds.length > 512 || !zoomIds.every(text) || new Set(zoomIds).size !== zoomIds.length
             || (zoomIds.length > 0 && this.meta.platform !== 'zoom')
             || (proof.botId !== undefined && proof.botId !== this.meta.botId)) {
@@ -131,7 +139,7 @@ export class CaptureControl {
             checkedAt: new Date(this.now()).toISOString() };
         this.transition('authorized');
         this.grant = { expiresAt: proof.expiresAt, participantIds: [...participants], zoomConfUserIds: [...zoomIds], postProcessingAllowed: proof.postProcessingAllowed,
-            assisted, boundHostId: null, boundZoomId: null };
+            assisted, attested, boundHostId: null, boundZoomId: null };
         this.armExpiry();
         this.capture.startRequest = { id, state: 'intent' };
         this.transition('starting'); // durable before external side effects
@@ -174,6 +182,40 @@ export class CaptureControl {
         } else if (this.capture.state === 'capturing') this.block('provider_state_unverified');
         return this.snapshot();
     }
+    // Periodic re-verification (platform authority). An explicit denial stops capture now;
+    // an unreachable authority renews nothing, so the grant lapses at its own expiresAt.
+    async renew() {
+        if (!this.grant || typeof this.verify !== 'function') return this.snapshot();
+        const epoch = this.epoch;
+        // After the call only the minutes of what was captured remain to be authorised.
+        const phase = ['stopping', 'stopped', 'closed'].includes(this.capture.state) ? 'post' : 'live';
+        let result;
+        try { result = await this.verify({ operation: 'lease', uuid: this.meta.uuid, generation: this.generation, botId: this.meta.botId || null, phase }); }
+        catch (error) { if (error?.denied === true && epoch === this.epoch) this.block('authorization_revoked'); return this.snapshot(); }
+        if (epoch !== this.epoch || !this.grant) return this.snapshot();
+        if (!result || result.verified !== true || result.operation !== 'lease' || result.uuid !== this.meta.uuid || result.generation !== this.generation
+            || (result.botId != null && result.botId !== this.meta.botId)
+            || (result.evidenceHash !== undefined && result.evidenceHash !== this.capture.verification?.evidenceHash)
+            || !Number.isFinite(Date.parse(result.expiresAt)) || Date.parse(result.expiresAt) <= this.now()) {
+            this.block('authorization_revoked'); return this.snapshot();
+        }
+        this.grant.expiresAt = result.expiresAt;
+        this.armExpiry();
+        return this.snapshot();
+    }
+    async checkAwaiting() {
+        if (this.grant || !this.meta.botId || !['joining', 'awaiting_authorization'].includes(this.capture.state) || typeof this.verify !== 'function') return this.snapshot();
+        const epoch = this.epoch;
+        try { await this.trustedRaw('awaiting'); }
+        catch (error) { if (error?.denied === true && epoch === this.epoch && !this.grant) this.block('authorization_revoked'); }
+        return this.snapshot();
+    }
+    async trustedRaw(operation) {
+        const result = await this.verify({ operation, uuid: this.meta.uuid, generation: this.generation, botId: this.meta.botId || null });
+        if (!result || result.verified !== true || result.operation !== operation || result.uuid !== this.meta.uuid || result.generation !== this.generation)
+            throw Object.assign(new Error('capture verification denied'), { denied: true });
+        return result;
+    }
     grantCurrent() { return !!this.grant && Date.parse(this.grant.expiresAt) > this.now(); }
     armExpiry() {
         clearTimeout(this.expiryTimer);
@@ -209,6 +251,8 @@ export class CaptureControl {
             if (!this.grant.participantIds.includes(String(id))) this.grant.participantIds.push(String(id));
             return true;
         }
+        // Organiser-attested grant: the organiser answered for informing everyone in the room.
+        if (this.grant.attested) return true;
         // Only the trusted server proof can pre-authorize stable Zoom identities. Names,
         // calendar email guesses and organizer checkbox values are never identity evidence.
         if (this.meta.platform === 'zoom' && zoom?.guest === false && text(zoom.conf_user_id)

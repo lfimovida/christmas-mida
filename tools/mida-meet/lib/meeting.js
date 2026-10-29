@@ -333,6 +333,15 @@ export class Meeting {
         });
     }
 
+    /** André 29/10: once per session, on entering the call, Mida says in the chat that it records (controlled meetings). */
+    joinNotice() {
+        if (!this.captureControl || this.meta.joinNoticeAt || !this.meta.botId || typeof this.deps.recall?.sendChat !== 'function') return;
+        this.meta.joinNoticeAt = new Date().toISOString();
+        this.save();
+        Promise.resolve().then(() => this.deps.recall.sendChat(this.meta.botId, config.joinNotice))
+            .catch((e) => log(this.sid, `join notice not sent: ${String(e?.message || e).slice(0, 200)}`));
+    }
+
     /** Recall status changed: record timestamps and tell the platform. */
     onStatus(code, at = new Date().toISOString()) {
         this.captureControl?.observe(code);
@@ -342,6 +351,7 @@ export class Meeting {
         if (now === 'live' && !this.meta.liveAt) this.meta.liveAt = at;
         if ((now === 'ended' || now === 'failed') && !this.meta.endedAt) this.meta.endedAt = at;
         this.save();
+        if (IN_CALL.has(code)) this.joinNotice();
         if (prev !== now) this.emit({ kind: 'state', text: now, recall_status: code });
         this.sendState();
         if (!this.avatarAllowed()) {

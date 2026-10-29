@@ -6,11 +6,16 @@ import { config, assertConfig } from './lib/config.js';
 import * as store from './lib/store.js';
 import { createWorker } from './lib/app.js';
 import { kbSize, reloadKb } from './lib/kb.js';
+import { defaultDeps } from './lib/meeting.js';
+import { platformAuthority, platformAuthorityConfigured } from './lib/platform-authority.js';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
 export async function startWorker(deps) {
 assertConfig();
+// Capture authority (André 29/10): the platform's organiser declaration, asked per meeting
+// (lib/platform-authority.js). An injected authority (local pilot, tests) is never replaced.
+if (!deps?.verifyCaptureAuthority && platformAuthorityConfigured()) deps = platformAuthority(deps || defaultDeps());
 const worker = createWorker(deps ? { deps } : {});
 deps?.attachWorker?.(worker);
 

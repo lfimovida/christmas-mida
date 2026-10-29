@@ -46,7 +46,7 @@ function MeetingList({ title, items, empty }) {
     );
 }
 
-export default function MidaReunioesIndex({ auth, finance = null, live = [], scheduled = [], finished = [], workerConfigured = false, platforms = [], variants = [], informationNotice = {} }) {
+export default function MidaReunioesIndex({ auth, finance = null, live = [], scheduled = [], finished = [], workerConfigured = false, platforms = [], variants = [], informationNotice = {}, authorityNotice = {} }) {
     const { flash, routeAccess = {} } = usePage().props;
     const form = useForm({
         title: "",
@@ -56,6 +56,8 @@ export default function MidaReunioesIndex({ auth, finance = null, live = [], sch
         suggestions_enabled: true,
         information_confirmed: false,
         information_version: informationNotice.version || "",
+        authority_confirmed: false,
+        authority_version: authorityNotice.version || "",
         invitee_emails: "",
     });
 
@@ -166,7 +168,13 @@ export default function MidaReunioesIndex({ auth, finance = null, live = [], sch
                                 </label>
                                 {form.errors.information_confirmed && <span className="text-xs text-red-600 sm:col-span-2">{form.errors.information_confirmed}</span>}
                                 {form.errors.information_version && <span className="text-xs text-red-600 sm:col-span-2">O texto de informação mudou. Atualize a página antes de confirmar.</span>}
-                                <p className="text-xs text-neutral-600 sm:col-span-2">Esta declaração fica registada e não constitui consentimento individual nem autoriza, por si só, a captação. O organizador recebe também o aviso no perfil.</p>
+                                <label className="flex items-start gap-2 sm:col-span-2 text-sm text-neutral-700">
+                                    <input type="checkbox" className="mt-1" name="authority_confirmed" checked={form.data.authority_confirmed} onChange={(e) => form.setData("authority_confirmed", e.target.checked)} required />
+                                    <span>{authorityNotice.text}</span>
+                                </label>
+                                {form.errors.authority_confirmed && <span className="text-xs text-red-600 sm:col-span-2">{form.errors.authority_confirmed}</span>}
+                                {form.errors.authority_version && <span className="text-xs text-red-600 sm:col-span-2">O texto da declaração mudou. Atualize a página antes de confirmar.</span>}
+                                <p className="text-xs text-neutral-600 sm:col-span-2">Estas declarações ficam registadas em seu nome e não constituem consentimento individual de cada participante. A segunda é o que autoriza a Mida a entrar e a gravar esta reunião: sem ela a Mida não é enviada. O organizador recebe também o aviso no perfil.</p>
                                 <div className="sm:col-span-2">
                                     <PrimaryButton type="submit" disabled={form.processing || !workerConfigured}>
                                         Enviar a Mida

@@ -10,6 +10,7 @@ use App\Policies\MidaMeetingPolicy;
 use App\Services\MidaMeet\Finance\FinancialReconciliation;
 use App\Services\MidaMeet\Finance\FinancialSummary;
 use App\Services\MidaMeet\MeetingArtifacts;
+use App\Services\MidaMeet\MeetingAuthority;
 use App\Services\MidaMeet\MeetingCapture;
 use App\Services\MidaMeet\MeetingInformation;
 use App\Services\MidaMeet\MeetingLock;
@@ -102,6 +103,7 @@ class MidaMeetingController extends Controller
             'variants' => collect(MidaMeeting::VARIANTS)->map(fn ($label, $value) => compact('value', 'label'))->values(),
             'finance' => $finance,
             'informationNotice' => ['version' => MeetingInformation::VERSION, 'text' => MeetingInformation::TEXT],
+            'authorityNotice' => ['version' => MeetingAuthority::VERSION, 'text' => MeetingAuthority::TEXT],
         ]);
     }
 
@@ -123,6 +125,9 @@ class MidaMeetingController extends Controller
             'suggestions_enabled' => 'boolean',
             'information_confirmed' => ['accepted'],
             'information_version' => ['required', 'string', 'in:'.MeetingInformation::VERSION],
+            // André 29/10: a autoridade para a Mida entrar e captar é esta declaração do organizador.
+            'authority_confirmed' => ['accepted'],
+            'authority_version' => ['required', 'string', 'in:'.MeetingAuthority::VERSION],
             'invitee_emails' => ['nullable', 'array', 'max:50'],
             'invitee_emails.*' => ['email:rfc', 'max:254'],
         ], [], [
@@ -130,6 +135,7 @@ class MidaMeetingController extends Controller
             'platform' => 'plataforma',
             'join_url' => 'link da reunião',
             'variant' => 'variante',
+            'authority_confirmed' => 'declaração do organizador',
         ]);
 
         if (! self::hostMatchesPlatform($validated['join_url'], $validated['platform'])) {
@@ -153,6 +159,7 @@ class MidaMeetingController extends Controller
             'suggestions_enabled' => (bool) ($validated['suggestions_enabled'] ?? true),
         ]);
         $meeting->issueCallbackToken();
+        MeetingAuthority::record($meeting, $request->user());
         $meeting->save();
 
         try {
@@ -252,6 +259,12 @@ class MidaMeetingController extends Controller
         }
         $requestId = in_array($action, ['start_capture', 'stop_capture'], true)
             ? ($validated['retry_key'] ?? Str::uuid()->toString()) : $retryKey;
+
+        if ($action === 'leave') {
+            // Antes do pedido ao worker: mesmo que ele não responda, a próxima
+            // verificação periódica (lease) já é recusada e a captação pára.
+            MeetingAuthority::revoke($meeting);
+        }
 
         try {
             $workerResult = $this->worker->action($meeting, $action, $text, $requestId);
