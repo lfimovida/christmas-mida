@@ -39,6 +39,12 @@ class DocumentsPrivateDiskTest extends TestCase
 {
     use RefreshDatabase;
 
+    /** The notice the user reads when a document's file is gone. */
+    private const MISSING_FILE_NOTICE = 'Este documento já não tem ficheiro disponível. Contacte o suporte.';
+
+    /** The notice (and logged-error wording) when the file exists but cannot be read. */
+    private const UNREADABLE_FILE_NOTICE = 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -255,11 +261,12 @@ class DocumentsPrivateDiskTest extends TestCase
     }
 
     /**
-     * LF-251 (CEO download error). A library row whose file is gone is a clean
-     * 404 for the CEO on both routes, never the 500 the old catch-all produced;
-     * the unreadable case (root-written file) is logged and answered the same.
+     * LF-251 / LF-100575. A row whose file is gone, clicked from a screen (a
+     * page navigation), sends the user back to that screen with a notice and is
+     * logged by id; the old answer was the app's full-page 404, which reads
+     * like a permissions problem and was logged nowhere.
      */
-    public function test_a_library_document_without_its_file_is_a_404_for_the_ceo_not_a_500(): void
+    public function test_a_document_without_its_file_returns_to_the_screen_with_a_notice_and_is_logged(): void
     {
         Storage::fake('private');
         Storage::fake('public');
@@ -269,8 +276,95 @@ class DocumentsPrivateDiskTest extends TestCase
             'name' => 'Sem ficheiro', 'path' => 'documents/desaparecido.pdf', 'size' => 10, 'is_public' => false,
         ]);
 
-        $this->actingAs($ceo)->get(route('documents.download', $document->id))->assertNotFound();
-        $this->actingAs($ceo)->get(route('documents.view', $document->id))->assertNotFound();
+        \Illuminate\Support\Facades\Log::spy();
+
+        foreach (['documents.download', 'documents.view'] as $route) {
+            $this->actingAs($ceo)
+                ->withHeaders(['Sec-Fetch-Dest' => 'document', 'Referer' => route('documents')])
+                ->get(route($route, $document->id))
+                ->assertRedirect(route('documents'))
+                ->assertSessionHas('error', self::MISSING_FILE_NOTICE);
+        }
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('warning')
+            ->with('Document file is missing', \Mockery::on(
+                fn ($c) => $c['document_id'] === $document->id && $c['user_id'] === $ceo->id
+                    && !in_array($document->path, $c, true) && !in_array($document->name, $c, true)
+            ))
+            ->twice();
+    }
+
+    /**
+     * Without a usable previous screen (no Referer, the failing URL itself, or
+     * another site) the user lands on the homepage, never in a redirect loop on
+     * the same download URL.
+     */
+    public function test_without_a_usable_previous_screen_the_notice_lands_on_the_homepage(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $ceo = $this->makeUser('CEO');
+        $document = Document::create([
+            'name' => 'Sem ficheiro', 'path' => 'documents/desaparecido.pdf', 'size' => 10, 'is_public' => false,
+        ]);
+        $url = route('documents.download', $document->id);
+
+        foreach ([[], ['Referer' => $url], ['Referer' => 'https://example.com/documentos']] as $headers) {
+            $this->actingAs($ceo)
+                ->withHeaders(['Sec-Fetch-Dest' => 'document'] + $headers)
+                ->get($url)
+                ->assertRedirect(route('homepage'))
+                ->assertSessionHas('error', self::MISSING_FILE_NOTICE);
+        }
+    }
+
+    /**
+     * Inside a preview (iframe/image) a redirect would load the whole app in
+     * the frame: the answer there is the short sentence with the error status.
+     */
+    public function test_a_preview_of_a_document_without_its_file_shows_the_short_sentence(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $ceo = $this->makeUser('CEO');
+        $document = Document::create([
+            'name' => 'Sem ficheiro', 'path' => 'documents/desaparecido.pdf', 'size' => 10, 'is_public' => false,
+        ]);
+
+        foreach (['iframe', 'image'] as $dest) {
+            $response = $this->actingAs($ceo)
+                ->withHeaders(['Sec-Fetch-Dest' => $dest, 'Referer' => route('documents')])
+                ->get(route('documents.view', $document->id));
+
+            $response->assertNotFound()->assertSee(self::MISSING_FILE_NOTICE);
+            $this->assertStringNotContainsString('Página não encontrada', $response->getContent());
+        }
+    }
+
+    /**
+     * The permission check still runs before the file is looked at: someone
+     * not allowed gets the 403 whether or not the file exists, so the notice
+     * never tells them anything about a document they cannot open.
+     */
+    public function test_someone_not_allowed_gets_the_403_before_the_missing_file_notice(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $consultant = $this->makeUser('Consultant');
+        $document = Document::create([
+            'name' => 'Sem ficheiro', 'path' => 'documents/desaparecido.pdf', 'size' => 10, 'is_public' => false,
+        ]);
+
+        foreach (['documents.download', 'documents.view'] as $route) {
+            $this->actingAs($consultant)
+                ->withHeaders(['Sec-Fetch-Dest' => 'document', 'Referer' => route('documents')])
+                ->get(route($route, $document->id))
+                ->assertForbidden()
+                ->assertSessionMissing('error');
+        }
     }
 
     /**
@@ -287,7 +381,7 @@ class DocumentsPrivateDiskTest extends TestCase
         });
     }
 
-    public function test_an_unreadable_file_is_logged_and_a_500_with_the_logged_error_wording_on_all_four_routes(): void
+    public function test_an_unreadable_file_is_logged_and_answered_with_the_logged_error_wording_on_all_four_routes(): void
     {
         Storage::fake('private');
         Storage::fake('public');
@@ -306,24 +400,38 @@ class DocumentsPrivateDiskTest extends TestCase
 
         \Illuminate\Support\Facades\Log::spy();
 
-        $responses = [
-            $this->actingAs($ceo)->get(route('documents.download', $library->id)),
-            $this->actingAs($ceo)->get(route('documents.view', $library->id)),
-            $this->get(route('documents.public.view', $brochure->id)),
-            $this->get(route('documents.public.download', $brochure->id)),
-        ];
-        foreach ($responses as $response) {
+        // Signed-in screens: back to the screen with the notice.
+        foreach (['documents.download', 'documents.view'] as $route) {
+            $this->actingAs($ceo)
+                ->withHeaders(['Sec-Fetch-Dest' => 'document', 'Referer' => route('documents')])
+                ->get(route($route, $library->id))
+                ->assertRedirect(route('documents'))
+                ->assertSessionHas('error', self::UNREADABLE_FILE_NOTICE);
+        }
+        // In a preview: the sentence, with the 500.
+        $this->actingAs($ceo)
+            ->withHeaders(['Sec-Fetch-Dest' => 'iframe'])
+            ->get(route('documents.view', $library->id))
+            ->assertStatus(500)
+            ->assertSee(self::UNREADABLE_FILE_NOTICE);
+
+        // Public routes (no session, out of this change): still the logged 500.
+        foreach (['documents.public.view', 'documents.public.download'] as $route) {
+            $response = $this->get(route($route, $brochure->id));
             $response->assertStatus(500);
             $this->assertStringNotContainsString('Ficheiro não encontrado', $response->getContent());
         }
 
-        foreach ([$library, $brochure] as $doc) {
-            \Illuminate\Support\Facades\Log::shouldHaveReceived('error')
-                ->with('Document file exists but is not readable by the web user', \Mockery::on(
-                    fn ($c) => $c['document_id'] === $doc->id && !in_array($doc->path, $c, true) && !in_array($doc->name, $c, true)
-                ))
-                ->twice();
-        }
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')
+            ->with('Document file exists but is not readable by the web user', \Mockery::on(
+                fn ($c) => $c['document_id'] === $library->id && !in_array($library->path, $c, true) && !in_array($library->name, $c, true)
+            ))
+            ->times(3);
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')
+            ->with('Document file exists but is not readable by the web user', \Mockery::on(
+                fn ($c) => $c['document_id'] === $brochure->id && !in_array($brochure->path, $c, true) && !in_array($brochure->name, $c, true)
+            ))
+            ->twice();
     }
 
     public function test_a_file_behind_a_folder_the_web_user_cannot_enter_is_logged_not_a_silent_404(): void
@@ -341,7 +449,11 @@ class DocumentsPrivateDiskTest extends TestCase
 
         \Illuminate\Support\Facades\Log::spy();
 
-        $this->actingAs($ceo)->get(route('documents.download', $document->id))->assertStatus(500);
+        $this->actingAs($ceo)
+            ->withHeaders(['Sec-Fetch-Dest' => 'document', 'Referer' => route('documents')])
+            ->get(route('documents.download', $document->id))
+            ->assertRedirect(route('documents'))
+            ->assertSessionHas('error', self::UNREADABLE_FILE_NOTICE);
 
         \Illuminate\Support\Facades\Log::shouldHaveReceived('error')
             ->with('Document file exists but is not readable by the web user', \Mockery::on(fn ($c) => $c['document_id'] === $document->id))
