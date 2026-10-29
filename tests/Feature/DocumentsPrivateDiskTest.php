@@ -42,6 +42,9 @@ class DocumentsPrivateDiskTest extends TestCase
     /** The notice the user reads when a document's file is gone. */
     private const MISSING_FILE_NOTICE = 'Este documento já não tem ficheiro disponível. Contacte o suporte.';
 
+    /** The notice when the RGPD withdrawal removed the file on purpose. */
+    private const PURGED_FILE_NOTICE = 'Este documento foi removido ao abrigo do RGPD.';
+
     /** The notice (and logged-error wording) when the file exists but cannot be read. */
     private const UNREADABLE_FILE_NOTICE = 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.';
 
@@ -297,7 +300,8 @@ class DocumentsPrivateDiskTest extends TestCase
     /**
      * Without a screen to go back to (no Referer: a new tab opened with
      * rel=noreferrer or a typed URL; the failing URL itself; another site) the
-     * page is the sentence with a way home, never a redirect to some other URL:
+     * page is the app's own error page (LF-100369 look) with the sentence and a
+     * way home, never a redirect to some other URL:
      * the session's previous URL can be another document's preview, and
      * redirecting there would open the wrong file.
      */
@@ -325,9 +329,40 @@ class DocumentsPrivateDiskTest extends TestCase
                 ->get($url)
                 ->assertNotFound()
                 ->assertSee(self::MISSING_FILE_NOTICE)
-                ->assertSee(route('homepage'), false)
+                ->assertSee('Ficheiro indisponível')
+                ->assertSee('Voltar à página inicial')
+                ->assertSee('/img/logo-black.svg', false)
                 ->assertSessionMissing('error');
         }
+    }
+
+    /**
+     * A row the RGPD withdrawal purged (name «Removido», no path) has no file
+     * on purpose: the user is told so, not sent to support, and nothing is
+     * logged as a lost file.
+     */
+    public function test_a_document_purged_under_rgpd_says_so_and_is_not_logged_as_missing(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $ceo = $this->makeUser('CEO');
+        $document = Document::create([
+            'name' => 'Removido', 'path' => null, 'size' => null, 'is_public' => false,
+        ]);
+        $document->forceFill(['purged_at' => now()])->save();
+
+        \Illuminate\Support\Facades\Log::spy();
+
+        foreach (['documents.download', 'documents.view'] as $route) {
+            $this->actingAs($ceo)
+                ->withHeaders(['Sec-Fetch-Dest' => 'document', 'Referer' => route('documents')])
+                ->get(route($route, $document->id))
+                ->assertRedirect(route('documents'))
+                ->assertSessionHas('error', self::PURGED_FILE_NOTICE);
+        }
+
+        \Illuminate\Support\Facades\Log::shouldNotHaveReceived('warning', ['Document file is missing', \Mockery::any()]);
     }
 
     /**

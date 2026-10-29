@@ -20,6 +20,8 @@ class DocumentsController extends Controller
 {
     private const MISSING_FILE_MESSAGE = 'Este documento já não tem ficheiro disponível. Contacte o suporte.';
 
+    private const PURGED_FILE_MESSAGE = 'Este documento foi removido ao abrigo do RGPD.';
+
     // Same wording as AcademyConsultantContractService's unreadable-file error.
     private const UNREADABLE_FILE_MESSAGE = 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.';
 
@@ -906,10 +908,15 @@ class DocumentsController extends Controller
      * LF-100575: the row exists, the user may open it, but its file is gone.
      * Logged by id (never the name or path) so the team learns which file to
      * restore; the user gets a notice instead of a page that reads like a
-     * permissions problem.
+     * permissions problem. A row the RGPD withdrawal purged has no file on
+     * purpose: nothing to restore, so it is said and not logged.
      */
     private function fileMissing(Document $document)
     {
+        if ($document->purged_at) {
+            return $this->fileUnavailable(self::PURGED_FILE_MESSAGE, 404);
+        }
+
         Log::warning('Document file is missing', [
             'document_id' => $document->id,
             'user_id' => Auth::id(),
@@ -922,12 +929,13 @@ class DocumentsController extends Controller
      * Answer a file that cannot be served where the user asked for it. A click
      * on one of these plain links is a page navigation whose Referer is the
      * screen holding the link: back there with the notice as a flash toast.
-     * Everything else gets the sentence itself with the error status: a preview
-     * (iframe, image) would render a redirect, the whole app, inside the frame;
-     * a browser that sends no Sec-Fetch-Dest may be such a preview; and with no
-     * Referer (a new tab opened with rel=noreferrer, a typed URL) there is no
-     * screen to go back to. The session's previous URL is deliberately not a
-     * fallback: it can be another document's preview or download.
+     * With no Referer (a new tab opened with rel=noreferrer, a typed URL) there
+     * is no screen to go back to: the app's error page says it. A preview
+     * (iframe, image) would render a redirect, the whole app, inside the frame,
+     * and a browser that sends no Sec-Fetch-Dest may be such a preview: those
+     * get the sentence alone with the error status. The session's previous URL
+     * is deliberately not a fallback: it can be another document's preview or
+     * download.
      */
     private function fileUnavailable(string $message, int $status)
     {
@@ -941,16 +949,22 @@ class DocumentsController extends Controller
             return redirect()->to($referer)->with('error', $message);
         }
 
-        $homeLink = $isPage
-            ? '<p style="margin:1rem 0 0"><a href="' . e(route('homepage')) . '" style="color:#262626">Voltar à página inicial</a></p>'
-            : '';
+        if ($isPage) {
+            // No screen to go back to (new tab, typed URL): the app's own error
+            // page, with its way home.
+            return response()->view('errors.generic', [
+                'status' => $status,
+                'title' => 'Ficheiro indisponível',
+                'message' => $message,
+            ], $status);
+        }
 
         return response(
-            '<!DOCTYPE html><html lang="pt"><head><meta charset="utf-8">'
+            '<!DOCTYPE html><html lang="pt-PT"><head><meta charset="utf-8">'
                 . '<meta name="viewport" content="width=device-width, initial-scale=1"></head>'
-                . '<body style="margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;'
+                . '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;'
                 . 'padding:1rem;box-sizing:border-box;font-family:system-ui,sans-serif;color:#525252;text-align:center">'
-                . '<p style="margin:0">' . e($message) . '</p>' . $homeLink . '</body></html>',
+                . '<p style="margin:0">' . e($message) . '</p></body></html>',
             $status,
             [
                 'Content-Type' => 'text/html; charset=UTF-8',
