@@ -1091,6 +1091,9 @@ class CommissionController extends Controller
             // LF-100574: a line was excluded/restored after the last generation;
             // the stored net only follows at the next «Gerar comissões».
             'exclusions_pending' => $commission->hasExclusionChangesSinceGeneration(),
+            // A closed month (receipt uploaded or paid, LF-100421) is never
+            // generated again: the notice must not tell anyone to do so.
+            'month_locked' => CommissionMonthLock::isLocked((int) $commission->year, (int) $commission->month),
             'cancellation_debt_created' => (float) ($commission->cancellation_debt_created ?? 0),
             'cancellation_debt_deducted' => (float) ($commission->cancellation_debt_deducted ?? 0),
             'debt_balance' => round((float) $debtBalance, 2),

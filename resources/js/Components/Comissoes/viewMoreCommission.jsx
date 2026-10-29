@@ -226,9 +226,13 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                 {/* LF-100574: excluding/restoring a line only moves the stored net at the next generation. */}
                 {commissionSummary?.exclusions_pending && (
                   <p className="mx-4 mt-3 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2 text-xs text-amber-800">
-                    {canManageExclusions
-                      ? 'Há linhas excluídas ou restauradas desde a última geração. O Valor Líquido só é recalculado quando voltar a gerar as comissões deste mês em «Gerar comissões».'
-                      : 'Foram alteradas linhas desta comissão. O Valor Líquido ainda vai ser atualizado.'}
+                    {commissionSummary?.month_locked
+                      ? (canManageExclusions
+                        ? 'Este mês já fechou (recibos carregados ou comissões pagas) antes de as linhas excluídas ou restauradas serem aplicadas: o Valor Líquido não as inclui e já não pode ser recalculado. Para corrigir, use «Adicionar Ajuste».'
+                        : 'Foram alteradas linhas desta comissão depois de o mês fechar; o Valor Líquido não inclui essas alterações.')
+                      : (canManageExclusions
+                        ? 'Há linhas excluídas ou restauradas desde a última geração. O Valor Líquido só é recalculado quando voltar a gerar as comissões deste mês em «Gerar comissões».'
+                        : 'Foram alteradas linhas desta comissão. O Valor Líquido ainda vai ser atualizado.')}
                   </p>
                 )}
 

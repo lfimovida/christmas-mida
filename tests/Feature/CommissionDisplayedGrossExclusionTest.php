@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\BusinessSector;
 use App\Models\Commission;
 use App\Models\CommissionPolicy;
+use App\Models\CommissionReceipt;
 use App\Models\CommissionStatus;
 use App\Models\InsuranceType;
 use App\Models\Policy;
@@ -166,5 +167,29 @@ class CommissionDisplayedGrossExclusionTest extends TestCase
         $this->assertFalse($summary->json('exclusions_pending'));
         $this->assertEqualsWithDelta(100.00, $summary->json('gross_commission'), 0.001);
         $this->assertEqualsWithDelta(100.00, $summary->json('net_amount'), 0.001);
+    }
+
+    public function test_a_month_closed_by_another_receipt_is_reported_so_the_notice_does_not_say_generate_again(): void
+    {
+        $commission = $this->generate();
+        $this->assertFalse($this->summary($commission)->json('month_locked'));
+        $this->exclude($commission);
+
+        // Another agent of the same month uploads a receipt: the month closes
+        // and «Gerar comissões» refuses it from now on.
+        $other = User::factory()->create();
+        $other->assignRole('Consultant');
+        $otherCommission = Commission::create([
+            'year' => 2026, 'month' => 7, 'user_id' => $other->id,
+            'commission_status_id' => CommissionStatus::firstWhere('slug', 'pending-receipt')->id,
+        ]);
+        CommissionReceipt::create([
+            'commission_id' => $otherCommission->id, 'user_id' => $other->id,
+            'file_name' => 'recibo.pdf', 'path' => 'recibos/recibo.pdf', 'bucket' => 'local',
+        ]);
+
+        $summary = $this->summary($commission);
+        $this->assertTrue($summary->json('exclusions_pending'));
+        $this->assertTrue($summary->json('month_locked'), 'The summary must say the month can no longer be generated.');
     }
 }
