@@ -501,13 +501,17 @@ class HouseController extends Controller
             // alteração pendente anterior.
             $pendingChanges = $house->pending_changes ?: [];
             foreach ($houseData as $key => $value) {
-                // LF-100576: the request arrives trimmed (TrimStrings), the
-                // stored text may not be (rows rejected before this change
-                // start with "\n\nRejeitado: …").
-                // A difference only in leading/trailing whitespace is no change.
+                // LF-100576: the request arrives trimmed (TrimStrings) and the
+                // browser posts textareas with "\r\n"; the stored text may not
+                // match (reject() joins notes with "\n\n", and rows rejected
+                // before this change start with it). A difference only in
+                // line-break style or leading/trailing whitespace is no change.
                 $stored = $house->$key;
-                if (is_string($stored) && is_string($value) && trim($stored) === trim($value)) {
-                    continue;
+                if (is_string($stored) && is_string($value)) {
+                    $normalise = fn (string $text) => trim(str_replace(["\r\n", "\r"], "\n", $text));
+                    if ($normalise($stored) === $normalise($value)) {
+                        continue;
+                    }
                 }
                 if ($stored != $value) {
                     $pendingChanges[$key] = [

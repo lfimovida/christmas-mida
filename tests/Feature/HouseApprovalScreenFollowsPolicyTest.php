@@ -170,6 +170,44 @@ class HouseApprovalScreenFollowsPolicyTest extends TestCase
         $this->assertSame(['description'], array_keys($house->refresh()->pending_changes ?? []));
     }
 
+    public function test_after_rejecting_a_house_with_notes_the_agents_crlf_form_does_not_queue_a_phantom_change(): void
+    {
+        // reject() joins existing notes and «Rejeitado: …» with "\n\n"; the
+        // browser posts the textarea back with "\r\n" (multipart normalisation).
+        $manager = $this->userWithRole('RealEstateManager');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $house = $this->house([
+            'agent_id' => $agent->id,
+            'status' => 'pending',
+            'is_active' => true,
+            'description' => 'Texto antigo',
+            'private_notes' => "Chave na portaria.\r\nLigar antes.",
+            'pending_changes' => ['description' => ['old' => 'Texto antigo', 'new' => 'Texto novo']],
+        ]);
+
+        $this->actingAs($manager)
+            ->post(route('admin.houses.reject', $house->id), ['rejection_reason' => 'Faltam fotografias'])
+            ->assertRedirect();
+        $house->refresh();
+
+        $this->actingAs($agent)->put(route('admin.houses.update', $house->id), [
+            'title' => $house->title,
+            'listing_type' => $house->listing_type,
+            'location' => $house->location,
+            'city' => $house->city,
+            'property_type' => $house->property_type,
+            'price' => $house->price,
+            'bedrooms' => $house->bedrooms,
+            'bathrooms' => $house->bathrooms,
+            'area' => $house->area,
+            'description' => 'Texto corrigido',
+            'private_notes' => str_replace(["\r\n", "\n"], ["\n", "\r\n"], $house->private_notes),
+            'is_active' => true,
+        ])->assertRedirect(route('admin.houses.index'));
+
+        $this->assertSame(['description'], array_keys($house->refresh()->pending_changes ?? []));
+    }
+
     public function test_a_rejection_keeps_the_existing_notes_above_it(): void
     {
         $manager = $this->userWithRole('RealEstateManager');
