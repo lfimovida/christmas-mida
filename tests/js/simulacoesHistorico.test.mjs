@@ -124,6 +124,10 @@ check('o capital do seguro vem formatado como os outros valores', () => {
     const html = render(props([mineIns], { summary: [], members: [] }));
     assert.ok(!html.includes('Capital 50000'), 'capital sem formato');
     assert.match(html, /Capital 50[\s  .]000,00[\s  ]€/);
+    // A value typed with a thousands separator is never read as 150 €.
+    const typed = render(props([{ ...mineIns, capital: '150.000' }], { summary: [], members: [] }));
+    assert.ok(typed.includes('Capital 150.000'));
+    assert.ok(!/Capital 150,00/.test(typed));
 });
 
 check('filtros: em tablet duas colunas, numa linha só em ecrã largo', () => {

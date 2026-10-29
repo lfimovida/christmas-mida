@@ -184,7 +184,8 @@ class SimulationHistoryTest extends TestCase
         $this->credit($this->other);
         $this->insurance($this->consultant);
 
-        foreach (['CEO', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'] as $role) {
+        // SuperAdmin gets the CEO's homepage, card included.
+        foreach (['CEO', 'SuperAdmin', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'] as $role) {
             Role::findOrCreate($role, 'web');
             $viewer = $this->user($role, "Vera {$role}");
 

@@ -75,8 +75,8 @@ export default function CreditSimulator({ auth, prefill = {}, limits = {}, displ
                                 <h1 className="text-3xl font-bold text-primary">Simulador de Crédito</h1>
                             </div>
                             {/* LF-1404 — cada simulação fica no histórico (só o resumo).
-                                LF-100572 — sem `tipo`: quem vê seguros abre com os dois
-                                (um perfil só de crédito vê só crédito de qualquer forma). */}
+                                LF-100572 — no `tipo`: whoever sees insurance opens with both
+                                (a credit-only profile only ever gets credit). */}
                             <Link
                                 href={route("simulations.history")}
                                 className="text-sm font-bold text-primary hover:underline"

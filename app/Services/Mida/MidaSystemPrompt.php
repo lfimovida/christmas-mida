@@ -245,7 +245,7 @@ class MidaSystemPrompt
         // LF-1404 — aberta a todos os perfis; seguros só para quem tem a área.
         $lines[] = 'Histórico de simulações → /simulacoes/historico (as simulações internas '
             .($insurance ? 'de seguros e de crédito' : 'de crédito').' do próprio e'
-            // LF-100572 — o CEO e os coordenadores leem a rede inteira.
+            // LF-100572 — the CEO, SuperAdmin and the coordinators read the whole network.
             .(in_array($role, \App\Http\Controllers\SimulationHistoryController::NETWORK_ROLES, true) ? ' de toda a rede' : ', para quem tem equipa, da sua estrutura').', com contagens por pessoa e período; não entram no Centro de Leads).';
         if (in_array($homepageRole, MidaNavigation::LEAD_CENTRE_ROLES, true)) {
             $lines[] = 'Leads → /leads (funil e Centro de Leads da L&F), /leads/relatorio (indicadores).';

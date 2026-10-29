@@ -45,10 +45,12 @@ const resumo = (row) => {
     }
     const parts = [];
     if (row.amount !== null) parts.push(`Prémio ${formatarCurrency(row.amount)}`);
-    // LF-100572 — `simulations.capital` is stored as text («150000»).
+    // LF-100572 — `simulations.capital` is stored as text («150000»). Only a
+    // plain number is formatted: «150.000» would read as 150 €, so anything
+    // else is shown as typed.
     if (row.capital) {
-        const capital = Number(row.capital);
-        parts.push(`Capital ${Number.isFinite(capital) ? formatarCurrency(capital) : row.capital}`);
+        const capital = String(row.capital);
+        parts.push(`Capital ${/^\d+$/.test(capital) ? formatarCurrency(Number(capital)) : capital}`);
     }
     return parts.join(" · ") || "—";
 };

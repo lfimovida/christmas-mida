@@ -20,8 +20,9 @@ use Inertia\Inertia;
  * Âmbito: o próprio mais User::getTeamMembers() — a regra que já decide quem
  * um DE/DDJ/CN vê no desempenho da equipa (canViewUserPerformance). Não há
  * regra nova: um Consultor vê só as suas, um DE os consultores diretos, um
- * DDJ/Gestor(a) de Crédito toda a subárvore (supervisor_id). O CEO e os
- * coordenadores leem a rede inteira (LF-100572, NETWORK_ROLES).
+ * DDJ/Gestor(a) de Crédito toda a subárvore (supervisor_id).
+ * LF-100572: the CEO, SuperAdmin and the coordinators read the whole network
+ * (NETWORK_ROLES).
  *
  * O que se mostra: só o resumo (tipo, data, quem simulou, prémio/capital ou
  * montante/prazo). Nunca o email, o telefone ou o form_data do cliente — numa
@@ -41,10 +42,11 @@ class SimulationHistoryController extends Controller
      * Most of the network has no supervisor_id (on DEV 348 of 382 consultants),
      * so a subtree left the CEO with 19 of 414 people. The coordinators are the
      * dashboard's network-wide roles (LF-100341); the CEO joins them here
-     * (decision of 29/10/2026). Everyone else keeps getTeamMembers(), the
-     * company rule (LF-100264).
+     * (decision of 29/10/2026), and so does SuperAdmin, whose homepage is the
+     * CEO's (HomepageController::homepageRole). Everyone else keeps
+     * getTeamMembers(), the company rule (LF-100264).
      */
-    public const NETWORK_ROLES = ['CEO', ...ProductionScope::COORDINATOR_ROLES];
+    public const NETWORK_ROLES = ['CEO', 'SuperAdmin', ...ProductionScope::COORDINATOR_ROLES];
 
     public function index(Request $request)
     {
