@@ -24,6 +24,8 @@ export const staticSummaryError = (error) => {
         "O início tem de ser anterior ao fim.",
         "Indica as datas com o respetivo fuso horário.",
         "Escolhe limites fora da hora repetida da mudança de horário.",
+        // LF-1550 — o teto de emails por resumo (EmailSummarySources::CEILING_MESSAGE).
+        "Este período tem mais de 1000 emails: escolhe um período mais curto.",
     ];
     const messages = error?.response?.data?.errors?.summary;
     if (status === 422 && Array.isArray(messages)) {

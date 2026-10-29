@@ -1,0 +1,342 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\EmailAiSummary;
+use App\Models\ProcessEmail;
+use App\Models\User;
+use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaProviderException;
+use App\Services\ProcessEmail\EmailAiSummarizer;
+use App\Services\ProcessEmail\EmailSummaryBatcher;
+use App\Services\ProcessEmail\EmailSummarySources;
+use App\Services\ProcessEmail\MailboxRetention;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Tests\Concerns\MakesProcessEmailFixtures;
+use Tests\TestCase;
+
+/**
+ * LF-1550 — resumo por lotes (map → reduce), sem o limite de 40 emails.
+ * LF-1551 — resumo de qualquer período da caixa DELA e de qualquer email
+ * dela, ligado ou não a um processo; nunca a caixa de outra pessoa.
+ */
+class EmailAiSummaryBatchTest extends TestCase
+{
+    use MakesProcessEmailFixtures, RefreshDatabase;
+
+    private User $gc;
+
+    private BatchFakeProvider $fake;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->setUpProcessEmail();
+        Http::preventStrayRequests();
+        Storage::fake('private');
+        config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://synthetic.test',
+            'services.mida.azure.api_key' => 'fake-key']);
+        $this->gc = $this->staff('CreditTeamManager', 'batch.synthetic@lfimovida.pt');
+        $this->fake = new BatchFakeProvider;
+        $this->app->instance(MidaProvider::class, $this->fake);
+        EmailSummaryBatcher::$sleeper = fn (int $seconds) => $this->fake->slept[] = $seconds;
+    }
+
+    protected function tearDown(): void
+    {
+        EmailSummaryBatcher::$sleeper = null;
+        parent::tearDown();
+    }
+
+    /** $count emails ligados ao processo, um por minuto, com um marcador por email no texto. */
+    private function linkedEmails($proposal, int $count, ?User $owner = null): void
+    {
+        $rows = [];
+        for ($i = 1; $i <= $count; $i++) {
+            $rows[] = ['proposal_id' => $proposal->id, 'user_id' => ($owner ?? $this->gc)->id, 'direction' => 'in',
+                'matched_by' => 'token', 'message_id_hash' => sha1('batch-'.$proposal->id.'-'.$i),
+                'subject' => "Assunto sintético {$i}", 'body_text' => "MARCADOR_{$i}_FIM pedido de documentação.",
+                'sent_at' => now()->subHours(3)->addMinutes($i), 'created_at' => now(), 'updated_at' => now()];
+        }
+        foreach (array_chunk($rows, 100) as $chunk) {
+            DB::table('process_emails')->insert($chunk);
+        }
+    }
+
+    /** Um email só do ÍNDICE da caixa (sem processo): o texto está no servidor de email. */
+    private function indexEmail(User $owner, string $body, string $subject = 'Assunto sem processo', bool $refuse = false): ProcessEmail
+    {
+        $messageId = uniqid('idx', true).'@externo.test';
+        $uid = $this->imap->deliver($owner->email, $this->rawEmail(['subject' => $subject, 'body' => $body, 'message_id' => $messageId]));
+        if ($refuse) {
+            $this->imap->refuseRawUids[] = $uid;
+        }
+
+        return ProcessEmail::create(['proposal_id' => null, 'user_id' => $owner->id, 'direction' => 'in',
+            'folder' => 'INBOX', 'imap_uid' => $uid, 'uid_validity' => 1000, 'size' => strlen($body) + 500,
+            'message_id_hash' => ProcessEmail::hashMessageId($messageId), 'from_email' => 'alguem@externo.test',
+            'subject' => $subject, 'sent_at' => now()->subHour()]);
+    }
+
+    private function period(string $scope = EmailSummarySources::SCOPE_MAILBOX): array
+    {
+        return ['type' => 'period', 'scope' => $scope, 'from' => now()->subDay()->toIso8601String(), 'to' => now()->toIso8601String()];
+    }
+
+    private function summarise(User $user, array $criteria): EmailAiSummary
+    {
+        $service = app(EmailAiSummarizer::class);
+        $row = $service->request($user, $criteria);
+        $service->generate($row->id, $row->generation);
+
+        return $row->fresh();
+    }
+
+    public function test_169_emails_are_all_covered_by_batches_and_one_reduce(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1550');
+        $this->linkedEmails($proposal, 169);
+
+        $row = $this->summarise($this->gc, $this->period());
+
+        $this->assertSame('completed', $row->status);
+        $this->assertSame(169, $row->coverage['total']);
+        $this->assertSame(169, $row->coverage['selected']);
+        $this->assertSame(0, $row->coverage['failed']);
+        $this->assertSame(5, $row->coverage['batches']); // 40 por pedido
+        $this->assertFalse($row->coverage['partial']);
+        // 5 lotes + 1 reduce; cada email está em exatamente um lote, por ordem.
+        $this->assertCount(6, $this->fake->requests);
+        $batchText = implode("\n", array_map(fn ($m) => $m[1]['content'], array_slice($this->fake->requests, 0, 5)));
+        for ($i = 1; $i <= 169; $i++) {
+            $this->assertSame(1, substr_count($batchText, "MARCADOR_{$i}_FIM"), "email {$i}");
+        }
+        $this->assertSame(EmailSummaryBatcher::REDUCE_PROMPT, $this->fake->requests[5][0]['content']);
+        $this->assertCount(5, json_decode($this->fake->requests[5][1]['content'], true));
+        $this->assertSame('Resumo final sintético.', $row->summary);
+
+        $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $row->id))->assertOk()
+            ->assertJsonPath('status', 'completed')->assertJsonPath('coverage.selected', 169)
+            ->assertJsonPath('coverage.total', 169)->assertJsonPath('missing_count', 0)
+            ->assertJsonPath('notice', \App\Support\EmailSummaryFidelity::METADATA['notice']);
+    }
+
+    public function test_a_failing_batch_gives_a_partial_summary_that_says_which_emails(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1551');
+        $this->linkedEmails($proposal, 169);
+        $this->fake->failOn = [2];
+
+        $row = $this->summarise($this->gc, $this->period());
+
+        $this->assertSame('completed', $row->status);
+        $this->assertSame(129, $row->coverage['selected']);
+        $this->assertSame(40, $row->coverage['failed']);
+        $this->assertTrue($row->coverage['partial']);
+        $this->assertCount(40, $row->coverage['missing']);
+        // A falha não deixa o texto do lote em lado nenhum; os outros 4 juntam-se.
+        $this->assertCount(4, json_decode(end($this->fake->requests)[1]['content'], true));
+
+        $json = $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $row->id))->assertOk()
+            ->assertJsonPath('missing_count', 40)->json();
+        $this->assertSame('Assunto sintético 41', $json['missing'][0]['subject']);
+        $this->assertArrayNotHasKey('missing', $json['coverage']);
+    }
+
+    public function test_every_batch_failing_fails_the_summary_without_text(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1552');
+        $this->linkedEmails($proposal, 50);
+        $this->fake->failOn = [1, 2];
+
+        $row = $this->summarise($this->gc, $this->period());
+
+        $this->assertSame('failed', $row->status);
+        $this->assertNull($row->summary);
+    }
+
+    public function test_a_rate_limited_batch_waits_and_retries_instead_of_failing(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1553');
+        $this->linkedEmails($proposal, 60);
+        $this->fake->rateLimitOn = [2];
+
+        $row = $this->summarise($this->gc, $this->period());
+
+        $this->assertSame('completed', $row->status);
+        $this->assertSame(60, $row->coverage['selected']);
+        $this->assertSame(0, $row->coverage['failed']);
+        $this->assertSame([EmailSummaryBatcher::RATE_LIMIT_WAITS[0]], $this->fake->slept);
+    }
+
+    public function test_repeating_the_request_without_new_emails_is_a_cache_hit(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1554');
+        $this->linkedEmails($proposal, 45);
+        $criteria = $this->period();
+        $row = $this->summarise($this->gc, $criteria);
+        $calls = count($this->fake->requests);
+
+        $again = app(EmailAiSummarizer::class)->request($this->gc, $criteria);
+        $this->assertSame($row->id, $again->id);
+        $this->assertSame('completed', $again->status);
+        $this->actingAs($this->gc)->postJson(route('process-email.ai-summary'), $criteria)
+            ->assertOk()->assertJsonPath('id', $row->id)->assertJsonPath('status', 'completed');
+        $this->assertSame($calls, count($this->fake->requests));
+    }
+
+    public function test_more_than_the_ceiling_is_refused_with_a_clear_message(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1555');
+        $this->linkedEmails($proposal, EmailSummarySources::MAX_PER_REQUEST + 1);
+
+        $this->actingAs($this->gc)->postJson(route('process-email.ai-summary'), $this->period())
+            ->assertUnprocessable()->assertJsonPath('errors.summary.0', EmailSummarySources::CEILING_MESSAGE);
+        $this->assertSame(0, EmailAiSummary::count());
+        $this->assertSame([], $this->fake->requests);
+    }
+
+    public function test_period_summary_of_the_mailbox_includes_unlinked_emails_read_live_but_never_another_mailbox(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1556');
+        $this->connectMailbox($this->gc);
+        $this->linkedEmails($proposal, 1);
+        $unlinked = $this->indexEmail($this->gc, 'TEXTO_SEM_PROCESSO pede uma reunião na sexta. Contacto: alguem@externo.test');
+        $other = $this->staff('CreditTeamManager', 'other.batch@lfimovida.pt');
+        $this->connectMailbox($other);
+        $this->indexEmail($other, 'TEXTO_DE_OUTRA_CAIXA');
+
+        // The default scope of the HTTP endpoint is the whole mailbox.
+        $response = $this->actingAs($this->gc)->postJson(route('process-email.ai-summary'), array_diff_key($this->period(), ['scope' => 1]));
+        $this->assertSame(EmailSummarySources::SCOPE_MAILBOX, EmailAiSummary::findOrFail($response->json('id'))->criteria['scope']);
+        $row = EmailAiSummary::findOrFail($response->json('id'));
+        app(EmailAiSummarizer::class)->generate($row->id, $row->generation);
+
+        $sent = $this->fake->requests[0][1]['content'];
+        $this->assertStringContainsString('TEXTO_SEM_PROCESSO', $sent);
+        $this->assertStringContainsString('MARCADOR_1_FIM', $sent);
+        $this->assertStringNotContainsString('TEXTO_DE_OUTRA_CAIXA', $sent);
+        $this->assertStringNotContainsString('alguem@externo.test', $sent); // redacted like a stored body
+        $this->assertSame(2, $row->fresh()->coverage['selected']);
+        $this->assertSame(1, $this->imap->opens); // one IMAP login for the whole summary
+        $this->assertNull(ProcessEmail::find($unlinked->id)->body_text); // nothing stored
+        $this->assertSame(1, DB::table('email_ai_summary_sources')->where('summary_id', $row->id)->whereNull('proposal_id')->count());
+
+        // «Só emails ligados a processos» keeps the old selection.
+        $this->fake->requests = [];
+        $this->summarise($this->gc, $this->period(EmailSummarySources::SCOPE_LINKED));
+        $this->assertStringNotContainsString('TEXTO_SEM_PROCESSO', $this->fake->requests[0][1]['content']);
+        $this->assertStringContainsString('MARCADOR_1_FIM', $this->fake->requests[0][1]['content']);
+    }
+
+    public function test_an_unreadable_unlinked_email_is_reported_as_not_covered(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1557');
+        $this->connectMailbox($this->gc);
+        $this->linkedEmails($proposal, 1);
+        $this->indexEmail($this->gc, 'NAO_LIDO', 'Assunto do email recusado', refuse: true);
+
+        $row = $this->summarise($this->gc, $this->period());
+
+        $this->assertSame('completed', $row->status);
+        $this->assertSame(1, $row->coverage['selected']);
+        $this->assertSame(1, $row->coverage['unavailable']);
+        $this->assertTrue($row->coverage['partial']);
+        $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $row->id))->assertOk()
+            ->assertJsonPath('missing.0.subject', 'Assunto do email recusado');
+    }
+
+    public function test_single_unlinked_email_is_summarised_for_its_owner_and_refused_to_anyone_else(): void
+    {
+        $this->connectMailbox($this->gc);
+        $email = $this->indexEmail($this->gc, 'TEXTO_INDIVIDUAL do banco sobre a avaliação.');
+        $payload = ['type' => 'single_email', 'source_type' => 'process_email', 'source_id' => $email->id];
+
+        $other = $this->staff('CreditTeamManager', 'intruso.batch@lfimovida.pt');
+        $ceo = $this->staff('CEO', 'ceo.batch@lfimovida.pt');
+        foreach ([$other, $ceo] as $intruder) {
+            $this->actingAs($intruder)->postJson(route('process-email.ai-summary'), $payload)
+                ->assertUnprocessable()->assertJsonValidationErrors('summary');
+        }
+        $this->assertSame(0, EmailAiSummary::count());
+
+        $id = $this->actingAs($this->gc)->postJson(route('process-email.ai-summary'), $payload)->assertStatus(202)->json('id');
+        $row = EmailAiSummary::findOrFail($id);
+        app(EmailAiSummarizer::class)->generate($row->id, $row->generation);
+        $this->assertSame('completed', $row->fresh()->status);
+        $this->assertStringContainsString('TEXTO_INDIVIDUAL', $this->fake->requests[0][1]['content']);
+        // Nobody else polls it either.
+        $this->actingAs($other)->getJson(route('process-email.ai-summary-status', $id))->assertNotFound();
+    }
+
+    public function test_inbox_offers_the_summary_button_on_an_unlinked_email(): void
+    {
+        $this->connectMailbox($this->gc);
+        $email = $this->indexEmail($this->gc, 'Texto lido do servidor.');
+        $this->actingAs($this->gc)->get(route('process-email.inbox', ['email' => $email->id]))->assertOk()
+            ->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page->where('selected.can_summarize', true));
+    }
+
+    public function test_summaries_of_index_emails_follow_the_mailbox_retention_and_linking(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1558');
+        $this->connectMailbox($this->gc);
+        $kept = $this->indexEmail($this->gc, 'Texto A');
+        $row = $this->summarise($this->gc, ['type' => 'single_email', 'source_type' => 'process_email', 'source_id' => $kept->id]);
+        $this->assertSame('completed', $row->status);
+
+        // Linking the email: its text becomes process data; the index-time summary goes.
+        app(\App\Services\ProcessEmail\MailboxLinker::class)->link($this->gc, $kept, $proposal);
+        $this->assertNull(EmailAiSummary::find($row->id));
+
+        // Index rows pruned by the mailbox retention take their summaries with them.
+        $old = $this->indexEmail($this->gc, 'Texto B');
+        $second = $this->summarise($this->gc, ['type' => 'single_email', 'source_type' => 'process_email', 'source_id' => $old->id]);
+        $this->assertSame('completed', $second->status);
+        ProcessEmail::whereKey($old->id)->update(['sent_at' => now()->subDays((int) config('process_email.mailbox_retention_days') + 1)]);
+        MailboxRetention::prune($this->gc->id);
+        $this->assertNull(EmailAiSummary::find($second->id));
+        $this->assertSame(0, DB::table('email_ai_summary_sources')->where('summary_id', $second->id)->count());
+    }
+}
+
+class BatchFakeProvider implements MidaProvider
+{
+    /** @var array<int, array> the messages of every request, in order */
+    public array $requests = [];
+
+    /** 1-based request numbers that fail (server error). */
+    public array $failOn = [];
+
+    /** 1-based request numbers answered once with a 429. */
+    public array $rateLimitOn = [];
+
+    public array $slept = [];
+
+    private int $attempts = 0;
+
+    public function name(): string
+    {
+        return 'synthetic';
+    }
+
+    public function chat(array $messages, array $tools = []): array
+    {
+        $this->attempts++;
+        $n = count($this->requests) + 1;
+        if (in_array($n, $this->rateLimitOn, true)) {
+            $this->rateLimitOn = array_values(array_diff($this->rateLimitOn, [$n]));
+            throw new MidaProviderException('synthetic 429', 429);
+        }
+        $this->requests[] = $messages;
+        if (in_array($n, $this->failOn, true)) {
+            throw new MidaProviderException('synthetic 500', 500);
+        }
+        $reduce = $messages[0]['content'] === EmailSummaryBatcher::REDUCE_PROMPT;
+
+        return ['content' => $reduce ? 'Resumo final sintético.' : "Resumo parcial {$n}.", 'tool_calls' => [], 'finish_reason' => 'stop'];
+    }
+}

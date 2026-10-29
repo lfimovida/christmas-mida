@@ -4,6 +4,7 @@ namespace App\Services\ProcessEmail;
 
 use App\Models\EmailAiSummary;
 use App\Models\User;
+use App\Models\UserMailbox;
 use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaProviderException;
@@ -43,7 +44,10 @@ class EmailAiSummarizer
 
     private readonly MidaProvider $provider;
 
-    public function __construct(private readonly EmailSummarySources $sources, MidaProvider $provider)
+    /** LF-1550 — emails listed by name when a summary says which ones it could not read. */
+    public const MISSING_LISTED = 50;
+
+    public function __construct(private readonly EmailSummarySources $sources, MidaProvider $provider, private readonly MailboxLiveReader $reader)
     {
         // Bound retry waits too: a remote Retry-After must not outlive the
         // pending lease and leave two provider calls active after a retry.
@@ -57,7 +61,7 @@ class EmailAiSummarizer
         if (! ProcessEmailSummarizer::enabled() || ! ProcessEmailAccess::canUseMailbox($user)) {
             throw ValidationException::withMessages(['summary' => self::ERROR]);
         }
-        $selection = $this->sources->select($user, $criteria);
+        $selection = $this->sources->select($user, $criteria, null);
         $key = hash('sha256', json_encode([$user->id, $criteria, $selection['fingerprint'], self::VERSION,
             ...$this->providerIdentity(),
             config('services.mida.max_tokens'), config('services.mida.temperature')], JSON_THROW_ON_ERROR));
@@ -81,7 +85,7 @@ class EmailAiSummarizer
                 }
             }
 
-            $fresh = $this->sources->select(User::findOrFail($user->id), $criteria);
+            $fresh = $this->sources->select(User::findOrFail($user->id), $criteria, null);
             if (! hash_equals($selection['fingerprint'], $fresh['fingerprint'])) {
                 throw ValidationException::withMessages(['summary' => self::ERROR]);
             }
@@ -106,40 +110,62 @@ class EmailAiSummarizer
             $user = User::findOrFail($row->requested_by);
             $selection = $this->validatedSelection($row, $user);
             $answeredModel = null;
+            $coverage = $selection['coverage'];
             if ($selection['coverage']['total'] === 0) {
                 $text = 'Não há emails neste período.';
             } elseif ($selection['coverage']['selected'] === 0) {
                 $text = 'Não há conteúdo local disponível para resumir neste período.';
             } else {
-                try {
-                    $result = $this->provider->chat([
-                        ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
-                        ['role' => 'user', 'content' => json_encode($selection['payload'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)],
-                    ], []);
-                } catch (Throwable $e) {
-                    throw new EmailAiSummaryFailure('provider_error', $e instanceof MidaProviderException ? $e->status : null);
+                [$payload, $missing, $liveTruncated] = $this->withLiveBodies($user, $selection);
+                $unread = count($selection['payload']) - count($payload);
+                if ($payload === []) {
+                    // Every text had to come from the mail server and none could be read now.
+                    throw new EmailAiSummaryFailure('mailbox_read');
                 }
-                $text = $result['content'] ?? null;
+                // LF-1550 — map: one request per batch (the old per-request budget).
+                $batches = EmailSummaryBatcher::chunk($payload, EmailSummarySources::MAX_EMAILS, EmailSummarySources::MAX_CHARS);
+                $partials = [];
+                $failed = [];
+                $lastFailure = null;
+                foreach ($batches as $n => $batch) {
+                    $this->heartbeat($id, $generation, $coverage + ['progress' => ['done' => $n, 'batches' => count($batches)]]);
+                    try {
+                        $partials[] = ['from' => reset($batch)['sent_at'] ?? null, 'to' => end($batch)['sent_at'] ?? null,
+                            'summary' => $this->ask([
+                                ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
+                                ['role' => 'user', 'content' => json_encode(array_values($batch), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)],
+                            ], array_values($batch))];
+                    } catch (EmailAiSummaryFailure $e) {
+                        if (count($batches) === 1) {
+                            throw $e;
+                        }
+                        // A failed batch makes the summary partial, not failed: it says which emails.
+                        $lastFailure = $e;
+                        $failed += $batch;
+                    }
+                }
+                if ($partials === []) {
+                    throw $lastFailure;
+                }
+                // Reduce: the batch summaries into one (in groups when there are many).
+                $covered = array_values(array_diff_key($payload, $failed));
+                $text = count($partials) === 1 ? $partials[0]['summary']
+                    : EmailSummaryBatcher::reduce($partials, fn (array $messages) => $this->ask($messages, $covered));
                 // LF-100059 — with a fallback chain the answering model may not be the configured one.
                 $answeredModel = $this->model();
-                $category = match (true) {
-                    ! is_string($text) || trim($text) === '' => 'empty_output',
-                    mb_strlen($text) > 3000 => 'too_long',
-                    ! empty($result['tool_calls']) => 'tool_calls',
-                    ($result['finish_reason'] ?? 'stop') !== 'stop' => 'finish_reason',
-                    (bool) preg_match('~(?:https?|ftp|mailto|javascript|data):|www\.|\[[^\]]+\]\(~iu', $text) => 'link_pattern',
-                    (bool) preg_match('/\[\s*(?:titular|nif|email|iban|telefone)\s*\]/iu', $text) => 'placeholder',
-                    self::unsupportedCertainty($text, $selection['payload']) => 'unsupported_certainty',
-                    default => null,
-                };
-                if ($category !== null) {
-                    throw new EmailAiSummaryFailure($category);
-                }
-                $text = trim($text);
+                $notCovered = array_merge($missing, array_map(fn ($i) => ['source_type' => $selection['selected_links'][$i]['source_type'], 'source_id' => $selection['selected_links'][$i]['source_id']], array_keys($failed)));
+                $coverage = array_replace($coverage, [
+                    'selected' => count($covered),
+                    'unavailable' => $coverage['unavailable'] + $unread,
+                    'failed' => count($failed),
+                    'partial' => $coverage['partial'] || $notCovered !== [] || $liveTruncated,
+                    'batches' => count($batches),
+                    'missing' => array_merge(array_map(fn ($r) => ['source_type' => $r['source_type'], 'source_id' => $r['source_id']], $selection['unavailable_refs']), $notCovered),
+                ]);
             }
 
             $proposalIds = DB::table('email_ai_summary_sources')->where('summary_id', $id)->pluck('proposal_id')->all();
-            EmailAiSummary::withProcessLocks($proposalIds, fn () => DB::transaction(function () use ($id, $generation, $text, $answeredModel) {
+            EmailAiSummary::withProcessLocks($proposalIds, fn () => DB::transaction(function () use ($id, $generation, $text, $answeredModel, $coverage) {
                 $current = EmailAiSummary::whereKey($id)->lockForUpdate()->first();
                 if (! $current || $current->generation !== $generation || $current->status !== 'pending') {
                     return;
@@ -147,7 +173,7 @@ class EmailAiSummarizer
                 // Fresh roles, source content, ownership, deletion and consent after the slow call.
                 $this->validatedSelection($current, User::findOrFail($current->requested_by));
                 // Completed records technical generation only, never semantic approval.
-                $current->update(['status' => 'completed', 'summary' => $text, 'generated_at' => now()]
+                $current->update(['status' => 'completed', 'summary' => $text, 'generated_at' => now(), 'coverage' => $coverage]
                     + ($answeredModel !== null ? ['model' => $answeredModel] : []));
             }));
         } catch (Throwable $e) {
@@ -162,6 +188,76 @@ class EmailAiSummarizer
                     + ($e instanceof EmailAiSummaryFailure ? [] : ['exception' => get_class($e)]));
             }
         }
+    }
+
+    /**
+     * One request to the model (a batch or a reduce step), with the 429 wait of
+     * EmailSummaryBatcher, and the checks every published text passes.
+     */
+    private function ask(array $messages, #[\SensitiveParameter] array $grounding): string
+    {
+        try {
+            $result = EmailSummaryBatcher::chat($this->provider, $messages);
+        } catch (Throwable $e) {
+            throw new EmailAiSummaryFailure('provider_error', $e instanceof MidaProviderException ? $e->status : null);
+        }
+        $text = $result['content'] ?? null;
+        $category = match (true) {
+            ! is_string($text) || trim($text) === '' => 'empty_output',
+            mb_strlen($text) > 3000 => 'too_long',
+            ! empty($result['tool_calls']) => 'tool_calls',
+            ($result['finish_reason'] ?? 'stop') !== 'stop' => 'finish_reason',
+            (bool) preg_match('~(?:https?|ftp|mailto|javascript|data):|www\.|\[[^\]]+\]\(~iu', $text) => 'link_pattern',
+            (bool) preg_match('/\[\s*(?:titular|nif|email|iban|telefone)\s*\]/iu', $text) => 'placeholder',
+            self::unsupportedCertainty($text, $grounding) => 'unsupported_certainty',
+            default => null,
+        };
+        if ($category !== null) {
+            throw new EmailAiSummaryFailure($category);
+        }
+
+        return trim($text);
+    }
+
+    /**
+     * LF-1551 — the payload with the text of unlinked emails read from her mail
+     * server now (one connection, nothing stored). An email that cannot be read
+     * leaves the payload and is reported as not covered.
+     *
+     * @return array{0: array<int, array>, 1: array<int, array{source_type:string,source_id:int}>, 2: bool}
+     */
+    private function withLiveBodies(User $user, array $selection): array
+    {
+        $payload = $selection['payload'];
+        if ($selection['live'] === []) {
+            return [$payload, [], false];
+        }
+        $mailbox = UserMailbox::where('user_id', $user->id)->first();
+        $emails = ProcessEmailAccess::ownEmails($user)->whereIn('id', array_values($selection['live']))->whereNull('proposal_id')->get()->keyBy('id');
+        $read = $mailbox ? $this->reader->readMany($mailbox, $emails->values()) : [];
+        $missing = [];
+        $truncated = false;
+        foreach ($selection['live'] as $index => $emailId) {
+            $parsed = $read[$emailId] ?? null;
+            $body = $parsed instanceof ParsedEmail ? EmailSummarySources::liveBody((string) $parsed->text) : null;
+            if ($body === null || trim($body['body']) === '') {
+                unset($payload[$index]);
+                $missing[] = ['source_type' => 'process_email', 'source_id' => (int) $emailId];
+
+                continue;
+            }
+            $payload[$index]['body'] = $body['body'];
+            $truncated = $truncated || $body['truncated'];
+        }
+
+        return [$payload, $missing, $truncated];
+    }
+
+    /** Proves the generation is alive (the 10-minute lease) and shows its progress. */
+    private function heartbeat(int $id, string $generation, array $coverage): void
+    {
+        EmailAiSummary::whereKey($id)->where('generation', $generation)->where('status', 'pending')
+            ->update(['coverage' => json_encode($coverage), 'updated_at' => now()]);
     }
 
     /**
@@ -203,7 +299,7 @@ class EmailAiSummarizer
         if ($category !== null) {
             throw new EmailAiSummaryFailure($category);
         }
-        $selection = $this->sources->select($user, $row->criteria);
+        $selection = $this->sources->select($user, $row->criteria, null);
         if (! hash_equals($row->fingerprint, $selection['fingerprint'])) {
             throw new EmailAiSummaryFailure('selection_changed');
         }
@@ -242,7 +338,7 @@ class EmailAiSummarizer
             ];
         }
         try {
-            $this->validatedSelection($row, $user);
+            $selection = $this->validatedSelection($row, $user);
         } catch (Throwable) {
             // Counts and timestamps are derived process data too.
             $row->update(['summary' => null, 'status' => 'failed']);
@@ -251,9 +347,28 @@ class EmailAiSummarizer
 
         // Apply at delivery, including old/cache rows. Neither stored status nor
         // provider assertions can promote generated text to validated content.
+        // LF-1550 — the emails the summary could not read, by date and (redacted)
+        // subject, resolved from the fresh selection: the row keeps only ids.
+        $coverage = $row->coverage;
+        $missing = [];
+        if (is_array($coverage) && isset($coverage['missing'])) {
+            $labels = [];
+            foreach ($selection['unavailable_refs'] as $ref) {
+                $labels[$ref['source_type'].':'.$ref['source_id']] = ['sent_at' => $ref['sent_at'], 'subject' => $ref['subject']];
+            }
+            foreach ($selection['selected_links'] as $index => $link) {
+                $labels[$link['source_type'].':'.$link['source_id']] = ['sent_at' => $selection['payload'][$index]['sent_at'] ?? null, 'subject' => $selection['payload'][$index]['subject'] ?? null];
+            }
+            foreach ($coverage['missing'] as $ref) {
+                $missing[] = $labels[$ref['source_type'].':'.$ref['source_id']] ?? ['sent_at' => null, 'subject' => null];
+            }
+            unset($coverage['missing']);
+        }
+
         return EmailSummaryFidelity::METADATA + [
             'id' => $row->id, 'type' => $row->type, 'status' => $row->status,
-            'text' => $row->summary, 'coverage' => $row->coverage,
+            'text' => $row->summary, 'coverage' => $coverage,
+            'missing' => array_slice($missing, 0, self::MISSING_LISTED), 'missing_count' => count($missing),
             'generated_at' => $row->generated_at?->toIso8601String(),
             'from' => $row->criteria['from'] ?? null, 'to' => $row->criteria['to'] ?? null,
             'stale' => false, 'error' => $row->status === 'failed' ? self::ERROR : null,

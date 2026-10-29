@@ -22,7 +22,8 @@ use Illuminate\Validation\ValidationException;
  * alguém que vê o processo.
  *
  * O QUE É ENVIADO (e é o que o ecrã diz a quem carrega no botão), por email do
- * dia, no máximo 20: a hora; se foi a gestora que escreveu ou se chegou, e de
+ * dia (LF-1550: todos, em lotes de 20 — cada lote dá um resumo parcial e os
+ * parciais juntam-se num só; teto de MAX_PER_DAY): a hora; se foi a gestora que escreveu ou se chegou, e de
  * que banco quando o remetente é um banco do processo; o assunto sem o token;
  * o texto, sem as linhas citadas de emails anteriores e cortado a 2 000
  * caracteres; quantos anexos. Antes de sair, os nomes e NIF dos titulares do
@@ -36,7 +37,11 @@ use Illuminate\Validation\ValidationException;
  */
 class ProcessEmailSummarizer
 {
+    /** LF-1550 — emails por pedido ao modelo (um lote), já não o máximo do dia. */
     public const MAX_EMAILS = 20;
+
+    /** LF-1550 — o teto de custo de um resumo de um dia. */
+    public const MAX_PER_DAY = 200;
 
     public const MAX_CHARS_PER_EMAIL = 2000;
 
@@ -72,18 +77,17 @@ class ProcessEmailSummarizer
 
     /**
      * The emails of a process on a day (application time, Lisbon) that go to
-     * the model: the MAX_EMAILS most recent, oldest first. On a busy day the
-     * latest ones are the ones that matter.
+     * the model, oldest first. LF-1550: all of them (at most MAX_PER_DAY + 1,
+     * so summarize() can refuse a day over the ceiling), in batches.
      */
     public static function emailsOf(Proposal $proposal, string $day)
     {
         return self::dayQuery($proposal, $day)
-            ->orderByDesc('sent_at')
-            ->orderByDesc('id')
+            ->orderBy('sent_at')
+            ->orderBy('id')
             ->withCount('attachments')
-            ->limit(self::MAX_EMAILS)
+            ->limit(self::MAX_PER_DAY + 1)
             ->get()
-            ->reverse()
             ->values();
     }
 
@@ -121,25 +125,27 @@ class ProcessEmailSummarizer
         if ($emails->isEmpty()) {
             throw ValidationException::withMessages(['summary' => 'Não há emails deste processo nesse dia.']);
         }
+        if ($emails->count() > self::MAX_PER_DAY) {
+            throw ValidationException::withMessages(['summary' => 'Este dia tem mais de ' . self::MAX_PER_DAY . ' emails: o resumo por IA não está disponível para ele.']);
+        }
         // Taken before the model call: an email arriving meanwhile leaves the
         // summary stale instead of silently «up to date».
         $fingerprint = self::dayFingerprint($proposal, $day);
 
-        $prompt = self::promptFor($emails, self::holderTerms($proposal));
-        $response = $this->provider->chat([
-            ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
-            ['role' => 'user', 'content' => $prompt],
-        ]);
-
-        $summary = trim((string) ($response['content'] ?? ''));
-        if ($summary === '') {
-            throw ValidationException::withMessages(['summary' => 'O serviço de IA não devolveu um resumo. Tenta de novo.']);
+        // LF-1550 — map → reduce: one request per batch of MAX_EMAILS, then the
+        // partial summaries into one. A single batch is exactly the old request.
+        $terms = self::holderTerms($proposal);
+        $prompts = [];
+        $partials = [];
+        foreach ($emails->chunk(self::MAX_EMAILS) as $batch) {
+            $prompts[] = $prompt = self::promptFor($batch, $terms);
+            $partials[] = ['from' => $batch->first()->sent_at?->toIso8601String(), 'to' => $batch->last()->sent_at?->toIso8601String(),
+                'summary' => $this->ask([
+                    ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
+                    ['role' => 'user', 'content' => $prompt],
+                ], [$prompt])];
         }
-        // B2 — the same lexical filter as the email summaries: «confirmado/garantido/
-        // acordado» that no sentence of the day's emails affirms is not stored.
-        if (EmailSummaryCertaintyGuard::unsupported($summary, [$prompt])) {
-            throw ValidationException::withMessages(['summary' => self::UNSUPPORTED_CERTAINTY]);
-        }
+        $summary = EmailSummaryBatcher::reduce($partials, fn (array $messages) => $this->ask($messages, $prompts));
 
         // O modelo demora segundos; o titular pode ter retirado o consentimento
         // entretanto. Grava-se com a linha do processo bloqueada e a etapa
@@ -161,6 +167,23 @@ class ProcessEmailSummarizer
                 ]
             );
         });
+    }
+
+    /** Um pedido ao modelo (um lote ou um passo do reduce), com as verificações do texto. */
+    private function ask(array $messages, #[\SensitiveParameter] array $grounding): string
+    {
+        $response = EmailSummaryBatcher::chat($this->provider, $messages);
+        $summary = trim((string) ($response['content'] ?? ''));
+        if ($summary === '') {
+            throw ValidationException::withMessages(['summary' => 'O serviço de IA não devolveu um resumo. Tenta de novo.']);
+        }
+        // B2 — the same lexical filter as the email summaries: «confirmado/garantido/
+        // acordado» that no sentence of the day's emails affirms is not stored.
+        if (EmailSummaryCertaintyGuard::unsupported($summary, $grounding)) {
+            throw ValidationException::withMessages(['summary' => self::UNSUPPORTED_CERTAINTY]);
+        }
+
+        return $summary;
     }
 
     /** O texto que vai para o modelo — público para o teste dizer o que sai. */

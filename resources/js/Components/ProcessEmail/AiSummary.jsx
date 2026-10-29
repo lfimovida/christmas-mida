@@ -103,7 +103,11 @@ function Summary({ payload, label = "Resumir com a MIDA", disabled = false, init
     const empty = completed && coverage?.total === 0;
     const unavailable = coverage && Number.isFinite(Number(coverage.unavailable)) ? Math.max(0, Number(coverage.unavailable)) : 0;
     const analyzedTotal = coverage ? Math.max(0, Number(coverage.total || 0) - unavailable) : 0;
-    const omitted = coverage ? Math.max(0, analyzedTotal - Number(coverage.selected || 0)) : 0;
+    // LF-1550 — emails de um lote em que o serviço de IA falhou: o resumo diz quantos e quais.
+    const failedBatch = coverage && Number.isFinite(Number(coverage.failed)) ? Math.max(0, Number(coverage.failed)) : 0;
+    const omitted = coverage ? Math.max(0, analyzedTotal - Number(coverage.selected || 0) - failedBatch) : 0;
+    const missing = Array.isArray(summary?.missing) ? summary.missing : [];
+    const progress = summary?.status === "pending" && Number(summary?.coverage?.progress?.batches) > 1 ? summary.coverage.progress : null;
     const analyzedLabel = Number(coverage?.total) === 1 ? "email analisado" : "emails analisados";
     const retry = !!error || summary?.status === "failed";
     const ActionButton = retry ? PrimaryButton : SecondaryButton;
@@ -127,15 +131,20 @@ function Summary({ payload, label = "Resumir com a MIDA", disabled = false, init
                 </div>}
                 {coverage?.partial && <p className="mt-2 text-xs text-neutral-700">{[
                     unavailable > 0 ? (unavailable === 1 ? "1 email não tinha conteúdo disponível e não foi analisado." : `${unavailable} emails não tinham conteúdo disponível e não foram analisados.`) : null,
+                    failedBatch > 0 ? (failedBatch === 1 ? "1 email não foi analisado porque o serviço de IA falhou nessa parte do resumo." : `${failedBatch} emails não foram analisados porque o serviço de IA falhou nessa parte do resumo.`) : null,
                     omitted > 0 ? `${omitted === 1 ? "1 email não foi incluído" : `${omitted} emails não foram incluídos`} devido ao limite do resumo.` : null,
-                    unavailable === 0 && omitted === 0 ? "Alguns conteúdos estavam disponíveis apenas parcialmente." : null,
+                    unavailable === 0 && omitted === 0 && failedBatch === 0 ? "Alguns conteúdos estavam disponíveis apenas parcialmente." : null,
                 ].filter(Boolean).join(" ")}</p>}
+                {missing.length > 0 && <details className="mt-2 text-xs text-neutral-700"><summary className="w-fit cursor-pointer font-semibold">Emails não analisados</summary>
+                    <ul className="mt-1 list-disc space-y-0.5 pl-5">{missing.map((m, i) => <li key={i} className="break-words [overflow-wrap:anywhere]">{m.sent_at ? `${ptDate(m.sent_at)} — ` : ""}{m.subject || "(sem assunto)"}</li>)}</ul>
+                    {Number(summary.missing_count) > missing.length && <p className="mt-1">e mais {Number(summary.missing_count) - missing.length}.</p>}
+                </details>}
             </>}
             {(summary.from || summary.to) && <p className="mt-2 break-words text-xs text-neutral-700">Período: {ptDate(summary.from)} — {ptDate(summary.to)}</p>}
             <div className="mt-3 flex justify-end">{action}</div>
         </div>}
         {(busy || summary?.status === "pending") && <div role="status" className="my-2 flex items-center gap-2 rounded-lg bg-neutral-50 px-3 py-2 text-xs text-neutral-600">
-            <FaSpinner className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> A MIDA está a preparar o resumo…
+            <FaSpinner className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" /> A MIDA está a preparar o resumo…{progress ? ` (parte ${Math.min(Number(progress.done) + 1, Number(progress.batches))} de ${Number(progress.batches)})` : ""}
         </div>}
         {(error || summary?.status === "failed") && <p role="alert" className="mb-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{error || "Não foi possível gerar o resumo agora."}</p>}
         {!completed && action}
