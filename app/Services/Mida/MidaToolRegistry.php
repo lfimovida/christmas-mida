@@ -34,6 +34,7 @@ use App\Services\SimulationMapService;
 use App\Support\BankNameMatcher;
 use App\Support\GuidedTours;
 use App\Support\ProcessManagementAccess;
+use App\Support\ProcessReference;
 use App\Support\ReviewProposalsAccess;
 use App\Support\RouteRoleGate;
 use App\Support\VisualDesignerAccess;
@@ -2098,13 +2099,10 @@ class MidaToolRegistry
      */
     public static function findProcessByReference(callable $scope, mixed $reference, bool $byNumberFirst): ?Proposal
     {
-        $reference = trim((string) $reference);
-        // Prefixos com que se fala do processo: «GC 5011», «processo nº 5011»,
-        // «Processo N° GC 5011» (o ° é o que a própria plataforma imprime), «#5011»,
-        // «Processo nº: 5011».
-        $reference = (string) preg_replace('/^(?:(?:gc|processo|proc\.?|n\.?\s*[º°o]\.?|nr\.?|numero|número)\s*|[#:]\s*)+/iu', '', $reference);
-        $reference = rtrim($reference, " \t.,;:!?");
-        if ($reference === '' || ! preg_match('/^[A-Za-z0-9][A-Za-z0-9.\-\/]*$/', $reference)) {
+        // Prefixos («GC 5011», «processo nº 5011», «#5011»…) e forma do número:
+        // ProcessReference, a mesma regra que o lembrete do manual lê.
+        $reference = ProcessReference::normalize($reference);
+        if ($reference === '') {
             return null;
         }
 

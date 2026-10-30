@@ -11,6 +11,7 @@ use App\Support\HomepageNavigationAccess;
 use App\Support\NationalCoordinatorBlockedRoutes;
 use App\Support\OrganogramaAccess;
 use App\Support\ProcessManagementAccess;
+use App\Support\ProcessReference;
 use App\Support\ReviewProposalsAccess;
 use App\Support\RouteRoleGate;
 use App\Support\VisualDesignerAccess;
@@ -44,10 +45,15 @@ class MidaSystemPrompt
     private const HOW_TO_MAX_LENGTH = 600;
 
     /**
-     * O lembrete do turno, ou null. Fica de fora (revisão do #793, F2) o que
-     * tem dono noutra ferramenta: um processo concreto (as formas que
-     * findProcessByReference e o preflight dos tickets reconhecem), um
-     * seguro ou produto (search_product_docs), ou os próprios dados.
+     * O lembrete do turno, ou null. Por ordem (revisão 3 do #793):
+     *  1. um processo concreto (ProcessReference, a regra da pesquisa de
+     *     processos) ou uma pergunta sobre os próprios dados: nunca;
+     *  2. uma pergunta de navegação na plataforma («onde está a página…»,
+     *     «onde encontro o simulador…», «como adiciono…», «como altero…»):
+     *     sempre, mesmo que fale de seguros ou apólices;
+     *  3. senão, uma palavra de seguro/produto entrega a pergunta ao
+     *     search_product_docs («como funciona o seguro de saúde?»);
+     *  4. o resto com a forma «como faço / onde vejo …»: lembrete.
      */
     public static function howToHint(?string $userText): ?string
     {
@@ -58,16 +64,10 @@ class MidaSystemPrompt
         if ($text === '' || mb_strlen($text) > self::HOW_TO_MAX_LENGTH) {
             return null;
         }
-        // Um processo concreto: LFS.10.123, «processo 123», «processo nº 5011», «proposta n.º 7», «GC 5011», «#5011».
-        if (preg_match('/\blfs\.\d|\b(?:processo|proposta|proc\.?|gc)\s*(?:#|n\.?\s*[º°o]\.?|nr\.?|n[úu]mero)?\s*:?\s*\d|#\s*\d/u', $text)) {
+        if (ProcessReference::mentionedIn($text)) {
             return null;
         }
-        // Seguros e produtos: search_product_docs.
-        if (preg_match('/\b(?:seguros?|ap[óo]lices?|coberturas?|produtos?|vida|sa[úu]de|habita[çc][ãa]o|acidentes|simulador(?:es)?|car[êe]ncias?|franquias?|pr[ée]mios?)\b/u', $text)) {
-            return null;
-        }
-        // Os próprios dados: as ferramentas de consulta.
-        if (preg_match('/\b(?:quant[oa]s?|quais (?:s[ãa]o )?(?:os|as) meus|quais (?:s[ãa]o )?(?:os|as) minhas|o estado d[oae]|qual (?:é )?o (?:total|valor|n[úu]mero|estado)|que valor)\b/u', $text)) {
+        if (preg_match('/\b(?:quant[oa]s?|quais (?:s[ãa]o )?(?:os|as) (?:meus|minhas)|o estado d[oae]|qual (?:é )?o (?:total|valor|n[úu]mero|estado)|que valor)\b/u', $text)) {
             return null;
         }
         $verbs = 'faço|fazer|posso|consigo|se faz|devo|crio|criar|vejo|ver|abro|encontro|acompanho|altero|alterar|mudo|mudar|configuro|configurar|'
@@ -76,8 +76,23 @@ class MidaSystemPrompt
             .'como (?:é que )?(?:eu )?(?:'.$verbs.')'
             .'|onde (?:é que )?(?:vejo|está|estão|encontro|fica|ficam|posso|se vê|se encontra|mudo|altero|configuro)'
             .')\b/u';
+        if (! preg_match($howTo, $text)) {
+            return null;
+        }
+        // Navegação na plataforma: verbos de mexer na aplicação, ou um sítio dela.
+        $navigation = '/\b(?:onde (?:é que )?(?:está|estão|encontro|fica|ficam|se encontra)'
+            .'|como (?:é que )?(?:eu )?(?:crio|criar|abro|adiciono|altero|alterar|mudo|mudar|configuro|configurar|ativo|ativar|desativo|desativar|'
+            .'ligo|desligo|envio|marco|marcar|apago|edito|uso|usar))\b'
+            .'|\b(?:página|menu|botão|separador|ecrã|simulador(?:es)?|definições|configurações|perfil|painel|cartão|manual)\b/u';
+        if (preg_match($navigation, $text)) {
+            return self::HOW_TO_HINT;
+        }
+        // Sem navegação, um seguro ou produto é para o search_product_docs.
+        if (preg_match('/\b(?:seguros?|ap[óo]lices?|coberturas?|produtos?|vida|sa[úu]de|habita[çc][ãa]o|acidentes|car[êe]ncias?|franquias?|pr[ée]mios?)\b/u', $text)) {
+            return null;
+        }
 
-        return preg_match($howTo, $text) ? self::HOW_TO_HINT : null;
+        return self::HOW_TO_HINT;
     }
 
     /**
