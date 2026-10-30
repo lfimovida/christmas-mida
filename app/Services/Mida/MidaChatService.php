@@ -456,6 +456,10 @@ class MidaChatService
                 }
 
                 $args = json_decode($tc['arguments'], true);
+                // LF-1559 (revisão #794) — os argumentos que a ferramenta recebe de
+                // facto (o id herdado da página incluído): a proveniência e as
+                // ligações RGPD abaixo seguem estes, como o recibo.
+                $args = $this->tools->effectiveArgs($tc['name'], is_array($args) ? $args : []);
                 if ($emailMode && in_array($tc['name'], [...$this->tools->availableWriteTools($user), 'remember', 'forget'], true)) {
                     $memoryNotices[] = ['content' => 'O contexto de emails é apenas de leitura. Use uma conversa sem emails para executar ações ou guardar preferências.'];
                     $messages[] = ['role' => 'tool', 'tool_call_id' => $tc['id'], 'content' => json_encode(['error' => 'O contexto de emails é apenas de leitura.'], JSON_UNESCAPED_UNICODE)];
@@ -783,6 +787,14 @@ class MidaChatService
         }
 
         // Only server-owned navigation confirmations reach this path with process dependencies.
+        // LF-1559 (revisão #794) — that confirmation names the process («A abrir o
+        // processo «LFS…»»): it is linked to the same processes as its question,
+        // so an RGPD erasure or withdrawal of the process reaches it too.
+        if ($navigation !== null && $dependencies !== [] && isset($question)) {
+            foreach (\Illuminate\Support\Facades\DB::table('mida_message_proposals')->where('mida_message_id', $question->id)->pluck('proposal_id') as $linkedId) {
+                \Illuminate\Support\Facades\DB::table('mida_message_proposals')->insertOrIgnore(['mida_message_id' => $assistant->id, 'proposal_id' => (int) $linkedId]);
+            }
+        }
 
         $this->maybeAutoTitle($conversation, $dependencies === [] && $memoryVersions === [] ? $userText : 'Consulta de processos');
 

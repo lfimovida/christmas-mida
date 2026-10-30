@@ -339,4 +339,118 @@ class MidaPlatformActionsTest extends TestCase
 
         $this->assertSame('Moradia T3 em Vila Real', $provider->toolResults(1)[0]['title'] ?? null);
     }
+
+    // ------------------------------------------------- revisão #794 (equipa)
+
+    /** F1 — abrir um processo pela Mida liga a conversa ao processo, como o get_process: a retirada RGPD apaga-a. */
+    public function test_open_page_on_a_process_links_the_turn_to_it(): void
+    {
+        $ceo = $this->staff('CEO', 'open-link@synthetic.test');
+        [$process] = $this->creditProcess($ceo, 'LFS.10.910');
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('open_page', ['record_type' => 'process', 'record_id' => $process->id]);
+
+        $answer = $this->chat($ceo, $provider, 'Abre-me o processo da Joana Martins', ['path' => '/painel']);
+
+        $this->assertSame('A abrir o processo «LFS.10.910»…', $answer->content);
+        $linked = DB::table('mida_message_proposals')->where('proposal_id', $process->id)->pluck('mida_message_id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+        $messages = DB::table('mida_messages')->where('conversation_id', $answer->conversation_id)->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $this->assertSame($messages, $linked, 'A pergunta e a resposta ficam ligadas ao processo.');
+    }
+
+    /** F2 — o id herdado da página é o que liga a conversa (RGPD), não os argumentos do modelo. */
+    public function test_a_lead_tool_with_the_id_from_the_page_links_the_leads_process(): void
+    {
+        $ceo = $this->staff('CEO', 'inherit-lead@synthetic.test');
+        [$process] = $this->creditProcess($ceo, 'LFS.10.911');
+        $lead = Lead::create(['name' => 'Cliente Convertido', 'phone' => '910000001', 'source' => 'pessoal',
+            'interest' => 'financiamento', 'status' => 'novo', 'owner_id' => $ceo->id, 'assigned_consultant_id' => $ceo->id,
+            'proposal_id' => $process->id]);
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('add_lead_note', ['note' => 'NOTA_HERDADA', 'dry_run' => true])
+            ->willAnswer('PREVIEW');
+
+        $answer = $this->chat($ceo, $provider, 'Adiciona aqui uma nota: NOTA_HERDADA', ['path' => '/leads/'.$lead->id, 'record' => ['type' => 'lead', 'id' => $lead->id]]);
+
+        $this->assertTrue(($provider->toolResults(1)[0]['error'] ?? null) === null, json_encode($provider->toolResults(1)));
+        $this->assertTrue(DB::table('mida_message_proposals')->where('proposal_id', $process->id)
+            ->whereIn('mida_message_id', DB::table('mida_messages')->where('conversation_id', $answer->conversation_id)->select('id'))->exists(),
+            'O turno fica ligado ao processo da lead herdada da página.');
+    }
+
+    /** F2 — o mesmo para uma escrita de processo sem id. */
+    public function test_a_process_tool_with_the_id_from_the_page_links_the_process(): void
+    {
+        $ceo = $this->staff('CEO', 'inherit-proc@synthetic.test');
+        [$process] = $this->creditProcess($ceo, 'LFS.10.912');
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('add_process_note', ['note' => 'NOTA_HERDADA', 'dry_run' => true])
+            ->willAnswer('PREVIEW');
+
+        $answer = $this->chat($ceo, $provider, 'Adiciona aqui uma nota: NOTA_HERDADA', ['path' => '/x', 'record' => ['type' => 'process', 'id' => $process->id]]);
+
+        $linkedMessages = DB::table('mida_message_proposals')->where('proposal_id', $process->id)
+            ->whereIn('mida_message_id', DB::table('mida_messages')->where('conversation_id', $answer->conversation_id)->select('id'))->count();
+        $this->assertSame(2, $linkedMessages, 'A pergunta e a pré-visualização ficam ligadas ao processo aberto.');
+    }
+
+    /** F3 — um formulário sem valores é uma navegação válida, com values vazio (o lado JS abre-o). */
+    public function test_open_page_with_no_prefill_still_opens_the_form(): void
+    {
+        $ceo = $this->staff('CEO', 'open-empty@synthetic.test');
+        foreach ([[], ['prefill' => []], ['prefill' => ['status' => 'ganho']]] as $extra) {
+            $result = app(MidaToolRegistry::class)->execute('open_page', ['form' => 'lead_create'] + $extra, $ceo);
+            $this->assertTrue($result['ok'], $result['content']);
+            $this->assertSame('lead_create', $result['navigation']['prefill']['form']);
+            // Vazio, o PHP manda `values: []`: o widget abre o formulário na mesma (tests/js/midaPageContextPrefill).
+            $this->assertSame([], $result['navigation']['prefill']['values']);
+        }
+    }
+
+    /**
+     * F4 — os coordenadores regionais abrem em /processos os processos da sua
+     * estrutura (ProcessManagementAccess, LF-100326): o open_page leva-os lá.
+     * A Mida não lê esses processos para eles (get_process), por isso a
+     * navegação não traz o número nem liga a conversa.
+     */
+    public function test_open_page_follows_the_platform_process_detail_for_regional_coordinators(): void
+    {
+        $ceo = $this->staff('CEO', 'regional-ceo@synthetic.test');
+        [$foreign] = $this->creditProcess($ceo, 'LFS.10.913');
+        $registry = app(MidaToolRegistry::class);
+        foreach (['NorthCoordinator', 'SouthCoordinator'] as $i => $role) {
+            Role::findOrCreate($role, 'web');
+            $regional = $this->staff($role, "regional-{$i}@synthetic.test");
+            $consultant = $this->staff('Consultant', "regional-sub-{$i}@synthetic.test");
+            $consultant->forceFill(['supervisor_id' => $regional->id])->save();
+            [$own] = $this->creditProcess($consultant, 'LFS.10.92'.$i);
+            $this->assertTrue(\App\Support\ProcessManagementAccess::proposalsQuery($regional)->whereKey($own->id)->exists(), 'premissa: a plataforma mostra-lho');
+            $this->assertFalse(\App\Support\ProcessManagementAccess::proposalsQuery($regional)->whereKey($foreign->id)->exists(), 'premissa: este não');
+
+            $opened = $registry->execute('open_page', ['record_type' => 'process', 'record_id' => $own->id], $regional);
+            $this->assertTrue($opened['ok'], $role.': '.$opened['content']);
+            $this->assertSame('/processos/por-id/'.$own->id, $opened['navigation']['url']);
+            $this->assertSame('o processo (id '.$own->id.')', $opened['navigation']['label']);
+            $this->assertSame([], MidaToolRegistry::proposalsTouched('open_page', ['record_type' => 'process', 'record_id' => $own->id], $opened));
+
+            $refused = $registry->execute('open_page', ['record_type' => 'process', 'record_id' => $foreign->id], $regional);
+            $this->assertFalse($refused['ok'], $role);
+            $this->assertStringNotContainsString('LFS.10.913', $refused['content']);
+        }
+    }
+
+    /** F5 — get_house e open_page só aceitam um inteiro positivo ou uma string só de dígitos. */
+    public function test_house_and_record_ids_accept_only_positive_integers(): void
+    {
+        $agent = $this->staff('RealEstateAgent', 'gh-strict@synthetic.test');
+        $house = $this->house($agent);
+        $registry = app(MidaToolRegistry::class);
+
+        $this->assertTrue($registry->execute('get_house', ['house_id' => $house->id], $agent)['ok']);
+        $this->assertTrue($registry->execute('get_house', ['house_id' => (string) $house->id], $agent)['ok']);
+        foreach ([[$house->id], true, $house->id.'garbage', $house->id + 0.9, (float) $house->id, ' '.$house->id, '+'.$house->id, '0', -1] as $bad) {
+            $this->assertFalse($registry->execute('get_house', ['house_id' => $bad], $agent)['ok'], 'get_house aceitou '.json_encode($bad));
+            $this->assertFalse($registry->execute('open_page', ['record_type' => 'house', 'record_id' => $bad], $agent)['ok'], 'open_page aceitou '.json_encode($bad));
+        }
+    }
 }

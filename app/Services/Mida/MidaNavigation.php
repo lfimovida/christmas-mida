@@ -623,14 +623,23 @@ class MidaNavigation
         }
 
         $page = is_string($recordType) ? (self::RECORD_PAGES[$recordType] ?? null) : null;
-        $id = filter_var($args['record_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        if ($page === null || $id === false) {
+        $id = MidaToolRegistry::positiveId($args['record_id'] ?? null);
+        if ($page === null || $id === null) {
             return $this->failure('Indique o tipo e o id do registo a abrir.');
         }
-        // A mesma verificação das ferramentas desse tipo; um registo que a pessoa
-        // não vê recebe a mesma frase de um que não existe.
+        // Quem a página de destino deixa entrar; um registo que a pessoa não vê
+        // recebe a mesma frase de um que não existe.
+        //  • processo: a regra do detalhe da plataforma (canOpenProcess), não a
+        //    capacidade get_process (revisão #794: os Coordenadores Norte/Sul
+        //    abrem os da sua estrutura). Só quando a Mida também LÊ o processo
+        //    para esta pessoa (canReadProcess) o número entra na resposta e o
+        //    turno fica ligado ao processo em mida_message_proposals, como no
+        //    get_process — a retirada RGPD apaga-o. Senão vai só o id.
+        //  • lead / casa: a mesma verificação das ferramentas desse tipo.
+        $readable = $recordType === 'process' && $tools->canReadProcess($user, $id);
         $reference = match ($recordType) {
-            'process' => $tools->canReadProcess($user, $id) ? (string) (\App\Models\Proposal::whereKey($id)->value('number') ?: $id) : null,
+            'process' => ! $tools->canOpenProcess($user, $id) ? null
+                : ($readable ? (string) (\App\Models\Proposal::whereKey($id)->value('number') ?: $id) : ''),
             'lead' => $tools->canReadLead($user, $id) ? \App\Models\Lead::find($id)?->reference() : null,
             // Pelo acesso, não pelo título (nulo em casas antigas, e texto livre).
             'house' => $tools->readableHouse($user, $id) !== null ? '' : null,
@@ -638,14 +647,29 @@ class MidaNavigation
         if ($reference === null) {
             return $this->failure('Registo não encontrado ou sem acesso.');
         }
+        $linked = $readable ? $id : null;
+        if ($recordType === 'lead') {
+            // A lead convertida liga o turno ao seu processo, como as ferramentas de leads.
+            $leadProcess = (int) \App\Models\Lead::whereKey($id)->value('proposal_id');
+            $linked = $leadProcess > 0 && $tools->canReadProcess($user, $leadProcess) ? $leadProcess : null;
+        }
         [$routeName, $noun] = $page;
         if (! Route::has($routeName)) {
             return $this->failure('Esta página não está disponível neste ambiente.');
         }
-        $label = $recordType === 'house' ? $noun.' (id '.$id.')' : $noun.' «'.$reference.'»';
+        $label = $reference === '' ? $noun.' (id '.$id.')' : $noun.' «'.$reference.'»';
         $action = ['url' => route($routeName, ['id' => $id], false), 'label' => $label];
+        if ($linked === null) {
+            return ['ok' => true, 'navigation' => $action, 'content' => json_encode($action, JSON_UNESCAPED_UNICODE)];
+        }
+        // O selo do processo antes de o dar como fonte (o mesmo do get_process).
+        $versions = app(MidaFragmentStore::class)->snapshot([$linked], $user);
+        if ((int) ($versions[$linked] ?? 0) < 1) {
+            return $this->failure('Registo não encontrado ou sem acesso.');
+        }
 
-        return ['ok' => true, 'navigation' => $action, 'content' => json_encode($action, JSON_UNESCAPED_UNICODE)];
+        return ['ok' => true, 'navigation' => $action, 'process_versions' => [$linked => (int) $versions[$linked]],
+            'content' => json_encode($action + ['process_id' => $linked], JSON_UNESCAPED_UNICODE)];
     }
 
     /**

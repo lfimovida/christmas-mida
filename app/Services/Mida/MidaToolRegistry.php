@@ -384,6 +384,14 @@ class MidaToolRegistry
             return array_values(array_unique(array_filter(array_map('intval', $result['process_links']))));
         }
 
+        if ($tool === 'open_page') {
+            // LF-1559 — só o processo que a Mida também lê para esta pessoa vem
+            // no resultado (MidaNavigation::openPage); é por ele que o turno se liga.
+            $id = (int) ($decoded['process_id'] ?? 0);
+
+            return $id > 0 ? [$id] : [];
+        }
+
         if ($argument = self::PROCESS_ARGUMENT[$tool] ?? null) {
             // O processo que a ferramenta RESOLVEU manda sobre o argumento: um
             // pedido por número («5011») não traz o id interno no argumento.
@@ -580,7 +588,7 @@ class MidaToolRegistry
         // LF-1559 — «aqui» / «este processo»: sem id, a ferramenta recebe o
         // registo aberto, que o MidaChatService já verificou para esta pessoa.
         // Antes de tudo, para a pré-visualização e a confirmação verem os mesmos argumentos.
-        $args = MidaPageContext::withRecordDefault($name, $args, $this->turnClient['page_record'] ?? null);
+        $args = $this->effectiveArgs($name, $args);
         $store = app(MidaFragmentStore::class);
         // Lead mutations can also read a converted process. Capture that origin
         // before the tool runs, exactly as for direct process arguments.
@@ -2497,7 +2505,7 @@ class MidaToolRegistry
      */
     private function getHouse(array $args, User $user): array
     {
-        $house = $this->readableHouse($user, (int) ($args['house_id'] ?? 0));
+        $house = $this->readableHouse($user, self::positiveId($args['house_id'] ?? null) ?? 0);
         if ($house === null) {
             return $this->fail('Casa não encontrada ou sem acesso.');
         }
@@ -3517,6 +3525,48 @@ class MidaToolRegistry
         return $this->processLookupQuery($user, false)->whereKey($processId)
             ->where('stage', '!=', 'Recusado RGPD')->exists()
             && app(MidaFragmentStore::class)->withdrawnProcessIds([$processId]) === [];
+    }
+
+    /**
+     * LF-1559 (revisão #794) — um id de registo vindo do modelo: um inteiro
+     * positivo ou uma string só de dígitos. `[42]`, `true`, `"42abc"` e `42.9`
+     * passavam por (int) ou FILTER_VALIDATE_INT e abriam o registo 1 ou 42.
+     */
+    public static function positiveId(mixed $value): ?int
+    {
+        if (is_string($value) && preg_match('/^[0-9]{1,18}$/D', $value) === 1) {
+            $value = (int) $value;
+        }
+
+        return is_int($value) && $value > 0 ? $value : null;
+    }
+
+    /**
+     * LF-1559 (revisão #794) — o processo que open_page pode abrir: a regra do
+     * detalhe da plataforma (/processos/por-id, ProcessManagementAccess), e não
+     * a capacidade get_process — um Coordenador Norte/Sul abre lá os processos
+     * da sua estrutura, mesmo sem a Mida os ler por ele. Tal como no resto da
+     * Mida, um processo retirado (RGPD) ou «Recusado RGPD» não se abre por aqui.
+     */
+    public function canOpenProcess(User $user, int $processId): bool
+    {
+        if ($processId < 1 || ! ProcessManagementAccess::allows($user)) {
+            return false;
+        }
+
+        return ProcessManagementAccess::proposalsQuery($user)->whereKey($processId)
+            ->where('stage', '!=', 'Recusado RGPD')->exists()
+            && app(MidaFragmentStore::class)->withdrawnProcessIds([$processId]) === [];
+    }
+
+    /**
+     * Os argumentos que a ferramenta recebe de facto neste turno: com o registo
+     * aberto no lugar do id que o modelo não deu (MidaPageContext). A
+     * proveniência e as ligações RGPD do MidaChatService usam estes, não os do modelo.
+     */
+    public function effectiveArgs(string $name, #[\SensitiveParameter] array $args): array
+    {
+        return MidaPageContext::withRecordDefault($name, $args, $this->turnClient['page_record'] ?? null);
     }
 
     /**

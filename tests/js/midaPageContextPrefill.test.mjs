@@ -79,3 +79,20 @@ test('uma navegação sem prefill limpa o que estava pendente', () => {
     stashPrefill(undefined, 0);
     assert.equal(takePrefill('lead_create', ['name'], 1), null);
 });
+
+// Revisão #794 (F3): open_page({form: 'lead_create'}) sem valores dizia que
+// abria o formulário e o modal ficava fechado.
+test('um pedido de formulário sem valores abre o formulário vazio', () => {
+    for (const prefill of [{ form: 'lead_create', values: [] }, { form: 'lead_create', values: {} }, { form: 'lead_create' }, { form: 'lead_create', values: { status: 'ganho' } }]) {
+        stashPrefill(prefill, 0);
+        assert.deepEqual(takePrefill('lead_create', ['name'], 1), {}, JSON.stringify(prefill));
+        assert.equal(takePrefill('lead_create', ['name'], 2), null, 'continua a ser de uma só vez');
+    }
+});
+
+test('o formulário «Nova lead» abre o modal com qualquer pedido, mesmo vazio', () => {
+    const leads = source('resources/js/Pages/Leads/Index.jsx');
+    const effect = leads.slice(leads.indexOf('takePrefill("lead_create"'), leads.indexOf('const applyFilter'));
+    assert.match(effect, /if \(!values\) return;/);
+    assert.doesNotMatch(effect, /Object\.keys\(values\)\.length/);
+});

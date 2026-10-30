@@ -13,12 +13,14 @@ let pending = null;
 
 /** Guarda os valores de `form` para a próxima montagem desse formulário. */
 export function stashPrefill(prefill, now = Date.now()) {
-    if (!prefill || typeof prefill.form !== 'string' || !prefill.values || typeof prefill.values !== 'object') {
+    if (!prefill || typeof prefill.form !== 'string') {
         pending = null;
         return;
     }
+    // Sem valores (o PHP manda `[]`, ou nada) o formulário abre-se na mesma, vazio.
+    const source = prefill.values && typeof prefill.values === 'object' ? prefill.values : {};
     const values = {};
-    for (const [key, value] of Object.entries(prefill.values)) {
+    for (const [key, value] of Object.entries(source)) {
         if (typeof value === 'string') values[key] = value;
     }
     pending = { form: prefill.form, values, at: now };
@@ -26,7 +28,8 @@ export function stashPrefill(prefill, now = Date.now()) {
 
 /**
  * Os valores guardados para `form`, só desta vez. `allowed` são os campos que o
- * formulário aceita: qualquer outra chave é largada.
+ * formulário aceita: qualquer outra chave é largada. Um pedido sem valores dá
+ * `{}` (abre o formulário vazio); null só quando não há pedido para este formulário.
  */
 export function takePrefill(form, allowed, now = Date.now()) {
     const entry = pending;
@@ -37,5 +40,5 @@ export function takePrefill(form, allowed, now = Date.now()) {
     for (const key of allowed) {
         if (typeof entry.values[key] === 'string') values[key] = entry.values[key];
     }
-    return Object.keys(values).length > 0 ? values : null;
+    return values;
 }
