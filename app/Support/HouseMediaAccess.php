@@ -5,40 +5,38 @@ namespace App\Support;
 use App\Models\House;
 use App\Models\RealEstateProcess;
 use App\Models\User;
-use Illuminate\Database\Eloquent\Builder;
 
 /**
- * Quem vê as fotografias (e os dados de anúncio) de um imóvel — LF-1421.
+ * Quem vê os ficheiros de anúncio de um imóvel (fotografias, LF-1421, e
+ * visitas virtuais, LF-1554) — uma regra só, tirada do HouseImageController
+ * para as visitas não terem uma segunda cópia que pudesse divergir.
  *
- * A regra era privada do HouseImageController; o Estúdio de Marketing
- * (LF-1558) faz a mesma pergunta antes de pôr uma casa e a sua fotografia de
- * capa num pedido de imagem, por isso passou para aqui. Uma regra, dois
- * leitores:
- *
- *  - anunciado (House::isPubliclyAdvertised) → toda a gente;
- *  - não anunciado → quem gere o parque de imóveis, o agente a quem a casa está
- *    atribuída, ou quem vê um processo dessa casa (RealEstateProcess::visibleTo).
- *
- * visibleHouses() é a mesma regra em SQL, para a lista do seletor do Estúdio.
+ * Anunciado → toda a gente. Não anunciado → só quem gere imóveis, o agente
+ * da casa, ou quem tem acesso ao processo daquele imóvel.
  */
 final class HouseMediaAccess
 {
     /**
      * Papéis que gerem o parque de imóveis todo (HousingManagementAccess menos
-     * o RealEstateAgent, que só chega às casas dele — pelo `agent_id` ou pelo
-     * processo, como qualquer consultor).
+     * o RealEstateAgent, que nessa área só trata dos imóveis dele — aqui chega
+     * pelo `agent_id` ou pelo processo, como qualquer consultor).
      */
     public const HOUSING_ROLES = [
         'RealEstateManager', 'CEO', 'SuperAdmin',
         'AdministrativeCoordinator', 'MarketingDirector', 'OperationsDirector',
     ];
 
-    public static function mayView(?User $user, House $house): bool
+    public static function mayView(House $house, ?User $user): bool
     {
-        if ($house->isPubliclyAdvertised()) {
-            return true;
-        }
+        return $house->isPubliclyAdvertised() || self::isStaffViewer($house, $user);
+    }
 
+    /**
+     * Vê o imóvel por dentro da plataforma, anunciado ou não — o que também
+     * deixa ver uma visita ainda oculta, para a poder rever antes de publicar.
+     */
+    public static function isStaffViewer(House $house, ?User $user): bool
+    {
         if (! $user) {
             return false;
         }
@@ -48,7 +46,7 @@ final class HouseMediaAccess
         }
 
         // O agente a quem o imóvel está atribuído na Gestão de Imóveis.
-        if ((int) $house->agent_id === (int) $user->id) {
+        if ($house->agent_id !== null && (int) $house->agent_id === (int) $user->id) {
             return true;
         }
 
@@ -58,8 +56,11 @@ final class HouseMediaAccess
             ->exists();
     }
 
-    /** As casas que mayView() deixa ver a este utilizador, em SQL. */
-    public static function visibleHouses(User $user): Builder
+    /**
+     * LF-1558 — as casas que mayView() deixa ver a este utilizador, em SQL
+     * (o seletor de casas do Estúdio de Marketing).
+     */
+    public static function visibleHouses(User $user): \Illuminate\Database\Eloquent\Builder
     {
         $query = House::query();
 
@@ -67,8 +68,8 @@ final class HouseMediaAccess
             return $query;
         }
 
-        return $query->where(function (Builder $q) use ($user) {
-            $q->where(fn (Builder $p) => $p->publiclyAdvertised())
+        return $query->where(function (\Illuminate\Database\Eloquent\Builder $q) use ($user) {
+            $q->where(fn (\Illuminate\Database\Eloquent\Builder $p) => $p->publiclyAdvertised())
                 ->orWhere('agent_id', $user->id)
                 ->orWhereIn('id', RealEstateProcess::query()->visibleTo($user)->whereNotNull('house_id')->select('house_id'));
         });

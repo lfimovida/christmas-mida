@@ -8,6 +8,8 @@ use App\Models\User;
 use App\Services\MarketingStudio\Contracts\ImageGenerator;
 use App\Support\HouseMediaAccess;
 use App\Support\MarketingStudioAccess;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -29,12 +31,20 @@ use Throwable;
  * Quotas: imagens por pessoa e por mês civil, e um teto de custo ESTIMADO da
  * empresa por mês, ambos em Configurações Gerais (MarketingStudioAccess). Os
  * pedidos pendentes e concluídos contam; os falhados não (o Azure não cobra
- * uma imagem que não devolveu). A verificação e a criação da linha correm sob
- * um cadeado, para dois cliques ao mesmo tempo não passarem os dois.
+ * uma imagem que não devolveu). Um pedido apagado no histórico continua a
+ * contar (a linha fica, sem prompt nem ficheiros — ver
+ * MarketingStudioGeneration::deleteWithFiles). A verificação e a criação da
+ * linha correm sob um cadeado, para dois cliques ao mesmo tempo não passarem
+ * os dois; se o cadeado não vier a tempo, 429 com uma mensagem pt-PT.
  */
 class MarketingStudioService
 {
     public const STALE_MINUTES = 15;
+
+    /** Segundos à espera do cadeado da quota (os testes põem 0). */
+    public static int $lockWaitSeconds = 10;
+
+    public const BUSY_MESSAGE = 'O Estúdio está a registar outro pedido neste momento. Tente novamente dentro de instantes.';
 
     public const MAX_VARIATIONS = 4;
 
@@ -86,10 +96,10 @@ TXT;
             throw ValidationException::withMessages(['studio' => self::UNAVAILABLE_MESSAGE]);
         }
 
-        $houseId = $data['house_id'] ?? null;
+        $houseId = isset($data['house_id']) ? (int) $data['house_id'] : null;
         if ($houseId !== null) {
             $house = House::find($houseId);
-            if (! $house || ! HouseMediaAccess::mayView($user, $house)) {
+            if (! $house || ! HouseMediaAccess::mayView($house, $user)) {
                 throw ValidationException::withMessages(['house_id' => self::HOUSE_REFUSED_MESSAGE]);
             }
         }
@@ -101,7 +111,16 @@ TXT;
 
         $this->failStale();
 
-        return Cache::lock('marketing-studio:quota', 15)->block(10, function () use ($user, $data, $format, $variations, $includeMida, $houseId, $cost) {
+        try {
+            return $this->createUnderLock($user, $data, $format, $variations, $includeMida, $houseId, $cost);
+        } catch (LockTimeoutException) {
+            throw new HttpResponseException(response()->json(['errors' => ['studio' => [self::BUSY_MESSAGE]]], 429));
+        }
+    }
+
+    private function createUnderLock(User $user, array $data, string $format, int $variations, bool $includeMida, ?int $houseId, float $cost): MarketingStudioGeneration
+    {
+        return Cache::lock('marketing-studio:quota', 15)->block(self::$lockWaitSeconds, function () use ($user, $data, $format, $variations, $includeMida, $houseId, $cost) {
             $quota = MarketingStudioAccess::quotaFor($user);
             $used = $this->imagesUsedThisMonth($user);
             $left = max(0, $quota - $used);
@@ -288,7 +307,8 @@ TXT;
 
     public function imagesUsedThisMonth(User $user): int
     {
-        return (int) MarketingStudioGeneration::where('user_id', $user->id)
+        // withTrashed: um pedido apagado no histórico continua a contar.
+        return (int) MarketingStudioGeneration::withTrashed()->where('user_id', $user->id)
             ->whereIn('status', [MarketingStudioGeneration::STATUS_PENDING, MarketingStudioGeneration::STATUS_COMPLETED])
             ->where('created_at', '>=', now()->startOfMonth())
             ->sum('variations');
@@ -296,7 +316,7 @@ TXT;
 
     public function costThisMonth(): float
     {
-        return (float) MarketingStudioGeneration::whereIn('status', [MarketingStudioGeneration::STATUS_PENDING, MarketingStudioGeneration::STATUS_COMPLETED])
+        return (float) MarketingStudioGeneration::withTrashed()->whereIn('status', [MarketingStudioGeneration::STATUS_PENDING, MarketingStudioGeneration::STATUS_COMPLETED])
             ->where('created_at', '>=', now()->startOfMonth())
             ->sum('estimated_cost_eur');
     }

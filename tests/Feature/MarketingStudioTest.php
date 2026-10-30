@@ -399,7 +399,7 @@ class MarketingStudioTest extends TestCase
         $this->assertSame([1024, 1448], [$w, $h]);
     }
 
-    public function test_delete_removes_the_row_and_its_files(): void
+    public function test_delete_removes_the_files_and_the_text_but_keeps_only_the_counts(): void
     {
         $ceo = $this->person('CEO');
         $id = $this->ask($ceo, ['variations' => 2])->json('id');
@@ -412,6 +412,73 @@ class MarketingStudioTest extends TestCase
         foreach ($files as $path) {
             Storage::disk('private')->assertMissing($path);
         }
+        $this->assertSame([], Storage::disk('private')->allFiles());
+
+        // A linha fica, apagada e só com o que a quota conta.
+        $kept = MarketingStudioGeneration::withTrashed()->findOrFail($id);
+        $this->assertTrue($kept->trashed());
+        $this->assertSame(['', null, null, 2], [$kept->prompt, $kept->files, $kept->house_id, $kept->variations]);
+        $this->actingAs($ceo)->get(route('marketing-studio.index'))
+            ->assertInertia(fn (Assert $page) => $page->has('history', 0));
+        $this->actingAs($ceo)->getJson(route('marketing-studio.show', $id))->assertNotFound();
+    }
+
+    public function test_deleting_history_does_not_refund_the_quota(): void
+    {
+        $this->setting(MarketingStudioAccess::QUOTA_KEY, 2, 'integer');
+        $ceo = $this->person('CEO');
+
+        $id = $this->ask($ceo, ['variations' => 2])->assertStatus(202)->json('id');
+        $this->actingAs($ceo)->deleteJson(route('marketing-studio.destroy', $id))->assertOk();
+
+        $this->ask($ceo)->assertStatus(422)
+            ->assertJsonPath('errors.studio.0', 'Atingiu a sua quota mensal do Estúdio (2 imagens). A quota renova-se no dia 1 do próximo mês.');
+        $this->assertSame(1, MarketingStudioGeneration::withTrashed()->count());
+    }
+
+    public function test_deleting_history_does_not_refund_the_global_cost_ceiling(): void
+    {
+        config(['services.marketing_studio.image.quality' => 'medium']);
+        $this->setting(MarketingStudioAccess::BUDGET_KEY, '0.05', 'string');
+        $ceo = $this->person('CEO');
+        $director = $this->person('MarketingDirector');
+
+        $id = $this->ask($ceo)->assertStatus(202)->json('id');
+        $this->actingAs($ceo)->deleteJson(route('marketing-studio.destroy', $id))->assertOk();
+
+        $this->ask($ceo)->assertStatus(422)->assertJsonPath('errors.studio.0', MarketingStudioService::BUDGET_MESSAGE);
+        $this->ask($director)->assertStatus(422)->assertJsonPath('errors.studio.0', MarketingStudioService::BUDGET_MESSAGE);
+    }
+
+    public function test_a_busy_quota_lock_answers_429_in_portuguese(): void
+    {
+        MarketingStudioService::$lockWaitSeconds = 0;
+        $ceo = $this->person('CEO');
+        $lock = \Illuminate\Support\Facades\Cache::lock('marketing-studio:quota', 15);
+        $this->assertTrue($lock->get());
+
+        try {
+            $this->ask($ceo)->assertStatus(429)->assertJsonPath('errors.studio.0', MarketingStudioService::BUSY_MESSAGE);
+            $this->assertSame(0, MarketingStudioGeneration::withTrashed()->count());
+        } finally {
+            $lock->release();
+            MarketingStudioService::$lockWaitSeconds = 10;
+        }
+    }
+
+    public function test_the_purge_sweeps_the_files_of_a_deleted_person(): void
+    {
+        $ceo = $this->person('CEO');
+        $this->ask($ceo, ['variations' => 2])->assertStatus(202);
+        $this->assertCount(2, Storage::disk('private')->allFiles());
+
+        // A pessoa sai (FK em cascata leva as linhas); os PNG ficavam órfãos.
+        \Illuminate\Support\Facades\DB::table('users')->where('id', $ceo->id)->delete();
+        $this->assertSame(0, MarketingStudioGeneration::withTrashed()->count());
+
+        $this->artisan('marketing-studio:purge')->assertSuccessful();
+
+        $this->assertSame([], Storage::disk('private')->allFiles());
     }
 
     public function test_the_purge_command_removes_requests_past_the_retention(): void
@@ -423,11 +490,17 @@ class MarketingStudioTest extends TestCase
         $oldFiles = MarketingStudioGeneration::findOrFail($old)->files;
         MarketingStudioGeneration::whereKey($old)->update(['created_at' => now()->subDays(31)]);
 
+        // Também um pedido apagado no histórico (só contagens) sai de vez.
+        $this->actingAs($ceo)->deleteJson(route('marketing-studio.destroy', $recent))->assertOk();
+        MarketingStudioGeneration::withTrashed()->whereKey($recent)->update(['created_at' => now()->subDays(31)]);
+        $kept = $this->ask($ceo)->json('id');
+
         $this->artisan('marketing-studio:purge')->assertSuccessful();
 
-        $this->assertNull(MarketingStudioGeneration::find($old));
+        $this->assertNull(MarketingStudioGeneration::withTrashed()->find($old));
+        $this->assertNull(MarketingStudioGeneration::withTrashed()->find($recent));
         Storage::disk('private')->assertMissing($oldFiles[0]);
-        $this->assertNotNull(MarketingStudioGeneration::find($recent));
+        $this->assertNotNull(MarketingStudioGeneration::find($kept));
     }
 
     // ------------------------------------------------------------ Azure (Http::fake)

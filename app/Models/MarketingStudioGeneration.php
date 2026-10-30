@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -14,6 +15,8 @@ use Illuminate\Support\Facades\Storage;
  */
 class MarketingStudioGeneration extends Model
 {
+    use SoftDeletes;
+
     public const DISK = 'private';
 
     public const STATUS_PENDING = 'pending';
@@ -60,12 +63,33 @@ class MarketingStudioGeneration extends Model
     }
 
     /**
-     * Apaga os ficheiros e, só se TODOS saíram, a linha. Um disco que não
-     * apaga não lança exceção (CLAUDE.md): lê-se o retorno, e uma falha deixa
-     * a linha — e o pedido de apagar pode repetir-se — em vez de um ficheiro
-     * órfão sem registo.
+     * Apagar no histórico: os ficheiros saem e, só se TODOS saíram, a linha
+     * fica sem prompt, sem casa e sem ficheiros e é marcada apagada (soft
+     * delete). Fica o que a quota e o teto do mês contam (formato, variações,
+     * custo estimado, estado, data): apagar não devolve imagens nem dinheiro.
+     * O marketing-studio:purge leva a linha de vez ao fim da retenção.
+     *
+     * Um disco que não apaga não lança exceção (CLAUDE.md): lê-se o retorno, e
+     * uma falha deixa a linha intacta — o pedido de apagar pode repetir-se.
      */
     public function deleteWithFiles(): bool
+    {
+        if (! $this->deleteFiles()) {
+            return false;
+        }
+
+        $this->forceFill(['prompt' => '', 'files' => null, 'house_id' => null, 'error_message' => null])->save();
+
+        return (bool) $this->delete();
+    }
+
+    /** Retenção (purge): os ficheiros e a linha, de vez. */
+    public function forceDeleteWithFiles(): bool
+    {
+        return $this->deleteFiles() && (bool) $this->forceDelete();
+    }
+
+    private function deleteFiles(): bool
     {
         $disk = Storage::disk(self::DISK);
 
@@ -75,10 +99,11 @@ class MarketingStudioGeneration extends Model
             }
         }
 
-        if ($disk->exists($this->directory()) && $disk->allFiles($this->directory()) === []) {
-            $disk->deleteDirectory($this->directory());
+        if ($disk->exists($this->directory()) && $disk->allFiles($this->directory()) === []
+            && ! $disk->deleteDirectory($this->directory())) {
+            return false;
         }
 
-        return (bool) $this->delete();
+        return true;
     }
 }

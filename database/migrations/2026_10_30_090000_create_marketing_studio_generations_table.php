@@ -8,6 +8,8 @@ use Illuminate\Support\Facades\Schema;
  * LF-1558 — Marketing → Estúdio: o histórico de cada pessoa (prompt,
  * parâmetros, estado e os ficheiros gerados no disco privado). Retenção:
  * marketing-studio:purge (MARKETING_STUDIO_RETENTION_DAYS, 365 por omissão).
+ * Uma linha apagada no histórico fica sem prompt nem ficheiros (deleted_at),
+ * só com o que a quota conta, até ao purge.
  */
 return new class extends Migration
 {
@@ -34,6 +36,9 @@ return new class extends Migration
             $table->decimal('estimated_cost_eur', 8, 4)->default(0);
             $table->json('files')->nullable();
             $table->timestamps();
+            // Apagar no histórico tira os ficheiros e o texto mas deixa a linha
+            // (só contagens): a quota e o teto do mês não se recuperam apagando.
+            $table->softDeletes();
 
             $table->index(['user_id', 'created_at']);
             $table->index(['status', 'created_at']);

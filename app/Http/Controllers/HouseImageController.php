@@ -68,12 +68,12 @@ class HouseImageController extends Controller
 
     /**
      * Anunciado → toda a gente. Não anunciado → só quem gere imóveis ou tem o
-     * processo. A regra vive em HouseMediaAccess (LF-1558: o Estúdio de
-     * Marketing faz a mesma pergunta).
+     * processo. A regra vive em HouseMediaAccess desde a LF-1554 (as visitas
+     * virtuais perguntam o mesmo).
      */
     private function mayView(House $house): bool
     {
-        return HouseMediaAccess::mayView(Auth::user(), $house);
+        return HouseMediaAccess::mayView($house, Auth::user());
     }
 
     /** Tipo por extensão — o ficheiro foi validado por `mimes` ao entrar. */

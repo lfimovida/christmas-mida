@@ -579,7 +579,7 @@ class RgpdRetentionInventoryTest extends TestCase
      * processo; o prompt pode nomear uma casa ou uma pessoa, por isso tem
      * retenção própria por tempo — ver ::MARKETING_STUDIO_RETENTION.
      */
-    private const ESTUDIO_MARKETING = 'Estúdio de Marketing (LF-1558): pedidos de imagens por IA de cada colaborador, sem ligação a um processo; retenção própria pelo marketing-studio:purge diário (MARKETING_STUDIO_RETENTION_DAYS, 365 d) — linha e ficheiros saem juntos; apagar à mão no histórico também apaga os ficheiros';
+    private const ESTUDIO_MARKETING = 'Estúdio de Marketing (LF-1558): pedidos de imagens por IA de cada colaborador, sem ligação a um processo; retenção própria pelo marketing-studio:purge diário (MARKETING_STUDIO_RETENTION_DAYS, 365 d) — linha e ficheiros saem juntos, e pastas sem linha (pessoa apagada) também; apagar no histórico tira os ficheiros, o prompt e a casa e deixa só as contagens da quota (soft delete) até ao purge';
 
     /** Tabelas com texto livre que não guardam dados de um titular de crédito. */
     private const FREE_TEXT_ALLOWLIST = [
@@ -1111,7 +1111,9 @@ class RgpdRetentionInventoryTest extends TestCase
     private const MARKETING_STUDIO_RETENTION = [
         "Schedule::command('marketing-studio:purge')->dailyAt(" => 'routes/console.php',
         "config('services.marketing_studio.retention_days',365)" => 'app/Console/Commands/PurgeMarketingStudio.php',
-        '$row->deleteWithFiles()' => 'app/Console/Commands/PurgeMarketingStudio.php',
+        'MarketingStudioGeneration::withTrashed()->where(\'created_at\',\'<\',$cutoff)' => 'app/Console/Commands/PurgeMarketingStudio.php',
+        '$row->forceDeleteWithFiles()' => 'app/Console/Commands/PurgeMarketingStudio.php',
+        '$this->sweepOrphans($dry)' => 'app/Console/Commands/PurgeMarketingStudio.php',
         "'retention_days'=>max(1,(int)EnvDefault::get('MARKETING_STUDIO_RETENTION_DAYS',365))" => 'config/services.php',
     ];
 
