@@ -78,17 +78,21 @@ function harness(answers) {
     const calls = [];
     const items = [];
     const gone = [];
+    const gaveUp = [];
+    const signals = [];
     const poller = lib.createStudioPoller({
-        fetchItem: async (id) => {
+        fetchItem: async (id, options) => {
             calls.push(id);
-            const next = answers.shift();
+            signals.push(options?.signal);
+            const next = Array.isArray(answers) ? answers.shift() : answers(id);
             if (next instanceof Error) throw next;
             return typeof next === 'function' ? next() : next;
         },
         onItem: (item) => items.push(item),
         onGone: (id) => gone.push(id),
+        onGiveUp: (id) => gaveUp.push(id),
     });
-    return { poller, calls, items, gone };
+    return { poller, calls, items, gone, gaveUp, signals };
 }
 
 test('F1: pending → pending → completed acaba concluído, com recuo entre perguntas', async (t) => {
@@ -201,4 +205,119 @@ test('a página usa o createStudioPoller e não um efeito preso aos ids pendente
     assert.ok(!page.includes('setTimeout('), 'a página não agenda perguntas por conta própria');
     assert.ok(page.includes('.stop()'), 'pára ao desmontar');
     assert.ok(page.includes('.forget('), 'apagar avisa o poller');
+});
+
+// ── 2.ª revisão do #795 (MED-4) ────────────────────────────────────────────
+// Desistir aos 20 min deixava o «A gerar…» para sempre; e as perguntas iam em
+// fila, por isso um GET pendurado travava as dos outros pedidos.
+
+test('MED-4: um GET pendurado não trava os outros pedidos e é abortado ao fim do prazo', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const hung = () => new Promise(() => {}); // nunca responde (nem ao abort)
+    const h = harness((id) => (id === 1 ? hung : { id, status: 'completed', images: [{}] }));
+    h.poller.track([1, 2]);
+
+    t.mock.timers.tick(lib.POLL_MS);
+    await flush();
+    assert.ok(h.items.some((i) => i.id === 2 && i.status === 'completed'), 'o 2 ficou à espera do 1');
+
+    // O prazo de cada pergunta acaba, o pedido é abortado e o 1 volta a ser perguntado.
+    t.mock.timers.tick(lib.POLL_REQUEST_TIMEOUT_MS);
+    await flush();
+    assert.strictEqual(h.signals[0]?.aborted, true, 'o GET pendurado não foi abortado');
+    t.mock.timers.tick(lib.POLL_MAX_MS);
+    await flush();
+    assert.ok(h.calls.filter((id) => id === 1).length >= 2, 'o 1 não voltou a ser perguntado');
+    h.poller.stop();
+});
+
+test('MED-4: ao desistir avisa a página (onGiveUp)', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const h = harness(() => new Error('Network Error'));
+    h.poller.track([4]);
+    for (let elapsed = 0; elapsed < lib.POLL_GIVE_UP_MS + 3 * lib.POLL_MAX_MS; elapsed += lib.POLL_MAX_MS) {
+        t.mock.timers.tick(lib.POLL_MAX_MS);
+        await flush();
+    }
+    assert.deepStrictEqual(h.gaveUp, [4]);
+    h.poller.stop();
+});
+
+// O componente montado (react-reconciler, sem browser): axios, Inertia, o
+// layout e o toast são substituídos; o poller e a lib são os verdadeiros.
+const React = (await import('react')).default;
+const { render, act } = await import('./reactHarness.mjs');
+const { build } = await import('esbuild');
+const { bundleDir } = await import('./bundleDir.mjs');
+const { writeFileSync } = await import('node:fs');
+const { join } = await import('node:path');
+
+const stubs = bundleDir('marketing-studio-');
+const stub = (name, code) => {
+    const file = join(stubs, name);
+    writeFileSync(file, code);
+    return file;
+};
+const stubFiles = {
+    axios: stub('axios.js', 'export default { get: (...a) => globalThis.__studioAxios.get(...a), post: (...a) => globalThis.__studioAxios.post(...a), delete: (...a) => globalThis.__studioAxios.delete(...a) };'),
+    '@inertiajs/react': stub('inertia.js', 'export function Head() { return null; }'),
+    '@/Layouts/AuthenticatedLayout': stub('layout.js', 'export default function Layout({ children }) { return children; }'),
+    '@/Components/PrimaryButton': stub('button.js', 'import React from "react"; export default function B(p) { return React.createElement("button", p); }'),
+    '@/Components/toast': stub('toast.js', 'export function handleToast() {}'),
+};
+const studioBundle = join(stubs, 'estudio.mjs');
+await build({
+    entryPoints: [resolve(root, 'resources/js/Pages/Marketing/Estudio.jsx')], outfile: studioBundle,
+    bundle: true, format: 'esm', platform: 'node', jsx: 'automatic', logLevel: 'silent',
+    external: ['react', 'react/jsx-runtime'],
+    alias: { '@': resolve(root, 'resources/js') },
+    plugins: [{
+        name: 'studio-stubs',
+        setup(b) {
+            b.onResolve({ filter: /^(axios|@inertiajs\/react|@\/Layouts\/AuthenticatedLayout|@\/Components\/PrimaryButton|@\/Components\/toast)$/ }, (args) => ({ path: stubFiles[args.path] }));
+        },
+    }],
+});
+const Estudio = (await import(pathToFileURL(studioBundle).href)).default;
+const walkText = (node) => (node.text !== undefined ? String(node.text) : (node.children ?? []).map(walkText).join(''));
+const findAll = (node, pred, out = []) => {
+    for (const child of node.children ?? []) {
+        if (pred(child)) out.push(child);
+        findAll(child, pred, out);
+    }
+    return out;
+};
+
+test('MED-4 montado: depois de desistir, o pedido sai do «A gerar…» para um estado com «Recarregar»', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    globalThis.route = (name, id) => `/marketing/estudio/${id ?? ''}`;
+    let gets = 0;
+    globalThis.__studioAxios = { get: async () => { gets++; throw new Error('Network Error'); } };
+    let reloaded = 0;
+    globalThis.window = { location: { reload: () => { reloaded++; } }, confirm: () => true };
+    const item = { id: 11, status: 'pending', format: 'post', format_label: 'Post 1:1', prompt: 'Outono', variations: 1, images: [], ai_mark: 'Gerado por IA', created_at: null };
+    try {
+        const tree = render(React.createElement(Estudio, { auth: { user: {} }, available: true, formats: [{ value: 'post', label: 'Post 1:1' }], quota: { monthly: 10, used: 1 }, history: [item] }));
+        await act(async () => {});
+        assert.match(walkText(tree), /A gerar…/);
+
+        for (let elapsed = 0; elapsed < lib.POLL_GIVE_UP_MS + 3 * lib.POLL_MAX_MS; elapsed += lib.POLL_MAX_MS) {
+            await act(async () => {
+                t.mock.timers.tick(lib.POLL_MAX_MS);
+                await flush();
+            });
+        }
+
+        const text = walkText(tree);
+        assert.ok(gets > 3, `perguntou ${gets} vezes`);
+        assert.doesNotMatch(text, /A gerar…/, 'ficou «A gerar…» depois de desistir');
+        assert.match(text, /Não foi possível confirmar/);
+        const reload = findAll(tree, (n) => n.type === 'button' && /Recarregar/.test(walkText(n)))[0];
+        assert.ok(reload, 'falta o botão «Recarregar»');
+        reload.props.onClick();
+        assert.strictEqual(reloaded, 1);
+    } finally {
+        delete globalThis.__studioAxios;
+        delete globalThis.window;
+    }
 });

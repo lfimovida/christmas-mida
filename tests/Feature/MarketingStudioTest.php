@@ -653,6 +653,196 @@ class MarketingStudioTest extends TestCase
         $this->assertSame([], Storage::disk('private')->allFiles());
     }
 
+    // ------------------------------------------------------------ 2.ª revisão do #795 (MED-1 a MED-3)
+
+    /**
+     * O disco falso do teste com falhas a pedido: `failDelete` faz o delete e o
+     * deleteDirectory devolverem false (como um disco local com throw=false);
+     * `failPut` escreve meio ficheiro e devolve false; `beforePut` corre uma
+     * vez antes da primeira escrita (para pôr uma corrida a meio).
+     */
+    private function flakyDisk(): \Illuminate\Filesystem\FilesystemAdapter
+    {
+        $fake = Storage::disk('private');
+        $disk = new class($fake->getDriver(), $fake->getAdapter(), $fake->getConfig()) extends \Illuminate\Filesystem\FilesystemAdapter
+        {
+            public bool $failDelete = false;
+
+            public bool $failPut = false;
+
+            public ?\Closure $beforePut = null;
+
+            public ?\Closure $beforeDelete = null;
+
+            public function put($path, $contents, $options = [])
+            {
+                if ($hook = $this->beforePut) {
+                    $this->beforePut = null;
+                    $hook();
+                }
+                if ($this->failPut) {
+                    parent::put($path, 'meio ficheiro');
+
+                    return false;
+                }
+
+                return parent::put($path, $contents, $options);
+            }
+
+            public function delete($paths)
+            {
+                if ($hook = $this->beforeDelete) {
+                    $this->beforeDelete = null;
+
+                    return $hook($paths);
+                }
+
+                return $this->failDelete ? false : parent::delete($paths);
+            }
+
+            public function deleteDirectory($directory)
+            {
+                return $this->failDelete ? false : parent::deleteDirectory($directory);
+            }
+        };
+        Storage::set('private', $disk);
+
+        return $disk;
+    }
+
+    public function test_r2_med1_a_failed_storage_delete_never_brings_back_a_row_another_delete_finished(): void
+    {
+        $ceo = $this->person('CEO');
+        $id = $this->ask($ceo, ['variations' => 2])->json('id');
+        $disk = $this->flakyDisk();
+        $d1 = MarketingStudioGeneration::findOrFail($id);
+
+        // D1 já marcou a linha; antes de o seu delete no disco responder, D2
+        // corre inteiro e apaga tudo; depois o disco recusa o delete de D1.
+        $disk->beforeDelete = function () use ($id) {
+            $this->assertTrue(MarketingStudioGeneration::withTrashed()->findOrFail($id)->deleteWithFiles());
+
+            return false;
+        };
+        $d1->deleteWithFiles();
+
+        $this->assertNull(MarketingStudioGeneration::find($id), 'o apagado voltou ao histórico');
+        $this->assertTrue(MarketingStudioGeneration::withTrashed()->findOrFail($id)->trashed());
+        $this->assertSame([], Storage::disk('private')->allFiles());
+        $this->actingAs($ceo)->get(route('marketing-studio.index'))
+            ->assertInertia(fn (Assert $page) => $page->has('history', 0));
+    }
+
+    public function test_r2_med1_a_storage_failure_keeps_the_row_deleted_and_the_purge_takes_the_files(): void
+    {
+        $ceo = $this->person('CEO');
+        $id = $this->ask($ceo, ['variations' => 2])->json('id');
+        $disk = $this->flakyDisk();
+        $disk->failDelete = true;
+
+        $this->actingAs($ceo)->deleteJson(route('marketing-studio.destroy', $id));
+
+        // Fica apagada e sem o texto; os ficheiros ficam nomeados para o purge.
+        $this->assertNull(MarketingStudioGeneration::find($id));
+        $kept = MarketingStudioGeneration::withTrashed()->findOrFail($id);
+        $this->assertSame('', $kept->prompt);
+        $this->assertCount(2, $kept->files);
+
+        $disk->failDelete = false;
+        $this->artisan('marketing-studio:purge')->assertSuccessful();
+        $this->assertSame([], Storage::disk('private')->allFiles());
+        $this->assertNull(MarketingStudioGeneration::withTrashed()->findOrFail($id)->files);
+    }
+
+    public function test_r2_med2_a_late_generation_whose_cleanup_fails_leaves_nothing_after_the_purge(): void
+    {
+        $ceo = $this->person('CEO');
+        $studio = app(MarketingStudioService::class);
+        $row = $studio->request($ceo, ['format' => 'post', 'prompt' => 'Corrida', 'variations' => 2]);
+        $disk = $this->flakyDisk();
+        // Apagado entre o modelo responder e a primeira escrita; depois o disco
+        // deixa de apagar: a limpeza da geração falha.
+        $disk->beforePut = function () use ($row, $disk) {
+            $this->assertTrue(MarketingStudioGeneration::findOrFail($row->id)->deleteWithFiles());
+            $disk->failDelete = true;
+        };
+
+        $studio->generate($row->id, $row->generation);
+
+        $disk->failDelete = false;
+        $this->artisan('marketing-studio:purge')->assertSuccessful();
+        $this->assertSame([], Storage::disk('private')->allFiles());
+        $this->assertTrue(MarketingStudioGeneration::withTrashed()->findOrFail($row->id)->trashed());
+    }
+
+    public function test_r2_med2_a_partial_write_that_returns_false_is_cleaned_up(): void
+    {
+        $ceo = $this->person('CEO');
+        $studio = app(MarketingStudioService::class);
+        $row = $studio->request($ceo, ['format' => 'post', 'prompt' => 'Disco cheio', 'variations' => 1]);
+        $disk = $this->flakyDisk();
+        $disk->failPut = true;
+
+        $studio->generate($row->id, $row->generation);
+
+        $this->assertSame('failed', MarketingStudioGeneration::findOrFail($row->id)->status);
+        $this->assertSame([], Storage::disk('private')->allFiles(), 'o meio ficheiro ficou no disco');
+    }
+
+    public function test_r2_med2_the_purge_sweeps_the_folder_of_a_failed_request_whose_cleanup_failed(): void
+    {
+        $ceo = $this->person('CEO');
+        $studio = app(MarketingStudioService::class);
+        $row = $studio->request($ceo, ['format' => 'post', 'prompt' => 'Disco cheio', 'variations' => 1]);
+        $disk = $this->flakyDisk();
+        $disk->failPut = true;
+        $disk->failDelete = true;
+
+        $studio->generate($row->id, $row->generation);
+        $this->assertNotSame([], Storage::disk('private')->allFiles());
+
+        $disk->failPut = false;
+        $disk->failDelete = false;
+        $this->artisan('marketing-studio:purge')->assertSuccessful();
+        $this->assertSame([], Storage::disk('private')->allFiles());
+    }
+
+    public function test_r2_med3_deleting_an_account_removes_its_studio_rows_and_files_on_myisam(): void
+    {
+        $ceo = $this->person('CEO');
+        $other = $this->person('CEO');
+        // Como no DEV (dump de prod): MyISAM, sem FK, a cascata não existe.
+        // Uma tabela temporária com o mesmo nome tapa a verdadeira nesta ligação.
+        $ddl = (array) \Illuminate\Support\Facades\DB::selectOne('SHOW CREATE TABLE marketing_studio_generations');
+        $ddl = preg_replace('/^\s*CONSTRAINT [^\n]*\n/m', '', (string) end($ddl));
+        $ddl = preg_replace('/,\s*\)\s*ENGINE/', "\n) ENGINE", $ddl);
+        $ddl = preg_replace('/ENGINE=\w+/', 'ENGINE=MyISAM', str_replace('CREATE TABLE', 'CREATE TEMPORARY TABLE', $ddl));
+        \Illuminate\Support\Facades\DB::statement($ddl);
+        $shown = (array) \Illuminate\Support\Facades\DB::selectOne('SHOW CREATE TABLE marketing_studio_generations');
+        $this->assertStringContainsString('ENGINE=MyISAM', (string) end($shown));
+        $this->assertStringNotContainsString('FOREIGN KEY', (string) end($shown));
+
+        try {
+            $mine = $this->ask($ceo, ['variations' => 2])->assertStatus(202)->json('id');
+            $deleted = $this->ask($ceo)->json('id');
+            $this->actingAs($ceo)->deleteJson(route('marketing-studio.destroy', $deleted))->assertOk();
+            $theirs = $this->ask($other)->json('id');
+            $theirFiles = MarketingStudioGeneration::findOrFail($theirs)->files;
+            $this->assertCount(3, Storage::disk('private')->allFiles());
+
+            $ceo->delete();
+
+            $this->assertSame(0, MarketingStudioGeneration::withTrashed()->where('user_id', $ceo->id)->count());
+            $this->assertSame([], Storage::disk('private')->allFiles('marketing-studio/'.$ceo->id));
+            $this->assertFalse(Storage::disk('private')->exists('marketing-studio/'.$ceo->id));
+            $this->assertNotNull(MarketingStudioGeneration::find($theirs));
+            Storage::disk('private')->assertExists($theirFiles[0]);
+            $this->assertNull(MarketingStudioGeneration::withTrashed()->find($mine));
+        } finally {
+            \Illuminate\Support\Facades\DB::statement('DROP TEMPORARY TABLE IF EXISTS marketing_studio_generations');
+        }
+    }
+
     // ------------------------------------------------------------ Azure (Http::fake)
 
     public function test_the_azure_generator_calls_generations_or_edits_and_maps_errors(): void
