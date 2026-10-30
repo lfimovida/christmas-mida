@@ -165,17 +165,16 @@ class MidaTicketSuggestionService
         if (preg_match('/\b(permiss[oõ]es|autoriza[çc][aã]o|seguran[çc]a|credenciais|hack|acesso indevido)\b/iu', $text)) {
             return $this->escalate('security_authorization');
         }
-        // LF-100457 (29/10): «Como altero a minha password?» is a usage question. What
-        // stays out of the provider is a password itself: «a senha é …», «password: …»
-        // or a letters-and-digits token next to the word.
-        if (preg_match('/\b(password|senha|palavra[- ]passe)\b/iu', $text)
-            && (preg_match('/\b(password|senha|palavra[- ]passe)\b[^.?!\n]{0,25}?(?:\b(?:é|era|seria)\b|[:=])\s*\S/iu', $text)
-                || preg_match('/(?=[^\s]*\d)(?=[^\s]*\p{L})[^\s]{6,}/u', $text))) {
+        // LF-100457 (29/10): a password can never reach the provider, so any mention
+        // escalates unless the text is a plain how-to with nothing beside the word.
+        if ($this->mayContainPassword($text)) {
             return $this->escalate('security_authorization');
         }
-        // «processo» alone is vocabulary («anexar a um processo», «processo no telemóvel»);
-        // a process number (processo 123, nº 123, #123, LFS.10.123) is process data.
-        if (preg_match('/\b(outro utilizador|clientes?|titular(?:es)?|segurad[oa]s?|tomador(?:es)?|benefici[áa]ri[oa]s?|nif|iban|telefone|telem[óo]vel|morada|endere[çc]o|data de nascimento|cart[ãa]o de cidad[ãa]o|processo\s*(?:#|n\.?\s*[ºo°]?\.?)?\s*\d+|lfs[\s.\/-]*\d+)\b|(?:\+?\d[\s().-]*){7,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu', $text)
+        // «processo» alone is vocabulary («anexar a um processo», «processo no separador»);
+        // a process or proposal number is process data: processo 123, processo número 123,
+        // número do processo: 4521, proposta nº 4521, proc. 123, #123, LFS.10.123,
+        // L.F.S.10.123, LFS 10 123.
+        if (preg_match('/\b(outro utilizador|clientes?|titular(?:es)?|segurad[oa]s?|tomador(?:es)?|benefici[áa]ri[oa]s?|nif|iban|telefone|telem[óo]vel|morada|endere[çc]o|data de nascimento|cart[ãa]o de cidad[ãa]o|(?:processo|proposta|proc\.?)\s*(?:#|n\.?\s*[ºo°]\.?|n\.|n[úu]mero)?\s*:?\s*\d+|n[úu]mero\s+d[aeo]\s+(?:processo|proposta)\s*:?\s*\d+|l[\s.]*f[\s.]*s[\s.\/-]*\d+)\b|(?:\+?\d[\s().-]*){7,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu', $text)
             // Proper-name sequences can be benign UI labels: uncertainty goes to humans, not embeddings.
             || preg_match('/\b\p{Lu}[\p{Ll}\p{M}]+(?:[ -]+(?:d[aeo]s?[ -]+)?\p{Lu}[\p{Ll}\p{M}]+)+\b/u', $text)) {
             return $this->escalate('process_data');
@@ -312,6 +311,40 @@ class MidaTicketSuggestionService
 
             return $this->escalate('service_failure');
         }
+    }
+
+    /**
+     * LF-100457 — inverted on purpose: a mention of password/senha/palavra-passe/PIN is
+     * a risk unless the text asks how to change/recover one («como altero», «onde mudo»,
+     * «esqueci», «não me lembro») and EVERY word of title and message is a stopword, a
+     * how-to verb or plain account vocabulary. Any other word could be the value, wherever
+     * it sits: «a minha senha benfica», «password, benfica, não entra», «mudei a password
+     * para benfica», «Como altero a password? A atual é benfica».
+     */
+    private function mayContainPassword(string $text): bool
+    {
+        if (! preg_match('/\b(?:password|senha|palavra[- ]passe|pin)\b/iu', $text)) {
+            return false;
+        }
+        $verb = '(?:alter|mud|recuper|redefin|troc|repor|rep[oô]|lembr)\p{L}*';
+        if (! preg_match('/\b(?:como|onde)\s+(?:(?:é\s+que\s+)?(?:posso|devo|consigo|se)\s+)?'.$verb
+            .'|\besqueci|\bn[ãa]o\s+me\s+lembro/iu', $text)) {
+            return true;
+        }
+        $allowed = ['password', 'senha', 'palavrapasse', 'pin', 'a', 'o', 'as', 'os', 'um', 'uma', 'da', 'de',
+            'do', 'das', 'dos', 'à', 'ao', 'na', 'no', 'minha', 'meu', 'minhas', 'meus', 'nova', 'novo', 'antiga',
+            'antigo', 'e', 'ou', 'que', 'como', 'onde', 'se', 'não', 'nao', 'me', 'sei', 'posso', 'devo',
+            'consigo', 'quero', 'preciso', 'esqueci', 'esqueci-me', 'encontrar', 'encontro', 'opção', 'menu',
+            'conta', 'perfil', 'acesso', 'plataforma', 'entrar', 'ajuda', 'olá', 'bom', 'dia', 'boa', 'tarde',
+            'obrigado', 'obrigada'];
+        $text = preg_replace('/palavra[- ]passe/iu', 'palavrapasse', $text);
+        foreach (preg_split('/[\s.?!,;:()"\'«»]+/u', mb_strtolower($text), -1, PREG_SPLIT_NO_EMPTY) as $word) {
+            if (! in_array($word, $allowed, true) && ! preg_match('/^'.$verb.'$/u', $word)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private function modelFailure(SupportTicket $ticket, string $code): array
