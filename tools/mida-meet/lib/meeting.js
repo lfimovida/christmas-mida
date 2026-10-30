@@ -19,6 +19,7 @@ import { request, consumeResponse, mediaUrlResolvedAllowed } from './http.js';
 import { UsageLedger } from './usage.js';
 import { AUTH_STATES, authorizationState, authorizationValid, mediaAuthorized, bindCaptureControl, invalidateForParticipant, requireAuthorization, syntheticAuthorization, PROVIDER_CAPTURE_HOLD } from './authorization.js';
 import { CaptureControl } from './capture-control.js';
+import { splitSentences, bridged, isContinueText, bareYesNo, continueCandidate, isQuestion } from './turn.js';
 
 const TERMINAL = new Set(['done', 'fatal', 'cancelled', 'error']);
 const IN_CALL = new Set(['in_call_recording', 'in_call_not_recording']);
@@ -95,6 +96,13 @@ export class Meeting {
         this.audioSockets = new Set();
         this.audioDisconnected = false;
         this.sttSession = 0;
+        // LF-100584 turn-taking: who is speaking now (wall clock), the answer being spoken, the one a barge-in cut.
+        this.vad = new Map(); // participant id → { since, name }
+        this.bargeTimers = new Map(); // participant id → timer that confirms a barge-in after bargeInMinSpeechMs
+        this.lastHumanSpeechAt = 0;
+        this.lastPartialAt = 0;
+        this.speaking = null; // { gen, sentences, index, bridge, said[], onDone, confirmation }
+        this.interrupted = null; // same, plus { at, rel, speaker }: waits for the interruption's transcript
         for (const receipt of Object.values(meta.manualReportRequests || {})) {
             if (receipt.status === 'running') {
                 receipt.status = 'failed'; receipt.reason = 'interrupted_by_restart';
@@ -209,7 +217,186 @@ export class Meeting {
         if (this.greetTimer) clearTimeout(this.greetTimer);
         this.greetTimer = null;
         this.speakDone?.resolve('interrupted');
+        this.speaking = null;
+        this.interrupted = null;
+        this.clearBargeTimers();
         this.broadcast({ type: 'stop' });
+    }
+
+    clearBargeTimers() {
+        for (const t of this.bargeTimers.values()) clearTimeout(t);
+        this.bargeTimers.clear();
+    }
+
+    // ---------- LF-100584: turn-taking and barge-in ----------
+
+    /** Someone other than Mida is talking right now (an open speech_on, or a fresh STT partial). */
+    humanSpeaking(now = Date.now()) {
+        for (const v of this.vad.values()) if (now - v.since < config.turn.vadStaleMs) return true;
+        return now - this.lastPartialAt < config.turn.partialHoldMs;
+    }
+
+    /**
+     * Wait for a real pause before taking the floor.
+     * @returns {Promise<'ok'|'timeout'|'cancelled'>}
+     */
+    async waitForFloor(gen) {
+        const t0 = Date.now();
+        for (;;) {
+            if (!this.speechAllowed(gen)) return 'cancelled';
+            const now = Date.now();
+            if (!this.humanSpeaking(now) && now - this.lastHumanSpeechAt >= config.turn.pauseMs) {
+                if (now - t0 >= 50) this.decision('turn-wait', { reason: `waited ${now - t0} ms for a pause` });
+                return 'ok';
+            }
+            if (now - t0 >= config.turn.maxWaitMs) return 'timeout';
+            await new Promise((r) => setTimeout(r, 25));
+        }
+    }
+
+    /** Wait while a barge-in check is pending; false when it stopped her. */
+    async settleBargeIn(gen) {
+        const until = Date.now() + config.turn.bargeInMinSpeechMs + 50;
+        while (this.bargeTimers.size && Date.now() < until && this.speechAllowed(gen)) await new Promise((r) => setTimeout(r, 10));
+        return this.speechAllowed(gen);
+    }
+
+    onSpeechOn(id, name) {
+        if (this.isBot(name)) return;
+        const now = Date.now();
+        if (!this.vad.has(id)) this.vad.set(id, { since: now, name });
+        this.lastHumanSpeechAt = now;
+        if (this.speaking) this.armBargeIn(id);
+    }
+
+    onSpeechOff(id) {
+        if (this.vad.delete(id)) this.lastHumanSpeechAt = Date.now();
+        const t = this.bargeTimers.get(id);
+        if (t) {
+            // Shorter than bargeInMinSpeechMs: a cough, a click, an «hum». She keeps talking.
+            clearTimeout(t);
+            this.bargeTimers.delete(id);
+            log(this.sid, 'speech blip ignored while speaking');
+        }
+    }
+
+    armBargeIn(id) {
+        if (this.bargeTimers.has(id)) return;
+        const v = this.vad.get(id);
+        if (!v || Date.now() - v.since >= config.turn.vadStaleMs) return;
+        const wait = Math.max(0, config.turn.bargeInMinSpeechMs - (Date.now() - v.since));
+        this.bargeTimers.set(id, setTimeout(() => {
+            this.bargeTimers.delete(id);
+            if (this.vad.get(id) === v) this.bargeIn(v.name || this.participants.get(id) || 'Participante', v.since);
+        }, wait));
+    }
+
+    onPartial({ text, offsetSec, durationSec }, checkpoints = this.checkpoints) {
+        if (this.deleted || this.closed || !mediaAuthorized(this.meta, this.deps) || !String(text || '').trim()) return;
+        const s = this.sampleToRel(offsetSec * 16000, checkpoints);
+        const e = this.sampleToRel((offsetSec + durationSec) * 16000, checkpoints);
+        if (this.speakerFor(s, e) === null) return; // the bot itself
+        // While she speaks, a partial may be her own voice in the mixed audio: only VAD (per participant)
+        // starts a barge-in. Before she speaks, a partial means someone is mid-sentence.
+        if (this.speaking) return;
+        this.lastPartialAt = this.lastHumanSpeechAt = Date.now();
+    }
+
+    /** Stop her TTS now: abort synthesis, flush the page's audio, keep where she stopped. */
+    bargeIn(speaker, startedAt = Date.now()) {
+        const plan = this.speaking;
+        if (!plan || plan.gen !== this.generation || !this.speechAllowed(plan.gen)) return;
+        this.speaking = null;
+        this.clearBargeTimers();
+        this.generation++;
+        this.speechAbort.abort();
+        this.speechAbort = new AbortController();
+        this.chain = Promise.resolve();
+        if (this.greetTimer) clearTimeout(this.greetTimer);
+        this.greetTimer = null;
+        this.speakDone?.resolve('interrupted');
+        this.broadcast({ type: 'stop' });
+        const latency = Date.now() - startedAt;
+        this.interrupted = { ...plan, at: Date.now(), rel: this.lastRel, speaker };
+        if (plan.said.length) {
+            const text = plan.said.join(' ');
+            const rel = +this.lastRel.toFixed(2);
+            store.append(this.sid, 'live.jsonl', { rel, speaker: 'Mida', text, mida: true, interrupted: true });
+            this.emit({ kind: 'mida_said', speaker: 'Mida', text, channel: 'voice', rel });
+        }
+        this.decision('barge-in', { speaker, reason: `stopped at sentence ${plan.index + 1}/${plan.sentences.length}, ${latency} ms after speech start` });
+        this.setState('listening');
+    }
+
+    /** The first phrase after a barge-in, unless the window passed or the phrase ended before she was cut. */
+    takeInterruption(e) {
+        const it = this.interrupted;
+        if (!it) return null;
+        if (Date.now() - it.at > config.turn.interruptionWindowMs) { this.interrupted = null; return null; }
+        if (e + 0.5 < it.rel) return null;
+        this.interrupted = null;
+        return it;
+    }
+
+    /** pt-PT matcher first; a short utterance it does not know goes to the model (fails closed: no resume). */
+    async isContinue(text, gen) {
+        if (isContinueText(text)) return true;
+        if (!continueCandidate(text) || bareYesNo(text) || !this.speechAllowed(gen)) return false;
+        try {
+            const r = await this.countedChat('continue', [
+                { role: 'system', content: 'Numa reunião em português, a assistente virtual Mida estava a falar e alguém a interrompeu. Decida se a frase da pessoa pede à Mida para CONTINUAR o que estava a dizer (por exemplo «não, não, continua», «força, acaba», «diz lá»). Uma pergunta nova, uma objeção ou um pedido diferente não conta. Responda em JSON: {"continue": true|false}.' },
+                { role: 'user', content: `Frase: "${text}"` },
+            ], { json: true, maxTokens: 20, temperature: 0 });
+            return r?.continue === true;
+        } catch (e) {
+            this.error('continue check failed: ' + e.message);
+            return false;
+        }
+    }
+
+    /**
+     * The interruption's transcript. «Continua» resumes at the interrupted sentence; a bare yes/no is never
+     * an answer to anything (a «Confirma …?» cut short is asked again); anything else drops the old answer.
+     * @returns {Promise<boolean>} true when handled; false → a new utterance (without the yes/no window).
+     */
+    async onInterruption(it, speaker, text) {
+        const gen = this.generation;
+        const said = stripWake(text);
+        const where = `sentence ${it.index + 1}/${it.sentences.length}`;
+        const command = isCommandText(text);
+        if (!command && await this.isContinue(said, gen)) {
+            if (gen !== this.generation) return true;
+            this.decision('resume-speech', { speaker, reason: `asked to go on: resuming at ${where}` });
+            this.resumeSpeech(it);
+            return true;
+        }
+        if (gen !== this.generation) return true;
+        const yn = command ? null : bareYesNo(said);
+        if (yn) {
+            if (it.confirmation) {
+                this.decision('interruption', { speaker, reason: `«${yn === 'yes' ? 'sim' : 'não'}» said over the confirmation question: not an answer, asking again from ${where}` });
+                this.resumeSpeech(it);
+            } else if (yn === 'yes') {
+                this.decision('resume-speech', { speaker, reason: `agreement said over Mida: resuming at ${where}` });
+                this.resumeSpeech(it);
+            } else {
+                this.decision('interruption', { speaker, reason: `«não» said over Mida: answer dropped at ${where}` });
+                this.setState('idle');
+            }
+            return true;
+        }
+        this.decision('interruption', { speaker, reason: `new speech over Mida: answer dropped at ${where}` });
+        return false;
+    }
+
+    resumeSpeech(it) {
+        const gen = this.generation;
+        if (!this.speechAllowed(gen)) return;
+        const rest = { sentences: it.sentences.slice(it.index), bridge: true, onDone: it.onDone, confirmation: it.confirmation };
+        this.chain = this.chain.then(async () => {
+            await this.speakNow(null, gen, rest);
+            if (this.speechAllowed(gen)) it.onDone?.();
+        }).catch((e) => { if (this.speechAllowed(gen)) { this.error('resume failed: ' + e.message); this.setState('idle'); } });
     }
 
     decision(kind, detail) {
@@ -428,8 +615,12 @@ export class Meeting {
 
         switch (ev) {
             case 'audio_mixed_raw.data': return this.onAudio(d);
-            case 'participant_events.speech_on': this.open.set(String(p.id), rel); return;
+            case 'participant_events.speech_on':
+                this.open.set(String(p.id), rel);
+                this.onSpeechOn(String(p.id), p.name || this.participants.get(String(p.id)) || null);
+                return;
             case 'participant_events.speech_off': {
+                this.onSpeechOff(String(p.id));
                 const s = this.open.get(String(p.id));
                 this.open.delete(String(p.id));
                 if (s != null) this.intervals.push({ id: String(p.id), s, e: rel });
@@ -476,6 +667,7 @@ export class Meeting {
                 // A closing stream may flush one last human phrase. Keep its own clock,
                 // including after terminal status; handleUtterance prevents any new reply.
                 onFinal: (r) => this.onFinal(r, checkpoints).catch((e) => this.error('onFinal error: ' + e.message)),
+                onPartial: (r) => this.onPartial(r, checkpoints),
                 onError: (e) => {
                     if (session !== this.sttSession) return;
                     this.error(e.message);
@@ -545,8 +737,11 @@ export class Meeting {
         this.emit({ kind: 'transcript', speaker, text, rel: +s.toFixed(2) });
         this.lastRel = Math.max(this.lastRel, e);
         if (this.closed || !this.avatarAllowed() || !authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
-        const gen = this.generation;
         const heardAt = Date.now();
+        // LF-100584: the phrase that cut Mida off. Never the «sim» of a pending action (#800).
+        const interruption = this.takeInterruption(e);
+        if (interruption && await this.onInterruption(interruption, speaker, text)) return;
+        const gen = this.generation;
 
         let det = detect(text);
         const pending = this.pendingBare.get(speaker);
@@ -554,9 +749,12 @@ export class Meeting {
             this.pendingBare.delete(speaker);
             det = { kind: 'addressed', rest: text, reason: 'follow-up after a bare "Mida"', command: isCommandText(text), weak: false };
         }
+        if (interruption && det.kind === 'none' && isQuestion(text)) {
+            det = { kind: 'addressed', rest: text, reason: 'question asked over Mida (interruption)', command: null, weak: false };
+        }
         let followUp = false;
         const answer = stripWake(text);
-        if (heardAt <= this.assistantPending && !isCommandText(text) && answer && isYesNo(answer)) {
+        if (!interruption && heardAt <= this.assistantPending && !isCommandText(text) && answer && isYesNo(answer)) {
             // The answer to Mida's spoken «Confirma …?», with or without her name («Sim, Mida.»):
             // only the platform decides whether it confirms.
             this.assistantPending = 0;
@@ -660,8 +858,9 @@ export class Meeting {
             ], { maxTokens: 220, temperature: 0.4 });
             if (!this.speechAllowed(gen)) return;
             this.decision('answer', { speaker, reason: `LLM ${Date.now() - t0} ms, ${snippets.length} kb snippets`, sources: snippets.map((s) => s.src) });
-            await this.speakNow(answer, gen);
-            if (this.speechAllowed(gen)) this.lastAnswerAt = Date.now();
+            const onDone = () => { this.lastAnswerAt = Date.now(); };
+            await this.speakNow(answer, gen, { onDone });
+            if (this.speechAllowed(gen)) onDone();
         }).catch((e) => { if (this.speechAllowed(gen)) { this.error('answer failed: ' + e.message); this.setState('idle'); } });
     }
 
@@ -697,13 +896,17 @@ export class Meeting {
         this.decision(r.executed.length ? 'assistant-action' : 'assistant', { speaker, reason: `platform ${what}, ${Date.now() - t0} ms`,
             links: r.links.map((l) => l.url) });
         if (!r.reply) { this.setState('idle'); return true; }
-        await this.speakNow(r.reply, gen);
+        const onDone = () => {
+            this.lastAnswerAt = Date.now();
+            // The answer window opens once the question has been SAID: a «sim» heard during it is not the answer.
+            // After a barge-in this runs only once the resumed question has been said to the end.
+            if (r.awaitingConfirmation) this.assistantPending = Math.min(Date.now() + 120000, Date.parse(r.expiresAt || '') || Date.now() + 120000);
+            // A question back («Qual é o NIF?») gets the same short follow-up window as a bare «Mida».
+            if (!r.awaitingConfirmation && r.reply.trim().endsWith('?')) this.pendingBare.set(speaker, Date.now() + config.followUpWindowMs);
+        };
+        await this.speakNow(r.reply, gen, { onDone, confirmation: r.awaitingConfirmation });
         if (!this.speechAllowed(gen)) return true;
-        this.lastAnswerAt = Date.now();
-        // The answer window opens once the question has been SAID: a «sim» heard during it is not the answer.
-        if (r.awaitingConfirmation) this.assistantPending = Math.min(Date.now() + 120000, Date.parse(r.expiresAt || '') || Date.now() + 120000);
-        // A question back («Qual é o NIF?») gets the same short follow-up window as a bare «Mida».
-        if (!r.awaitingConfirmation && r.reply.trim().endsWith('?')) this.pendingBare.set(speaker, Date.now() + config.followUpWindowMs);
+        onDone();
         return true;
     }
 
@@ -715,52 +918,102 @@ export class Meeting {
         return this.chain;
     }
 
-    async speakNow(text, gen) {
+    /**
+     * Speak `text` (or `opts.sentences`) sentence by sentence: the next sentence is synthesised while the
+     * current one plays, and a barge-in knows which sentence it cut. Before the first sentence she waits for
+     * a real pause (LF-100584); if none comes within turn.maxWaitMs the text goes to the meeting chat.
+     * @param {{ sentences?: string[], bridge?: boolean, onDone?: Function, confirmation?: boolean }} opts
+     *   bridge = resumed after an interruption: the first sentence starts with «Como dizia, …».
+     * @returns {Promise<string|undefined>} the playback outcome ('completed', 'chat', …)
+     */
+    async speakNow(text, gen, opts = {}) {
         if (!this.speechAllowed(gen)) return;
+        const sentences = opts.sentences || splitSentences(text);
+        if (!sentences.length) return;
+        const say = (i) => (i === 0 && opts.bridge ? bridged(sentences[0]) : sentences[i]);
+        const full = sentences.map((_, i) => say(i)).join(' ');
         const rel = +this.lastRel.toFixed(2);
-        const targets = new Set([...this.avatars].filter((ws) => ws.readyState === 1));
+        const sendChat = async () => {
+            if (!this.meta.botId) return;
+            await this.deps.recall.sendChat(this.meta.botId, `Mida: ${full}`);
+            if (!this.speechAllowed(gen)) return;
+            store.append(this.sid, 'live.jsonl', { rel, speaker: 'Mida', text: full, mida: true });
+            this.emit({ kind: 'mida_said', speaker: 'Mida', text: full, channel: 'chat', rel });
+            return 'chat';
+        };
+        let targets = new Set([...this.avatars].filter((ws) => ws.readyState === 1));
         if (!targets.size) {
             this.decision('chat-fallback', { reason: 'no avatar page connected' });
-            if (!this.meta.botId) return;
-            await this.deps.recall.sendChat(this.meta.botId, `Mida: ${text}`);
-            if (!this.speechAllowed(gen)) return;
-            store.append(this.sid, 'live.jsonl', { rel, speaker: 'Mida', text, mida: true });
-            this.emit({ kind: 'mida_said', speaker: 'Mida', text, channel: 'chat', rel });
-            return;
+            return sendChat();
         }
         const t0 = Date.now();
-        const intent = this.ledger.begin('tts');
-        this.ledger.tts(intent, text.length, config.speech.voice);
-        let audio, visemes;
-        try { ({ audio, visemes } = await this.deps.tts(text, { signal: this.speechAbort.signal })); this.ledger.finish(intent, true); }
-        catch (error) { this.ledger.finish(intent); throw error; }
-        if (!this.speechAllowed(gen)) return;
-        for (const ws of targets) if (ws.readyState !== 1 || !this.avatars.has(ws)) targets.delete(ws);
-        if (!targets.size) { this.error('audio playback interrupted before delivery'); return; }
-        const id = ++this.speakSeq;
-        log(this.sid, `TTS ${Date.now() - t0} ms, ${audio.length} bytes, ${visemes.length} visemes`);
-        let timer;
-        const done = new Promise((resolve) => { this.speakDone = { id, resolve, targets }; });
-        const lastMs = visemes.length ? visemes[visemes.length - 1][0] : text.length * 70;
-        timer = setTimeout(() => this.speakDone?.id === id && this.speakDone.resolve('timeout'), lastMs + 4000);
-        let outcome;
+        const synth = (i) => {
+            const line = say(i);
+            const intent = this.ledger.begin('tts');
+            this.ledger.tts(intent, line.length, config.speech.voice);
+            const p = Promise.resolve().then(() => this.deps.tts(line, { signal: this.speechAbort.signal }))
+                .then((r) => { this.ledger.finish(intent, true); return r; }, (error) => { this.ledger.finish(intent); throw error; });
+            p.catch(() => { /* awaited below; a prefetch abandoned by a barge-in must not be unhandled */ });
+            return p;
+        };
+        const plan = { gen, sentences, index: 0, bridge: !!opts.bridge, said: [], onDone: opts.onDone || null, confirmation: !!opts.confirmation };
+        let next = synth(0);
         try {
-            const payload = JSON.stringify({ type: 'speak', id, text, audio: audio.toString('base64'), visemes });
-            for (const ws of targets) ws.send(payload);
-            outcome = await done;
+            for (let i = 0; i < sentences.length; i++) {
+                const { audio, visemes } = await next;
+                if (!this.speechAllowed(gen)) return;
+                if (i === 0) {
+                    const floor = await this.waitForFloor(gen);
+                    if (floor === 'cancelled' || !this.speechAllowed(gen)) return;
+                    if (floor === 'timeout') {
+                        this.decision('turn-chat', { reason: `nobody paused for ${config.turn.maxWaitMs} ms: answer sent to the chat instead of spoken over someone` });
+                        return sendChat();
+                    }
+                }
+                // Someone started talking at the end of the last sentence: do not start a new one over them
+                // before the barge-in check decides (at most bargeInMinSpeechMs).
+                if (i > 0 && !(await this.settleBargeIn(gen))) return 'interrupted';
+                next = i + 1 < sentences.length ? synth(i + 1) : null;
+                for (const ws of targets) if (ws.readyState !== 1 || !this.avatars.has(ws)) targets.delete(ws);
+                if (!targets.size) { this.error('audio playback interrupted before delivery'); return; }
+                const id = ++this.speakSeq;
+                log(this.sid, `TTS ${Date.now() - t0} ms, ${audio.length} bytes, ${visemes.length} visemes (sentence ${i + 1}/${sentences.length})`);
+                plan.index = i;
+                this.speaking = plan;
+                // Someone who started talking while she synthesised: the barge-in clock started with them.
+                for (const id2 of this.vad.keys()) this.armBargeIn(id2);
+                let timer;
+                const done = new Promise((resolve) => { this.speakDone = { id, resolve, targets: new Set(targets) }; });
+                const lastMs = visemes.length ? visemes[visemes.length - 1][0] : say(i).length * 70;
+                timer = setTimeout(() => this.speakDone?.id === id && this.speakDone.resolve('timeout'), lastMs + 4000);
+                let outcome;
+                try {
+                    const payload = JSON.stringify({ type: 'speak', id, text: say(i), audio: audio.toString('base64'), visemes });
+                    for (const ws of targets) ws.send(payload);
+                    outcome = await done;
+                } finally {
+                    clearTimeout(timer);
+                    if (this.speakDone?.id === id) this.speakDone = null;
+                }
+                if (!this.speechAllowed(gen)) return 'interrupted';
+                if (outcome !== 'completed') {
+                    this.error(`audio playback ${outcome}`);
+                    this.broadcast({ type: 'stop' });
+                    this.setState('idle');
+                    return outcome;
+                }
+                plan.said.push(say(i));
+                plan.index = i + 1; // a barge-in at the sentence boundary resumes at the next sentence
+                targets = new Set([...targets].filter((ws) => this.avatars.has(ws)));
+                if (!targets.size && i + 1 < sentences.length) { this.error('audio playback interrupted before delivery'); return; }
+            }
         } finally {
-            clearTimeout(timer);
-            if (this.speakDone?.id === id) this.speakDone = null;
+            if (this.speaking === plan) this.speaking = null;
         }
-        if (!this.speechAllowed(gen)) return;
-        if (outcome === 'completed') {
-            store.append(this.sid, 'live.jsonl', { rel, speaker: 'Mida', text, mida: true });
-            this.emit({ kind: 'mida_said', speaker: 'Mida', text, channel: 'voice', rel });
-        } else {
-            this.error(`audio playback ${outcome}`);
-            this.broadcast({ type: 'stop' });
-        }
+        store.append(this.sid, 'live.jsonl', { rel, speaker: 'Mida', text: full, mida: true });
+        this.emit({ kind: 'mida_said', speaker: 'Mida', text: full, channel: 'voice', rel });
         this.setState('idle');
+        return 'completed';
     }
 
     onAvatarMessage(msg, ws) {
