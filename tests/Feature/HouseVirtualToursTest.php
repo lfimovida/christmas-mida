@@ -337,9 +337,23 @@ class HouseVirtualToursTest extends TestCase
             'https://evilkuula.co/share',
             'javascript:alert(1)//kuula.co',
             'https://kuula.co:8443/share',
+            // Revisão do PR #791: o parse_url lê estes hosts como «….kuula.co»
+            // e o browser como «evil.com».
+            'https://evil.com\\.kuula.co/x',
+            'https://evil.com;.kuula.co/x',
+            'https://evil.com%2f.kuula.co/x',
+            'https://evil.com%2F.kuula.co/x',
+            "https://evil.com\t.kuula.co/x",
+            "https://kuula.co/share\nx",
+            'https://kuula.co/share x',
+            'https://evil.com..kuula.co/x',
         ] as $url) {
             $this->assertFalse(HouseVirtualTour::isAllowedExternalUrl($url), $url);
         }
+
+        // O que se guarda é o URL reconstruído das partes.
+        $this->assertSame('https://kuula.co/share/x?a=1#b', HouseVirtualTour::normaliseExternalUrl('HTTPS://Kuula.CO/share/x?a=1#b'));
+        $this->assertSame('https://kuula.co/', HouseVirtualTour::normaliseExternalUrl('https://kuula.co'));
 
         $this->actingAs($this->consultant)->post(
             route('real-estate.process.store-virtual-tour', ['id' => $this->process->id]),
@@ -457,6 +471,137 @@ class HouseVirtualToursTest extends TestCase
         $this->get(route('property-details', ['id' => $process->house_id]))
             ->assertInertia(fn ($page) => $page->has('property.virtual_tours', 0));
         $this->get($scene->url('viewer'))->assertNotFound();
+    }
+
+    public function test_userinfo_is_refused_by_its_own_check(): void
+    {
+        // O host é mesmo kuula.co: só a verificação do userinfo o recusa.
+        $this->assertSame('kuula.co', parse_url('https://user@kuula.co/share', PHP_URL_HOST));
+        $this->assertFalse(HouseVirtualTour::isAllowedExternalUrl('https://user@kuula.co/share'));
+        $this->assertFalse(HouseVirtualTour::isAllowedExternalUrl('https://user:pw@kuula.co/share'));
+        // E a forma do achado da revisão, cujo host já é outro.
+        $this->assertFalse(HouseVirtualTour::isAllowedExternalUrl('https://kuula.co@evil.com/share'));
+    }
+
+    // -------------------------------------- descompressão limitada (MED-1)
+
+    /** Um PNG válido no cabeçalho, com dimensões enormes e quase sem bytes. */
+    private function hugePng(int $width, int $height): UploadedFile
+    {
+        $chunk = fn (string $type, string $data) => pack('N', strlen($data)) . $type . $data . pack('N', crc32($type . $data));
+        $bytes = "\x89PNG\r\n\x1a\n"
+            . $chunk('IHDR', pack('NNCCCCC', $width, $height, 8, 2, 0, 0, 0))
+            . $chunk('IDAT', gzcompress(str_repeat("\0", 1024)))
+            . $chunk('IEND', '');
+
+        return UploadedFile::fake()->createWithContent('capa.png', $bytes);
+    }
+
+    public function test_a_cover_with_huge_dimensions_is_refused_before_decoding(): void
+    {
+        $limit = ini_get('memory_limit');
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.store-virtual-tour', ['id' => $this->process->id]),
+            ['name' => 'Capa enorme', 'type' => 'panorama', 'cover' => $this->hugePng(20000, 20000)]
+        )->assertSessionHasErrors('cover');
+
+        $this->assertSame(0, HouseVirtualTour::count());
+        $this->assertSame([], Storage::disk(HouseImage::DISK)->allFiles());
+        $this->assertSame($limit, ini_get('memory_limit'));
+
+        // E também a substituir a capa de uma visita que já existe.
+        $tour = $this->createTour();
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.update-virtual-tour', ['id' => $this->process->id, 'tourId' => $tour->id]),
+            ['name' => $tour->name, 'cover' => $this->hugePng(9000, 9000)]
+        )->assertSessionHasErrors('cover');
+        $this->assertNull($tour->fresh()->cover_path);
+    }
+
+    public function test_storing_a_panorama_never_raises_the_php_memory_limit(): void
+    {
+        $tour = $this->createTour();
+        $original = ini_get('memory_limit');
+        // Um limite apertado mas real: o GD da primeira versão subia-o (pedia
+        // ~120MB para esta imagem); o Imagick não usa a memória do PHP.
+        $tight = (string) (memory_get_usage(true) + 96 * 1024 * 1024);
+        ini_set('memory_limit', $tight);
+
+        try {
+            $this->uploadScenes($tour, [$this->panorama('sala.jpg', 2048, 1024)])->assertSessionHasNoErrors();
+            $this->assertSame($tight, ini_get('memory_limit'));
+        } finally {
+            ini_set('memory_limit', $original);
+        }
+
+        $this->assertSame(1, $tour->scenes()->count());
+    }
+
+    public function test_exif_and_comments_are_stripped_from_the_stored_images(): void
+    {
+        $file = $this->panorama();
+        $jpeg = file_get_contents($file->getRealPath());
+        $tiff = "II*\0" . pack('V', 8) . pack('v', 0) . pack('V', 0);
+        $app1 = "Exif\0\0" . $tiff . 'LF1554-GPS-MARK';
+        $com = 'LF1554-SECRET-COMMENT';
+        $tagged = "\xFF\xD8"
+            . "\xFF\xE1" . pack('n', strlen($app1) + 2) . $app1
+            . "\xFF\xFE" . pack('n', strlen($com) + 2) . $com
+            . substr($jpeg, 2);
+
+        $this->uploadScenes($this->createTour(), [UploadedFile::fake()->createWithContent('sala.jpg', $tagged)])->assertSessionHasNoErrors();
+
+        $scene = HouseVirtualTourScene::sole();
+        foreach ([$scene->viewer_path, $scene->thumb_path] as $path) {
+            $bytes = Storage::disk(HouseImage::DISK)->get($path);
+            $this->assertStringNotContainsString('Exif', $bytes);
+            $this->assertStringNotContainsString('LF1554-GPS-MARK', $bytes);
+            $this->assertStringNotContainsString('LF1554-SECRET', $bytes);
+        }
+    }
+
+    public function test_a_corrupt_body_rolls_back_the_whole_batch_with_a_422(): void
+    {
+        // Cabeçalho e SOF de um JPG 2:1 verdadeiro (passa o getimagesize),
+        // seguidos de lixo: só se descobre ao descomprimir.
+        $base = $this->panorama('base.jpg');
+        $jpeg = file_get_contents($base->getRealPath());
+        $sof = strpos($jpeg, "\xFF\xC0");
+        $this->assertNotFalse($sof);
+        $length = unpack('n', substr($jpeg, $sof + 2, 2))[1];
+        $broken = substr($jpeg, 0, $sof + 2 + $length) . str_repeat("\xA5\x5A", 4096);
+        $this->assertSame([1024, 512], array_slice(getimagesizefromstring($broken), 0, 2));
+
+        $tour = $this->createTour();
+        $this->uploadScenes($tour, [$this->panorama('boa.jpg'), UploadedFile::fake()->createWithContent('partida.jpg', $broken)])
+            ->assertSessionHasErrors('panoramas.1');
+
+        $this->assertSame(0, $tour->scenes()->count());
+        $this->assertSame([], Storage::disk(HouseImage::DISK)->allFiles());
+    }
+
+    // ------------------------------------- quem vê uma visita oculta
+
+    public function test_a_hidden_tour_image_is_shown_to_housing_roles_and_the_house_agent_only(): void
+    {
+        $tour = $this->createTour();
+        $this->uploadScenes($tour, [$this->panorama()])->assertSessionHasNoErrors();
+        $url = $tour->scenes()->first()->url('thumb');
+
+        $this->assertFalse($this->process->house->fresh()->isPubliclyAdvertised());
+
+        // HouseMediaAccess::HOUSING_ROLES — sem processo nenhum dele.
+        $this->actingAs($this->userWithRole('MarketingDirector'))->get($url)->assertOk();
+
+        // O agente da casa na Gestão de Imóveis (agent_id), também sem processo.
+        $agent = $this->userWithRole('RealEstateAgent');
+        $this->process->house->update(['agent_id' => $agent->id]);
+        $this->actingAs($agent)->get($url)->assertOk();
+
+        // Um outro agente e um consultor com sessão, mas de fora: 404.
+        $this->actingAs($this->userWithRole('RealEstateAgent'))->get($url)->assertNotFound();
+        $this->actingAs($this->userWithRole('Consultant'))->get($url)->assertNotFound();
     }
 
     // ----------------------------------------------- seeder do DEV

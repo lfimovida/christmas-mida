@@ -214,7 +214,7 @@ class RealEstateController extends Controller
                 'name' => $tour->name,
                 'type' => $tour->type,
                 'cover_url' => $tour->coverUrl(),
-                'external_url' => $tour->type === HouseVirtualTour::TYPE_EXTERNAL ? $tour->external_url : null,
+                'external_url' => $tour->type === HouseVirtualTour::TYPE_EXTERNAL ? HouseVirtualTour::normaliseExternalUrl($tour->external_url) : null,
                 'scenes' => $tour->type === HouseVirtualTour::TYPE_PANORAMA
                     ? $tour->scenes->map(fn ($scene) => [
                         'id' => $scene->id,

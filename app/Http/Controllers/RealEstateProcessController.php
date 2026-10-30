@@ -2483,13 +2483,37 @@ class RealEstateProcessController extends Controller
         ];
     }
 
-    private function assertAllowedExternalUrl(?string $url): void
+    /** O link reescrito a partir das partes lidas (o que se guarda), ou 422. */
+    private function allowedExternalUrl(?string $url): string
     {
-        if (! HouseVirtualTour::isAllowedExternalUrl($url)) {
+        $normalised = HouseVirtualTour::normaliseExternalUrl($url);
+
+        if ($normalised === null) {
             throw ValidationException::withMessages([
                 'external_url' => 'O link tem de começar por https:// e ser de um destes serviços: '
                     . implode(', ', HouseVirtualTour::EXTERNAL_HOSTS) . '.',
             ]);
+        }
+
+        return $normalised;
+    }
+
+    /** As dimensões da capa vêm do cabeçalho e são recusadas antes de descomprimir. */
+    private function assertCoverAcceptable(Request $request, HouseVirtualTourImages $images): void
+    {
+        if ($request->hasFile('cover') && ($problem = $images->coverProblem($request->file('cover')))) {
+            throw ValidationException::withMessages(['cover' => $problem]);
+        }
+    }
+
+    private function storeCoverOrFail(HouseVirtualTourImages $images, HouseVirtualTour $tour, $file): string
+    {
+        try {
+            return $images->storeCover($tour, $file);
+        } catch (\RuntimeException $e) {
+            Log::warning('Capa de visita virtual não tratada', ['tour_id' => $tour->id, 'error' => $e->getMessage()]);
+
+            throw ValidationException::withMessages(['cover' => 'Não foi possível ler a imagem de capa. Experimente outro ficheiro.']);
         }
     }
 
@@ -2515,15 +2539,14 @@ class RealEstateProcessController extends Controller
         }
 
         $external = $validated['type'] === HouseVirtualTour::TYPE_EXTERNAL;
-        if ($external) {
-            $this->assertAllowedExternalUrl($validated['external_url'] ?? null);
-        }
+        $externalUrl = $external ? $this->allowedExternalUrl($validated['external_url'] ?? null) : null;
+        $this->assertCoverAcceptable($request, $images);
 
         $tour = HouseVirtualTour::create([
             'house_id' => $house->id,
             'name' => trim($validated['name']),
             'type' => $validated['type'],
-            'external_url' => $external ? $validated['external_url'] : null,
+            'external_url' => $externalUrl,
             'disk' => HouseImage::DISK,
             // Nasce oculta: publica-se depois de a rever.
             'is_published' => false,
@@ -2532,7 +2555,13 @@ class RealEstateProcessController extends Controller
         ]);
 
         if ($request->hasFile('cover')) {
-            $tour->update(['cover_path' => $images->storeCover($tour, $request->file('cover'))]);
+            try {
+                $tour->update(['cover_path' => $this->storeCoverOrFail($images, $tour, $request->file('cover'))]);
+            } catch (ValidationException $e) {
+                // Sem meia visita criada: ou fica com a capa, ou não fica.
+                $tour->deleteWithFiles();
+                throw $e;
+            }
         }
 
         return redirect()->back()->with('success', 'Visita virtual criada. Fica oculta até a publicar.');
@@ -2566,14 +2595,15 @@ class RealEstateProcessController extends Controller
         $updates = ['name' => trim($validated['name'])];
 
         if ($isExternal) {
-            $this->assertAllowedExternalUrl($validated['external_url'] ?? null);
-            $updates['external_url'] = $validated['external_url'];
+            $updates['external_url'] = $this->allowedExternalUrl($validated['external_url'] ?? null);
         }
+
+        $this->assertCoverAcceptable($request, $images);
 
         $oldCover = $tour->cover_path;
 
         if ($request->hasFile('cover')) {
-            $updates['cover_path'] = $images->storeCover($tour, $request->file('cover'));
+            $updates['cover_path'] = $this->storeCoverOrFail($images, $tour, $request->file('cover'));
         } elseif ($request->boolean('remove_cover')) {
             $updates['cover_path'] = null;
         }
@@ -2700,10 +2730,27 @@ class RealEstateProcessController extends Controller
         $order = (int) ($tour->scenes()->max('order') ?? -1);
         $count = $tour->scenes()->count();
 
+        // O cabeçalho pode estar bem e o corpo não (ficheiro truncado ou
+        // corrompido): só se sabe ao descomprimir. Nesse caso as divisões já
+        // guardadas deste lote saem, e a resposta é um 422 com o nome do
+        // ficheiro, não um 500 com meio lote carregado.
+        $stored = [];
         foreach ($files as $index => $file) {
             $name = trim((string) ($names[$index] ?? ''));
             $position = ++$count;
-            $images->storeScene($tour, $file, $name !== '' ? $name : 'Divisão ' . $position, ++$order);
+
+            try {
+                $stored[] = $images->storeScene($tour, $file, $name !== '' ? $name : 'Divisão ' . $position, ++$order);
+            } catch (\RuntimeException $e) {
+                foreach ($stored as $scene) {
+                    $scene->deleteWithFiles();
+                }
+                Log::warning('Imagem 360° não tratada', ['tour_id' => $tour->id, 'file' => $file->getClientOriginalName(), 'error' => $e->getMessage()]);
+
+                throw ValidationException::withMessages([
+                    'panoramas.' . $index => $file->getClientOriginalName() . ': não foi possível ler a imagem (ficheiro danificado?). Nenhuma imagem deste envio foi guardada.',
+                ]);
+            }
         }
 
         // A capa por omissão é a primeira divisão: o `v=` do URL muda com isto.

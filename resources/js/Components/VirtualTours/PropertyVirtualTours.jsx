@@ -60,6 +60,11 @@ export default function PropertyVirtualTours({ tours = [] }) {
                                     src={active.external_url}
                                     title={active.name}
                                     className="absolute inset-0 w-full h-full border-0"
+                                    // Revisão do PR #791: o conteúdo é de um terceiro. Sem
+                                    // allow-top-navigation, não pode levar a página.
+                                    // (`allow-fullscreen` não existe como token do sandbox;
+                                    // o ecrã inteiro vem do `allow`/`allowFullScreen`.)
+                                    sandbox="allow-scripts allow-same-origin allow-popups allow-presentation"
                                     allow="fullscreen; xr-spatial-tracking; accelerometer; gyroscope"
                                     allowFullScreen
                                     loading="lazy"

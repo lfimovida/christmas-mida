@@ -74,28 +74,67 @@ class HouseVirtualTour extends Model
      */
     public static function isAllowedExternalUrl(?string $url): bool
     {
+        return self::normaliseExternalUrl($url) !== null;
+    }
+
+    /**
+     * O link reescrito a partir das partes que o `parse_url` leu, ou null
+     * quando não é aceite.
+     *
+     * Revisão do PR #791: o `parse_url` e o browser não lêem os URLs da mesma
+     * maneira. `https://evil.com\.kuula.co/x` tem para o PHP o host
+     * `evil.com\.kuula.co` (acaba em `.kuula.co`) e para o browser o host
+     * `evil.com` (o `\` é uma `/`). O mesmo com `;`, `%2f`, tabs e espaços.
+     * Por isso: nada de `\`, espaços nem caracteres de controlo em lado
+     * nenhum do URL; o host só com letras, dígitos, pontos e hífenes; e o que
+     * se guarda e embebe é o URL reconstruído das partes, não o texto escrito.
+     */
+    public static function normaliseExternalUrl(?string $url): ?string
+    {
         if (! is_string($url) || $url === '' || strlen($url) > 500) {
-            return false;
+            return null;
+        }
+
+        if (preg_match('/[\\\\\s\x00-\x1f\x7f]/u', $url)) {
+            return null;
         }
 
         $parts = parse_url($url);
 
         if (! is_array($parts)
             || strtolower($parts['scheme'] ?? '') !== 'https'
-            || isset($parts['user']) || isset($parts['pass']) || isset($parts['port'])
             || empty($parts['host'])) {
-            return false;
+            return null;
+        }
+
+        // Userinfo (`https://kuula.co@exemplo.com/`, `https://x@kuula.co/`)
+        // e portas não têm uso numa visita: recusados à partida.
+        if (isset($parts['user']) || isset($parts['pass']) || isset($parts['port'])) {
+            return null;
         }
 
         $host = strtolower($parts['host']);
 
-        foreach (self::EXTERNAL_HOSTS as $allowed) {
-            if ($host === $allowed || str_ends_with($host, '.' . $allowed)) {
-                return true;
+        if (! preg_match('/^[a-z0-9.-]+$/', $host) || str_contains($host, '..')) {
+            return null;
+        }
+
+        $allowed = false;
+        foreach (self::EXTERNAL_HOSTS as $domain) {
+            if ($host === $domain || str_ends_with($host, '.' . $domain)) {
+                $allowed = true;
+                break;
             }
         }
 
-        return false;
+        if (! $allowed) {
+            return null;
+        }
+
+        return 'https://' . $host
+            . ($parts['path'] ?? '/')
+            . (isset($parts['query']) ? '?' . $parts['query'] : '')
+            . (isset($parts['fragment']) ? '#' . $parts['fragment'] : '');
     }
 
     /**

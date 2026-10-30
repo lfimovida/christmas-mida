@@ -65,6 +65,9 @@ export function buildPannellumConfig(scenes, { autoLoad = false } = {}) {
  */
 export function isAllowedTourUrl(url, hosts = []) {
     if (typeof url !== "string" || url === "") return false;
+    // Os mesmos caracteres que o servidor recusa (HouseVirtualTour::normaliseExternalUrl):
+    // o parser do browser e o do PHP lêem-nos de maneiras diferentes.
+    if (/[\\\s\u0000-\u001f\u007f]/.test(url)) return false;
     let parsed;
     try {
         parsed = new URL(url);
@@ -73,6 +76,7 @@ export function isAllowedTourUrl(url, hosts = []) {
     }
     if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) return false;
     const host = parsed.hostname.toLowerCase();
+    if (!/^[a-z0-9.-]+$/.test(host)) return false;
     return hosts.some((allowed) => host === allowed || host.endsWith(`.${allowed}`));
 }
 

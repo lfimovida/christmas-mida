@@ -45,6 +45,13 @@ test('o iframe só aceita https dos domínios da lista', () => {
         'https://evilkuula.co/',
         'https://kuula.co:8443/share',
         'javascript:alert(1)//kuula.co',
+        // Diferenças de parser (revisão do PR #791).
+        'https://evil.com\\.kuula.co/x',
+        'https://evil.com;.kuula.co/x',
+        'https://evil.com%2f.kuula.co/x',
+        'https://evil.com\t.kuula.co/x',
+        'https://kuula.co/share x',
+        'https://user@kuula.co/share',
         '',
         null,
     ]) {
