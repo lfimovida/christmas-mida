@@ -336,7 +336,8 @@ class MidaTicketSuggestionService
         $otherEmail = collect($emails[0])->contains(fn ($email) => mb_strtolower($email) !== $authorEmail);
         if ($otherEmail
             || preg_match('/\b((?:processo|proposta|proc\.?)\s*(?:#|n\.?\s*[ºo°]\.?|n\.|n[úu]mero)?\s*:?\s*\d+|n[úu]mero\s+d[aeo]\s+(?:processo|proposta)\s*:?\s*\d+|l[\s.]*f[\s.]*s[\s.\/-]*\d+)\b'
-                .'|(?:\+?\d[\s().-]*){7,}|\b[a-z]{2}\d{2}(?:[\s-]?[a-z0-9]{4}){3,}|\b\d{8}\s*\d\s*[a-z]{2}\s*\d\b|\b\d{4}\s?-\s?\d{3}\b/iu', $text)
+                // Round 10: «#123» is a process reference (as #793's ProcessReference reads «#5011»).
+                .'|#\s*\d+|(?:\+?\d[\s().-]*){7,}|\b[a-z]{2}\d{2}(?:[\s-]?[a-z0-9]{4}){3,}|\b\d{8}\s*\d\s*[a-z]{2}\s*\d\b|\b\d{4}\s?-\s?\d{3}\b/iu', $text)
             // Round 8: digits split by «/», «.», «-» or spaces («912/345/678») are joined first;
             // nine or more are a phone, NIF or NIPC.
             || preg_match('/\d{9,}/', preg_replace('/(?<=\d)[\s().\/-]+(?=\d)/u', '', $text))
@@ -682,9 +683,26 @@ class MidaTicketSuggestionService
                 return true;
             }
         }
-        preg_match_all('/\p{L}+/u', mb_strtolower($text), $words);
+        // Round 10: a listed name right after a place preposition and not followed by another
+        // capitalised or listed name is a place («o tempo em Santiago»); «o cliente Santiago
+        // Costa» and «para Santiago Costa» stay a person.
+        preg_match_all('/\p{L}+/u', $text, $words);
+        $words = $words[0];
+        $names = self::firstNames();
+        foreach ($words as $i => $word) {
+            if (! in_array(mb_strtolower($word), $names, true)) {
+                continue;
+            }
+            $before = mb_strtolower($words[$i - 1] ?? '');
+            $after = $words[$i + 1] ?? null;
+            $place = in_array($before, ['em', 'de', 'para', 'ate', 'no', 'na'], true)
+                && ($after === null || (! preg_match('/^\p{Lu}/u', $after) && ! in_array(mb_strtolower($after), $names, true)));
+            if (! $place) {
+                return true;
+            }
+        }
 
-        return array_intersect($words[0], self::firstNames()) !== [];
+        return false;
     }
 
     /**
