@@ -52,6 +52,12 @@ class MidaHowToManualHintTest extends TestCase
             ['Como adiciono uma apólice?'],
             ['Como altero a voz da MIDA durante a minha vida profissional?'],
             ['como uso o simulador de crédito?'],
+            // Revisão 4 do #793: números comuns não são processos.
+            ['Como marco uma reunião de 120 minutos?'],
+            ['Como configuro o calendário de 2026?'],
+            ['Como faço isto em 100 dias?'],
+            // Documento de produto com um sítio da plataforma: navegação.
+            ['Onde está a página das coberturas do seguro de vida?'],
             ['Bom dia! Estou a tentar organizar a minha semana e queria perceber melhor a plataforma, porque mudei de equipa há pouco tempo e '
                 .'ainda não conheço bem os ecrãs que a minha função tem. Com isto tudo, como faço para marcar uma reunião no calendário com a '
                 .'minha equipa e convidar as pessoas certas sem ter de escrever os emails um a um?'],
@@ -86,6 +92,16 @@ class MidaHowToManualHintTest extends TestCase
             ['onde está a proposta da cliente Ana?'],
             // Um processo vence também a navegação.
             ['onde está a página do processo 5011?'],
+            // Revisão 4 do #793: depois de «processo», «proposta», «nº», «#»,
+            // qualquer número é uma referência.
+            ['Onde está o processo 12?'],
+            ['Onde está a proposta nº 7?'],
+            ['onde está o GC 42?'],
+            ['onde está o n.º 9?'],
+            // Documentos de um produto: search_product_docs, não o manual.
+            ['Onde encontro as condições do seguro de saúde?'],
+            ['Onde estão as coberturas do seguro de vida?'],
+            ['onde encontro o IPID do seguro de habitação?'],
         ];
     }
 
@@ -189,7 +205,13 @@ class MidaHowToManualHintTest extends TestCase
         foreach (['5011', 'ABC-123', 'LFS.10.123', 'lfs.10.4'] as $token) {
             $this->assertTrue(\App\Support\ProcessReference::mentionedIn("onde está o {$token}?"), $token);
         }
-        foreach (['onde está a página?', 'como faço em 2 minutos?', 'como mudo a voz da MIDA?'] as $text) {
+        foreach (['onde está o processo 12?', 'onde está a proposta nº 7?', 'o #7', 'o 12345', 'o processo ABC-1'] as $text) {
+            $this->assertTrue(\App\Support\ProcessReference::mentionedIn($text), $text);
+        }
+        foreach ([
+            'onde está a página?', 'como faço em 2 minutos?', 'como mudo a voz da MIDA?',
+            'reunião de 120 minutos', 'o calendário de 2026', 'em 100 dias', 'em 1500 euros', 'a 5000 km', 'de 1250 €',
+        ] as $text) {
             $this->assertFalse(\App\Support\ProcessReference::mentionedIn($text), $text);
         }
     }
