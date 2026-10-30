@@ -32,6 +32,7 @@ use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
 use App\Services\SimulationMapService;
 use App\Support\BankNameMatcher;
+use App\Support\GuidedTours;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
 use App\Support\RouteRoleGate;
@@ -1425,18 +1426,37 @@ class MidaToolRegistry
             ]);
         }
 
-        $passages = array_map(fn ($r) => [
-            'source' => $r['citation'],
-            'title' => $r['title'],
-            'slug' => $r['slug'],
-            'relevance' => round($r['score'], 3),
-            'text' => $r['content'],
-        ], $results);
+        // LF-1553 — cada excerto leva o link do artigo e, quando o artigo tem
+        // uma visita guiada que esta pessoa pode receber (GUIDED_TOURS_ENABLED,
+        // e a página da visita abre para a função dela), o link da visita.
+        $offersTour = false;
+        $passages = array_map(function ($r) use ($user, &$offersTour) {
+            $passage = [
+                'source' => $r['citation'],
+                'title' => $r['title'],
+                'slug' => $r['slug'],
+                'url' => route('manual.show', $r['slug'], false),
+                'relevance' => round($r['score'], 3),
+                'text' => $r['content'],
+            ];
+            $tour = GuidedTours::forArticle($user, $r['seed_slug'] ?? null, $r['slug']);
+            if ($tour !== null) {
+                $passage['tour_url'] = $tour['url'];
+                $offersTour = true;
+            }
+
+            return $passage;
+        }, $results);
+
+        $note = 'Responda apenas com base nestes excertos e cite o artigo do manual (título), com o link do artigo em Markdown: [título](url). Se não bastarem, diga-o.';
+        if ($offersTour) {
+            $note .= ' Se o excerto em que se baseou tiver tour_url, termine com a pergunta «Quer que lhe mostre?» seguida do link [Ver visita guiada](tour_url), tal como vem. Nunca invente um tour_url.';
+        }
 
         return $this->ok([
             'returned' => count($passages),
             'passages' => $passages,
-            'note' => 'Responda apenas com base nestes excertos e cite o artigo do manual (título). Se não bastarem, diga-o.',
+            'note' => $note,
         ]);
     }
 
