@@ -73,7 +73,8 @@ final class MidaMeetAssistantTest extends TestCase
     private function say(MidaMeeting $meeting, string $text, array $body = [], ?string $token = 'callback', ?string $key = self::KEY): array
     {
         $body = array_merge(['uuid' => $meeting->uuid, 'generation' => $meeting->generation, 'bot_id' => 'bot-1',
-            'nonce' => 'nonce-'.Str::random(24), 'text' => $text, 'speaker' => 'Ana'], $body);
+            'nonce' => 'nonce-'.Str::random(24), 'text' => $text, 'speaker' => 'Ana',
+            'heard_at' => now()->utc()->format('Y-m-d\TH:i:s.v\Z')], $body);
         $raw = json_encode($body);
         $server = ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json'];
         if ($token !== null) {
@@ -280,10 +281,104 @@ final class MidaMeetAssistantTest extends TestCase
         $this->say($meeting, 'adiciona uma nota ao processo.')[0]->assertJson(['awaiting_confirmation' => true]);
         $reference = DB::table('mida_write_actions')->value('reference');
         $other = $reference === 'M-AAAA' ? 'M-CCCC' : 'M-AAAA';
-        $this->say($meeting, 'confirmo '.$other)[0]->assertOk()->assertJson(['executed' => []]);
+        $this->say($meeting, 'confirmo '.$other, ['follow_up' => true])[0]->assertOk()->assertJson(['executed' => []]);
         $this->assertSame(0, $this->notes($proposal->id));
         // And the real reference afterwards finds nothing bound.
-        $this->say($meeting, 'confirmo '.$reference)[0]->assertOk()->assertJson(['reply' => 'Não há nenhuma ação por confirmar.', 'executed' => []]);
+        $this->say($meeting, 'confirmo '.$reference, ['follow_up' => true])[0]->assertOk()->assertJson(['reply' => '', 'executed' => []]);
         $this->assertSame(0, $this->notes($proposal->id));
+    }
+
+    // ── revisão adversarial (fix round) ────────────────────────────────────
+
+    /** MED: a «sim» said BEFORE the question (queued behind the first call) confirms nothing. */
+    public function test_a_yes_heard_before_the_question_confirms_nothing(): void
+    {
+        [$proposal] = $this->creditProcess($this->ceo, 'LF-MEET-EARLY', 'Synthetic Meeting Holder');
+        $this->noteProvider($proposal->id);
+        $meeting = $this->meeting();
+        $early = now()->subSecond()->utc()->format('Y-m-d\TH:i:s.v\Z');
+
+        $this->say($meeting, 'adiciona uma nota ao processo.')[0]->assertJson(['awaiting_confirmation' => true]);
+        // Heard before the action was bound: ignored, as a follow-up or woken.
+        $this->say($meeting, 'Sim.', ['follow_up' => true, 'heard_at' => $early])[0]->assertOk()->assertJson(['executed' => []]);
+        $this->say($meeting, 'sim', ['heard_at' => $early])[0]->assertOk()->assertJson(['executed' => []]);
+        // Not the answer to the question (no follow_up), or no heard_at: nothing either.
+        $this->say($meeting, 'sim')[0]->assertOk()->assertJson(['executed' => []]);
+        $this->say($meeting, 'sim', ['follow_up' => true, 'heard_at' => null])[0]->assertOk()->assertJson(['executed' => []]);
+        $this->assertSame(0, $this->notes($proposal->id));
+        $this->assertNotNull($meeting->fresh()->assistant_pending_action_id, 'the question is still open');
+
+        // The real answer, after the question, still works.
+        $this->say($meeting, 'Sim.', ['follow_up' => true])[0]->assertOk()->assertJsonCount(1, 'executed');
+        $this->assertSame(1, $this->notes($proposal->id));
+    }
+
+    /** LOW 2: «Sim, Mida.» is the answer, not a stray wake word. */
+    public function test_a_yes_with_the_wake_word_confirms(): void
+    {
+        [$proposal] = $this->creditProcess($this->ceo, 'LF-MEET-SIMMIDA', 'Synthetic Meeting Holder');
+        $this->noteProvider($proposal->id);
+        $meeting = $this->meeting();
+
+        $this->say($meeting, 'adiciona uma nota ao processo.')[0]->assertJson(['awaiting_confirmation' => true]);
+        $this->say($meeting, 'Sim, Mida.', ['follow_up' => true])[0]->assertOk()->assertJsonCount(1, 'executed');
+        $this->assertSame(1, $this->notes($proposal->id));
+    }
+
+    /** LOW 1: the organiser's personal memory never reaches a meeting prompt; the web chat keeps it. */
+    public function test_personal_memory_stays_out_of_meetings(): void
+    {
+        app(\App\Services\Mida\MidaMemoryService::class)->remember($this->ceo, 'response_style', 'Prefere respostas muito curtas e formais.');
+        $provider = (new MidaFakeProvider)->alwaysAnswers('Ok.');
+        $this->app->instance(MidaProvider::class, $provider);
+
+        $this->say($this->meeting(), 'olá')[0]->assertOk();
+        $meetingPrompt = json_encode($provider->request(0)['messages'], JSON_UNESCAPED_UNICODE);
+        $this->assertStringNotContainsString('respostas muito curtas e formais', $meetingPrompt);
+        $this->assertStringNotContainsString('MEMÓRIA DE LONGO PRAZO', $meetingPrompt);
+
+        $chat = MidaConversation::create(['user_id' => $this->ceo->id, 'title' => 'Nova conversa']);
+        app(\App\Services\Mida\MidaChatService::class)->send($chat, $this->ceo, 'olá', ['shown_message_id' => null]);
+        $chatPrompt = json_encode($provider->request(1)['messages'], JSON_UNESCAPED_UNICODE);
+        $this->assertStringContainsString('respostas muito curtas e formais', $chatPrompt);
+        $this->assertStringContainsString('MEMÓRIA DE LONGO PRAZO', $chatPrompt);
+    }
+
+    /** LOW 3: a captured signed request cannot be replayed, on either signed callback. */
+    public function test_a_replayed_signed_request_is_refused(): void
+    {
+        $this->app->instance(MidaProvider::class, (new MidaFakeProvider)->alwaysAnswers('Ok.'));
+        $meeting = $this->meeting();
+        foreach (['assistant' => ['text' => 'olá'], 'authority' => ['operation' => 'lease', 'phase' => 'live']] as $path => $extra) {
+            $raw = json_encode(['uuid' => $meeting->uuid, 'generation' => $meeting->generation, 'bot_id' => 'bot-1',
+                'nonce' => 'nonce-'.Str::random(24)] + $extra);
+            $server = ['CONTENT_TYPE' => 'application/json', 'HTTP_ACCEPT' => 'application/json', 'HTTP_AUTHORIZATION' => 'Bearer callback',
+                'HTTP_X_MIDA_MEET_SIGNATURE' => hash_hmac('sha256', $raw, self::KEY)];
+            $first = $this->call('POST', "/api/mida-meet/{$meeting->uuid}/{$path}", [], [], [], $server, $raw);
+            $this->assertNotSame(409, $first->getStatusCode(), $path);
+            $this->call('POST', "/api/mida-meet/{$meeting->uuid}/{$path}", [], [], [], $server, $raw)->assertStatus(409);
+        }
+    }
+
+    /** LOW 4: an ordinary meeting turn reaches the chat as speech (voice=true): it can never confirm a write. */
+    public function test_an_ordinary_meeting_turn_is_sent_as_voice(): void
+    {
+        $meeting = $this->meeting();
+        $conversation = MidaConversation::create(['user_id' => $this->ceo->id, 'title' => 'Reunião']);
+        $meeting->forceFill(['assistant_conversation_id' => $conversation->id])->save();
+        $answer = $conversation->messages()->create(['role' => 'assistant', 'content' => 'Ok.', 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []]]);
+        $seen = [];
+        $this->mock(\App\Services\Mida\MidaChatService::class, function ($mock) use (&$seen, $answer) {
+            $mock->shouldReceive('send')->andReturnUsing(function ($c, $u, $text, $client) use (&$seen, $answer) {
+                $seen[] = $client;
+
+                return $answer;
+            });
+        });
+
+        $this->say($meeting, 'cria uma lead')[0]->assertOk();
+        $this->assertCount(1, $seen);
+        $this->assertTrue($seen[0]['voice'], 'a spoken turn must reach the write gate as voice');
+        $this->assertTrue($seen[0]['meeting']);
     }
 }

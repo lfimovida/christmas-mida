@@ -146,6 +146,56 @@ test('without the platform assistant the worker answers from the KB as before', 
     assert.ok(deps.chat.calls.length >= 1);
 });
 
+// ---------- adversarial review (fix round) ----------
+
+test('MED: a «sim» said while the first call is in flight is discarded, never sent after the question', async () => {
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const calls = [];
+    const ask = async (meta, req) => {
+        calls.push(req);
+        if (calls.length === 1) await gate;
+        return calls.length === 1
+            ? handled({ reply: 'Confirma: Criar lead?', awaitingConfirmation: true, expiresAt: new Date(Date.now() + 120000).toISOString() })
+            : handled({ reply: 'Feito.', executed: ['M-ACDE'] });
+    };
+    const { m } = meeting({ askPlatformAssistant: ask });
+    const av = avatar(m);
+    await m.handleUtterance('Ana', 'Mida, cria uma lead.');
+    await h.sleep(0);
+    // Said before anyone heard the question.
+    await m.handleUtterance('Rui', 'Mida, sim.');
+    release();
+    await m.chain;
+    await m.chain;
+    assert.equal(calls.length, 1, 'the early yes never reaches the platform');
+    assert.equal(typeof calls[0].heardAt, 'number', 'every request carries when it was heard');
+    assert.deepEqual(av.spoken(), ['Confirma: Criar lead?']);
+});
+
+test('LOW 2: «Sim, Mida.» right after the question is the answer, sent without the wake word', async () => {
+    const ask = assistant(handled({ reply: 'Confirma: Criar lead?', awaitingConfirmation: true, expiresAt: new Date(Date.now() + 120000).toISOString() }),
+        handled({ reply: 'Feito.', executed: ['M-ACDE'] }));
+    const { m } = meeting({ askPlatformAssistant: ask });
+    avatar(m);
+    await m.handleUtterance('Ana', 'Mida, cria uma lead.');
+    await m.chain;
+    await m.handleUtterance('Ana', 'Sim, Mida.');
+    await m.chain;
+    assert.equal(ask.calls.length, 2);
+    assert.equal(ask.calls[1].followUp, true);
+    assert.equal(ask.calls[1].text, 'Sim');
+    // A woken «Mida, confirmo.» in the window is the answer too.
+    const ask2 = assistant(handled({ reply: 'Confirma: Criar lead?', awaitingConfirmation: true, expiresAt: new Date(Date.now() + 120000).toISOString() }));
+    const second = meeting({ askPlatformAssistant: ask2 });
+    avatar(second.m);
+    await second.m.handleUtterance('Ana', 'Mida, cria uma lead.');
+    await second.m.chain;
+    await second.m.handleUtterance('Ana', 'Mida, confirmo.');
+    await second.m.chain;
+    assert.deepEqual([ask2.calls[1].text, ask2.calls[1].followUp], ['confirmo.', true]);
+});
+
 // ---------- the signed HTTP call ----------
 
 async function signedPlatform(decide) {
@@ -177,13 +227,13 @@ test('askAssistant: signed request to <callback>/assistant, only a signed answer
         const uuid = h.uuidFor(41900);
         const meta = { uuid, generation: h.generationForUuid(uuid), botId: 'bot-9', callbackUrl: `${platform.base}/api/mida-meet/${uuid}`, callbackToken: 'cb-token' };
         const opts = { key: h.WORKER_TOKEN, fetchImpl: (url, o) => fetch(url, o) };
-        const r = await askAssistant(meta, { text: 'sim', speaker: 'Ana', followUp: true }, opts);
+        const r = await askAssistant(meta, { text: 'sim', speaker: 'Ana', followUp: true, heardAt: Date.parse('2026-10-30T12:00:00.250Z') }, opts);
         assert.deepEqual(r, { handled: true, reply: 'Feito.', links: [{ label: 'Lead', url: '/leads/1' }], awaitingConfirmation: false, expiresAt: null, executed: ['M-ACDE'], reason: null });
         const req = platform.seen[0];
         assert.equal(req.url, `/api/mida-meet/${uuid}/assistant`);
         assert.equal(req.signatureOk, true);
         assert.equal(req.auth, 'Bearer cb-token');
-        assert.deepEqual({ ...req.body, nonce: undefined }, { uuid, generation: meta.generation, bot_id: 'bot-9', nonce: undefined, text: 'sim', speaker: 'Ana', follow_up: true });
+        assert.deepEqual({ ...req.body, nonce: undefined }, { uuid, generation: meta.generation, bot_id: 'bot-9', nonce: undefined, text: 'sim', speaker: 'Ana', follow_up: true, heard_at: '2026-10-30T12:00:00.250Z' });
         mode = 'unsigned';
         await assert.rejects(askAssistant(meta, { text: 'x' }, opts), /unavailable: unsigned/);
         mode = 'denied';
