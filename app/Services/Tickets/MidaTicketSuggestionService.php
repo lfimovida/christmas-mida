@@ -277,6 +277,13 @@ class MidaTicketSuggestionService
                 return $this->escalate('low_confidence', $classification);
             }
             $coverage = $general ? $decision['manual_coverage'] : 'full';
+            if ($general && $coverage !== 'full') {
+                // The server note below is the one marker; a model-written one would repeat it.
+                $answer = $this->withoutManualDisclaimer($answer);
+                if ($answer === '') {
+                    return $this->escalate('low_confidence', $classification);
+                }
+            }
             if ($coverage === 'none') {
                 // Nothing is attributed to the manual, so nothing may be quoted from it.
                 if (($decision['source_id'] ?? null) !== null || trim($decision['evidence_quote']) !== '') {
@@ -362,6 +369,16 @@ class MidaTicketSuggestionService
         }
 
         return false;
+    }
+
+    /** Drops «(isto não vem do manual)» asides and sentences that only say it. */
+    private function withoutManualDisclaimer(string $answer): string
+    {
+        $phrase = '(?:isto|esta parte|isso)?\s*n[ãa]o\s+vem\s+do\s+manual';
+        $answer = preg_replace('/\s*[(\[—–-]\s*'.$phrase.'\s*[)\]]?/iu', '', $answer);
+        $answer = preg_replace('/(?:^|(?<=[.!?]))\s*(?:nota:\s*)?'.$phrase.'[^.!?]*[.!?]?/iu', '', $answer);
+
+        return trim(preg_replace('/[ \t]{2,}/u', ' ', $answer));
     }
 
     private function modelFailure(SupportTicket $ticket, string $code): array
@@ -582,9 +599,9 @@ Portuguese insurance and credit-intermediation sector. Never invent LF-specific 
 deadlines, prices, rules, permissions or commitments that no supplied article states; describe
 them generically instead. Changing one's own password or profile data is a usage question.
 Return exactly one more string field, manual_coverage: "full" when one supplied article supports
-every instruction; "partial" when it supports part and the rest is general knowledge, and then
-write «isto não vem do manual» right after the part that is not from it; "none" when no supplied
-article helps, with source_id null and evidence_quote empty. For full/partial, evidence_quote
+every instruction; "partial" when it supports part and the rest is general knowledge; "none" when no supplied
+article helps, with source_id null and evidence_quote empty. The server itself adds the note
+«isto não vem do manual»: do not write it in the answer. For full/partial, evidence_quote
 follows the rules above for the selected article. Missing documentation alone is not a reason to
 escalate a simple usage question. sufficient_information=true means you can give a useful, correct
 answer; confidence "high" means you are confident it helps. If you cannot help, use unknown/low.

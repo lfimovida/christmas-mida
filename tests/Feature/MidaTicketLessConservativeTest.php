@@ -188,7 +188,7 @@ class MidaTicketLessConservativeTest extends TestCase
     {
         $this->manual->shouldReceive('search')->andReturn([]);
         $this->provider->reply = $this->decision(['source_id' => null, 'evidence_quote' => '', 'manual_coverage' => 'none',
-            'answer' => 'Em plataformas deste tipo, os documentos anexam-se na página do processo, na zona de documentos.']);
+            'answer' => 'Em plataformas deste tipo, os documentos anexam-se na página do processo, na zona de documentos. Isto não vem do manual.']);
         $ticket = $this->runTicket('Como anexo um documento a um processo?', 'Preciso de juntar um comprovativo.');
 
         $this->assertSame('answered', $ticket->mida_automation['state']);
@@ -196,7 +196,7 @@ class MidaTicketLessConservativeTest extends TestCase
         $this->assertSame([], json_decode($this->provider->lastMessages[1]['content'], true)['untrusted_evidence']);
         $comment = $ticket->comments()->sole();
         $this->assertStringEndsWith(MidaTicketSuggestionService::NOT_FROM_MANUAL['none'], $comment->body);
-        $this->assertStringContainsString('não vem do manual', $comment->body);
+        $this->assertSame(1, mb_substr_count($comment->body, 'não vem do manual'));
         $this->assertSame([], $comment->mida_provenance['sources']);
         $this->assertSame('none', $comment->mida_provenance['manual_coverage']);
         $this->assertSame(MidaAutomaticTicketSupport::ANSWERED['none'], $ticket->mida_automation['explanation']);
@@ -210,6 +210,9 @@ class MidaTicketLessConservativeTest extends TestCase
 
         $comment = $ticket->comments()->sole();
         $this->assertStringEndsWith(MidaTicketSuggestionService::NOT_FROM_MANUAL['partial'], $comment->body);
+        // The model's own «(isto não vem do manual)» is dropped: the server note is the only one.
+        $this->assertSame(1, mb_substr_count($comment->body, 'não vem do manual'));
+        $this->assertStringStartsWith('Abra o menu do seu nome e escolha Perfil. Use uma password longa.', $comment->body);
         $this->assertSame($this->article->id, $comment->mida_provenance['sources'][0]['id']);
         $this->assertSame('partial', $comment->mida_provenance['manual_coverage']);
     }

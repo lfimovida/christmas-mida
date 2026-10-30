@@ -12,7 +12,7 @@ async function load() {
     const root = fileURLToPath(new URL('../..', import.meta.url));
     const outfile = join(bundleDir('mida-ticket-feedback-'), 'bundle.mjs');
     const stubs = new Map([
-        ['@inertiajs/react', `import React from 'react'; export const Head = () => null; export const Link = ({children, ...p}) => <a {...p}>{children}</a>; export const router = { reload: (p) => globalThis.__ticketReloads.push(p) }; export function useForm(data) { return { data, errors: {}, processing: false, transform(fn) { this.payload = fn(); }, post(url, options) { globalThis.__ticketFeedback.push({url, data: this.payload, options}); } }; }`],
+        ['@inertiajs/react', `import React from 'react'; export const Head = () => null; export const Link = ({children, ...p}) => <a {...p}>{children}</a>; export const router = { reload: (p) => globalThis.__ticketReloads.push(p), post: (url, data, options) => globalThis.__ticketFeedback.push({url, data, options}) }; export function useForm(data) { return { data, errors: {}, processing: false, transform() {}, post(url, options) { globalThis.__ticketFeedback.push({url, data, options}); } }; }`],
         ['@/Layouts/AuthenticatedLayout', `export default ({children}) => <main>{children}</main>;`],
         ['@/Components/InputError', `export default ({message}) => message ? <p>{message}</p> : null;`],
         ['@/Components/PrimaryButton', `export default (p) => <button {...p}>{p.children}</button>;`],
@@ -53,6 +53,25 @@ test('same-tick feedback clicks submit only once with the original comment id', 
     act(() => { choices[1].props.onClick(); choices[0].props.onClick(); });
     assert.equal(globalThis.__ticketFeedback.length, 1);
     assert.deepEqual(globalThis.__ticketFeedback[0].data, { comment_id: 2, feedback: 'unresolved' });
+});
+
+// LF-100457 (browser validation of #789): with @inertiajs/react 1.2.0 a useForm
+// transform() set just before post() is dropped (submit is a useCallback holding an
+// earlier render's transform), so the server got `{}`. The stub's useForm reproduces
+// that: post() sends only the form data. The page must post the payload explicitly.
+test('each feedback button posts its comment id and choice to the feedback route', async () => {
+    const Show = await load();
+    globalThis.route = (name, id) => `/tickets/${id}/${name}`;
+    for (const [index, value] of [[0, 'resolved'], [1, 'unresolved']]) {
+        globalThis.__ticketFeedback = [];
+        const tree = render(React.createElement(Show, props));
+        const choices = nodes(tree, 'button').filter(n => n.props.type === 'button');
+        act(() => { choices[index].props.onClick(); });
+        assert.equal(globalThis.__ticketFeedback.length, 1);
+        assert.equal(globalThis.__ticketFeedback[0].url, '/tickets/15/tickets.mida-feedback');
+        assert.deepEqual(globalThis.__ticketFeedback[0].data, { comment_id: 2, feedback: value });
+        assert.equal(globalThis.__ticketFeedback[0].options.preserveScroll, true);
+    }
 });
 
 test('polls queued analysis only and leaves reply editor out of partial reload', async () => {
