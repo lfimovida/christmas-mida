@@ -24,7 +24,7 @@ export const bridged = (sentence) => BRIDGE + sentence.replace(/^(\p{Lu})(?=\p{L
 // utterance is fillers + a «go on» verb (+ «por favor»). «Diz-me uma coisa» does not match.
 // A «não» right before the verb (no pause/comma between) negates it: «Não continue.», «Não, não fale.»,
 // «Mida, não fale», «Não diga!» mean STOP, never go on. «Não, não, continua» (commas) still goes on.
-const FILLER = '(?:nao|sim|desculpa|desculpe|perdao|ok|okay|pronto|ah|ai|claro|pois|entao|esta bem|ta bem|mida|ja|olha)';
+const FILLER = '(?:nao|sim|desculpa|desculpe|perdao|ok|okay|pronto|ah|ai|claro|pois|entao|esta bem|ta bem|mida|ja|olha|forca)';
 const GO_ON = '(?:continua|continue|continuar|podes continuar|pode continuar|podes seguir|pode seguir|segue|siga|diz|diga|fala|fale|vai|vai em frente|acaba|acabe|termina|podes acabar|pode acabar|podes terminar|estavas a dizer|estava a dizer|como estavas a dizer)';
 const TAIL = '(?:por favor|la|entao|mida|a vontade|desculpa|desculpe)';
 const SEP = '(?: ,)?';

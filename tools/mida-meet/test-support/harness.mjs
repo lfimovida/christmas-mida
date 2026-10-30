@@ -310,13 +310,16 @@ export function vad(m, { id, name }, on, rel = m.lastRel) {
 export function fakePlayer(m, { playMs = 300 } = {}) {
     const log = [];
     let current = null;
+    let count = 0;
+    // playMs may be a function of the sentence number (1-based): a long sentence to interrupt, short others.
+    const duration = (msg) => (typeof playMs === 'function' ? playMs(++count, msg) : playMs);
     const ws = { readyState: 1, close() {}, send(raw) {
         const msg = JSON.parse(raw);
         log.push({ ...msg, at: Date.now() });
         if (msg.type === 'speak') {
             if (current) clearTimeout(current.timer);
             const id = msg.id;
-            current = { id, timer: setTimeout(() => { current = null; m.onAvatarMessage({ type: 'ended', id, outcome: 'completed' }, ws); }, playMs) };
+            current = { id, timer: setTimeout(() => { current = null; m.onAvatarMessage({ type: 'ended', id, outcome: 'completed' }, ws); }, duration(msg)) };
         }
         if (msg.type === 'stop' && current) {
             clearTimeout(current.timer);

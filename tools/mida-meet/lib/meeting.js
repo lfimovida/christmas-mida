@@ -262,28 +262,43 @@ export class Meeting {
     /** No pause came within turn.maxWaitMs: keep the answer, say only a neutral cue at the next pause. */
     holdAnswer(plan) {
         if (this.held) this.droppedJob(null, false, 'a newer answer replaced the one kept for later');
-        this.held = { sentences: plan.sentences, bridge: plan.bridge, onDone: plan.onDone, confirmation: plan.confirmation, private: plan.private, at: Date.now() };
+        this.held = { sentences: plan.sentences, bridge: plan.bridge, onDone: plan.onDone, confirmation: plan.confirmation, private: plan.private, at: Date.now(), cued: false };
         this.decision('turn-held', { reason: `nobody paused for ${config.turn.maxWaitMs} ms: answer kept, cue at the next pause` });
-        if (this.cueTimer) clearInterval(this.cueTimer);
-        const gen = this.generation;
-        this.cueTimer = setInterval(() => {
-            const stop = () => { clearInterval(this.cueTimer); this.cueTimer = null; };
-            if (!this.held || !this.speechAllowed(gen)) return stop();
-            if (Date.now() - this.held.at > config.turn.heldAnswerMs) {
-                this.held = null;
-                this.droppedJob(null, false, 'the kept answer expired before anyone asked for it');
-                return stop();
-            }
-            if (this.speaking || this.humanSpeaking() || Date.now() - this.lastHumanSpeechAt < config.turn.pauseMs) return;
-            stop();
-            this.chain = this.chain.then(() => this.speakNow(HELD_CUE, gen, { cue: true }))
-                .catch((e) => { if (this.speechAllowed(gen)) this.error('cue failed: ' + e.message); });
-        }, 100);
+        this.watchHeld();
         return 'held';
     }
 
-    /** «Mida» (or «Mida, diz») after the cue: say the kept answer now. */
+    /** The kept answer is older than heldAnswerMs: dropped and logged, never spoken. */
+    heldExpired() {
+        if (!this.held || Date.now() - this.held.at <= config.turn.heldAnswerMs) return false;
+        this.held = null;
+        if (this.cueTimer) clearInterval(this.cueTimer);
+        this.cueTimer = null;
+        this.droppedJob(null, false, 'the kept answer expired before anyone asked for it');
+        return true;
+    }
+
+    /** Until the kept answer is delivered or expires: say the cue once at a pause (again if it found none). */
+    watchHeld() {
+        if (this.cueTimer) clearInterval(this.cueTimer);
+        const gen = this.generation;
+        this.cueTimer = setInterval(() => {
+            if (!this.held || !this.speechAllowed(gen)) { clearInterval(this.cueTimer); this.cueTimer = null; return; }
+            if (this.heldExpired() || this.held.cued) return;
+            if (this.speaking || this.humanSpeaking() || Date.now() - this.lastHumanSpeechAt < config.turn.pauseMs) return;
+            const held = this.held;
+            held.cued = true;
+            this.chain = this.chain.then(async () => {
+                const out = await this.speakNow(HELD_CUE, gen, { cue: true });
+                // No pause after all: try the cue again at the next one.
+                if (out !== 'completed' && this.held === held) held.cued = false;
+            }).catch((e) => { if (this.speechAllowed(gen)) this.error('cue failed: ' + e.message); });
+        }, Math.max(10, Math.min(100, config.turn.pauseMs)));
+    }
+
+    /** «Mida» (or «Mida, diz») after the cue: say the kept answer now. @returns {boolean} false if it had expired. */
     deliverHeld(speaker) {
+        if (this.heldExpired()) return false;
         const held = this.held;
         this.held = null;
         if (this.cueTimer) clearInterval(this.cueTimer);
@@ -294,6 +309,7 @@ export class Meeting {
             const out = await this.speakNow(null, gen, { sentences: held.sentences, bridge: held.bridge, onDone: held.onDone, confirmation: held.confirmation, private: held.private });
             if (out === 'completed') held.onDone?.();
         }).catch((e) => { if (this.speechAllowed(gen)) { this.error('held answer failed: ' + e.message); this.setState('idle'); } });
+        return true;
     }
 
     clearBargeTimers() {
@@ -421,7 +437,7 @@ export class Meeting {
         if (!continueCandidate(text) || bareYesNo(text) || !this.speechAllowed(gen)) return false;
         try {
             const r = await this.countedChat('continue', [
-                { role: 'system', content: 'Numa reunião em português, a assistente virtual Mida estava a falar e alguém a interrompeu. Decida se a frase da pessoa pede à Mida para CONTINUAR o que estava a dizer (por exemplo «não, não, continua», «força, acaba», «diz lá»). Uma pergunta nova, uma objeção ou um pedido diferente não conta. Responda em JSON: {"continue": true|false}.' },
+                { role: 'system', content: 'Numa reunião em português, a assistente virtual Mida estava a falar e alguém a interrompeu. Decida se a frase da pessoa pede à Mida para CONTINUAR o que estava a dizer (por exemplo «força», «à vontade», «estou a ouvir»). Uma pergunta nova, uma objeção ou um pedido diferente não conta. Responda em JSON: {"continue": true|false}.' },
                 { role: 'user', content: `Frase: "${text}"` },
             ], { json: true, maxTokens: 20, temperature: 0 });
             return r?.continue === true;
@@ -863,7 +879,12 @@ export class Meeting {
 
         if (this.held && !followUp && (det.kind === 'bare' || (det.kind === 'addressed' && !det.weak && isContinueText(det.rest)))) {
             if (!this.speechAllowed(gen)) return;
-            return this.deliverHeld(speaker);
+            // A look-alike («Mira», «Nida»: maybe someone's real name) gets the same model check as elsewhere.
+            const ok = !det.weak || await this.confirmAddressed(speaker, text, gen);
+            if (gen !== this.generation || this.closed || !this.avatarAllowed()) return;
+            if (det.weak) this.decision(ok ? 'weak-confirmed' : 'weak-rejected', { speaker, reason: 'LLM check of look-alike wake word before the kept answer' });
+            if (!ok) return this.afterFinal();
+            if (this.deliverHeld(speaker)) return;
         }
         if (this.held && (det.kind === 'addressed' || followUp)) {
             this.held = null;
@@ -1075,7 +1096,10 @@ export class Meeting {
         let finished = false;
         try {
             for (let i = 0; i < sentences.length; i++) {
-                const { audio, visemes } = await next;
+                let synthesized;
+                // A barge-in aborts the prefetched sentence: that rejection is the stop, not an error.
+                try { synthesized = await next; } catch (error) { if (plan.bargedIn) return 'interrupted'; throw error; }
+                const { audio, visemes } = synthesized;
                 if (!this.speechAllowed(gen)) return;
                 if (i === 0) {
                     const floor = await this.waitForFloor(gen);
