@@ -75,6 +75,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'funding_simulation_maps' => "DB::table('funding_simulation_maps')->where('proposal_id', \$proposal->id)->delete();",
         // LF-1560 — auditoria do robô dos portais (ids, estados, hashes dos PDFs).
         'portal_robot_runs' => "DB::table('portal_robot_runs')->where('proposal_id', \$proposal->id)->delete();",
+        // LF-1560 fatia 2 — sessões de login transmitido (ids, portal, estados, códigos).
+        'portal_robot_sessions' => "DB::table('portal_robot_sessions')->where('proposal_id', \$proposal->id)->delete();",
         'lead_activities' => "DB::table('lead_activities')",
         'lead_credit_simulations' => "DB::table('lead_credit_simulations')",
         'leads' => "DB::table('leads')",
@@ -352,6 +354,11 @@ class RgpdRetentionInventoryTest extends TestCase
         'portal_robot_runs.status' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_runs.refusal' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_runs.documents' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_sessions.uuid' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_sessions.portal' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_sessions.documents' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_sessions.status' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_sessions.reason' => 'linha apagada (deletePortalRobotRuns)',
         'fine_extractions.original_filename' => 'expurgada (purgeFines)',
         'fine_extractions.stored_path' => 'expurgada (purgeFines)',
         'fine_extractions.bank_name' => 'mantida: de que banco era a FINE',

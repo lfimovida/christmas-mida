@@ -360,6 +360,21 @@ class PortalRobotSessionTest extends TestCase
         $this->start($proposal)->assertCreated();
     }
 
+    public function test_a_slot_shared_by_two_portal_documents_keeps_offering_the_other_one(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $session = $this->openSession($proposal, ['at_irs', 'at_nao_divida']);
+        $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'ok', 'at_nao_divida' => 'ok']))->assertOk();
+
+        $this->get(route('public.docs.show', ['token' => $proposal->docs_request_token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                // the IRS slot also wants the nota de liquidação, the não dívida slot also the SS one
+                ->where('portalRobot.offers.0.docs', fn ($docs) => collect($docs)->pluck('doc')->all() === ['at_liquidacao', 'at_domicilio', 'at_predial_negativa'])
+                ->where('portalRobot.offers.1.docs.0.doc', 'ss_nao_divida')
+                ->where('portalRobot.sessions.0.status', 'done'));
+    }
+
     /** The same vector is checked on the Node side (tools/portal-robot/test/stream-unit.test.mjs). */
     public function test_the_signature_matches_the_stream_service_byte_for_byte(): void
     {

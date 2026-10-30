@@ -31,6 +31,11 @@ if (!env.PORTAL_STREAM_CALLBACK_URL) {
     process.stderr.write('PORTAL_STREAM_CALLBACK_URL missing\n');
     process.exit(64);
 }
+// the WebSocket only accepts the app's own pages (with the ticket on top)
+if (!env.PORTAL_STREAM_ALLOWED_ORIGIN) {
+    process.stderr.write('PORTAL_STREAM_ALLOWED_ORIGIN missing (the app URL, e.g. https://lfimovida.pt)\n');
+    process.exit(64);
+}
 
 const allow = env.PORTAL_STREAM_ALLOWED_HOSTS ? parseAllowList(env.PORTAL_STREAM_ALLOWED_HOSTS) : [...DEFAULT_ALLOWED_HOSTS];
 let egress = null;

@@ -107,6 +107,7 @@ final class PortalRobotSessionService
         $analysisSlots = FundingDocumentsMode::rowsQuery((string) ($details->financing_type ?? ''))->get();
         $propertySlots = $propertyOpen ? FundingRequiredDocument::query()->propertySlots()->get() : collect();
 
+        $filedByRobot = self::filedByRobot($proposal);
         $offer = [];
         foreach ($details->accountHolders()->orderByDesc('first_holder')->orderBy('id')->get() as $holder) {
             foreach (self::ROBOT_DOCS as $doc) {
@@ -117,7 +118,13 @@ final class PortalRobotSessionService
                 if (! ($slot->isPropertySlot() ? $propertyOpen : $analysisOpen)) {
                     continue;
                 }
-                if (self::slotFilled($proposal, $slot, $holder)) {
+                // Um espaço que serve DOIS documentos do robô (IRS + nota de
+                // liquidação; não dívida AT + SS) não fica «cheio» com o
+                // primeiro: o que conta é se ESTE documento já veio do portal.
+                // Um carregamento à mão nesse espaço não diz qual dos dois é,
+                // por isso o outro continua a ser oferecido.
+                $shared = count(array_keys(PortalRobotImportService::SLOT_TITLES, $slot->title !== null ? trim($slot->title) : '', true)) > 1;
+                if ($shared ? isset($filedByRobot[$holder->id][$doc]) : self::slotFilled($proposal, $slot, $holder)) {
                     continue;
                 }
                 $offer[$holder->id][self::portalOf($doc)][] = $doc;
@@ -136,6 +143,31 @@ final class PortalRobotSessionService
 
         return $analysisSlots->first(fn (FundingRequiredDocument $s) => trim($s->title) === $title)
             ?? $propertySlots->first(fn (FundingRequiredDocument $s) => trim($s->title) === $title);
+    }
+
+    /** holder id → doc id → true, para o que o robô arquivou e ainda está nos documentos. */
+    private static function filedByRobot(Proposal $proposal): array
+    {
+        $rows = [];
+        foreach (PortalRobotRun::where('proposal_id', $proposal->id)->get() as $run) {
+            foreach ((array) $run->documents as $row) {
+                if (in_array($row['outcome'] ?? null, ['filed', 'duplicate'], true) && ! empty($row['document_id'])) {
+                    $rows[] = [$run->account_holder_id, $row['doc'], (int) $row['document_id']];
+                }
+            }
+        }
+        if ($rows === []) {
+            return [];
+        }
+        $alive = Document::whereIn('id', array_column($rows, 2))->whereNull('purged_at')->pluck('id')->all();
+        $map = [];
+        foreach ($rows as [$holderId, $doc, $documentId]) {
+            if (in_array($documentId, $alive, true)) {
+                $map[$holderId][$doc] = true;
+            }
+        }
+
+        return $map;
     }
 
     private static function slotFilled(Proposal $proposal, FundingRequiredDocument $slot, AccountHolder $holder): bool

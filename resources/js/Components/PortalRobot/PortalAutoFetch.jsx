@@ -48,7 +48,7 @@ function OfferCard({ offer, disabled, onStart, starting }) {
     const id = `portal-${offer.holder_id}-${offer.portal}`;
 
     return (
-        <div className="border border-neutral-200 rounded-xl p-4">
+        <div className="border border-neutral-200 rounded-lg p-4">
             <p className="font-semibold text-black">
                 {offer.portal_label}
                 {offer.holder_label ? <span className="font-normal text-neutral-700"> · {offer.holder_label}{offer.holder_name ? ` (${offer.holder_name})` : ""}</span> : null}
@@ -376,7 +376,7 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
             {sessions.length > 0 && (
                 <div className="mt-4 space-y-3">
                     {sessions.map((s) => (
-                        <div key={s.id} className="border border-neutral-100 rounded-xl p-3 bg-neutral-50">
+                        <div key={s.id} className="border border-neutral-100 rounded-lg p-3 bg-neutral-50">
                             <p className="text-sm font-semibold text-black">{s.portal_label}{s.active ? " — sessão aberta" : ""}</p>
                             {!s.active && s.reason_label && <p className="text-xs text-neutral-700">{s.reason_label}</p>}
                             <SessionResult session={s} />
