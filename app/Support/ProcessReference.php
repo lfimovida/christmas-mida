@@ -31,10 +31,19 @@ final class ProcessReference
     }
 
     /**
-     * O texto aponta um processo concreto? Um token que a pesquisa aceitaria
-     * como número ou código — 3+ algarismos seguidos (5011, LFS.10.123), um
-     * código com hífen ou ponto e algarismos (ABC-123, lfs.10.4), «#5011» —
-     * ou «o processo / a proposta do(a) cliente …».
+     * Unidades que fazem de um número uma quantidade e não um processo:
+     * «120 minutos», «100 dias», «1500 euros», «5000 km».
+     */
+    private const UNIT = '/^\s*(?:minutos?|min|horas?|dias?|semanas?|m[eê]s|meses|anos?|€|euros?|%|km|m2|m²)(?![\p{L}\d])/iu';
+
+    /**
+     * O texto aponta um processo concreto? (revisão 4 do #793)
+     *  - «processo», «proposta», «proc.», «GC», «nº», «n.º», «#» seguidos de
+     *    um número de qualquer tamanho («processo 12», «proposta nº 7»);
+     *  - «o processo / a proposta do(a) cliente …»;
+     *  - um código com letras, algarismos e hífen ou ponto (ABC-123, LFS.10.4);
+     *  - um número solto com 4+ algarismos que não seja um ano (1900–2099)
+     *    nem uma quantidade («120 minutos», «2026», «100 dias» não são).
      */
     public static function mentionedIn(?string $text): bool
     {
@@ -42,18 +51,27 @@ final class ProcessReference
         if (preg_match('/(?:processos?|propostas?)\s+d[oa]s?\s+(?:cliente|titular|tomador|segurad[oa])/iu', $text)) {
             return true;
         }
-        if (preg_match('/#\s*\d/u', $text)) {
+        $keyword = '(?:\b(?:processos?|propostas?|proc\.?|gc|nr\.?|n\.?\s*[º°]\.?)|#)';
+        $number = '(?:\s*(?:n\.?\s*[º°o]\.?|nr\.?|n[úu]mero|gc|:))*\s*\d';
+        if (preg_match('/'.$keyword.$number.'/iu', $text)) {
             return true;
         }
-        if (! preg_match_all('/'.self::TOKEN.'/u', $text, $matches)) {
+        if (! preg_match_all('/'.self::TOKEN.'/u', $text, $matches, PREG_OFFSET_CAPTURE)) {
             return false;
         }
-        foreach ($matches[0] as $token) {
+        foreach ($matches[0] as [$token, $offset]) {
             $token = rtrim($token, '.-/');
-            if ($token === '' || self::normalize($token) === '') {
+            if ($token === '' || self::normalize($token) === '' || ! preg_match('/\d/', $token)) {
                 continue;
             }
-            if (preg_match('/\d{3,}/', $token) || preg_match('/[A-Za-z0-9][.\-\/][A-Za-z0-9]/', $token) && preg_match('/\d/', $token)) {
+            if (preg_match('/[A-Za-z]/', $token) && preg_match('/[.\-\/]/', $token)) {
+                return true;
+            }
+            if (! preg_match('/^\d+$/', $token) || strlen($token) < 4) {
+                continue;
+            }
+            $year = strlen($token) === 4 && (int) $token >= 1900 && (int) $token <= 2099;
+            if (! $year && ! preg_match(self::UNIT, substr($text, $offset + strlen($token)))) {
                 return true;
             }
         }

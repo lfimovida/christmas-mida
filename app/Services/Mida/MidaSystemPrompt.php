@@ -48,12 +48,14 @@ class MidaSystemPrompt
      * O lembrete do turno, ou null. Por ordem (revisão 3 do #793):
      *  1. um processo concreto (ProcessReference, a regra da pesquisa de
      *     processos) ou uma pergunta sobre os próprios dados: nunca;
-     *  2. uma pergunta de navegação na plataforma («onde está a página…»,
+     *  2. um documento de um produto («onde encontro as condições do seguro
+     *     de saúde?»): nunca, salvo com um sítio da plataforma (página, menu…);
+     *  3. uma pergunta de navegação na plataforma («onde está a página…»,
      *     «onde encontro o simulador…», «como adiciono…», «como altero…»):
      *     sempre, mesmo que fale de seguros ou apólices;
-     *  3. senão, uma palavra de seguro/produto entrega a pergunta ao
+     *  4. senão, uma palavra de seguro/produto entrega a pergunta ao
      *     search_product_docs («como funciona o seguro de saúde?»);
-     *  4. o resto com a forma «como faço / onde vejo …»: lembrete.
+     *  5. o resto com a forma «como faço / onde vejo …»: lembrete.
      */
     public static function howToHint(?string $userText): ?string
     {
@@ -79,12 +81,19 @@ class MidaSystemPrompt
         if (! preg_match($howTo, $text)) {
             return null;
         }
+        $platformPlace = '/\b(?:página|menu|botão|separador|ecrã|simulador(?:es)?|definições|configurações|perfil|painel|cartão|manual)\b/u';
+        $product = '/\b(?:seguros?|ap[óo]lices?|produtos?|vida|sa[úu]de|habita[çc][ãa]o|acidentes)\b/u';
+        // Um documento de um produto (condições, coberturas, IPID…) é para o
+        // search_product_docs, mesmo com «onde encontro», salvo num sítio da plataforma.
+        $productDocument = '/\b(?:condições|coberturas?|franquias?|capital|exclus[õo]es|tabelas? de pr[ée]mios|ipid|fichas? de produto)\b/u';
+        if (preg_match($productDocument, $text) && preg_match($product, $text) && ! preg_match($platformPlace, $text)) {
+            return null;
+        }
         // Navegação na plataforma: verbos de mexer na aplicação, ou um sítio dela.
         $navigation = '/\b(?:onde (?:é que )?(?:está|estão|encontro|fica|ficam|se encontra)'
             .'|como (?:é que )?(?:eu )?(?:crio|criar|abro|adiciono|altero|alterar|mudo|mudar|configuro|configurar|ativo|ativar|desativo|desativar|'
-            .'ligo|desligo|envio|marco|marcar|apago|edito|uso|usar))\b'
-            .'|\b(?:página|menu|botão|separador|ecrã|simulador(?:es)?|definições|configurações|perfil|painel|cartão|manual)\b/u';
-        if (preg_match($navigation, $text)) {
+            .'ligo|desligo|envio|marco|marcar|apago|edito|uso|usar))\b/u';
+        if (preg_match($navigation, $text) || preg_match($platformPlace, $text)) {
             return self::HOW_TO_HINT;
         }
         // Sem navegação, um seguro ou produto é para o search_product_docs.
