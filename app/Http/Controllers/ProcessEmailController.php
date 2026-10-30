@@ -340,6 +340,12 @@ class ProcessEmailController extends Controller
         $summaries = $rows->mapWithKeys(function (ProcessEmailSummary $s) use ($proposal, $missingRows) {
             $status = $s->status === ProcessEmailSummary::STATUS_PENDING && ! $s->inProgress() ? ProcessEmailSummary::STATUS_FAILED : ($s->status ?? ProcessEmailSummary::STATUS_COMPLETED);
             $coverage = $s->coverage;
+            // #787 review MED-3 — saved before LF-1550 (no coverage): it read at most
+            // MAX_EMAILS of the day. On a busier day it is partial, and stale so it can be asked again.
+            $legacy = $status === ProcessEmailSummary::STATUS_COMPLETED && $coverage === null && (int) $s->email_count > ProcessEmailSummarizer::MAX_EMAILS;
+            if ($legacy) {
+                $coverage = ['total' => (int) $s->email_count, 'selected' => ProcessEmailSummarizer::MAX_EMAILS, 'failed' => 0, 'legacy' => true, 'partial' => true];
+            }
             $missing = collect($coverage['missing'] ?? [])->map(fn ($id) => $missingRows->get((int) $id))->filter()
                 ->map(fn (ProcessEmail $e) => ['at' => $e->sent_at?->format('H:i'), 'subject' => trim((string) preg_replace(\App\Services\BankEmailCorrelation::TOKEN_PATTERN, '', (string) $e->subject))])->values()->all();
             unset($coverage['missing']);
@@ -351,7 +357,7 @@ class ProcessEmailController extends Controller
                 'previous' => $status !== ProcessEmailSummary::STATUS_COMPLETED ? $s->summary : null,
                 'coverage' => $coverage,
                 'missing'  => $missing,
-                'stale'    => $status === ProcessEmailSummary::STATUS_COMPLETED && self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString())),
+                'stale'    => $status === ProcessEmailSummary::STATUS_COMPLETED && ($legacy || self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString()))),
             ]];
         });
 
@@ -462,7 +468,9 @@ class ProcessEmailController extends Controller
             if ($summary->wasRecentlyCreated || $summary->wasChanged('generation')) {
                 $id = $summary->id;
                 $generation = $summary->generation;
-                ReleaseClientEarly::afterResponse(static fn () => app(ProcessEmailSummarizer::class)->generate($id, $generation));
+                // #787 review LOW-1 — who asked for this generation becomes generated_by when it completes.
+                $by = (int) Auth::id();
+                ReleaseClientEarly::afterResponse(static fn () => app(ProcessEmailSummarizer::class)->generate($id, $generation, $by));
             }
 
             return response()->json(EmailSummaryFidelity::METADATA + ['day' => $data['day'], 'status' => 'pending', 'text' => null, 'stale' => false], 202);

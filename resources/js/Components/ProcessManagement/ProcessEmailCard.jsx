@@ -14,7 +14,7 @@ import {
     dayLabel,
 } from "@/lib/processEmail";
 import { useHolderNouns } from "@/lib/holderNouns";
-import { EMAIL_SUMMARY_NOTICE } from "@/lib/emailAiSummary";
+import { EMAIL_SUMMARY_LIMITS, EMAIL_SUMMARY_NOTICE } from "@/lib/emailAiSummary";
 
 // LF-100372 + LF-100393 — o email do processo, nos dois sentidos.
 //
@@ -345,6 +345,19 @@ export function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDo
     const progress = pending && Number(coverage?.progress?.batches) > 1 ? coverage.progress : null;
     const missing = Array.isArray(summary?.missing) ? summary.missing : [];
     const notRead = Number(coverage?.failed) > 0 ? Number(coverage.failed) : 0;
+    // #787 review — past the daily cap (MED-1), saved before LF-1550 with the old limit (MED-3).
+    const overLimit = Number(coverage?.over_limit) > 0 ? Number(coverage.over_limit) : 0;
+    const legacy = !!coverage?.legacy;
+    const completed = !!summary && !pending && !failed;
+    // MED-2 — a batch the AI service failed: ask again with no new email.
+    const retryPartial = completed && notRead > 0;
+    const coverageLine = !coverage || !(Number(coverage.total) > 0) ? null
+        : legacy ? `Resumo antigo: só foram analisados até ${coverage.selected} dos ${coverage.total} emails do dia (o limite de então). Resume de novo para os incluir todos.`
+        : notRead === 0 && overLimit === 0 ? `${coverage.total} emails analisados.`
+        : `${coverage.selected} de ${coverage.total} emails analisados — ${[
+            notRead > 0 ? `${notRead === 1 ? "1 email não foi analisado" : `${notRead} emails não foram analisados`} porque o serviço de IA falhou nessa parte do resumo` : null,
+            overLimit > 0 ? `${overLimit === 1 ? "1 email ficou de fora" : `${overLimit} emails ficaram de fora`} pelo limite de ${EMAIL_SUMMARY_LIMITS.perDay} emails por resumo diário` : null,
+        ].filter(Boolean).join("; ")}.`;
 
     return (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
@@ -361,18 +374,19 @@ export function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDo
                 <p role="alert" className="font-semibold">Não foi possível gerar o resumo deste dia.</p>
             ) : summary ? (
                 <>
-                    <p className="font-bold">Resumo do dia da MIDA{summary.stale ? " — há emails novos desde este resumo" : ""}</p>
+                    <p className="font-bold">Resumo do dia da MIDA{summary.stale && !legacy ? " — há emails novos desde este resumo" : ""}</p>
                     <p className="mt-1 font-semibold">{EMAIL_SUMMARY_NOTICE}</p>
                     <p className="mt-1 whitespace-pre-wrap">{summary.text}</p>
-                    {coverage && Number(coverage.total) > 0 && <p className="mt-1">{notRead > 0 ? `${coverage.selected} de ${coverage.total} emails analisados — ${notRead === 1 ? "1 email não foi analisado" : `${notRead} emails não foram analisados`} porque o serviço de IA falhou nessa parte do resumo.` : `${coverage.total} emails analisados.`}</p>}
+                    {coverageLine && <p className="mt-1">{coverageLine}</p>}
                     {missing.length > 0 && <ul className="mt-1 list-disc pl-5">{missing.map((m, i) => <li key={i} className="break-words">{m.at ? `${m.at} — ` : ""}{m.subject || "(sem assunto)"}</li>)}</ul>}
                 </>
             ) : null}
-            {aiEnabled && !pending && (!summary || summary.stale || failed) && (
+            {aiEnabled && !pending && (!summary || summary.stale || failed || retryPartial) && (<>
                 <button type="button" onClick={run} disabled={loading} className="mt-1 font-bold underline disabled:opacity-60" title={aiNotice}>
-                    {loading ? "A resumir…" : failed ? "Tentar novamente" : summary ? "Resumir de novo" : "Resumir os emails deste dia"}
+                    {loading ? "A resumir…" : failed ? "Tentar novamente" : retryPartial && !summary.stale ? "Tentar de novo" : summary ? "Resumir de novo" : "Resumir os emails deste dia"}
                 </button>
-            )}
+                <p className="mt-1 text-[11px] text-amber-800">Resume até {EMAIL_SUMMARY_LIMITS.perDay} emails por dia; o texto de cada email é cortado a {EMAIL_SUMMARY_LIMITS.bodyChars} caracteres.</p>
+            </>)}
         </div>
     );
 }

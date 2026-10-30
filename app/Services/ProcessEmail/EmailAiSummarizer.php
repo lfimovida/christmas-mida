@@ -3,6 +3,7 @@
 namespace App\Services\ProcessEmail;
 
 use App\Models\EmailAiSummary;
+use App\Models\Proposal;
 use App\Models\User;
 use App\Models\UserMailbox;
 use App\Services\Mida\Contracts\MidaConfiguredProvider;
@@ -134,7 +135,7 @@ class EmailAiSummarizer
                     $this->heartbeat($id, $generation, $coverage + ['progress' => ['done' => $n, 'batches' => count($batches)]]);
                     try {
                         $partials[] = ['from' => reset($batch)['sent_at'] ?? null, 'to' => end($batch)['sent_at'] ?? null,
-                            'summary' => $this->ask([
+                            'summary' => $this->ask($id, $generation, [
                                 ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
                                 ['role' => 'user', 'content' => json_encode(array_values($batch), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)],
                             ], array_values($batch))];
@@ -158,7 +159,7 @@ class EmailAiSummarizer
                         EmailSummaryBatcher::pause();
                         $this->heartbeat($id, $generation, $coverage + ['progress' => ['done' => count($batches), 'batches' => count($batches)]]);
 
-                        return $this->ask($messages, $covered);
+                        return $this->ask($id, $generation, $messages, $covered);
                     });
                 // LF-100059 — with a fallback chain the answering model may not be the configured one.
                 $answeredModel = $this->model();
@@ -192,9 +193,13 @@ class EmailAiSummarizer
                 ->update(['status' => 'failed', 'summary' => null]);
             if ($failed) {
                 Log::warning('Resumo de emails por IA falhou', ['summary_id' => $id, 'type' => $type,
-                    'category' => $e instanceof EmailAiSummaryFailure ? $e->category : 'other']
+                    'category' => match (true) {
+                        $e instanceof EmailAiSummaryFailure => $e->category,
+                        $e instanceof EmailSummaryRunStopped => $e->reason,
+                        default => 'other',
+                    }]
                     + ($e instanceof EmailAiSummaryFailure && $e->status !== null ? ['status' => $e->status] : [])
-                    + ($e instanceof EmailAiSummaryFailure ? [] : ['exception' => get_class($e)]));
+                    + ($e instanceof EmailAiSummaryFailure || $e instanceof EmailSummaryRunStopped ? [] : ['exception' => get_class($e)]));
             }
         }
     }
@@ -202,9 +207,11 @@ class EmailAiSummarizer
     /**
      * One request to the model (a batch or a reduce step), with the 429 wait of
      * EmailSummaryBatcher, and the checks every published text passes.
+     * #787 review HIGH-1 — every request is preceded by guardRun().
      */
-    private function ask(array $messages, #[\SensitiveParameter] array $grounding): string
+    private function ask(int $id, string $generation, array $messages, #[\SensitiveParameter] array $grounding): string
     {
+        $this->guardRun($id, $generation);
         try {
             $result = EmailSummaryBatcher::chat($this->provider, $messages);
         } catch (Throwable $e) {
@@ -259,6 +266,29 @@ class EmailAiSummarizer
         }
 
         return [$payload, $missing, $truncated];
+    }
+
+    /**
+     * #787 review HIGH-1 — right before EVERY request to the model (map and
+     * reduce): the row still exists in this generation (a consent withdrawal
+     * purges it) and no process it reads has lost its consent or been
+     * deleted. Otherwise the run stops (EmailSummaryRunStopped is never taken
+     * for a failed batch): nothing more is sent, no row is written back.
+     */
+    private function guardRun(int $id, string $generation): void
+    {
+        if (! EmailAiSummary::whereKey($id)->where('generation', $generation)->where('status', 'pending')->exists()) {
+            throw new EmailSummaryRunStopped(EmailSummaryRunStopped::GONE);
+        }
+        $proposalIds = DB::table('email_ai_summary_sources')->where('summary_id', $id)->whereNotNull('proposal_id')
+            ->distinct()->pluck('proposal_id')->map(fn ($v) => (int) $v)->all();
+        if ($proposalIds === []) {
+            return;
+        }
+        $proposals = Proposal::whereIn('id', $proposalIds)->get();
+        if ($proposals->count() !== count($proposalIds) || $proposals->contains(fn (Proposal $p) => $p->rgpdWithdrawn())) {
+            throw new EmailSummaryRunStopped(EmailSummaryRunStopped::CONSENT);
+        }
     }
 
     /** Proves the generation is alive (the 10-minute lease) and shows its progress. */
@@ -379,7 +409,21 @@ class EmailAiSummarizer
             'missing' => array_slice($missing, 0, self::MISSING_LISTED), 'missing_count' => count($missing),
             'generated_at' => $row->generated_at?->toIso8601String(),
             'from' => $row->criteria['from'] ?? null, 'to' => $row->criteria['to'] ?? null,
+            // #787 review MED-4 — «the whole mailbox» is what is synced: say since when.
+            'indexed_since' => ($row->criteria['scope'] ?? null) === EmailSummarySources::SCOPE_MAILBOX && ! isset($row->criteria['proposal_id'])
+                ? self::indexedSince($user) : null,
             'stale' => false, 'error' => $row->status === 'failed' ? self::ERROR : null,
         ];
+    }
+
+    /**
+     * #787 review MED-4 — the oldest email of her mailbox index: a whole-mailbox
+     * summary reads only what is synced (the first sync looks back
+     * process_email.initial_sync_days; index rows without a process are kept
+     * process_email.mailbox_retention_days).
+     */
+    public static function indexedSince(User $user): ?string
+    {
+        return ProcessEmailAccess::ownEmails($user)->whereNotNull('sent_at')->orderBy('sent_at')->first(['sent_at'])?->sent_at?->toIso8601String();
     }
 }

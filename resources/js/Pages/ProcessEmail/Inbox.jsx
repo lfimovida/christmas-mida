@@ -6,7 +6,7 @@ import { handleToast, toastFlash } from "@/Components/toast";
 import ReconnectBanner from "@/Components/ProcessEmail/ReconnectBanner";
 import AiSummary from "@/Components/ProcessEmail/AiSummary";
 import Checkbox from "@/Components/Checkbox";
-import { emailSummaryPeriodError } from "@/lib/emailAiSummary";
+import { EMAIL_SUMMARY_LIMITS, emailSummaryPeriodError, ptShortDate } from "@/lib/emailAiSummary";
 import { parseRecipients, invalidRecipients, splitQuoted } from "@/lib/processEmail";
 import { FOLDERS, composeBody, composeDefaults, composeSubject, updatedAgo } from "@/lib/mailbox";
 
@@ -497,7 +497,7 @@ function Composer({ mode, email, send, onClose }) {
     );
 }
 
-export default function Inbox({ auth, mailbox, emails, selected, filters, unread, send, aiEnabled = false, aiNotice = null, summaryPeriod = null }) {
+export default function Inbox({ auth, mailbox, emails, selected, filters, unread, send, aiEnabled = false, aiNotice = null, summaryPeriod = null, indexSince = null }) {
     const [composer, setComposer] = useState(null);
     const [now, setNow] = useState(() => Date.now());
 
@@ -534,7 +534,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
                         <ReconnectBanner mailbox={mailbox} />
                         <MailboxPanel mailbox={mailbox} now={now} />
 
-                        {aiEnabled && <MailboxSummary key={auth?.user?.id} period={summaryPeriod} userId={auth?.user?.id} notice={aiNotice} now={now} />}
+                        {aiEnabled && <MailboxSummary key={auth?.user?.id} period={summaryPeriod} userId={auth?.user?.id} notice={aiNotice} now={now} indexSince={indexSince} />}
 
                         {emails && (
                             <>
@@ -565,7 +565,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
     );
 }
 
-export function MailboxSummary({ period: currentPeriod, userId = null, notice = null, now = Date.now() }) {
+export function MailboxSummary({ period: currentPeriod, userId = null, notice = null, now = Date.now(), indexSince = null }) {
     const period = currentPeriod;
     useEffect(() => {
         if (!period?.snapshot || typeof window === "undefined") return;
@@ -602,6 +602,8 @@ export function MailboxSummary({ period: currentPeriod, userId = null, notice = 
     return <section className="mb-6 rounded-2xl bg-white p-4 shadow-sm sm:p-6" aria-label="Resumo da caixa de email">
         <h2 className="text-primary font-extrabold text-base sm:text-lg">Resumo da caixa de email</h2>
         {notice && <p className="mt-1 text-xs text-neutral-600">{notice}</p>}
+        {/* #787 review MED-4 — «a caixa inteira» is the synced index, with the caps that apply. */}
+        <p className="mt-1 text-xs text-neutral-600">{indexSince ? `Só entram os emails já sincronizados na plataforma (desde ${ptShortDate(indexSince)}).` : "Ainda não há emails sincronizados na plataforma."} Lê até {EMAIL_SUMMARY_LIMITS.perPeriod} emails por resumo; o texto de cada email é cortado a {EMAIL_SUMMARY_LIMITS.bodyChars} caracteres.</p>
         <div className="mt-4 grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-6">
             <div className="min-w-0 rounded-2xl border border-neutral-200 bg-neutral-50 p-3 sm:p-4">
                 <h3 className="text-sm font-bold text-primary">Desde a última visita</h3>

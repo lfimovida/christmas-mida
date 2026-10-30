@@ -152,6 +152,8 @@ class MailboxController extends Controller
             'send'     => self::sendState($mailbox),
             'aiEnabled' => ProcessEmailSummarizer::enabled(),
             'aiNotice' => EmailAiSummaryController::AI_NOTICE,
+            // #787 review MED-4 — the summaries read the synced index only: since when.
+            'indexSince' => ProcessEmailSummarizer::enabled() ? \App\Services\ProcessEmail\EmailAiSummarizer::indexedSince($user) : null,
             'summaryPeriod' => ProcessEmailSummarizer::enabled() || config('services.mida.email_context_enabled', false)
                 ? EmailAiSummaryController::visit((int) $user->id, $request->query('summary_visit'))
                 : null,

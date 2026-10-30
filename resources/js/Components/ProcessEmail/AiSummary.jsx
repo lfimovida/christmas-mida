@@ -3,7 +3,7 @@ import { usePage } from "@inertiajs/react";
 import { FaSpinner } from "react-icons/fa";
 import SecondaryButton from "@/Components/SecondaryButton";
 import PrimaryButton from "@/Components/PrimaryButton";
-import { EMAIL_SUMMARY_NOTICE, emailSummaryId, getEmailSummary, requestEmailSummary, staticSummaryError } from "@/lib/emailAiSummary";
+import { EMAIL_SUMMARY_NOTICE, emailSummaryId, getEmailSummary, ptShortDate, requestEmailSummary, staticSummaryError } from "@/lib/emailAiSummary";
 
 const ptDate = (value) => value ? new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(value)) : "";
 
@@ -109,6 +109,11 @@ function Summary({ payload, label = "Resumir com a MIDA", disabled = false, init
     const missing = Array.isArray(summary?.missing) ? summary.missing : [];
     const progress = summary?.status === "pending" && Number(summary?.coverage?.progress?.batches) > 1 ? summary.coverage.progress : null;
     const analyzedLabel = Number(coverage?.total) === 1 ? "email analisado" : "emails analisados";
+    // #787 review MED-4 — a whole-mailbox summary reads only the synced index: say since when.
+    const since = ptShortDate(summary?.indexed_since);
+    const countLabel = !coverage ? null
+        : since ? (Number(coverage.selected) < Number(coverage.total) ? `${coverage.selected} de ${coverage.total} emails sincronizados (desde ${since}) analisados` : `Resumo dos ${coverage.selected} emails sincronizados (desde ${since})`)
+        : Number(coverage.selected) < Number(coverage.total) ? `${coverage.selected} de ${coverage.total} ${analyzedLabel}` : `${coverage.selected} ${coverage.selected === 1 ? "email analisado" : "emails analisados"}`;
     const retry = !!error || summary?.status === "failed";
     const ActionButton = retry ? PrimaryButton : SecondaryButton;
     const action = <ActionButton type="button" onClick={start} disabled={disabled || pending} loading={pending} loadingLabel="A resumir…" disableHoverScale className="min-h-[32px] max-w-full text-xs whitespace-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">
@@ -125,7 +130,7 @@ function Summary({ payload, label = "Resumir com a MIDA", disabled = false, init
                 <p className="mt-2 whitespace-pre-wrap break-words text-neutral-800 [overflow-wrap:anywhere]">{summary.text}</p>
                 {summary.stale && <p className="mt-2 text-neutral-600">Há informação nova desde este resumo.</p>}
                 {coverage && <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-neutral-700">
-                    <span>{Number(coverage.selected) < Number(coverage.total) ? `${coverage.selected} de ${coverage.total} ${analyzedLabel}` : `${coverage.selected} ${coverage.selected === 1 ? "email analisado" : "emails analisados"}`}</span>
+                    <span>{countLabel}</span>
                     {unavailable > 0 && <span className="rounded-full bg-neutral-100 px-2 py-0.5 font-semibold text-neutral-800">{unavailable === 1 ? "1 email sem conteúdo disponível" : `${unavailable} emails sem conteúdo disponível`}</span>}
                     {coverage.partial && <span className="rounded-full bg-accent-light px-2 py-0.5 font-semibold text-neutral-800">Cobertura parcial</span>}
                 </div>}
