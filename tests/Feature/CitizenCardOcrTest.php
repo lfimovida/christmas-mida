@@ -740,7 +740,7 @@ class CitizenCardOcrTest extends TestCase
         $this->assertTrue($prop()['review'][$holder->id], 'empty name: button shown');
 
         config(['services.citizen_card.enabled' => false]);
-        $this->assertSame([], $prop()['review']);
+        $this->assertArrayNotHasKey('review', $prop(), 'reading off: the #691 prop, no map');
     }
 
     public function test_lf1556_an_extraction_that_matches_marks_the_titular_checked(): void
