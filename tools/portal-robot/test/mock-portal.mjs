@@ -50,6 +50,15 @@ export function defaultScenario() {
     };
 }
 
+/**
+ * The login fields at fixed positions (1280×800 viewport), so the streaming
+ * tests can click them with normalised coordinates like a person would.
+ */
+export const LOGIN_FIELDS = `<input id="username" name="username" autocomplete="off" style="position:absolute;left:100px;top:100px;width:300px;height:30px">
+  <input id="password" name="password" type="password" style="position:absolute;left:100px;top:160px;width:300px;height:30px">
+  <button id="submitBtn" style="position:absolute;left:100px;top:220px;width:120px;height:30px">Autenticar</button>`;
+export const LOGIN_POINTS = Object.freeze({ username: [250, 115], password: [250, 175], submit: [160, 235] });
+
 const html = (title, body, script = '') =>
     `<!doctype html><html lang="pt"><head><meta charset="utf-8"><title>${title}</title></head><body>${body}${script ? `<script>${script}</script>` : ''}</body></html>`;
 
@@ -91,12 +100,23 @@ export async function startMockPortal(initial = {}) {
                         'Autenticação',
                         `<div role="tablist"><a role="tab">CC / CMD</a><a role="tab">NIF</a></div>
                          <form name="loginCCForm"></form>
-                         <form name="loginForm" method="post" action="/v2/login"><input name="username"><input name="password" type="password"><button>Autenticar</button></form>`,
+                         <form name="loginForm" method="post" action="/v2/login">${LOGIN_FIELDS}</form>`,
                     ),
                 );
             }
+            // the HUMAN's login (fatia 2: typed through the stream). Records
+            // what reached the portal so a test can prove the keystrokes
+            // arrived — and that nothing on our side kept them.
+            if (u.pathname === '/v2/login' && req.method === 'POST') {
+                state.loginFormPosted = true;
+                const body = new URLSearchParams(await readBody(req));
+                state.humanLogins = [...(state.humanLogins || []), { portal: 'at', username: body.get('username'), password: body.get('password') }];
+                state.atLoggedIn = true;
+                return redirect(res, `${hosts.sitfiscal}/geral/dashboard`);
+            }
             if (u.pathname === '/logout') {
                 state.atLoggedOut = true;
+                state.atLoggedIn = false;
                 return redirect(res, `${hosts.www}/at/html/index.html`);
             }
             if (req.method !== 'GET') state.loginFormPosted = true;
@@ -166,6 +186,7 @@ export async function startMockPortal(initial = {}) {
         // ---- sitfiscal: the «Dados de Contacto» detour
         async sitfiscal(req, res, u) {
             if (!state.atLoggedIn) return toAtLogin(res, u.pathname);
+            if (u.pathname === '/geral/dashboard') return send(res, 200, html('Portal das Finanças', '<p>Bem-vindo</p>'));
             if (u.pathname === '/pessoal/contactos/dadosPessoais') {
                 return send(
                     res,
@@ -302,7 +323,21 @@ export async function startMockPortal(initial = {}) {
         async ss(req, res, u) {
             if (u.pathname === '/ptss/caslogout') {
                 state.ssLoggedOut = true;
+                state.ssLoggedIn = false;
                 return send(res, 200, html('Segurança Social', '<p>Sessão terminada</p>'));
+            }
+            if (u.pathname === '/sso/login' && req.method === 'POST') {
+                const body = new URLSearchParams(await readBody(req));
+                state.humanLogins = [...(state.humanLogins || []), { portal: 'ss', username: body.get('username'), password: body.get('password') }];
+                state.ssLoggedIn = true;
+                return redirect(res, '/ptss/pssd/home');
+            }
+            if (u.pathname === '/sso/login') {
+                return send(res, 200, html('Segurança Social Direta - Autenticação', `<form id="credentials" method="post" action="/sso/login">${LOGIN_FIELDS}</form>`));
+            }
+            if (u.pathname === '/ptss/pssd/home') {
+                if (!state.ssLoggedIn) return redirect(res, '/sso/login');
+                return send(res, 200, html('Segurança Social Direta', '<p>Visão integrada</p>'));
             }
             if (u.pathname === '/ptss/ascd/pesquisa-entidade' && req.method === 'POST') {
                 const body = new URLSearchParams(await readBody(req));

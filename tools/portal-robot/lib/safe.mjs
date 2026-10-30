@@ -23,7 +23,7 @@ export function safePath(url) {
  * cannot slip page content in by accident.
  */
 export function makeLogger(sink = (line) => process.stderr.write(line + '\n')) {
-    const ALLOWED = new Set(['doc', 'status', 'step', 'path', 'part', 'count', 'reason', 'rows', 'links', 'matches']);
+    const ALLOWED = new Set(['doc', 'status', 'step', 'path', 'part', 'count', 'reason', 'rows', 'links', 'matches', 'sid', 'phase']);
     return (event, fields = {}) => {
         const out = { t: new Date().toISOString(), event };
         for (const [k, v] of Object.entries(fields)) {
