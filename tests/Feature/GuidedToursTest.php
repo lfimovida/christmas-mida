@@ -236,19 +236,33 @@ class GuidedToursTest extends TestCase
         $this->fakeManualHit('processos-de-credito', 'processos-de-credito');
         $consultant = $this->userWithRole('Consultant');
 
+        // Desligado: a resposta é a de antes do LF-1553 (sem link nem oferta).
         $off = $this->manualTool($consultant);
-        $this->assertSame('/manual/processos-de-credito', $off['passages'][0]['url'], 'o link do artigo vem sempre');
-        $this->assertArrayNotHasKey('tour_url', $off['passages'][0], 'desligado: sem oferta de visita');
-        $this->assertStringNotContainsString('Quer que lhe mostre?', $off['note']);
+        $this->assertSame(['source', 'title', 'slug', 'relevance', 'text'], array_keys($off['passages'][0]));
+        $this->assertSame('Responda apenas com base nestes excertos e cite o artigo do manual (título). Se não bastarem, diga-o.', $off['note']);
 
         config(['guided_tours.enabled' => true]);
         $on = $this->manualTool($consultant);
+        $this->assertSame('/manual/processos-de-credito', $on['passages'][0]['url'], 'ligado: o link do artigo');
         $this->assertSame('/processos?visita=processos-de-credito', $on['passages'][0]['tour_url']);
         $this->assertStringContainsString('Quer que lhe mostre?', $on['note']);
 
         // A função que não abre /processos recebe o artigo, nunca a visita.
         $trainer = $this->userWithRole('Trainer');
         $this->assertArrayNotHasKey('tour_url', $this->manualTool($trainer)['passages'][0]);
+    }
+
+    public function test_the_3d_designer_gets_the_homepage_tour_and_its_progress_is_saved(): void
+    {
+        // Revisão do #793: a visita era oferecida, mas o «visto» dava 403 no
+        // RestrictVisualDesigner e a visita abria em cada visita.
+        config(['guided_tours.enabled' => true]);
+        $designer = $this->userWithRole(\App\Support\VisualDesignerAccess::ROLE);
+        $this->assertArrayHasKey('pagina-inicial', \App\Support\GuidedTours::available($designer));
+
+        $this->actingAs($designer)->postJson(route('guided-tours.progress', 'pagina-inicial'), ['status' => 'seen'])->assertOk();
+        $this->assertSame(['pagina-inicial' => ['version' => 1, 'status' => 'seen']],
+            \App\Support\GuidedTours::forUser($designer)['progress']);
     }
 
     public function test_mida_offers_search_user_manual_in_chat_to_every_active_role(): void

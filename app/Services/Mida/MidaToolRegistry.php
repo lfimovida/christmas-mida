@@ -1426,19 +1426,24 @@ class MidaToolRegistry
             ]);
         }
 
-        // LF-1553 — cada excerto leva o link do artigo e, quando o artigo tem
-        // uma visita guiada que esta pessoa pode receber (GUIDED_TOURS_ENABLED,
-        // e a página da visita abre para a função dela), o link da visita.
+        // LF-1553 — com GUIDED_TOURS_ENABLED, cada excerto leva o link do
+        // artigo e, quando o artigo tem uma visita guiada que esta pessoa pode
+        // receber (a página da visita abre para a função dela), o link da
+        // visita. Com o flag desligado a resposta fica exatamente como antes.
+        $guided = GuidedTours::enabled();
         $offersTour = false;
-        $passages = array_map(function ($r) use ($user, &$offersTour) {
+        $passages = array_map(function ($r) use ($user, $guided, &$offersTour) {
             $passage = [
                 'source' => $r['citation'],
                 'title' => $r['title'],
                 'slug' => $r['slug'],
-                'url' => route('manual.show', $r['slug'], false),
                 'relevance' => round($r['score'], 3),
                 'text' => $r['content'],
             ];
+            if (! $guided) {
+                return $passage;
+            }
+            $passage['url'] = route('manual.show', $r['slug'], false);
             $tour = GuidedTours::forArticle($user, $r['seed_slug'] ?? null, $r['slug']);
             if ($tour !== null) {
                 $passage['tour_url'] = $tour['url'];
@@ -1448,7 +1453,9 @@ class MidaToolRegistry
             return $passage;
         }, $results);
 
-        $note = 'Responda apenas com base nestes excertos e cite o artigo do manual (título), com o link do artigo em Markdown: [título](url). Se não bastarem, diga-o.';
+        $note = $guided
+            ? 'Responda apenas com base nestes excertos e cite o artigo do manual (título), com o link do artigo em Markdown: [título](url). Se não bastarem, diga-o.'
+            : 'Responda apenas com base nestes excertos e cite o artigo do manual (título). Se não bastarem, diga-o.';
         if ($offersTour) {
             $note .= ' Se o excerto em que se baseou tiver tour_url, termine com a pergunta «Quer que lhe mostre?» seguida do link [Ver visita guiada](tour_url), tal como vem. Nunca invente um tour_url.';
         }
