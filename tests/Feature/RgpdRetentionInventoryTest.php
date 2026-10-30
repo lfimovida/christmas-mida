@@ -665,6 +665,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'commission_types' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'family_relationships' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'feature_visits' => 'telemetria de utilização por colaborador',
+        // LF-1553 — a chave da visita guiada (da config) e visto/saltado; sem titular.
+        'guided_tour_progress' => 'progresso do colaborador nas visitas guiadas (chave da config e estado)',
         'full_life_proposals' => self::SEGUROS,
         'funding_required_documents' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'genders' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
