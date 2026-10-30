@@ -126,7 +126,9 @@ class CapabilitiesSeeder extends Seeder
         'processos.atribuir' => ['CreditManager', 'CEO', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'JuniorDistrictDirector', 'TeamDirector'],
         'processos.apagar' => ['CEO', 'CreditManager'],
         'processos.mudar_gestora' => ['CreditManager', 'CEO', 'JuniorDistrictDirector'],
-        'processos.mudar_parceiro' => ['CreditManager', 'CEO', 'CreditTeamManager', 'Consultant'],
+        // LF-1124: a rota admite todos os papéis dos processos (ProcessManagementAccess::ROLES);
+        // é canAssignBusinessPartner (dono/consultor/equipa de crédito) que decide no controlador.
+        'processos.mudar_parceiro' => ['CreditManager', 'CreditTeamManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator', 'OperationsDirector', 'FinancialDirector', 'Trainee'],
         // = DevReminderDebugController::ALLOWED_ROLES
         'processos.debug_lembretes' => ['CreditManager', 'CreditTeamManager', 'CEO'],
         // ReviewProposalsAccess::ROLES (mais a flag can_access_insurance do utilizador)
