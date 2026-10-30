@@ -243,7 +243,10 @@ test('turn-taking: an STT partial (someone mid-sentence) also holds her', async 
     m.onPartial({ text: 'eu acho que', offsetSec: 0, durationSec: 0.4 });
     const t0 = Date.now();
     await m.enqueueSpeak('Olá a todos.');
-    assert.ok(player.log.find((x) => x.type === 'speak').at - t0 >= config.turn.pauseMs - 5);
+    // The partial hold (120 ms here) is longer than the pause (20 ms): only the hold explains this wait.
+    assert.ok(config.turn.partialHoldMs > config.turn.pauseMs * 3);
+    const waited = player.log.find((x) => x.type === 'speak').at - t0;
+    assert.ok(waited >= config.turn.partialHoldMs - 5, `waited ${waited} ms`);
 });
 
 test('an interruption window that passed: the next phrase is ordinary conversation', async () => {
