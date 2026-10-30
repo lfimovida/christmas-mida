@@ -46,6 +46,12 @@ class House extends Model
         return $this->hasMany(HouseImage::class)->orderBy('order');
     }
     
+    /** LF-1554 — visitas virtuais, pela ordem que o consultor escolheu. */
+    public function virtualTours()
+    {
+        return $this->hasMany(HouseVirtualTour::class)->orderBy('order')->orderBy('id');
+    }
+
     public function leads()
     {
         return $this->hasMany(RealEstateLead::class);

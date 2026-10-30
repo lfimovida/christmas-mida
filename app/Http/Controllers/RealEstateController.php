@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\House;
+use App\Models\HouseVirtualTour;
 use App\Models\RealEstateSetting;
 use App\Models\RealEstateStatistic;
+use App\Support\Features;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 
@@ -189,6 +191,44 @@ class RealEstateController extends Controller
     }
 
     /**
+     * As visitas virtuais que a página pública mostra (LF-1554): publicadas,
+     * pela ordem, e só as que têm o que mostrar — um panorama sem divisões fica
+     * de fora, e um link externo só sai se o domínio continuar na lista
+     * (HouseVirtualTour::EXTERNAL_HOSTS), lida outra vez aqui e não só ao
+     * gravar: tirar um domínio da lista tira-o também das casas que já o têm.
+     * O 3D (LF-1555) nunca sai daqui.
+     */
+    private function publicVirtualTours(House $house): array
+    {
+        if (! Features::virtualTours()) {
+            return [];
+        }
+
+        return $house->virtualTours()
+            ->where('is_published', true)
+            ->with('scenes')
+            ->get()
+            ->filter(fn (HouseVirtualTour $tour) => $tour->hasContent())
+            ->map(fn (HouseVirtualTour $tour) => [
+                'id' => $tour->id,
+                'name' => $tour->name,
+                'type' => $tour->type,
+                'cover_url' => $tour->coverUrl(),
+                'external_url' => $tour->type === HouseVirtualTour::TYPE_EXTERNAL ? $tour->external_url : null,
+                'scenes' => $tour->type === HouseVirtualTour::TYPE_PANORAMA
+                    ? $tour->scenes->map(fn ($scene) => [
+                        'id' => $scene->id,
+                        'name' => $scene->name,
+                        'url' => $scene->url('viewer'),
+                        'thumb_url' => $scene->url('thumb'),
+                    ])->values()->all()
+                    : [],
+            ])
+            ->values()
+            ->all();
+    }
+
+    /**
      * Format house data for frontend
      */
     private function formatHouse($house, $fullDetails = false)
@@ -273,6 +313,8 @@ class RealEstateController extends Controller
                 ],
                 'agent_id' => $house->agent_id,
                 'agent_phone' => $agentPhone,
+                // LF-1554 — só com a flag ligada; só as publicadas, pela ordem.
+                'virtual_tours' => $this->publicVirtualTours($house),
                 'public_documents' => $house->documents->map(function ($document) {
                     return [
                         'id' => $document->id,

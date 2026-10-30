@@ -101,6 +101,16 @@ Route::get('/fotografias-imovel/{id}', [\App\Http\Controllers\HouseImageControll
     ->whereNumber('id')
     ->name('house-images.show');
 
+// Visitas virtuais dos imoveis (LF-1554): a regra das fotografias acima, e ao
+// publico so as visitas publicadas. Autorizacao no controlador; recusa 404.
+Route::get('/visitas-virtuais/divisoes/{id}/{variant}', [\App\Http\Controllers\HouseVirtualTourMediaController::class, 'scene'])
+    ->whereNumber('id')
+    ->whereIn('variant', ['viewer', 'thumb'])
+    ->name('house-virtual-tours.scene');
+Route::get('/visitas-virtuais/{id}/capa', [\App\Http\Controllers\HouseVirtualTourMediaController::class, 'cover'])
+    ->whereNumber('id')
+    ->name('house-virtual-tours.cover');
+
 Route::get('/financiamento', [FinanciamentoController::class, 'show'])->name('financiamento');
 
 Route::post('/financiamento', [FinanciamentoController::class, 'store'])->middleware('throttle:public-forms')->name('financiamento.store');
@@ -1143,6 +1153,16 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/marketing/texto/mida', [\App\Http\Controllers\RealEstateProcessController::class, 'generateMarketingText'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('generate-marketing-text');
         Route::post('/{id}/marketing/material', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadMarketingMaterial'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-marketing-material');
         Route::delete('/{id}/marketing/material/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteMarketingMaterial'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('delete-marketing-material');
+        // LF-1554 — visitas virtuais 360° (secção do cartão de Marketing).
+        Route::post('/{id}/marketing/visitas', [\App\Http\Controllers\RealEstateProcessController::class, 'storeVirtualTour'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('store-virtual-tour');
+        Route::patch('/{id}/marketing/visitas/ordem', [\App\Http\Controllers\RealEstateProcessController::class, 'reorderVirtualTours'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('reorder-virtual-tours');
+        Route::post('/{id}/marketing/visitas/{tourId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateVirtualTour'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->name('update-virtual-tour');
+        Route::patch('/{id}/marketing/visitas/{tourId}/publicacao', [\App\Http\Controllers\RealEstateProcessController::class, 'publishVirtualTour'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->name('publish-virtual-tour');
+        Route::delete('/{id}/marketing/visitas/{tourId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteVirtualTour'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->name('delete-virtual-tour');
+        Route::post('/{id}/marketing/visitas/{tourId}/divisoes', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadVirtualTourScenes'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->name('upload-virtual-tour-scenes');
+        Route::patch('/{id}/marketing/visitas/{tourId}/divisoes/ordem', [\App\Http\Controllers\RealEstateProcessController::class, 'reorderVirtualTourScenes'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->name('reorder-virtual-tour-scenes');
+        Route::patch('/{id}/marketing/visitas/{tourId}/divisoes/{sceneId}', [\App\Http\Controllers\RealEstateProcessController::class, 'renameVirtualTourScene'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->whereNumber('sceneId')->name('rename-virtual-tour-scene');
+        Route::delete('/{id}/marketing/visitas/{tourId}/divisoes/{sceneId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteVirtualTourScene'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->whereNumber('sceneId')->name('delete-virtual-tour-scene');
         Route::patch('/{id}/avanco-automatico', [\App\Http\Controllers\RealEstateProcessController::class, 'updateAutoAdvance'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('update-auto-advance');
 
         // LF-100243 — suspend / resume the public advertisement without changing the stage.

@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Document;
 use App\Models\House;
 use App\Models\HouseImage;
+use App\Models\HouseVirtualTour;
+use App\Models\HouseVirtualTourScene;
 use App\Models\Lead;
 use App\Models\PropertyRequiredDocument;
 use App\Models\RealEstateCampaign;
@@ -24,12 +26,14 @@ use App\Models\RealEstateRgpdConsent;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\DocumentStorageService;
+use App\Services\HouseVirtualTourImages;
 use App\Services\RealEstateCpcvClauseWriter;
 use App\Services\RealEstateCreditHandoff;
 use App\Services\RealEstateListingTextWriter;
 use App\Services\RealEstateOfferRegister;
 use App\Services\RealEstateOwnerReminderService;
 use App\Services\RealEstateStageAutoAdvance;
+use App\Support\Features;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -2186,6 +2190,9 @@ class RealEstateProcessController extends Controller
             // mesma pergunta que o site e a rota das fotografias fazem, para a
             // frase do cartão não poder discordar delas.
             'publicly_visible' => (bool) $house?->isPubliclyAdvertised(),
+            // LF-1554 — null com a flag desligada (a secção não aparece).
+            'virtual_tours' => $this->virtualToursPayload($house),
+            'virtual_tour_hosts' => HouseVirtualTour::EXTERNAL_HOSTS,
         ];
     }
 
@@ -2403,6 +2410,389 @@ class RealEstateProcessController extends Controller
         }
 
         return redirect()->back()->with('success', 'Material removido.');
+    }
+
+    // ============================================ visitas virtuais (LF-1554)
+    //
+    // A secção «Visitas virtuais» do cartão de Marketing. Mesmas regras das
+    // fotografias do anúncio, neste mesmo cartão: quem edita o marketing do
+    // processo (canEdit 'marketing'), só depois do portão RGPD + contrato
+    // (assertMarketingUnlocked), e tirar do ar — ocultar ou apagar — nunca é
+    // travado. Como as fotografias, aplicam-se logo, também numa casa no ar:
+    // a aprovação da Gestão de Imóveis (pending_changes) cobre os campos de
+    // texto da casa e não os ficheiros do anúncio (LF-100365, opção A por
+    // decidir). Atrás da flag REAL_ESTATE_VIRTUAL_TOURS_ENABLED (404 sem ela).
+
+    private function virtualToursPayload(?House $house): ?array
+    {
+        if (! Features::virtualTours()) {
+            return null;
+        }
+
+        if (! $house) {
+            return [];
+        }
+
+        return $house->virtualTours()->with('scenes')->get()->map(fn (HouseVirtualTour $tour) => [
+            'id' => $tour->id,
+            'name' => $tour->name,
+            'type' => $tour->type,
+            'type_label' => HouseVirtualTour::TYPE_LABELS[$tour->type] ?? $tour->type,
+            'external_url' => $tour->external_url,
+            'is_published' => $tour->is_published,
+            'has_content' => $tour->hasContent(),
+            'has_cover' => (bool) $tour->cover_path,
+            'cover_url' => $tour->coverUrl(),
+            'scenes' => $tour->scenes->map(fn (HouseVirtualTourScene $scene) => [
+                'id' => $scene->id,
+                'name' => $scene->name,
+                'thumb_url' => $scene->url('thumb'),
+                'viewer_url' => $scene->url('viewer'),
+            ])->values(),
+        ])->values()->all();
+    }
+
+    /** A casa do processo, para quem edita o marketing. */
+    private function virtualTourHouse(RealEstateProcess $process, bool $mayEdit): House
+    {
+        $house = $process->resolvedHouse();
+
+        if (! $mayEdit || ! $house) {
+            abort(403, 'Não tem permissão para gerir as visitas virtuais deste imóvel.');
+        }
+
+        return $house;
+    }
+
+    private function findVirtualTour(House $house, $tourId): HouseVirtualTour
+    {
+        return HouseVirtualTour::where('house_id', $house->id)->whereKey($tourId)->firstOrFail();
+    }
+
+    private static function virtualTourMessages(): array
+    {
+        return [
+            'name.required' => 'Indique o nome da visita.',
+            'name.max' => 'O nome não pode exceder 120 caracteres.',
+            'type.required' => 'Escolha o tipo da visita.',
+            'type.in' => 'Tipo de visita desconhecido.',
+            'external_url.required_if' => 'Indique o link da visita.',
+            'cover.image' => 'A capa tem de ser uma imagem (JPG, PNG ou WEBP).',
+            'cover.mimes' => 'A capa tem de ser uma imagem (JPG, PNG ou WEBP).',
+            'cover.max' => 'A capa não pode exceder 16MB.',
+        ];
+    }
+
+    private function assertAllowedExternalUrl(?string $url): void
+    {
+        if (! HouseVirtualTour::isAllowedExternalUrl($url)) {
+            throw ValidationException::withMessages([
+                'external_url' => 'O link tem de começar por https:// e ser de um destes serviços: '
+                    . implode(', ', HouseVirtualTour::EXTERNAL_HOSTS) . '.',
+            ]);
+        }
+    }
+
+    public function storeVirtualTour(Request $request, $id, HouseVirtualTourImages $images)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $this->assertMarketingUnlocked($process);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:120',
+            'type' => 'required|in:' . implode(',', array_keys(HouseVirtualTour::TYPE_LABELS)),
+            'external_url' => 'required_if:type,' . HouseVirtualTour::TYPE_EXTERNAL . '|nullable|string|max:500',
+            'cover' => 'nullable|image|mimes:' . self::HOUSE_IMAGE_MIMES . '|max:' . HouseVirtualTourImages::COVER_MAX_KB,
+        ], self::virtualTourMessages());
+
+        if (! in_array($validated['type'], HouseVirtualTour::ACCEPTED_TYPES, true)) {
+            throw ValidationException::withMessages([
+                'type' => 'As visitas em modelo 3D ainda não estão disponíveis.',
+            ]);
+        }
+
+        $external = $validated['type'] === HouseVirtualTour::TYPE_EXTERNAL;
+        if ($external) {
+            $this->assertAllowedExternalUrl($validated['external_url'] ?? null);
+        }
+
+        $tour = HouseVirtualTour::create([
+            'house_id' => $house->id,
+            'name' => trim($validated['name']),
+            'type' => $validated['type'],
+            'external_url' => $external ? $validated['external_url'] : null,
+            'disk' => HouseImage::DISK,
+            // Nasce oculta: publica-se depois de a rever.
+            'is_published' => false,
+            'order' => (int) ($house->virtualTours()->max('order') ?? -1) + 1,
+            'created_by' => Auth::id(),
+        ]);
+
+        if ($request->hasFile('cover')) {
+            $tour->update(['cover_path' => $images->storeCover($tour, $request->file('cover'))]);
+        }
+
+        return redirect()->back()->with('success', 'Visita virtual criada. Fica oculta até a publicar.');
+    }
+
+    public function updateVirtualTour(Request $request, $id, $tourId, HouseVirtualTourImages $images)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $tour = $this->findVirtualTour($house, $tourId);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:120',
+            'external_url' => 'nullable|string|max:500',
+            'cover' => 'nullable|image|mimes:' . self::HOUSE_IMAGE_MIMES . '|max:' . HouseVirtualTourImages::COVER_MAX_KB,
+            'remove_cover' => 'nullable|boolean',
+        ], self::virtualTourMessages());
+
+        $isExternal = $tour->type === HouseVirtualTour::TYPE_EXTERNAL;
+
+        // Tirar a capa é tirar do ar: nunca travado. O resto é escrever.
+        $writes = $request->hasFile('cover')
+            || trim($validated['name']) !== $tour->name
+            || ($isExternal && ($validated['external_url'] ?? null) !== $tour->external_url);
+        if ($writes) {
+            $this->assertMarketingUnlocked($process);
+        }
+
+        $updates = ['name' => trim($validated['name'])];
+
+        if ($isExternal) {
+            $this->assertAllowedExternalUrl($validated['external_url'] ?? null);
+            $updates['external_url'] = $validated['external_url'];
+        }
+
+        $oldCover = $tour->cover_path;
+
+        if ($request->hasFile('cover')) {
+            $updates['cover_path'] = $images->storeCover($tour, $request->file('cover'));
+        } elseif ($request->boolean('remove_cover')) {
+            $updates['cover_path'] = null;
+        }
+
+        $tour->update($updates);
+
+        if ($oldCover && array_key_exists('cover_path', $updates) && ! HouseVirtualTour::deleteFile($tour->disk, $oldCover)) {
+            return redirect()->back()->with('warning', 'Visita guardada, mas a capa anterior não foi apagada do disco; ficou registado para a equipa técnica.');
+        }
+
+        return redirect()->back()->with('success', 'Visita virtual guardada.');
+    }
+
+    public function publishVirtualTour(Request $request, $id, $tourId)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $tour = $this->findVirtualTour($house, $tourId);
+
+        $validated = $request->validate(['is_published' => 'required|boolean']);
+        $publish = (bool) $validated['is_published'];
+
+        // Ocultar nunca é travado; publicar é pôr no anúncio.
+        if ($publish) {
+            $this->assertMarketingUnlocked($process);
+
+            if (! $tour->hasContent()) {
+                throw ValidationException::withMessages([
+                    'is_published' => $tour->type === HouseVirtualTour::TYPE_PANORAMA
+                        ? 'Carregue pelo menos uma imagem 360° antes de publicar a visita.'
+                        : 'O link desta visita não é de um serviço aceite; corrija-o antes de publicar.',
+                ]);
+            }
+        }
+
+        $tour->update(['is_published' => $publish]);
+
+        return redirect()->back()->with('success', $publish
+            ? ($house->isPubliclyAdvertised()
+                ? 'Visita publicada: já está visível na página pública do imóvel.'
+                : 'Visita publicada: fica visível quando o imóvel for anunciado.')
+            : 'Visita ocultada da página pública.');
+    }
+
+    public function deleteVirtualTour(Request $request, $id, $tourId)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $tour = $this->findVirtualTour($house, $tourId);
+
+        $left = $tour->deleteWithFiles();
+
+        return $left
+            ? redirect()->back()->with('warning', 'Visita removida, mas ' . count($left) . ' ficheiro(s) não foram apagados do disco; ficou registado para a equipa técnica.')
+            : redirect()->back()->with('success', 'Visita virtual removida.');
+    }
+
+    public function reorderVirtualTours(Request $request, $id)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $this->assertMarketingUnlocked($process);
+
+        $validated = $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer',
+        ]);
+
+        $this->applyOrder(
+            $house->virtualTours()->pluck('id')->all(),
+            $validated['ids'],
+            fn (int $itemId) => HouseVirtualTour::where('house_id', $house->id)->whereKey($itemId)
+        );
+
+        return redirect()->back()->with('success', 'Ordem das visitas guardada.');
+    }
+
+    public function uploadVirtualTourScenes(Request $request, $id, $tourId, HouseVirtualTourImages $images)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $this->assertMarketingUnlocked($process);
+        $tour = $this->findVirtualTour($house, $tourId);
+
+        if ($tour->type !== HouseVirtualTour::TYPE_PANORAMA) {
+            throw ValidationException::withMessages(['panoramas' => 'Só as visitas de panorama 360° têm imagens.']);
+        }
+
+        $request->validate([
+            'panoramas' => 'required|array|min:1|max:10',
+            'panoramas.*' => 'file|mimes:jpg,jpeg|max:' . HouseVirtualTourImages::SCENE_MAX_KB,
+            'names' => 'nullable|array',
+            'names.*' => 'nullable|string|max:120',
+        ], [
+            'panoramas.required' => 'Escolha pelo menos uma imagem 360°.',
+            'panoramas.max' => 'Carregue no máximo 10 imagens de cada vez.',
+            'panoramas.*.mimes' => 'A imagem 360° tem de ser um ficheiro JPG.',
+            'panoramas.*.max' => 'Cada imagem 360° não pode exceder 40MB.',
+            'names.*.max' => 'O nome da divisão não pode exceder 120 caracteres.',
+        ]);
+
+        // Todas validadas antes de guardar a primeira: um lote com uma imagem
+        // fora do rácio não fica meio carregado.
+        $files = $request->file('panoramas');
+        $problems = [];
+        foreach ($files as $index => $file) {
+            if ($problem = $images->panoramaProblem($file)) {
+                $problems['panoramas.' . $index] = $file->getClientOriginalName() . ': ' . $problem;
+            }
+        }
+        if ($problems) {
+            throw ValidationException::withMessages($problems);
+        }
+
+        $names = $request->input('names', []);
+        $order = (int) ($tour->scenes()->max('order') ?? -1);
+        $count = $tour->scenes()->count();
+
+        foreach ($files as $index => $file) {
+            $name = trim((string) ($names[$index] ?? ''));
+            $position = ++$count;
+            $images->storeScene($tour, $file, $name !== '' ? $name : 'Divisão ' . $position, ++$order);
+        }
+
+        // A capa por omissão é a primeira divisão: o `v=` do URL muda com isto.
+        $tour->touch();
+
+        return redirect()->back()->with('success', count($files) === 1 ? 'Imagem 360° adicionada.' : 'Imagens 360° adicionadas.');
+    }
+
+    public function renameVirtualTourScene(Request $request, $id, $tourId, $sceneId)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $this->assertMarketingUnlocked($process);
+        $scene = $this->findVirtualTour($house, $tourId)->scenes()->whereKey($sceneId)->firstOrFail();
+
+        $validated = $request->validate(['name' => 'required|string|max:120'], [
+            'name.required' => 'Indique o nome da divisão.',
+            'name.max' => 'O nome da divisão não pode exceder 120 caracteres.',
+        ]);
+
+        $scene->update(['name' => trim($validated['name'])]);
+
+        return redirect()->back()->with('success', 'Divisão guardada.');
+    }
+
+    public function deleteVirtualTourScene(Request $request, $id, $tourId, $sceneId)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $scene = $this->findVirtualTour($house, $tourId)->scenes()->whereKey($sceneId)->firstOrFail();
+
+        $left = $scene->deleteWithFiles();
+
+        return $left
+            ? redirect()->back()->with('warning', 'Divisão removida, mas os ficheiros não foram apagados do disco; ficou registado para a equipa técnica.')
+            : redirect()->back()->with('success', 'Divisão removida.');
+    }
+
+    public function reorderVirtualTourScenes(Request $request, $id, $tourId)
+    {
+        abort_unless(Features::virtualTours(), 404);
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        $house = $this->virtualTourHouse($process, $this->canEdit($process, 'marketing'));
+        $this->assertMarketingUnlocked($process);
+        $tour = $this->findVirtualTour($house, $tourId);
+
+        $validated = $request->validate([
+            'ids' => 'required|array|min:1',
+            'ids.*' => 'integer',
+        ]);
+
+        $this->applyOrder(
+            $tour->scenes()->pluck('id')->all(),
+            $validated['ids'],
+            fn (int $itemId) => HouseVirtualTourScene::where('house_virtual_tour_id', $tour->id)->whereKey($itemId)
+        );
+
+        return redirect()->back()->with('success', 'Ordem das divisões guardada.');
+    }
+
+    /**
+     * Grava a ordem pedida. Tem de ser exactamente o conjunto que existe: um id
+     * de outra casa, ou uma lista desactualizada (alguém removeu entretanto),
+     * é recusado em vez de deixar ordens repetidas.
+     */
+    private function applyOrder(array $existing, array $requested, \Closure $row): void
+    {
+        $requested = array_map('intval', $requested);
+        $sortedExisting = array_map('intval', $existing);
+        $sortedRequested = $requested;
+        sort($sortedExisting);
+        sort($sortedRequested);
+
+        if ($sortedExisting !== $sortedRequested) {
+            throw ValidationException::withMessages([
+                'ids' => 'A lista mudou entretanto. Recarregue a página e tente outra vez.',
+            ]);
+        }
+
+        DB::transaction(function () use ($requested, $row) {
+            foreach ($requested as $position => $itemId) {
+                $row($itemId)->update(['order' => $position]);
+            }
+        });
     }
 
     // ============================================ anúncio do imóvel (LF-100243)

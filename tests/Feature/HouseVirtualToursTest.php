@@ -1,0 +1,474 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\HouseImage;
+use App\Models\HouseVirtualTour;
+use App\Models\HouseVirtualTourScene;
+use App\Models\RealEstateProcess;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Tests\Concerns\MakesRealEstateProcesses;
+use Tests\TestCase;
+
+/**
+ * Visitas virtuais 360° de um imóvel — LF-1554.
+ *
+ * CRUD, ordem, publicada/oculta, a página pública só com as publicadas, a
+ * lista de domínios dos links externos, o rácio 2:1, as permissões (as das
+ * fotografias do anúncio) e a flag.
+ */
+class HouseVirtualToursTest extends TestCase
+{
+    use RefreshDatabase;
+    use MakesRealEstateProcesses;
+
+    private User $consultant;
+
+    private RealEstateProcess $process;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seedRealEstateWorld();
+        Storage::fake(HouseImage::DISK);
+        config(['features.virtual_tours' => true]);
+
+        $this->consultant = $this->userWithRole('Consultant');
+        $this->process = $this->makeProcess($this->consultant, ['stage' => 'Marketing do Imóvel']);
+        $this->signRgpd($this->process);
+        $this->registerContract($this->process);
+    }
+
+    private function panorama(string $name = 'sala.jpg', int $width = 1024, int $height = 512): UploadedFile
+    {
+        return UploadedFile::fake()->image($name, $width, $height);
+    }
+
+    private function createTour(array $data = [], ?RealEstateProcess $process = null): HouseVirtualTour
+    {
+        $process ??= $this->process;
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.store-virtual-tour', ['id' => $process->id]),
+            $data + ['name' => 'Rés-do-chão', 'type' => 'panorama']
+        )->assertSessionHasNoErrors();
+
+        return HouseVirtualTour::where('house_id', $process->house_id)->latest('id')->firstOrFail();
+    }
+
+    private function uploadScenes(HouseVirtualTour $tour, array $files, array $names = [], ?RealEstateProcess $process = null)
+    {
+        return $this->actingAs($this->consultant)->post(
+            route('real-estate.process.upload-virtual-tour-scenes', ['id' => ($process ?? $this->process)->id, 'tourId' => $tour->id]),
+            ['panoramas' => $files, 'names' => $names]
+        );
+    }
+
+    private function publish(HouseVirtualTour $tour, bool $published = true, ?RealEstateProcess $process = null)
+    {
+        return $this->actingAs($this->consultant)->patch(
+            route('real-estate.process.publish-virtual-tour', ['id' => ($process ?? $this->process)->id, 'tourId' => $tour->id]),
+            ['is_published' => $published]
+        );
+    }
+
+    // ------------------------------------------------------------- CRUD
+
+    public function test_a_panorama_tour_is_created_hidden_and_gets_rooms_with_derived_sizes(): void
+    {
+        $tour = $this->createTour();
+
+        $this->assertSame('panorama', $tour->type);
+        $this->assertFalse($tour->is_published);
+
+        $this->uploadScenes($tour, [$this->panorama('sala.jpg', 4400, 2200), $this->panorama('cozinha.jpg')], ['Sala', ''])
+            ->assertSessionHasNoErrors();
+
+        $scenes = $tour->scenes()->get();
+        $this->assertSame(['Sala', 'Divisão 2'], $scenes->pluck('name')->all());
+
+        $disk = Storage::disk(HouseImage::DISK);
+        foreach ($scenes as $scene) {
+            $this->assertTrue($disk->exists($scene->viewer_path));
+            $this->assertTrue($disk->exists($scene->thumb_path));
+        }
+
+        // O visualizador nunca passa dos 4096 px; a miniatura tem 640.
+        [$vw, $vh] = getimagesizefromstring($disk->get($scenes[0]->viewer_path));
+        $this->assertSame([4096, 2048], [$vw, $vh]);
+        [$tw, $th] = getimagesizefromstring($disk->get($scenes[0]->thumb_path));
+        $this->assertSame([640, 320], [$tw, $th]);
+        // Uma imagem já pequena não é ampliada.
+        [$small] = getimagesizefromstring($disk->get($scenes[1]->viewer_path));
+        $this->assertSame(1024, $small);
+    }
+
+    public function test_tour_and_room_can_be_renamed_and_removed_with_their_files(): void
+    {
+        $tour = $this->createTour();
+        $this->uploadScenes($tour, [$this->panorama(), $this->panorama('quarto.jpg')])->assertSessionHasNoErrors();
+        [$first, $second] = $tour->scenes()->get()->all();
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.update-virtual-tour', ['id' => $this->process->id, 'tourId' => $tour->id]),
+            ['name' => 'Piso 1']
+        )->assertSessionHasNoErrors();
+        $this->assertSame('Piso 1', $tour->fresh()->name);
+
+        $this->actingAs($this->consultant)->patch(
+            route('real-estate.process.rename-virtual-tour-scene', ['id' => $this->process->id, 'tourId' => $tour->id, 'sceneId' => $first->id]),
+            ['name' => 'Suite']
+        )->assertSessionHasNoErrors();
+        $this->assertSame('Suite', $first->fresh()->name);
+
+        $disk = Storage::disk(HouseImage::DISK);
+
+        $this->actingAs($this->consultant)->delete(
+            route('real-estate.process.delete-virtual-tour-scene', ['id' => $this->process->id, 'tourId' => $tour->id, 'sceneId' => $first->id])
+        )->assertSessionHasNoErrors();
+        $this->assertNull($first->fresh());
+        $this->assertFalse($disk->exists($first->viewer_path));
+        $this->assertFalse($disk->exists($first->thumb_path));
+
+        $this->actingAs($this->consultant)->delete(
+            route('real-estate.process.delete-virtual-tour', ['id' => $this->process->id, 'tourId' => $tour->id])
+        )->assertSessionHasNoErrors();
+        $this->assertNull($tour->fresh());
+        $this->assertSame(0, HouseVirtualTourScene::count());
+        $this->assertFalse($disk->exists($second->viewer_path));
+    }
+
+    public function test_a_failed_disk_delete_is_reported_and_the_tour_still_goes(): void
+    {
+        $tour = $this->createTour();
+        $this->uploadScenes($tour, [$this->panorama()])->assertSessionHasNoErrors();
+
+        // Um disco que diz «apaguei» sem apagar — o `delete()` devolve false
+        // em vez de levantar excepção, e isso não pode passar em silêncio.
+        $fake = Storage::disk(HouseImage::DISK);
+        $stubborn = \Mockery::mock($fake)->makePartial();
+        $stubborn->shouldReceive('delete')->andReturn(false);
+        Storage::set(HouseImage::DISK, $stubborn);
+
+        $this->actingAs($this->consultant)->delete(
+            route('real-estate.process.delete-virtual-tour', ['id' => $this->process->id, 'tourId' => $tour->id])
+        )->assertSessionHas('warning');
+
+        $this->assertNull($tour->fresh());
+    }
+
+    public function test_the_cover_image_is_stored_and_can_be_removed(): void
+    {
+        $tour = $this->createTour(['cover' => UploadedFile::fake()->image('capa.png', 800, 600)]);
+        $this->assertNotNull($tour->cover_path);
+        $this->assertTrue(Storage::disk(HouseImage::DISK)->exists($tour->cover_path));
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.update-virtual-tour', ['id' => $this->process->id, 'tourId' => $tour->id]),
+            ['name' => $tour->name, 'remove_cover' => true]
+        )->assertSessionHasNoErrors();
+
+        $this->assertNull($tour->fresh()->cover_path);
+        $this->assertFalse(Storage::disk(HouseImage::DISK)->exists($tour->cover_path));
+    }
+
+    // ------------------------------------------------------------ ordem
+
+    public function test_tours_follow_the_dragged_order(): void
+    {
+        $a = $this->createTour(['name' => 'A']);
+        $b = $this->createTour(['name' => 'B']);
+        $c = $this->createTour(['name' => 'C']);
+
+        $this->assertSame(['A', 'B', 'C'], $this->process->house->virtualTours()->pluck('name')->all());
+
+        $this->actingAs($this->consultant)->patch(
+            route('real-estate.process.reorder-virtual-tours', ['id' => $this->process->id]),
+            ['ids' => [$c->id, $a->id, $b->id]]
+        )->assertSessionHasNoErrors();
+
+        $this->assertSame(['C', 'A', 'B'], $this->process->house->virtualTours()->pluck('name')->all());
+    }
+
+    public function test_an_order_with_a_foreign_or_missing_id_is_refused(): void
+    {
+        $a = $this->createTour(['name' => 'A']);
+        $b = $this->createTour(['name' => 'B']);
+
+        $other = $this->makeProcess($this->consultant, ['stage' => 'Marketing do Imóvel']);
+        $alien = HouseVirtualTour::create(['house_id' => $other->house_id, 'name' => 'X', 'type' => 'panorama', 'order' => 0]);
+
+        $route = route('real-estate.process.reorder-virtual-tours', ['id' => $this->process->id]);
+
+        $this->actingAs($this->consultant)->patch($route, ['ids' => [$b->id, $alien->id]])->assertSessionHasErrors('ids');
+        $this->actingAs($this->consultant)->patch($route, ['ids' => [$b->id]])->assertSessionHasErrors('ids');
+
+        $this->assertSame(['A', 'B'], $this->process->house->virtualTours()->pluck('name')->all());
+        $this->assertSame(0, $alien->fresh()->order);
+    }
+
+    public function test_rooms_follow_their_own_order(): void
+    {
+        $tour = $this->createTour();
+        $this->uploadScenes($tour, [$this->panorama(), $this->panorama(), $this->panorama()], ['Sala', 'Cozinha', 'Quarto'])
+            ->assertSessionHasNoErrors();
+        $ids = $tour->scenes()->pluck('id', 'name');
+
+        $this->actingAs($this->consultant)->patch(
+            route('real-estate.process.reorder-virtual-tour-scenes', ['id' => $this->process->id, 'tourId' => $tour->id]),
+            ['ids' => [$ids['Quarto'], $ids['Sala'], $ids['Cozinha']]]
+        )->assertSessionHasNoErrors();
+
+        $this->assertSame(['Quarto', 'Sala', 'Cozinha'], $tour->scenes()->pluck('name')->all());
+    }
+
+    // ------------------------------------------------ publicada / oculta
+
+    public function test_a_panorama_without_rooms_cannot_be_published(): void
+    {
+        $tour = $this->createTour();
+
+        $this->publish($tour)->assertSessionHasErrors('is_published');
+        $this->assertFalse($tour->fresh()->is_published);
+
+        $this->uploadScenes($tour, [$this->panorama()])->assertSessionHasNoErrors();
+        $this->publish($tour)->assertSessionHasNoErrors();
+        $this->assertTrue($tour->fresh()->is_published);
+    }
+
+    public function test_hiding_is_never_blocked_by_the_marketing_gate_but_publishing_is(): void
+    {
+        $locked = $this->makeProcess($this->consultant);
+        $tour = HouseVirtualTour::create(['house_id' => $locked->house_id, 'name' => 'Link', 'type' => 'external', 'external_url' => 'https://kuula.co/share/abc', 'is_published' => true, 'order' => 0]);
+
+        $this->publish($tour, false, $locked)->assertSessionHasNoErrors();
+        $this->assertFalse($tour->fresh()->is_published);
+
+        $this->publish($tour, true, $locked)->assertSessionHasErrors('marketing');
+        $this->assertFalse($tour->fresh()->is_published);
+
+        // E criar também fica fechado.
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.store-virtual-tour', ['id' => $locked->id]),
+            ['name' => 'Nova', 'type' => 'panorama']
+        )->assertSessionHasErrors('marketing');
+    }
+
+    // ------------------------------------------------- página pública
+
+    public function test_the_public_page_shows_only_published_tours_in_order(): void
+    {
+        $process = $this->makeAdvertisedProcess($this->consultant);
+
+        $hidden = $this->createTour(['name' => 'Oculta'], $process);
+        $this->uploadScenes($hidden, [$this->panorama()], [], $process)->assertSessionHasNoErrors();
+
+        $second = $this->createTour(['name' => 'Exterior (Kuula)', 'type' => 'external', 'external_url' => 'https://kuula.co/share/collection/7Xyz'], $process);
+        $first = $this->createTour(['name' => 'Interior'], $process);
+        $this->uploadScenes($first, [$this->panorama(), $this->panorama()], ['Sala', 'Cozinha'], $process)->assertSessionHasNoErrors();
+        $empty = $this->createTour(['name' => 'Sem imagens'], $process);
+        $empty->update(['is_published' => true]); // à força: o ecrã recusa-o
+
+        $this->publish($second, true, $process)->assertSessionHasNoErrors();
+        $this->publish($first, true, $process)->assertSessionHasNoErrors();
+
+        $this->actingAs($this->consultant)->patch(
+            route('real-estate.process.reorder-virtual-tours', ['id' => $process->id]),
+            ['ids' => [$first->id, $hidden->id, $empty->id, $second->id]]
+        )->assertSessionHasNoErrors();
+
+        auth()->logout();
+
+        $this->get(route('property-details', ['id' => $process->house_id]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->has('property.virtual_tours', 2)
+                ->where('property.virtual_tours.0.name', 'Interior')
+                ->where('property.virtual_tours.0.type', 'panorama')
+                ->where('property.virtual_tours.0.scenes.0.name', 'Sala')
+                ->where('property.virtual_tours.0.scenes.1.name', 'Cozinha')
+                ->where('property.virtual_tours.1.name', 'Exterior (Kuula)')
+                ->where('property.virtual_tours.1.external_url', 'https://kuula.co/share/collection/7Xyz'));
+    }
+
+    public function test_the_public_media_route_serves_only_published_tours_of_an_advertised_house(): void
+    {
+        $process = $this->makeAdvertisedProcess($this->consultant);
+        $tour = $this->createTour([], $process);
+        $this->uploadScenes($tour, [$this->panorama()], [], $process)->assertSessionHasNoErrors();
+        $scene = $tour->scenes()->first();
+
+        auth()->logout();
+        $this->get($scene->url('viewer'))->assertNotFound();
+
+        // Quem trabalha o imóvel vê a oculta, para a rever antes de publicar.
+        $this->actingAs($this->consultant)->get($scene->url('viewer'))->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+
+        $this->publish($tour, true, $process)->assertSessionHasNoErrors();
+        auth()->logout();
+        $this->get($scene->url('viewer'))->assertOk();
+        $this->get($scene->url('thumb'))->assertOk();
+
+        // O imóvel sai do site: a visita sai com ele.
+        $process->forceFill(['stage' => 'Vendido'])->save();
+        $this->get($scene->url('viewer'))->assertNotFound();
+    }
+
+    // -------------------------------------------- links externos
+
+    public function test_external_links_are_limited_to_the_allowlisted_hosts(): void
+    {
+        foreach ([
+            'https://kuula.co/share/collection/7Xyz',
+            'https://my.matterport.com/show/?m=abc123',
+            'https://app.cloudpano.com/tours/abc',
+        ] as $url) {
+            $this->assertTrue(HouseVirtualTour::isAllowedExternalUrl($url), $url);
+        }
+
+        foreach ([
+            'http://kuula.co/share/abc',             // sem https
+            'https://exemplo.com/kuula.co',
+            'https://kuula.co.exemplo.com/share',    // subdomínio de outro
+            'https://kuula.co@exemplo.com/share',    // userinfo
+            'https://evilkuula.co/share',
+            'javascript:alert(1)//kuula.co',
+            'https://kuula.co:8443/share',
+        ] as $url) {
+            $this->assertFalse(HouseVirtualTour::isAllowedExternalUrl($url), $url);
+        }
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.store-virtual-tour', ['id' => $this->process->id]),
+            ['name' => 'Fora', 'type' => 'external', 'external_url' => 'https://exemplo.com/tour']
+        )->assertSessionHasErrors('external_url');
+
+        $this->assertSame(0, HouseVirtualTour::count());
+
+        $tour = $this->createTour(['name' => 'Matterport', 'type' => 'external', 'external_url' => 'https://my.matterport.com/show/?m=abc123']);
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.update-virtual-tour', ['id' => $this->process->id, 'tourId' => $tour->id]),
+            ['name' => 'Matterport', 'external_url' => 'https://exemplo.com/']
+        )->assertSessionHasErrors('external_url');
+
+        $this->assertSame('https://my.matterport.com/show/?m=abc123', $tour->fresh()->external_url);
+    }
+
+    public function test_a_stored_link_whose_host_is_no_longer_allowed_never_reaches_the_public_page(): void
+    {
+        $process = $this->makeAdvertisedProcess($this->consultant);
+        HouseVirtualTour::create(['house_id' => $process->house_id, 'name' => 'Antiga', 'type' => 'external', 'external_url' => 'https://exemplo.com/tour', 'is_published' => true, 'order' => 0]);
+
+        $this->get(route('property-details', ['id' => $process->house_id]))
+            ->assertInertia(fn ($page) => $page->has('property.virtual_tours', 0));
+    }
+
+    public function test_the_3d_type_is_reserved_and_refused(): void
+    {
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.store-virtual-tour', ['id' => $this->process->id]),
+            ['name' => '3D', 'type' => 'model_3d']
+        )->assertSessionHasErrors('type');
+
+        $this->assertSame(0, HouseVirtualTour::count());
+    }
+
+    // ------------------------------------------------------- rácio
+
+    public function test_only_2_to_1_jpg_panoramas_are_accepted(): void
+    {
+        $tour = $this->createTour();
+
+        $this->uploadScenes($tour, [$this->panorama('quadrada.jpg', 1024, 1024)])->assertSessionHasErrors('panoramas.0');
+        $this->uploadScenes($tour, [$this->panorama('pequena.jpg', 800, 400)])->assertSessionHasErrors('panoramas.0');
+        $this->uploadScenes($tour, [UploadedFile::fake()->image('sala.png', 1024, 512)])->assertSessionHasErrors('panoramas.0');
+
+        // Um lote com uma imagem errada não fica meio carregado.
+        $this->uploadScenes($tour, [$this->panorama('boa.jpg'), $this->panorama('má.jpg', 1600, 900)])->assertSessionHasErrors('panoramas.1');
+        $this->assertSame(0, $tour->scenes()->count());
+        $this->assertSame([], Storage::disk(HouseImage::DISK)->allFiles());
+
+        // 2:1 com o arredondamento das câmaras passa.
+        $this->uploadScenes($tour, [$this->panorama('boa.jpg', 2000, 1001)])->assertSessionHasNoErrors();
+        $this->assertSame(1, $tour->scenes()->count());
+    }
+
+    // ------------------------------------------------- permissões
+
+    public function test_a_role_without_rights_on_the_house_photos_is_refused(): void
+    {
+        $tour = $this->createTour();
+
+        $create = route('real-estate.process.store-virtual-tour', ['id' => $this->process->id]);
+        $delete = route('real-estate.process.delete-virtual-tour', ['id' => $this->process->id, 'tourId' => $tour->id]);
+
+        // A Direção vê o processo mas não mexe — como nas fotografias.
+        $director = $this->userWithRole('OperationsDirector');
+        $this->actingAs($director)->post($create, ['name' => 'X', 'type' => 'panorama'])->assertForbidden();
+        $this->actingAs($director)->delete($delete)->assertForbidden();
+        $this->actingAs($director)->post(route('real-estate.process.upload-house-images', ['id' => $this->process->id]), ['images' => [UploadedFile::fake()->image('a.jpg')]])->assertForbidden();
+
+        // Um consultor de fora nem vê o processo.
+        $stranger = $this->userWithRole('Consultant');
+        $this->actingAs($stranger)->post($create, ['name' => 'X', 'type' => 'panorama'])->assertNotFound();
+        $this->actingAs($stranger)->delete($delete)->assertNotFound();
+
+        $this->assertSame(1, HouseVirtualTour::count());
+    }
+
+    public function test_a_tour_of_another_house_cannot_be_touched_through_this_process(): void
+    {
+        $other = $this->makeProcess($this->consultant, ['stage' => 'Marketing do Imóvel']);
+        $alien = HouseVirtualTour::create(['house_id' => $other->house_id, 'name' => 'Alheia', 'type' => 'panorama', 'order' => 0]);
+
+        $this->actingAs($this->consultant)->delete(
+            route('real-estate.process.delete-virtual-tour', ['id' => $this->process->id, 'tourId' => $alien->id])
+        )->assertNotFound();
+
+        $this->assertNotNull($alien->fresh());
+    }
+
+    // ------------------------------------------------------- flag
+
+    public function test_with_the_flag_off_the_feature_is_absent(): void
+    {
+        $process = $this->makeAdvertisedProcess($this->consultant);
+        $tour = $this->createTour([], $process);
+        $this->uploadScenes($tour, [$this->panorama()], [], $process)->assertSessionHasNoErrors();
+        $this->publish($tour, true, $process)->assertSessionHasNoErrors();
+        $scene = $tour->scenes()->first();
+
+        config(['features.virtual_tours' => false]);
+
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $process->id]))
+            ->assertInertia(fn ($page) => $page->where('process.marketing.virtual_tours', null));
+
+        $this->actingAs($this->consultant)->post(
+            route('real-estate.process.store-virtual-tour', ['id' => $process->id]),
+            ['name' => 'X', 'type' => 'panorama']
+        )->assertNotFound();
+
+        auth()->logout();
+        $this->get(route('property-details', ['id' => $process->house_id]))
+            ->assertInertia(fn ($page) => $page->has('property.virtual_tours', 0));
+        $this->get($scene->url('viewer'))->assertNotFound();
+    }
+
+    public function test_the_marketing_card_lists_the_tours_with_hidden_ones(): void
+    {
+        $tour = $this->createTour(['name' => 'Piso 0']);
+
+        $this->actingAs($this->consultant)
+            ->get(route('real-estate.process.detail', ['id' => $this->process->id]))
+            ->assertInertia(fn ($page) => $page
+                ->has('process.marketing.virtual_tours', 1)
+                ->where('process.marketing.virtual_tours.0.id', $tour->id)
+                ->where('process.marketing.virtual_tours.0.is_published', false)
+                ->where('process.marketing.virtual_tours.0.has_content', false));
+    }
+}
