@@ -264,6 +264,15 @@ class MidaTicketLessConservativeTest extends TestCase
             'password far from é' => ['Login', 'A password que escolhi no mês passado continua a ser rejeitada é benfica'],
             'how-to then the value' => ['Como altero a password?', 'A atual é benfica.'],
             'pin value' => ['PIN', 'O meu pin 4321 não funciona'],
+            // Round 2: values that are themselves allowed words or start like a how-to verb.
+            'value acesso' => ['Esqueci a minha password acesso', 'Esqueci a minha password acesso'],
+            'value conta' => ['Esqueci a minha password conta', 'Esqueci a minha password conta'],
+            'value plataforma' => ['Esqueci a minha password plataforma', 'Esqueci a minha password plataforma'],
+            'value um um' => ['Esqueci o PIN um um', 'Esqueci o PIN um um'],
+            'value alternativa' => ['Como mudo a minha senha alternativa', 'Como mudo a minha senha alternativa'],
+            'value mudança' => ['Esqueci a minha senha mudança', 'Esqueci a minha senha mudança'],
+            'value lembrança' => ['Não me lembro da minha senha lembrança', 'Não me lembro da minha senha lembrança'],
+            'value trocadilho' => ['Como altero a minha password?', 'A antiga trocadilho'],
             // Widened process numbers (review LOW-1).
             'processo número' => ['Anexar', 'Como anexo ao processo número 123?'],
             'número do processo' => ['Anexar', 'Como anexo? Número do processo: 4521'],
