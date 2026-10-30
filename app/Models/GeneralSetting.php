@@ -25,6 +25,18 @@ class GeneralSetting extends Model
         return $revision;
     }
 
+    /**
+     * A housing Euribor change bumps `vh_euribor_revision` under a row lock, which only means
+     * something on InnoDB. On MyISAM (DEV is a prod dump) the change is refused.
+     */
+    public static function vhEuriborWritable(): bool
+    {
+        $engine = DB::table('information_schema.TABLES')->where('TABLE_SCHEMA', DB::getDatabaseName())
+            ->where('TABLE_NAME', 'general_settings')->value('ENGINE');
+
+        return strtolower((string) $engine) === 'innodb';
+    }
+
     /** Version of the same row snapshot shown by the form or locked by a writer. */
     public static function vhEuriborVersion(?self $setting): string
     {
@@ -81,9 +93,13 @@ class GeneralSetting extends Model
         }
 
         if ($key === 'vh_default_euribor') {
-            $engine = DB::table('information_schema.TABLES')->where('TABLE_SCHEMA', DB::getDatabaseName())
-                ->where('TABLE_NAME', 'general_settings')->value('ENGINE');
-            if (strtolower((string) $engine) !== 'innodb') {
+            // LF-100579: the Definições Gerais form sends the Euribor on EVERY save. Checking the
+            // engine first made an unchanged value throw on MyISAM (DEV, a prod dump), so saving
+            // the Mida voice, or any other field, returned 500. Nothing to write needs no revision.
+            if ($setting->value === (string) $value) {
+                return true;
+            }
+            if (! self::vhEuriborWritable()) {
                 throw new RuntimeException('A revisão VH requer general_settings em InnoDB.');
             }
 

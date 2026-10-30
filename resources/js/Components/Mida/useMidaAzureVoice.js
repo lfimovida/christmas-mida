@@ -3,7 +3,7 @@ import * as Sentry from "@sentry/react";
 import { apiUrl } from "@/Utils/apiUrl";
 import { stripMarkdownForSpeech } from "./speechText";
 import { createSpeechQueue } from "./speechQueue";
-import { resolveTokenExpiry } from "./speechToken";
+import { onSpeechSettingsChanged, resolveTokenExpiry } from "./speechToken";
 import {
     decideSpeechFailure,
     MAX_SPEECH_ATTEMPTS,
@@ -180,6 +180,12 @@ export function useMidaAzureVoice({ onTranscript, onViseme, onSpeechEnd, continu
         tokenRef.current = fresh;
         return fresh;
     }, []);
+
+    // LF-100579: a voz vem com o token; mudá-la em Definições Gerais deita fora o
+    // token em cache, para a locução seguinte já sair com a voz nova.
+    useEffect(() => onSpeechSettingsChanged(() => {
+        tokenRef.current = null;
+    }), []);
 
     const makeConfig = useCallback(async (freshToken = false) => {
         const [sdk, t] = await Promise.all([loadSdk(), getToken(freshToken)]);

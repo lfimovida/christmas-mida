@@ -63,3 +63,26 @@ const positive = (v) => {
 };
 
 export default resolveTokenExpiry;
+
+// ── LF-100579: a voz muda quando se grava, não quando o token expira ──────────
+// O token vem com a voz, o estilo, o ritmo e o tom (MidaController::speechToken),
+// e o widget guarda tudo junto até o token expirar. A Mida não é remontada numa
+// navegação (MidaMount), por isso quem mudava a voz em Definições Gerais continuava
+// a ouvir a antiga até ~10 minutos depois — parecia que a mudança não tinha pegado.
+// Ao gravar, a página avisa e o widget deita fora o que tem em cache; a locução
+// seguinte pede um token novo e com ele a voz nova. Outros separadores e outras
+// pessoas apanham-na na renovação normal do token (no máximo ~10 minutos).
+
+export const SPEECH_SETTINGS_CHANGED = "mida:speech-settings-changed";
+
+/** Chamado por Definições Gerais depois de uma gravação bem-sucedida. */
+export function announceSpeechSettingsChanged(target = globalThis.window) {
+    target?.dispatchEvent?.(new Event(SPEECH_SETTINGS_CHANGED));
+}
+
+/** @returns {() => void} para desligar (devolvido tal e qual a um useEffect) */
+export function onSpeechSettingsChanged(listener, target = globalThis.window) {
+    if (!target?.addEventListener) return () => {};
+    target.addEventListener(SPEECH_SETTINGS_CHANGED, listener);
+    return () => target.removeEventListener(SPEECH_SETTINGS_CHANGED, listener);
+}
