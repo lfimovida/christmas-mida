@@ -196,6 +196,42 @@ test('LOW 2: «Sim, Mida.» right after the question is the answer, sent without
     assert.deepEqual([ask2.calls[1].text, ask2.calls[1].followUp], ['confirmo.', true]);
 });
 
+test('a «Mida, sim» said during the question, ignored by the platform, does not close the answer window', async () => {
+    const calls = [];
+    const ask = async (meta, req) => {
+        calls.push(req);
+        if (calls.length === 1) return handled({ reply: 'Confirma: Criar lead?', awaitingConfirmation: true, expiresAt: new Date(Date.now() + 120000).toISOString() });
+        // The early yes: not a follow-up, so the platform ignores it with an empty reply.
+        if (!req.followUp) return handled({ reply: '' });
+        return handled({ reply: 'Feito.', executed: ['M-ACDE'] });
+    };
+    const { m } = meeting({ askPlatformAssistant: ask });
+    // An avatar whose playback ends only when we say so: the question is still being spoken.
+    const spoken = [];
+    let endSpeech = null;
+    const ws = { readyState: 1, send(raw) {
+        const msg = JSON.parse(raw);
+        if (msg.type !== 'speak') return;
+        spoken.push(msg.text);
+        endSpeech = () => m.onAvatarMessage({ type: 'ended', id: msg.id, outcome: 'completed' }, ws);
+    }, close() {} };
+    m.addAvatar(ws);
+    await m.handleUtterance('Ana', 'Mida, cria uma lead.');
+    await h.waitFor(() => spoken.length === 1, { what: 'question spoken' });
+    await m.handleUtterance('Rui', 'Mida, sim.');
+    endSpeech();
+    await m.chain;
+    await m.chain;
+    assert.deepEqual(calls.map((c) => [c.text, c.followUp]), [['cria uma lead.', false], ['sim.', false]]);
+    // The real answer, right after the question: still the follow-up.
+    await m.handleUtterance('Rui', 'Sim.');
+    await h.waitFor(() => spoken.length === 2, { what: 'result spoken' });
+    endSpeech();
+    await m.chain;
+    assert.deepEqual(calls.map((c) => [c.text, c.followUp]), [['cria uma lead.', false], ['sim.', false], ['Sim.', true]]);
+    assert.deepEqual(spoken, ['Confirma: Criar lead?', 'Feito.']);
+});
+
 // ---------- the signed HTTP call ----------
 
 async function signedPlatform(decide) {
