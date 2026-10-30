@@ -11,6 +11,7 @@ use App\Support\MarketingStudioAccess;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -30,8 +31,9 @@ use Throwable;
  *
  * Quotas: imagens por pessoa e por mês civil, e um teto de custo ESTIMADO da
  * empresa por mês, ambos em Configurações Gerais (MarketingStudioAccess). Os
- * pedidos pendentes e concluídos contam; os falhados não (o Azure não cobra
- * uma imagem que não devolveu). Um pedido apagado no histórico continua a
+ * pedidos pendentes contam o que pediram, os concluídos as imagens válidas
+ * que ficaram guardadas (images_count); os falhados não contam (o Azure não
+ * cobra uma imagem que não devolveu). Um pedido apagado no histórico continua a
  * contar (a linha fica, sem prompt nem ficheiros — ver
  * MarketingStudioGeneration::deleteWithFiles). A verificação e a criação da
  * linha correm sob um cadeado, para dois cliques ao mesmo tempo não passarem
@@ -174,9 +176,20 @@ TXT;
 
         try {
             $format = MarketingStudioGeneration::FORMATS[$row->format];
-            $images = $this->generator->generate($this->prompt($row), $row->variations, $format['size'], $this->references($row));
+            $references = $this->references($row);
+            $images = $this->generator->generate($this->prompt($row), $row->variations, $format['size'], $references);
 
-            foreach (array_values($images) as $i => $bytes) {
+            // Só imagens a sério e no máximo as pedidas: um modelo que devolva
+            // lixo ou a mais não enche o disco nem a quota (revisão do #795).
+            $images = array_slice(array_values(array_filter(
+                $images,
+                fn ($bytes) => is_string($bytes) && StudioPng::isImage($bytes),
+            )), 0, $row->variations);
+            if ($images === []) {
+                throw new RuntimeException(AzureOpenAIImageGenerator::FAILED_MESSAGE);
+            }
+
+            foreach ($images as $i => $bytes) {
                 $path = $row->directory().'/lf-estudio-'.$row->id.'-'.($i + 1).'-gerado-por-ia.png';
                 if (! $disk->put($path, StudioPng::finish($bytes, $format['ratio'], (string) $row->model))) {
                     throw new RuntimeException('Não foi possível guardar as imagens geradas. Tente novamente.');
@@ -189,6 +202,9 @@ TXT;
                 ->update([
                     'status' => MarketingStudioGeneration::STATUS_COMPLETED,
                     'files' => json_encode($written),
+                    // A quota e o teto contam o que ficou guardado, não o pedido.
+                    'images_count' => count($written),
+                    'estimated_cost_eur' => $this->estimateCost($row->format, count($written), count($references)),
                     'completed_at' => now(),
                     'error_message' => null,
                 ]);
@@ -196,10 +212,10 @@ TXT;
             // Apagado (ou dado como falhado) enquanto o modelo desenhava: os
             // ficheiros não ficam no disco sem linha que os nomeie.
             if ($done !== 1) {
-                $this->forget($written);
+                $this->forget($written, $row->directory());
             }
         } catch (Throwable $e) {
-            $this->forget($written);
+            $this->forget($written, $row->directory());
             if (! $e instanceof RuntimeException) {
                 Log::error('Marketing studio generation failed', ['id' => $id, 'exception' => $e::class]);
             }
@@ -307,11 +323,12 @@ TXT;
 
     public function imagesUsedThisMonth(User $user): int
     {
-        // withTrashed: um pedido apagado no histórico continua a contar.
+        // withTrashed: um pedido apagado no histórico continua a contar. Um
+        // pendente conta o que pediu; um concluído, as imagens que guardou.
         return (int) MarketingStudioGeneration::withTrashed()->where('user_id', $user->id)
             ->whereIn('status', [MarketingStudioGeneration::STATUS_PENDING, MarketingStudioGeneration::STATUS_COMPLETED])
             ->where('created_at', '>=', now()->startOfMonth())
-            ->sum('variations');
+            ->sum(DB::raw('COALESCE(images_count, variations)'));
     }
 
     public function costThisMonth(): float
@@ -363,13 +380,17 @@ TXT;
     }
 
     /** @param  array<int, string>  $paths */
-    private function forget(array $paths): void
+    private function forget(array $paths, string $directory): void
     {
         $disk = Storage::disk(MarketingStudioGeneration::DISK);
         foreach ($paths as $path) {
             if (! $disk->delete($path)) {
                 Log::warning('Marketing studio: could not delete an orphan file', ['path' => $path]);
             }
+        }
+
+        if ($disk->exists($directory) && $disk->allFiles($directory) === [] && ! $disk->deleteDirectory($directory)) {
+            Log::warning('Marketing studio: could not delete an orphan folder', ['path' => $directory]);
         }
     }
 }

@@ -6,7 +6,7 @@ import axios from "axios";
 import { useEffect, useRef, useState } from "react";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
-import { POLL_MS, errorMessage, pendingIds, statusInfo, studioDate, upsert } from "@/lib/marketingStudio";
+import { createStudioPoller, errorMessage, pendingIds, quotaRefund, statusInfo, studioDate, upsert } from "@/lib/marketingStudio";
 
 // LF-1558 — Marketing → Estúdio: imagens por IA (post 1:1, story 9:16, flyer
 // A4) no visual da Mida/L&F, com ou sem a Mida e, se se quiser, a partir de
@@ -87,26 +87,39 @@ export default function Estudio({ auth, available = false, unavailableMessage = 
 
     const left = Math.max(0, (quota.monthly ?? 0) - used);
     const pending = pendingIds(history);
+    // Apagados nesta página: uma resposta atrasada não os volta a pôr.
+    const deletedRef = useRef(new Set());
+    const pollerRef = useRef(null);
 
-    // Pergunta pelo estado de cada pedido pendente até deixar de o estar.
+    // Pergunta pelo estado de cada pedido pendente até terminar (com recuo,
+    // a repetir depois de uma falha de rede, e a parar ao sair da página).
     useEffect(() => {
-        if (pending.length === 0) return undefined;
-        const timer = setTimeout(async () => {
-            for (const id of pending) {
-                try {
-                    const { data } = await axios.get(route("marketing-studio.show", id));
-                    setHistory((current) => upsert(current, data));
-                    if (data.status === "failed") setUsed((u) => Math.max(0, u - (data.variations ?? 0)));
-                } catch {
-                    // Uma falha de rede passageira: tenta-se na volta seguinte.
-                }
-            }
-        }, POLL_MS);
-        return () => clearTimeout(timer);
+        const poller = createStudioPoller({
+            fetchItem: async (id) => (await axios.get(route("marketing-studio.show", id))).data,
+            onItem: (data) => {
+                if (deletedRef.current.has(data?.id)) return;
+                setHistory((current) => upsert(current, data, deletedRef.current));
+                const refund = quotaRefund(data);
+                if (refund > 0) setUsed((u) => Math.max(0, u - refund));
+            },
+            onGone: (id) => {
+                deletedRef.current.add(id);
+                setHistory((current) => current.filter((h) => h.id !== id));
+            },
+        });
+        pollerRef.current = poller;
+        return () => {
+            poller.stop();
+            pollerRef.current = null;
+        };
+    }, []);
+
+    useEffect(() => {
+        pollerRef.current?.track(pending);
     }, [pending.join(",")]);
 
     const accepted = (data) => {
-        setHistory((current) => upsert(current, data));
+        setHistory((current) => upsert(current, data, deletedRef.current));
         setUsed((u) => u + (data.variations ?? 0));
         handleToast({ message: "Pedido enviado. As imagens aparecem no histórico quando estiverem prontas.", type: "success" });
     };
@@ -159,6 +172,8 @@ export default function Estudio({ auth, available = false, unavailableMessage = 
         setBusy(true);
         try {
             await axios.delete(route("marketing-studio.destroy", item.id));
+            deletedRef.current.add(item.id);
+            pollerRef.current?.forget(item.id);
             setHistory((current) => current.filter((h) => h.id !== item.id));
             handleToast({ message: "Pedido apagado.", type: "success" });
         } catch (err) {

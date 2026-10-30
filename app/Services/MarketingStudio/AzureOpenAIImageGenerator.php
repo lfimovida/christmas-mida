@@ -91,11 +91,11 @@ class AzureOpenAIImageGenerator implements ImageGenerator
             throw new RuntimeException(self::UNREACHABLE_MESSAGE);
         }
 
-        return $this->images($response);
+        return $this->images($response, $fields['n']);
     }
 
     /** @return array<int, string> */
-    private function images(Response $response): array
+    private function images(Response $response, int $count): array
     {
         $context = [
             'status' => $response->status(),
@@ -123,7 +123,8 @@ class AzureOpenAIImageGenerator implements ImageGenerator
         $images = [];
         foreach ((array) $response->json('data', []) as $item) {
             $bytes = is_array($item) && is_string($item['b64_json'] ?? null) ? base64_decode($item['b64_json'], true) : false;
-            if ($bytes !== false && $bytes !== '') {
+            // Só imagens a sério (StudioPng::isImage) e nunca mais do que se pediu.
+            if (is_string($bytes) && StudioPng::isImage($bytes) && count($images) < $count) {
                 $images[] = $bytes;
             }
         }

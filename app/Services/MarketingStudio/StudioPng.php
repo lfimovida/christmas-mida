@@ -17,6 +17,55 @@ final class StudioPng
 {
     public const AI_MARK = 'Gerado por IA';
 
+    /** O maior ficheiro aceite do modelo (um 1536x1024 PNG anda pelos 2-3 MB). */
+    public const MAX_BYTES = 12 * 1024 * 1024;
+
+    /** O maior lado aceite (o modelo desenha até 1536). */
+    public const MAX_SIDE = 4096;
+
+    /**
+     * Os bytes são uma imagem a sério? PNG, JPEG ou WebP pela assinatura, com
+     * dimensões lidas do cabeçalho dentro do teto ANTES de descodificar (um
+     * cabeçalho de 20000x20000 esgotava a memória no GD), e que o GD consegue
+     * de facto descodificar. Sem isto um `b64_json` com «not an image» ficava
+     * guardado como PNG e contava na quota.
+     */
+    public static function isImage(string $bytes): bool
+    {
+        if ($bytes === '' || strlen($bytes) > self::MAX_BYTES) {
+            return false;
+        }
+
+        $png = str_starts_with($bytes, "\x89PNG\r\n\x1a\n");
+        $jpeg = str_starts_with($bytes, "\xFF\xD8\xFF");
+        $webp = str_starts_with($bytes, 'RIFF') && substr($bytes, 8, 4) === 'WEBP';
+        if (! $png && ! $jpeg && ! $webp) {
+            return false;
+        }
+
+        $info = @getimagesizefromstring($bytes);
+        if (! is_array($info) || ! in_array($info[2] ?? null, [IMAGETYPE_PNG, IMAGETYPE_JPEG, IMAGETYPE_WEBP], true)) {
+            return false;
+        }
+        [$width, $height] = $info;
+        if ($width < 1 || $height < 1 || $width > self::MAX_SIDE || $height > self::MAX_SIDE) {
+            return false;
+        }
+
+        if (! function_exists('imagecreatefromstring')) {
+            // Sem GD não se corta nem se reescreve: só passa um PNG.
+            return $png;
+        }
+
+        $image = @imagecreatefromstring($bytes);
+        if ($image === false) {
+            return false;
+        }
+        imagedestroy($image);
+
+        return true;
+    }
+
     public static function finish(string $bytes, float $ratio, string $model): string
     {
         $bytes = self::crop($bytes, $ratio);
