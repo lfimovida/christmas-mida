@@ -45,6 +45,13 @@ class MidaHowToManualHintTest extends TestCase
             ['como configuro as notificações por email?'],
             ['Como ativo a leitura em voz alta?'],
             ['como desativo os avisos do calendário?'],
+            // Revisão 3 do #793 (F3): uma pergunta de navegação na plataforma
+            // ganha a palavra de produto que traz consigo.
+            ['Onde está a página dos seguros?'],
+            ['Onde encontro o simulador de crédito?'],
+            ['Como adiciono uma apólice?'],
+            ['Como altero a voz da MIDA durante a minha vida profissional?'],
+            ['como uso o simulador de crédito?'],
             ['Bom dia! Estou a tentar organizar a minha semana e queria perceber melhor a plataforma, porque mudei de equipa há pouco tempo e '
                 .'ainda não conheço bem os ecrãs que a minha função tem. Com isto tudo, como faço para marcar uma reunião no calendário com a '
                 .'minha equipa e convidar as pessoas certas sem ter de escrever os emails um a um?'],
@@ -69,9 +76,16 @@ class MidaHowToManualHintTest extends TestCase
             ['como funciona a cobertura da apólice de vida?'],
             ['onde vejo as condições do produto vida habitação?'],
             ['como funciona o crédito habitação para jovens?'],
-            ['como uso o simulador de crédito?'],
             ['onde vejo quais os meus processos atrasados?'],
             ['como vejo o estado do meu pedido?'],
+            // Revisão 3 do #793 (F2): as referências que findProcessByReference
+            // aceita (número solto, código com hífen) e «o processo do cliente …».
+            ['Onde está o 5011?'],
+            ['Onde está o processo ABC-123?'],
+            ['Onde está o processo do cliente Sintético?'],
+            ['onde está a proposta da cliente Ana?'],
+            // Um processo vence também a navegação.
+            ['onde está a página do processo 5011?'],
         ];
     }
 
@@ -161,5 +175,22 @@ class MidaHowToManualHintTest extends TestCase
 
         $this->assertStringContainsString(MidaSystemPrompt::MANUAL_HOW_TO_RULE, $on);
         $this->assertSame($off, str_replace(MidaSystemPrompt::MANUAL_HOW_TO_RULE, '', $on));
+    }
+
+    /**
+     * Revisão 3 do #793 (F2): o lembrete e a pesquisa de processos leem a
+     * mesma regra (ProcessReference), em vez de duas listas de expressões.
+     */
+    public function test_the_hint_and_find_process_by_reference_share_the_reference_rule(): void
+    {
+        foreach (['GC 5011', 'Processo nº: 5011', 'processo N° GC 5011', '#5011', 'Proc. 5011'] as $raw) {
+            $this->assertSame('5011', \App\Support\ProcessReference::normalize($raw), $raw);
+        }
+        foreach (['5011', 'ABC-123', 'LFS.10.123', 'lfs.10.4'] as $token) {
+            $this->assertTrue(\App\Support\ProcessReference::mentionedIn("onde está o {$token}?"), $token);
+        }
+        foreach (['onde está a página?', 'como faço em 2 minutos?', 'como mudo a voz da MIDA?'] as $text) {
+            $this->assertFalse(\App\Support\ProcessReference::mentionedIn($text), $text);
+        }
     }
 }
