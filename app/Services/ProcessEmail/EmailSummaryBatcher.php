@@ -2,6 +2,7 @@
 
 namespace App\Services\ProcessEmail;
 
+use App\Services\Mida\Contracts\MidaConfiguredProvider;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaProviderException;
 use Closure;
@@ -23,6 +24,13 @@ final class EmailSummaryBatcher
 {
     /** Esperas (segundos) antes de repetir um lote recusado com 429. */
     public const RATE_LIMIT_WAITS = [10, 30];
+
+    /**
+     * #787 re-review R1 — the time one guarded request may take in the adapter
+     * (its 429 waits, the request timeouts and the fallback legs), well inside
+     * the 10-minute lease.
+     */
+    public const CALL_BUDGET_SECONDS = 240;
 
     /** Resumos parciais juntados de cada vez no reduce. */
     public const REDUCE_GROUP = 10;
@@ -88,10 +96,20 @@ final class EmailSummaryBatcher
      * Um pedido ao modelo; um 429 espera e repete (RATE_LIMIT_WAITS) em vez de
      * falhar o resumo inteiro. Os outros erros sobem a quem chama.
      */
-    public static function chat(MidaProvider $provider, array $messages): array
+    public static function chat(MidaProvider $provider, array $messages, ?Closure $guard = null): array
     {
+        // #787 re-review R1 — the guard (row still pending, consent, access)
+        // runs before EVERY attempt: our 429 retries below, and, as the
+        // adapter's assertActive (withTurnBudget, as the Mida chat does), its
+        // own 429 retries, JSON-mode retry and fallback legs. A stop ends the call.
+        if ($guard !== null && $provider instanceof MidaConfiguredProvider) {
+            $provider = $provider->withTurnBudget(microtime(true) + self::CALL_BUDGET_SECONDS, $guard);
+        }
         $waits = self::RATE_LIMIT_WAITS;
         while (true) {
+            if ($guard !== null) {
+                $guard();
+            }
             try {
                 return $provider->chat($messages, []);
             } catch (MidaProviderException $e) {

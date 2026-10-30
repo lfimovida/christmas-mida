@@ -13,6 +13,7 @@ use App\Services\Mida\MidaProviderFactory;
 use App\Support\EmailSummaryCertaintyGuard;
 use App\Support\EmailSummaryFidelity;
 use App\Support\ProcessEmailAccess;
+use App\Support\ProcessManagementAccess;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -211,10 +212,14 @@ class EmailAiSummarizer
      */
     private function ask(int $id, string $generation, array $messages, #[\SensitiveParameter] array $grounding): string
     {
-        $this->guardRun($id, $generation);
+        // R1 — re-checked before every attempt, also the adapter's own retries.
+        $guard = fn () => $this->guardRun($id, $generation);
         try {
-            $result = EmailSummaryBatcher::chat($this->provider, $messages);
+            $result = EmailSummaryBatcher::chat($this->provider, $messages, $guard);
         } catch (Throwable $e) {
+            if ($stop = EmailSummaryRunStopped::in($e)) {
+                throw $stop; // the run ends: never a failed batch
+            }
             throw new EmailAiSummaryFailure('provider_error', $e instanceof MidaProviderException ? $e->status : null);
         }
         $text = $result['content'] ?? null;
@@ -277,17 +282,32 @@ class EmailAiSummarizer
      */
     private function guardRun(int $id, string $generation): void
     {
-        if (! EmailAiSummary::whereKey($id)->where('generation', $generation)->where('status', 'pending')->exists()) {
+        $requestedBy = EmailAiSummary::whereKey($id)->where('generation', $generation)->where('status', 'pending')->value('requested_by');
+        if ($requestedBy === null) {
             throw new EmailSummaryRunStopped(EmailSummaryRunStopped::GONE);
         }
-        $proposalIds = DB::table('email_ai_summary_sources')->where('summary_id', $id)->whereNotNull('proposal_id')
-            ->distinct()->pluck('proposal_id')->map(fn ($v) => (int) $v)->all();
-        if ($proposalIds === []) {
-            return;
-        }
-        $proposals = Proposal::whereIn('id', $proposalIds)->get();
+        $links = DB::table('email_ai_summary_sources')->where('summary_id', $id)->whereNotNull('proposal_id')
+            ->distinct()->get(['proposal_id', 'source_type']);
+        $proposalIds = $links->pluck('proposal_id')->map(fn ($v) => (int) $v)->unique()->values()->all();
+        $proposals = $proposalIds === [] ? collect() : Proposal::whereIn('id', $proposalIds)->get()->keyBy('id');
         if ($proposals->count() !== count($proposalIds) || $proposals->contains(fn (Proposal $p) => $p->rgpdWithdrawn())) {
             throw new EmailSummaryRunStopped(EmailSummaryRunStopped::CONSENT);
+        }
+        // #787 re-review R4 — the requester still reads every process it sends,
+        // with the rules of the selection (EmailSummarySources): the process
+        // thread for its emails, the process page for platform previews.
+        $user = User::find($requestedBy);
+        if (! $user || $user->hasRole('Inactive') || ! ProcessEmailAccess::canUseMailbox($user)) {
+            throw new EmailSummaryRunStopped(EmailSummaryRunStopped::ACCESS);
+        }
+        foreach ($links as $link) {
+            $proposal = $proposals->get((int) $link->proposal_id);
+            $allowed = $link->source_type === 'proposal_email_log'
+                ? ProcessManagementAccess::allows($user) && ProcessManagementAccess::proposalsQuery($user)->whereKey($proposal->id)->exists()
+                : ProcessEmailAccess::allows($user, $proposal);
+            if (! $allowed) {
+                throw new EmailSummaryRunStopped(EmailSummaryRunStopped::ACCESS);
+            }
         }
     }
 

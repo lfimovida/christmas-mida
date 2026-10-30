@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaProviderFactory;
 use App\Support\EmailSummaryCertaintyGuard;
+use App\Support\ProcessEmailAccess;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -145,19 +146,23 @@ class ProcessEmailSummarizer
         if ($emails->count() <= self::MAX_EMAILS) {
             // One batch: exactly the old synchronous request.
             $prompt = self::promptFor($emails, self::holderTerms($proposal));
-            if (Proposal::find($proposal->id)?->rgpdWithdrawn() !== false) {
-                throw ValidationException::withMessages(['summary' => self::WITHDRAWN]);
+            try {
+                $summary = $this->ask([
+                    ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
+                    ['role' => 'user', 'content' => $prompt],
+                ], [$prompt], fn () => self::guardRun($proposal->id, null, null, $by->id));
+            } catch (EmailSummaryRunStopped $e) {
+                throw ValidationException::withMessages(['summary' => $e->reason === EmailSummaryRunStopped::CONSENT
+                    ? self::WITHDRAWN : 'Já não tens acesso aos emails deste processo: o resumo não foi feito.']);
             }
-            $summary = $this->ask([
-                ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
-                ['role' => 'user', 'content' => $prompt],
-            ], [$prompt]);
+            $read = $emails->count();
 
-            return self::writeUnlessWithdrawn($proposal, function () use ($key, $base, $summary) {
+            return self::writeUnlessWithdrawn($proposal, function () use ($key, $base, $summary, $read) {
                 return ProcessEmailSummary::updateOrCreate($key, $base + [
                     'summary' => mb_substr($summary, 0, 3000), 'status' => ProcessEmailSummary::STATUS_COMPLETED,
                     // #787 review MED-3 — a coverage on every new summary: null now means «saved before LF-1550».
-                    'generation' => null, 'coverage' => ['total' => $base['email_count'], 'selected' => $base['email_count'], 'failed' => 0, 'batches' => 1, 'missing' => []],
+                    // R5 — the emails actually read, not the count taken before reading them.
+                    'generation' => null, 'coverage' => ['total' => $read, 'selected' => $read, 'failed' => 0, 'over_limit' => 0, 'partial' => false, 'batches' => 1, 'missing' => []],
                 ]);
             });
         }
@@ -211,13 +216,20 @@ class ProcessEmailSummarizer
             }
             // Taken before the model calls, as in summarize(): stored with the new text only.
             $fingerprint = self::dayFingerprint($proposal, $row->day->toDateString());
-            $emails = self::emailsOf($proposal, $row->day->toDateString(), $fingerprint['last_id'])->take(self::MAX_PER_DAY);
+            $read = self::emailsOf($proposal, $row->day->toDateString(), $fingerprint['last_id']);
+            $emails = $read->take(self::MAX_PER_DAY);
             $batches = $emails->chunk(self::MAX_EMAILS)->values();
             $terms = self::holderTerms($proposal);
             // MED-1 — the day's real total, not the emails the cap let in.
-            $total = max($fingerprint['count'], $emails->count());
-            $overLimit = $total - $emails->count();
-            $guard = fn () => self::guardRun($proposal->id, $id, $generation);
+            // R5 — from what is there when read (an email deleted after the
+            // count is not «over the limit»): only a read past the cap counts
+            // the rest, among the emails the fingerprint saw.
+            $overLimit = $read->count() > self::MAX_PER_DAY
+                ? max(0, self::dayQuery($proposal, $row->day->toDateString())->where('id', '<=', $fingerprint['last_id'])->count() - $emails->count())
+                : 0;
+            $total = $emails->count() + $overLimit;
+            $requester = $by ?? ($row->generated_by === null ? null : (int) $row->generated_by);
+            $guard = fn () => self::guardRun($proposal->id, $id, $generation, $requester);
             $beat = fn (int $done) => ProcessEmailSummary::whereKey($id)->where('generation', $generation)->where('status', ProcessEmailSummary::STATUS_PENDING)
                 ->update(['coverage' => json_encode(['total' => $total, 'progress' => ['done' => $done, 'batches' => $batches->count()]]), 'updated_at' => now()]);
 
@@ -304,23 +316,35 @@ class ProcessEmailSummarizer
      * consentimento apaga-a) e o processo ainda existe e não tem o
      * consentimento retirado. Se não, o resumo para aqui: nada mais sai.
      */
-    private static function guardRun(int $proposalId, int $id, string $generation): void
+    private static function guardRun(int $proposalId, ?int $id, ?string $generation, ?int $userId): void
     {
-        if (! ProcessEmailSummary::whereKey($id)->where('generation', $generation)->where('status', ProcessEmailSummary::STATUS_PENDING)->exists()) {
+        // $id null: the one-batch day, inside the request (there is no row yet).
+        if ($id !== null && ! ProcessEmailSummary::whereKey($id)->where('generation', $generation)->where('status', ProcessEmailSummary::STATUS_PENDING)->exists()) {
             throw new EmailSummaryRunStopped(EmailSummaryRunStopped::GONE);
         }
-        if (Proposal::find($proposalId)?->rgpdWithdrawn() !== false) {
+        $proposal = Proposal::find($proposalId);
+        if ($proposal?->rgpdWithdrawn() !== false) {
             throw new EmailSummaryRunStopped(EmailSummaryRunStopped::CONSENT);
+        }
+        // #787 re-review R4 — whoever asked still sees this process's emails
+        // (the page's check, ProcessEmailController::authorizeProcess).
+        $user = $userId === null ? null : User::find($userId);
+        if (! $user || (int) $proposal->business_sector_id !== 2 || ! ProcessEmailAccess::canUseMailbox($user) || ! ProcessEmailAccess::allows($user, $proposal)) {
+            throw new EmailSummaryRunStopped(EmailSummaryRunStopped::ACCESS);
         }
     }
 
-    /** Um pedido ao modelo (um lote ou um passo do reduce), com as verificações do texto. */
-    private function ask(array $messages, #[\SensitiveParameter] array $grounding, ?\Closure $guard = null): string
+    /**
+     * Um pedido ao modelo (um lote ou um passo do reduce), com as verificações do texto.
+     * #787 re-review R1 — $guard corre antes de CADA tentativa, também as do adaptador.
+     */
+    private function ask(array $messages, #[\SensitiveParameter] array $grounding, \Closure $guard): string
     {
-        if ($guard) {
-            $guard();
+        try {
+            $response = EmailSummaryBatcher::chat($this->provider, $messages, $guard);
+        } catch (\Throwable $e) {
+            throw EmailSummaryRunStopped::in($e) ?? $e;
         }
-        $response = EmailSummaryBatcher::chat($this->provider, $messages);
         $summary = trim((string) ($response['content'] ?? ''));
         if ($summary === '') {
             throw ValidationException::withMessages(['summary' => 'O serviço de IA não devolveu um resumo. Tenta de novo.']);

@@ -18,8 +18,23 @@ final class EmailSummaryRunStopped extends RuntimeException
 
     public const CONSENT = 'consent_withdrawn';
 
+    /** #787 re-review R4 — the requester can no longer read a process (or the mailbox). */
+    public const ACCESS = 'access_lost';
+
     public function __construct(public readonly string $reason)
     {
         parent::__construct('Resumo interrompido.');
+    }
+
+    /** The stop inside $e, when an adapter or HTTP client wrapped it. */
+    public static function in(\Throwable $e): ?self
+    {
+        for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof self) {
+                return $cause;
+            }
+        }
+
+        return null;
     }
 }
