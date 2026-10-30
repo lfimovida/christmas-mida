@@ -53,6 +53,7 @@ export default function FullLifeInsuranceStep1Form({
                         type="text"
                         name="insured_amount"
                         title="CAPITAL SEGURO"
+                        value={data.insured_amount}
                         onChange={(e) =>
                             setData("insured_amount", e.target.value)
                         }
@@ -66,6 +67,7 @@ export default function FullLifeInsuranceStep1Form({
                         type="text"
                         name="iban"
                         title="IBAN"
+                        value={data.iban}
                         onChange={(e) => setData("iban", e.target.value)}
                         errorMessage={errors.iban && "Insira o IBAN"}
                     />
@@ -97,6 +99,7 @@ export default function FullLifeInsuranceStep1Form({
                     <SingleSelectionInput
                         options={payment_splittings}
                         title="Fracionamento"
+                        value={data.payment_splitting}
                         errorMessage={
                             errors.payment_splitting &&
                             "Escolha um dos fracionamentos"
@@ -117,7 +120,7 @@ export default function FullLifeInsuranceStep1Form({
                         eloquent
                     />
 
-                    <NotesInput onChange={(data) => setData("notes", data)} />
+                    <NotesInput value={data.notes} onChange={(data) => setData("notes", data)} />
                 </div>
 
                 <div className="flex flex-wrap gap-2 mt-5">

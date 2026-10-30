@@ -169,6 +169,31 @@ class CreditSimulatorSettingsTest extends TestCase
 
     // ------------------------------------------------------------- permissões
 
+    public function test_manual_euribor_references_use_the_existing_audited_writer(): void
+    {
+        $admin = $this->admin();
+        $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'euribor_6m' => '2.7133', 'euribor_12m' => '-0.1234',
+        ]))->assertSessionHasNoErrors()->assertRedirect();
+
+        $this->assertSame(2.7133, CreditSimulatorSettings::effective()['rates.euribor_6m']);
+        $this->assertSame(-0.1234, config('credit_simulator.rates.euribor_12m'));
+        $audit = CreditSimulatorSettingAudit::latest('id')->first();
+        $this->assertSame($admin->id, $audit->changed_by);
+        $this->assertSame(2.7133, $audit->new_values['rates.euribor_6m']);
+        $this->assertSame(2.75, $audit->old_values['rates.euribor_6m']);
+    }
+
+    public function test_manual_euribor_rejects_impossible_values_and_excess_precision(): void
+    {
+        $version = CreditSimulatorSettings::version();
+        $this->actingAs($this->admin())->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'euribor_6m' => '15.0001', 'euribor_12m' => '2.12345',
+        ]))->assertSessionHasErrors(['euribor_6m', 'euribor_12m']);
+        $this->assertSame($version, CreditSimulatorSettings::version());
+        $this->assertDatabaseCount('credit_simulator_setting_audits', 0);
+    }
+
     public function test_guests_are_sent_to_login(): void
     {
         $this->get(route('admin.credit-simulator-settings.index'))->assertRedirect(route('login'));

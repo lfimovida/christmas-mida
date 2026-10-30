@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Support\MailCircuitBreaker;
+use App\Support\MailGuardStore;
 use App\Support\MailLoginGuard;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -38,6 +39,76 @@ class MailGuardStoreTest extends TestCase
             'mail.mailers.smtp.username' => 'noreply@example.invalid',
         ]);
         app('cache')->forgetDriver(['database', 'mail_guard']);
+        // The store commits on its own connection, outside RefreshDatabase's transaction.
+        self::clearGuardTables();
+    }
+
+    protected function tearDown(): void
+    {
+        while (DB::transactionLevel() > 1) {
+            DB::rollBack();
+        }
+        self::clearGuardTables();
+        DB::purge('probe_other');
+        parent::tearDown();
+    }
+
+    private static function guardDb(): \Illuminate\Database\Connection
+    {
+        MailGuardStore::cache(); // defines the store's connection
+
+        return DB::connection(config('cache.stores.mail_guard.connection'));
+    }
+
+    private static function clearGuardTables(): void
+    {
+        self::guardDb()->table('mail_guard_state')->delete();
+        self::guardDb()->table('mail_guard_locks')->delete();
+    }
+
+    /** Another process (an Apache worker) on a connection of its own, that waits for a row lock 2 s at most. */
+    private static function otherProcess(): \Illuminate\Database\Connection
+    {
+        config(['database.connections.probe_other' => config('database.connections.' . config('database.default'))]);
+        $other = DB::connection('probe_other');
+        $other->statement('SET SESSION innodb_lock_wait_timeout = 2');
+
+        return $other;
+    }
+
+    /**
+     * Validation of #616: a mail login inside a request's open transaction
+     * (a notification sent inside DB::beginTransaction) held the guard's rows
+     * until that commit: every other process's mail login waited on InnoDB.
+     */
+    public function test_a_login_inside_an_app_transaction_never_holds_the_guard_for_other_processes(): void
+    {
+        DB::beginTransaction();
+        $slot = MailLoginGuard::reserve(self::HOST, 'smtp:default', 'noreply@example.invalid');
+        $this->assertNotNull($slot);
+        MailLoginGuard::released(self::HOST, $slot, 'smtp:default', 'noreply@example.invalid');
+
+        // While the request's transaction is still open, another process takes the guard's lock.
+        $other = self::otherProcess();
+        $lock = config('cache.prefix') . MailLoginGuard::KEY_PREFIX . self::HOST . ':lock';
+        $other->table('mail_guard_locks')->insert(['key' => $lock, 'owner' => 'other', 'expiration' => time() + 60]);
+        $other->table('mail_guard_locks')->where('owner', 'other')->delete();
+        DB::rollBack();
+
+        $this->assertSame(0, self::guardDb()->table('mail_guard_locks')->count());
+    }
+
+    /** Validation of #616: the rollback of the request's transaction took a counted refusal with it. */
+    public function test_a_refusal_survives_the_rollback_of_the_app_transaction(): void
+    {
+        DB::beginTransaction();
+        $slot = MailLoginGuard::reserve(self::HOST, 'smtp:default', 'noreply@example.invalid');
+        $this->assertNotNull($slot);
+        MailLoginGuard::refused(self::HOST, $slot, 'smtp:default', username: 'noreply@example.invalid');
+        DB::rollBack(); // e.g. PolicyController: a later exception rolls the request back
+
+        $this->assertCount(1, MailLoginGuard::failuresWithin(self::HOST, null, MailLoginGuard::POOL_PLATFORM));
+        $this->assertNull(MailLoginGuard::reserve(self::HOST, 'smtp:default', 'noreply@example.invalid'), 'the platform stays capped for the hour');
     }
 
     public function test_cache_clear_between_refusals_does_not_reset_the_counts(): void
@@ -63,7 +134,7 @@ class MailGuardStoreTest extends TestCase
         $this->assertNull(MailLoginGuard::reserve(self::HOST, 'imap', 'c@example.invalid'), '3 refusals in the hour, restarts or not');
         $this->assertCount(3, MailLoginGuard::failuresWithin(self::HOST));
         $this->assertSame(0, DB::table('cache')->count(), 'cache:clear did run on the default store');
-        $this->assertGreaterThan(0, DB::table('mail_guard_state')->count());
+        $this->assertGreaterThan(0, self::guardDb()->table('mail_guard_state')->count());
         $this->assertSame('mail_guard_state', config('cache.stores.mail_guard.table'), 'the real config, not a copy');
     }
 
@@ -75,16 +146,16 @@ class MailGuardStoreTest extends TestCase
         $this->assertFalse(MailLoginGuard::allows(self::HOST, 'gestora@example.invalid', 'mailboxes'), 'same version, still capped');
 
         // No addresses in the table: hashes only.
-        foreach (DB::table('mail_guard_state')->get() as $row) {
+        foreach (self::guardDb()->table('mail_guard_state')->get() as $row) {
             $this->assertStringNotContainsString('gestora', $row->key . $row->value);
         }
 
         $this->travel(2)->hours();
         $this->artisan('mail-guard:prune')->assertSuccessful();
-        $this->assertSame(1, DB::table('mail_guard_state')->count(), 'only the credential version (400 days) is left');
+        $this->assertSame(1, self::guardDb()->table('mail_guard_state')->count(), 'only the credential version (400 days) is left');
         $this->travel(401)->days();
         $this->artisan('mail-guard:prune')->assertSuccessful();
-        $this->assertSame(0, DB::table('mail_guard_state')->count());
+        $this->assertSame(0, self::guardDb()->table('mail_guard_state')->count());
     }
 
     /** Review round 6: a store that cannot be read stops the logins (fail closed). */

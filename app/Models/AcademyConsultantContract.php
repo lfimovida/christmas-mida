@@ -32,6 +32,9 @@ class AcademyConsultantContract extends Model
         'status',
         'contract_path',
         'generated_at',
+        'cc_read_at',
+        'contract_data_sources',
+        'data_confirmed_at',
         'signed_contract_path',
         'signed_contract_mime',
         'id_document_path',
@@ -51,6 +54,9 @@ class AcademyConsultantContract extends Model
 
     protected $casts = [
         'generated_at' => 'datetime',
+        'cc_read_at' => 'datetime',
+        'contract_data_sources' => 'array',
+        'data_confirmed_at' => 'datetime',
         'id_document_purged_at' => 'datetime',
         'contract_purged_at' => 'datetime',
         'submitted_at' => 'datetime',

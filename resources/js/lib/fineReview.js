@@ -435,6 +435,26 @@ export function fineSourceWarning(source) {
     return null;
 }
 
+export const FINE_COVERAGE_WARNING_BODY = 'As páginas seguintes não foram analisadas: confira no documento se têm mais ofertas ou condições, ou carregue a FINE de cada oferta em separado.';
+
+/**
+ * LF-1524 — a análise lê o PDF todo; só um limite de segurança (texto ou páginas
+ * a mais, ou o tempo do pedido) deixa páginas por ler, e então a GC tem de o
+ * saber. `coverage` vem da análise: { pages_read, pages_total }. Sem coverage,
+ * ou com tudo lido, não há aviso.
+ *
+ * @returns {null | {title: string, body: string}}
+ */
+export function fineCoverageWarning(coverage) {
+    const read = Number(coverage?.pages_read);
+    const total = Number(coverage?.pages_total);
+    if (!Number.isFinite(read) || !Number.isFinite(total) || total < 1 || read >= total) return null;
+    const title = read < 1
+        ? `Só foi lida parte da página 1 de ${total}.`
+        : `Só foram lidas as páginas 1–${read} de ${total}.`;
+    return { title, body: FINE_COVERAGE_WARNING_BODY };
+}
+
 /**
  * LF-100451 — o valor de aquisição do PEDIDO (definido pela gestora) prevalece
  * sobre o que a FINE indica. Devolve null quando não há conflito (o pedido não

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Support\OrganogramaAccess;
 use App\Support\VisibilityScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -27,10 +28,19 @@ class OrganogramaController extends Controller
 
     public function index()
     {
+        // LF-100195 — só os papéis que gerem a equipa leem o organograma. A
+        // lista é a de OrganogramaAccess, a mesma que desenha o cartão
+        // (routeAccess.organograma) e o mapa da Mida. 404, como as outras
+        // páginas que um papel não tem (ProcessManagementController).
+        abort_unless(OrganogramaAccess::allows(Auth::user()), 404);
+
         // LF-100309 / LF-100323 — o DE, o DDJ, o Consultor e o Formando (por
         // omissão) só veem a própria estrutura e o superior direto. Decidido
         // pela definição de backoffice, não aqui.
-        $ownStructure = VisibilityScope::restrictsToOwnStructure(Auth::user());
+        // LF-100195 (revisão): só um papel que lê o organograma alarga o
+        // âmbito — um Consultor que também seja Super Gestor de Crédito não
+        // passa a ver a rede (o mesmo cuidado dos candidatos, revisão #384).
+        $ownStructure = VisibilityScope::restrictsToOwnStructure(Auth::user(), OrganogramaAccess::roles());
 
         $data = $ownStructure
             ? $this->buildOwnStructureTree(Auth::user())
@@ -69,12 +79,33 @@ class OrganogramaController extends Controller
         // puxar para baixo de si um DE de outra estrutura por um PATCH à mão e
         // desfazer a restrição que o limita — esconder o nó não é recusar.
         $viewer = Auth::user();
-        if (VisibilityScope::restrictsToOwnStructure($viewer)) {
+        if (VisibilityScope::restrictsToOwnStructure($viewer, OrganogramaAccess::roles())) {
             $allowed = $this->collectDescendantIds($viewer->id);
             $allowed[] = $viewer->id;
 
             if (!in_array($user->id, $allowed, true) || !in_array($newSupervisorId, $allowed, true)) {
                 abort(403, 'Só pode reestruturar a sua própria estrutura.');
+            }
+        }
+
+        // LF-1506 (revisão) — o Coordenador Nacional muda cargos só na sua rede
+        // (StaffController). Sem isto, puxava qualquer pessoa para baixo de si
+        // e a «rede» deixava de ser um limite. Só reestrutura dentro da sua
+        // subárvore, e liga a ela quem não tem supervisor (a lista «Sem
+        // supervisor»), desde que essa pessoa tenha um cargo abaixo do dele:
+        // nunca o CEO nem outra raiz de nível igual ou acima.
+        if ($viewer->hasRole('NationalCoordinator') && !$viewer->hasAnyRole(['CEO', 'SuperAdmin'])) {
+            $network = $this->collectDescendantIds($viewer->id);
+            $movedIsOrphan = $user->supervisor_id === null;
+            // Nível pelo cargo mais alto de cada um (StaffController::highestRank).
+            $viewerRank = StaffController::highestRank($viewer);
+            $movedRank = StaffController::highestRank($user);
+
+            $movedInReach = (in_array($user->id, $network, true) || $movedIsOrphan) && $movedRank > $viewerRank;
+            $targetInReach = $newSupervisorId === $viewer->id || in_array($newSupervisorId, $network, true);
+
+            if (!$movedInReach || !$targetInReach) {
+                abort(403, 'Só pode reestruturar a sua própria rede.');
             }
         }
 

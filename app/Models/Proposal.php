@@ -7,6 +7,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class Proposal extends Model
@@ -258,6 +259,50 @@ class Proposal extends Model
                 $proposal->number = self::generateNumber();
             }
         });
+
+        // LF-100571: a deleted process keeps its number forever. Without this,
+        // deleting the highest-numbered process handed its number to the next
+        // one, and every link issued by number for the deleted process (emails,
+        // notifications) opened somebody else's.
+        static::deleting(function (Proposal $proposal) {
+            $number = (string) $proposal->number;
+            if ((int) $proposal->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
+                && ctype_digit($number)
+            ) {
+                self::raiseNumberHighWater((int) $number);
+            }
+        });
+    }
+
+    /** Scope of the credit row in process_number_sequences. */
+    private const NUMBER_SEQUENCE_SCOPE = 'credit';
+
+    /**
+     * LF-100571. Records $number as given, so generateNumber() never hands it
+     * out again even once no row carries it.
+     */
+    private static function raiseNumberHighWater(int $number): void
+    {
+        if (! Schema::hasTable('process_number_sequences')) {
+            return;
+        }
+
+        // The migration seeds the row; insertOrIgnore only covers a table
+        // restored without it. Then a single UPDATE: it takes the row lock
+        // that generateNumber() also takes first, so a create overlapping
+        // this delete waits for it and sees the raised value.
+        DB::table('process_number_sequences')->insertOrIgnore([
+            'scope'       => self::NUMBER_SEQUENCE_SCOPE,
+            'last_number' => 0,
+            'created_at'  => now(),
+            'updated_at'  => now(),
+        ]);
+        DB::table('process_number_sequences')
+            ->where('scope', self::NUMBER_SEQUENCE_SCOPE)
+            ->update([
+                'last_number' => DB::raw('GREATEST(last_number, ' . $number . ')'),
+                'updated_at'  => now(),
+            ]);
     }
 
     /**
@@ -267,6 +312,36 @@ class Proposal extends Model
      * so the two ranges cannot collide.
      */
     private const NUMBER_SEQUENCE_FLOOR = 5000;
+
+    /**
+     * LF-100373. The one identifier a process carries in its detail URL
+     * (/processos/detalhe/{key}): the number, which is what the lists and the
+     * emails quote, and the id only for a process that has no number yet.
+     */
+    public function detailKey(): string
+    {
+        return (string) ($this->number !== null && $this->number !== '' ? $this->number : $this->id);
+    }
+
+    /**
+     * Resolve a detail URL key inside $scope. The number wins; the id is only
+     * a fallback for links issued before LF-100373 (emails, notifications),
+     * and those ids are all far below the first number (5001), so a fallback
+     * hit can never be a different process than the link meant. A key that is
+     * also somebody's id therefore never overrides that somebody's number.
+     */
+    public static function findByDetailKey($scope, $key): ?self
+    {
+        $key = (string) $key;
+
+        // A number that exists but is outside $scope is a 404, never a fall
+        // through to the process whose id happens to equal it.
+        if (self::where('number', $key)->exists()) {
+            return (clone $scope)->where('number', $key)->first();
+        }
+
+        return ctype_digit($key) ? (clone $scope)->where('id', (int) $key)->first() : null;
+    }
 
     /**
      * Next process number: a bare sequence number ("5001", "5002", …).
@@ -301,6 +376,22 @@ class Proposal extends Model
      */
     public static function generateNumber(): string
     {
+        // LF-100571: numbers of deleted processes still count as given. The
+        // sequence row is locked BEFORE the proposals scan, in the same order
+        // as a delete (deleting hook, then the row), so a create overlapping
+        // the deletion of the highest process waits and reads the raised
+        // value instead of an older snapshot. The table may not exist yet
+        // while older migrations (the LF-349 backfill) number processes.
+        $deletedHigh = 0;
+        if (Schema::hasTable('process_number_sequences')) {
+            $sequence = DB::table('process_number_sequences')
+                ->where('scope', self::NUMBER_SEQUENCE_SCOPE);
+            if (DB::transactionLevel() > 0) {
+                $sequence->lockForUpdate();
+            }
+            $deletedHigh = (int) $sequence->value('last_number');
+        }
+
         $query = self::whereNotNull('number')
             ->where('number', '!=', '')
             ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC");
@@ -313,7 +404,7 @@ class Proposal extends Model
 
         $lastSeq = $last ? (int) Str::afterLast($last->number, '.') : 0;
 
-        return (string) (max($lastSeq, self::NUMBER_SEQUENCE_FLOOR) + 1);
+        return (string) (max($lastSeq, $deletedHigh, self::NUMBER_SEQUENCE_FLOOR) + 1);
     }
 
     /**
@@ -927,6 +1018,61 @@ class Proposal extends Model
         return in_array($this->stage, self::WRITE_LOCKED_STAGES, true)
             ? 'O titular recusou o consentimento RGPD (Recusado RGPD): o processo está fechado e já não aceita alterações nem notas.'
             : null;
+    }
+
+    /**
+     * #691 F4: the ONE rule that decides whether staff may run (and confirm)
+     * the OCR of a titular's Cartão de Cidadão. null = allowed; otherwise the
+     * pt-PT reason shown to the user. Change the policy here and nowhere else:
+     * the extract/confirm endpoints (ExtractsCitizenCard, before AND after the
+     * provider call) and the detail page's «Extrair dados do CC» controls all
+     * read this method.
+     *
+     * Positive gate, fail closed: THAT titular must have a live consent on this
+     * process — his most recent non-superseded row, signed and neither refused
+     * nor withdrawn. Pending, missing (no row ever, including pre-flow legacy
+     * processes and the pre-22/05/2026 single-consent shape), superseded,
+     * refused or withdrawn all refuse. A withdrawal by any titular of the
+     * process also refuses (the process is being purged), and so does the
+     * terminal «Recusado RGPD» stage. Manual entry of the same fields is not
+     * affected: only the automated processing of the document is.
+     */
+    public function citizenCardOcrConsentRefusal(int $accountHolderId, bool $lock = false): ?string
+    {
+        // One read of the live consents for both questions below. With $lock
+        // (the OCR endpoints, inside their transaction) it is a locking, current
+        // read: a supersede/withdrawal committed after the transaction's read
+        // view opened is seen, or MariaDB's snapshot isolation refuses it with
+        // 1020, which the endpoint answers as 409 — never a stale "signed".
+        $live = $this->proposalRgpdConsents()
+            ->whereNull('superseded_at')
+            ->when($lock, fn ($query) => $query->lockForUpdate())
+            ->orderByDesc('id')
+            ->get();
+
+        // rgpdWithdrawn(), from the same rows: the terminal stage, or a titular
+        // who signed and then left.
+        $withdrawn = $this->stage === 'Recusado RGPD'
+            || $live->contains(fn ($c) => $c->signed_at !== null && $c->rejected_at !== null);
+        if ($this->rgpdRefusedWriteRefusal() !== null || $withdrawn) {
+            return 'O consentimento RGPD foi recusado ou retirado neste processo: a leitura automática do CC não está disponível.';
+        }
+
+        $consent = $live->first(fn ($c) => (int) $c->account_holder_id === $accountHolderId);
+
+        if ($consent === null || $consent->signed_at === null) {
+            if ($consent?->rejected_at !== null) {
+                return 'Este titular recusou o consentimento RGPD: a leitura automática do CC não está disponível.';
+            }
+
+            return 'Este titular ainda não assinou o consentimento RGPD: a leitura automática do CC só fica disponível depois da assinatura.';
+        }
+
+        if ($consent->rejected_at !== null) {
+            return 'Este titular retirou o consentimento RGPD: a leitura automática do CC não está disponível.';
+        }
+
+        return null;
     }
 
     public function outgoingSendRefusal(): ?string

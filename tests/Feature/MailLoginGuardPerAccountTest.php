@@ -71,7 +71,9 @@ class MailLoginGuardPerAccountTest extends TestCase
     private function managerMailer(string $address, FakeSmtpStream $server): Mailer
     {
         $mailer = Mail::build(ProcessEmailSender::smtpConfig($address, 'errada'));
-        $guard = $mailer->getSymfonyTransport();
+        $breaker = $mailer->getSymfonyTransport();
+        $this->assertInstanceOf(CircuitBreakerTransport::class, $breaker, 'LF-100510: her server\'s breaker');
+        $guard = $breaker->inner();
         $this->assertInstanceOf(LoginGuardTransport::class, $guard);
         (new \ReflectionProperty(SmtpTransport::class, 'stream'))->setValue($guard->inner(), $server);
 

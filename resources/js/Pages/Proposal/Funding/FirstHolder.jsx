@@ -17,8 +17,15 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
         birth_date: stepData?.birth_date || "",
         email: stepData?.email || "",
         phone_number: stepData?.phone_number || "",
-        add_next_holder: null,
+        // LF-100561 — the stored answer, so returning to the step shows it.
+        add_next_holder: typeof stepData?.add_next_holder === "boolean" ? stepData.add_next_holder : null,
     });
+
+    const nextHolderDisplayValue = () => {
+        if (data.add_next_holder === true) return "Sim";
+        if (data.add_next_holder === false) return "Não";
+        return "";
+    };
 
     const handleNextHolderChoice = (data) => {
         if (data == "Sim") {
@@ -100,6 +107,7 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                         <SingleSelectionInput
                             options={["Sim", "Não"]}
                             title="Tem segundo titular?"
+                            value={nextHolderDisplayValue()}
                             onChange={handleNextHolderChoice}
                             errorMessage={
                                 errors.add_next_holder &&

@@ -196,6 +196,12 @@ class RealEstateAgentController extends Controller
             abort(403, 'Este lead não pertence a si.');
         }
 
+        // LF-100376: antes da validação (o pedido expurgado não tem nome nem
+        // email, e o «campo obrigatório» escondia a razão). Relida abaixo.
+        if (\App\Models\Lead::anyProcessRgpdLocked(\App\Models\Lead::where('real_estate_lead_id', $lead->id)->pluck('proposal_id'))) {
+            abort(403, \App\Models\Lead::RGPD_REFUSED_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
+        }
+
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
             'name' => 'required|string|max:255',
@@ -207,7 +213,17 @@ class RealEstateAgentController extends Controller
             'follow_up_date' => 'nullable|date',
         ]);
 
-        $lead->update($validated);
+        // LF-100376: o pedido do site que trouxe a lead de um processo «Recusado
+        // RGPD» foi expurgado pela retirada (nome, email, telefone, notas a
+        // nulo). Editá-lo voltava a escrevê-los. Mesma tranca, relida debaixo do
+        // bloqueio do processo, do LeadController::update.
+        \Illuminate\Support\Facades\DB::transaction(function () use ($lead, $validated) {
+            $proposalIds = \App\Models\Lead::where('real_estate_lead_id', $lead->id)->pluck('proposal_id');
+            if (\App\Models\Lead::anyProcessRgpdLocked($proposalIds, lock: true)) {
+                abort(403, \App\Models\Lead::RGPD_REFUSED_EDIT_REFUSAL, ['X-Refusal-Reason' => '1']);
+            }
+            $lead->update($validated);
+        });
 
         return redirect()->back()->with('success', 'Lead atualizado com sucesso.');
     }

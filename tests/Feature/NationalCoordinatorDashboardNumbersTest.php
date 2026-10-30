@@ -557,37 +557,56 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
     // -------------------------------------------------------------------
 
     /**
-     * «Rever Propostas» is closed to the Coordenador Nacional again: the role
-     * lost the «Área Administrativa» that holds its card, and the page may not
-     * open by URL either (NationalCoordinatorBlockedRoutes). The dashboard's
-     * counters stay, unlinked; a single policy still opens.
+     * LF-1503 (André 22/10) — «Rever Propostas» is open to the Coordenador
+     * Nacional again, over the whole network: the "Mais >>" of the C's tab
+     * opens the list with the network ids. Restored from before 3d690f25c,
+     * which had closed the page to the role (LF-100322).
      */
-    public function test_the_insurance_lists_are_closed_to_the_national_coordinator(): void
+    public function test_the_insurance_lists_open_for_the_national_coordinator_with_the_network_ids(): void
     {
         $this->seedNetwork();
         $ids = implode(',', [$this->c1->id, $this->c2->id, $this->c3->id]);
 
-        $this->tab($this->nc1, 'proposal.review', ['view' => 'policies', 'user_ids' => $ids])->assertNotFound();
-        $this->tab($this->nc1, 'proposal.review', ['user_ids' => $ids])->assertNotFound();
-        $this->tab($this->nc1, 'proposal.review', [
-            'view' => 'policies', 'scope' => 'network', 'network_role' => 'Consultant',
-        ])->assertNotFound();
+        // Used to abort(404) for the role — every "Mais >>" of the C's tab was dead.
+        $this->tab($this->nc1, 'proposal.review', ['view' => 'policies', 'user_ids' => $ids])
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('teamFilter.label', '3 consultores'));
 
         $policy = Policy::where('user_id', $this->c2->id)->whereNull('cancel_date')->first();
         $this->tab($this->nc1, 'proposal.review-policy', ['id' => $policy->id])->assertOk();
     }
 
     /**
-     * The `scope=network` marker only ever resolved for the Coordenador
-     * Nacional, who can no longer open the list. For everyone who can, it is
-     * inert: it is not a permission.
+     * The link says "every consultant", not 377 ids.
+     *
+     * The enumerated form was 4 478 characters on a staging with a handful of
+     * people — 55% of nginx's default 8 KB request line — and breaks outright
+     * above ~700 consultants. The marker must resolve to exactly the same set,
+     * and must be inert for anyone whose dashboard does not read the network.
      */
-    public function test_the_network_marker_narrows_nothing_for_anyone_else(): void
+    public function test_the_network_marker_resolves_to_the_same_people_as_the_ids(): void
     {
         $this->seedNetwork();
+        $ids = implode(',', [$this->c1->id, $this->c2->id, $this->c3->id]);
 
-        // For a consultant it narrows nothing and the page's own scope (their
-        // own rows) still applies.
+        $byIds = $this->props($this->tab($this->nc1, 'proposal.review', ['view' => 'policies', 'user_ids' => $ids]));
+        $byMarker = $this->props($this->tab($this->nc1, 'proposal.review', [
+            'view' => 'policies', 'scope' => 'network', 'network_role' => 'Consultant',
+        ]));
+
+        $this->assertSame($byIds['policies'], $byMarker['policies']);
+        $this->assertSame('3 consultores', $byMarker['teamFilter']['label']);
+
+        // Another role's marker resolves to that role's people, not to this one's.
+        $this->assertSame(
+            '1 diretor de equipa',
+            $this->props($this->tab($this->nc1, 'proposal.review', [
+                'view' => 'policies', 'scope' => 'network', 'network_role' => 'TeamDirector',
+            ]))['teamFilter']['label']
+        );
+
+        // A marker is not a permission: for a consultant it narrows nothing and
+        // the page's own scope (their own rows) still applies.
         $consultantProps = $this->props($this->tab($this->c2, 'proposal.review', [
             'view' => 'policies', 'scope' => 'network', 'network_role' => 'Consultant',
         ]));
@@ -597,10 +616,16 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
             collect($consultantProps['policies'])->pluck('user_id')->unique()->values()->all()
         );
 
-        // ...and a shape the parameter was never meant to have changes nothing
-        // either. `?network_role[]=x` used to reach a (string) cast and 500 the
-        // page for any logged-in user.
-        $arrayed = $this->actingAs($this->c2)->get(
+        // Nonsense in the parameter changes nothing either.
+        $this->assertNull($this->props($this->tab($this->nc1, 'proposal.review', [
+            'view' => 'policies', 'scope' => 'network', 'network_role' => 'CEO',
+        ]))['teamFilter']);
+
+        // ...and neither does a shape the parameter was never meant to have.
+        // `?network_role[]=x` used to reach a (string) cast and 500 the page
+        // for any logged-in user — failing closed, but failing loudly, in our
+        // error tracker rather than theirs.
+        $arrayed = $this->actingAs($this->nc1)->get(
             route('proposal.review', ['view' => 'policies', 'scope' => 'network']) . '&network_role[]=Consultant'
         );
         $arrayed->assertOk();
@@ -634,14 +659,16 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
         $policy = Policy::where('user_id', $this->c2->id)->whereNull('cancel_date')->firstOrFail();
         $policy->forceFill(['proposal_id' => $proposal->id])->save();
 
-        // The lists through a regional Coordinator over c2: the Coordenador
-        // Nacional no longer opens them (NationalCoordinatorBlockedRoutes), and
-        // the anonymisation is the same for every coordinator.
+        // LF-1503 — the Coordenador Nacional opens the lists again (whole
+        // network); a regional Coordinator over c2 stays as the second
+        // coordinator, the anonymisation is the same for both.
         $regional = $this->regionalCoordinatorOverC2();
 
         $responses = [
-            'lista de apólices' => $this->tab($regional, 'proposal.review', ['view' => 'policies', 'user_ids' => $ids]),
-            'lista de propostas' => $this->tab($regional, 'proposal.review', ['user_ids' => $ids]),
+            'lista de apólices' => $this->tab($this->nc1, 'proposal.review', ['view' => 'policies', 'user_ids' => $ids]),
+            'lista de propostas' => $this->tab($this->nc1, 'proposal.review', ['user_ids' => $ids]),
+            'lista de apólices (Coordenador)' => $this->tab($regional, 'proposal.review', ['view' => 'policies', 'user_ids' => $ids]),
+            'lista de propostas (Coordenador)' => $this->tab($regional, 'proposal.review', ['user_ids' => $ids]),
             'detalhe da apólice' => $this->tab($this->nc1, 'proposal.review-policy', ['id' => $policy->id]),
         ];
 
@@ -855,17 +882,17 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
         $policy = Policy::where('user_id', $this->c2->id)->whereNull('cancel_date')->firstOrFail();
         $policy->forceFill(['proposal_id' => $proposal->id])->save();
 
-        // A regional Coordinator over c2: the Coordenador Nacional no longer
-        // opens the list (NationalCoordinatorBlockedRoutes).
+        // LF-1503 — the Coordenador Nacional opens the list again; the
+        // regional Coordinator over c2 is checked alongside.
         $regional = $this->regionalCoordinatorOverC2();
         $rows = fn (string $viewer, array $query) => $this->props(
-            $this->tab($viewer === 'nc' ? $regional : $this->c2, 'proposal.review', $query)
+            $this->tab(match ($viewer) { 'nc' => $this->nc1, 'regional' => $regional, default => $this->c2 }, 'proposal.review', $query)
         );
 
         // The exact name, and a prefix of it — an oracle is built from prefixes.
         foreach ([self::CLIENT_NAME, 'Tomador Conf', 'Tomador'] as $needle) {
-            foreach ([['view' => 'policies'], []] as $view) {
-                $props = $rows('nc', $view + ['search' => $needle]);
+            foreach ([['view' => 'policies'], []] as $view) foreach (['nc', 'regional'] as $viewer) {
+                $props = $rows($viewer, $view + ['search' => $needle]);
 
                 $this->assertSame([], $props['policies'], "apólices: «{$needle}» devolveu linhas ao coordenador");
                 $this->assertSame([], $props['proposals'], "propostas: «{$needle}» devolveu linhas ao coordenador");
@@ -910,6 +937,10 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
 
         // Live-vs-guarded discriminator: the same call by a role that may.
         $this->c2->forceFill(['supervisor_id' => $this->de->id])->save();
+        // LF-100264: reatribuir é EDITAR — a proposta tem de ser da equipa do
+        // DE (antes a PATCH aceitava qualquer proposta), por isso o autor
+        // também passa para baixo dele.
+        $this->c1->forceFill(['supervisor_id' => $this->de->id])->save();
 
         $this->actingAs($this->de)
             ->patch(route('proposals.update-assignment', ['id' => $proposal->id]), ['assigned_id' => $this->c2->id]);

@@ -41,4 +41,14 @@ class AcademyQuizQuestion extends Model
     {
         return $this->belongsTo(AcademyQuizSection::class, 'section_id');
     }
+
+    /**
+     * LF-100225 — pergunta de escolha múltipla com mais do que uma opção certa
+     * (a opção «Outra» não conta): o formando responde com caixas de seleção.
+     */
+    public function allowsMultipleAnswers(): bool
+    {
+        return $this->tipo === 'multiple_choice'
+            && $this->options->where('is_correct', true)->where('is_other_option', false)->count() > 1;
+    }
 }

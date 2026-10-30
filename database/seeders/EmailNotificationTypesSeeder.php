@@ -434,33 +434,37 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 // Recipients are the banks the Gestora de Crédito picks on each
-                // process, so there is no recipient rule to configure here —
-                // what this entry gives the admin page is the on/off switch.
+                // process; the recipient rule here only picks internal copies
+                // (LF-100188, ProcessManagementController::sendBankEmailCopies).
                 'key' => 'documents_sent_to_bank',
                 'name' => 'Documentação enviada ao Banco',
-                'description' => 'Email da Gestora de Crédito para o banco com a documentação do processo em anexo e o pedido explícito de envio das simulações. Os destinatários são os bancos escolhidos em cada processo; esta definição é o interruptor geral do envio.',
+                'description' => 'Email da Gestora de Crédito para o banco com a documentação do processo em anexo e o pedido explícito de envio das simulações. Os destinatários são os bancos escolhidos em cada processo; aqui liga-se ou desliga-se o envio e escolhe-se quem recebe cópia interna (por omissão, ninguém).',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
+                    // LF-100188: o banco é o destinatário principal (fixo); isto
+                    // define as cópias internas — por omissão, nenhuma.
                     'is_enabled' => true,
-                    'recipient_type' => 'user_related',
+                    'recipient_type' => 'emails',
                     'recipient_roles' => null,
-                    'recipient_emails' => null,
-                    'user_related_field' => 'form_email',
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
                 ],
             ],
             [
                 'key' => 'bank_daily_reminder',
                 'name' => 'Lembrete diário ao Banco',
-                'description' => 'Lembrete automático diário aos bancos que ainda não responderam, a partir do dia seguinte ao primeiro envio da documentação. Além deste interruptor geral, a automação tem de ser ligada pela Gestora de Crédito processo a processo — por omissão está desligada.',
+                'description' => 'Lembrete automático diário aos bancos que ainda não responderam, a partir do dia seguinte ao primeiro envio da documentação. Além deste interruptor geral, a automação tem de ser ligada pela Gestora de Crédito processo a processo — por omissão está desligada. Aqui escolhe-se também quem recebe cópia interna (por omissão, ninguém).',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
+                    // LF-100188: o banco é o destinatário principal (fixo); isto
+                    // define as cópias internas — por omissão, nenhuma.
                     'is_enabled' => true,
-                    'recipient_type' => 'user_related',
+                    'recipient_type' => 'emails',
                     'recipient_roles' => null,
-                    'recipient_emails' => null,
-                    'user_related_field' => 'form_email',
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
                 ],
             ],
             [
@@ -943,6 +947,25 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
 
+            [
+                // LF-1409 — lembrete mensal (dia 1, 08:30) para rever a Euribor,
+                // a TAEG e o Imposto do Selo dos simuladores. CEO + Direção
+                // Financeira por decisão do André (20/09). A mesma entrada vive
+                // na migração 2026_10_25_090000 — muda as duas.
+                'key' => 'simulator_rates_monthly_reminder',
+                'name' => 'Lembrete Mensal — Euribor, TAEG e Imposto do Selo',
+                'description' => 'No dia 1 de cada mês, lembra de rever os valores usados pelos simuladores: a Euribor do simulador Vida Habitação (Configurações Gerais), o Imposto do Selo e a TAEG (Simulador de Crédito — Valores), com os valores atuais e os links para cada página.',
+                'category' => 'reminders',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CEO', 'FinancialDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+
             // System
             [
                 'key' => 'new_user_registered',
@@ -1093,10 +1116,10 @@ class EmailNotificationTypesSeeder extends Seeder
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
-                    'recipient_type' => 'form_email', // Uses dynamic email (trainee's email)
+                    'recipient_type' => 'user_related', // Uses dynamic email (trainee's email)
                     'recipient_roles' => null,
                     'recipient_emails' => [],
-                    'user_related_field' => null,
+                    'user_related_field' => 'form_email', // LF-100188: 'form_email' não é um recipient_type (enum)
                 ],
             ],
             [
@@ -1107,10 +1130,10 @@ class EmailNotificationTypesSeeder extends Seeder
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
-                    'recipient_type' => 'form_email', // Uses dynamic email (trainee's email)
+                    'recipient_type' => 'user_related', // Uses dynamic email (trainee's email)
                     'recipient_roles' => null,
                     'recipient_emails' => [],
-                    'user_related_field' => null,
+                    'user_related_field' => 'form_email', // LF-100188: 'form_email' não é um recipient_type (enum)
                 ],
             ],
             [
@@ -1121,10 +1144,10 @@ class EmailNotificationTypesSeeder extends Seeder
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
-                    'recipient_type' => 'form_email', // Uses dynamic email
+                    'recipient_type' => 'user_related', // Uses dynamic email
                     'recipient_roles' => null,
                     'recipient_emails' => [],
-                    'user_related_field' => null,
+                    'user_related_field' => 'form_email', // LF-100188: 'form_email' não é um recipient_type (enum)
                 ],
             ],
             // User Management
@@ -1136,10 +1159,10 @@ class EmailNotificationTypesSeeder extends Seeder
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
-                    'recipient_type' => 'form_email', // Uses the new user's email
+                    'recipient_type' => 'user_related', // Uses the new user's email
                     'recipient_roles' => null,
                     'recipient_emails' => [],
-                    'user_related_field' => null,
+                    'user_related_field' => 'form_email', // LF-100188: 'form_email' não é um recipient_type (enum)
                 ],
             ],
             [
@@ -1150,10 +1173,10 @@ class EmailNotificationTypesSeeder extends Seeder
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
-                    'recipient_type' => 'form_email', // Uses the trainee's email
+                    'recipient_type' => 'user_related', // Uses the trainee's email
                     'recipient_roles' => null,
                     'recipient_emails' => [],
-                    'user_related_field' => null,
+                    'user_related_field' => 'form_email', // LF-100188: 'form_email' não é um recipient_type (enum)
                 ],
             ],
             [

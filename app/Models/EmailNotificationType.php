@@ -87,6 +87,44 @@ class EmailNotificationType extends Model
         'credit_simulation_sent',
     ];
 
+    /**
+     * LF-100188 — tipos cujo destinatário PRINCIPAL é escolhido pelo próprio
+     * envio e não pela página: o novo utilizador, os bancos escolhidos no
+     * processo, o 1.º titular. Não passam por send() (não há notificação
+     * genérica que os sirva) e por isso não estão em CLIENT_FACING_KEYS.
+     *
+     * Na página, a configuração de destinatários destes tipos define só quem
+     * recebe CÓPIA; o principal aparece como fixo, com o texto daqui. O
+     * envio lê as cópias com EmailNotificationService::copyRecipients().
+     */
+    public const FIXED_PRIMARY_RECIPIENT_KEYS = [
+        'user_set_password'      => 'O próprio utilizador criado',
+        'trainee_set_password'   => 'O próprio formando criado',
+        'documents_sent_to_bank' => 'Os bancos escolhidos em cada processo',
+        'bank_daily_reminder'    => 'Os bancos que ainda não responderam',
+        'client_report_sent'     => 'O cliente (1.º titular do processo)',
+    ];
+
+    /**
+     * Dos tipos acima, os que não admitem cópia nenhuma: o email leva um link
+     * pessoal para definir a password, e uma cópia entregava a conta a quem a
+     * recebesse. A página não mostra destinatários e a rota não os grava.
+     */
+    public const NO_COPY_KEYS = [
+        'user_set_password',
+        'trainee_set_password',
+    ];
+
+    public function fixedPrimaryRecipient(): ?string
+    {
+        return self::FIXED_PRIMARY_RECIPIENT_KEYS[$this->key] ?? null;
+    }
+
+    public function allowsCopies(): bool
+    {
+        return ! in_array($this->key, self::NO_COPY_KEYS, true);
+    }
+
     public static function isClientFacingKey(string $key): bool
     {
         return in_array($key, self::CLIENT_FACING_KEYS, true);

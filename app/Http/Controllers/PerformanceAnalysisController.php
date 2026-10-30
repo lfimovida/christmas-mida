@@ -44,7 +44,7 @@ class PerformanceAnalysisController extends Controller
 
             // Check if current user can view this member's analysis
             if (!$user->canViewUserPerformance($memberId)) {
-                abort(403, 'You do not have permission to view this analysis');
+                abort(403, 'Não tem permissão para ver esta análise.');
             }
 
             // Render team member individual view within team context
@@ -729,7 +729,10 @@ class PerformanceAnalysisController extends Controller
                 }
 
         return $performers
-                    ->sortByDesc('api')
+                    ->sortBy([
+                        ['api', 'desc'],
+                        ['id', 'asc'], // Tie-breaker: ascending user ID
+                    ])
             ->take($limit)
                     ->values();
     }

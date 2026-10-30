@@ -4,12 +4,13 @@ import ImportantDocumentUploader from "@/Components/Proposals/ImportantDocumentU
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { queueVisit, isSkippedVisit, notifyDroppedAction, dismissDroppedAction } from "@/lib/emissionVisitQueue";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null }) {
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false }) {
     const [uploadedFiles, setUploadedFiles] = useState(() => {
         const initial = {};
         existingDocuments.forEach(doc => {
@@ -17,15 +18,27 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         });
         return initial;
     });
+    // LF-100561 — files already in the session, per titular, so the page
+    // shows them again after a reload (as the insurance page does).
+    const existingByTitular = useMemo(() => {
+        const m = {};
+        existingDocuments.forEach((doc) => {
+            const entry = (m[`${doc.titular_type}_${doc.titular_index}`] ??= { type: doc.document_type });
+            entry[doc.side] = { name: doc.name, size: doc.size };
+        });
+        return m;
+    }, [existingDocuments]);
     // Document type chosen per titular (key "{type}_{index}"); drives front/back
     // vs single validation and the upload key.
     const titKey = (t) => `${t.type}_${t.index}`;
     const [docTypes, setDocTypes] = useState(() => {
         const m = {};
-        titulars.forEach((t) => { m[titKey(t)] = t.identity_document_type || 'cc'; });
+        titulars.forEach((t) => { m[titKey(t)] = existingByTitular[titKey(t)]?.type || t.identity_document_type || 'cc'; });
         return m;
     });
     const [isSubmitting, setIsSubmitting] = useState(false);
+    // LF-100561 — the «Ação interrompida» notice belongs to this page.
+    useEffect(() => dismissDroppedAction, []);
 
     const handleUploadSuccess = (titularKey, side, fileData) => {
         setUploadedFiles(prev => ({
@@ -106,7 +119,8 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         setIsSubmitting(true);
         
         // Submit proposal (CC documents are already in session)
-        router.post(route("proposal.funding-emit-post"), { is_draft: false }, {
+        // LF-100561 — after the uploads still in the queue, never cancelling one.
+        queueVisit(() => new Promise((settled) => router.post(route("proposal.funding-emit-post"), { is_draft: false }, {
             preserveState: false,
             preserveScroll: false,
             onSuccess: () => {
@@ -134,7 +148,13 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
             },
             onFinish: () => {
                 setIsSubmitting(false);
+                settled();
             },
+        }))).catch((error) => {
+            setIsSubmitting(false);
+            if (!isSkippedVisit(error)) throw error;
+            // Dropped while waiting (another visit on this page): say so.
+            notifyDroppedAction();
         });
     };
 
@@ -156,6 +176,20 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                         </p>
                     </div>
 
+                    {/* LF-100554 — session files this session did not upload are dropped. */}
+                    {discardedIdentityDocuments.length > 0 && (
+                        <div role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning">
+                            Os documentos de identificação carregados para {discardedIdentityDocuments.join(', ')} foram
+                            removidos porque já não correspondem às pessoas desta proposta. Carregue-os de novo.
+                        </div>
+                    )}
+
+                    {discardedImportantDocument && (
+                        <div role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning">
+                            O documento importante carregado foi removido porque já não pertence a esta proposta. Carregue-o de novo.
+                        </div>
+                    )}
+
                     {titulars.length === 0 ? (
                         <div className="text-center py-8 text-neutral-600">
                             <p>Nenhum titular encontrado. Por favor, volte e complete os dados dos titulares.</p>
@@ -164,12 +198,16 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                         titulars.map((titular) => {
                             const k = titKey(titular);
                             const dtype = docTypes[k] || 'cc';
+                            const existing = existingByTitular[k]?.type === dtype ? existingByTitular[k] : null;
                             return (
                                 <CCUploader
                                     key={`${titular.type}_${titular.index}`}
                                     titularName={titular.name}
                                     titularType={titular.type}
                                     titularIndex={titular.index}
+                                    defaultDocumentType={dtype}
+                                    existingFront={existing ? (existing.front || existing.single || null) : null}
+                                    existingBack={existing?.back || null}
                                     onDocumentTypeChange={(newType) => {
                                         setDocTypes((prev) => ({ ...prev, [k]: newType }));
                                         // Type changed → drop this titular's staged files (the uploader clears its own too).

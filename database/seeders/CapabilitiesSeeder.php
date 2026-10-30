@@ -76,8 +76,10 @@ class CapabilitiesSeeder extends Seeder
         'admin.definicoes_gerais' => ['CEO', 'SuperAdmin'],
         'admin.definicoes_comissoes' => ['CEO', 'SuperAdmin', 'FinancialDirector'],
         'admin.simulador_credito' => ['CEO', 'SuperAdmin'],
-        // RequiredDocumentsSettingsAccess (LF-1494: a gestão de crédito também)
+        // RequiredDocumentsSettingsAccess; LF-1494: a Diretora de Crédito também
         'admin.documentos_exigidos' => ['CEO', 'SuperAdmin', 'CreditManager'],
+        // As rotas de fontes internas conservam a guarda role:SuperAdmin.
+        'admin.mida_fontes' => ['SuperAdmin'],
         'admin.documentos' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator'],
         // = permissions.js hasDocumentsManagementAccess
         'admin.vales' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator', 'FinancialDirector'],
@@ -106,7 +108,7 @@ class CapabilitiesSeeder extends Seeder
         'comissoes.diagnostico' => self::FINANCE,
         // ComissoesController::FINANCIAL_ROLES
         'comissoes.ver_financeiro' => self::FINANCE,
-        // HomepageNavigationAccess::PERSONAL_COMMISSIONS_ROLES (LF-1472)
+        // HomepageNavigationAccess::PERSONAL_COMMISSIONS_ROLES (LF-1472: as chefias comerciais também)
         'comissoes.ver_proprias' => ['Consultant', 'Coordinator', 'CreditTeamManager', 'JuniorDistrictDirector', 'NationalCoordinator', 'OperationsDirector', 'TeamDirector', 'Trainee'],
         'salarios.gerir' => self::FINANCE,
         'divida_cancelados.gerir' => self::FINANCE,
@@ -128,16 +130,14 @@ class CapabilitiesSeeder extends Seeder
         // = DevReminderDebugController::ALLOWED_ROLES
         'processos.debug_lembretes' => ['CreditManager', 'CreditTeamManager', 'CEO'],
         // ReviewProposalsAccess::ROLES (mais a flag can_access_insurance do utilizador)
-        'propostas.rever' => ['CEO', 'Coordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee'],
+        'propostas.rever' => ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee'],
         'propostas.atribuir' => ['CreditManager', 'CEO', 'JuniorDistrictDirector', 'TeamDirector'],
         'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO'],
         // = ProcessEmailAccess::DEFAULT_ROLES (o teste confirma), dentro de
         // ProcessEmailAccess::ROLES, mais a flag process_email.enabled. LF-100454:
-        // run() grava a definição `process_email_access_roles` quando existe;
-        // até à fase 2 a fonte de verdade é Definições Gerais e nada pode ler
-        // esta capacidade. O SuperAdmin só a caixa dele (LF-100539).
+        // quem vê a caixa é a definição `process_email_access_roles`; run() grava-a
+        // quando existe, e até à fase 2 nada pode ler esta capacidade.
         'email_processos.usar' => ['CEO', 'SuperAdmin'],
-        // ProcessEmailAccess::GLOBAL_ROLES
         'email_processos.ver_todos' => ['CreditManager', 'CEO'],
         // IdentityDocumentAccess::TRANSVERSAL_ROLES
         'documentos_identificacao.ver_todos' => ['SuperAdmin', 'CEO', 'CreditManager', 'FinancialDirector', 'AdministrativeCoordinator'],
@@ -154,10 +154,13 @@ class CapabilitiesSeeder extends Seeder
         'leads.distribuir' => ['CEO', 'AdministrativeCoordinator', 'Coordinator', 'NationalCoordinator', 'OperationsDirector', 'FinancialDirector', 'MarketingDirector', 'CreditManager'],
         'leads.administrar' => ['CEO', 'CreditManager'],
         // HomepageNavigationAccess::atRiskPolicies (mais can_access_insurance); AtRiskPolicyService::SEE_ALL_ROLES
-        'apolices.em_risco' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Consultant', 'JuniorDistrictDirector', 'TeamDirector'],
+        // LF-100353: o Coordenador, o Coordenador Nacional e o Diretor de Operações também
+        'apolices.em_risco' => ['CEO', 'SuperAdmin', 'FinancialDirector', 'Consultant', 'JuniorDistrictDirector', 'TeamDirector', 'Coordinator', 'NationalCoordinator', 'OperationsDirector'],
         'apolices.em_risco_ver_todas' => self::FINANCE,
         // ClientContactVisibility::FULL_ACCESS_ROLES
         'clientes.contactos_completos' => ['CEO', 'FinancialDirector', 'AdministrativeCoordinator'],
+        // OrganogramaAccess::roles() (LF-100195, André 21/10): quem gere a equipa + VisibilityScope::ROLES
+        'organograma.ver' => ['CEO', 'SuperAdmin', 'OperationsDirector', 'NationalCoordinator', 'Coordinator', 'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'MarketingDirector', 'TeamDirector', 'JuniorDistrictDirector', 'Consultant', 'Trainee'],
         // role: de organograma.update-supervisor = OrganogramaController::EDIT_ROLES
         'organograma.mudar_supervisor' => ['CEO', 'OperationsDirector', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector'],
 
@@ -187,10 +190,7 @@ class CapabilitiesSeeder extends Seeder
         // verdade é Definições Gerais e nada pode ler esta capacidade.
         'mida.usar' => ['CEO', 'SuperAdmin', 'MarketingDirector', '3D Designer'],
         'mida.modo_deus' => ['CEO', 'SuperAdmin'],
-        // = MidaMeetingAccess::DEFAULT_ROLES (LF-100512; o teste confirma). Como
-        // mida.usar: run() grava `mida_meetings_access_roles` e nada a lê antes da fase 2.
-        'mida.reunioes' => ['CEO'],
-        // MidaMeetingFinancePolicy::viewAny (LF-100513)
+        'mida.reunioes' => ['CEO', 'SuperAdmin'],
         'mida.reunioes_financeiro' => ['CEO', 'SuperAdmin'],
     ];
 
@@ -246,8 +246,8 @@ class CapabilitiesSeeder extends Seeder
 
         $grants = self::GRANTS;
         $grants['mida.usar'] = MidaAccess::visibleRoles();
-        $grants['email_processos.usar'] = ProcessEmailAccess::visibleRoles();
         $grants['mida.reunioes'] = MidaMeetingAccess::roles();
+        $grants['email_processos.usar'] = ProcessEmailAccess::visibleRoles();
 
         $visibility = VisibilityScope::settings();
 
@@ -261,11 +261,8 @@ class CapabilitiesSeeder extends Seeder
             foreach ($revoke as $name) {
                 $role->revokePermissionTo($name);
             }
-            if ($revoke !== []) {
-                // revokePermissionTo larga a relação; givePermissionTo voltaria a
-                // carregá-la por lazy load (proibido fora de produção).
-                $role->load('permissions');
-            }
+            // Spatie clears this relation on revocation; strict DEV forbids a lazy reload.
+            $role->loadMissing('permissions');
             $role->givePermissionTo(array_values(array_diff($wanted, $held)));
 
             if (array_key_exists($role->name, self::ATTRIBUTES)) {

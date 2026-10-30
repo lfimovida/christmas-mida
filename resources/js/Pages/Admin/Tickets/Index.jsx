@@ -94,6 +94,7 @@ export default function AdminTicketsIndex({ auth, tickets, filters = {}, categor
                                             <th className="px-4 py-3">Atribuído</th>
                                             <th className="px-4 py-3">Atualizado</th>
                                             <th className="px-4 py-3">Estado</th>
+                                            <th className="px-4 py-3">MIDA</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-neutral-50">
@@ -113,6 +114,13 @@ export default function AdminTicketsIndex({ auth, tickets, filters = {}, categor
                                                 <td className="px-4 py-3">{t.assignee_name || "—"}</td>
                                                 <td className="px-4 py-3 whitespace-nowrap">{formatTicketDate(t.updated_at)}</td>
                                                 <td className="px-4 py-3"><TicketStatusBadge status={t.status} label={t.status_label} /></td>
+                                                <td className="px-4 py-3 min-w-48">
+                                                    {t.mida_state === "escalated" && <span className="rounded-lg bg-amber-100 px-2 py-1 text-xs font-semibold text-amber-800">Suporte humano necessário</span>}
+                                                    {t.mida_state === "answered" && <span className="rounded-lg bg-blue-100 px-2 py-1 text-xs font-semibold text-blue-800">Resposta MIDA</span>}
+                                                    {t.mida_state === "queued" && <span className="rounded-lg bg-neutral-100 px-2 py-1 text-xs font-semibold text-neutral-800">Análise MIDA pendente</span>}
+                                                    {t.mida_state === "invalidated" && <span className="rounded-lg bg-neutral-100 px-2 py-1 text-xs font-semibold text-neutral-800">Análise MIDA invalidada</span>}
+                                                    {t.mida_explanation && <span className="mt-1 block text-xs text-neutral-700">{t.mida_explanation}</span>}
+                                                </td>
                                             </tr>
                                         ))}
                                     </tbody>

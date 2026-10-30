@@ -52,7 +52,7 @@ export default function HealthHospitalizationInsuranceStep2Form({
                         eloquent
                     />
 
-                    <NotesInput onChange={(data) => setData("notes", data)} />
+                    <NotesInput value={data.notes} onChange={(data) => setData("notes", data)} />
                 </div>
 
                 <div className="flex flex-wrap gap-2 mt-5">

@@ -248,12 +248,17 @@ class ProcessEmailMatcher
             return null;
         }
 
+        // LF-100133: agrupado pelo nome ATUAL do banco — as linhas escritas
+        // antes e depois de um banco ser renomeado no cadastro são o mesmo banco.
+        $identity = \App\Support\BankIdentity::forProposal($proposal->id);
         $contacted = ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
-            ->get(['recipient_name', 'recipient_email'])
-            ->groupBy('recipient_name');
+            ->get()
+            ->groupBy(fn ($l) => (string) $identity->currentName($l->recipient_name, $l->bank_contact_id));
 
-        $repliedBank = $repliedTo ? ($repliedTo->context['bank_name'] ?? $repliedTo->recipient_name) : null;
+        $repliedBank = $repliedTo
+            ? $identity->currentName($repliedTo->recipient_name, $repliedTo->bank_contact_id)
+            : null;
         if ($repliedBank !== null && ! $contacted->has($repliedBank)) {
             $repliedBank = null;
         }
@@ -261,7 +266,10 @@ class ProcessEmailMatcher
         $matches = [];
         foreach ($contacted as $bankName => $rows) {
             $domains = $rows->pluck('recipient_email')->map(fn ($e) => self::domainOf($e))->filter()->all();
-            $registered = self::domainOf(BankContact::where('bank_name', $bankName)->value('email'));
+            $bankId = $identity->idFor((string) $bankName);
+            $registered = self::domainOf($bankId !== null
+                ? BankContact::whereKey($bankId)->value('email')
+                : BankContact::where('bank_name', $bankName)->value('email'));
             if ($registered) {
                 $domains[] = $registered;
             }

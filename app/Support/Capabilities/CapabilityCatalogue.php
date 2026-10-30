@@ -46,6 +46,7 @@ final class CapabilityCatalogue
         'admin.definicoes_gerais' => 'Definições gerais da plataforma',
         'admin.definicoes_comissoes' => 'Taxas e exceções das comissões',
         'admin.simulador_credito' => 'Valores do simulador de crédito',
+        'admin.mida_fontes' => 'Gerir fontes e documentos internos da Mida',
         'admin.documentos_exigidos' => 'Documentos exigidos por tipo de financiamento e imóvel',
         'admin.documentos' => 'Gerir a biblioteca de documentos (criar, editar, atribuir)',
         'admin.vales' => 'Gerir vales (vouchers)',
@@ -107,6 +108,7 @@ final class CapabilityCatalogue
         'apolices.em_risco' => 'Cartão de apólices em risco na página inicial',
         'apolices.em_risco_ver_todas' => 'Ver as apólices em risco de toda a empresa',
         'clientes.contactos_completos' => 'Ver sempre os contactos completos dos clientes',
+        'organograma.ver' => 'Abrir o organograma',
         'organograma.mudar_supervisor' => 'Mudar o superior de qualquer pessoa no organograma',
 
         // -------------------------------------------------------------- Equipa
@@ -132,8 +134,8 @@ final class CapabilityCatalogue
         // ---------------------------------------------------------------- Mida
         'mida.usar' => 'Falar com a Mida',
         'mida.modo_deus' => 'Modo deus da Mida',
-        'mida.reunioes' => 'Reuniões da Mida: pedir o bot, ver e gerir as reuniões',
-        'mida.reunioes_financeiro' => 'Custos das reuniões da Mida (só leitura)',
+        'mida.reunioes' => 'Criar e acompanhar reuniões da Mida',
+        'mida.reunioes_financeiro' => 'Consultar custos das reuniões da Mida',
     ];
 
     /** @return list<string> */

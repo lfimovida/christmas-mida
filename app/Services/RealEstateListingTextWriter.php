@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\RealEstateProcess;
 use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaProviderFactory;
 use RuntimeException;
 
 /**
@@ -31,8 +32,16 @@ use RuntimeException;
  */
 class RealEstateListingTextWriter
 {
-    public function __construct(private readonly MidaProvider $provider)
+    private readonly MidaProvider $provider;
+
+    /**
+     * LF-100059 — always Azure, whatever MIDA_AI_PROVIDER says: the listing text
+     * carries process data (see MidaProviderFactory::CONSUMERS for why there is
+     * no switch). A fake bound by a test is kept.
+     */
+    public function __construct(MidaProvider $provider)
     {
+        $this->provider = MidaProviderFactory::forConsumer(self::class, $provider);
     }
 
     /**

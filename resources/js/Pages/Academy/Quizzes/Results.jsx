@@ -73,6 +73,9 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
     // Validation errors state
     const [validationErrors, setValidationErrors] = useState({});
 
+    // LF-1147: router.post não liga o `processing` do useForm; sem isto um duplo
+    // clique enviava duas avaliações em paralelo.
+    const [grading, setGrading] = useState(false);
     const { data, setData, post, processing, errors } = useForm({
         answers: answers.map(answer => ({
             answer_id: answer.id,
@@ -277,10 +280,13 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
             : 'academy.quiz-attempts.grade';
 
         // Use router.post with explicit data to ensure we send the correct values
+        if (grading) return;
         router.post(route(gradeRouteName, attempt.id), {
             answers: manuallyGradedAnswers,
             final_score: totalScore,
         }, {
+            onStart: () => setGrading(true),
+            onFinish: () => setGrading(false),
             onSuccess: () => {
                 // Page will refresh with updated data
             }
@@ -489,7 +495,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                 <p className="text-sm font-medium text-neutral-800 mb-2">Opções da Pergunta:</p>
                                                                 <div className="space-y-2 ml-4 mb-3">
                                                                     {question.options?.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                                        const isSelected = answer?.selected_option_id === option.id;
+                                                                        const isSelected = answer?.selected_option_ids?.length ? answer.selected_option_ids.includes(option.id) : answer?.selected_option_id === option.id;
                                                                         const isOtherOption = option.is_other_option;
                                                                         const isCorrectOption = option.is_correct;
 
@@ -613,7 +619,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                             <p className="text-sm font-medium text-neutral-800 mb-2">Resposta do Formando:</p>
                                                             <div className="space-y-2 ml-4">
                                                                 {question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                                    const isSelected = answer?.selected_option_id === option.id;
+                                                                    const isSelected = answer?.selected_option_ids?.length ? answer.selected_option_ids.includes(option.id) : answer?.selected_option_id === option.id;
                                                                     const isCorrectOption = option.is_correct;
 
                                                                     return (
@@ -688,8 +694,8 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                 </p>
                                             </div>
                                         )}
-                                        <PrimaryButton type="submit" disabled={processing}>
-                                            {processing ? 'A avaliar...' : 'Finalizar Avaliação'}
+                                        <PrimaryButton type="submit" disabled={processing || grading}>
+                                            {(processing || grading) ? 'A avaliar...' : 'Finalizar Avaliação'}
                                         </PrimaryButton>
                                     </div>
                                 </div>
@@ -753,7 +759,7 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                     {question.options && question.options.length > 0 && (
                                                         <div className="space-y-2 ml-4">
                                                             {question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
-                                                                const isSelected = answer?.selected_option_id === option.id;
+                                                                const isSelected = answer?.selected_option_ids?.length ? answer.selected_option_ids.includes(option.id) : answer?.selected_option_id === option.id;
                                                                 const isCorrectOption = option.is_correct;
 
                                                                 return (

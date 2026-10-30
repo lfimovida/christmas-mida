@@ -8,7 +8,7 @@ const source = fs.readFileSync(new URL('../public/avatar.js', import.meta.url), 
 function harness({ play = () => Promise.resolve() } = {}) {
     const nodes = new Map();
     const body = { classList: { toggle() {} } };
-    for (const id of ['state', 'caption', 'portrait']) nodes.set(id, { textContent: '', style: { display: '' }, classList: { toggle() {} } });
+    for (const id of ['state', 'caption', 'portrait', 'rec']) nodes.set(id, { textContent: '', style: { display: '' }, classList: { toggle() {} } });
     const sent = [];
     let socket;
     const sockets = [];
@@ -39,8 +39,22 @@ function harness({ play = () => Promise.resolve() } = {}) {
     };
     context.window = context;
     vm.runInNewContext(source, context, { filename: 'avatar.js' });
-    return { sent, timers, sockets, get socket() { return socket; } };
+    return { sent, timers, sockets, nodes, get socket() { return socket; } };
 }
+
+test('avatar reports capture separately from mute and clears certainty on disconnection', async () => {
+    const h = harness();
+    await new Promise(resolve => setImmediate(resolve));
+    const message = value => h.socket.onmessage({ data: JSON.stringify(value) });
+    message({ type: 'hello', capture: { state: 'awaiting_authorization' } });
+    assert.match(h.nodes.get('rec').textContent, /aguardar autorização/);
+    message({ type: 'capture', capture: { state: 'capturing', provider_confirmed: false } });
+    assert.doesNotMatch(h.nodes.get('rec').textContent, /ativas/);
+    message({ type: 'state', state: 'idle', muted: true, capture: { state: 'capturing', provider_confirmed: true } });
+    assert.match(h.nodes.get('rec').textContent, /ativas/);
+    h.socket.onclose({ code: 1006 });
+    assert.match(h.nodes.get('rec').textContent, /por confirmar/);
+});
 
 const speak = (id = 'a1') => ({ type: 'speak', id, audio: Buffer.from('synthetic').toString('base64'), text: 'olá', visemes: [] });
 

@@ -1,5 +1,7 @@
 <?php
 
+use App\Support\EnvDefault;
+
 return [
 
     /*
@@ -119,5 +121,72 @@ return [
     */
 
     'unconverted_contract_retention_days' => (int) env('ACADEMY_UNCONVERTED_CONTRACT_RETENTION_DAYS', 180),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Local de celebração do contrato de consultor (LF-1509)
+    |--------------------------------------------------------------------------
+    |
+    | O fecho da minuta diz «celebrado em <local>, com data de <data>». O local
+    | é a localidade da sede da primeira outorgante, a que o próprio modelo já
+    | indica na cláusula de abertura (Rua Padre Américo n.º 300, Vila Real).
+    | Muda-se por ACADEMY_CONTRACT_PLACE sem tocar em código. Um valor vazio
+    | conta como não definido (EnvDefault::get) e volta a Vila Real; para o
+    | campo sair em branco, para preencher à mão, usar ACADEMY_CONTRACT_PLACE=(empty).
+    |
+    */
+
+    'contract_place' => EnvDefault::get('ACADEMY_CONTRACT_PLACE', 'Vila Real'),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Leitura do Cartão de Cidadão para a minuta (LF-1509)
+    |--------------------------------------------------------------------------
+    |
+    | Quando a candidatura não tem o n.º do CC, a validade, o NIF, o nome ou a
+    | data de nascimento, a cópia do CC que o formando já carregou (cc_frente /
+    | cc_verso) é lida UMA vez pelo mesmo deployment Azure OpenAI da Mida e da
+    | FINE, antes de o formando confirmar os dados. Desligado por omissão: as
+    | imagens de um documento de identificação saem para o Azure, e isso liga-se
+    | de propósito (ACADEMY_CONTRACT_CC_READING_ENABLED=true). Desligado, o
+    | formulário de confirmação continua a aparecer e pede o que faltar.
+    |
+    */
+
+    'contract_cc_reading_enabled' => (bool) EnvDefault::get('ACADEMY_CONTRACT_CC_READING_ENABLED', false),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Recrutamento — retenção do currículo (LF-319)
+    |--------------------------------------------------------------------------
+    |
+    | O formulário público de recrutamento recebe o currículo do candidato. O
+    | currículo serve para UM fim: decidir a candidatura. De quem é inscrito na
+    | Academia (inscrito, em formação ou concluído), fica. De quem fica
+    | pendente ou é recusado, o comando agendado academy:purge-candidate-cvs
+    | apaga-o (ficheiro e linha) passados N dias sobre o envio. N é este valor.
+    |
+    | Por defeito 180 dias (6 meses), que é também o prazo que o formulário
+    | anuncia ao candidato: a página lê este mesmo valor. ⚠️ Decisão da L&F em
+    | aberto; muda-se por ACADEMY_CANDIDATE_CV_RETENTION_DAYS sem tocar em
+    | código. Lido por EnvDefault::get: a Coolify passa uma variável vazia como
+    | "" e "" tem de valer o defeito, nunca 0. Um valor <= 0 é inválido e o
+    | comando recusa-se a correr (não apaga nada).
+    |
+    */
+
+    /*
+    | Recrutamento — limite do formulário público (LF-319). Cada envio guarda até
+    | 5 MB no disco privado; o `public-forms` (20/min por IP) deixava encher o
+    | disco. Por IP (middleware, conta todos os envios): 10 por hora. Por email
+    | (no controlador, conta só candidaturas guardadas, para um terceiro que
+    | saiba o email não bloquear o candidato com envios inválidos): 3 por dia.
+    */
+
+    'recruitment_form_per_ip_per_hour' => (int) EnvDefault::get('RECRUITMENT_FORM_PER_IP_PER_HOUR', 10),
+
+    'recruitment_form_per_email_per_day' => (int) EnvDefault::get('RECRUITMENT_FORM_PER_EMAIL_PER_DAY', 3),
+
+    'candidate_cv_retention_days' => (int) EnvDefault::get('ACADEMY_CANDIDATE_CV_RETENTION_DAYS', 180),
 
 ];

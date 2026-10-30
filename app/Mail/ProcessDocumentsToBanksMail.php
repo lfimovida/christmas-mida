@@ -24,6 +24,12 @@ use Illuminate\Queue\SerializesModels;
  * $extraAttachments carries the files the GC picked in the compose box: the
  * process documents she chose travel in the ZIP, ad-hoc uploads travel here.
  * Each entry is ['path' => absolute path, 'name' => filename, 'mime' => type].
+ *
+ * $internalCopy marks the copy that Admin → Definições de Email sends to the
+ * L&F's own people (LF-100188). It carries no attachments (André, 23/10): the
+ * documents went to the bank and live in the process, and a copy per person
+ * would multiply the client's documents across mailboxes. The body says so
+ * instead of the "Em anexo" box. The bank's own email is unchanged.
  */
 class ProcessDocumentsToBanksMail extends Mailable
 {
@@ -45,7 +51,21 @@ class ProcessDocumentsToBanksMail extends Mailable
         // column that stores it cannot be backfilled (LF-100095).
         public ?string $outgoingMessageId = null,
         public bool $keepSubjectNotice = false,
+        public bool $internalCopy = false,
     ) {}
+
+    /** The same email, as the internal copy: same text, no attachments. */
+    public function asInternalCopy(): static
+    {
+        $this->internalCopy = true;
+        // Both address the bank (send us the simulation, reply without touching
+        // the subject); on the copy they told the team to answer as the bank.
+        // Set here, not in content(): public properties override its `with`.
+        $this->asksForSimulations = false;
+        $this->keepSubjectNotice = false;
+
+        return $this;
+    }
 
     public function envelope(): Envelope
     {
@@ -65,8 +85,12 @@ class ProcessDocumentsToBanksMail extends Mailable
                 'noteText'           => $this->noteText,
                 'processNumber'      => $this->processNumber,
                 'clientName'         => $this->clientName,
-                'hasAttachment'      => (bool) ($this->zipPath && is_file($this->zipPath))
-                    || !empty($this->attachmentFiles()),
+                'hasAttachment'      => !$this->internalCopy && $this->bankGetsAttachments(),
+                'internalCopy'       => $this->internalCopy,
+                // A reminder only exists because documents went before; a
+                // note sent with no files must not claim any went.
+                'documentsWentToBank' => $this->internalCopy
+                    && ($this->isReminder || $this->bankGetsAttachments()),
                 'asksForSimulations' => $this->asksForSimulations,
                 // The notice the L&F wrote for LF-1095, asking the bank manager
                 // to reply without touching the subject. It goes at the top of
@@ -81,6 +105,10 @@ class ProcessDocumentsToBanksMail extends Mailable
 
     public function attachments(): array
     {
+        if ($this->internalCopy) {
+            return [];
+        }
+
         $attachments = [];
 
         if ($this->zipPath && is_file($this->zipPath)) {
@@ -99,6 +127,11 @@ class ProcessDocumentsToBanksMail extends Mailable
         }
 
         return $attachments;
+    }
+
+    private function bankGetsAttachments(): bool
+    {
+        return ($this->zipPath && is_file($this->zipPath)) || !empty($this->attachmentFiles());
     }
 
     /** @return array<int, array{path: string, name: ?string, mime: ?string}> */
