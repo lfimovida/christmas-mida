@@ -161,10 +161,18 @@ class ProcessEmailSummarizer
                 return $current; // already being generated: no second run
             }
 
-            return ProcessEmailSummary::updateOrCreate($key, $base + [
-                'summary' => null, 'status' => ProcessEmailSummary::STATUS_PENDING, 'generation' => (string) Str::uuid(),
-                'coverage' => ['total' => $emails->count(), 'progress' => ['done' => 0, 'batches' => (int) ceil($emails->count() / self::MAX_EMAILS)]],
-            ]);
+            $pending = ['status' => ProcessEmailSummary::STATUS_PENDING, 'generation' => (string) Str::uuid(),
+                'coverage' => ['total' => $emails->count(), 'progress' => ['done' => 0, 'batches' => (int) ceil($emails->count() / self::MAX_EMAILS)]]];
+            if ($current) {
+                // Re-asking keeps the previous summary (text and the counts it
+                // was made from) until a new one is written: if every batch
+                // fails, the day still shows its last summary.
+                $current->update($pending);
+
+                return $current;
+            }
+
+            return ProcessEmailSummary::create($key + $base + ['summary' => null] + $pending);
         });
     }
 
@@ -185,6 +193,8 @@ class ProcessEmailSummarizer
             if (! self::enabled() || $proposal->stage === 'Recusado RGPD') {
                 throw new \RuntimeException('unavailable');
             }
+            // Taken before the model calls, as in summarize(): stored with the new text only.
+            $fingerprint = self::dayFingerprint($proposal, $row->day->toDateString());
             $emails = self::emailsOf($proposal, $row->day->toDateString())->take(self::MAX_PER_DAY);
             $batches = $emails->chunk(self::MAX_EMAILS)->values();
             $terms = self::holderTerms($proposal);
@@ -224,12 +234,13 @@ class ProcessEmailSummarizer
                     return $this->ask($messages, $prompts);
                 });
 
-            self::writeUnlessWithdrawn($proposal, function () use ($id, $generation, $summary, $total, $missing, $batches) {
+            self::writeUnlessWithdrawn($proposal, function () use ($id, $generation, $summary, $total, $missing, $batches, $fingerprint) {
                 $current = ProcessEmailSummary::whereKey($id)->lockForUpdate()->first();
                 if (! $current || $current->generation !== $generation || $current->status !== ProcessEmailSummary::STATUS_PENDING) {
                     return $current;
                 }
                 $current->update(['summary' => mb_substr($summary, 0, 3000), 'status' => ProcessEmailSummary::STATUS_COMPLETED,
+                    'email_count' => $fingerprint['count'], 'last_email_id' => $fingerprint['last_id'],
                     'coverage' => ['total' => $total, 'selected' => $total - count($missing), 'failed' => count($missing),
                         'batches' => $batches->count(), 'missing' => $missing]]);
 
@@ -238,7 +249,7 @@ class ProcessEmailSummarizer
         } catch (\Throwable $e) {
             // One categorical line; no email content, prompt or provider text.
             $failed = ProcessEmailSummary::whereKey($id)->where('generation', $generation)->where('status', ProcessEmailSummary::STATUS_PENDING)
-                ->update(['status' => ProcessEmailSummary::STATUS_FAILED, 'summary' => null]);
+                ->update(['status' => ProcessEmailSummary::STATUS_FAILED]); // the previous summary, if any, stays
             if ($failed) {
                 Log::warning('Resumo do dia por IA falhou', ['summary_id' => $id, 'exception' => get_class($e)]);
             }

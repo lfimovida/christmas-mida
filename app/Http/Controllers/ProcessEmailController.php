@@ -347,6 +347,8 @@ class ProcessEmailController extends Controller
             return [$s->day->toDateString() => EmailSummaryFidelity::METADATA + [
                 'status'   => $status,
                 'text'     => $status === ProcessEmailSummary::STATUS_COMPLETED ? $s->summary : null,
+                // LF-1550 — while a new summary is pending, or after it failed, the last one stays visible.
+                'previous' => $status !== ProcessEmailSummary::STATUS_COMPLETED ? $s->summary : null,
                 'coverage' => $coverage,
                 'missing'  => $missing,
                 'stale'    => $status === ProcessEmailSummary::STATUS_COMPLETED && self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString())),

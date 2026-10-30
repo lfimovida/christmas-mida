@@ -315,11 +315,14 @@ export function SaveDocumentModal({ attachment, data, proposalId, onClose, onSav
 
 export function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDone }) {
     const [loading, setLoading] = useState(false);
-    // LF-1550 — a day with more than one batch is prepared after the response: poll the thread.
+    // LF-1550 — a day with more than one batch is prepared after the response:
+    // re-read the thread at 5 s, then backing off to 15 s.
     const pending = summary?.status === "pending";
+    const polls = useRef(0);
     useEffect(() => {
-        if (!pending) return undefined;
-        const timer = setTimeout(() => onDone(), 2000);
+        if (!pending) { polls.current = 0; return undefined; }
+        const delay = Math.min(5000 + polls.current * 5000, 15000);
+        const timer = setTimeout(() => { polls.current += 1; onDone(); }, delay);
         return () => clearTimeout(timer);
     }, [pending, summary, onDone]);
 
@@ -345,6 +348,13 @@ export function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDo
 
     return (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            {(pending || failed) && summary?.previous && (
+                <>
+                    <p className="font-bold">Último resumo do dia da MIDA</p>
+                    <p className="mt-1 font-semibold">{EMAIL_SUMMARY_NOTICE}</p>
+                    <p className="mt-1 mb-1 whitespace-pre-wrap">{summary.previous}</p>
+                </>
+            )}
             {pending ? (
                 <p role="status" className="font-semibold">A MIDA está a preparar o resumo…{progress ? ` (parte ${Math.min(Number(progress.done) + 1, Number(progress.batches))} de ${Number(progress.batches)})` : ""}</p>
             ) : failed ? (

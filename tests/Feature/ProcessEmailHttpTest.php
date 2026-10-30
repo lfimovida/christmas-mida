@@ -737,6 +737,54 @@ class ProcessEmailHttpTest extends TestCase
         $this->assertSame(4, $provider->calls); // 3 batches (one failed) + 1 reduce
     }
 
+    public function test_re_asking_a_stale_busy_day_keeps_the_previous_summary_when_every_batch_fails(): void
+    {
+        config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k',
+            'process_email.summary_batch_pause_ms' => 0]);
+        $provider = new class implements MidaProvider {
+            public bool $fail = false;
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                if ($this->fail) {
+                    throw new \App\Services\Mida\MidaProviderException('synthetic 500', 500);
+                }
+
+                return ['content' => 'RESUMO_ANTERIOR do dia.', 'tool_calls' => [], 'finish_reason' => 'stop'];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+        $this->app->instance(MidaProvider::class, $provider);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = now()->startOfDay();
+        for ($i = 1; $i <= 25; $i++) {
+            $this->storeEmail($gc, $proposal, ['body_text' => "mensagem {$i}.", 'sent_at' => $day->copy()->addMinutes(10 * $i)]);
+        }
+        $ask = fn () => $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus(202);
+        $read = fn () => $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->json('summaries.' . $day->toDateString());
+        $ask();
+        $this->assertSame('completed', $read()['status']);
+
+        // A new email makes it stale; re-asking fails in every batch.
+        $this->storeEmail($gc, $proposal, ['body_text' => 'mais uma.', 'sent_at' => $day->copy()->addHours(23)]);
+        $this->assertTrue($read()['stale']);
+        $provider->fail = true;
+        $ask();
+
+        $summary = $read();
+        $this->assertSame('failed', $summary['status']);
+        $this->assertNull($summary['text']);
+        $this->assertSame('RESUMO_ANTERIOR do dia.', $summary['previous']);
+        $row = \App\Models\ProcessEmailSummary::where('proposal_id', $proposal->id)->firstOrFail();
+        $this->assertSame('RESUMO_ANTERIOR do dia.', $row->summary);
+        $this->assertSame(25, (int) $row->email_count); // the counts it was made from, not the new day
+    }
+
     public function test_a_summary_finished_after_a_withdrawal_is_not_kept(): void
     {
         config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k']);

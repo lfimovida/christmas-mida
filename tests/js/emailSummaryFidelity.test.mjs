@@ -84,7 +84,9 @@ test('LF-1550: a multi-batch day summary shows «a preparar», polls, then lists
     assert.match(text(pending), /A MIDA está a preparar o resumo… \(parte 2 de 3\)/);
     assert.doesNotMatch(text(pending), /Resumir/);
     await act(async () => { await new Promise(r => setTimeout(r, 2100)); });
-    assert.ok(polls >= 1);
+    assert.equal(polls, 0); // no longer every 2 s
+    await act(async () => { await new Promise(r => setTimeout(r, 3100)); });
+    assert.equal(polls, 1); // first re-read at 5 s
 
     const partial = render(React.createElement(DaySummary, { day: '2026-10-01', aiEnabled: true, proposalId: 1, onDone() {},
         summary: { status: 'completed', text: 'Resumo sintético.', stale: false, coverage: { total: 45, selected: 25, failed: 20, batches: 3 },
@@ -93,7 +95,10 @@ test('LF-1550: a multi-batch day summary shows «a preparar», polls, then lists
     assert.match(text(partial), /10:20 — Assunto sintético 21/);
     assert.ok(text(partial).includes(NOTICE));
 
-    const failed = render(React.createElement(DaySummary, { day: '2026-10-01', aiEnabled: true, proposalId: 1, onDone() {}, summary: { status: 'failed', text: null } }));
+    const failed = render(React.createElement(DaySummary, { day: '2026-10-01', aiEnabled: true, proposalId: 1, onDone() {}, summary: { status: 'failed', text: null, previous: 'RESUMO_ANTERIOR' } }));
     assert.match(text(failed), /Não foi possível gerar o resumo deste dia/);
+    assert.match(text(failed), /Último resumo do dia da MIDA/);
+    assert.match(text(failed), /RESUMO_ANTERIOR/);
+    assert.ok(text(failed).includes(NOTICE));
     assert.match(text(failed), /Tentar novamente/);
 });
