@@ -16,8 +16,9 @@ use Tests\TestCase;
 
 /**
  * LF-1543 — prod/DEV have general_settings as MyISAM (with MariaDB's HASH
- * unique), so the VH Euribor proposal refused to run. The ALTERs below commit
- * implicitly, hence DatabaseMigrations and a re-migrate after each test.
+ * unique), so the VH Euribor proposal refused to run. End to end on the real
+ * table; the ALTERs commit implicitly, hence DatabaseMigrations (one test, one
+ * migrate). The conversion's mechanics live in GeneralSettingsInnoDbConversionTest.
  */
 class GeneralSettingsInnoDbMigrationTest extends TestCase
 {
@@ -119,29 +120,6 @@ class GeneralSettingsInnoDbMigrationTest extends TestCase
         $this->assertSame('approved', app(DynamicSettingService::class)->decide($proposal->id, $actor, 'approve'));
         $this->assertSame('2.954', GeneralSetting::getValue('vh_default_euribor'));
         $this->assertSame($revision + 1, (int) DB::table('general_settings')->where('key', 'vh_default_euribor')->value('vh_euribor_revision'));
-    }
-
-    public function test_innodb_general_settings_is_left_untouched(): void
-    {
-        $this->assertSame('InnoDB', $this->engine());
-        $statements = [];
-        DB::listen(function ($query) use (&$statements) {
-            $statements[] = $query->sql;
-        });
-
-        $this->migrate();
-
-        $this->assertSame('InnoDB', $this->engine());
-        $this->assertSame([], array_values(array_filter($statements, fn ($sql) => stripos($sql, 'ALTER') !== false || stripos($sql, 'lock_wait_timeout') !== false)));
-    }
-
-    public function test_down_does_not_convert_back(): void
-    {
-        $this->makeProdShape();
-        $this->migrate();
-        (require base_path(self::MIGRATION))->down();
-
-        $this->assertSame('InnoDB', $this->engine());
     }
 
     private function expectRuntimeOnSetValue(string $message): void
