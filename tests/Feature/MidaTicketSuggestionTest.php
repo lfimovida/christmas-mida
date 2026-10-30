@@ -46,7 +46,12 @@ class MidaTicketSuggestionTest extends TestCase
         $this->ceo->assignRole('CEO');
         $this->consultant = User::factory()->create(['email_verified_at' => now()]);
         $this->consultant->assignRole('Consultant');
-        config(['services.mida.enabled' => true, 'services.mida.ticket_drafts_enabled' => true]);
+        config(['services.mida.enabled' => true, 'services.mida.ticket_drafts_enabled' => true,
+            // The 27/10 manual-only, internal-draft contract (still available with these
+            // knobs); the 29/10 defaults are covered by MidaTicketLessConservativeTest.
+            'mida_ticket_support.publish_answers' => false, 'mida_ticket_support.general_knowledge' => false,
+            'mida_ticket_support.manual_min_score' => 0.5,
+        ]);
         Notification::fake();
         Http::preventStrayRequests();
         $this->manual = Mockery::mock(MidaManualService::class);

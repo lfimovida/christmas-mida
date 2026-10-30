@@ -34,6 +34,10 @@ class Pr612CorrectionRegressionTest extends \Tests\TestCase
         $this->manager = User::factory()->create(['email_verified_at' => now()]);
         $this->manager->assignRole('CEO');
         config(['mida_ticket_support.enabled' => true, 'mida_ticket_support.inform_escalation' => false,
+            // The 27/10 manual-only, internal-draft contract (still available with these
+            // knobs); the 29/10 defaults are covered by MidaTicketLessConservativeTest.
+            'mida_ticket_support.publish_answers' => false, 'mida_ticket_support.general_knowledge' => false,
+            'mida_ticket_support.manual_min_score' => 0.5,
             'services.mida.enabled' => true, 'services.mida.ticket_drafts_enabled' => true,
             'services.projectstasks.tickets_url' => null, 'services.projectstasks.tickets_secret' => null]);
         Notification::fake();
