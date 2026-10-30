@@ -459,6 +459,49 @@ class HouseVirtualToursTest extends TestCase
         $this->get($scene->url('viewer'))->assertNotFound();
     }
 
+    // ----------------------------------------------- seeder do DEV
+
+    public function test_the_demo_seeder_builds_an_advertised_house_with_published_tours_and_is_idempotent(): void
+    {
+        $sample = $this->panorama();
+        $jpeg = file_get_contents($sample->getRealPath());
+        \Illuminate\Support\Facades\Http::fake(['dl.polyhaven.org/*' => fn () => \Illuminate\Support\Facades\Http::response($jpeg, 200, ['Content-Type' => 'image/jpeg'])]);
+
+        $this->seed(\Database\Seeders\VirtualToursDemoSeeder::class);
+        $this->seed(\Database\Seeders\VirtualToursDemoSeeder::class);
+
+        $house = \App\Models\House::where('title', \Database\Seeders\VirtualToursDemoSeeder::TITLE)->sole();
+        $this->assertTrue($house->isPubliclyAdvertised());
+        $this->assertSame(['Interior', 'Entrada e pátio'], $house->virtualTours()->pluck('name')->all());
+        $this->assertSame(5, HouseVirtualTourScene::count());
+        // Os ficheiros da primeira corrida foram apagados com as visitas antigas.
+        $this->assertCount(10, Storage::disk(HouseImage::DISK)->allFiles());
+
+        \Illuminate\Support\Facades\Http::assertSent(fn ($request) => str_starts_with($request->url(), 'https://dl.polyhaven.org/file/ph-assets/HDRIs/extra/Tonemapped%20JPG/lebombo.jpg'));
+
+        $this->get(route('property-details', ['id' => $house->id]))
+            ->assertInertia(fn ($page) => $page
+                ->has('property.virtual_tours', 2)
+                ->has('property.virtual_tours.0.scenes', 3));
+    }
+
+    public function test_the_demo_seeder_refuses_production(): void
+    {
+        $this->app['env'] = 'production';
+
+        try {
+            // Directo, sem `db:seed` (que em produção pede confirmação).
+            app(\Database\Seeders\VirtualToursDemoSeeder::class)->run(app(\App\Services\HouseVirtualTourImages::class));
+            $this->fail('O seeder correu em produção.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('recusado', $e->getMessage());
+        } finally {
+            $this->app['env'] = 'testing';
+        }
+
+        $this->assertSame(0, HouseVirtualTour::count());
+    }
+
     public function test_the_marketing_card_lists_the_tours_with_hidden_ones(): void
     {
         $tour = $this->createTour(['name' => 'Piso 0']);
