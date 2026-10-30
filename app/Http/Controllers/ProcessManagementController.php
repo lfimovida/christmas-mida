@@ -4575,11 +4575,16 @@ class ProcessManagementController extends Controller
                 if ($enabled && $details instanceof \App\Models\FundingProposal) {
                     foreach ($details->accountHolders ?? collect() as $holder) {
                         $holders[$holder->id] = $proposal->citizenCardOcrConsentRefusal((int) $holder->id);
-                        $review[$holder->id] = \App\Support\CitizenCardHolderReview::needed($proposal, $holder);
+                        if (\App\Support\CitizenCardHolderReview::enabled()) {
+                            $review[$holder->id] = \App\Support\CitizenCardHolderReview::needed($proposal, $holder);
+                        }
                     }
                 }
 
-                return ['enabled' => $enabled, 'holders' => (object) $holders, 'review' => (object) $review];
+                // Without the emission flag the prop is exactly what #691 sends
+                // (no map: the page offers the button as before).
+                return ['enabled' => $enabled, 'holders' => (object) $holders]
+                    + (\App\Support\CitizenCardHolderReview::enabled() ? ['review' => (object) $review] : []);
             })(),
             // One entry per account holder. Frontend uses this to render the
             // per-holder status pill + resend button.

@@ -161,7 +161,10 @@ class PersonRequest extends FormRequest
         return [
             function (\Illuminate\Validation\Validator $validator) {
                 $step = session()->get('proposal')['current_route'] ?? null;
-                if (\App\Support\EmissionCitizenCard::needsReview(is_string($step) ? $step : null) && ! $this->boolean('cc_read_reviewed')) {
+                // A company policyholder has no CC (the page hides the step and
+                // the box); its files are dropped when the step is stored.
+                $isCompany = $this->routeIs('proposal.policyholder-post') && $this->input('entity_type') === 'company';
+                if (! $isCompany && \App\Support\EmissionCitizenCard::needsReview(is_string($step) ? $step : null) && ! $this->boolean('cc_read_reviewed')) {
                     $validator->errors()->add('cc_read_reviewed', \App\Support\EmissionCitizenCard::REVIEW_MESSAGE);
                 }
             },

@@ -25,6 +25,18 @@ final class CitizenCardHolderReview
 {
     public const FIELDS = ['name', 'birth_date'];
 
+    /**
+     * Esta regra faz parte do LF-1556 e só vale com o interruptor da emissão
+     * (CC_EXTRACTION_EMISSION_ENABLED). Desligado, o detalhe do processo
+     * comporta-se como antes: o botão aparece sempre e nada toca no titular.
+     * As três flags da #691 já estão ligadas em produção, por isso não chegam.
+     */
+    public static function enabled(): bool
+    {
+        return \App\Services\CitizenCard\CitizenCardExtractionService::enabled()
+            && filter_var(config('services.citizen_card.emission_enabled', false), FILTER_VALIDATE_BOOLEAN);
+    }
+
     public static function needed(Proposal $proposal, AccountHolder $holder): bool
     {
         foreach (self::FIELDS as $field) {

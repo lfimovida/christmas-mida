@@ -421,4 +421,48 @@ class EmissionCitizenCardFirstTest extends TestCase
         $this->assertArrayNotHasKey('proposal.policyholder', session('proposal')['cc_first'] ?? []);
         $this->post(route('proposal.policyholder-post'), $this->person())->assertSessionHasNoErrors();
     }
+
+    /**
+     * Review MED-2 — a CC read for the policyholder, who then turns out to be
+     * a company: the page hides the CC step and the review box, so the server
+     * must not ask for it; the CC files are dropped.
+     */
+    public function test_a_company_policyholder_after_a_reading_needs_no_review_and_drops_the_files(): void
+    {
+        $this->insuranceSession();
+        $this->get(route('proposal.policyholder'))->assertOk();
+        $this->read('proposal.policyholder')->assertOk();
+        $this->assertCount(2, Storage::disk('local')->allFiles(CCDocumentController::CC_TEMP_DIR));
+
+        $this->post(route('proposal.policyholder-post'), [
+            'entity_type' => 'company',
+            'name' => 'Empresa Sintética, Lda.',
+            'taxpayer_number' => '500000000',
+            'email' => 'empresa.sintetica@example.invalid',
+            'phone_number' => '210000000',
+            'address' => 'Rua das Empresas 1',
+            'zip_code' => '1000-001',
+            'resides_in_portugal' => true,
+        ])->assertSessionHasNoErrors()->assertRedirect(route('proposal.first-insured-person'));
+
+        $proposal = session('proposal');
+        $this->assertArrayNotHasKey('proposal.policyholder', $proposal['cc_first'] ?? []);
+        $this->assertSame([], $proposal['cc_documents'] ?? []);
+        $this->assertSame([], Storage::disk('local')->allFiles(CCDocumentController::CC_TEMP_DIR));
+    }
+
+    /** Review LOW-1 — the model is asked only for what the wizard's form uses. */
+    public function test_the_funding_reading_asks_the_model_only_for_name_and_birth_date(): void
+    {
+        $this->fundingSession();
+        $this->get(route('proposal.first-holder'))->assertOk();
+        $this->read('proposal.first-holder')->assertOk();
+
+        $prompt = $this->calls[0][0]['content'];
+        $this->assertStringContainsString('"full_name"', $prompt);
+        $this->assertStringContainsString('"birth_date"', $prompt);
+        foreach (['document_number', 'nif', 'nationality', 'sex', 'birth_place', 'expiry_date'] as $key) {
+            $this->assertStringNotContainsString('"'.$key.'"', $prompt, $key);
+        }
+    }
 }

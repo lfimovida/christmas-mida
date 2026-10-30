@@ -47,6 +47,11 @@ trait ExtractsCitizenCard
                 // LF-1556 — everything read coincides with the titular: nothing to
                 // confirm. Mark the titular as checked against this CC (a timestamp,
                 // nothing read is stored) so the button stops being offered.
+                // Only with the emission flag (CitizenCardHolderReview::enabled());
+                // off, the response and the titular stay as #691 left them.
+                if (! \App\Support\CitizenCardHolderReview::enabled()) {
+                    return $this->citizenCardPayload($after) + ['suggestions' => $suggestions];
+                }
                 $matches = $this->citizenCardMatchesHolder($after['holder'], $suggestions);
                 if ($matches) {
                     \App\Support\CitizenCardHolderReview::markChecked($after['proposal'], $after['holder']);

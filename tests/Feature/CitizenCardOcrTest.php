@@ -702,6 +702,7 @@ class CitizenCardOcrTest extends TestCase
      */
     public function test_lf1556_the_review_map_offers_the_button_only_when_useful(): void
     {
+        config(['services.citizen_card.emission_enabled' => true]);
         [$proposal, $holder, $document] = $this->fixture();
         $review = fn () => CitizenCardHolderReview::needed($proposal, $holder->fresh());
 
@@ -725,6 +726,7 @@ class CitizenCardOcrTest extends TestCase
 
     public function test_lf1556_detail_page_prop_carries_the_review_map(): void
     {
+        config(['services.citizen_card.emission_enabled' => true]);
         $this->seed(\Database\Seeders\RolesSeeder::class);
         [$proposal, $holder] = $this->fixture();
         $holder->forceFill(['updated_at' => now()->addMinute()])->saveQuietly();
@@ -743,6 +745,7 @@ class CitizenCardOcrTest extends TestCase
 
     public function test_lf1556_an_extraction_that_matches_marks_the_titular_checked(): void
     {
+        config(['services.citizen_card.emission_enabled' => true]);
         [$proposal, $holder, $document] = $this->fixture();
         $holder->forceFill(['updated_at' => now()->subDay()])->saveQuietly();
         $this->assertTrue(CitizenCardHolderReview::needed($proposal, $holder->fresh()));
@@ -760,6 +763,7 @@ class CitizenCardOcrTest extends TestCase
 
     public function test_lf1556_an_extraction_that_differs_changes_nothing_and_keeps_the_button(): void
     {
+        config(['services.citizen_card.emission_enabled' => true]);
         [$proposal, $holder, $document] = $this->fixture();
         $holder->forceFill(['updated_at' => now()->subDay()])->saveQuietly();
         $before = $holder->fresh()->getRawOriginal();
@@ -769,5 +773,36 @@ class CitizenCardOcrTest extends TestCase
 
         $this->assertSame($before, $holder->fresh()->getRawOriginal());
         $this->assertTrue(CitizenCardHolderReview::needed($proposal, $holder->fresh()));
+    }
+
+    /**
+     * LF-1556 (review MED-1) — the #691 flags are on in production; without
+     * CC_EXTRACTION_EMISSION_ENABLED the process detail is #691 as it was: no
+     * review map (the button always shows), no «matches», no write on the titular.
+     */
+    public function test_lf1556_without_the_emission_flag_the_process_detail_is_unchanged(): void
+    {
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        config(['services.citizen_card.emission_enabled' => false]);
+        [$proposal, $holder, $document] = $this->fixture();
+        // A titular edited after the CC (e.g. an email change): with the flag
+        // on this would hide the button; off, nothing compares anything.
+        $holder->forceFill(['updated_at' => now()->addMinute()])->saveQuietly();
+        $actor = $this->user();
+
+        $prop = json_decode(json_encode($this->actingAs($actor)->get("/processos/detalhe/{$proposal->id}")
+            ->assertOk()->viewData('page')['props']['proposal']['citizenCardOcr']), true);
+        $this->assertSame(['enabled', 'holders'], array_keys($prop));
+        $this->assertTrue($prop['enabled']);
+
+        $before = $holder->fresh()->getRawOriginal();
+        $this->mockExtraction(fn () => [
+            'name' => ['value' => 'Titular Sintético', 'confidence' => 0.98, 'status' => 'readable'],
+            'birth_date' => ['value' => '1980-05-14', 'confidence' => 0.97, 'status' => 'readable'],
+        ]);
+        $response = $this->extract($actor, $proposal, $holder, $document)->assertOk();
+
+        $this->assertArrayNotHasKey('matches', $response->json());
+        $this->assertSame($before, $holder->fresh()->getRawOriginal(), 'updated_at untouched');
     }
 }

@@ -35,6 +35,9 @@ class CitizenCardReader extends SharedCitizenCardReader
     /** Os campos da candidatura que a leitura pode preencher. */
     public const FIELDS = ['numero_cc', 'validade_cc', 'nif', 'nome_completo', 'data_nascimento'];
 
+    /** Os campos do leitor partilhado que se pedem ao modelo (os da candidatura). */
+    private const READ_FIELDS = ['citizen_card', 'citizen_card_expiration', 'nif', 'name', 'birth_date'];
+
     /**
      * Tempo máximo do pedido ao Azure. A leitura corre no GET da página do
      * contrato: mais do que isto e o formando fica a olhar para uma página
@@ -57,7 +60,8 @@ class CitizenCardReader extends SharedCitizenCardReader
      */
     public function read(AcademyTrainee $trainee): array
     {
-        return $this->academyFields($this->readImages($this->images($trainee), ['trainee_id' => $trainee->id]));
+        // Só os campos da candidatura: a Academia não pede ao modelo mais nada.
+        return $this->academyFields($this->readImages($this->images($trainee), ['trainee_id' => $trainee->id], self::READ_FIELDS));
     }
 
     /**

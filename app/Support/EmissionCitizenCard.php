@@ -44,6 +44,12 @@ final class EmissionCitizenCard
         2 => ['name', 'birth_date'],
     ];
 
+    /** Os campos do leitor partilhado que cada assistente pede ao modelo (nada além do que o formulário usa). */
+    public const READ_FIELDS = [
+        1 => ['name', 'nif', 'citizen_card', 'citizen_card_expiration', 'birth_date', 'nationality', 'gender', 'birth_place'],
+        2 => ['name', 'birth_date'],
+    ];
+
     /**
      * Leitura ativa na emissão: as três aprovações da #691 (e o Azure
      * configurado), o interruptor próprio da emissão e fora do modo de treino
