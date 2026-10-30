@@ -42,7 +42,7 @@ final class MidaMeetAuthorityTest extends TestCase
         config(['services.mida_meet.worker_url' => 'http://worker.test', 'services.mida_meet.worker_token' => self::KEY]);
     }
 
-    private function meeting(array $extra = [], bool $ticked = true): MidaMeeting
+    private function meeting(array $extra = [], bool $ticked = true, bool $informed = true): MidaMeeting
     {
         $meeting = new MidaMeeting(array_merge([
             'uuid' => (string) Str::uuid(), 'generation' => (string) Str::uuid(),
@@ -55,7 +55,19 @@ final class MidaMeetAuthorityTest extends TestCase
         if ($ticked) {
             MeetingAuthority::record($meeting, $this->ceo);
         }
+        // The notices precede Mida's entry (prepare refuses a meeting that already has a bot).
+        $late = array_intersect_key($meeting->getAttributes(), array_flip(['bot_id', 'started_at']));
+        if ($informed && $late) {
+            $meeting->forceFill(array_fill_keys(array_keys($late), null));
+        }
         $meeting->save();
+        if ($informed) {
+            \Tests\Fixtures\MidaMeetingNotificationFake::install();
+            MeetingInformation::prepare($meeting, $this->ceo, [$this->ceo->email], true);
+            if ($late) {
+                $meeting->refresh()->forceFill($late)->save();
+            }
+        }
 
         return $meeting->refresh();
     }
@@ -195,6 +207,20 @@ final class MidaMeetAuthorityTest extends TestCase
         $this->denied($unbound, ['operation' => 'capture', 'bot_id' => 'bot-9'], 'bot_not_recorded');
         $this->denied($unbound, ['operation' => 'awaiting', 'bot_id' => null], 'bot_required');
         $this->ask($unbound, ['operation' => 'awaiting', 'bot_id' => 'bot-9'])[0]->assertOk();
+    }
+
+    /** André 30/10: the worker starts capture by itself, so the check «Pedir verificação» made lives here. */
+    public function test_capture_needs_the_participant_notices_the_button_required(): void
+    {
+        $meeting = $this->meeting(['bot_id' => 'bot-1', 'status' => MidaMeeting::STATUS_LIVE], true, false);
+        $this->assertFalse(MeetingInformation::ready($meeting));
+        $this->denied($meeting, ['operation' => 'capture', 'bot_id' => 'bot-1'], 'information_not_ready');
+        // Joining and waiting in the room do not capture, so they are not held by it.
+        $this->ask($meeting, ['operation' => 'awaiting', 'bot_id' => 'bot-1'])[0]->assertOk();
+
+        $informed = $this->meeting(['bot_id' => 'bot-1', 'status' => MidaMeeting::STATUS_LIVE]);
+        $this->assertTrue(MeetingInformation::ready($informed));
+        $this->ask($informed, ['operation' => 'capture', 'bot_id' => 'bot-1'])[0]->assertOk()->assertJson(['verified' => true]);
     }
 
     public function test_ended_failed_purged_and_deleted_meetings_are_refused(): void

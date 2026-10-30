@@ -102,6 +102,40 @@ test('organiser authority: join and capture go through the signed platform check
     assert.equal(m.captureControl.snapshot().state, 'capturing');
 });
 
+test('André 30/10: with automatic start, capture begins on admission through the platform capture check, once', async () => {
+    const { recall, starts } = await boot();
+    h.lib.config.config.autoCapture = true;
+    try {
+        platform.seen.length = 0;
+        const { m } = await joined(31020, recall);
+        await h.waitFor(() => m.captureControl.snapshot().state !== 'awaiting_authorization' && !m.captureControl.startTask, { what: 'automatic start' });
+        await m.poll();
+        assert.equal(m.captureControl.snapshot().state, 'capturing');
+        assert.equal(starts.length, 1);
+        const capture = platform.seen.filter((s) => s.body.operation === 'capture');
+        assert.equal(capture.length, 1, 'one capture check, no button press');
+        assert.equal(capture[0].body.bot_id, m.meta.botId);
+        m.onStatus('in_call_recording');
+        assert.equal(starts.length, 1, 'later status changes do not start again');
+    } finally { h.lib.config.config.autoCapture = false; }
+});
+
+test('André 30/10: a platform denial of the automatic start records nothing and blocks', async () => {
+    const { recall, starts } = await boot();
+    h.lib.config.config.autoCapture = true;
+    try {
+        platform.state.decide = (req) => req.operation === 'capture'
+            ? { status: 423, body: { verified: false, operation: req.operation, reason: 'information_not_ready' } } : { status: 200, body: proofFor(req) };
+        const before = starts.length;
+        const { m } = await joined(31021, recall);
+        await h.waitFor(() => m.captureControl.snapshot().state === 'blocked', { what: 'denied automatic start blocks' });
+        assert.equal(starts.length, before, 'no provider recording started');
+    } finally {
+        h.lib.config.config.autoCapture = false;
+        platform.state.decide = (req) => ({ status: 200, body: proofFor(req) });
+    }
+});
+
 test('lease renews while verified and a signed denial (revocation) stops capture', async () => {
     const { recall } = await boot();
     const { m } = await joined(31002, recall);

@@ -342,6 +342,22 @@ export class Meeting {
             .catch((e) => log(this.sid, `join notice not sent: ${String(e?.message || e).slice(0, 200)}`));
     }
 
+    /**
+     * André 30/10: Mida is available as soon as it is in the call. The worker asks the platform
+     * for capture itself (the same `capture` authority check as «Pedir verificação»), once per
+     * generation; a denial leaves capture blocked exactly as a denied button press would.
+     */
+    autoStartCapture() {
+        const control = this.captureControl;
+        if (!config.autoCapture || !control || control.snapshot().state !== 'awaiting_authorization') return;
+        const generation = control.snapshot().generation;
+        if (this.autoCaptureGeneration === generation) return;
+        this.autoCaptureGeneration = generation;
+        Promise.resolve().then(() => control.start({ generation, request_id: `auto-${generation}` }))
+            .then(() => this.sendState())
+            .catch((e) => { log(this.sid, `auto capture not started: ${String(e?.message || e).slice(0, 200)}`); this.sendState(); });
+    }
+
     /** Recall status changed: record timestamps and tell the platform. */
     onStatus(code, at = new Date().toISOString()) {
         this.captureControl?.observe(code);
@@ -351,7 +367,7 @@ export class Meeting {
         if (now === 'live' && !this.meta.liveAt) this.meta.liveAt = at;
         if ((now === 'ended' || now === 'failed') && !this.meta.endedAt) this.meta.endedAt = at;
         this.save();
-        if (IN_CALL.has(code)) this.joinNotice();
+        if (IN_CALL.has(code)) { this.joinNotice(); this.autoStartCapture(); }
         if (prev !== now) this.emit({ kind: 'state', text: now, recall_status: code });
         this.sendState();
         if (!this.avatarAllowed()) {
