@@ -9,6 +9,7 @@ import {
     citizenCardDisplay,
     citizenCardFileProblem,
     citizenCardMarked,
+    ofPerson,
     planCitizenCardFill,
 } from "@/lib/ccFirst";
 
@@ -191,7 +192,7 @@ export default function CitizenCardFirstStep({ cc, ccFirst, personLabel = "o tit
                 <div>
                     <h3 className="font-bold text-primary">Cartão de Cidadão</h3>
                     <p className="mt-1 text-sm text-neutral-700">
-                        Carregue a frente e o verso do Cartão de Cidadão de {personLabel} (ou um PDF com as duas faces).
+                        Carregue a frente e o verso do Cartão de Cidadão {ofPerson(personLabel)} (ou um PDF com as duas faces).
                         Os dados lidos preenchem o formulário seguinte para confirmar.
                     </p>
                 </div>

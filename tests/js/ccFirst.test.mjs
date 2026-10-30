@@ -18,6 +18,7 @@ import {
     sameCitizenCardValue,
     citizenCardFileProblem,
     citizenCardDisplay,
+    ofPerson,
 } from '../../resources/js/lib/ccFirst.js';
 import { citizenCardOcrNeedsReview } from '../../resources/js/lib/citizenCardOcr.js';
 
@@ -60,6 +61,13 @@ test('files: only JPG, PNG or PDF up to 16 MB; values are shown the pt-PT way', 
     assert.equal(citizenCardDisplay('gender', 2, [{ id: 2, name: 'Feminino' }]), 'Feminino');
 });
 
+test('«de» + the person label is contracted (do tomador, da 2.ª pessoa segura)', () => {
+    assert.equal(ofPerson('o tomador'), 'do tomador');
+    assert.equal(ofPerson('o 1.º titular'), 'do 1.º titular');
+    assert.equal(ofPerson('a 2.ª pessoa segura'), 'da 2.ª pessoa segura');
+    assert.equal(ofPerson('Maria'), 'de Maria');
+});
+
 test('process detail: «Extrair dados do CC» only while the review map says it is useful', () => {
     assert.equal(citizenCardOcrNeedsReview({ enabled: true, holders: { 5: null }, review: { 5: false } }, 5), false);
     assert.equal(citizenCardOcrNeedsReview({ enabled: true, holders: { 5: null }, review: { 5: true } }, 5), true);
@@ -95,6 +103,8 @@ test('reading on: the CC step comes first, the read values fill the form and ask
     assert.equal(state.cc.showForm, false);
     assert.match(textOf(root), /Ler o Cartão de Cidadão/);
     assert.match(textOf(root), /Continuar sem ler o CC/);
+    assert.match(textOf(root), /Cartão de Cidadão do 1\.º titular \(ou um PDF/);
+    assert.doesNotMatch(textOf(root), /\bde o\b|\bde a\b/);
     assert.equal(all(root, (n) => n.props?.capture === 'environment').length, 2, 'phone camera for front and back');
 
     let posted = null;

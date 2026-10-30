@@ -80,6 +80,13 @@ export function citizenCardDisplay(field, value, genders = []) {
     return String(value);
 }
 
+/** «de» + the person label, contracted the pt-PT way: «o tomador» → «do tomador», «a 2.ª pessoa segura» → «da 2.ª pessoa segura». */
+export function ofPerson(label) {
+    const text = String(label ?? '').trim();
+    const match = /^(os|as|o|a)\s+(.*)$/i.exec(text);
+    return match ? `d${match[1].toLowerCase()} ${match[2]}` : `de ${text}`;
+}
+
 /** Front and back are both images or PDFs (the server checks again). */
 export const CC_FIRST_ACCEPT = 'image/jpeg,image/png,application/pdf';
 export const CC_FIRST_MAX_BYTES = 16 * 1024 * 1024;
