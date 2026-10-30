@@ -43,11 +43,14 @@ class EmailAiSummaryBatchTest extends TestCase
         $this->fake = new BatchFakeProvider;
         $this->app->instance(MidaProvider::class, $this->fake);
         EmailSummaryBatcher::$sleeper = fn (int $seconds) => $this->fake->slept[] = $seconds;
+        EmailSummaryBatcher::$pauser = fn (int $ms) => $this->fake->paused[] = $ms;
     }
 
     protected function tearDown(): void
     {
         EmailSummaryBatcher::$sleeper = null;
+        EmailSummaryBatcher::$pauser = null;
+        \Illuminate\Support\Carbon::setTestNow();
         parent::tearDown();
     }
 
@@ -122,6 +125,79 @@ class EmailAiSummaryBatchTest extends TestCase
             ->assertJsonPath('status', 'completed')->assertJsonPath('coverage.selected', 169)
             ->assertJsonPath('coverage.total', 169)->assertJsonPath('missing_count', 0)
             ->assertJsonPath('notice', \App\Support\EmailSummaryFidelity::METADATA['notice']);
+    }
+
+    public function test_the_lease_is_renewed_during_the_reduce_and_requests_are_paced(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1559');
+        $this->linkedEmails($proposal, 169);
+        $seen = [];
+        // Every model request takes 3 minutes: 6 requests outlive the 10-minute lease.
+        $this->fake->during = function (array $messages) use (&$seen) {
+            if ($messages[0]['content'] === EmailSummaryBatcher::REDUCE_PROMPT) {
+                $row = EmailAiSummary::firstOrFail();
+                $seen = ['age' => $row->updated_at->diffInSeconds(now()), 'progress' => $row->coverage['progress']];
+            }
+            \Illuminate\Support\Carbon::setTestNow(now()->addMinutes(3));
+        };
+
+        $row = $this->summarise($this->gc, $this->period());
+
+        $this->assertSame('completed', $row->status);
+        $this->assertLessThan(60, $seen['age']); // renewed right before the reduce call
+        $this->assertSame(['done' => 5, 'batches' => 5], $seen['progress']);
+        // LOW-2 — a pause before each request but the first: 4 batches + 1 reduce.
+        $this->assertSame(array_fill(0, 5, 1500), $this->fake->paused);
+    }
+
+    public function test_reading_many_unlinked_emails_keeps_only_their_text_not_the_attachments(): void
+    {
+        $mailbox = $this->connectMailbox($this->gc);
+        $pdf = $this->pdfBytes(str_repeat('ANEXO', 400000)); // ~2 MB each
+        $emails = [];
+        for ($i = 1; $i <= 6; $i++) {
+            $messageId = "mem{$i}@externo.test";
+            $raw = $this->rawEmail(['subject' => "Com anexo {$i}", 'body' => "TEXTO_{$i}", 'message_id' => $messageId, 'attachments' => [['fine.pdf', 'application/pdf', $pdf]]]);
+            $uid = $this->imap->deliver($this->gc->email, $raw);
+            $emails[] = ProcessEmail::create(['proposal_id' => null, 'user_id' => $this->gc->id, 'direction' => 'in', 'folder' => 'INBOX',
+                'imap_uid' => $uid, 'uid_validity' => 1000, 'size' => strlen($raw), 'message_id_hash' => ProcessEmail::hashMessageId($messageId),
+                'subject' => "Com anexo {$i}", 'sent_at' => now()->subHour()]);
+        }
+        $reader = app(\App\Services\ProcessEmail\MailboxLiveReader::class);
+        gc_collect_cycles();
+        $before = memory_get_usage();
+
+        $texts = $reader->readTexts($mailbox, $emails);
+
+        gc_collect_cycles();
+        // 12 MB of attachments went through; what stays is a few short texts.
+        $this->assertLessThan(1024 * 1024, memory_get_usage() - $before);
+        $this->assertSame(1, $this->imap->opens);
+        foreach ($emails as $i => $email) {
+            $this->assertSame(['body' => 'TEXTO_'.($i + 1), 'truncated' => false], $texts[$email->id]);
+        }
+        $cache = (new \ReflectionProperty($reader, 'cache'))->getValue($reader);
+        $this->assertSame([], $cache);
+    }
+
+    public function test_reading_many_with_a_refused_password_opens_once_fails_all_and_does_not_retry(): void
+    {
+        $mailbox = $this->connectMailbox($this->gc);
+        $emails = [$this->indexEmail($this->gc, 'A'), $this->indexEmail($this->gc, 'B'), $this->indexEmail($this->gc, 'C')];
+        $this->imap->failWith = \App\Services\ProcessEmail\MailboxException::AUTH;
+        $reader = app(\App\Services\ProcessEmail\MailboxLiveReader::class);
+
+        $texts = $reader->readTexts($mailbox, $emails);
+
+        $this->assertSame(1, $this->imap->opens);
+        foreach ($emails as $email) {
+            $this->assertInstanceOf(\App\Services\ProcessEmail\MailboxReadFailed::class, $texts[$email->id]);
+        }
+        $this->assertSame(\App\Services\ProcessEmail\MailboxException::AUTH, $mailbox->fresh()->last_error_code);
+        // The next summary within the back-off does not try the password again.
+        $again = $reader->readTexts($mailbox->fresh(), $emails);
+        $this->assertSame(1, $this->imap->opens);
+        $this->assertInstanceOf(\App\Services\ProcessEmail\MailboxReadFailed::class, $again[$emails[0]->id]);
     }
 
     public function test_a_failing_batch_gives_a_partial_summary_that_says_which_emails(): void
@@ -332,6 +408,11 @@ class BatchFakeProvider implements MidaProvider
 
     public array $slept = [];
 
+    public array $paused = [];
+
+    /** Called with the messages of every request that reaches the model. */
+    public ?\Closure $during = null;
+
     private int $attempts = 0;
 
     public function name(): string
@@ -348,6 +429,9 @@ class BatchFakeProvider implements MidaProvider
             throw new MidaProviderException('synthetic 429', 429);
         }
         $this->requests[] = $messages;
+        if ($this->during) {
+            ($this->during)($messages);
+        }
         if (in_array($n, $this->failOn, true)) {
             throw new MidaProviderException('synthetic 500', 500);
         }

@@ -7,6 +7,7 @@ use App\Models\FundingRequiredDocument;
 use App\Models\ProcessEmail;
 use App\Models\ProcessEmailAttachment;
 use App\Models\ProcessEmailSummary;
+use App\Support\ReleaseClientEarly;
 use App\Models\Proposal;
 use App\Models\ProposalEmailLog;
 use App\Models\User;
@@ -332,12 +333,25 @@ class ProcessEmailController extends Controller
         $all = $items->concat($platform)->concat($notes)->sortBy('sort_at')->values();
         [$all, $parties] = self::withParties($proposal, $all);
 
-        $summaries = ProcessEmailSummary::where('proposal_id', $proposal->id)->get()->mapWithKeys(fn ($s) => [
-            $s->day->toDateString() => EmailSummaryFidelity::METADATA + [
-                'text'  => $s->summary,
-                'stale' => self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString())),
-            ],
-        ]);
+        $rows = ProcessEmailSummary::where('proposal_id', $proposal->id)->get();
+        // LF-1550 — the emails a partial day summary did not read: time and subject.
+        $missingIds = $rows->flatMap(fn ($s) => $s->coverage['missing'] ?? [])->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $missingRows = $missingIds === [] ? collect() : ProcessEmail::where('proposal_id', $proposal->id)->whereNull('purged_at')->whereIn('id', $missingIds)->get(['id', 'sent_at', 'subject'])->keyBy('id');
+        $summaries = $rows->mapWithKeys(function (ProcessEmailSummary $s) use ($proposal, $missingRows) {
+            $status = $s->status === ProcessEmailSummary::STATUS_PENDING && ! $s->inProgress() ? ProcessEmailSummary::STATUS_FAILED : ($s->status ?? ProcessEmailSummary::STATUS_COMPLETED);
+            $coverage = $s->coverage;
+            $missing = collect($coverage['missing'] ?? [])->map(fn ($id) => $missingRows->get((int) $id))->filter()
+                ->map(fn (ProcessEmail $e) => ['at' => $e->sent_at?->format('H:i'), 'subject' => trim((string) preg_replace(\App\Services\BankEmailCorrelation::TOKEN_PATTERN, '', (string) $e->subject))])->values()->all();
+            unset($coverage['missing']);
+
+            return [$s->day->toDateString() => EmailSummaryFidelity::METADATA + [
+                'status'   => $status,
+                'text'     => $status === ProcessEmailSummary::STATUS_COMPLETED ? $s->summary : null,
+                'coverage' => $coverage,
+                'missing'  => $missing,
+                'stale'    => $status === ProcessEmailSummary::STATUS_COMPLETED && self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString())),
+            ]];
+        });
 
         return response()->json([
             // The envelope count after this read, for the header (LF-100372).
@@ -440,7 +454,19 @@ class ProcessEmailController extends Controller
             throw ValidationException::withMessages(['summary' => $e->getMessage()]);
         }
 
-        return response()->json(EmailSummaryFidelity::METADATA + ['day' => $data['day'], 'text' => $summary->summary, 'stale' => false]);
+        // LF-1550 — a day with more than one batch is generated after the
+        // response; the card polls the thread («A MIDA está a preparar o resumo…»).
+        if ($summary->status === ProcessEmailSummary::STATUS_PENDING) {
+            if ($summary->wasRecentlyCreated || $summary->wasChanged('generation')) {
+                $id = $summary->id;
+                $generation = $summary->generation;
+                ReleaseClientEarly::afterResponse(static fn () => app(ProcessEmailSummarizer::class)->generate($id, $generation));
+            }
+
+            return response()->json(EmailSummaryFidelity::METADATA + ['day' => $data['day'], 'status' => 'pending', 'text' => null, 'stale' => false], 202);
+        }
+
+        return response()->json(EmailSummaryFidelity::METADATA + ['day' => $data['day'], 'status' => 'completed', 'text' => $summary->summary, 'stale' => false]);
     }
 
     // ------------------------------------------------------------------

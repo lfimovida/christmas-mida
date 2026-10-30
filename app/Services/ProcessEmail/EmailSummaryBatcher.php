@@ -40,6 +40,21 @@ final class EmailSummaryBatcher
     /** Só para testes: a espera entre tentativas (por omissão, sleep). */
     public static ?Closure $sleeper = null;
 
+    /** Só para testes: a pausa entre pedidos, em milissegundos (por omissão, usleep). */
+    public static ?Closure $pauser = null;
+
+    /**
+     * A pausa entre dois pedidos de um resumo por lotes
+     * (process_email.summary_batch_pause_ms): mais suave para o TPM partilhado.
+     */
+    public static function pause(): void
+    {
+        $ms = (int) config('process_email.summary_batch_pause_ms', 0);
+        if ($ms > 0) {
+            self::$pauser ? (self::$pauser)($ms) : usleep($ms * 1000);
+        }
+    }
+
     /**
      * Divide $items em lotes de no máximo $maxItems e $maxChars (o tamanho de
      * cada item é o do seu JSON, mais a vírgula). Um item maior do que o

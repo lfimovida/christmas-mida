@@ -128,6 +128,9 @@ class EmailAiSummarizer
                 $failed = [];
                 $lastFailure = null;
                 foreach ($batches as $n => $batch) {
+                    if ($n > 0) {
+                        EmailSummaryBatcher::pause();
+                    }
                     $this->heartbeat($id, $generation, $coverage + ['progress' => ['done' => $n, 'batches' => count($batches)]]);
                     try {
                         $partials[] = ['from' => reset($batch)['sent_at'] ?? null, 'to' => end($batch)['sent_at'] ?? null,
@@ -150,7 +153,13 @@ class EmailAiSummarizer
                 // Reduce: the batch summaries into one (in groups when there are many).
                 $covered = array_values(array_diff_key($payload, $failed));
                 $text = count($partials) === 1 ? $partials[0]['summary']
-                    : EmailSummaryBatcher::reduce($partials, fn (array $messages) => $this->ask($messages, $covered));
+                    : EmailSummaryBatcher::reduce($partials, function (array $messages) use ($id, $generation, $coverage, $batches, $covered) {
+                        // Every reduce call renews the 10-minute lease too: a long reduce is not a dead generation.
+                        EmailSummaryBatcher::pause();
+                        $this->heartbeat($id, $generation, $coverage + ['progress' => ['done' => count($batches), 'batches' => count($batches)]]);
+
+                        return $this->ask($messages, $covered);
+                    });
                 // LF-100059 — with a fallback chain the answering model may not be the configured one.
                 $answeredModel = $this->model();
                 $notCovered = array_merge($missing, array_map(fn ($i) => ['source_type' => $selection['selected_links'][$i]['source_type'], 'source_id' => $selection['selected_links'][$i]['source_id']], array_keys($failed)));
@@ -234,12 +243,11 @@ class EmailAiSummarizer
         }
         $mailbox = UserMailbox::where('user_id', $user->id)->first();
         $emails = ProcessEmailAccess::ownEmails($user)->whereIn('id', array_values($selection['live']))->whereNull('proposal_id')->get()->keyBy('id');
-        $read = $mailbox ? $this->reader->readMany($mailbox, $emails->values()) : [];
+        $read = $mailbox ? $this->reader->readTexts($mailbox, $emails->values()) : [];
         $missing = [];
         $truncated = false;
         foreach ($selection['live'] as $index => $emailId) {
-            $parsed = $read[$emailId] ?? null;
-            $body = $parsed instanceof ParsedEmail ? EmailSummarySources::liveBody((string) $parsed->text) : null;
+            $body = is_array($read[$emailId] ?? null) ? $read[$emailId] : null;
             if ($body === null || trim($body['body']) === '') {
                 unset($payload[$index]);
                 $missing[] = ['source_type' => 'process_email', 'source_id' => (int) $emailId];

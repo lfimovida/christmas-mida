@@ -658,7 +658,18 @@ class ProcessEmailHttpTest extends TestCase
             $this->storeEmail($gc, $proposal, ['body_text' => "mensagem número {$i}.", 'sent_at' => $day->copy()->addMinutes(10 * $i)]);
         }
 
-        $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertOk();
+        $pauses = [];
+        \App\Services\ProcessEmail\EmailSummaryBatcher::$pauser = function (int $ms) use (&$pauses) { $pauses[] = $ms; };
+        try {
+            // LF-1550 (MED-2) — more than one batch is never generated inside the
+            // request: 202 «pending», the batches run after the response.
+            $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])
+                ->assertStatus(202)->assertJsonPath('status', 'pending')->assertJsonPath('text', null);
+        } finally {
+            \App\Services\ProcessEmail\EmailSummaryBatcher::$pauser = null;
+        }
+        // LOW-2 — a pause before the 2nd batch and before the reduce, none before the 1st.
+        $this->assertSame([1500, 1500], $pauses);
 
         // LF-1550 — no email is left out: two batches (20 + 1), then one reduce
         // of the two partial summaries.
@@ -670,6 +681,13 @@ class ProcessEmailHttpTest extends TestCase
         $this->assertSame(\App\Services\ProcessEmail\EmailSummaryBatcher::REDUCE_PROMPT, $provider->calls[2][0]['content']);
         $this->assertCount(2, json_decode($provider->calls[2][1]['content'], true));
 
+        $thread = $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->json('summaries.' . $day->toDateString());
+        $this->assertSame('completed', $thread['status']);
+        $this->assertSame('Resumo do dia.', $thread['text']);
+        $this->assertSame(21, $thread['coverage']['selected']);
+        $this->assertSame(21, $thread['coverage']['total']);
+        $this->assertSame([], $thread['missing']);
+
         $stale = fn () => $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))
             ->json('summaries.' . $day->toDateString() . '.stale');
         $this->assertFalse($stale());
@@ -677,6 +695,46 @@ class ProcessEmailHttpTest extends TestCase
         // One more email that day: the summary says there is something new.
         $this->storeEmail($gc, $proposal, ['body_text' => 'mais uma.', 'sent_at' => $day->copy()->addHours(23)]);
         $this->assertTrue($stale());
+    }
+
+    public function test_a_failed_batch_of_a_busy_day_gives_a_partial_summary_that_lists_the_missed_emails(): void
+    {
+        config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k',
+            'process_email.summary_batch_pause_ms' => 0]);
+        $provider = new class implements MidaProvider {
+            public int $calls = 0;
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                if (++$this->calls === 2) {
+                    throw new \App\Services\Mida\MidaProviderException('synthetic 500', 500);
+                }
+
+                return ['content' => 'Resumo do dia.', 'tool_calls' => [], 'finish_reason' => 'stop'];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+        $this->app->instance(MidaProvider::class, $provider);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = now()->startOfDay();
+        for ($i = 1; $i <= 45; $i++) {
+            $this->storeEmail($gc, $proposal, ['subject' => "[LF-{$proposal->number}] assunto {$i}", 'body_text' => "mensagem {$i}.", 'sent_at' => $day->copy()->addMinutes(10 * $i)]);
+        }
+
+        $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus(202);
+
+        $summary = $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->json('summaries.' . $day->toDateString());
+        $this->assertSame('completed', $summary['status']);
+        $this->assertSame(25, $summary['coverage']['selected']);
+        $this->assertSame(20, $summary['coverage']['failed']);
+        $this->assertCount(20, $summary['missing']);
+        $this->assertSame('assunto 21', $summary['missing'][0]['subject']); // the token is not shown
+        $this->assertSame(4, $provider->calls); // 3 batches (one failed) + 1 reduce
     }
 
     public function test_a_summary_finished_after_a_withdrawal_is_not_kept(): void

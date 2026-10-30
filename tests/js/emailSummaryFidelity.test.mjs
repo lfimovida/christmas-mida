@@ -75,3 +75,25 @@ test('legacy daily process card labels previously saved summaries even while gen
         assert.ok(text(tree).includes(NOTICE));
     } finally { globalThis.window = savedWindow; }
 });
+
+test('LF-1550: a multi-batch day summary shows «a preparar», polls, then lists the emails a failed batch did not read', async () => {
+    const { DaySummary } = await loadModule('Components/ProcessManagement/ProcessEmailCard.jsx', { aliases: { axios: axiosStub } });
+    let polls = 0;
+    const pending = render(React.createElement(DaySummary, { day: '2026-10-01', aiEnabled: true, proposalId: 1, onDone: () => { polls++; },
+        summary: { status: 'pending', text: null, coverage: { total: 45, progress: { done: 1, batches: 3 } } } }));
+    assert.match(text(pending), /A MIDA está a preparar o resumo… \(parte 2 de 3\)/);
+    assert.doesNotMatch(text(pending), /Resumir/);
+    await act(async () => { await new Promise(r => setTimeout(r, 2100)); });
+    assert.ok(polls >= 1);
+
+    const partial = render(React.createElement(DaySummary, { day: '2026-10-01', aiEnabled: true, proposalId: 1, onDone() {},
+        summary: { status: 'completed', text: 'Resumo sintético.', stale: false, coverage: { total: 45, selected: 25, failed: 20, batches: 3 },
+            missing: [{ at: '10:20', subject: 'Assunto sintético 21' }] } }));
+    assert.match(text(partial), /25 de 45 emails analisados — 20 emails não foram analisados/);
+    assert.match(text(partial), /10:20 — Assunto sintético 21/);
+    assert.ok(text(partial).includes(NOTICE));
+
+    const failed = render(React.createElement(DaySummary, { day: '2026-10-01', aiEnabled: true, proposalId: 1, onDone() {}, summary: { status: 'failed', text: null } }));
+    assert.match(text(failed), /Não foi possível gerar o resumo deste dia/);
+    assert.match(text(failed), /Tentar novamente/);
+});

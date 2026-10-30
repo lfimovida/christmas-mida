@@ -313,8 +313,15 @@ export function SaveDocumentModal({ attachment, data, proposalId, onClose, onSav
     );
 }
 
-function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDone }) {
+export function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDone }) {
     const [loading, setLoading] = useState(false);
+    // LF-1550 — a day with more than one batch is prepared after the response: poll the thread.
+    const pending = summary?.status === "pending";
+    useEffect(() => {
+        if (!pending) return undefined;
+        const timer = setTimeout(() => onDone(), 2000);
+        return () => clearTimeout(timer);
+    }, [pending, summary, onDone]);
 
     const run = async () => {
         setLoading(true);
@@ -330,18 +337,30 @@ function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDone }) {
 
     if (!summary && !aiEnabled) return null;
 
+    const failed = summary?.status === "failed";
+    const coverage = summary?.coverage || null;
+    const progress = pending && Number(coverage?.progress?.batches) > 1 ? coverage.progress : null;
+    const missing = Array.isArray(summary?.missing) ? summary.missing : [];
+    const notRead = Number(coverage?.failed) > 0 ? Number(coverage.failed) : 0;
+
     return (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-            {summary ? (
+            {pending ? (
+                <p role="status" className="font-semibold">A MIDA está a preparar o resumo…{progress ? ` (parte ${Math.min(Number(progress.done) + 1, Number(progress.batches))} de ${Number(progress.batches)})` : ""}</p>
+            ) : failed ? (
+                <p role="alert" className="font-semibold">Não foi possível gerar o resumo deste dia.</p>
+            ) : summary ? (
                 <>
                     <p className="font-bold">Resumo do dia da MIDA{summary.stale ? " — há emails novos desde este resumo" : ""}</p>
                     <p className="mt-1 font-semibold">{EMAIL_SUMMARY_NOTICE}</p>
                     <p className="mt-1 whitespace-pre-wrap">{summary.text}</p>
+                    {coverage && Number(coverage.total) > 0 && <p className="mt-1">{notRead > 0 ? `${coverage.selected} de ${coverage.total} emails analisados — ${notRead === 1 ? "1 email não foi analisado" : `${notRead} emails não foram analisados`} porque o serviço de IA falhou nessa parte do resumo.` : `${coverage.total} emails analisados.`}</p>}
+                    {missing.length > 0 && <ul className="mt-1 list-disc pl-5">{missing.map((m, i) => <li key={i} className="break-words">{m.at ? `${m.at} — ` : ""}{m.subject || "(sem assunto)"}</li>)}</ul>}
                 </>
             ) : null}
-            {aiEnabled && (!summary || summary.stale) && (
+            {aiEnabled && !pending && (!summary || summary.stale || failed) && (
                 <button type="button" onClick={run} disabled={loading} className="mt-1 font-bold underline disabled:opacity-60" title={aiNotice}>
-                    {loading ? "A resumir…" : summary ? "Resumir de novo" : "Resumir os emails deste dia"}
+                    {loading ? "A resumir…" : failed ? "Tentar novamente" : summary ? "Resumir de novo" : "Resumir os emails deste dia"}
                 </button>
             )}
         </div>

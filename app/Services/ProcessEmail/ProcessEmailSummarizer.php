@@ -11,6 +11,8 @@ use App\Services\Mida\MidaProviderFactory;
 use App\Support\EmailSummaryCertaintyGuard;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -131,41 +133,133 @@ class ProcessEmailSummarizer
         // Taken before the model call: an email arriving meanwhile leaves the
         // summary stale instead of silently «up to date».
         $fingerprint = self::dayFingerprint($proposal, $day);
+        $key = ['proposal_id' => $proposal->id, 'day' => Carbon::parse($day)->toDateString()];
+        $base = ['email_count' => $fingerprint['count'], 'last_email_id' => $fingerprint['last_id'], 'generated_by' => $by->id];
 
-        // LF-1550 — map → reduce: one request per batch of MAX_EMAILS, then the
-        // partial summaries into one. A single batch is exactly the old request.
-        $terms = self::holderTerms($proposal);
-        $prompts = [];
-        $partials = [];
-        foreach ($emails->chunk(self::MAX_EMAILS) as $batch) {
-            $prompts[] = $prompt = self::promptFor($batch, $terms);
-            $partials[] = ['from' => $batch->first()->sent_at?->toIso8601String(), 'to' => $batch->last()->sent_at?->toIso8601String(),
-                'summary' => $this->ask([
-                    ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
-                    ['role' => 'user', 'content' => $prompt],
-                ], [$prompt])];
+        if ($emails->count() <= self::MAX_EMAILS) {
+            // One batch: exactly the old synchronous request.
+            $prompt = self::promptFor($emails, self::holderTerms($proposal));
+            $summary = $this->ask([
+                ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
+                ['role' => 'user', 'content' => $prompt],
+            ], [$prompt]);
+
+            return self::writeUnlessWithdrawn($proposal, function () use ($key, $base, $summary) {
+                return ProcessEmailSummary::updateOrCreate($key, $base + [
+                    'summary' => mb_substr($summary, 0, 3000), 'status' => ProcessEmailSummary::STATUS_COMPLETED,
+                    'generation' => null, 'coverage' => null,
+                ]);
+            });
         }
-        $summary = EmailSummaryBatcher::reduce($partials, fn (array $messages) => $this->ask($messages, $prompts));
 
-        // O modelo demora segundos; o titular pode ter retirado o consentimento
-        // entretanto. Grava-se com a linha do processo bloqueada e a etapa
-        // relida (o padrão do writeUnlessRgpdWithdrawn): ou o resumo existe
-        // antes da retirada e o expurgo apaga-o, ou a retirada acabou primeiro
-        // e o resumo não chega a existir.
-        return DB::transaction(function () use ($proposal, $day, $summary, $fingerprint, $by) {
+        // LF-1550 (revisão MED-2 do #787) — more than one batch: never inside the
+        // HTTP request. The row goes «pending» with its progress and generate()
+        // runs after the response (the controller schedules it); the card polls.
+        return self::writeUnlessWithdrawn($proposal, function () use ($key, $base, $emails) {
+            $current = ProcessEmailSummary::where($key)->lockForUpdate()->first();
+            if ($current && $current->inProgress()) {
+                return $current; // already being generated: no second run
+            }
+
+            return ProcessEmailSummary::updateOrCreate($key, $base + [
+                'summary' => null, 'status' => ProcessEmailSummary::STATUS_PENDING, 'generation' => (string) Str::uuid(),
+                'coverage' => ['total' => $emails->count(), 'progress' => ['done' => 0, 'batches' => (int) ceil($emails->count() / self::MAX_EMAILS)]],
+            ]);
+        });
+    }
+
+    /**
+     * LF-1550 — the batches of a pending day summary, after the response:
+     * map (one request per MAX_EMAILS, a pause between them, the lease renewed
+     * at every request), reduce, and a failed batch makes the summary partial
+     * (coverage.missing lists its emails) instead of failing it. Never throws.
+     */
+    public function generate(int $id, string $generation): void
+    {
+        $row = ProcessEmailSummary::whereKey($id)->where('generation', $generation)->where('status', ProcessEmailSummary::STATUS_PENDING)->first();
+        if (! $row) {
+            return;
+        }
+        try {
+            $proposal = Proposal::findOrFail($row->proposal_id);
+            if (! self::enabled() || $proposal->stage === 'Recusado RGPD') {
+                throw new \RuntimeException('unavailable');
+            }
+            $emails = self::emailsOf($proposal, $row->day->toDateString())->take(self::MAX_PER_DAY);
+            $batches = $emails->chunk(self::MAX_EMAILS)->values();
+            $terms = self::holderTerms($proposal);
+            $total = $emails->count();
+            $beat = fn (int $done) => ProcessEmailSummary::whereKey($id)->where('generation', $generation)->where('status', ProcessEmailSummary::STATUS_PENDING)
+                ->update(['coverage' => json_encode(['total' => $total, 'progress' => ['done' => $done, 'batches' => $batches->count()]]), 'updated_at' => now()]);
+
+            $prompts = [];
+            $partials = [];
+            $missing = [];
+            foreach ($batches as $n => $batch) {
+                if ($n > 0) {
+                    EmailSummaryBatcher::pause();
+                }
+                $beat($n);
+                $prompt = self::promptFor($batch, $terms);
+                try {
+                    $partials[] = ['from' => $batch->first()->sent_at?->toIso8601String(), 'to' => $batch->last()->sent_at?->toIso8601String(),
+                        'summary' => $this->ask([
+                            ['role' => 'system', 'content' => self::SYSTEM_PROMPT],
+                            ['role' => 'user', 'content' => $prompt],
+                        ], [$prompt])];
+                    $prompts[] = $prompt;
+                } catch (\Throwable) {
+                    // A failed batch: the summary says which emails it did not read.
+                    $missing = array_merge($missing, $batch->pluck('id')->map(fn ($v) => (int) $v)->all());
+                }
+            }
+            if ($partials === []) {
+                throw new \RuntimeException('every batch failed');
+            }
+            $summary = count($partials) === 1 ? $partials[0]['summary']
+                : EmailSummaryBatcher::reduce($partials, function (array $messages) use ($beat, $batches, $prompts) {
+                    EmailSummaryBatcher::pause();
+                    $beat($batches->count());
+
+                    return $this->ask($messages, $prompts);
+                });
+
+            self::writeUnlessWithdrawn($proposal, function () use ($id, $generation, $summary, $total, $missing, $batches) {
+                $current = ProcessEmailSummary::whereKey($id)->lockForUpdate()->first();
+                if (! $current || $current->generation !== $generation || $current->status !== ProcessEmailSummary::STATUS_PENDING) {
+                    return $current;
+                }
+                $current->update(['summary' => mb_substr($summary, 0, 3000), 'status' => ProcessEmailSummary::STATUS_COMPLETED,
+                    'coverage' => ['total' => $total, 'selected' => $total - count($missing), 'failed' => count($missing),
+                        'batches' => $batches->count(), 'missing' => $missing]]);
+
+                return $current;
+            });
+        } catch (\Throwable $e) {
+            // One categorical line; no email content, prompt or provider text.
+            $failed = ProcessEmailSummary::whereKey($id)->where('generation', $generation)->where('status', ProcessEmailSummary::STATUS_PENDING)
+                ->update(['status' => ProcessEmailSummary::STATUS_FAILED, 'summary' => null]);
+            if ($failed) {
+                Log::warning('Resumo do dia por IA falhou', ['summary_id' => $id, 'exception' => get_class($e)]);
+            }
+        }
+    }
+
+    /**
+     * O modelo demora segundos; o titular pode ter retirado o consentimento
+     * entretanto. Grava-se com a linha do processo bloqueada e a etapa
+     * relida (o padrão do writeUnlessRgpdWithdrawn): ou o resumo existe
+     * antes da retirada e o expurgo apaga-o, ou a retirada acabou primeiro
+     * e o resumo não chega a existir.
+     */
+    private static function writeUnlessWithdrawn(Proposal $proposal, \Closure $write): ?ProcessEmailSummary
+    {
+        return DB::transaction(function () use ($proposal, $write) {
             if (Proposal::whereKey($proposal->id)->lockForUpdate()->value('stage') === 'Recusado RGPD') {
                 throw ValidationException::withMessages(['summary' => 'O titular retirou o consentimento RGPD: o resumo não foi guardado.']);
             }
 
-            return ProcessEmailSummary::updateOrCreate(
-                ['proposal_id' => $proposal->id, 'day' => Carbon::parse($day)->toDateString()],
-                [
-                    'summary'       => mb_substr($summary, 0, 3000),
-                    'email_count'   => $fingerprint['count'],
-                    'last_email_id' => $fingerprint['last_id'],
-                    'generated_by'  => $by->id,
-                ]
-            );
+            return $write();
         });
     }
 

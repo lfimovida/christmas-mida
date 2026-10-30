@@ -113,23 +113,27 @@ class MailboxLiveReader
     }
 
     /**
-     * LF-1551 — vários emails do índice de uma vez, para um resumo: UMA ligação
+     * LF-1551 — o TEXTO de vários emails do índice, para um resumo: UMA ligação
      * ao servidor (um login, não um por email — o servidor bloqueia o IP com
      * logins a mais), as mesmas verificações do read() por email, nada gravado.
-     * Nunca rebenta: devolve, por id, o email lido ou a falha. Uma falha da
-     * ligação (ou uma palavra-passe recusada) dá a mesma falha aos que faltam.
+     * Cada mensagem passa logo a texto cortado e anonimizado
+     * (EmailSummarySources::liveBody) e a mensagem inteira, com os anexos, é
+     * largada antes da seguinte: a memória é a de UM email, não a do período
+     * (revisão MED-1 do #787: 1000 emails com PDFs rebentavam os 512 MB). Sem a
+     * cache do read() por isso mesmo.
+     * Nunca rebenta: devolve, por id, o texto ou a falha. Uma falha da ligação
+     * (ou uma palavra-passe recusada) dá a mesma falha aos que faltam, sem
+     * nova tentativa.
      *
      * @param  iterable<ProcessEmail>  $emails
-     * @return array<int, ParsedEmail|MailboxReadFailed>
+     * @return array<int, array{body:string,truncated:bool}|MailboxReadFailed>
      */
-    public function readMany(UserMailbox $mailbox, iterable $emails): array
+    public function readTexts(UserMailbox $mailbox, iterable $emails): array
     {
         $out = [];
         $pending = [];
         foreach ($emails as $email) {
-            if (isset($this->cache[$email->id])) {
-                $out[$email->id] = $this->cache[$email->id];
-            } elseif ($email->imap_uid === null || $email->folder === null || $email->folder === ProcessEmail::FOLDER_PLATFORM) {
+            if ($email->imap_uid === null || $email->folder === null || $email->folder === ProcessEmail::FOLDER_PLATFORM) {
                 $out[$email->id] = new MailboxReadFailed('Este email ainda não chegou à pasta dos Enviados do servidor. Tenta daqui a um minuto.');
             } elseif ((int) $email->size > (int) config('process_email.max_message_bytes')) {
                 $out[$email->id] = new MailboxReadFailed('Este email é grande de mais para abrir aqui. Abre-o no teu programa de email.');
@@ -201,7 +205,8 @@ class MailboxLiveReader
 
                             continue;
                         }
-                        $out[$email->id] = $this->cache[$email->id] = $parsed;
+                        $out[$email->id] = EmailSummarySources::liveBody((string) $parsed->text);
+                        unset($parsed);
                     }
                 }
             } finally {
