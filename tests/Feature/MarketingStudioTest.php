@@ -52,6 +52,12 @@ class MarketingStudioTest extends TestCase
 
             public ?string $fail = null;
 
+            /** @var array<int, string>|null  o que devolver em vez de PNG pretos */
+            public ?array $output = null;
+
+            /** @var (\Closure(): void)|null  corre depois de desenhar (corridas) */
+            public ?\Closure $after = null;
+
             /** @var array<int, array{prompt: string, count: int, size: string, references: array}> */
             public array $calls = [];
 
@@ -71,16 +77,27 @@ class MarketingStudioTest extends TestCase
                 if ($this->fail !== null) {
                     throw new RuntimeException($this->fail);
                 }
-                [$w, $h] = array_map('intval', explode('x', $size));
-                $image = imagecreatetruecolor($w, $h);
-                ob_start();
-                imagepng($image);
-                $png = ob_get_clean();
+                if ($this->after) {
+                    ($this->after)();
+                }
+                if ($this->output !== null) {
+                    return $this->output;
+                }
 
-                return array_fill(0, $count, $png);
+                return array_fill(0, $count, MarketingStudioTest::png($size));
             }
         };
         $this->app->instance(ImageGenerator::class, $this->fake);
+    }
+
+    public static function png(string $size = '1024x1024'): string
+    {
+        [$w, $h] = array_map('intval', explode('x', $size));
+        $image = imagecreatetruecolor($w, $h);
+        ob_start();
+        imagepng($image);
+
+        return (string) ob_get_clean();
     }
 
     private function person(string $role): User
@@ -503,6 +520,139 @@ class MarketingStudioTest extends TestCase
         $this->assertNotNull(MarketingStudioGeneration::find($kept));
     }
 
+    // ------------------------------------------------------------ revisão #795 (F2-F5)
+
+    /** Um cabeçalho PNG válido que declara $w x $h (sem píxeis por trás). */
+    private static function pngHeader(int $w, int $h): string
+    {
+        $ihdr = pack('NNCCCCC', $w, $h, 8, 2, 0, 0, 0);
+
+        return "\x89PNG\r\n\x1a\n".pack('N', 13).'IHDR'.$ihdr.pack('N', crc32('IHDR'.$ihdr));
+    }
+
+    private function usedBy(User $user): int
+    {
+        return app(MarketingStudioService::class)->imagesUsedThisMonth($user);
+    }
+
+    public function test_f2_content_that_is_not_an_image_fails_and_does_not_use_the_quota(): void
+    {
+        $this->setting(MarketingStudioAccess::QUOTA_KEY, 1, 'integer');
+        $ceo = $this->person('CEO');
+        $this->fake->output = ['not an image'];
+
+        $id = $this->ask($ceo)->assertStatus(202)->json('id');
+
+        $row = MarketingStudioGeneration::findOrFail($id);
+        $this->assertSame('failed', $row->status);
+        $this->assertSame(AzureOpenAIImageGenerator::FAILED_MESSAGE, $row->error_message);
+        $this->assertSame([], Storage::disk('private')->allFiles());
+        $this->assertSame(0, $this->usedBy($ceo));
+    }
+
+    public function test_f2_only_the_valid_images_are_kept_and_counted(): void
+    {
+        $ceo = $this->person('CEO');
+        // Um PNG a sério, lixo, um PNG truncado e um cabeçalho de 20000x20000:
+        // só o primeiro fica.
+        $this->fake->output = [self::png(), 'garbage', substr(self::png(), 0, 40), self::pngHeader(20000, 20000)];
+
+        $id = $this->ask($ceo, ['variations' => 4])->assertStatus(202)->json('id');
+
+        $row = MarketingStudioGeneration::findOrFail($id);
+        $this->assertSame('completed', $row->status);
+        $this->assertCount(1, $row->files);
+        $this->assertCount(1, Storage::disk('private')->allFiles());
+        $this->assertSame(1, $this->usedBy($ceo));
+        $this->actingAs($ceo)->getJson(route('marketing-studio.show', $id))->assertJsonCount(1, 'images');
+    }
+
+    public function test_f2_the_png_check_refuses_garbage_huge_and_oversized_bytes(): void
+    {
+        $this->assertTrue(StudioPng::isImage(self::png()));
+        $this->assertFalse(StudioPng::isImage('not an image'));
+        $this->assertFalse(StudioPng::isImage(''));
+        $this->assertFalse(StudioPng::isImage(substr(self::png(), 0, 40)));
+        $this->assertFalse(StudioPng::isImage(self::pngHeader(20000, 20000)));
+        $this->assertFalse(StudioPng::isImage(self::png().str_repeat("\0", StudioPng::MAX_BYTES)));
+        $gif = base64_decode('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7');
+        $this->assertFalse(StudioPng::isImage($gif), 'só PNG, JPEG e WebP');
+    }
+
+    public function test_f3_fewer_images_than_asked_count_only_what_was_saved(): void
+    {
+        $ceo = $this->person('CEO');
+        $this->fake->output = [self::png()];
+
+        $id = $this->ask($ceo, ['variations' => 4])->assertStatus(202)->json('id');
+
+        $row = MarketingStudioGeneration::findOrFail($id);
+        $this->assertSame('completed', $row->status);
+        $this->assertCount(1, $row->files);
+        $this->assertSame(1, $this->usedBy($ceo));
+        // O pedido continua a dizer o que se pediu (o «Voltar a gerar» repete-o).
+        $this->assertSame(4, $row->variations);
+    }
+
+    public function test_f3_more_images_than_asked_save_only_the_number_asked(): void
+    {
+        $ceo = $this->person('CEO');
+        $this->fake->output = array_fill(0, 5, self::png());
+
+        $id = $this->ask($ceo)->assertStatus(202)->json('id');
+
+        $row = MarketingStudioGeneration::findOrFail($id);
+        $this->assertCount(1, $row->files);
+        $this->assertCount(1, Storage::disk('private')->allFiles());
+        $this->assertSame(1, $this->usedBy($ceo));
+    }
+
+    public function test_f4_a_delete_loaded_while_pending_still_removes_the_files_written_meanwhile(): void
+    {
+        $ceo = $this->person('CEO');
+        $studio = app(MarketingStudioService::class);
+        $row = $studio->request($ceo, ['format' => 'post', 'prompt' => 'Corrida', 'variations' => 2]);
+
+        // O DELETE carregou a linha pendente; a geração acaba antes de ele apagar.
+        $stale = MarketingStudioGeneration::findOrFail($row->id);
+        $studio->generate($row->id, $row->generation);
+        $this->assertCount(2, Storage::disk('private')->allFiles());
+
+        $this->assertTrue($stale->deleteWithFiles());
+
+        $this->assertSame([], Storage::disk('private')->allFiles());
+        $kept = MarketingStudioGeneration::withTrashed()->findOrFail($row->id);
+        $this->assertTrue($kept->trashed());
+        $this->assertSame(['', null], [$kept->prompt, $kept->files]);
+    }
+
+    public function test_f4_a_delete_while_the_model_draws_leaves_no_file_or_folder_behind(): void
+    {
+        $ceo = $this->person('CEO');
+        $studio = app(MarketingStudioService::class);
+        $row = $studio->request($ceo, ['format' => 'post', 'prompt' => 'Corrida', 'variations' => 2]);
+        $this->fake->after = fn () => $this->assertTrue(MarketingStudioGeneration::findOrFail($row->id)->deleteWithFiles());
+
+        $studio->generate($row->id, $row->generation);
+
+        $this->assertSame([], Storage::disk('private')->allFiles());
+        $this->assertSame([], Storage::disk('private')->allDirectories('marketing-studio/'.$ceo->id));
+        $this->assertTrue(MarketingStudioGeneration::withTrashed()->findOrFail($row->id)->trashed());
+    }
+
+    public function test_f5_a_late_poll_for_a_deleted_request_is_404(): void
+    {
+        $ceo = $this->person('CEO');
+        $row = app(MarketingStudioService::class)->request($ceo, ['format' => 'post', 'prompt' => 'Tarde', 'variations' => 1]);
+        $this->actingAs($ceo)->deleteJson(route('marketing-studio.destroy', $row->id))->assertOk();
+
+        app(MarketingStudioService::class)->generate($row->id, $row->generation);
+
+        $this->actingAs($ceo)->getJson(route('marketing-studio.show', $row->id))->assertNotFound();
+        $this->actingAs($ceo)->get(route('marketing-studio.file', ['generation' => $row->id, 'index' => 0]))->assertNotFound();
+        $this->assertSame([], Storage::disk('private')->allFiles());
+    }
+
     // ------------------------------------------------------------ Azure (Http::fake)
 
     public function test_the_azure_generator_calls_generations_or_edits_and_maps_errors(): void
@@ -511,7 +661,7 @@ class MarketingStudioTest extends TestCase
             'endpoint' => 'https://studio.openai.azure.com/', 'api_key' => 'secret-key',
             'deployment' => 'gpt-image-1', 'api_version' => '2025-04-01-preview', 'quality' => 'medium', 'timeout' => 60,
         ]]);
-        $png = base64_encode("\x89PNG\r\n\x1a\nfake");
+        $png = base64_encode(self::png());
         Http::fake([
             'studio.openai.azure.com/openai/deployments/gpt-image-1/images/generations*' => Http::response(['data' => [['b64_json' => $png], ['b64_json' => $png]]]),
             'studio.openai.azure.com/openai/deployments/gpt-image-1/images/edits*' => Http::sequence()
@@ -537,5 +687,29 @@ class MarketingStudioTest extends TestCase
                 $this->assertSame($message, $e->getMessage());
             }
         }
+    }
+
+    public function test_f2_f3_the_azure_generator_keeps_only_real_images_and_never_more_than_asked(): void
+    {
+        config(['services.marketing_studio.image' => [
+            'endpoint' => 'https://studio.openai.azure.com/', 'api_key' => 'secret-key',
+            'deployment' => 'gpt-image-1', 'api_version' => '2025-04-01-preview', 'quality' => 'medium', 'timeout' => 60,
+        ]]);
+        $png = base64_encode(self::png());
+        Http::fake([
+            'studio.openai.azure.com/*' => Http::sequence()
+                ->push(['data' => [['b64_json' => base64_encode('not an image')]]])
+                ->push(['data' => [['b64_json' => base64_encode('junk')], ['b64_json' => $png], ['b64_json' => $png], ['b64_json' => $png]]]),
+        ]);
+        $generator = new AzureOpenAIImageGenerator;
+
+        try {
+            $generator->generate('prompt', 1, '1024x1024');
+            $this->fail('expected a failure');
+        } catch (RuntimeException $e) {
+            $this->assertSame(AzureOpenAIImageGenerator::FAILED_MESSAGE, $e->getMessage());
+        }
+
+        $this->assertSame([self::png(), self::png()], $generator->generate('prompt', 2, '1024x1024'));
     }
 }

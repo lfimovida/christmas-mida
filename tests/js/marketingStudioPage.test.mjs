@@ -62,3 +62,143 @@ test('statusInfo', () => {
     assert.strictEqual(lib.statusInfo('completed').label, 'Concluído');
     assert.strictEqual(lib.statusInfo('anything').label, 'A gerar…');
 });
+
+// ── revisão do #795: a página deixava de perguntar ─────────────────────────
+// F1: o efeito dependia só dos ids pendentes; um «pending» na 1.ª resposta
+// não mudava os ids e não se agendava mais nada (ficava «A gerar…» para
+// sempre), e uma falha de rede também parava. F5: uma resposta atrasada
+// voltava a pôr no histórico um pedido acabado de apagar. O ciclo vive agora
+// em createStudioPoller (lib, sem React) e corre aqui com mock.timers.
+
+const flush = async () => {
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+};
+
+function harness(answers) {
+    const calls = [];
+    const items = [];
+    const gone = [];
+    const poller = lib.createStudioPoller({
+        fetchItem: async (id) => {
+            calls.push(id);
+            const next = answers.shift();
+            if (next instanceof Error) throw next;
+            return typeof next === 'function' ? next() : next;
+        },
+        onItem: (item) => items.push(item),
+        onGone: (id) => gone.push(id),
+    });
+    return { poller, calls, items, gone };
+}
+
+test('F1: pending → pending → completed acaba concluído, com recuo entre perguntas', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const h = harness([{ id: 1, status: 'pending' }, { id: 1, status: 'pending' }, { id: 1, status: 'completed', images: [{}] }]);
+    h.poller.track([1]);
+
+    t.mock.timers.tick(lib.POLL_MS);
+    await flush();
+    assert.deepStrictEqual(h.calls, [1]);
+    // A 2.ª pergunta existe (antes não havia nenhuma) e vem com recuo.
+    t.mock.timers.tick(lib.POLL_MS);
+    await flush();
+    assert.strictEqual(h.calls.length, 1, 'recuo: não pergunta outra vez ao fim do mesmo intervalo');
+    t.mock.timers.tick(lib.POLL_MAX_MS);
+    await flush();
+    assert.strictEqual(h.calls.length, 2);
+    t.mock.timers.tick(lib.POLL_MAX_MS);
+    await flush();
+    assert.strictEqual(h.calls.length, 3);
+    assert.strictEqual(h.items.at(-1).status, 'completed');
+
+    // Concluído: não pergunta mais.
+    t.mock.timers.tick(10 * lib.POLL_MAX_MS);
+    await flush();
+    assert.strictEqual(h.calls.length, 3);
+    h.poller.stop();
+});
+
+test('F1: uma falha de rede não pára as perguntas', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const h = harness([new Error('Network Error'), new Error('Network Error'), { id: 7, status: 'completed', images: [] }]);
+    h.poller.track([7]);
+    for (let i = 0; i < 3; i++) {
+        t.mock.timers.tick(lib.POLL_MAX_MS);
+        await flush();
+    }
+    assert.strictEqual(h.calls.length, 3);
+    assert.strictEqual(h.items.at(-1).status, 'completed');
+    h.poller.stop();
+});
+
+test('F1: desiste ao fim da duração máxima e pára ao desmontar', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const forever = Array.from({ length: 500 }, () => ({ id: 2, status: 'pending' }));
+    const h = harness(forever);
+    h.poller.track([2]);
+    for (let elapsed = 0; elapsed < lib.POLL_GIVE_UP_MS + 5 * lib.POLL_MAX_MS; elapsed += lib.POLL_MAX_MS) {
+        t.mock.timers.tick(lib.POLL_MAX_MS);
+        await flush();
+    }
+    const asked = h.calls.length;
+    assert.ok(asked > 3 && asked < 500, `perguntou ${asked} vezes`);
+    t.mock.timers.tick(10 * lib.POLL_MAX_MS);
+    await flush();
+    assert.strictEqual(h.calls.length, asked, 'depois da duração máxima não pergunta mais');
+
+    const u = harness([{ id: 3, status: 'pending' }]);
+    u.poller.track([3]);
+    u.poller.stop();
+    t.mock.timers.tick(10 * lib.POLL_MAX_MS);
+    await flush();
+    assert.deepStrictEqual(u.calls, [], 'desmontado: nenhum pedido');
+});
+
+test('F5: uma resposta atrasada de um pedido apagado é ignorada; 404 tira-o do histórico', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    let release;
+    const late = new Promise((r) => { release = r; });
+    const h = harness([() => late]);
+    h.poller.track([5]);
+    t.mock.timers.tick(lib.POLL_MS);
+    await flush();
+    assert.deepStrictEqual(h.calls, [5]);
+
+    h.poller.forget(5); // apagado enquanto a pergunta estava no ar
+    release({ id: 5, status: 'completed', images: [{}] });
+    await flush();
+    assert.deepStrictEqual(h.items, [], 'a resposta atrasada não volta a pôr o pedido');
+    h.poller.track([5]); // um re-render com a lista antiga não o ressuscita
+    t.mock.timers.tick(10 * lib.POLL_MAX_MS);
+    await flush();
+    assert.deepStrictEqual(h.calls, [5]);
+
+    const g = harness([Object.assign(new Error('gone'), { response: { status: 404 } })]);
+    g.poller.track([6]);
+    t.mock.timers.tick(lib.POLL_MS);
+    await flush();
+    assert.deepStrictEqual(g.gone, [6]);
+    t.mock.timers.tick(10 * lib.POLL_MAX_MS);
+    await flush();
+    assert.strictEqual(g.calls.length, 1, '404: deixa de perguntar');
+
+    // E o upsert recusa um id apagado.
+    assert.deepStrictEqual(lib.upsert([], { id: 9, status: 'completed' }, new Set([9])), []);
+    h.poller.stop();
+    g.poller.stop();
+});
+
+test('quotaRefund: falhado devolve tudo, concluído devolve o que não veio', () => {
+    assert.strictEqual(lib.quotaRefund({ status: 'failed', variations: 3, images: [] }), 3);
+    assert.strictEqual(lib.quotaRefund({ status: 'completed', variations: 4, images: [{}] }), 3);
+    assert.strictEqual(lib.quotaRefund({ status: 'completed', variations: 2, images: [{}, {}] }), 0);
+    assert.strictEqual(lib.quotaRefund({ status: 'pending', variations: 2, images: [] }), 0);
+});
+
+test('a página usa o createStudioPoller e não um efeito preso aos ids pendentes', () => {
+    assert.ok(page.includes('createStudioPoller('), 'a página tem de usar o poller');
+    // O temporizador próprio da página parava ao 1.º «pending»: só o poller agenda.
+    assert.ok(!page.includes('setTimeout('), 'a página não agenda perguntas por conta própria');
+    assert.ok(page.includes('.stop()'), 'pára ao desmontar');
+    assert.ok(page.includes('.forget('), 'apagar avisa o poller');
+});
