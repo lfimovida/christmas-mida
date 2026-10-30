@@ -272,7 +272,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         lastInputVoiceRef.current = false;
         const client = { shown_message_id: lastShownAnswerId(messagesRef.current), voice: turnVoice };
         // LF-1559 — a página em que a pessoa está (o servidor verifica o registo).
-        client.page = midaPageContext(getLivePage());
+        // Com a flag desligada não sai nada da página (prop partilhado midaPlatformActions).
+        const livePage = getLivePage();
+        if (livePage.props?.midaPlatformActions) client.page = midaPageContext(livePage);
 
         setInput("");
         setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text }]);

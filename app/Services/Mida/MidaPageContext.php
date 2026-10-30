@@ -91,10 +91,24 @@ class MidaPageContext
                 ? (string) (Proposal::whereKey($id)->value('number') ?: $id) : null,
             'lead' => $this->tools->canReadLead($user, $id)
                 ? \App\Models\Lead::find($id)?->reference() : null,
-            'house' => $this->tools->readableHouse($user, $id)?->title,
+            // A casa decide-se pelo acesso, não pelo título (que pode ser nulo),
+            // e o título — texto livre do anúncio — nunca entra no prompt: o
+            // get_house traz os pormenores quando forem precisos.
+            'house' => $this->tools->readableHouse($user, $id) !== null ? 'id '.$id : null,
         };
 
         return $label === null ? null : ['type' => $type, 'id' => $id, 'label' => $label];
+    }
+
+    /** Como o registo aparece ao modelo: a casa só pelo id. */
+    public static function recordPhrase(array $record): string
+    {
+        return match ($record['type']) {
+            'process' => "o processo de crédito «{$record['label']}» (id {$record['id']})",
+            'insurance_proposal' => "a proposta de seguro «{$record['label']}» (id {$record['id']})",
+            'house' => "a casa (id {$record['id']})",
+            'lead' => "a lead «{$record['label']}» (id {$record['id']})",
+        };
     }
 
     /** O bloco de sistema que diz ao modelo onde a pessoa está. */
@@ -105,13 +119,7 @@ class MidaPageContext
             $lines[] = '- O utilizador está na página com a rota «'.$context['route'].'».';
         }
         if ($record = $context['record'] ?? null) {
-            $noun = match ($record['type']) {
-                'process' => 'o processo de crédito',
-                'insurance_proposal' => 'a proposta de seguro',
-                'house' => 'a casa',
-                'lead' => 'a lead',
-            };
-            $lines[] = "- O utilizador está a ver {$noun} «{$record['label']}» (id {$record['id']}).";
+            $lines[] = '- O utilizador está a ver '.self::recordPhrase($record).'.';
             $lines[] = '- Quando disser «aqui», «este processo», «esta casa» ou «esta lead», refere-se a esse registo: use esse id nas ferramentas. Se a ferramenta não receber id, o servidor usa esse registo.';
         }
         $lines[] = '- Para levar o utilizador a um formulário pré-preenchido ou ao detalhe de um registo use open_page. A página abre para o utilizador rever: nunca diga que submeteu ou gravou nada com open_page.';

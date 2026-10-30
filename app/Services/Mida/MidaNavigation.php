@@ -632,7 +632,8 @@ class MidaNavigation
         $reference = match ($recordType) {
             'process' => $tools->canReadProcess($user, $id) ? (string) (\App\Models\Proposal::whereKey($id)->value('number') ?: $id) : null,
             'lead' => $tools->canReadLead($user, $id) ? \App\Models\Lead::find($id)?->reference() : null,
-            'house' => $tools->readableHouse($user, $id)?->title,
+            // Pelo acesso, não pelo título (nulo em casas antigas, e texto livre).
+            'house' => $tools->readableHouse($user, $id) !== null ? '' : null,
         };
         if ($reference === null) {
             return $this->failure('Registo não encontrado ou sem acesso.');
@@ -641,7 +642,8 @@ class MidaNavigation
         if (! Route::has($routeName)) {
             return $this->failure('Esta página não está disponível neste ambiente.');
         }
-        $action = ['url' => route($routeName, ['id' => $id], false), 'label' => $noun.' «'.$reference.'»'];
+        $label = $recordType === 'house' ? $noun.' (id '.$id.')' : $noun.' «'.$reference.'»';
+        $action = ['url' => route($routeName, ['id' => $id], false), 'label' => $label];
 
         return ['ok' => true, 'navigation' => $action, 'content' => json_encode($action, JSON_UNESCAPED_UNICODE)];
     }

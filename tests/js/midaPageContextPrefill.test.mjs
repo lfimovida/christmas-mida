@@ -61,7 +61,7 @@ const source = (path) => readFileSync(resolve(root, path), 'utf8');
 
 test('o widget manda a página com cada pergunta e guarda o prefill antes de navegar', () => {
     const widget = source('resources/js/Components/Mida/MidaWidget.jsx');
-    assert.match(widget, /client\.page = midaPageContext\(getLivePage\(\)\);/);
+    assert.match(widget, /if \(livePage\.props\?\.midaPlatformActions\) client\.page = midaPageContext\(livePage\);/);
     assert.match(widget, /stashPrefill\(action\.prefill\);\s*setStage\(false\);/);
 });
 
