@@ -28,9 +28,17 @@ class PortalRobotSessionController extends Controller
         return $proposal;
     }
 
-    private static function sessionFor(Proposal $proposal, string $uuid): PortalRobotSession
+    /**
+     * MED-1 (revisão do #805): só o separador que abriu a sessão — o que tem
+     * o segredo devolvido pelo start, guardado apenas na memória da página —
+     * vê o estado, pede bilhetes ou cancela. Sem ele: 404, como se não existisse.
+     */
+    private static function sessionFor(Request $request, Proposal $proposal, string $uuid): PortalRobotSession
     {
-        return PortalRobotSession::where('uuid', $uuid)->where('proposal_id', $proposal->id)->firstOrFail();
+        $session = PortalRobotSession::where('uuid', $uuid)->where('proposal_id', $proposal->id)->firstOrFail();
+        abort_unless(PortalRobotSessionService::tabMatches($session, $request->header(PortalRobotSessionService::TAB_HEADER)), 404);
+
+        return $session;
     }
 
     public function start(Request $request, string $token): JsonResponse
@@ -44,52 +52,60 @@ class PortalRobotSessionController extends Controller
             'portal'    => ['required', 'in:at,ss'],
             'docs'      => ['required', 'array', 'min:1', 'max:10'],
             'docs.*'    => ['string', \Illuminate\Validation\Rule::in(PortalRobotSessionService::ROBOT_DOCS)],
+            // LOW-7: a autorização da página, com a versão do texto que foi mostrado
+            'consent'         => ['accepted'],
+            'consent_version' => ['required', 'string', \Illuminate\Validation\Rule::in([PortalRobotSessionService::CONSENT_VERSION])],
         ], [
-            'holder_id.in' => 'Titular inválido para este processo.',
+            'holder_id.in'       => 'Titular inválido para este processo.',
+            'consent.accepted'   => 'É preciso autorizar a obtenção dos documentos.',
+            'consent_version.in' => 'A página está desatualizada. Recarrega-a e tenta de novo.',
         ]);
 
-        [$session, $refusal] = PortalRobotSessionService::start(
+        [$session, $refusal, $tabKey] = PortalRobotSessionService::start(
             $proposal,
             AccountHolder::findOrFail($data['holder_id']),
             $data['portal'],
-            $data['docs']
+            $data['docs'],
+            $data['consent_version']
         );
         if (! $session) {
             return response()->json(['message' => $refusal], 422);
         }
 
         return response()->json([
-            'session' => PortalRobotSessionService::payload($session),
+            'session' => PortalRobotSessionService::payload($session, withId: true),
             'stream'  => PortalRobotSessionService::stream($session),
+            // só nesta resposta; a página guarda-o em memória (nunca em storage)
+            'tab_key' => $tabKey,
         ], 201);
     }
 
-    public function show(string $token, string $uuid): JsonResponse
+    public function show(Request $request, string $token, string $uuid): JsonResponse
     {
         $proposal = self::proposalFor($token);
 
-        return response()->json(['session' => PortalRobotSessionService::payload(self::sessionFor($proposal, $uuid))]);
+        return response()->json(['session' => PortalRobotSessionService::payload(self::sessionFor($request, $proposal, $uuid), withId: true)]);
     }
 
     /** Um bilhete novo (a página voltou a ligar-se: separador recarregado, rede caiu). */
-    public function ticket(string $token, string $uuid): JsonResponse
+    public function ticket(Request $request, string $token, string $uuid): JsonResponse
     {
         $proposal = self::proposalFor($token);
-        $session = PortalRobotSessionService::refresh(self::sessionFor($proposal, $uuid));
+        $session = PortalRobotSessionService::refresh(self::sessionFor($request, $proposal, $uuid));
         $stream = PortalRobotSessionService::stream($session);
         if (! $stream) {
-            return response()->json(['message' => 'Esta ligação ao portal já terminou.', 'session' => PortalRobotSessionService::payload($session)], 409);
+            return response()->json(['message' => 'Esta ligação ao portal já terminou.', 'session' => PortalRobotSessionService::payload($session, withId: true)], 409);
         }
 
         return response()->json(['stream' => $stream]);
     }
 
-    public function cancel(string $token, string $uuid): JsonResponse
+    public function cancel(Request $request, string $token, string $uuid): JsonResponse
     {
         $proposal = self::proposalFor($token);
-        $session = self::sessionFor($proposal, $uuid);
+        $session = self::sessionFor($request, $proposal, $uuid);
         PortalRobotSessionService::cancel($session);
 
-        return response()->json(['session' => PortalRobotSessionService::payload($session->fresh())]);
+        return response()->json(['session' => PortalRobotSessionService::payload($session->fresh(), withId: true)]);
     }
 }

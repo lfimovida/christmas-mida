@@ -30,6 +30,9 @@ class PortalRobotImportTest extends TestCase
     use MakesPropertyDocsProcesses;
     use RefreshDatabase;
 
+    /** The holder's NIF; the robot's portal account is the holder's unless a test says otherwise. */
+    private const HOLDER_NIF = '245678913';
+
     private string $dir;
 
     protected function setUp(): void
@@ -79,7 +82,7 @@ class PortalRobotImportTest extends TestCase
      * $results: doc (or doc#part) => status, or => [status, overrides] where
      * overrides may set the file's bytes, the manifest's sha256 or file name.
      */
-    private function robotOutput(array $results): void
+    private function robotOutput(array $results, ?string $portalNif = self::HOLDER_NIF): void
     {
         $rows = [];
         foreach ($results as $key => $spec) {
@@ -103,14 +106,25 @@ class PortalRobotImportTest extends TestCase
             'generated_at' => now()->toIso8601String(),
             'allow_issue'  => false,
             'results'      => $rows,
+            // MED-2: whose portal account the robot was logged into, as sha256("<salt>:<NIF>")
+            'identity'     => $portalNif === null ? ['salt' => str_repeat('ab', 16)] : [
+                'salt' => str_repeat('ab', 16),
+                'at'   => hash('sha256', str_repeat('ab', 16) . ':' . $portalNif),
+                'ss'   => hash('sha256', str_repeat('ab', 16) . ':' . $portalNif),
+            ],
         ]));
     }
 
     private function import(Proposal $proposal, ?AccountHolder $holder = null)
     {
+        $holder ??= $this->holder($proposal);
+        if ($holder->nif === null) {
+            $holder->forceFill(['nif' => self::HOLDER_NIF])->save();
+        }
+
         return $this->artisan('portal-robot:import', [
             'process' => (string) $proposal->id,
-            'holder'  => (string) ($holder ?? $this->holder($proposal))->id,
+            'holder'  => (string) $holder->id,
             'dir'     => $this->dir,
             '--by'    => (string) $this->creditManager->id,
         ]);
@@ -424,5 +438,44 @@ class PortalRobotImportTest extends TestCase
         file_put_contents($this->dir . '/manifest.json', '{"schema":"other"}');
         $this->expectException(\InvalidArgumentException::class);
         PortalRobotImportService::import($proposal, $this->holder($proposal), $this->dir);
+    }
+
+    // -- MED-2 (review of #805) -------------------------------------------------
+
+    public function test_a_portal_account_that_is_not_the_holders_files_nothing_and_the_manager_is_told_why(): void
+    {
+        Notification::fake();
+        $proposal = $this->docsPhaseProcess();
+        $this->robotOutput(['at_irs' => 'ok', 'at_domicilio' => 'ok', 'at_nao_divida' => 'not_available'], portalNif: '123456789');
+        $this->import($proposal)->assertExitCode(1);
+
+        $this->assertSame(0, Document::count());
+        $run = PortalRobotRun::firstOrFail();
+        $this->assertSame('identity_mismatch', $run->refusal);
+        $this->assertSame(['identity_mismatch', 'identity_mismatch', 'not_available'], array_column($run->documents, 'outcome'));
+        Notification::assertSentTo($this->creditManager, FundingPortalDocumentsObtainedNotification::class, function ($n) {
+            $html = (string) $n->toMail($this->creditManager)->render();
+            $this->assertStringContainsString('a conta do portal não corresponde ao titular', $html);
+            $this->assertStringNotContainsString('123456789', $html);
+            $this->assertStringNotContainsString(self::HOLDER_NIF, $html);
+
+            return true;
+        });
+    }
+
+    public function test_a_manifest_without_the_portal_identity_or_a_holder_without_a_nif_files_nothing(): void
+    {
+        Notification::fake();
+        $proposal = $this->docsPhaseProcess();
+        $this->robotOutput(['at_irs' => 'ok'], portalNif: null);
+        $this->import($proposal)->assertExitCode(1);
+        $this->assertSame(['identity_unknown'], array_column(PortalRobotRun::latest('id')->first()->documents, 'outcome'));
+
+        $other = $this->docsPhaseProcess();
+        $this->holder($other)->forceFill(['nif' => '12-34'])->save();
+        $this->robotOutput(['at_irs' => 'ok']);
+        $this->import($other)->assertExitCode(1);
+        $this->assertSame(['identity_unknown'], array_column(PortalRobotRun::latest('id')->first()->documents, 'outcome'));
+        $this->assertSame(0, Document::count());
     }
 }

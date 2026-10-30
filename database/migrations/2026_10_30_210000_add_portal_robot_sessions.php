@@ -42,6 +42,13 @@ return new class extends Migration
                 $table->string('status', 16)->index();
                 // código técnico: idle_timeout, login_timeout, client_left, service_unavailable, …
                 $table->string('reason', 32)->nullable();
+                // MED-1: sha256 do segredo do separador que abriu a sessão (o
+                // segredo fica só na memória dessa página); bilhetes novos e o
+                // estado só para quem o apresenta
+                $table->string('tab_key_hash', 64)->nullable();
+                // o consentimento dado na página: versão do texto e quando
+                $table->string('consent_version', 32)->nullable();
+                $table->timestamp('consented_at')->nullable();
                 $table->unsignedBigInteger('portal_robot_run_id')->nullable();
                 $table->timestamp('expires_at');
                 $table->timestamp('authenticated_at')->nullable();

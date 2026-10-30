@@ -50,6 +50,14 @@ final class PortalRobotSessionService
         'ss' => 'Segurança Social Direta',
     ];
 
+    /** MED-1/LOW-7: o cabeçalho com o segredo do separador que abriu a sessão. */
+    public const TAB_HEADER = 'X-Portal-Tab';
+
+    /** LOW-7: a versão do texto de consentimento mostrado (guardada na sessão). Mudar o texto = mudar a versão. */
+    public const CONSENT_VERSION = 'lf1560-portal-2026-10-30';
+
+    public const CONSENT_TEXT = 'Autorizo a obtenção destes documentos no :portal em meu nome. Vou entrar eu no portal real, mostrado aqui a partir de um browser seguro: a minha palavra-passe e os códigos de confirmação não são vistos nem guardados. Alguns documentos (como a certidão de não dívida) são emitidos no momento. No fim, a sessão no portal é terminada.';
+
     /** Os documentos que o robô sabe obter (o mapa da fase A; o BdP é fase 2). */
     public const ROBOT_DOCS = ['at_irs', 'at_liquidacao', 'at_domicilio', 'at_nao_divida', 'at_predial_negativa', 'at_caderneta', 'ss_nao_divida'];
 
@@ -110,6 +118,10 @@ final class PortalRobotSessionService
         $filedByRobot = self::filedByRobot($proposal);
         $offer = [];
         foreach ($details->accountHolders()->orderByDesc('first_holder')->orderBy('id')->get() as $holder) {
+            // MED-2: sem NIF do titular não há como confirmar de quem é a conta do portal
+            if (PortalRobotImportService::normaliseNif($holder->nif) === null) {
+                continue;
+            }
             foreach (self::ROBOT_DOCS as $doc) {
                 $slot = self::slotFor($doc, $analysisSlots, $propertySlots);
                 if (! $slot) {
@@ -190,20 +202,28 @@ final class PortalRobotSessionService
     }
 
     /**
-     * Abre uma sessão. Devolve [sessão, null] ou [null, mensagem para o cliente].
+     * Abre uma sessão. Devolve [sessão, null, segredo do separador] ou
+     * [null, mensagem para o cliente, null]. O segredo só sai nesta resposta:
+     * a página guarda-o em memória e apresenta-o para ver o estado, pedir
+     * bilhetes e cancelar (aqui fica só o sha256).
      *
      * @param  list<string>  $docs
-     * @return array{0: ?PortalRobotSession, 1: ?string}
+     * @return array{0: ?PortalRobotSession, 1: ?string, 2: ?string}
      */
-    public static function start(Proposal $proposal, AccountHolder $holder, string $portal, array $docs): array
+    public static function start(Proposal $proposal, AccountHolder $holder, string $portal, array $docs, string $consentVersion = self::CONSENT_VERSION): array
     {
+        $nif = PortalRobotImportService::normaliseNif($holder->nif);
+        if ($nif === null) {
+            return [null, 'Para obter os documentos automaticamente precisamos do NIF do titular. Podes carregá-los à mão.', null];
+        }
         $offered = self::offer($proposal)[$holder->id][$portal] ?? [];
         $docs = array_values(array_unique($docs));
         if ($docs === [] || array_diff($docs, $offered) !== []) {
-            return [null, 'Estes documentos já não podem ser obtidos automaticamente. Podes carregá-los à mão.'];
+            return [null, 'Estes documentos já não podem ser obtidos automaticamente. Podes carregá-los à mão.', null];
         }
 
-        $session = DB::transaction(function () use ($proposal, $holder, $portal, $docs) {
+        $tabKey = bin2hex(random_bytes(32));
+        $session = DB::transaction(function () use ($proposal, $holder, $portal, $docs, $tabKey, $consentVersion) {
             Proposal::whereKey($proposal->id)->lockForUpdate()->first();
             $active = PortalRobotSession::where('proposal_id', $proposal->id)->whereIn('status', PortalRobotSession::ACTIVE)->get()
                 ->map(fn ($s) => self::refresh($s))->filter->isActive();
@@ -222,19 +242,25 @@ final class PortalRobotSessionService
                 'portal'            => $portal,
                 'documents'         => $docs,
                 'status'            => 'starting',
+                'tab_key_hash'      => hash('sha256', $tabKey),
+                'consent_version'   => $consentVersion,
+                'consented_at'      => now(),
                 'expires_at'        => now()->addMinutes((int) config('portal_robot.stream.session_minutes', 20)),
             ]);
         });
         if ($session === 'active') {
-            return [null, 'Já há uma ligação a um portal aberta para este processo. Termina-a antes de abrir outra.'];
+            return [null, 'Já há uma ligação a um portal aberta para este processo. Termina-a antes de abrir outra.', null];
         }
         if ($session === 'limit') {
-            return [null, 'Chegaste ao número de tentativas de hoje. Podes carregar os documentos à mão ou tentar amanhã.'];
+            return [null, 'Chegaste ao número de tentativas de hoje. Podes carregar os documentos à mão ou tentar amanhã.', null];
         }
 
-        // Ao serviço só vão ids técnicos: nem nomes, nem NIF, nem emails.
+        // Ao serviço só vão ids técnicos: nem nomes, nem NIF, nem emails. O
+        // titular vai como HMAC(segredo partilhado, NIF): o serviço compara-o
+        // com o NIF da conta do portal sem nunca receber o do titular.
         $body = json_encode([
             'sid'         => $session->uuid,
+            'nif_hmac'    => hash_hmac('sha256', $nif, PortalRobotSigner::secret()),
             'portal'      => $portal,
             'docs'        => $docs,
             // o cliente pediu estes documentos na página: emitir a certidão
@@ -260,11 +286,18 @@ final class PortalRobotSessionService
         if ($reason !== null) {
             $session->forceFill(['status' => 'failed', 'reason' => $reason, 'finished_at' => now()])->save();
 
-            return [null, self::REASON_LABELS[$reason]];
+            return [null, self::REASON_LABELS[$reason], null];
         }
         $session->forceFill(['status' => 'waiting'])->save();
 
-        return [$session, null];
+        return [$session, null, $tabKey];
+    }
+
+    /** MED-1: o separador que abriu a sessão apresenta o seu segredo. */
+    public static function tabMatches(PortalRobotSession $session, ?string $tabKey): bool
+    {
+        return is_string($tabKey) && $tabKey !== '' && is_string($session->tab_key_hash)
+            && hash_equals($session->tab_key_hash, hash('sha256', $tabKey));
     }
 
     /** O que a página precisa para se ligar: o WebSocket e um bilhete de uso único. */
@@ -276,7 +309,7 @@ final class PortalRobotSessionService
 
         return [
             'url'    => (string) config('portal_robot.stream.public_url'),
-            'ticket' => PortalRobotSigner::ticket($session->uuid),
+            'ticket' => PortalRobotSigner::ticket($session->uuid, null, substr((string) $session->tab_key_hash, 0, 16) ?: null),
         ];
     }
 
@@ -404,8 +437,10 @@ final class PortalRobotSessionService
                 }
             }
             file_put_contents($dir . DIRECTORY_SEPARATOR . PortalRobotImportService::MANIFEST, json_encode([
-                'schema'  => PortalRobotImportService::MANIFEST_SCHEMA,
-                'results' => $results,
+                'schema'   => PortalRobotImportService::MANIFEST_SCHEMA,
+                'results'  => $results,
+                // MED-2: os hashes do NIF da conta do portal, comparados no import
+                'identity' => is_array($manifest['identity'] ?? null) ? $manifest['identity'] : null,
             ]));
             $run = PortalRobotImportService::import($proposal, $holder, $dir, null, 'session', autoSubmit: true);
         } catch (PortalRobotRefused $e) {
@@ -461,8 +496,12 @@ final class PortalRobotSessionService
         return [$obtained, $failed];
     }
 
-    /** O estado para a página (nunca nada do portal: só ids, estados e textos nossos). */
-    public static function payload(PortalRobotSession $session): array
+    /**
+     * O estado para a página (nunca nada do portal: só estados e textos
+     * nossos). O uuid só vai a quem já tem o segredo do separador ($withId:
+     * as respostas de start/show/ticket/cancel), nunca às props da página.
+     */
+    public static function payload(PortalRobotSession $session, bool $withId = false): array
     {
         self::refresh($session);
         $run = $session->portal_robot_run_id ? PortalRobotRun::find($session->portal_robot_run_id) : null;
@@ -484,8 +523,7 @@ final class PortalRobotSessionService
             ];
         }
 
-        return [
-            'id'           => $session->uuid,
+        return ($withId ? ['id' => $session->uuid] : []) + [
             'portal'       => $session->portal,
             'portal_label' => self::PORTAL_LABELS[$session->portal] ?? $session->portal,
             'status'       => $session->status,

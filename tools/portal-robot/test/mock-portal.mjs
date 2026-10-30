@@ -33,6 +33,7 @@ export function makePdf(label, pages = 1) {
 
 export function defaultScenario() {
     return {
+        nif: '999999990', // the logged-in taxpayer
         atLoggedIn: true,
         ssLoggedIn: true,
         // AT
@@ -211,7 +212,7 @@ export async function startMockPortal(initial = {}) {
                     200,
                     html(
                         'Portal das Finanças - Efectuar Pedido',
-                        `<form name="main" action="emissaoCertidaoCheck.action" method="get"><input type="hidden" name="nif" value="999999990">
+                        `<form name="main" action="emissaoCertidaoCheck.action" method="get"><input type="hidden" name="nif" value="${state.nif}">
                          <select id="tipoCertidao" name="tipoCertidao" onchange="display(this)"><option value="">--</option>${opts}</select>
                          <input id="ano" name="ano" style="display:none"><button id="confirmarBtn" type="submit">Confirmar</button></form>`,
                         'function display(){}',
@@ -234,7 +235,7 @@ export async function startMockPortal(initial = {}) {
                         'Identificação do Sujeito Passivo',
                         `<p>NIF: 999999990 Nome: CONTRIBUINTE TESTE</p>
                          <form name="doc" action="consultaCertidao.action" method="post" target="_blank">
-                           <input type="hidden" name="nif" value="999999990"><input type="hidden" name="tipoCertidao" value="${t}"><input type="hidden" name="certidaoId" value="">
+                           <input type="hidden" name="nif" value="${state.nif}"><input type="hidden" name="tipoCertidao" value="${t}"><input type="hidden" name="certidaoId" value="">
                            <button name="obterBtn" type="submit">Obter</button></form>`,
                     ),
                 );
@@ -337,7 +338,7 @@ export async function startMockPortal(initial = {}) {
             }
             if (u.pathname === '/ptss/pssd/home') {
                 if (!state.ssLoggedIn) return redirect(res, '/sso/login');
-                return send(res, 200, html('Segurança Social Direta', '<p>Visão integrada</p>'));
+                return send(res, 200, html('Segurança Social Direta', `<p>Visão integrada</p><p>NIF: ${state.nif}</p>`));
             }
             if (u.pathname === '/ptss/ascd/pesquisa-entidade' && req.method === 'POST') {
                 const body = new URLSearchParams(await readBody(req));

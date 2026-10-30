@@ -9,7 +9,7 @@ namespace App\Services\PortalRobot;
  *  - Pedido (nos dois sentidos):
  *      X-Portal-Robot-Signature: t=<unix>,v1=<hex HMAC-SHA256(segredo, "<t>.<MÉTODO>.<caminho>.<corpo>")>
  *    aceite durante ±300 s.
- *  - Bilhete da página: "<base64url(JSON {sid, exp, n})>.<hex HMAC-SHA256(segredo, "ticket.<payload>")>",
+ *  - Bilhete da página: "<base64url(JSON {sid, exp, n, tab})>.<hex HMAC-SHA256(segredo, "ticket.<payload>")>",
  *    curto (config portal_robot.stream.ticket_seconds) e de uso único (o
  *    serviço guarda o `n`).
  */
@@ -48,13 +48,15 @@ final class PortalRobotSigner
         return hash_equals(hash_hmac('sha256', "{$t}." . strtoupper($method) . ".{$path}.{$body}", $secret), $m[2]);
     }
 
-    public static function ticket(string $sid, ?int $now = null): string
+    /** $tab: o separador a que o bilhete pertence (o serviço só deixa voltar esse). */
+    public static function ticket(string $sid, ?int $now = null, ?string $tab = null): string
     {
-        $payload = rtrim(strtr(base64_encode(json_encode([
+        $payload = rtrim(strtr(base64_encode(json_encode(array_filter([
             'sid' => $sid,
             'exp' => ($now ?? time()) + (int) config('portal_robot.stream.ticket_seconds', 60),
             'n'   => bin2hex(random_bytes(12)),
-        ])), '+/', '-_'), '=');
+            'tab' => $tab,
+        ], fn ($v) => $v !== null))), '+/', '-_'), '=');
 
         return $payload . '.' . hash_hmac('sha256', "ticket.{$payload}", self::secret());
     }

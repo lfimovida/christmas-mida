@@ -16,7 +16,7 @@
 // Do not point this at the real portals from a machine where the AT/SS
 // validation (LF-1372) has not been signed off.
 import { DEFAULT_ALLOWED_HOSTS, parseAllowList, startEgressProxy } from './lib/stream/egress.mjs';
-import { DockerLauncher, LocalChromeLauncher } from './lib/stream/launcher.mjs';
+import { DockerLauncher, LocalChromeLauncher, reapOrphanContainers, reapOrphans } from './lib/stream/launcher.mjs';
 import { startStreamServer } from './lib/stream/server.mjs';
 import { makeLogger } from './lib/safe.mjs';
 
@@ -40,12 +40,18 @@ if (!env.PORTAL_STREAM_ALLOWED_ORIGIN) {
 const allow = env.PORTAL_STREAM_ALLOWED_HOSTS ? parseAllowList(env.PORTAL_STREAM_ALLOWED_HOSTS) : [...DEFAULT_ALLOWED_HOSTS];
 let egress = null;
 let launcher;
+// MED-3: whatever a previous run of this service left behind goes first
+const reaped = reapOrphans();
+log('startup_reap', { count: reaped.killed + reaped.removed });
 if ((env.PORTAL_STREAM_LAUNCHER || 'local') === 'docker') {
+    log('startup_reap', { count: await reapOrphanContainers() });
     launcher = new DockerLauncher({
         image: env.PORTAL_STREAM_IMAGE,
         network: env.PORTAL_STREAM_NETWORK,
         proxyUrl: env.PORTAL_STREAM_EGRESS_URL,
         memory: env.PORTAL_STREAM_MEMORY || '768m',
+        // hard lifetime of a session container (the session itself ends far sooner)
+        maxSeconds: Number(env.PORTAL_STREAM_MAX_SECONDS || 1500),
     });
 } else {
     egress = await startEgressProxy({ allow, log });

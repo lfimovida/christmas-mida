@@ -31,6 +31,9 @@ const base = {
     requiredDocuments: [{ id: 7, order: 1, title: 'Certidão de Domicílio Fiscal – AT', subtitle: '', is_required: true, is_per_holder: true, slots: [slot] }],
 };
 
+// the same text as PortalRobotSessionService::CONSENT_TEXT (the page renders what the platform sends)
+const CONSENT_TEXT = 'Autorizo a obtenção destes documentos no :portal em meu nome. Vou entrar eu no portal real, mostrado aqui a partir de um browser seguro: a minha palavra-passe e os códigos de confirmação não são vistos nem guardados. Alguns documentos (como a certidão de não dívida) são emitidos no momento. No fim, a sessão no portal é terminada.';
+
 test('sem portalRobot a página é a de sempre', () => {
     const html = plain(renderPage(DocumentsRequest, base));
     assert.ok(!html.includes('Obter automaticamente'));
@@ -45,9 +48,11 @@ test('com portalRobot: por portal e titular, cada documento com a sua escolha, c
                 { holder_id: 1, holder_label: '1.º Titular', holder_name: 'Ana Sousa', portal: 'ss', portal_label: 'Segurança Social Direta', docs: [{ doc: 'ss_nao_divida', label: 'Declaração de não dívida (Segurança Social)' }] },
             ],
             sessions: [],
+            consent: { version: 'lf1560-portal-2026-10-30', text: CONSENT_TEXT },
         },
     }));
     assert.ok(html.includes('Obter automaticamente das Finanças e da Segurança Social'));
+    assert.ok(html.includes('Autorizo a obtenção destes documentos no Portal das Finanças em meu nome'), 'o texto da plataforma, com o portal');
     assert.ok(html.includes('Comprovativo de entrega do IRS') && html.includes('Certidão de domicílio fiscal'));
     assert.ok(html.includes('Segurança Social Direta'));
     assert.ok(html.includes('O que não escolheres, carregas à mão'), 'escolha por documento');
@@ -63,7 +68,7 @@ test('o resultado de uma sessão: obtido / carrega à mão, documento a document
         portalRobot: {
             offers: [],
             sessions: [{
-                id: 'u1', holder_id: 1, portal: 'at', portal_label: 'Portal das Finanças', status: 'done', active: false, reason_label: null,
+                holder_id: 1, portal: 'at', portal_label: 'Portal das Finanças', status: 'done', active: false, reason_label: null,
                 documents: [
                     { doc: 'at_irs', label: 'Comprovativo de entrega do IRS', state: 'filed', note: null },
                     { doc: 'at_domicilio', label: 'Certidão de domicílio fiscal', state: 'failed', note: 'não está disponível no portal' },
@@ -108,6 +113,18 @@ test('o componente não regista nem guarda o que se escreve (sem console, sem st
     const posts = [...src.matchAll(/axios\.post\(([^;]+)\);/g)].map((m) => m[1]);
     assert.ok(posts.length >= 1);
     for (const p of posts) assert.ok(!/value|text|key|ticket/i.test(p.replace(/route\([^)]*\)/, '')), `pedido suspeito: ${p}`);
+});
+
+test('MED-1 / LOW-8: o segredo do separador só em memória; o campo que apanha as teclas é de palavra-passe', () => {
+    const src = readFileSync(new URL('../../resources/js/Components/PortalRobot/PortalAutoFetch.jsx', import.meta.url), 'utf8');
+    assert.ok(/<input\s+ref=\{inputRef\}\s+type="password"/.test(src), 'hidden input type=password');
+    for (const attr of ['autoComplete="off"', 'autoCorrect="off"', 'autoCapitalize="off"', 'spellCheck={false}']) assert.ok(src.includes(attr), attr);
+    assert.ok(!src.includes('<textarea'));
+    // cada pedido sobre a sessão leva o cabeçalho; nenhum pede um bilhete sem ele
+    const calls = [...src.matchAll(/axios\.(?:get|post)\(route\("public\.docs\.portal\.(show|ticket|cancel)"[^;]+;/g)].map((m) => m[0]);
+    assert.equal(calls.length, 3);
+    for (const c of calls) assert.ok(c.includes('withTab(tab)'), c);
+    assert.ok(!src.includes('Voltar ao portal'), 'sem retomar a partir das props da página');
 });
 
 console.log(`\n${passed} testes OK`);

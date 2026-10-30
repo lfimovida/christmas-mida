@@ -70,7 +70,9 @@ export async function startStreamServer(o) {
     async function callback(sid, kind, payload) {
         const path = `/internal/portal-robot/sessions/${sid}/${kind}`;
         const body = JSON.stringify(payload);
-        const attempts = kind === 'result' ? 3 : 1;
+        // LOW-5: every callback is retried with backoff; Laravel treats a
+        // repeat as a no-op (409 session_over / same state), so this is idempotent
+        const attempts = kind === 'result' ? 5 : 4;
         for (let i = 0; i < attempts; i++) {
             try {
                 const r = await doFetch(o.callbackBase.replace(/\/$/, '') + path, {
@@ -84,7 +86,7 @@ export async function startStreamServer(o) {
             } catch (e) {
                 log('callback_failed', { sid, step: kind, reason: safeErrorNote(e) });
             }
-            await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
+            if (i < attempts - 1) await new Promise((r) => setTimeout(r, (o.retryBaseMs ?? 500) * 2 ** i));
         }
         if (kind === 'result') throw new Error('result_not_delivered');
     }
@@ -101,6 +103,8 @@ export async function startStreamServer(o) {
         if (typeof sid !== 'string' || !SID_RE.test(sid)) return [400, { error: 'invalid_sid' }];
         if (portal !== 'at' && portal !== 'ss') return [400, { error: 'invalid_portal' }];
         if (!docs.length || docs.some((d) => !DOC_IDS.includes(d) || portalOf(d) !== portal)) return [400, { error: 'invalid_docs' }];
+        // MED-2: the holder's NIF as HMAC(secret) — never the NIF itself
+        if (typeof req.nif_hmac !== 'string' || !/^[a-f0-9]{64}$/.test(req.nif_hmac)) return [400, { error: 'invalid_identity' }];
         if (sessions.has(sid)) return [409, { error: 'exists' }];
         if (sessions.size >= maxSessions) return [503, { error: 'busy' }];
 
@@ -115,6 +119,8 @@ export async function startStreamServer(o) {
             log,
             timeouts: o.timeouts,
             robotTimeouts: o.robotTimeouts,
+            expectNifHmac: req.nif_hmac,
+            identityKey: o.secret,
             notify: (kind, payload) => callback(sid, kind, payload),
             onEnd: () => sessions.delete(sid),
         });
@@ -186,7 +192,7 @@ export async function startStreamServer(o) {
                     ws.close(4404, 'no_session');
                     return;
                 }
-                session.attach(ws);
+                session.attach(ws, t.tab);
             });
         });
     });

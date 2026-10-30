@@ -5,10 +5,12 @@
 // holding the human's session cookies), opens ONE new tab and works there.
 // It never launches or downloads a browser, never stores cookies, never
 // touches a login form.
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { COLLECTORS, DOC_IDS } from './collectors.mjs';
 import { portalOf, resolveHosts } from './hosts.mjs';
+import { checkIdentity } from './identity.mjs';
 import { countPages, isPdf, makeLogger, safeErrorNote, sha256 } from './safe.mjs';
 
 export const MANIFEST = 'manifest.json';
@@ -45,6 +47,8 @@ export function parseDocs(spec) {
  * @param {object} [o.hosts]       origin overrides (tests, SS EXT)
  * @param {number} [o.year]        IRS year (default: the most recent)
  * @param {boolean} [o.logout]     end the portal sessions at the end (default true)
+ * @param {string} [o.expectNifHmac] HMAC-SHA256(o.identityKey, holder NIF): fetch only from the holder's own account
+ * @param {string} [o.identityKey]
  */
 export async function runRobot(o) {
     const log = o.log || makeLogger();
@@ -64,6 +68,9 @@ export async function runRobot(o) {
     const results = [];
     const sessionGone = { at: false, ss: false };
     const touched = new Set();
+    // MED-2: whose account is logged in, checked once per portal before any document
+    const identity = { salt: crypto.randomBytes(16).toString('hex') };
+    const verdicts = {};
 
     try {
         for (const doc of docs) {
@@ -75,6 +82,22 @@ export async function runRobot(o) {
             }
             touched.add(portal);
             const ctx = { page, context, hosts, timeouts, portal, doc, log, allowIssue: !!o.allowIssue, year: o.year || null };
+
+            if (!(portal in verdicts)) {
+                const r = await checkIdentity({ ...ctx, doc: 'identity' }, { salt: identity.salt, key: o.identityKey, expectedHmac: o.expectNifHmac });
+                verdicts[portal] = r.verdict;
+                if (r.note) verdicts[portal + ':note'] = r.note;
+                identity[portal] = r.hash;
+            }
+            const verdict = verdicts[portal];
+            if (verdict !== 'match' && verdict !== 'unchecked') {
+                const status = verdict === 'login_required' ? 'login_required' : verdict === 'mismatch' ? 'identity_mismatch' : 'identity_unknown';
+                results.push({ doc, status, note: verdicts[portal + ':note'] || 'identity_' + verdict });
+                if (status === 'login_required') verdicts[portal + ':note'] = 'session_ended_earlier';
+                log('doc', { doc, status, reason: 'identity' });
+                if (status === 'login_required') sessionGone[portal] = true;
+                continue;
+            }
 
             let parts;
             try {
@@ -128,6 +151,8 @@ export async function runRobot(o) {
         schema: MANIFEST_SCHEMA,
         generated_at: new Date().toISOString(),
         allow_issue: !!o.allowIssue,
+        // salted hashes of the portal accounts' NIFs, for the platform to re-check (never the NIF)
+        identity,
         results,
     };
     await fs.writeFile(path.join(outDir, MANIFEST), JSON.stringify(manifest, null, 2) + '\n', { mode: 0o600 });

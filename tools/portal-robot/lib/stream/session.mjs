@@ -85,6 +85,9 @@ export class StreamSession {
             onEnd: o.onEnd || (() => {}),
             robotTimeouts: o.robotTimeouts,
             year: o.year || null,
+            // MED-2: HMAC of the holder's NIF (from the platform) and its key; the portal NIF is compared in identity.mjs
+            expectNifHmac: o.expectNifHmac,
+            identityKey: o.identityKey,
         });
         this.timeouts = { ...DEFAULT_SESSION_TIMEOUTS, ...(o.timeouts || {}) };
         this.state = 'starting';
@@ -94,6 +97,7 @@ export class StreamSession {
         this.sawLogin = false;
         this.offLoginSince = null;
         this.ended = null;
+        this.tab = null; // MED-1: the tab that attached first; only it may come back
     }
 
     later(ms, fn) {
@@ -139,20 +143,29 @@ export class StreamSession {
         this.watchTimer.unref?.();
     }
 
-    /** The server checked the ticket; one socket at a time. */
-    attach(ws) {
+    /**
+     * The server checked the ticket. MED-1 (review of #805): ONE socket per
+     * session — a second one is refused while the first is open (it never
+     * replaces it), and once a tab has attached only tickets minted for that
+     * same tab (its per-tab secret, which only the tab that started the
+     * session holds) can come back after a disconnect.
+     */
+    attach(ws, tab) {
         if (this.state !== 'waiting' && this.state !== 'login') {
             ws.close(4410, 'session_over');
             return false;
         }
-        if (this.ws && this.ws !== ws) {
-            // a newer tab of the same client wins; the old one is told why
-            try {
-                this.ws.close(4409, 'replaced');
-            } catch {
-                /* already closed */
-            }
+        if (this.ws && this.ws.readyState <= 1) {
+            this.log('attach_refused', { sid: this.sid, reason: 'in_use' });
+            ws.close(4409, 'in_use');
+            return false;
         }
+        if (typeof tab !== 'string' || !/^[a-f0-9]{16,64}$/.test(tab) || (this.tab !== null && tab !== this.tab)) {
+            this.log('attach_refused', { sid: this.sid, reason: 'other_tab' });
+            ws.close(4403, 'other_tab');
+            return false;
+        }
+        this.tab = tab;
         this.ws = ws;
         this.clear(this.attachTimer);
         this.clear(this.reconnectTimer);
@@ -194,6 +207,18 @@ export class StreamSession {
         const msg = parseMessage(data);
         if (!msg) return;
         if (msg.t === 'done') {
+            // LOW-6: only once the portal really left its login page
+            let url = '';
+            try {
+                url = this.page.url();
+            } catch {
+                /* closed */
+            }
+            if (!this.sawLogin || isLoginUrl(url, this.portal, this.hosts) || !looksAuthenticated(url, this.portal, this.hosts)) {
+                this.log('client_says_logged_in_refused', { sid: this.sid });
+                this.send({ type: 'notice', reason: 'still_on_login' });
+                return;
+            }
             this.log('client_says_logged_in', { sid: this.sid });
             this.beginCollect('client');
             return;
@@ -257,7 +282,7 @@ export class StreamSession {
 
         let outDir;
         try {
-            outDir = await fs.mkdtemp(path.join(os.tmpdir(), 'lf1560-out-'));
+            outDir = await fs.mkdtemp(path.join(os.tmpdir(), `lf1560-out-${process.pid}-`));
             await fs.chmod(outDir, 0o700);
             this.outDir = outDir;
             const { manifest, browser } = await runRobot({
@@ -269,9 +294,14 @@ export class StreamSession {
                 timeouts: this.robotTimeouts,
                 year: this.year,
                 log: this.log,
+                expectNifHmac: this.expectNifHmac,
+                identityKey: this.identityKey,
             });
             await browser.close().catch(() => {});
             if (this.state !== 'collecting') return; // timed out meanwhile
+            // LOW-4: the robot is done; a late collect timer must never discard this result
+            this.clear(this.collectTimer);
+            this.state = 'delivering';
             const files = {};
             for (const r of manifest.results) {
                 if (r.status === 'ok' && r.file) files[r.file] = (await fs.readFile(path.join(outDir, r.file))).toString('base64');
@@ -281,7 +311,7 @@ export class StreamSession {
             this.send({ type: 'phase', phase: 'done', results: summary });
             await this.end('done', null);
         } catch (e) {
-            if (this.state === 'collecting') await this.fail('robot_error', safeErrorNote(e));
+            if (this.state === 'collecting' || this.state === 'delivering') await this.fail(this.state === 'delivering' ? 'result_not_delivered' : 'robot_error', safeErrorNote(e));
         }
     }
 

@@ -1,9 +1,15 @@
 // LF-1560 (fatia 2) — the stream service's pure parts.
 import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, test } from 'node:test';
-import { isAllowed, startEgressProxy } from '../lib/stream/egress.mjs';
+import { fileURLToPath } from 'node:url';
+import { isAllowed, isInternalAddress, resolveAllowed, startEgressProxy } from '../lib/stream/egress.mjs';
+import { SESSION_LABEL, chromeArgs, dockerRunArgs, findChrome, reapOrphans } from '../lib/stream/launcher.mjs';
 import { MAX_TEXT, parseMessage, toCdp } from '../lib/stream/input.mjs';
 import { loginStartUrl, looksAuthenticated } from '../lib/stream/session.mjs';
 import { mintTicket, signRequest, verifyRequest, verifyTicket } from '../lib/stream/sign.mjs';
@@ -137,6 +143,119 @@ describe('egress allowlist', () => {
         } finally {
             await proxy.close();
             target.close();
+        }
+    });
+});
+
+describe('LOW-9: no internal address behind an allowed name', () => {
+    test('internal ranges', () => {
+        for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '::1', 'fe80::1', 'fd00::1', '::ffff:127.0.0.1'])
+            assert.ok(isInternalAddress(ip), ip);
+        for (const ip of ['193.137.1.1', '8.8.8.8', '2001:4860:4860::8888']) assert.ok(!isInternalAddress(ip), ip);
+    });
+
+    test('a listed name that resolves inside is refused; outside it connects to the address it checked', async () => {
+        const fake = (map) => async (h) => map[h].map((address) => ({ address, family: net.isIP(address) }));
+        assert.equal(await resolveAllowed('www.acesso.gov.pt', fake({ 'www.acesso.gov.pt': ['169.254.169.254'] })), null);
+        assert.equal(await resolveAllowed('www.acesso.gov.pt', fake({ 'www.acesso.gov.pt': ['193.137.1.1', '10.0.0.5'] })), null, 'any internal answer refuses');
+        assert.equal(await resolveAllowed('www.acesso.gov.pt', fake({ 'www.acesso.gov.pt': ['193.137.1.1'] })), '193.137.1.1');
+        assert.equal(await resolveAllowed('nowhere.invalid', async () => { throw new Error('ENOTFOUND'); }), null);
+        assert.equal(await resolveAllowed('127.0.0.1'), '127.0.0.1', 'an exactly listed literal stays (the tests\' mocks)');
+    });
+
+    test('the proxy: "localhost:<port>" on the list still does not reach localhost', async () => {
+        const target = http.createServer((req, res) => res.end('reached'));
+        await new Promise((r) => target.listen(0, '127.0.0.1', r));
+        const port = target.address().port;
+        const proxy = await startEgressProxy({ allow: [`localhost:${port}`] });
+        try {
+            const status = await new Promise((resolve, reject) => {
+                http.get({ host: '127.0.0.1', port: proxy.port, path: `http://localhost:${port}/` }, (res) => {
+                    res.resume();
+                    resolve(res.statusCode);
+                }).on('error', reject);
+            });
+            assert.equal(status, 403);
+            const line = await new Promise((resolve) => {
+                const sock = net.connect(proxy.port, '127.0.0.1', () => sock.write(`CONNECT localhost:${port} HTTP/1.1\r\nHost: localhost\r\n\r\n`));
+                sock.once('data', (d) => {
+                    resolve(String(d).split('\r\n')[0]);
+                    sock.destroy();
+                });
+            });
+            assert.match(line, / 403 /);
+        } finally {
+            await proxy.close();
+            target.close();
+        }
+    });
+});
+
+describe('MED-3: the session browser does not outlive the service', () => {
+    test('CDP never on every interface; the docker shape is labelled, capped and stops fast', () => {
+        assert.throws(() => chromeArgs({ profileDir: '/p', proxyUrl: 'http://x:1', debugAddress: '0.0.0.0' }));
+        const args = dockerRunArgs({ name: 'n', network: 'net', image: 'img', proxyUrl: 'http://proxy:3128', memory: '768m', cpus: '1', maxSeconds: 900 });
+        const joined = args.join(' ');
+        assert.ok(!joined.includes('0.0.0.0'));
+        assert.ok(joined.includes('--remote-debugging-address="$(hostname -i'));
+        assert.equal(args[args.indexOf('--label') + 1], SESSION_LABEL);
+        assert.equal(args[args.indexOf('--stop-timeout') + 1], '5');
+        assert.ok(joined.includes('exec timeout -s KILL'));
+        assert.equal(args[args.indexOf('/usr/bin/chromium') - 1], '900');
+    });
+
+    test('reapOrphans removes what a dead service left and nothing of a live one', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'reap-test-'));
+        try {
+            const deadPid = spawnSync('true').pid;
+            for (const n of [`lf1560-session-${deadPid}-a`, `lf1560-out-${deadPid}-b`, `lf1560-session-${process.pid}-c`, `lf1560-session-1-d`, 'other']) fs.mkdirSync(path.join(root, n));
+            const r = reapOrphans(root);
+            assert.equal(r.removed, 2);
+            assert.deepEqual(fs.readdirSync(root).sort(), ['lf1560-session-1-d', `lf1560-session-${process.pid}-c`, 'other'].sort());
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    test('SIGKILL the service: Chrome and its profile are gone', { skip: findChrome() ? false : 'no Chrome installed', timeout: 60_000 }, async () => {
+        const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'kill-child.mjs');
+        const child = spawn(process.execPath, [fixture], { stdio: ['ignore', 'pipe', 'inherit'] });
+        const info = await new Promise((resolve, reject) => {
+            let buf = '';
+            child.stdout.on('data', (c) => {
+                buf += c;
+                if (buf.includes('\n')) resolve(JSON.parse(buf.split('\n')[0]));
+            });
+            child.on('exit', () => reject(new Error('fixture exited')));
+        });
+        const alive = (pid) => {
+            try {
+                process.kill(pid, 0);
+                return true;
+            } catch {
+                return false;
+            }
+        };
+        assert.ok(info.chromePid && alive(info.chromePid), 'chrome is running');
+        assert.ok(fs.existsSync(info.profileDir));
+        child.kill('SIGKILL');
+        const deadline = Date.now() + 15_000;
+        while ((alive(info.chromePid) || alive(info.pid) || fs.existsSync(info.profileDir)) && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200));
+        try {
+            assert.ok(!alive(info.chromePid), 'chrome died with the service');
+            assert.ok(!alive(info.pid), 'the watchdog is gone');
+            assert.ok(!fs.existsSync(info.profileDir), 'the profile was deleted');
+            // nothing on the box still runs with that profile
+            const left = fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n)).filter((n) => {
+                try {
+                    return fs.readFileSync(`/proc/${n}/cmdline`, 'utf8').includes(info.profileDir);
+                } catch {
+                    return false;
+                }
+            });
+            assert.deepEqual(left, []);
+        } finally {
+            for (const pid of [info.chromePid, info.pid]) if (alive(pid)) process.kill(pid, 'SIGKILL');
         }
     });
 });

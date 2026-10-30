@@ -9,6 +9,7 @@ use App\Models\PortalRobotSession;
 use App\Models\Proposal;
 use App\Notifications\FundingPortalDocumentsClientNotification;
 use App\Notifications\FundingPortalDocumentsObtainedNotification;
+use App\Services\PortalRobot\PortalRobotSessionService;
 use App\Services\PortalRobot\PortalRobotSigner;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
@@ -39,7 +40,13 @@ class PortalRobotSessionTest extends TestCase
 
     private const SECRET = 'test-stream-secret-0123456789-0123456789';
 
+    /** The holder's NIF (the fixture's client_nif); the portal account in the mock is the holder's unless a test says otherwise. */
+    private const HOLDER_NIF = '245678913';
+
     private bool $streamDown = false;
+
+    /** The per-tab secret the last start() returned (MED-1). */
+    private ?string $tabKey = null;
 
     protected function setUp(): void
     {
@@ -63,13 +70,22 @@ class PortalRobotSessionTest extends TestCase
 
     // -- helpers ----------------------------------------------------------
 
-    private function process(array $attributes = []): Proposal
+    private function process(array $attributes = [], ?string $nif = self::HOLDER_NIF): Proposal
     {
-        return $this->makeProcess(
+        $proposal = $this->makeProcess(
             stage: 'Documentos requisitados',
             financingType: 'Financiamento a 100%',
             attributes: $attributes + ['docs_submitted_at' => null, 'docs_approved_at' => null],
         );
+        $proposal->proposalDetails()->first()->accountHolders()->update(['nif' => $nif]);
+
+        return $proposal;
+    }
+
+    /** The header the tab that opened the session sends. */
+    private function tab(?string $key = null): array
+    {
+        return [PortalRobotSessionService::TAB_HEADER => $key ?? $this->tabKey];
     }
 
     private function holder(Proposal $proposal): AccountHolder
@@ -77,13 +93,18 @@ class PortalRobotSessionTest extends TestCase
         return $proposal->proposalDetails()->first()->accountHolders()->first();
     }
 
-    private function start(Proposal $proposal, string $portal = 'at', array $docs = ['at_irs', 'at_domicilio'])
+    private function start(Proposal $proposal, string $portal = 'at', array $docs = ['at_irs', 'at_domicilio'], array $consent = ['consent' => true, 'consent_version' => PortalRobotSessionService::CONSENT_VERSION])
     {
-        return $this->postJson(route('public.docs.portal.start', ['token' => $proposal->docs_request_token]), [
+        $response = $this->postJson(route('public.docs.portal.start', ['token' => $proposal->docs_request_token]), [
             'holder_id' => $this->holder($proposal)->id,
             'portal'    => $portal,
             'docs'      => $docs,
-        ]);
+        ] + $consent);
+        if ($response->status() === 201) {
+            $this->tabKey = $response->json('tab_key');
+        }
+
+        return $response;
     }
 
     private function serviceCallback(string $uuid, string $kind, array $payload, ?string $signature = null)
@@ -103,8 +124,11 @@ class PortalRobotSessionTest extends TestCase
         return "%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n% {$label}\n%%EOF\n";
     }
 
-    /** What the stream service posts: the robot's manifest and the PDFs in base64. */
-    private static function resultPayload(array $results): array
+    /**
+     * What the stream service posts: the robot's manifest and the PDFs in
+     * base64; identity = sha256("<salt>:<NIF of the logged-in portal account>").
+     */
+    private static function resultPayload(array $results, ?string $portalNif = self::HOLDER_NIF): array
     {
         $rows = [];
         $files = [];
@@ -118,7 +142,13 @@ class PortalRobotSessionTest extends TestCase
             $rows[] = $row;
         }
 
-        return ['manifest' => ['schema' => 'lf1560-portal-robot/1', 'results' => $rows], 'files' => $files];
+        $salt = str_repeat('5a', 16);
+        $identity = ['salt' => $salt];
+        if ($portalNif !== null) {
+            $identity += ['at' => hash('sha256', "{$salt}:{$portalNif}"), 'ss' => hash('sha256', "{$salt}:{$portalNif}")];
+        }
+
+        return ['manifest' => ['schema' => 'lf1560-portal-robot/1', 'results' => $rows, 'identity' => $identity], 'files' => $files];
     }
 
     private function openSession(Proposal $proposal, array $docs = ['at_irs', 'at_domicilio']): PortalRobotSession
@@ -192,12 +222,22 @@ class PortalRobotSessionTest extends TestCase
         $ticket = json_decode(base64_decode(strtr($payload, '-_', '+/')), true);
         $this->assertSame($session->uuid, $ticket['sid']);
         $this->assertLessThanOrEqual(time() + 60, $ticket['exp']);
+        // MED-1: the tab secret comes back once; only its hash is kept, and the ticket names that tab
+        $tabKey = $response->json('tab_key');
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $tabKey);
+        $this->assertSame(hash('sha256', $tabKey), $session->tab_key_hash);
+        $this->assertSame(substr(hash('sha256', $tabKey), 0, 16), $ticket['tab']);
+        $this->assertStringNotContainsString($tabKey, json_encode((array) \Illuminate\Support\Facades\DB::table('portal_robot_sessions')->first()));
+        // LOW-7: the consent shown, versioned and timed
+        $this->assertSame(PortalRobotSessionService::CONSENT_VERSION, $session->consent_version);
+        $this->assertNotNull($session->consented_at);
 
         Http::assertSent(function (HttpRequest $request) use ($session, $holder) {
             $body = $request->body();
             $this->assertSame('http://stream.test/sessions', $request->url());
             $this->assertTrue(PortalRobotSigner::verify($request->header(PortalRobotSigner::HEADER)[0] ?? null, 'POST', '/sessions', $body));
-            $this->assertSame(['sid' => $session->uuid, 'portal' => 'at', 'docs' => ['at_irs', 'at_domicilio'], 'allow_issue' => true], json_decode($body, true));
+            // MED-2: the holder goes as HMAC(secret, NIF), never the NIF
+            $this->assertSame(['sid' => $session->uuid, 'nif_hmac' => hash_hmac('sha256', self::HOLDER_NIF, self::SECRET), 'portal' => 'at', 'docs' => ['at_irs', 'at_domicilio'], 'allow_issue' => true], json_decode($body, true));
             // nothing about the holder leaves the platform
             foreach ([$holder->name, $holder->email, '245678913'] as $personal) {
                 $this->assertStringNotContainsString($personal, $body);
@@ -229,12 +269,12 @@ class PortalRobotSessionTest extends TestCase
         config(['portal_robot.stream.daily_limit' => 1]);
         $proposal = $this->process();
         $session = $this->openSession($proposal);
-        $this->postJson(route('public.docs.portal.cancel', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]))->assertOk()
+        $this->postJson(route('public.docs.portal.cancel', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]), [], $this->tab())->assertOk()
             ->assertJsonPath('session.status', 'cancelled');
         $this->start($proposal)->assertStatus(422);
 
         $other = $this->process();
-        $this->getJson(route('public.docs.portal.show', ['token' => $other->docs_request_token, 'uuid' => $session->uuid]))->assertNotFound();
+        $this->getJson(route('public.docs.portal.show', ['token' => $other->docs_request_token, 'uuid' => $session->uuid]), $this->tab())->assertNotFound();
     }
 
     // -- callbacks --------------------------------------------------------------
@@ -307,7 +347,7 @@ class PortalRobotSessionTest extends TestCase
         });
 
         // the page's status, document by document
-        $this->getJson(route('public.docs.portal.show', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]))
+        $this->getJson(route('public.docs.portal.show', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]), $this->tab())
             ->assertOk()
             ->assertJsonPath('session.status', 'done')
             ->assertJsonPath('session.documents.0.state', 'filed')
@@ -330,7 +370,7 @@ class PortalRobotSessionTest extends TestCase
         Notification::assertNothingSent();
         $this->assertSame(0, PortalRobotRun::count());
 
-        $this->postJson(route('public.docs.portal.cancel', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]));
+        $this->postJson(route('public.docs.portal.cancel', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]), [], $this->tab());
         $other = $this->process();
         $s2 = $this->openSession($other);
         $this->serviceCallback($s2->uuid, 'authenticated', [])->assertOk();
@@ -348,11 +388,11 @@ class PortalRobotSessionTest extends TestCase
     {
         $proposal = $this->process();
         $session = $this->openSession($proposal);
-        $this->postJson(route('public.docs.portal.ticket', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]))
+        $this->postJson(route('public.docs.portal.ticket', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]), [], $this->tab())
             ->assertOk()->assertJsonStructure(['stream' => ['url', 'ticket']]);
 
         $this->travel(21)->minutes();
-        $this->postJson(route('public.docs.portal.ticket', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]))
+        $this->postJson(route('public.docs.portal.ticket', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]), [], $this->tab())
             ->assertStatus(409)->assertJsonPath('session.status', 'expired');
         $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'ok']))->assertStatus(409);
         $this->assertSame(0, Document::where('origin', 'portal')->count());
@@ -406,5 +446,111 @@ class PortalRobotSessionTest extends TestCase
         $method->setAccessible(true);
         $method->invoke(null, $proposal);
         $this->assertSame(0, PortalRobotSession::count());
+    }
+
+    // -- review of #805 ---------------------------------------------------------
+
+    public function test_med1_only_the_tab_that_opened_the_session_reads_it_gets_tickets_or_cancels_and_the_page_never_shows_the_uuid(): void
+    {
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $token = $proposal->docs_request_token;
+        $routes = [
+            fn (array $h) => $this->getJson(route('public.docs.portal.show', ['token' => $token, 'uuid' => $session->uuid]), $h),
+            fn (array $h) => $this->postJson(route('public.docs.portal.ticket', ['token' => $token, 'uuid' => $session->uuid]), [], $h),
+            fn (array $h) => $this->postJson(route('public.docs.portal.cancel', ['token' => $token, 'uuid' => $session->uuid]), [], $h),
+        ];
+        foreach ($routes as $call) {
+            $call([])->assertNotFound();
+            $call($this->tab(str_repeat('0', 64)))->assertNotFound();
+        }
+        $this->assertSame('waiting', $session->fresh()->status, 'a second tab cannot cancel either');
+
+        // the page props: the session is listed, without its uuid
+        $this->get(route('public.docs.show', ['token' => $token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('portalRobot.sessions.0.status', 'waiting')
+                ->missing('portalRobot.sessions.0.id')
+                ->where('portalRobot.consent.version', PortalRobotSessionService::CONSENT_VERSION)
+                ->where('portalRobot', fn ($p) => ! str_contains(json_encode($p), $session->uuid)));
+
+        $routes[0]($this->tab())->assertOk()->assertJsonPath('session.id', $session->uuid);
+        $routes[1]($this->tab())->assertOk()->assertJsonStructure(['stream' => ['url', 'ticket']]);
+        $routes[2]($this->tab())->assertOk()->assertJsonPath('session.status', 'cancelled');
+    }
+
+    public function test_low7_start_requires_the_consent_and_the_current_text_version(): void
+    {
+        $proposal = $this->process();
+        $this->start($proposal, consent: [])->assertStatus(422)->assertJsonValidationErrors(['consent', 'consent_version']);
+        $this->start($proposal, consent: ['consent' => true, 'consent_version' => 'old'])->assertStatus(422)->assertJsonValidationErrors(['consent_version']);
+        $this->assertSame(0, PortalRobotSession::count());
+        Http::assertNothingSent();
+    }
+
+    public function test_med2_a_holder_without_a_nif_is_not_offered_and_cannot_start(): void
+    {
+        $proposal = $this->process(nif: null);
+        $this->get(route('public.docs.show', ['token' => $proposal->docs_request_token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('portalRobot', null));
+        $this->start($proposal)->assertStatus(422);
+        Http::assertNothingSent();
+    }
+
+    public function test_med2_another_taxpayers_portal_account_files_nothing_and_both_emails_say_so_without_a_nif(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'authenticated', ['how' => 'detected'])->assertOk();
+        $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'ok', 'at_domicilio' => 'ok'], portalNif: '123456789'))->assertOk();
+
+        $this->assertSame(0, Document::where('proposal_id', $proposal->id)->count(), 'nothing filed');
+        $run = PortalRobotRun::where('proposal_id', $proposal->id)->firstOrFail();
+        $this->assertSame('failed', $run->status);
+        $this->assertSame('identity_mismatch', $run->refusal);
+        $this->assertSame(['identity_mismatch', 'identity_mismatch'], array_column($run->documents, 'outcome'));
+        $this->assertStringNotContainsString('123456789', json_encode($run->documents));
+
+        $label = 'a conta do portal não corresponde ao titular';
+        Notification::assertSentOnDemand(FundingPortalDocumentsClientNotification::class, function ($n, $channels, $notifiable) use ($label) {
+            $data = $n->toArray($notifiable)['data'];
+            $this->assertSame([], $data['obtained_documents']);
+            $this->assertStringContainsString($label, $data['failed_documents'][0]);
+            $html = (string) $n->toMail($notifiable)->render();
+            $this->assertStringContainsString($label, $html);
+            $this->assertStringNotContainsString('123456789', $html);
+            $this->assertStringNotContainsString(self::HOLDER_NIF, $html);
+
+            return true;
+        });
+        Notification::assertSentTo($this->creditManager, FundingPortalDocumentsObtainedNotification::class, function ($n) use ($label) {
+            $html = (string) $n->toMail($this->creditManager)->render();
+            $this->assertStringContainsString($label, $html);
+            $this->assertStringNotContainsString('123456789', $html);
+            $this->assertStringNotContainsString(self::HOLDER_NIF, $html);
+
+            return true;
+        });
+        $this->getJson(route('public.docs.portal.show', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]), $this->tab())
+            ->assertJsonPath('session.documents.0.state', 'failed')
+            ->assertJsonPath('session.documents.0.note', $label);
+    }
+
+    public function test_med2_a_result_without_the_portal_identity_or_flagged_by_the_robot_files_nothing(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'ok', 'at_domicilio' => 'ok'], portalNif: null))->assertOk();
+        $this->assertSame(0, Document::count());
+        $this->assertSame(['identity_unknown', 'identity_unknown'], array_column(PortalRobotRun::firstOrFail()->documents, 'outcome'));
+
+        // the service itself refused (its own check against nif_hmac)
+        $other = $this->process();
+        $s2 = $this->openSession($other);
+        $this->serviceCallback($s2->uuid, 'result', self::resultPayload(['at_irs' => 'identity_mismatch', 'at_domicilio' => 'identity_mismatch']))->assertOk();
+        $this->assertSame(0, Document::count());
+        $this->assertSame(['identity_mismatch', 'identity_mismatch'], array_column(PortalRobotRun::where('proposal_id', $other->id)->firstOrFail()->documents, 'outcome'));
     }
 }

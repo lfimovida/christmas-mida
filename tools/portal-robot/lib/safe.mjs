@@ -6,7 +6,7 @@
 // masked too, so a path can never carry an identifier.
 import crypto from 'node:crypto';
 
-export const STATUSES = Object.freeze(['ok', 'login_required', 'not_available', 'unexpected_screen', 'error']);
+export const STATUSES = Object.freeze(['ok', 'login_required', 'not_available', 'unexpected_screen', 'error', 'identity_mismatch', 'identity_unknown']);
 
 /** host + path of a URL, no query, no fragment, digit runs of 5+ masked. */
 export function safePath(url) {

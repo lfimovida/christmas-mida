@@ -12,8 +12,42 @@
 // when listed exactly (the tests' 127.0.0.1:<port> mocks). Logged: the host
 // and the decision, never a path or a byte of the traffic (CONNECT is a
 // tunnel: the proxy cannot see inside TLS anyway).
+//
+// LOW-9 (review of #805): a name is resolved HERE, and the proxy refuses it
+// when any of its addresses is loopback, private, link-local, CGNAT,
+// multicast or unspecified (so an allowlisted name pointed at 127.0.0.1 or at
+// 169.254.169.254 goes nowhere), then connects to the address it checked
+// (no second lookup to rebind). Only an exactly listed IP literal may be
+// internal: the tests' 127.0.0.1:<port> mocks.
+import dns from 'node:dns/promises';
 import http from 'node:http';
 import net from 'node:net';
+
+const INTERNAL = new net.BlockList();
+for (const [a, n] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]]) INTERNAL.addSubnet(a, n, 'ipv4');
+for (const [a, n] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['64:ff9b::', 96]]) INTERNAL.addSubnet(a, n, 'ipv6');
+
+export function isInternalAddress(ip) {
+    const v = net.isIP(ip);
+    if (v === 0) return true;
+    const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+    if (m) return INTERNAL.check(m[1], 'ipv4');
+    return INTERNAL.check(ip, v === 6 ? 'ipv6' : 'ipv4');
+}
+
+/** The address to connect to for an allowed host, or null (internal / unresolvable). */
+export async function resolveAllowed(host, lookup = (h) => dns.lookup(h, { all: true, verbatim: true })) {
+    host = String(host || '').replace(/^\[|\]$/g, '');
+    if (net.isIP(host) !== 0) return host; // isAllowed() already demanded an exact listing
+    let addrs;
+    try {
+        addrs = await lookup(host);
+    } catch {
+        return null;
+    }
+    if (!addrs || !addrs.length || addrs.some((a) => isInternalAddress(a.address))) return null;
+    return addrs[0].address;
+}
 
 export const DEFAULT_ALLOWED_HOSTS = Object.freeze([
     '.portaldasfinancas.gov.pt',
@@ -58,13 +92,13 @@ export function isAllowed(host, port, allow) {
 /**
  * @returns {Promise<{url: string, port: number, denied: Array<{host:string,port:number}>, close(): Promise<void>}>}
  */
-export async function startEgressProxy({ allow, host = '127.0.0.1', port = 0, log = () => {} }) {
+export async function startEgressProxy({ allow, host = '127.0.0.1', port = 0, log = () => {}, lookup = undefined }) {
     const denied = [];
     const deny = (h, p) => {
         denied.push({ host: h, port: p });
         log('egress_denied', { step: `${h}:${p}` });
     };
-    const server = http.createServer((req, res) => {
+    const server = http.createServer(async (req, res) => {
         // plain-http proxying (absolute URI): only the tests' http mocks
         let target;
         try {
@@ -79,11 +113,18 @@ export async function startEgressProxy({ allow, host = '127.0.0.1', port = 0, lo
             res.writeHead(403, { 'content-type': 'text/plain' }).end('blocked');
             return;
         }
+        req.pause();
+        const addr = await resolveAllowed(target.hostname, lookup);
+        if (!addr) {
+            deny(target.hostname, tPort);
+            res.writeHead(403, { 'content-type': 'text/plain' }).end('blocked');
+            return;
+        }
         const headers = { ...req.headers };
         delete headers['proxy-connection'];
         delete headers['proxy-authorization'];
         const up = http.request(
-            { host: target.hostname, port: tPort, method: req.method, path: target.pathname + target.search, headers },
+            { host: addr, port: tPort, method: req.method, path: target.pathname + target.search, headers },
             (upRes) => {
                 res.writeHead(upRes.statusCode || 502, upRes.headers);
                 upRes.on('error', () => res.destroy());
@@ -106,7 +147,7 @@ export async function startEgressProxy({ allow, host = '127.0.0.1', port = 0, lo
         sockets.add(s);
         s.on('close', () => sockets.delete(s));
     });
-    server.on('connect', (req, client, head) => {
+    server.on('connect', async (req, client, head) => {
         const m = /^([^:\s]+|\[[^\]]+\]):(\d{1,5})$/.exec(String(req.url || ''));
         const h = m ? m[1].replace(/^\[|\]$/g, '') : '';
         const p = m ? Number(m[2]) : 0;
@@ -115,7 +156,14 @@ export async function startEgressProxy({ allow, host = '127.0.0.1', port = 0, lo
             client.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
             return;
         }
-        const up = net.connect(p, h, () => {
+        client.on('error', () => {});
+        const addr = await resolveAllowed(h, lookup);
+        if (!addr) {
+            deny(h, p);
+            client.end('HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n');
+            return;
+        }
+        const up = net.connect(p, addr, () => {
             client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
             if (head && head.length) up.write(head);
             up.pipe(client);

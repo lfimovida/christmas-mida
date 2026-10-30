@@ -16,6 +16,7 @@ import { after, before, describe, test } from 'node:test';
 import WebSocket from 'ws';
 import { allowListForHosts, startEgressProxy } from '../lib/stream/egress.mjs';
 import { VIEWPORT } from '../lib/stream/input.mjs';
+import { nifHmac } from '../lib/identity.mjs';
 import { LocalChromeLauncher, findChrome } from '../lib/stream/launcher.mjs';
 import { startStreamServer } from '../lib/stream/server.mjs';
 import { SIGNATURE_HEADER, mintTicket, signRequest, verifyRequest } from '../lib/stream/sign.mjs';
@@ -28,6 +29,9 @@ const NIF = '999888777';
 const PASSWORD = 'Pw-Zx9!q-segredo-ÿ';
 const ROBOT_TIMEOUTS = { nav: 15_000, element: 5_000, pdf: 10_000, ssoGrace: 1_500 };
 const FAST = { authStable: 500, poll: 150 };
+// the mock's logged-in taxpayer is the holder (MED-2): Laravel sends HMAC(secret, holder NIF)
+const HOLDER_HMAC = nifHmac(SECRET, '999999990');
+const TAB = 'b'.repeat(16);
 
 let sidCounter = 0;
 const newSid = () => `sid-${process.pid}-${Date.now()}-${++sidCounter}`.padEnd(20, 'x');
@@ -126,21 +130,18 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         logLines = [];
         const log = makeLogger((l) => logLines.push(l));
         egress = await startEgressProxy({ allow: allowListForHosts(mock.hosts), log });
-        const local = new LocalChromeLauncher({ proxyUrl: egress.url });
         launched = [];
         profilesSeen = [];
-        // the real launcher, plus a look inside the profile right before it is deleted
+        // the real launcher, plus a look inside the profile after Chrome exited and right before it is deleted
+        const local = new LocalChromeLauncher({
+            proxyUrl: egress.url,
+            onBeforeRemove: (dir) => profilesSeen.push({ dir, hits: filesContaining(dir, [PASSWORD, NIF]) }),
+        });
         const launcher = {
             async launch(sid) {
                 const h = await local.launch(sid);
-                launched.push(h.pid);
-                return {
-                    ...h,
-                    async kill() {
-                        profilesSeen.push({ dir: h.profileDir, hits: filesContaining(h.profileDir, [PASSWORD, NIF]) });
-                        await h.kill();
-                    },
-                };
+                launched.push(h.pid, h.chromePid);
+                return h;
             },
         };
         laravel = await startFakeLaravel();
@@ -161,11 +162,11 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         await egress?.close();
         await mock?.close();
         await laravel?.close();
-        for (const pid of launched) if (alive(pid)) process.kill(pid, 'SIGKILL');
+        for (const pid of launched) if (pid && alive(pid)) process.kill(pid, 'SIGKILL');
     });
 
     async function create(body, { sign = true } = {}) {
-        const raw = JSON.stringify(body);
+        const raw = JSON.stringify({ nif_hmac: HOLDER_HMAC, ...body });
         const r = await fetch(`${stream.url}/sessions`, {
             method: 'POST',
             headers: { 'content-type': 'application/json', ...(sign ? { [SIGNATURE_HEADER]: signRequest(SECRET, 'POST', '/sessions', raw) } : {}) },
@@ -240,12 +241,12 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
 
     test('AT: the client logs in through the stream, the robot collects, nothing of the login is kept', async () => {
         const out = captureOutput();
-        const tmpBefore = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('lf1560-')));
+        const tmpBefore = new Set(fs.readdirSync(os.tmpdir()));
         try {
             const sid = newSid();
             const created = await create({ sid, portal: 'at', docs: ['at_irs', 'at_domicilio'], allow_issue: false });
             assert.equal(created.status, 201, JSON.stringify(created.body));
-            const c = client(mintTicket(SECRET, sid));
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB));
             await c.phase('login');
             await login(c);
             await c.phase('collecting');
@@ -274,9 +275,21 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
             // the session is gone: browser process, profile, output folder
             await waitFor(() => stream.sessions.size === 0, 15_000);
             assert.equal(stream.sessions.size, 0);
-            for (const pid of launched) assert.ok(!alive(pid), `chrome ${pid} still running`);
-            const leftovers = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('lf1560-') && !tmpBefore.has(n));
-            assert.deepEqual(leftovers, []);
+            for (const pid of launched) if (pid) assert.ok(!alive(pid), `chrome/watchdog ${pid} still running`);
+            const fresh = fs.readdirSync(os.tmpdir()).filter((n) => !tmpBefore.has(n));
+            assert.deepEqual(fresh.filter((n) => n.startsWith('lf1560-')), []);
+            // LOW-10: whatever else appeared in /tmp meanwhile (Chrome's own temp files included), read after Chrome exited
+            const tmpHits = fresh.flatMap((n) => {
+                const full = path.join(os.tmpdir(), n);
+                try {
+                    if (fs.statSync(full).isDirectory()) return filesContaining(full, [PASSWORD, NIF]);
+                    const buf = fs.readFileSync(full);
+                    return [PASSWORD, NIF].some((x) => buf.includes(Buffer.from(x, 'utf8')) || buf.includes(Buffer.from(x, 'utf16le'))) ? [n] : [];
+                } catch {
+                    return [];
+                }
+            });
+            assert.deepEqual(tmpHits, [], 'typed input found in a temp file');
 
             // NOTHING of the login on our side
             const needles = [PASSWORD, NIF, 'late-input'];
@@ -307,7 +320,7 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         const s2 = await startStreamServer({
             secret: SECRET,
             callbackBase: laravel.url,
-            launcher: { launch: async (sid) => { const h = await new LocalChromeLauncher({ proxyUrl: egress.url }).launch(sid); launched.push(h.pid); return h; } },
+            launcher: { launch: async (sid) => { const h = await new LocalChromeLauncher({ proxyUrl: egress.url }).launch(sid); launched.push(h.pid, h.chromePid); return h; } },
             hosts: mock.hosts,
             allowedOrigins: [ORIGIN],
             log: () => {},
@@ -315,7 +328,7 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         });
         try {
             const sid = newSid();
-            const raw = JSON.stringify({ sid, portal: 'at', docs: ['at_irs'] });
+            const raw = JSON.stringify({ sid, portal: 'at', docs: ['at_irs'], nif_hmac: HOLDER_HMAC });
             const r = await fetch(`${s2.url}/sessions`, { method: 'POST', headers: { [SIGNATURE_HEADER]: signRequest(SECRET, 'POST', '/sessions', raw) }, body: raw });
             assert.equal(r.status, 201);
             const ws = new WebSocket(`${s2.url.replace('http', 'ws')}/ws`, { origin: ORIGIN });
@@ -338,14 +351,14 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         const s3 = await startStreamServer({
             secret: SECRET,
             callbackBase: laravel.url,
-            launcher: { launch: async (sid) => { const h = await new LocalChromeLauncher({ proxyUrl: egress.url }).launch(sid); launched.push(h.pid); return h; } },
+            launcher: { launch: async (sid) => { const h = await new LocalChromeLauncher({ proxyUrl: egress.url }).launch(sid); launched.push(h.pid, h.chromePid); return h; } },
             hosts: mock.hosts,
             log: () => {},
             timeouts: { ...FAST, attach: 1_000 },
         });
         try {
             const sid = newSid();
-            const raw = JSON.stringify({ sid, portal: 'at', docs: ['at_irs'] });
+            const raw = JSON.stringify({ sid, portal: 'at', docs: ['at_irs'], nif_hmac: HOLDER_HMAC });
             await fetch(`${s3.url}/sessions`, { method: 'POST', headers: { [SIGNATURE_HEADER]: signRequest(SECRET, 'POST', '/sessions', raw) }, body: raw });
             const deadline = Date.now() + 15_000;
             while (!laravel.calls.some((x) => x.sid === sid && x.kind === 'failed') && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
@@ -383,11 +396,63 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         assert.ok(first.phases.some((p) => p.phase === 'ended' && p.reason === 'cancelled'));
     });
 
+    test('MED-1: one socket per session; another tab can neither attach nor type', async () => {
+        const sid = newSid();
+        assert.equal((await create({ sid, portal: 'at', docs: ['at_irs'] })).status, 201);
+        const closeCode = (c) => c.until(() => c.closed !== null, 15_000, 'close').then(() => c.closed);
+        const owner = client(mintTicket(SECRET, sid, 60, Date.now(), TAB));
+        await owner.phase('login');
+        await owner.until(() => owner.frames > 0, 20_000, 'a frame');
+        await new Promise((r) => setTimeout(r, 300));
+        owner.click(LOGIN_POINTS.username);
+
+        // a second socket while the first is open: refused, whoever holds a valid ticket
+        const attacker = client(mintTicket(SECRET, sid, 60, Date.now(), 'c'.repeat(16)));
+        attacker.ws.on('open', () => attacker.send({ t: 'x', s: 'ATTACKER' }));
+        assert.equal(await closeCode(attacker), 4409);
+        const sameTabTwice = client(mintTicket(SECRET, sid, 60, Date.now(), TAB));
+        assert.equal(await closeCode(sameTabTwice), 4409, 'not even the same tab replaces an open socket');
+
+        // after a disconnect only the tab that started the session comes back
+        owner.ws.close();
+        await closeCode(owner);
+        await new Promise((r) => setTimeout(r, 200));
+        const otherTab = client(mintTicket(SECRET, sid, 60, Date.now(), 'd'.repeat(16)));
+        otherTab.ws.on('open', () => otherTab.send({ t: 'x', s: 'ATTACKER' }));
+        assert.equal(await closeCode(otherTab), 4403);
+        const back = client(mintTicket(SECRET, sid, 60, Date.now(), TAB));
+        await back.until(() => back.phases.filter((p) => p.phase === 'login').length > 0, 20_000, 'reattached');
+        await login(back);
+        await back.phase('done');
+        // what reached the portal is exactly what the owner typed
+        assert.deepEqual(mock.state.humanLogins.at(-1), { portal: 'at', username: NIF, password: PASSWORD });
+        assert.ok(!JSON.stringify(mock.state.humanLogins).includes('ATTACKER'));
+    });
+
+    test('MED-2: a portal account that is not the holder\'s: nothing is collected', async () => {
+        const sid = newSid();
+        assert.equal((await create({ sid, portal: 'ss', docs: ['ss_nao_divida'], nif_hmac: nifHmac(SECRET, '123456789') })).status, 201);
+        const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB));
+        await c.phase('login');
+        await login(c);
+        await c.phase('done');
+        const result = laravel.calls.find((x) => x.sid === sid && x.kind === 'result').body;
+        assert.deepEqual(result.manifest.results.map((r) => r.status), ['identity_mismatch']);
+        assert.deepEqual(result.files, {});
+        assert.ok(!laravel.calls.filter((x) => x.sid === sid).some((x) => x.raw.includes('999999990')), 'the portal NIF never leaves the service');
+    });
+
+    test('create without the holder identity is refused', async () => {
+        const raw = JSON.stringify({ sid: newSid(), portal: 'at', docs: ['at_irs'] });
+        const r = await fetch(`${stream.url}/sessions`, { method: 'POST', headers: { [SIGNATURE_HEADER]: signRequest(SECRET, 'POST', '/sessions', raw) }, body: raw });
+        assert.equal(r.status, 400);
+    });
+
     test('the session browser cannot leave the allowlist (even to localhost)', async () => {
         const other = http.createServer((req, res) => res.end('should not be reached'));
         await new Promise((r) => other.listen(0, '127.0.0.1', r));
         const h = await new LocalChromeLauncher({ proxyUrl: egress.url }).launch('egress-test');
-        launched.push(h.pid);
+        launched.push(h.pid, h.chromePid);
         const { chromium } = await import('playwright-core');
         const browser = await chromium.connectOverCDP(h.cdp);
         try {

@@ -14,8 +14,22 @@ import { keyMessage, mouseMessage, normalisePoint, textMessages, wheelMessage } 
 // nenhuma tecla (não há registos na consola nem analytics aqui, de propósito). Depois
 // do login o ecrã apaga-se, o robô recolhe os documentos e a página mostra o
 // resultado documento a documento; o que falhar carrega-se à mão em baixo.
+//
+// Revisão do #805 (MED-1): o start devolve um segredo deste separador que
+// fica SÓ na memória deste componente (nunca em storage nem no URL) e vai
+// num cabeçalho em cada pedido sobre a sessão; sem ele a plataforma responde
+// 404. Por isso uma sessão aberta noutro separador não se retoma daqui:
+// termina sozinha. O serviço também aceita um só WebSocket por sessão.
 
 const POLL_MS = 3000;
+const TAB_HEADER = "X-Portal-Tab";
+const withTab = (tab) => ({ headers: { [TAB_HEADER]: tab } });
+// o serviço recusou esta ligação: outra já está aberta (4409) ou o bilhete é de outro separador (4403)
+const NO_RECONNECT = [1000, 4403, 4409, 4410];
+const NOTICES = {
+    in_use: "Esta ligação ao portal já está aberta noutra página.",
+    still_on_login: "Ainda estás na página de entrada do portal. Entra primeiro e depois carrega outra vez.",
+};
 const SHOW_DONE_BUTTON_AFTER_MS = 20000;
 
 const STATE_LINE = {
@@ -41,7 +55,7 @@ function SessionResult({ session }) {
     );
 }
 
-function OfferCard({ offer, disabled, onStart, starting }) {
+function OfferCard({ offer, consent, disabled, onStart, starting }) {
     const [selected, setSelected] = useState(() => offer.docs.map((d) => d.doc));
     const [agreed, setAgreed] = useState(false);
     const toggle = (doc) => setSelected((s) => (s.includes(doc) ? s.filter((x) => x !== doc) : [...s, doc]));
@@ -64,11 +78,8 @@ function OfferCard({ offer, disabled, onStart, starting }) {
             </fieldset>
             <label className="flex items-start gap-2 text-xs text-neutral-700 mt-3" htmlFor={`${id}-agree`}>
                 <input id={`${id}-agree`} type="checkbox" className="mt-0.5" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} disabled={disabled} />
-                <span>
-                    Autorizo a obtenção destes documentos no {offer.portal_label} em meu nome. Vou entrar eu no portal real, mostrado aqui a partir de um browser
-                    seguro: a minha palavra-passe e os códigos de confirmação não são vistos nem guardados. Alguns documentos (como a certidão de não dívida)
-                    são emitidos no momento. No fim, a sessão no portal é terminada.
-                </span>
+                {/* o texto e a versão vêm da plataforma: a versão fica guardada com a sessão (LOW-7) */}
+                <span>{(consent?.text || "").replace(":portal", offer.portal_label)}</span>
             </label>
             {offer.portal === "at" && (
                 <p className="text-xs text-amber-800 mt-2">
@@ -80,7 +91,7 @@ function OfferCard({ offer, disabled, onStart, starting }) {
                 variant="primary"
                 size="sm"
                 className="mt-3"
-                disabled={disabled || starting || !agreed || selected.length === 0}
+                disabled={disabled || starting || !agreed || !consent?.version || selected.length === 0}
                 onClick={() => onStart(offer, selected)}
             >
                 {starting ? "A abrir o portal…" : "Obter automaticamente"}
@@ -90,7 +101,7 @@ function OfferCard({ offer, disabled, onStart, starting }) {
 }
 
 /** The live portal: canvas + an invisible text field that catches the keyboard (also on phones). */
-function StreamView({ stream, onPhase, onReconnect, senderRef }) {
+function StreamView({ stream, onPhase, onNotice, onReconnect, senderRef }) {
     const canvasRef = useRef(null);
     const inputRef = useRef(null);
     const wsRef = useRef(null);
@@ -118,6 +129,7 @@ function StreamView({ stream, onPhase, onReconnect, senderRef }) {
                 }
                 if (msg.type === "viewport") setViewport({ width: msg.width, height: msg.height });
                 if (msg.type === "phase") onPhase(msg);
+                if (msg.type === "notice") onNotice?.(msg.reason);
                 return;
             }
             // a JPEG frame: drawn and dropped, never kept
@@ -133,7 +145,8 @@ function StreamView({ stream, onPhase, onReconnect, senderRef }) {
         };
         ws.onclose = (ev) => {
             setConnected(false);
-            if (!closedByUs && ev.code !== 1000 && ev.code !== 4410) onReconnect(ev.code);
+            if (!closedByUs && !NO_RECONNECT.includes(ev.code)) onReconnect(ev.code);
+            if (!closedByUs && (ev.code === 4403 || ev.code === 4409)) onNotice?.("in_use");
         };
         return () => {
             closedByUs = true;
@@ -200,16 +213,19 @@ function StreamView({ stream, onPhase, onReconnect, senderRef }) {
                 onWheel={onWheel}
                 onContextMenu={(e) => e.preventDefault()}
             />
-            {/* Keyboard catcher: emptied on every keystroke, never read back. */}
-            <textarea
+            {/* Keyboard catcher: emptied on every keystroke, never read back. type=password (LOW-8): no keyboard
+                learning, autofill or spellcheck service on phones gets what is typed; the real field is in the portal. */}
+            <input
                 ref={inputRef}
+                type="password"
                 aria-label="Escrever no portal"
                 autoComplete="off"
                 autoCorrect="off"
                 autoCapitalize="off"
                 spellCheck={false}
                 data-lpignore="true"
-                className="absolute left-0 top-0 w-px h-px opacity-0 resize-none"
+                data-1p-ignore="true"
+                className="absolute left-0 top-0 w-px h-px opacity-0"
                 onKeyDown={onKeyDown}
                 onKeyUp={onKeyUp}
                 onInput={onInput}
@@ -220,8 +236,9 @@ function StreamView({ stream, onPhase, onReconnect, senderRef }) {
     );
 }
 
-function SessionModal({ token, session, stream: initialStream, onClose }) {
+function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
     const [phase, setPhase] = useState("login");
+    const [notice, setNotice] = useState(null);
     const [stream, setStream] = useState(initialStream);
     const [current, setCurrent] = useState(session);
     const [ended, setEnded] = useState(null);
@@ -240,7 +257,7 @@ function SessionModal({ token, session, stream: initialStream, onClose }) {
         let stop = false;
         const tick = async () => {
             try {
-                const { data } = await window.axios.get(route("public.docs.portal.show", { token, uuid: session.id }));
+                const { data } = await window.axios.get(route("public.docs.portal.show", { token, uuid: session.id }), withTab(tab));
                 setCurrent(data.session);
                 if (!data.session.active) {
                     stop = true;
@@ -272,7 +289,7 @@ function SessionModal({ token, session, stream: initialStream, onClose }) {
         if (phase !== "login" || reconnects.current >= 2) return;
         reconnects.current += 1;
         try {
-            const { data } = await window.axios.post(route("public.docs.portal.ticket", { token, uuid: session.id }));
+            const { data } = await window.axios.post(route("public.docs.portal.ticket", { token, uuid: session.id }), null, withTab(tab));
             setStream(data.stream);
         } catch (e) {
             setPhase("collecting");
@@ -281,7 +298,7 @@ function SessionModal({ token, session, stream: initialStream, onClose }) {
 
     const cancel = async () => {
         try {
-            const { data } = await window.axios.post(route("public.docs.portal.cancel", { token, uuid: session.id }));
+            const { data } = await window.axios.post(route("public.docs.portal.cancel", { token, uuid: session.id }), null, withTab(tab));
             setCurrent(data.session);
         } catch (e) {
             /* the service ends it on its own */
@@ -289,7 +306,11 @@ function SessionModal({ token, session, stream: initialStream, onClose }) {
         setPhase("finished");
     };
 
-    const loggedIn = () => wsSender.current?.({ t: "done" });
+    // the service only accepts it once the portal really left its login page (LOW-6); otherwise it sends a notice
+    const loggedIn = () => {
+        setNotice(null);
+        wsSender.current?.({ t: "done" });
+    };
 
     const close = () => {
         onClose();
@@ -307,7 +328,8 @@ function SessionModal({ token, session, stream: initialStream, onClose }) {
                         Entra no portal como fazes habitualmente (NIF e senha, ou o código que receberes). Este é o portal real, mostrado a partir do nosso browser
                         seguro; não vemos nem guardamos o que escreves. Assim que entrares, o ecrã fecha e nós tratamos do resto.
                     </p>
-                    <StreamView stream={stream} onPhase={onPhase} onReconnect={onReconnect} senderRef={wsSender} />
+                    <StreamView stream={stream} onPhase={onPhase} onNotice={(r) => setNotice(NOTICES[r] || null)} onReconnect={onReconnect} senderRef={wsSender} />
+                    {notice && <p className="text-sm text-amber-800 mt-2" role="status">{notice}</p>}
                     <div className="flex flex-wrap gap-3 mt-3">
                         <Button type="button" variant="secondary" size="sm" onClick={cancel}>Cancelar</Button>
                         {showDone && (
@@ -345,22 +367,19 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
         setStarting(key);
         setError(null);
         try {
-            const { data } = await window.axios.post(route("public.docs.portal.start", { token }), { holder_id: offer.holder_id, portal: offer.portal, docs });
-            setOpen({ session: data.session, stream: data.stream });
+            const { data } = await window.axios.post(route("public.docs.portal.start", { token }), {
+                holder_id: offer.holder_id,
+                portal: offer.portal,
+                docs,
+                consent: true,
+                consent_version: portalRobot.consent?.version,
+            });
+            // the tab secret lives only here, in memory, for as long as the modal is open
+            setOpen({ session: data.session, stream: data.stream, tab: data.tab_key });
         } catch (e) {
             setError(e?.response?.data?.message || "Não foi possível abrir o portal. Podes carregar os documentos à mão.");
         } finally {
             setStarting(null);
-        }
-    };
-
-    const resume = async (session) => {
-        setError(null);
-        try {
-            const { data } = await window.axios.post(route("public.docs.portal.ticket", { token, uuid: session.id }));
-            setOpen({ session, stream: data.stream });
-        } catch (e) {
-            router.reload({ preserveScroll: true });
         }
     };
 
@@ -375,14 +394,14 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
 
             {sessions.length > 0 && (
                 <div className="mt-4 space-y-3">
-                    {sessions.map((s) => (
-                        <div key={s.id} className="border border-neutral-100 rounded-lg p-3 bg-neutral-50">
+                    {sessions.map((s, i) => (
+                        <div key={`${s.holder_id}:${s.portal}:${i}`} className="border border-neutral-100 rounded-lg p-3 bg-neutral-50">
                             <p className="text-sm font-semibold text-black">{s.portal_label}{s.active ? " — sessão aberta" : ""}</p>
                             {!s.active && s.reason_label && <p className="text-xs text-neutral-700">{s.reason_label}</p>}
-                            <SessionResult session={s} />
                             {s.active && ["waiting", "streaming"].includes(s.status) && (
-                                <Button type="button" variant="secondary" size="sm" className="mt-2" onClick={() => resume(s)}>Voltar ao portal</Button>
+                                <p className="text-xs text-neutral-700">Se fechaste a página do portal, esta sessão termina sozinha dentro de um minuto.</p>
                             )}
+                            <SessionResult session={s} />
                         </div>
                     ))}
                 </div>
@@ -394,6 +413,7 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
                         <OfferCard
                             key={`${o.holder_id}:${o.portal}`}
                             offer={o}
+                            consent={portalRobot.consent}
                             disabled={disabled || sessions.some((s) => s.active)}
                             starting={starting === `${o.holder_id}:${o.portal}`}
                             onStart={start}
@@ -402,7 +422,7 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
                 </div>
             )}
 
-            {open && <SessionModal token={token} session={open.session} stream={open.stream} onClose={() => setOpen(null)} />}
+            {open && <SessionModal token={token} session={open.session} tab={open.tab} stream={open.stream} onClose={() => setOpen(null)} />}
         </section>
     );
 }

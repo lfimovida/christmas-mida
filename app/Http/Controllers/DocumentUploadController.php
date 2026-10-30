@@ -394,7 +394,12 @@ class DocumentUploadController extends Controller
             ->values()
             ->all();
 
-        return ($offers === [] && $sessions === []) ? null : ['offers' => $offers, 'sessions' => $sessions];
+        return ($offers === [] && $sessions === []) ? null : [
+            'offers'   => $offers,
+            // sem uuid (MED-1): a página só conhece a sessão que ela própria abriu
+            'sessions' => $sessions,
+            'consent'  => ['version' => $service::CONSENT_VERSION, 'text' => $service::CONSENT_TEXT],
+        ];
     }
 
     /**

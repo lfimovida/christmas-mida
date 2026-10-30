@@ -21,7 +21,10 @@ class PortalRobotSession extends Model
         'expires_at'       => 'datetime',
         'authenticated_at' => 'datetime',
         'finished_at'      => 'datetime',
+        'consented_at'     => 'datetime',
     ];
+
+    protected $hidden = ['tab_key_hash'];
 
     public function proposal()
     {

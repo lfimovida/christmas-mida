@@ -81,9 +81,48 @@ final class PortalRobotImportService
         'refused'           => 'o processo já não aceita documentos',
         'duplicate'         => 'já tinha sido arquivado',
         'unknown_document'  => 'documento desconhecido',
+        'identity_mismatch' => 'a conta do portal não corresponde ao titular',
+        'identity_unknown'  => 'não foi possível confirmar que a conta do portal é do titular',
     ];
 
-    private const ROBOT_STATUSES = ['ok', 'login_required', 'not_available', 'unexpected_screen', 'error'];
+    private const ROBOT_STATUSES = ['ok', 'login_required', 'not_available', 'unexpected_screen', 'error', 'identity_mismatch', 'identity_unknown'];
+
+    /** O NIF de um titular com 9 dígitos, ou null. */
+    public static function normaliseNif(?string $nif): ?string
+    {
+        $digits = preg_replace('/\D/', '', (string) $nif);
+
+        return preg_match('/^\d{9}$/', $digits) ? $digits : null;
+    }
+
+    /**
+     * MED-2 (revisão do #805): a conta com que se entrou no portal é a do
+     * titular? O robô lê o NIF da sessão do portal e deixa no manifest só
+     * sha256("<sal>:<NIF>") por portal; aqui compara-se com o NIF do titular.
+     * Um portal sem hash, um titular sem NIF ou um hash diferente: nada desse
+     * resultado é arquivado. O NIF lido no portal nunca chega aqui.
+     *
+     * @param  array{salt: ?string, at: ?string, ss: ?string}  $identity
+     * @param  list<string>  $portals  os portais com documentos «ok»
+     * @return ?string null (confere) | identity_mismatch | identity_unknown
+     */
+    public static function identityVerdict(AccountHolder $holder, array $identity, array $portals): ?string
+    {
+        $nif = self::normaliseNif($holder->nif);
+        $verdict = null;
+        foreach ($portals as $portal) {
+            $hash = $identity[$portal] ?? null;
+            if ($nif === null || $identity['salt'] === null || $hash === null) {
+                $verdict ??= 'identity_unknown';
+                continue;
+            }
+            if (! hash_equals(hash('sha256', $identity['salt'] . ':' . $nif), $hash)) {
+                return 'identity_mismatch';
+            }
+        }
+
+        return $verdict;
+    }
 
     private const MAX_BYTES = 16 * 1024 * 1024; // o mesmo limite do upload do cliente
 
@@ -112,10 +151,16 @@ final class PortalRobotImportService
             throw new \InvalidArgumentException('O titular não pertence a este processo.');
         }
 
-        [$root, $entries] = self::readManifest($dir);
+        [$root, $entries, $identity] = self::readManifest($dir);
         $financingType = (string) ($details->financing_type ?? '');
+        $okPortals = array_values(array_unique(array_map(
+            fn ($e) => str_starts_with($e['doc'], 'ss_') ? 'ss' : 'at',
+            array_filter($entries, fn ($e) => $e['status'] === 'ok')
+        )));
+        // a conta do portal não é (ou não se sabe se é) a do titular: NADA é arquivado
+        $identityRefusal = $okPortals === [] ? null : self::identityVerdict($holder, $identity, $okPortals);
 
-        $run = DB::transaction(function () use ($proposal, $holder, $root, $entries, $financingType, $by, $source, $autoSubmit) {
+        $run = DB::transaction(function () use ($proposal, $holder, $root, $entries, $financingType, $by, $source, $autoSubmit, $identityRefusal) {
             $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
             // Um processo expurgado não ganha documentos nem linhas novas.
             if (! $locked || $locked->rgpdWithdrawn()) {
@@ -147,6 +192,10 @@ final class PortalRobotImportService
                 }
                 if ($entry['status'] !== 'ok') {
                     $rows[] = array_replace($row, ['outcome' => $entry['status']]);
+                    continue;
+                }
+                if ($identityRefusal !== null) {
+                    $rows[] = array_replace($row, ['outcome' => $identityRefusal]);
                     continue;
                 }
 
@@ -201,7 +250,7 @@ final class PortalRobotImportService
                 'requested_by'      => $by?->id,
                 'source'            => $source,
                 'status'            => $status,
-                'refusal'           => $refusals[0] ?? null,
+                'refusal'           => $identityRefusal ?? ($refusals[0] ?? null),
                 'documents'         => $rows,
                 'finished_at'       => now(),
             ]);
@@ -230,7 +279,7 @@ final class PortalRobotImportService
     }
 
     /**
-     * @return array{0: string, 1: list<array{doc: string, part: ?int, status: string, file: ?string, sha256: ?string}>}
+     * @return array{0: string, 1: list<array{doc: string, part: ?int, status: string, file: ?string, sha256: ?string}>, 2: array{salt: ?string, at: ?string, ss: ?string}}
      */
     public static function readManifest(string $dir): array
     {
@@ -275,7 +324,11 @@ final class PortalRobotImportService
             ];
         }
 
-        return [$root, $entries];
+        $raw = is_array($manifest['identity'] ?? null) ? $manifest['identity'] : [];
+        $hex = fn ($v, $len) => is_string($v) && preg_match('/^[a-f0-9]{' . $len . '}$/', $v) ? $v : null;
+        $identity = ['salt' => $hex($raw['salt'] ?? null, 32), 'at' => $hex($raw['at'] ?? null, 64), 'ss' => $hex($raw['ss'] ?? null, 64)];
+
+        return [$root, $entries, $identity];
     }
 
     /** O PDF, ou null se não existir, for grande demais ou não começar por %PDF. */

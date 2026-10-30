@@ -11,6 +11,17 @@
 //    the tests (see the PR's threat model).
 //
 // Both return {cdp, pid|container, kill()}. kill() is idempotent.
+//
+// MED-3 (review of #805): a session browser must not outlive the service.
+//  - local: Chrome runs under a small sh watchdog in its own process group;
+//    Chrome gets PR_SET_PDEATHSIG=KILL (setpriv) against the watchdog, and the
+//    watchdog polls the service pid: when the service dies (even SIGKILL) it
+//    kills Chrome, deletes the profile and takes the whole group down.
+//    reapOrphans() at startup removes whatever a dead service left (profile
+//    folders carry the owning service pid, so a live sibling is never touched).
+//  - docker: CDP listens on the container's own address (never 0.0.0.0),
+//    `timeout -s KILL` caps the browser's lifetime, the container is labelled,
+//    and reapOrphanContainers() at startup removes every labelled container.
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -28,10 +39,12 @@ export function findChrome(bin = process.env.CHROME_BIN) {
 
 /** The flags every session browser gets, wherever it runs. */
 export function chromeArgs({ profileDir, proxyUrl, debugAddress = '127.0.0.1', debugPort = 0 }) {
+    if (debugAddress === '0.0.0.0' || debugAddress === '::') throw new Error('CDP must never listen on every interface');
     return [
         '--headless=new',
         `--user-data-dir=${profileDir}`,
-        `--remote-debugging-address=${debugAddress}`,
+        // null: the docker entrypoint adds the container's own address
+        ...(debugAddress ? [`--remote-debugging-address=${debugAddress}`] : []),
         `--remote-debugging-port=${debugPort}`,
         `--proxy-server=${proxyUrl}`,
         // without this Chrome sends localhost/127.0.0.1 around the proxy
@@ -69,25 +82,49 @@ export function writeProfilePrefs(profileDir) {
     fs.writeFileSync(path.join(dir, 'Preferences'), JSON.stringify(prefs), { mode: 0o600 });
 }
 
+// $1 service pid, $2 profile dir, $3.. the browser command. Chrome dies with
+// this shell (pdeathsig); this shell ends Chrome, the profile and its own
+// process group when the service is gone or Chrome exits.
+const WATCHDOG = [
+    'svc=$1; prof=$2; shift 2',
+    'if command -v setpriv >/dev/null 2>&1; then setpriv --pdeathsig KILL -- "$@" & else "$@" & fi',
+    'c=$!',
+    'echo "LF1560_CHROME_PID $c" >&2',
+    'while kill -0 "$svc" 2>/dev/null && kill -0 "$c" 2>/dev/null; do sleep 0.5; done',
+    'kill -KILL "$c" 2>/dev/null',
+    'rm -rf -- "$prof"',
+    'kill -KILL 0',
+].join('\n');
+
+export const PROFILE_PREFIX = 'lf1560-session-';
+export const OUT_PREFIX = 'lf1560-out-';
+
 export class LocalChromeLauncher {
-    constructor({ bin = findChrome(), proxyUrl, tmpRoot = os.tmpdir() } = {}) {
+    /** onBeforeRemove(profileDir): tests only, called after Chrome exited and before the profile is deleted. */
+    constructor({ bin = findChrome(), proxyUrl, tmpRoot = os.tmpdir(), servicePid = process.pid, onBeforeRemove = null } = {}) {
         if (!bin) throw new Error('no Chrome found (set CHROME_BIN)');
         if (!proxyUrl) throw new Error('LocalChromeLauncher needs the egress proxy url');
         this.bin = bin;
         this.proxyUrl = proxyUrl;
         this.tmpRoot = tmpRoot;
+        this.servicePid = servicePid;
+        this.onBeforeRemove = onBeforeRemove;
     }
 
     async launch() {
-        const profileDir = fs.mkdtempSync(path.join(this.tmpRoot, 'lf1560-session-'));
+        const profileDir = fs.mkdtempSync(path.join(this.tmpRoot, `${PROFILE_PREFIX}${this.servicePid}-`));
         fs.chmodSync(profileDir, 0o700);
         writeProfilePrefs(profileDir);
         const args = chromeArgs({ profileDir, proxyUrl: this.proxyUrl });
         if (process.getuid && process.getuid() === 0) args.push('--no-sandbox');
         args.push('about:blank');
-        // detached: own process group, so kill() takes the helpers with it
-        const child = spawn(this.bin, args, { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+        // detached: own process group (the watchdog leads it), so kill() takes Chrome and its helpers with it
+        const child = spawn('/bin/sh', ['-c', WATCHDOG, 'lf1560-watchdog', String(this.servicePid), profileDir, this.bin, ...args], {
+            stdio: ['ignore', 'ignore', 'pipe'],
+            detached: true,
+        });
         let cdp;
+        let chromePid = null;
         try {
             cdp = await new Promise((resolve, reject) => {
                 let buf = '';
@@ -95,6 +132,8 @@ export class LocalChromeLauncher {
                 child.stderr.on('data', (c) => {
                     buf += c;
                     if (buf.length > 65536) buf = buf.slice(-4096);
+                    const p = buf.match(/LF1560_CHROME_PID (\d+)/);
+                    if (p) chromePid = Number(p[1]);
                     const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
                     if (m) {
                         clearTimeout(timer);
@@ -111,16 +150,20 @@ export class LocalChromeLauncher {
             fs.rmSync(profileDir, { recursive: true, force: true });
             throw e;
         }
+        child.stderr.removeAllListeners('data');
         child.stderr.resume(); // drained, never read: Chrome's stderr is not ours to log
         let killed = false;
+        const onBeforeRemove = this.onBeforeRemove;
         return {
             cdp,
             pid: child.pid,
+            chromePid,
             profileDir,
             async kill() {
                 if (killed) return;
                 killed = true;
                 await killGroup(child);
+                if (onBeforeRemove && fs.existsSync(profileDir)) await onBeforeRemove(profileDir);
                 fs.rmSync(profileDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
             },
         };
@@ -147,31 +190,106 @@ async function killGroup(child) {
     await new Promise((r) => setTimeout(r, 200));
 }
 
+const pidAlive = (pid) => {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (e) {
+        return e.code === 'EPERM';
+    }
+};
+
+const ownerPid = (name) => {
+    const m = /^lf1560-(?:session|out)-(\d+)-/.exec(name);
+    return m ? Number(m[1]) : null;
+};
+
+/**
+ * Startup: kill the session browsers of a dead service and delete their
+ * profiles and output folders. Only entries named after a dead owner pid.
+ * @returns {{killed: number, removed: number}}
+ */
+export function reapOrphans(tmpRoot = os.tmpdir()) {
+    const dead = (pid) => pid !== null && pid !== process.pid && !pidAlive(pid);
+    const marker = `--user-data-dir=${path.join(tmpRoot, PROFILE_PREFIX)}`;
+    let killed = 0;
+    let procs = [];
+    try {
+        procs = fs.readdirSync('/proc').filter((n) => /^\d+$/.test(n));
+    } catch {
+        /* no /proc */
+    }
+    for (const p of procs) {
+        let argv;
+        try {
+            argv = fs.readFileSync(`/proc/${p}/cmdline`, 'utf8').split('\0');
+        } catch {
+            continue;
+        }
+        const flag = argv.find((a) => a.startsWith(marker));
+        if (!flag || !dead(ownerPid(path.basename(flag.slice('--user-data-dir='.length))))) continue;
+        try {
+            process.kill(Number(p), 'SIGKILL');
+            killed++;
+        } catch {
+            /* gone */
+        }
+    }
+    let removed = 0;
+    for (const name of fs.readdirSync(tmpRoot)) {
+        if (!dead(ownerPid(name))) continue;
+        fs.rmSync(path.join(tmpRoot, name), { recursive: true, force: true });
+        removed++;
+    }
+    return { killed, removed };
+}
+
+export const SESSION_LABEL = 'lf1560.portal-robot=session';
+
+/** Startup (docker launcher): every labelled session container belongs to a previous run of the service. */
+export async function reapOrphanContainers(docker = 'docker') {
+    const { stdout } = await execFileP(docker, ['ps', '-aq', '--filter', `label=${SESSION_LABEL}`], { timeout: 30_000 });
+    const ids = stdout.split(/\s+/).filter(Boolean);
+    if (ids.length) await execFileP(docker, ['rm', '-fv', ...ids], { timeout: 60_000 });
+    return ids.length;
+}
+
+/** The `docker run` arguments of one session (pure, unit-tested). */
+export function dockerRunArgs({ name, network, image, proxyUrl, memory, cpus, maxSeconds }) {
+    return [
+        'run', '-d', '--rm', '--name', name,
+        '--label', SESSION_LABEL,
+        '--network', network,
+        '--memory', memory, '--memory-swap', memory,
+        '--cpus', cpus, '--pids-limit', '256',
+        '--read-only', '--tmpfs', '/tmp:rw,size=256m,mode=1777',
+        '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
+        '--stop-timeout', '5',
+        '--log-driver', 'none',
+        '--entrypoint', '/bin/sh',
+        image,
+        // CDP on the container's own address on the internal network, and a hard lifetime
+        '-c', 'max=$1; shift; exec timeout -s KILL "$max" "$@" --remote-debugging-address="$(hostname -i | cut -d" " -f1)"',
+        'lf1560-session', String(maxSeconds), '/usr/bin/chromium',
+        ...chromeArgs({ profileDir: '/tmp/profile', proxyUrl, debugAddress: null, debugPort: 9222 }),
+        'about:blank',
+    ];
+}
+
 /**
  * Production shape (documented, not exercised by the tests). The image must
  * contain a Chrome/Chromium at /usr/bin/chromium; the network must be
  * `internal: true` with the egress proxy as its only other member.
  */
 export class DockerLauncher {
-    constructor({ image, network, proxyUrl, memory = '768m', cpus = '1', docker = 'docker' }) {
+    constructor({ image, network, proxyUrl, memory = '768m', cpus = '1', docker = 'docker', maxSeconds = 1500 }) {
         if (!image || !network || !proxyUrl) throw new Error('DockerLauncher needs image, network and proxyUrl');
-        Object.assign(this, { image, network, proxyUrl, memory, cpus, docker });
+        Object.assign(this, { image, network, proxyUrl, memory, cpus, docker, maxSeconds });
     }
 
     async launch(sid) {
         const name = `lf1560-session-${String(sid).replace(/[^a-zA-Z0-9]/g, '').slice(0, 40)}`;
-        const args = [
-            'run', '-d', '--rm', '--name', name,
-            '--network', this.network,
-            '--memory', this.memory, '--memory-swap', this.memory,
-            '--cpus', this.cpus, '--pids-limit', '256',
-            '--read-only', '--tmpfs', '/tmp:rw,size=256m,mode=1777',
-            '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
-            '--log-driver', 'none',
-            this.image, '/usr/bin/chromium',
-            ...chromeArgs({ profileDir: '/tmp/profile', proxyUrl: this.proxyUrl, debugAddress: '0.0.0.0', debugPort: 9222 }),
-            'about:blank',
-        ];
+        const args = dockerRunArgs({ name, network: this.network, image: this.image, proxyUrl: this.proxyUrl, memory: this.memory, cpus: this.cpus, maxSeconds: this.maxSeconds });
         await execFileP(this.docker, args, { timeout: 30_000 });
         const docker = this.docker;
         let killed = false;

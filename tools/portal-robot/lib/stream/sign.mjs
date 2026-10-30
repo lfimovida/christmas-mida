@@ -5,7 +5,7 @@
 //   X-Portal-Robot-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256(secret, "<t>.<METHOD>.<path>.<body>")>
 // accepted for ±300 s. Same scheme as App\Services\PortalRobot\PortalRobotSigner.
 //
-// Ticket: "<base64url(JSON {sid, exp, n})>.<hex HMAC-SHA256(secret, "ticket.<payload>")>",
+// Ticket: "<base64url(JSON {sid, exp, n, tab})>.<hex HMAC-SHA256(secret, "ticket.<payload>")>",
 // minted by Laravel for the page, valid until exp (unix seconds), used once.
 import crypto from 'node:crypto';
 
@@ -35,8 +35,8 @@ export function verifyRequest(secret, header, method, path, body, now = Date.now
 const b64url = (buf) => Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 
 /** Tests and tools only: Laravel mints the real tickets. */
-export function mintTicket(secret, sid, ttlSeconds = 60, now = Date.now()) {
-    const payload = b64url(JSON.stringify({ sid, exp: Math.floor(now / 1000) + ttlSeconds, n: crypto.randomBytes(12).toString('hex') }));
+export function mintTicket(secret, sid, ttlSeconds = 60, now = Date.now(), tab = 'a'.repeat(16)) {
+    const payload = b64url(JSON.stringify({ sid, exp: Math.floor(now / 1000) + ttlSeconds, n: crypto.randomBytes(12).toString('hex'), tab }));
     return `${payload}.${hmac(secret, `ticket.${payload}`)}`;
 }
 
