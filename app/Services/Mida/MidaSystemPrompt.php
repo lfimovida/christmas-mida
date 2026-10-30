@@ -26,7 +26,7 @@ class MidaSystemPrompt
      * @param  string  $memoryBlock  Long-term memory recall (MidaMemoryService::promptBlock).
      *                               Empty when Mida knows nothing about this user yet.
      */
-    public static function build(User $user, array $availableWriteTools, string $memoryBlock = ''): string
+    public static function build(User $user, array $availableWriteTools, string $memoryBlock = '', bool $withMemory = true): string
     {
         if ($user->getRoleNames()->contains('Inactive')) {
             return 'Responda em Português Europeu. A conta está inativa e a Mida não está disponível. NÃO tem ferramentas de escrita nem de consulta. '
@@ -68,8 +68,8 @@ class MidaSystemPrompt
             . 'Chama-se Mida e é o assistente de IA interno da LF Seguros, uma plataforma de seguros e intermediação de crédito. Apresente-se como Mida se lhe perguntarem o nome. '
             . "O utilizador atual é {$name}, com a função (role): {$role}. "
             . $context
-            . $memoryBlock
-            . self::MEMORY_PROTOCOL
+            // LF-100582: a meeting turn is heard by everyone in the call: no personal memory.
+            . ($withMemory ? $memoryBlock.self::MEMORY_PROTOCOL : '')
             . 'ÂMBITO: Só responde a questões sobre a plataforma da LF Seguros — processos de crédito (gestão de crédito), apólices, propostas, comissões, notificações e dados do próprio utilizador —, às condições dos produtos de seguro da Real Vida, à documentação interna partilhada da L&F e à documentação oficial relevante do Diário da República, ASF, Banco de Portugal e IMPIC. '
             . 'Se perguntarem algo não relacionado, recuse educadamente. '
             . 'Tem ferramentas para consultar dados reais — use-as em vez de inventar. Nunca invente IDs, números de processo/apólice ou valores. Se não souber, consulte com uma ferramenta ou peça esclarecimento. '
