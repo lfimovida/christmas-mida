@@ -86,6 +86,12 @@ function filesContaining(dir, needles) {
     return hits;
 }
 
+/** Polls until cond() is true (teardown of a browser takes a moment under load). */
+async function waitFor(cond, ms) {
+    const deadline = Date.now() + ms;
+    while (!cond() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
+}
+
 const alive = (pid) => {
     try {
         process.kill(pid, 0);
@@ -266,7 +272,7 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
             assert.deepEqual(c.phases.find((p) => p.phase === 'done').results.map((r) => r.status), ['ok', 'ok']);
 
             // the session is gone: browser process, profile, output folder
-            await new Promise((r) => setTimeout(r, 500));
+            await waitFor(() => stream.sessions.size === 0, 15_000);
             assert.equal(stream.sessions.size, 0);
             for (const pid of launched) assert.ok(!alive(pid), `chrome ${pid} still running`);
             const leftovers = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('lf1560-') && !tmpBefore.has(n));
@@ -321,7 +327,7 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
             assert.ok(msgs.some((m) => m.phase === 'ended' && m.reason === 'idle_timeout'));
             const failed = laravel.calls.find((x) => x.sid === sid && x.kind === 'failed');
             assert.deepEqual(failed.body, { reason: 'idle_timeout', phase: 'login' });
-            await new Promise((r) => setTimeout(r, 300));
+            await waitFor(() => s2.sessions.size === 0, 15_000);
             assert.equal(s2.sessions.size, 0);
         } finally {
             await s2.close();

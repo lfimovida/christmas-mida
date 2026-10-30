@@ -56,6 +56,16 @@ describe('signatures and tickets', () => {
         assert.ok(!verifyRequest(SECRET, old, 'POST', '/sessions', ''));
         assert.ok(!verifyRequest(SECRET, 'garbage', 'POST', '/sessions', ''));
     });
+    test('the same bytes as the platform (App\\Services\\PortalRobot\\PortalRobotSigner; vectors made with PHP)', () => {
+        const S = 'contract-secret-0123456789-0123456789-ab';
+        const path = '/internal/portal-robot/sessions/abc/result';
+        const php = 't=1900000000,v1=394dc3a5442e7dc07aa35e3b76483cbd89dc948c47769b588aa59c421fa101aa';
+        assert.equal(signRequest(S, 'POST', path, '{"a":1}', 1_900_000_000_000), php);
+        assert.ok(verifyRequest(S, php, 'POST', path, '{"a":1}', 1_900_000_000_000));
+        const phpTicket =
+            'eyJzaWQiOiIwYjBjM2E1Mi0xMTExLTQyMjItODMzMy05NDQ0NDU1NTU2NjYiLCJleHAiOjQxMDI0NDQ4MDAsIm4iOiIwMDExMjIzMzQ0NTU2Njc3ODg5OWFhYmIifQ.bb9109cc8c882ba79a5953a3ea306edb0c5354c7d7cce10e7e0583c3c5c1c38b';
+        assert.deepEqual(verifyTicket(S, phpTicket), { sid: '0b0c3a52-1111-4222-8333-944445555666', exp: 4102444800, n: '00112233445566778899aabb' });
+    });
     test('tickets: valid, tampered, expired', () => {
         const t = mintTicket(SECRET, 'sid-0123456789abcdef', 60);
         assert.equal(verifyTicket(SECRET, t).sid, 'sid-0123456789abcdef');

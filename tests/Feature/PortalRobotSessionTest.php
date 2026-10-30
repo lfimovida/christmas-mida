@@ -360,6 +360,17 @@ class PortalRobotSessionTest extends TestCase
         $this->start($proposal)->assertCreated();
     }
 
+    /** The same vector is checked on the Node side (tools/portal-robot/test/stream-unit.test.mjs). */
+    public function test_the_signature_matches_the_stream_service_byte_for_byte(): void
+    {
+        config(['portal_robot.stream.secret' => 'contract-secret-0123456789-0123456789-ab']);
+        $path = '/internal/portal-robot/sessions/abc/result';
+        $vector = 't=1900000000,v1=394dc3a5442e7dc07aa35e3b76483cbd89dc948c47769b588aa59c421fa101aa';
+        $this->assertSame($vector, PortalRobotSigner::sign('POST', $path, '{"a":1}', 1900000000));
+        $this->assertTrue(PortalRobotSigner::verify($vector, 'POST', $path, '{"a":1}', 1900000000));
+        $this->assertFalse(PortalRobotSigner::verify($vector, 'POST', $path, '{"a":1}', 1900000301));
+    }
+
     public function test_the_session_row_holds_ids_and_codes_only(): void
     {
         $proposal = $this->process();
