@@ -18,8 +18,12 @@ use Illuminate\Support\Facades\Storage;
  * seguinte (forceDeleteWithFiles lê o retorno do disco). Inclui as linhas
  * apagadas no histórico (que ficaram só com contagens).
  *
- * Também varre o disco: uma pasta marketing-studio/{user}/{id} sem linha
- * (p.ex. a pessoa foi apagada e as linhas saíram em cascata) é apagada.
+ * Também varre o disco: a pasta marketing-studio/{user}/{id} é apagada quando
+ * não tem linha (a pessoa foi apagada), ou quando a linha está apagada no
+ * histórico ou falhada — nenhuma das duas mostra imagens, e é aí que ficam os
+ * ficheiros que o disco recusou apagar a meio (um apagar concorrente, uma
+ * limpeza tardia da geração, uma escrita parcial; 2.ª revisão do #795). Depois
+ * de a pasta sair, o manifesto `files` dessa linha fica vazio.
  */
 class PurgeMarketingStudio extends Command
 {
@@ -50,7 +54,7 @@ class PurgeMarketingStudio extends Command
         [$orphans, $orphansKept] = $this->sweepOrphans($dry);
         $kept += $orphansKept;
 
-        $this->info(($dry ? '[simulação] ' : '')."Pedidos apagados: {$deleted}; pastas sem pedido apagadas: {$orphans}; por apagar (o disco recusou): {$kept}.");
+        $this->info(($dry ? '[simulação] ' : '')."Pedidos apagados: {$deleted}; pastas sem imagens a mostrar apagadas: {$orphans}; por apagar (o disco recusou): {$kept}.");
 
         return $kept === 0 ? self::SUCCESS : self::FAILURE;
     }
@@ -66,7 +70,9 @@ class PurgeMarketingStudio extends Command
             foreach ($disk->directories($userDir) as $dir) {
                 $userId = (int) basename($userDir);
                 $id = (int) basename($dir);
-                if (MarketingStudioGeneration::withTrashed()->whereKey($id)->where('user_id', $userId)->exists()) {
+                $row = MarketingStudioGeneration::withTrashed()->whereKey($id)->where('user_id', $userId)
+                    ->first(['id', 'status', 'deleted_at', 'files']);
+                if ($row && ! $row->trashed() && $row->status !== MarketingStudioGeneration::STATUS_FAILED) {
                     continue;
                 }
                 if ($dry) {
@@ -74,7 +80,15 @@ class PurgeMarketingStudio extends Command
 
                     continue;
                 }
-                $disk->deleteDirectory($dir) ? $deleted++ : $kept++;
+                if (! $disk->deleteDirectory($dir)) {
+                    $kept++;
+
+                    continue;
+                }
+                $deleted++;
+                if ($row && $row->files !== null) {
+                    MarketingStudioGeneration::withTrashed()->whereKey($row->id)->update(['files' => null]);
+                }
             }
             if (! $dry && $disk->allFiles($userDir) === [] && $disk->directories($userDir) === []) {
                 $disk->deleteDirectory($userDir);

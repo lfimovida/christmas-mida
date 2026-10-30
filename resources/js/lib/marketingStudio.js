@@ -6,11 +6,15 @@ export const POLL_MS = 4000;
 export const POLL_MAX_MS = 15000;
 /** Desiste de um pedido ao fim disto (o servidor dá-o como falhado aos 15 min). */
 export const POLL_GIVE_UP_MS = 20 * 60 * 1000;
+/** Prazo de cada pergunta: um GET pendurado é abortado e repete-se. */
+export const POLL_REQUEST_TIMEOUT_MS = 20000;
 
 const STATUS = {
     pending: { label: "A gerar…", className: "bg-amber-100 text-amber-800" },
     completed: { label: "Concluído", className: "bg-green-100 text-green-800" },
     failed: { label: "Falhou", className: "bg-red-100 text-red-700" },
+    // Só na página: o poller desistiu sem saber o fim (rede em baixo).
+    unconfirmed: { label: "Por confirmar", className: "bg-neutral-100 text-neutral-700" },
 };
 
 export function statusInfo(status) {
@@ -50,90 +54,105 @@ export function quotaRefund(item) {
 }
 
 /**
- * Pergunta pelo estado dos pedidos pendentes até cada um terminar (revisão do
- * #795: antes parava ao 1.º «pending» e a uma falha de rede).
+ * Pergunta pelo estado dos pedidos pendentes até cada um terminar (revisões
+ * do #795).
  *
+ * - cada pedido tem o SEU ciclo: temporizador, recuo e pergunta em curso. Um
+ *   GET pendurado num não atrasa os outros;
+ * - cada pergunta tem um prazo (POLL_REQUEST_TIMEOUT_MS): ao fim dele é
+ *   abortada (AbortController) e conta como uma falha de rede, mesmo que o
+ *   `fetchItem` ignore o sinal;
  * - `track(ids)` junta pedidos a seguir (ids já apagados ou terminados não voltam);
- * - cada volta pergunta por todos; um pedido sai quando deixa de estar
- *   pendente, quando o servidor diz 404/410 (apagado: `onGone`), ou ao fim de
- *   POLL_GIVE_UP_MS desde que entrou;
- * - uma falha de rede mantém-no e tenta na volta seguinte;
- * - entre voltas o intervalo cresce 1,5x até POLL_MAX_MS e volta a POLL_MS
- *   quando entra um pedido novo;
- * - `forget(id)` (apagado na página) ignora qualquer resposta que ainda chegue;
- * - `stop()` (desmontar) cancela o temporizador e ignora o que estiver no ar.
+ * - um pedido sai quando deixa de estar pendente (`onItem`), quando o
+ *   servidor diz 404/410 (apagado: `onGone`), ou ao fim de POLL_GIVE_UP_MS
+ *   desde que entrou (`onGiveUp`: a página mostra «Não foi possível
+ *   confirmar…» com «Recarregar», nunca fica em «A gerar…»);
+ * - uma falha de rede ou 5xx mantém-no e tenta de novo, com recuo 1,5x até
+ *   POLL_MAX_MS;
+ * - `forget(id)` (apagado na página) aborta a pergunta e ignora o que chegar;
+ * - `stop()` (desmontar) cancela tudo.
  */
-export function createStudioPoller({ fetchItem, onItem, onGone = () => {}, now = () => Date.now() }) {
-    const tracked = new Map(); // id → quando entrou
-    const done = new Set(); // terminados ou apagados: não voltam a entrar
-    let timer = null;
-    let running = false;
+export function createStudioPoller({ fetchItem, onItem, onGone = () => {}, onGiveUp = () => {}, now = () => Date.now() }) {
+    const tracked = new Map(); // id → { since, wait, timer, controller }
+    const done = new Set(); // terminados, apagados ou desistidos: não voltam a entrar
     let stopped = false;
-    let wait = POLL_MS;
 
-    const schedule = () => {
-        if (stopped || running || timer !== null || tracked.size === 0) return;
-        timer = setTimeout(tick, wait);
+    const finish = (id) => {
+        const entry = tracked.get(id);
+        if (entry) {
+            if (entry.timer !== null) clearTimeout(entry.timer);
+            entry.controller?.abort();
+        }
+        tracked.delete(id);
+        done.add(id);
     };
 
-    const tick = async () => {
-        timer = null;
-        running = true;
-        for (const [id, since] of [...tracked]) {
-            if (stopped) break;
-            if (now() - since > POLL_GIVE_UP_MS) {
-                tracked.delete(id);
-                continue;
-            }
-            try {
-                const item = await fetchItem(id);
-                if (stopped || !tracked.has(id)) continue;
-                if (item?.status !== "pending") {
-                    tracked.delete(id);
-                    done.add(id);
-                }
-                onItem(item);
-            } catch (error) {
-                const status = error?.response?.status;
-                if ((status === 404 || status === 410) && tracked.has(id)) {
-                    tracked.delete(id);
-                    done.add(id);
-                    if (!stopped) onGone(id);
-                }
-                // Outra falha (rede, 5xx): fica e tenta-se na volta seguinte.
-            }
+    const schedule = (id) => {
+        const entry = tracked.get(id);
+        if (stopped || !entry) return;
+        entry.timer = setTimeout(() => poll(id), entry.wait);
+    };
+
+    const ask = (id, controller) =>
+        new Promise((resolve, reject) => {
+            const deadline = setTimeout(() => {
+                controller.abort();
+                reject(Object.assign(new Error("timeout"), { code: "ECONNABORTED" }));
+            }, POLL_REQUEST_TIMEOUT_MS);
+            Promise.resolve()
+                .then(() => fetchItem(id, { signal: controller.signal }))
+                .then(resolve, reject)
+                .finally(() => clearTimeout(deadline));
+        });
+
+    const poll = async (id) => {
+        const entry = tracked.get(id);
+        if (stopped || !entry) return;
+        entry.timer = null;
+        if (now() - entry.since > POLL_GIVE_UP_MS) {
+            finish(id);
+            onGiveUp(id);
+            return;
         }
-        running = false;
-        wait = Math.min(POLL_MAX_MS, Math.round(wait * 1.5));
-        schedule();
+
+        const controller = new AbortController();
+        entry.controller = controller;
+        try {
+            const item = await ask(id, controller);
+            if (stopped || tracked.get(id) !== entry) return;
+            entry.controller = null;
+            if (item?.status !== "pending") finish(id);
+            onItem(item);
+            if (item?.status !== "pending") return;
+        } catch (error) {
+            if (stopped || tracked.get(id) !== entry) return;
+            entry.controller = null;
+            const status = error?.response?.status;
+            if (status === 404 || status === 410) {
+                finish(id);
+                onGone(id);
+                return;
+            }
+            // Outra falha (rede, prazo, 5xx): tenta-se de novo.
+        }
+        entry.wait = Math.min(POLL_MAX_MS, Math.round(entry.wait * 1.5));
+        schedule(id);
     };
 
     return {
         track(ids) {
-            let added = false;
             for (const id of ids ?? []) {
-                if (!tracked.has(id) && !done.has(id)) {
-                    tracked.set(id, now());
-                    added = true;
-                }
+                if (stopped || tracked.has(id) || done.has(id)) continue;
+                tracked.set(id, { since: now(), wait: POLL_MS, timer: null, controller: null });
+                schedule(id);
             }
-            if (added && !running) {
-                wait = POLL_MS;
-                if (timer !== null) {
-                    clearTimeout(timer);
-                    timer = null;
-                }
-            }
-            schedule();
         },
         forget(id) {
-            tracked.delete(id);
-            done.add(id);
+            finish(id);
         },
         stop() {
             stopped = true;
-            if (timer !== null) clearTimeout(timer);
-            timer = null;
+            for (const id of [...tracked.keys()]) finish(id);
         },
     };
 }

@@ -189,12 +189,27 @@ TXT;
                 throw new RuntimeException(AzureOpenAIImageGenerator::FAILED_MESSAGE);
             }
 
+            // Manifesto primeiro (2.ª revisão do #795): os caminhos ficam na
+            // linha ANTES de se escrever, para um apagar a meio os conhecer.
+            // Se a linha já foi apagada (ou dada como falhada), nada se escreve.
+            $paths = array_map(
+                fn (int $i) => $row->directory().'/lf-estudio-'.$row->id.'-'.($i + 1).'-gerado-por-ia.png',
+                array_keys($images),
+            );
+            $planned = MarketingStudioGeneration::whereKey($id)->where('generation', $generation)
+                ->where('status', MarketingStudioGeneration::STATUS_PENDING)
+                ->update(['files' => json_encode($paths)]);
+            if ($planned !== 1) {
+                return;
+            }
+
             foreach ($images as $i => $bytes) {
-                $path = $row->directory().'/lf-estudio-'.$row->id.'-'.($i + 1).'-gerado-por-ia.png';
-                if (! $disk->put($path, StudioPng::finish($bytes, $format['ratio'], (string) $row->model))) {
+                // Conta como escrito antes do put: um put que devolve false pode
+                // ter deixado meio ficheiro, e esse também tem de sair.
+                $written[] = $paths[$i];
+                if (! $disk->put($paths[$i], StudioPng::finish($bytes, $format['ratio'], (string) $row->model))) {
                     throw new RuntimeException('Não foi possível guardar as imagens geradas. Tente novamente.');
                 }
-                $written[] = $path;
             }
 
             $done = MarketingStudioGeneration::whereKey($id)->where('generation', $generation)
@@ -210,12 +225,13 @@ TXT;
                 ]);
 
             // Apagado (ou dado como falhado) enquanto o modelo desenhava: os
-            // ficheiros não ficam no disco sem linha que os nomeie.
+            // ficheiros saem. Se o disco recusar, a pasta é de uma linha apagada
+            // ou falhada, e o marketing-studio:purge varre-a.
             if ($done !== 1) {
                 $this->forget($written, $row->directory());
             }
         } catch (Throwable $e) {
-            $this->forget($written, $row->directory());
+            $forgotten = $this->forget($written, $row->directory());
             if (! $e instanceof RuntimeException) {
                 Log::error('Marketing studio generation failed', ['id' => $id, 'exception' => $e::class]);
             }
@@ -223,6 +239,8 @@ TXT;
                 ->where('status', MarketingStudioGeneration::STATUS_PENDING)
                 ->update([
                     'status' => MarketingStudioGeneration::STATUS_FAILED,
+                    // O que o disco não apagou fica nomeado para o purge.
+                    'files' => $forgotten ? null : json_encode($written),
                     'error_message' => Str::limit($e instanceof RuntimeException ? $e->getMessage() : self::GENERIC_FAILURE, 480),
                     'completed_at' => now(),
                 ]);
@@ -380,17 +398,22 @@ TXT;
     }
 
     /** @param  array<int, string>  $paths */
-    private function forget(array $paths, string $directory): void
+    private function forget(array $paths, string $directory): bool
     {
         $disk = Storage::disk(MarketingStudioGeneration::DISK);
+        $ok = true;
         foreach ($paths as $path) {
-            if (! $disk->delete($path)) {
+            if ($disk->exists($path) && ! $disk->delete($path)) {
+                $ok = false;
                 Log::warning('Marketing studio: could not delete an orphan file', ['path' => $path]);
             }
         }
 
         if ($disk->exists($directory) && $disk->allFiles($directory) === [] && ! $disk->deleteDirectory($directory)) {
+            $ok = false;
             Log::warning('Marketing studio: could not delete an orphan folder', ['path' => $directory]);
         }
+
+        return $ok;
     }
 }

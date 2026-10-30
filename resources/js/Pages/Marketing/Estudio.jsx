@@ -37,6 +37,15 @@ function HistoryItem({ item, busy, canGenerate, onRegenerate, onEdit, onDelete }
 
             <p className="text-sm text-neutral-800 whitespace-pre-line mb-3">{item.prompt}</p>
 
+            {item.status === "unconfirmed" && (
+                <div className="flex flex-wrap items-center gap-3 text-sm text-neutral-700 mb-3" role="status">
+                    <span>Não foi possível confirmar o estado deste pedido. Recarregue a página para ver o resultado.</span>
+                    <button type="button" className="text-accent-ink underline" onClick={() => window.location.reload()}>
+                        Recarregar
+                    </button>
+                </div>
+            )}
+
             {item.status === "failed" && item.error && (
                 <p className="text-sm text-red-700 mb-3" role="alert">{item.error}</p>
             )}
@@ -95,12 +104,16 @@ export default function Estudio({ auth, available = false, unavailableMessage = 
     // a repetir depois de uma falha de rede, e a parar ao sair da página).
     useEffect(() => {
         const poller = createStudioPoller({
-            fetchItem: async (id) => (await axios.get(route("marketing-studio.show", id))).data,
+            fetchItem: async (id, { signal }) => (await axios.get(route("marketing-studio.show", id), { signal })).data,
             onItem: (data) => {
                 if (deletedRef.current.has(data?.id)) return;
                 setHistory((current) => upsert(current, data, deletedRef.current));
                 const refund = quotaRefund(data);
                 if (refund > 0) setUsed((u) => Math.max(0, u - refund));
+            },
+            // Desistiu sem saber o fim: sai do «A gerar…» para um estado com «Recarregar».
+            onGiveUp: (id) => {
+                setHistory((current) => current.map((h) => (h.id === id && h.status === "pending" ? { ...h, status: "unconfirmed" } : h)));
             },
             onGone: (id) => {
                 deletedRef.current.add(id);

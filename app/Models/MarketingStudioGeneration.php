@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -64,55 +65,48 @@ class MarketingStudioGeneration extends Model
     }
 
     /**
-     * Apagar no histórico: os ficheiros saem e, só se TODOS saíram, a linha
-     * fica sem prompt, sem casa e sem ficheiros e é marcada apagada (soft
-     * delete). Fica o que a quota e o teto do mês contam (formato, variações,
-     * imagens guardadas, custo estimado, estado, data): apagar não devolve
-     * imagens nem dinheiro. O marketing-studio:purge leva a linha de vez ao fim
-     * da retenção.
+     * Apagar no histórico: a linha é marcada apagada (soft delete) e fica sem
+     * prompt, sem casa e, quando o disco os apagou, sem ficheiros. Fica o que a
+     * quota e o teto do mês contam (formato, variações, imagens guardadas,
+     * custo estimado, estado, data): apagar não devolve imagens nem dinheiro.
+     * O marketing-studio:purge leva a linha de vez ao fim da retenção.
      *
-     * Corrida com uma geração pendente (revisão do #795): esta instância pode
-     * ter sido lida antes de a geração acabar, com `files` ainda vazio. Por isso
+     * Corridas (revisões do #795). Esta instância pode ter sido lida antes de a
+     * geração acabar, com `files` ainda vazio, e pode haver outro DELETE ao
+     * mesmo tempo. Por isso:
      *   1. marca-se a linha apagada com UM UPDATE condicional (`deleted_at IS
-     *      NULL`). Daqui em diante o UPDATE de conclusão da geração, que também
-     *      exige `deleted_at IS NULL`, já não lhe toca e a geração apaga os
-     *      ficheiros que acabou de escrever (MarketingStudioService::generate);
+     *      NULL`). Daqui em diante nem o manifesto nem a conclusão da geração
+     *      (ambos exigem `deleted_at IS NULL`) lhe tocam, e a geração apaga o
+     *      que escreveu (MarketingStudioService::generate);
      *   2. relê-se a linha DEPOIS de marcada e apagam-se os ficheiros que ela
-     *      nomeia agora — os de uma geração que acabou antes do passo 1.
+     *      nomeia agora.
      * Cada passo é uma instrução só, atómica em InnoDB e em MyISAM (o DEV tem
      * tabelas MyISAM, sem transações): não depende de lockForUpdate.
      *
-     * Um disco que não apaga não lança exceção (CLAUDE.md): lê-se o retorno, e
-     * uma falha volta a pôr a linha visível e intacta — o pedido de apagar pode
-     * repetir-se.
+     * Um apagamento nunca se desfaz. Se o disco recusar (CLAUDE.md: lê-se o
+     * retorno), a linha fica apagada com o manifesto `files` intacto, fica um
+     * aviso no log, e o marketing-studio:purge varre a pasta no dia seguinte.
+     * Repor `deleted_at` ressuscitava um pedido que outro DELETE já tinha
+     * acabado de apagar.
      */
     public function deleteWithFiles(): bool
     {
-        $deletedAt = $this->getDeletedAtColumn();
-        $marked = static::query()->whereKey($this->getKey())->update([$deletedAt => $this->freshTimestamp()]);
+        $key = $this->getKey();
+        static::query()->whereKey($key)->update([$this->getDeletedAtColumn() => $this->freshTimestamp()]);
+        static::withTrashed()->whereKey($key)->update(['prompt' => '', 'house_id' => null, 'error_message' => null]);
 
-        $fresh = static::withTrashed()->find($this->getKey());
+        $fresh = static::withTrashed()->find($key);
         if (! $fresh) {
             return true;
         }
-        if ($marked !== 1 && $fresh->files === null) {
-            // Já apagada por outro pedido, que tratou dos ficheiros.
-            $this->setRawAttributes($fresh->getAttributes(), true);
 
-            return true;
+        if ($fresh->deleteFiles()) {
+            static::withTrashed()->whereKey($key)->update(['files' => null]);
+        } else {
+            Log::warning('Marketing studio: files left for marketing-studio:purge after a delete', ['id' => $key]);
         }
 
-        if (! $fresh->deleteFiles()) {
-            if ($marked === 1) {
-                static::withTrashed()->whereKey($this->getKey())->update([$deletedAt => null]);
-            }
-
-            return false;
-        }
-
-        static::withTrashed()->whereKey($this->getKey())
-            ->update(['prompt' => '', 'files' => null, 'house_id' => null, 'error_message' => null]);
-        $this->setRawAttributes(static::withTrashed()->findOrFail($this->getKey())->getAttributes(), true);
+        $this->setRawAttributes(static::withTrashed()->findOrFail($key)->getAttributes(), true);
 
         return true;
     }
@@ -123,7 +117,30 @@ class MarketingStudioGeneration extends Model
         return $this->deleteFiles() && (bool) $this->forceDelete();
     }
 
-    private function deleteFiles(): bool
+    /**
+     * Apagar a conta (User::deleting): as linhas e os ficheiros da pessoa, sem
+     * depender da FK em cascata — no DEV a tabela pode ser MyISAM, onde a
+     * cascata não existe (CLAUDE.md). As linhas saem mesmo que o disco recuse:
+     * o texto não fica para trás, e a pasta sem linha é apagada pelo purge.
+     */
+    public static function purgeForUser(int $userId): void
+    {
+        $disk = Storage::disk(self::DISK);
+
+        static::withTrashed()->where('user_id', $userId)->orderBy('id')->each(function (self $row) {
+            if (! $row->deleteFiles()) {
+                Log::warning('Marketing studio: files left for marketing-studio:purge after an account deletion', ['id' => $row->getKey()]);
+            }
+            $row->forceDelete();
+        });
+
+        $folder = 'marketing-studio/'.$userId;
+        if ($disk->exists($folder) && ! $disk->deleteDirectory($folder)) {
+            Log::warning('Marketing studio: folder left for marketing-studio:purge after an account deletion', ['user_id' => $userId]);
+        }
+    }
+
+    public function deleteFiles(): bool
     {
         $disk = Storage::disk(self::DISK);
 
