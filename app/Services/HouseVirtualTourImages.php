@@ -26,8 +26,10 @@ use Illuminate\Support\Str;
  *    que passa dos limites é recusado ANTES de descomprimir;
  *  - um JPG é descomprimido já reduzido pelo libjpeg (`jpeg:size`): um
  *    panorama de 12 000 px entra a 6 000 px, nunca a 72 MP;
- *  - o ImageMagick tem limites de memória e área próprios (RESOURCE_*); o que
- *    não couber vai para a cache em disco em vez de crescer na RAM;
+ *  - o ImageMagick tem limites próprios de memória (MEMORY), de memória
+ *    mapeada (MAP) e de área (AREA): sem o MAP, uma capa de 40 MP RGBA chegava
+ *    aos ~570 MB de RSS (a cache de píxeis passava para mmap); com ele, ~335 MB.
+ *    O que passar dos três falha a leitura (422), não cresce sem tecto;
  *  - o `memory_limit` do PHP não é tocado.
  */
 class HouseVirtualTourImages
@@ -57,6 +59,8 @@ class HouseVirtualTourImages
 
     /** Limites do ImageMagick por processo. */
     public const IMAGICK_MEMORY_BYTES = 256 * 1024 * 1024;
+
+    public const IMAGICK_MAP_BYTES = 256 * 1024 * 1024;
 
     public const IMAGICK_AREA_PIXELS = 80_000_000;
 
@@ -180,6 +184,7 @@ class HouseVirtualTourImages
         }
 
         \Imagick::setResourceLimit(\Imagick::RESOURCETYPE_MEMORY, self::IMAGICK_MEMORY_BYTES);
+        \Imagick::setResourceLimit(\Imagick::RESOURCETYPE_MAP, self::IMAGICK_MAP_BYTES);
         \Imagick::setResourceLimit(\Imagick::RESOURCETYPE_AREA, self::IMAGICK_AREA_PIXELS);
 
         try {

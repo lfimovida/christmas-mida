@@ -501,10 +501,25 @@ class HouseVirtualToursTest extends TestCase
     {
         $limit = ini_get('memory_limit');
 
+        // Espião: conta as vezes que se chega a descomprimir uma capa. «Antes
+        // de descomprimir» quer dizer zero, não «falhou ao descomprimir».
+        $spy = new class extends \App\Services\HouseVirtualTourImages {
+            public int $decodes = 0;
+
+            public function storeCover(HouseVirtualTour $tour, UploadedFile $file): string
+            {
+                $this->decodes++;
+
+                return parent::storeCover($tour, $file);
+            }
+        };
+        $this->app->instance(\App\Services\HouseVirtualTourImages::class, $spy);
+
         $this->actingAs($this->consultant)->post(
             route('real-estate.process.store-virtual-tour', ['id' => $this->process->id]),
             ['name' => 'Capa enorme', 'type' => 'panorama', 'cover' => $this->hugePng(20000, 20000)]
-        )->assertSessionHasErrors('cover');
+        )->assertSessionHasErrors(['cover' => 'A capa tem 20000×20000 px: o máximo são 40 megapíxeis.']);
+        $this->assertSame(0, $spy->decodes);
 
         $this->assertSame(0, HouseVirtualTour::count());
         $this->assertSame([], Storage::disk(HouseImage::DISK)->allFiles());
@@ -515,8 +530,9 @@ class HouseVirtualToursTest extends TestCase
         $this->actingAs($this->consultant)->post(
             route('real-estate.process.update-virtual-tour', ['id' => $this->process->id, 'tourId' => $tour->id]),
             ['name' => $tour->name, 'cover' => $this->hugePng(9000, 9000)]
-        )->assertSessionHasErrors('cover');
+        )->assertSessionHasErrors(['cover' => 'A capa tem 9000×9000 px: o máximo são 40 megapíxeis.']);
         $this->assertNull($tour->fresh()->cover_path);
+        $this->assertSame(0, $spy->decodes);
     }
 
     public function test_storing_a_panorama_never_raises_the_php_memory_limit(): void
