@@ -535,8 +535,7 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                     <h3 className="text-lg font-semibold text-primary mb-1">Voz da Mida</h3>
                                     <p className="text-xs text-neutral-600 mb-4">
                                         Só vozes femininas que falam português europeu. A Ava é uma voz multilingue
-                                        de alta definição a falar português de Portugal; a Harper é a nova voz nativa
-                                        da Microsoft, ainda em pré-visualização. As opções «ritmo e tom ajustados» da
+                                        de alta definição a falar português de Portugal. As opções «ritmo e tom ajustados» da
                                         Fernanda e da Raquel são a mesma voz, um pouco mais lenta e mais aguda, o que
                                         lhe tira algum ar mecânico.
                                     </p>
