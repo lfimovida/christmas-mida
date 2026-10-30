@@ -109,6 +109,11 @@ class MidaAutomaticTicketSupport
             // that would be published, also for a cached draft made before a flag change. The
             // hash it returns is checked again inside the publishing transaction.
             $verified = null;
+            // Round 9 (R8-03): whatever produced the draft (a cache included), the ticket must
+            // pass the current preflight before any verification or publication.
+            if ($draft['status'] === 'suggested' && ($blocked = $this->suggestions->preflightEscalation($ticket)) !== null) {
+                $draft = $blocked;
+            }
             if ($draft['status'] === 'suggested' && config('mida_ticket_support.publish_answers')) {
                 $verified = $this->suggestions->verifyForPublication($ticket, $draft);
                 if ($verified === null) {

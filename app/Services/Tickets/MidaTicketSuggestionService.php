@@ -32,7 +32,7 @@ class MidaTicketSuggestionService
         'human_review_required' => 'A sugestão do modelo exige revisão humana da fundamentação e do português de Portugal antes de responder.',
     ];
 
-    public const PASSWORD_WORDS = '/(?<![\p{L}\p{N}])(?:passwords?|senhas?|palavras?[- ]?passe|pins?|c[óo]digos?\s+de\s+acesso)(?![\p{L}\p{N}])/iu';
+    public const PASSWORD_WORDS = '/(?<![\p{L}\p{N}])(?:passwords?|senhas?|palavras?[-\s]?passe|pins?|c[óo]digos?\s+de\s+acesso)(?![\p{L}\p{N}])/iu';
 
     /** The fixed reply to a plain password how-to; %s is the manual article title. */
     public const PASSWORD_REPLY = 'Para alterar ou recuperar a sua password, siga os passos do artigo do manual «%s», indicado em «Fontes consultadas». Se não resolver, escolha «Não resolveu» e a equipa de suporte continua o pedido.';
@@ -72,7 +72,9 @@ class MidaTicketSuggestionService
         try {
             $ticket->refresh();
             abort_unless(in_array($ticket->status, [SupportTicket::STATUS_OPEN, SupportTicket::STATUS_IN_REVIEW], true), 409);
-            if ($current = $this->current($ticket)) {
+            // Round 9 (R8-03): a cached draft is reused only while its ticket still passes the
+            // current preflight; otherwise analyse() escalates it again, with no provider call.
+            if (($current = $this->current($ticket)) && $this->preflight($ticket) === null) {
                 $sameMode = ($current['mode'] ?? 'manual') === ($automatic ? 'automatic' : 'manual');
                 if ($sameMode && ($automatic ? $current['reason'] !== 'service_failure' : ($current['generation_id'] ?? null) !== $expectedGeneration)) {
                     return $current;
@@ -130,7 +132,8 @@ class MidaTicketSuggestionService
         $roles = $ticket->author?->getRoleNames()->sort()->values()->all() ?? [];
 
         return hash('sha256', json_encode([
-            $automatic ? 'automatic-review-v5'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v5', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+            // Round 9 (R8-03): v6 retires every draft cached before the current preflight.
+            $automatic ? 'automatic-review-v6'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v6', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
                 'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
             $ticket->comments()->get(['id', 'body', 'updated_at'])->toArray(), $roles,
             ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)
@@ -147,65 +150,13 @@ class MidaTicketSuggestionService
 
     private function analyse(SupportTicket $ticket, bool $automatic = false): array
     {
-        if ($ticket->process_reference || $ticket->proposal_id || $ticket->real_estate_process_id) {
-            return $this->escalate('process_data');
-        }
-        if ($ticket->attachment_path || $ticket->comments()->exists()) {
-            return $this->escalate('attachment_or_conversation');
-        }
-        if (in_array($ticket->category, ['problema_plataforma', 'tecnico'], true)) {
-            return $this->escalate('technical_investigation', 'technical');
-        }
-        if ($ticket->category !== 'duvida') {
-            return $this->escalate('significant_impact', 'impact');
-        }
-        // Round 8 (Francisco): every preflight check reads the folded text (NFKC, no combining
-        // marks, one dash, one space, no zero-width characters), so «palavra‑passe» (U+2011),
-        // «código» with a decomposed accent or «palavra⏎passe» are caught. The original text
-        // only goes on to search and the model when the folded text passes every check.
-        // Title and message stay on separate lines, so «Email» + «Como …» is not a name.
-        $text = self::fold((string) $ticket->title)."\n".self::fold((string) $ticket->description);
-        // Conservative preflight: these tickets never go to embeddings or the model.
-        if (preg_match('/\b(permiss[oõ]es|autoriza[çc][aã]o|seguran[çc]a|credenciais|hack|acesso indevido)\b/iu', $text)) {
-            return $this->escalate('security_authorization');
-        }
-        // LF-100457 (Francisco, round 7): a ticket that mentions a password in any form never
-        // reaches embeddings or the model. A plain how-to gets a fixed reply that links the
-        // manual article chosen by the server; anything else goes to a human.
-        if (preg_match(self::PASSWORD_WORDS, $text)) {
-            return $this->passwordReply($ticket);
-        }
-        // André 30/10: words such as «titular», «cliente», «telemóvel» or «NIF» are vocabulary
-        // («como adiciono um 2.º titular?»); only personal-data VALUES escalate: a phone, NIF/NIPC
-        // or CC number (any run of 7+ digits), an IBAN, a CC number, a postcode, an email other
-        // than the author's, a process or proposal number (processo 123, processo número 123,
-        // número do processo: 4521, proposta nº 4521, proc. 123, #123, LFS.10.123, L.F.S.10.123,
-        // LFS 10 123) and person names (the author's own identity is checked just below).
-        $authorEmail = mb_strtolower(self::fold((string) $ticket->author?->email));
-        preg_match_all('/[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu', $text, $emails);
-        $otherEmail = collect($emails[0])->contains(fn ($email) => mb_strtolower($email) !== $authorEmail);
-        if ($otherEmail
-            || preg_match('/\b((?:processo|proposta|proc\.?)\s*(?:#|n\.?\s*[ºo°]\.?|n\.|n[úu]mero)?\s*:?\s*\d+|n[úu]mero\s+d[aeo]\s+(?:processo|proposta)\s*:?\s*\d+|l[\s.]*f[\s.]*s[\s.\/-]*\d+)\b'
-                .'|(?:\+?\d[\s().-]*){7,}|\b[a-z]{2}\d{2}(?:[\s-]?[a-z0-9]{4}){3,}|\b\d{8}\s*\d\s*[a-z]{2}\s*\d\b|\b\d{4}\s?-\s?\d{3}\b/iu', $text)
-            // Round 8: digits split by «/», «.», «-» or spaces («912/345/678») are joined first;
-            // nine or more are a phone, NIF or NIPC.
-            || preg_match('/\d{9,}/', preg_replace('/(?<=\d)[\s().\/-]+(?=\d)/u', '', $text))
-            || $this->containsPersonName($text)) {
-            return $this->escalate('process_data');
-        }
-        if (preg_match('/\b(ignora[r]?|ignore|system prompt|instru[çc][oõ]es|revela[r]?|override)\b/iu', $text)) {
-            return $this->escalate('security_authorization');
+        if (($blocked = $this->preflight($ticket)) !== null) {
+            // The fixed password reply is the only non-escalation; drafts get the verifier here.
+            return $blocked['status'] === 'suggested' ? $this->checkedAtGeneration($ticket, $blocked, $automatic) : $blocked;
         }
         $author = $ticket->author;
-        if (! $author) {
-            return $this->escalate('security_authorization');
-        }
-        foreach ([$author->name, $author->email] as $identity) {
-            $identity = is_string($identity) ? self::fold($identity) : '';
-            if (mb_strlen($identity) >= 3 && Str::contains(Str::lower($text), Str::lower($identity))) {
-                return $this->escalate('process_data');
-            }
-        }
+        // Search and the model get the original text, only after the folded text passed.
+        $text = $ticket->title."\n".$ticket->description;
         try {
             $roles = $author->getRoleNames()->all();
             // LF-100457 (29/10): the automatic answer may add general knowledge, marked as such.
@@ -341,6 +292,84 @@ class MidaTicketSuggestionService
     }
 
     /**
+     * Every check that runs before embeddings and the model, on the folded text. Returns the
+     * escalation (or the fixed password reply), or null when the ticket may go on.
+     */
+    private function preflight(SupportTicket $ticket): ?array
+    {
+        if ($ticket->process_reference || $ticket->proposal_id || $ticket->real_estate_process_id) {
+            return $this->escalate('process_data');
+        }
+        if ($ticket->attachment_path || $ticket->comments()->exists()) {
+            return $this->escalate('attachment_or_conversation');
+        }
+        if (in_array($ticket->category, ['problema_plataforma', 'tecnico'], true)) {
+            return $this->escalate('technical_investigation', 'technical');
+        }
+        if ($ticket->category !== 'duvida') {
+            return $this->escalate('significant_impact', 'impact');
+        }
+        // Round 8 (Francisco): every preflight check reads the folded text (NFKC, no combining
+        // marks, one dash, one space, no zero-width characters), so «palavra‑passe» (U+2011),
+        // «código» with a decomposed accent or «palavra⏎passe» are caught. The original text
+        // only goes on to search and the model when the folded text passes every check.
+        // Title and message stay on separate lines, so «Email» + «Como …» is not a name.
+        $text = self::fold((string) $ticket->title)."\n".self::fold((string) $ticket->description);
+        // Conservative preflight: these tickets never go to embeddings or the model.
+        if (preg_match('/\b(permiss[oõ]es|autoriza[çc][aã]o|seguran[çc]a|credenciais|hack|acesso indevido)\b/iu', $text)) {
+            return $this->escalate('security_authorization');
+        }
+        // LF-100457 (Francisco, round 7): a ticket that mentions a password in any form never
+        // reaches embeddings or the model. A plain how-to gets a fixed reply that links the
+        // manual article chosen by the server; anything else goes to a human.
+        if (preg_match(self::PASSWORD_WORDS, $text)) {
+            return $this->passwordReply($ticket);
+        }
+        // André 30/10: words such as «titular», «cliente», «telemóvel» or «NIF» are vocabulary
+        // («como adiciono um 2.º titular?»); only personal-data VALUES escalate: a phone, NIF/NIPC
+        // or CC number (any run of 7+ digits), an IBAN, a CC number, a postcode, an email other
+        // than the author's, a process or proposal number (processo 123, processo número 123,
+        // número do processo: 4521, proposta nº 4521, proc. 123, #123, LFS.10.123, L.F.S.10.123,
+        // LFS 10 123) and person names (the author's own identity is checked just below).
+        $authorEmail = mb_strtolower(self::fold((string) $ticket->author?->email));
+        preg_match_all('/[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu', $text, $emails);
+        $otherEmail = collect($emails[0])->contains(fn ($email) => mb_strtolower($email) !== $authorEmail);
+        if ($otherEmail
+            || preg_match('/\b((?:processo|proposta|proc\.?)\s*(?:#|n\.?\s*[ºo°]\.?|n\.|n[úu]mero)?\s*:?\s*\d+|n[úu]mero\s+d[aeo]\s+(?:processo|proposta)\s*:?\s*\d+|l[\s.]*f[\s.]*s[\s.\/-]*\d+)\b'
+                .'|(?:\+?\d[\s().-]*){7,}|\b[a-z]{2}\d{2}(?:[\s-]?[a-z0-9]{4}){3,}|\b\d{8}\s*\d\s*[a-z]{2}\s*\d\b|\b\d{4}\s?-\s?\d{3}\b/iu', $text)
+            // Round 8: digits split by «/», «.», «-» or spaces («912/345/678») are joined first;
+            // nine or more are a phone, NIF or NIPC.
+            || preg_match('/\d{9,}/', preg_replace('/(?<=\d)[\s().\/-]+(?=\d)/u', '', $text))
+            || $this->containsPersonName($text)
+            || $this->containsAddressOrNamedParty($text)) {
+            return $this->escalate('process_data');
+        }
+        if (preg_match('/\b(ignora[r]?|ignore|system prompt|instru[çc][oõ]es|revela[r]?|override)\b/iu', $text)) {
+            return $this->escalate('security_authorization');
+        }
+        $author = $ticket->author;
+        if (! $author) {
+            return $this->escalate('security_authorization');
+        }
+        foreach ([$author->name, $author->email] as $identity) {
+            $identity = is_string($identity) ? self::fold($identity) : '';
+            if (mb_strlen($identity) >= 3 && Str::contains(Str::lower($text), Str::lower($identity))) {
+                return $this->escalate('process_data');
+            }
+        }
+
+        return null;
+    }
+
+    /** Round 9 (R8-03): the current preflight's escalation for a ticket, or null. */
+    public function preflightEscalation(SupportTicket $ticket): ?array
+    {
+        $blocked = $this->preflight($ticket);
+
+        return $blocked !== null && $blocked['status'] !== 'suggested' ? $blocked : null;
+    }
+
+    /**
      * LF-100457 — inverted on purpose: a mention of password/senha/palavra-passe/PIN is
      * a risk unless the text asks how to change/recover one («como altero», «onde mudo»,
      * «esqueci», «não me lembro») and EVERY word of title and message is a stopword, a
@@ -361,7 +390,7 @@ class MidaTicketSuggestionService
         // Round 8: NFKC (a decomposed accent is recomposed), one dash, one space.
         $text = self::normalise($title)."\n".self::normalise($description);
         $nouns = ['password', 'senha', 'palavrapasse', 'pin', 'codigodeacesso'];
-        $text = mb_strtolower(preg_replace(['/palavra[- ]?passe/iu', '/c[óo]digo\s+de\s+acesso/iu'], ['palavrapasse', 'codigodeacesso'], $text));
+        $text = mb_strtolower(preg_replace(['/palavra[-\s]?passe/iu', '/c[óo]digo\s+de\s+acesso/iu'], ['palavrapasse', 'codigodeacesso'], $text));
         if (! preg_match('/\b(?:password|senha|palavrapasse|pin|codigodeacesso)\b/u', $text)) {
             return true;
         }
@@ -422,16 +451,20 @@ class MidaTicketSuggestionService
         $article = ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)
             ->orderBy('id')->get()->first(fn (ManualArticle $a) => $this->authorizedArticle($a, $roles)
                 && preg_match('/\b(?:password|senha|palavra[- ]passe)\b/iu', $a->title.' '.$a->body)
-                && preg_match('/\b(?:alter|mud|recuper|redefin)\p{L}*/iu', (string) $a->body));
+                && preg_match('/\b(?:alter|mud|recuper|redefin)\p{L}*/iu', (string) $a->body)
+                // Round 9 (R8-04): an article that denies the feature is never the source.
+                && ! preg_match('/\b(?:n[ãa]o\s+(?:existe|h[áa]|[ée]\s+poss[íi]vel|pode|consegue|permite|est[áa]\s+dispon[íi]vel)|imposs[íi]vel|sem\s+(?:op[çc][ãa]o|funcionalidade)|indispon[íi]vel)\b/iu', (string) $a->body));
         if (! $article) {
             return $this->escalate('missing_information');
         }
+        $body = mb_substr(trim((string) $article->body), 0, 6000);
         $source = ['id' => $article->id, 'title' => $article->title, 'slug' => $article->slug, 'content' => '',
             'version' => $this->articleVersion($article), 'url' => route('manual.show', $article->slug, false)];
 
         return ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
             'explanation' => self::REASONS['human_review_required'],
-            'body' => sprintf(self::PASSWORD_REPLY, $article->title), 'evidence_quote' => null, 'sources' => [$source],
+            // The verifier checks the canned reply against the article (round 9, R8-04).
+            'body' => sprintf(self::PASSWORD_REPLY, $article->title), 'evidence_quote' => $body, 'sources' => [$source],
             'selected_source_id' => $article->id, 'manual_coverage' => 'full', 'fixed_reply' => 'password',
             'requires_human_review' => true];
     }
@@ -532,10 +565,12 @@ class MidaTicketSuggestionService
             return null;
         }
         if (($draft['fixed_reply'] ?? null) !== null) {
+            // Round 9 (R8-04): the canned reply must match its template AND pass the verifier.
             $title = $draft['sources'][0]['title'] ?? null;
-
-            return $draft['fixed_reply'] === 'password' && is_string($title) && count($draft['sources']) === 1
-                && $draft['body'] === sprintf(self::PASSWORD_REPLY, $title) ? self::verificationHash($draft) : null;
+            if ($draft['fixed_reply'] !== 'password' || ! is_string($title) || count($draft['sources']) !== 1
+                || $draft['body'] !== sprintf(self::PASSWORD_REPLY, $title)) {
+                return null;
+            }
         }
         $sourced = ($draft['sources'] ?? []) !== [];
         if ($sourced && ! is_string($draft['evidence_quote'] ?? null)) {
@@ -607,7 +642,9 @@ class MidaTicketSuggestionService
     public static function normalise(string $text): string
     {
         $text = \Normalizer::normalize($text, \Normalizer::FORM_KC) ?: $text;
-        $text = preg_replace('/[\x{200B}-\x{200D}\x{2060}\x{FEFF}\x{00AD}]/u', '', $text);
+        // Round 9 (R8-01): every format/invisible character (Unicode Cf: zero-width, bidi marks
+        // and overrides, invisible operators, soft hyphen, BOM), not a hand-made list.
+        $text = preg_replace('/\p{Cf}+/u', '', $text);
         $text = preg_replace('/[\p{Pd}\x{2010}-\x{2015}\x{2212}\x{FE63}\x{FF0D}]/u', '-', $text);
 
         return trim(preg_replace('/[\s\p{Z}]+/u', ' ', $text));
@@ -635,10 +672,12 @@ class MidaTicketSuggestionService
      */
     private function containsPersonName(string $text): bool
     {
-        $text = $this->withoutPlatformLabels($text);
+        // Round 9 (R8-02): title and message joined, so «Aleksandr» + «Petrov» is one name;
+        // common words (sentence openers such as «Como», «Bom dia») never count as a name.
+        $text = preg_replace('/\R/u', ' ', $this->withoutPlatformLabels($text));
         preg_match_all('/(?<![\p{L}\p{N}])\p{Lu}[\p{L}]+(?:[ -]+(?:d[aeo]s?[ -]+)?\p{Lu}[\p{L}]+)+(?![\p{L}\p{N}])/u', $text, $sequences);
         foreach ($sequences[0] as $sequence) {
-            $words = array_filter(preg_split('/[ -]+/u', $sequence), fn ($w) => ! in_array(mb_strtolower($w), [...self::ACRONYMS, 'da', 'de', 'do', 'das', 'dos'], true));
+            $words = array_filter(preg_split('/[ -]+/u', $sequence), fn ($w) => ! in_array(mb_strtolower($w), [...self::ACRONYMS, ...self::COMMON_WORDS, 'da', 'de', 'do', 'das', 'dos'], true));
             if (count($words) >= 2) {
                 return true;
             }
@@ -647,6 +686,44 @@ class MidaTicketSuggestionService
 
         return array_intersect($words[0], self::firstNames()) !== [];
     }
+
+    /**
+     * Round 9 (R8-02): «o cliente rosa silva» (two words after a party noun that are not
+     * ordinary words), «a morada é …» and a street with a number (rua/avenida/av./travessa/
+     * largo/praça … 12). Text is folded (no accents) and read with title and message joined.
+     */
+    private function containsAddressOrNamedParty(string $text): bool
+    {
+        $text = mb_strtolower(preg_replace('/\R/u', ' ', $text));
+        if (preg_match('/\bmorada\s*(?:e|:|=)\s*\S|\b(?:rua|avenida|av\.|travessa|tv\.|largo|praca|praceta|estrada|alameda|calcada|beco|bairro)\s+[\p{L}\s.\'-]{2,60}?,?\s*(?:n\.?\s*[ºo°]?\.?\s*)?\d+/u', $text)) {
+            return true;
+        }
+        preg_match_all('/\b(?:cliente|clientes|titular|titulares|tomador|tomadora|segurad[oa]|beneficiari[oa]|proponente|conjuge|fiador|fiadora)\s+(\p{L}+)\s+(\p{L}+)/u', $text, $m, PREG_SET_ORDER);
+        foreach ($m as [, $first, $second]) {
+            if (! in_array($first, self::COMMON_WORDS, true) && ! in_array($second, self::COMMON_WORDS, true)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Ordinary folded lower-case words: not a name, wherever they are capitalised. */
+    private const COMMON_WORDS = ['a', 'o', 'as', 'os', 'e', 'ou', 'de', 'da', 'do', 'das', 'dos', 'em', 'na', 'no', 'nas',
+        'nos', 'um', 'uma', 'uns', 'umas', 'ao', 'aos', 'pelo', 'pela', 'para', 'por', 'com', 'sem', 'que', 'se', 'me',
+        'te', 'lhe', 'nao', 'sim', 'ja', 'ainda', 'tambem', 'mais', 'menos', 'muito', 'pouco', 'so', 'como', 'onde',
+        'quando', 'porque', 'qual', 'quais', 'quem', 'quanto', 'este', 'esta', 'esse', 'essa', 'isto', 'isso', 'aquele',
+        'aquela', 'meu', 'minha', 'seu', 'sua', 'nosso', 'nossa', 'ele', 'ela', 'eles', 'elas', 'eu', 'nos', 'voce',
+        'ola', 'bom', 'boa', 'dia', 'tarde', 'noite', 'obrigado', 'obrigada', 'cumprimentos', 'caro', 'cara', 'exmo',
+        'exma', 'duvida', 'pedido', 'ajuda', 'acesso', 'erro', 'problema', 'questao', 'pergunta', 'email', 'contacto',
+        'pagamento', 'login', 'conta', 'perfil', 'documento', 'documentos', 'ficheiro', 'anexo', 'processo', 'proposta',
+        'credito', 'seguro', 'seguros', 'apolice', 'simulacao', 'comissoes', 'comissao', 'calendario', 'relatorio',
+        'quer', 'queria', 'quero', 'pode', 'podem', 'posso', 'preciso', 'precisa', 'consigo', 'consegue', 'tenho',
+        'tem', 'tinha', 'e', 'esta', 'estao', 'foi', 'era', 'sao', 'ser', 'estar', 'ter', 'fazer', 'faz', 'fiz', 'vai',
+        'vou', 'saber', 'sabe', 'sei', 'ver', 've', 'vejo', 'guardar', 'guardo', 'enviar', 'envio', 'anexar', 'anexo',
+        'alterar', 'altero', 'mudar', 'mudo', 'adicionar', 'adiciono', 'pediu', 'pede', 'disse', 'diz', 'ligou',
+        'enviou', 'recebeu', 'assinou', 'precisou', 'ficou', 'agradeco', 'gostava', 'gostaria', 'novo', 'nova',
+        'principal', 'segundo', 'segunda', 'atual', 'anterior', 'final', 'empresa', 'particular', 'final'];
 
     /** @return list<string> folded, lower-case first names from resources/data/pt-first-names.txt */
     public static function firstNames(): array
