@@ -95,6 +95,21 @@ class MidaHomepageCardAudienceTest extends TestCase
             'O cartão «Apólices em Risco» mudou de homepages; alinhe HomepageNavigationAccess::AT_RISK_POLICIES_ROLES.');
     }
 
+    /**
+     * LF-100572 — «Histórico de Simulações» on every homepage of someone with
+     * a team (decision of 29/10/2026). The page itself opens to every profile,
+     * so no prop gates it: the list here is the whole audience. CEO, SuperAdmin
+     * (as CEO), Coordinator, NationalCoordinator and OperationsDirector reach it
+     * through «Área Comercial».
+     */
+    public function test_simulation_history_card_reaches_every_homepage_with_a_team(): void
+    {
+        $this->assertSame([
+            'CEO', 'Coordinator', 'CreditTeamManager', 'JuniorDistrictDirector', 'NationalCoordinator',
+            'NorthCoordinator', 'OperationsDirector', 'SouthCoordinator', 'TeamDirector',
+        ], $this->derive('ResponsibilityCards/SimulationHistory'));
+    }
+
     /** A Financeira continua escondida a estes papéis: o cartão de risco chega-lhes pela Comercial, não por lá. */
     public function test_the_hidden_financial_section_is_still_hidden(): void
     {

@@ -12,6 +12,9 @@ return [
     // @see https://docs.sentry.io/concepts/key-terms/dsn-explainer/
     'dsn' => env('SENTRY_LARAVEL_DSN', env('SENTRY_DSN')),
 
+    // SDK integrations can attach request bodies/breadcrumbs even to a safe message.
+    'before_send' => [\App\Services\Mida\MidaErrorReporter::class, 'boundedEvent'],
+
     // @see https://spotlightjs.com/
     // 'spotlight' => env('SENTRY_SPOTLIGHT', false),
 

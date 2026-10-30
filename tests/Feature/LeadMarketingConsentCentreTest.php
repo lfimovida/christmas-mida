@@ -86,8 +86,9 @@ class LeadMarketingConsentCentreTest extends TestCase
         $none = $this->lead('nunca@example.test', $consultant);
 
         $this->consent('sim@example.test', ['confirmed_at' => now()] + $this->linkedTo($confirmed));
-        // Um sim confirmado e depois retirado: vale o mais recente.
-        $this->consent('retirou@example.test', ['confirmed_at' => now()] + $this->linkedTo($withdrawn));
+        // Dois sins confirmados e depois retirados: a retirada carimba todas
+        // as linhas do email (MarketingConsent::withdrawAll).
+        $this->consent('retirou@example.test', ['confirmed_at' => now(), 'withdrawn_at' => now()] + $this->linkedTo($withdrawn));
         $this->consent('retirou@example.test', ['confirmed_at' => now(), 'withdrawn_at' => now()] + $this->linkedTo($withdrawn));
 
         $this->actingAs($consultant)
@@ -128,10 +129,174 @@ class LeadMarketingConsentCentreTest extends TestCase
         $this->consent('a@example.test', ['consented' => false, 'consented_at' => null]);
         $this->consent('b@example.test');
 
-        $preloaded = MarketingConsent::latestForEmails(collect($leads)->pluck('email'));
+        $preloaded = MarketingConsent::decidingForEmails(collect($leads)->pluck('email'));
         foreach ($leads as $lead) {
             $this->assertSame($lead->marketingState(), $lead->marketingStateUsing($preloaded), $lead->email);
         }
+    }
+
+    /**
+     * LF-100569 — quem confirmou (e nunca retirou) e depois fez outro pedido
+     * ainda por confirmar continua autorizado a receber marketing
+     * (MarketingConsent::hasActiveConsent). O Centro de Leads tem de dizer o
+     * mesmo: «Sim (confirmado)», não o «Pendente» do pedido mais recente.
+     */
+    public function test_a_confirmed_consent_wins_over_a_newer_unconfirmed_one_for_the_register(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $confirmedAt = now()->subDays(10)->startOfSecond();
+        $lead = $this->lead('cliente@example.test', null, ['source' => Lead::SOURCE_CREDIT_SIMULATOR, 'interest' => 'financiamento']);
+        $this->consent('cliente@example.test', [
+            'source' => MarketingConsent::SOURCE_CREDIT_PROCESS,
+            'consented_at' => $confirmedAt,
+            'confirmed_at' => $confirmedAt,
+        ]);
+        $this->consent('cliente@example.test', ['source' => MarketingConsent::SOURCE_SIMULATOR, 'consented_at' => now()->subDay()] + $this->linkedTo($lead));
+
+        $this->assertTrue(MarketingConsent::hasActiveConsent('cliente@example.test'));
+        $this->assertSame('confirmed', $lead->marketingState());
+
+        $this->actingAs($ceo)
+            ->get(route('leads.index', ['view' => 'list']))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('leads', function ($leads) use ($lead) {
+                    $row = collect($leads)->firstWhere('id', $lead->id);
+
+                    return $row['marketing_state'] === 'confirmed'
+                        && $row['marketing_state_label'] === 'Sim (confirmado)';
+                }));
+
+        $this->actingAs($ceo)
+            ->get(route('leads.index', ['marketing' => 'confirmed']))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('leads', fn ($leads) => collect($leads)->pluck('id')->all() === [$lead->id]));
+
+        $this->actingAs($ceo)
+            ->get(route('leads.index', ['marketing' => 'pending']))
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('leads', 0));
+
+        $this->actingAs($ceo)
+            ->get(route('leads.show', $lead->id))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('lead.marketing_state', 'confirmed')
+                ->where('lead.marketing_state_label', 'Sim (confirmado)'));
+
+        $response = $this->actingAs($ceo)->get(route('leads.export', ['origin' => 'simulador']));
+        $response->assertOk();
+        $lines = array_values(array_filter(explode("\n", ltrim($response->streamedContent(), "\xEF\xBB\xBF"))));
+        $header = str_getcsv($lines[0], ';');
+        $row = str_getcsv($lines[1], ';');
+        $this->assertSame('Sim (confirmado)', $row[array_search('Marketing', $header, true)]);
+    }
+
+    /**
+     * LF-100569 — a mesma regra para quem só lê as linhas ligadas à lead: a
+     * confirmação ligada à lead ganha ao pedido mais recente por confirmar, e
+     * o «Desde» do separador é a data dessa confirmação. Uma linha confirmada
+     * de outro formulário com o mesmo email continua a não contar (LF-1402).
+     */
+    public function test_a_confirmed_linked_consent_wins_over_a_newer_unconfirmed_one_for_the_leads_own_rows(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $confirmedAt = now()->subDays(10)->startOfSecond();
+        $lead = $this->lead('minha@example.test', $consultant, ['source' => Lead::SOURCE_CREDIT_SIMULATOR, 'interest' => 'financiamento']);
+        $this->consent('minha@example.test', [
+            'source' => MarketingConsent::SOURCE_FINANCING,
+            'consented_at' => $confirmedAt,
+            'confirmed_at' => $confirmedAt,
+        ] + $this->linkedTo($lead));
+        $this->consent('minha@example.test', ['source' => MarketingConsent::SOURCE_SIMULATOR, 'consented_at' => now()->subDay()] + $this->linkedTo($lead));
+
+        // Email plantado: a confirmação é de outro formulário, não desta lead.
+        $planted = $this->lead('alvo@example.test', $consultant);
+        $this->consent('alvo@example.test', ['source' => MarketingConsent::SOURCE_RECRUITMENT, 'confirmed_at' => now()->subDays(5)]);
+        $this->consent('alvo@example.test', ['consented_at' => now()->subDay()] + $this->linkedTo($planted));
+
+        $this->actingAs($consultant)
+            ->get(route('leads.index', ['view' => 'list']))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('leads', function ($leads) use ($lead, $planted) {
+                    $byId = collect($leads)->keyBy('id');
+
+                    return $byId[$lead->id]['marketing_state'] === 'confirmed'
+                        && $byId[$planted->id]['marketing_state'] === 'pending';
+                }));
+
+        $this->actingAs($consultant)
+            ->get(route('leads.index', ['marketing' => 'confirmed']))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('leads', fn ($leads) => collect($leads)->pluck('id')->all() === [$lead->id]));
+
+        $this->actingAs($consultant)
+            ->get(route('leads.show', $lead->id))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('lead.marketing_state', 'confirmed'));
+
+        $this->actingAs($consultant)
+            ->get(route('leads.consents'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('consents.data', function ($rows) use ($lead, $planted, $confirmedAt) {
+                    $byLead = collect($rows)->keyBy('lead_id');
+
+                    return $byLead[$lead->id]['state'] === 'confirmed'
+                        && $byLead[$lead->id]['state_label'] === 'Confirmado'
+                        && $byLead[$lead->id]['state_since'] === $confirmedAt->toIso8601String()
+                        && $byLead[$planted->id]['state'] === 'pending';
+                }));
+    }
+
+    /**
+     * LF-100569 — as duas pontas da regra, as mesmas do envio: um «não»
+     * posterior noutro formulário não é uma retirada (PR #195), por isso a
+     * confirmação continua a valer; uma retirada carimba todas as linhas e
+     * ganha sempre.
+     */
+    public function test_only_a_withdrawal_ends_a_confirmed_consent(): void
+    {
+        $lead = $this->lead('cliente@example.test', null);
+        $this->consent('cliente@example.test', ['confirmed_at' => now()->subDays(10)]);
+        $this->consent('cliente@example.test', ['consented' => false, 'consented_at' => null]);
+
+        $this->assertTrue(MarketingConsent::hasActiveConsent('cliente@example.test'));
+        $this->assertSame('confirmed', $lead->marketingState());
+
+        $this->consent('cliente@example.test', ['consented_at' => now()]);
+        MarketingConsent::withdrawAll('cliente@example.test');
+
+        $this->assertFalse(MarketingConsent::hasActiveConsent('cliente@example.test'));
+        $this->assertSame('withdrawn', $lead->marketingState());
+        $this->assertSame('withdrawn', $lead->marketingStateUsing(MarketingConsent::decidingForEmails(['cliente@example.test'])));
+    }
+
+    /**
+     * LF-100569 — uma linha ligada à lead mas de OUTRO endereço (o 2.º titular
+     * do processo, ou o email antigo antes de a lead ser editada) não decide o
+     * estado do email da lead: a retirada desse email carimba só as suas
+     * linhas, e uma linha ativa de outra pessoa diria «Sim (confirmado)» a
+     * quem já não pode receber marketing.
+     */
+    public function test_a_linked_row_of_another_address_never_outranks_the_leads_own_withdrawal(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->lead('antigo@example.test', $consultant);
+        $this->consent('antigo@example.test', ['confirmed_at' => now()->subDays(10)] + $this->linkedTo($lead));
+        $lead->forceFill(['email' => 'novo@example.test'])->save();
+        $this->consent('novo@example.test', ['confirmed_at' => now()->subDay()] + $this->linkedTo($lead));
+        MarketingConsent::withdrawAll('novo@example.test');
+
+        $this->assertSame('withdrawn', $lead->marketingState());
+
+        foreach ([$consultant, $this->makeUser('CEO')] as $viewer) {
+            $this->actingAs($viewer)
+                ->get(route('leads.index', ['view' => 'list']))
+                ->assertInertia(fn (AssertableInertia $page) => $page
+                    ->where('leads', fn ($leads) => collect($leads)->firstWhere('id', $lead->id)['marketing_state'] === 'withdrawn'));
+        }
+
+        $this->actingAs($consultant)
+            ->get(route('leads.consents'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('consents.data.0.lead_id', $lead->id)
+                ->where('consents.data.0.state', 'withdrawn'));
     }
 
     public function test_marketing_filter_keeps_only_leads_in_that_state(): void

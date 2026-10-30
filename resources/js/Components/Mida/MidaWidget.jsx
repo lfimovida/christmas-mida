@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { router } from "@inertiajs/react";
 import { navigationUrl } from "./navigation.js";
+import { actionReferences, lastShownAnswerId } from "./confirmation.js";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress, FaHistory, FaPen, FaTrash } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
@@ -161,6 +162,8 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const [historyError, setHistoryError] = useState("");
     const historyLoadRef = useRef(0);
     const [messages, setMessages] = useState([]);
+    const messagesRef = useRef(messages);
+    messagesRef.current = messages;
     const [input, setInput] = useState("");
     const [loading, setLoading] = useState(false);
     // When on, Mida reads each reply aloud (Tier-1 browser TTS).
@@ -236,7 +239,12 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
 
     const send = useCallback(async (dictated) => {
         const text = (typeof dictated === "string" ? dictated : input).trim();
-        if (!text || loading || historyBusy) return;
+        if (!text || loading || historyBusy) {
+            // Um ditado recusado aqui não pode marcar o próximo texto escrito
+            // (ou o toque em «Confirmar») como voz.
+            lastInputVoiceRef.current = false;
+            return;
+        }
 
         // Uma pergunta nova cala a resposta anterior, em TODOS os níveis de voz.
         // Antes quem cancelava era o speak(), e no caminho streaming+Azure o speak()
@@ -250,6 +258,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // mesmo tique do clique, por isso não corre risco nenhum; tudo o que
         // vier DEPOIS de um `await` tem de a confirmar.
         const gen = turnGenRef.current;
+        // O servidor só aceita um «sim» para a resposta que ESTE separador
+        // mostrou, e nunca executa uma ação a partir de voz (MidaWriteGate).
+        // A marca de voz é DESTE turno: lida e limpa aqui, para que um ditado
+        // largado enquanto o turno carrega não mude a do turno em curso.
+        const turnVoice = lastInputVoiceRef.current;
+        lastInputVoiceRef.current = false;
+        const client = { shown_message_id: lastShownAnswerId(messagesRef.current), voice: turnVoice };
 
         setInput("");
         setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text }]);
@@ -260,18 +275,18 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
             // Criar a conversa é um ida-e-volta, e a troca de pessoa pode cair
             // lá dentro. Parar aqui poupa um pedido que só podia levar 403.
             if (gen !== turnGenRef.current) return;
-            const streamed = await sendStreaming(id, text, gen);
+            const streamed = await sendStreaming(id, text, gen, client);
             if (gen !== turnGenRef.current) return;
             if (!streamed) {
                 // No streaming endpoint on this deployment: fall back to the original request.
                 const res = await window.axios.post(
                     apiUrl(`/web-api/mida/conversations/${id}/messages`),
-                    { message: text }
+                    { message: text, ...client }
                 );
                 if (gen !== turnGenRef.current) return;   // mudou a pessoa: esta resposta não é para aqui
                 const assistant = res.data.message;
                 setMessages((m) => [...m, assistant]);
-                const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
+                const wantSpoken = speakRepliesRef.current || conversationRef.current || turnVoice;
                 if (wantSpoken && !String(assistant?.content ?? "").startsWith("⚠️")) {
                     voiceRef.current?.speak?.(assistant.content);
                 }
@@ -287,7 +302,6 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                 { id: `e-${Date.now()}`, role: "assistant", content: `⚠️ ${msg}` },
             ]);
         } finally {
-            lastInputVoiceRef.current = false;
             if (gen === turnGenRef.current) {
                 setLoading(false);
                 loadConversations();
@@ -300,7 +314,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
      * so the caller can fall back. Events: `tool` (progress), `delta` (text), `done`, `error` —
      * the contract the backend implements.
      */
-    const sendStreaming = useCallback(async (conversationId, text, gen) => {
+    const sendStreaming = useCallback(async (conversationId, text, gen, client) => {
         if (typeof window.fetch !== "function" || typeof TextDecoder === "undefined") return false;
         let response;
         const controller = new AbortController();
@@ -318,7 +332,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                         (document.cookie.match(/XSRF-TOKEN=([^;]+)/) || [])[1] || ""
                     ),
                 },
-                body: JSON.stringify({ message: text }),
+                body: JSON.stringify({ message: text, ...client }),
             });
         } catch {
             return gen !== turnGenRef.current;
@@ -340,7 +354,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         let full = "";
         let pending = "";          // not yet spoken
         let navigation = null;
-        const wantSpoken = speakRepliesRef.current || conversationRef.current || lastInputVoiceRef.current;
+        const wantSpoken = speakRepliesRef.current || conversationRef.current || Boolean(client?.voice);
 
         const handle = (evt, dataText) => {
             // Uma fatia que chega depois de a pessoa ter mudado não escreve
@@ -1092,8 +1106,22 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                             </div>
                         )}
 
-                        {messages.map((m) => (
-                            <MidaMessage key={m.id} role={m.role} content={m.content} />
+                        {messages.map((m, i) => (
+                            <Fragment key={m.id}>
+                                <MidaMessage role={m.role} content={m.content} />
+                                {/* Um toque confirma pela referência: é o caminho por voz e entre separadores. */}
+                                {i === messages.length - 1 && m.role === "assistant" && !loading && actionReferences(m.content).map((ref) => (
+                                    <div key={ref} className="flex justify-start">
+                                        <button
+                                            type="button"
+                                            onClick={() => send(`confirmo ${ref}`)}
+                                            className="text-xs font-medium rounded-full border border-neutral-300 bg-white px-3 py-1 hover:bg-neutral-50"
+                                        >
+                                            Confirmar {ref}
+                                        </button>
+                                    </div>
+                                ))}
+                            </Fragment>
                         ))}
 
                         {toolStatus && (

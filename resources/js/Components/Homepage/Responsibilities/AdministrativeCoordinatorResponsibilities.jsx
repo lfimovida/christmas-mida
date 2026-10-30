@@ -12,6 +12,7 @@ import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import ModulesCard from "../ResponsibilityCards/Modules";
 import { hasDocumentsManagementAccess } from "@/Utils/permissions";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
+import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 
 export default function AdministrativeCoordinatorResponsibilities({ user }) {
     const getAdministrationDashboardTile = () => (
@@ -33,6 +34,8 @@ export default function AdministrativeCoordinatorResponsibilities({ user }) {
             <ProcessManagementCard invertColors />
             <RealEstateProcessesCard invertColors />
             <StaffRegistrationsCard invertColors />
+            {/* LF-100195 — guarda-se sozinho (routeAccess.organograma). */}
+            <OrganizationalChartCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             {hasDocumentsManagementAccess(user) && <DocumentsManagementCard invertColors />}

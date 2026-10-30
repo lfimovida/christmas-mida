@@ -70,6 +70,9 @@ class HouseController extends Controller
         return Inertia::render('Admin/Houses/Index', [
             'houses' => $houses,
             'agents' => $agents,
+            // LF-100576: the page shows «Aprovar»/«Rejeitar» and «Pendentes»
+            // to whoever the HousePolicy lets manage, instead of its own lists.
+            'canManageHouses' => \App\Policies\HousePolicy::isManager(Auth::user()),
         ]);
     }
 
@@ -280,6 +283,7 @@ class HouseController extends Controller
                 'rejection_reason' => $house->rejection_reason ?? null,
             ],
             'agents' => $agents,
+            'canManageHouses' => \App\Policies\HousePolicy::isManager(Auth::user()), // LF-100576
         ]);
     }
 
@@ -497,7 +501,19 @@ class HouseController extends Controller
             // alteração pendente anterior.
             $pendingChanges = $house->pending_changes ?: [];
             foreach ($houseData as $key => $value) {
-                if ($house->$key != $value) {
+                // LF-100576: the request arrives trimmed (TrimStrings) and the
+                // browser posts textareas with "\r\n"; the stored text may not
+                // match (reject() joins notes with "\n\n", and rows rejected
+                // before this change start with it). A difference only in
+                // line-break style or leading/trailing whitespace is no change.
+                $stored = $house->$key;
+                if (is_string($stored) && is_string($value)) {
+                    $normalise = fn (string $text) => trim(str_replace(["\r\n", "\r"], "\n", $text));
+                    if ($normalise($stored) === $normalise($value)) {
+                        continue;
+                    }
+                }
+                if ($stored != $value) {
                     $pendingChanges[$key] = [
                         'old' => $house->$key,
                         'new' => $value
@@ -753,19 +769,25 @@ class HouseController extends Controller
             'rejection_reason' => 'nullable|string|max:500',
         ]);
 
+        // LF-100576: the blank-line separator only goes between existing notes
+        // and the rejection; on empty notes it made the text start with "\n\n".
+        $notes = trim((string) $house->private_notes);
+        $rejectionNote = ($notes === '' ? '' : $notes . "\n\n")
+            . 'Rejeitado: ' . ($validated['rejection_reason'] ?? 'Sem razão especificada');
+
         // If there are pending changes, clear them and keep house approved
         if ($house->hasPendingChanges()) {
             $house->update([
                 'pending_changes' => null,
                 'status' => 'approved',
-                'private_notes' => ($house->private_notes ?? '') . "\n\nRejeitado: " . ($validated['rejection_reason'] ?? 'Sem razão especificada')
+                'private_notes' => $rejectionNote,
             ]);
         } else {
             // Reject new house
             $house->update([
                 'status' => 'rejected',
                 'is_active' => false,
-                'private_notes' => ($house->private_notes ?? '') . "\n\nRejeitado: " . ($validated['rejection_reason'] ?? 'Sem razão especificada')
+                'private_notes' => $rejectionNote,
             ]);
         }
 

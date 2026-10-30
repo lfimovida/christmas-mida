@@ -48,14 +48,14 @@ class AcademyController extends Controller
         // Get last consultor formation
         $lastConsultorFormation = AcademyClass::where('tipo', 'consultor')
             ->where('status', 'completed')
-            ->withCount('enrollments')
+            ->withCount(['enrollments' => fn ($q) => $q->active()])
             ->orderBy('end_date', 'desc')
             ->first();
 
         // Get last director formation
         $lastDirectorFormation = AcademyClass::whereIn('tipo', ['diretor_equipa', 'diretor_distrito'])
             ->where('status', 'completed')
-            ->withCount('enrollments')
+            ->withCount(['enrollments' => fn ($q) => $q->active()])
             ->orderBy('end_date', 'desc')
             ->first();
 
@@ -66,7 +66,7 @@ class AcademyController extends Controller
         // LF-100412 — do formador só o nome (o painel não mostra mais nada).
         $activeFormations = AcademyClass::whereIn('status', ['scheduled', 'in_progress'])
             ->with(['trainer.user:id,name'])
-            ->withCount('enrollments')
+            ->withCount(['enrollments' => fn ($q) => $q->active()])
             ->orderBy('start_date')
             ->limit(5)
             ->get()
@@ -151,7 +151,7 @@ class AcademyController extends Controller
             'my_classes_count' => count($trainerClassIds),
             'my_classes_active' => AcademyClass::forTrainer($trainer->id, includeGlobal: true)
                 ->where('status', 'in_progress')->count(),
-            'my_trainees_count' => \App\Models\AcademyClassEnrollment::whereIn('class_id', $allClassIds)->distinct('trainee_id')->count('trainee_id'),
+            'my_trainees_count' => \App\Models\AcademyClassEnrollment::active()->whereIn('class_id', $allClassIds)->distinct('trainee_id')->count('trainee_id'),
             'my_quizzes_count' => \App\Models\AcademyQuiz::where(function ($query) use ($trainer) {
                 $query->where('formador_id', $trainer->id)
                       ->orWhereNull('formador_id'); // Global quizzes
@@ -162,7 +162,7 @@ class AcademyController extends Controller
         $myClasses = AcademyClass::forTrainer($trainer->id, includeGlobal: true)
             ->whereIn('status', ['scheduled', 'in_progress'])
             ->with(['trainer.user:id,name'])
-            ->withCount('enrollments')
+            ->withCount(['enrollments' => fn ($q) => $q->active()])
             ->orderBy('start_date')
             ->limit(5)
             ->get()

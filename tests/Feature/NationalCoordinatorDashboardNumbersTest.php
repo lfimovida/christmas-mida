@@ -937,6 +937,10 @@ class NationalCoordinatorDashboardNumbersTest extends TestCase
 
         // Live-vs-guarded discriminator: the same call by a role that may.
         $this->c2->forceFill(['supervisor_id' => $this->de->id])->save();
+        // LF-100264: reatribuir é EDITAR — a proposta tem de ser da equipa do
+        // DE (antes a PATCH aceitava qualquer proposta), por isso o autor
+        // também passa para baixo dele.
+        $this->c1->forceFill(['supervisor_id' => $this->de->id])->save();
 
         $this->actingAs($this->de)
             ->patch(route('proposals.update-assignment', ['id' => $proposal->id]), ['assigned_id' => $this->c2->id]);

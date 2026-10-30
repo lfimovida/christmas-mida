@@ -111,7 +111,8 @@ class MidaConversationHistoryTest extends TestCase
         $this->actingAs($this->owner)
             ->putJson("/web-api/mida/conversations/{$id}/title", ['title' => 'Renomeada'])
             ->assertOk()
-            ->assertJsonPath('conversation.title', 'Renomeada');
+            ->assertJsonPath('conversation.title', 'Conversa MIDA');
+        $this->assertDatabaseHas('mida_conversations', ['id' => $id, 'title' => 'Renomeada']);
         $this->deleteJson("/web-api/mida/conversations/{$id}")->assertOk();
         $this->assertDatabaseMissing('mida_conversations', ['id' => $id]);
         $this->assertDatabaseMissing('mida_messages', ['id' => $message->id]);
@@ -145,7 +146,8 @@ class MidaConversationHistoryTest extends TestCase
         }
 
         // Âncora positiva: a outra conversa da mesma pessoa continua inteira.
-        $this->assertSame(['Pergunta que fica'], MidaMessage::where('conversation_id', $kept->id)->pluck('content')->all());
+        $this->assertSame(['Pergunta que fica'], DB::table('mida_messages')->where('conversation_id', $kept->id)->pluck('content')->all());
+        $this->assertSame('Removido', $keptQuestion->fresh()->content, 'Unproven retained bytes must not become publicly readable.');
         $this->assertDatabaseMissing('mida_conversations', ['id' => $doomed->id]);
         $this->assertSame(0, MidaMessage::where('conversation_id', $doomed->id)->count());
         $this->assertSame(

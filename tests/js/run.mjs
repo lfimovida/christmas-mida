@@ -61,6 +61,9 @@ const HELPERS = new Set([
     // (a forma «contentor `min-h-screen` com a acção no fundo»). É material do
     // teste, não um teste: quem a corre é o avisoCookiesReservaEspaco.
     'fixtures/cookieNoticePage.jsx',
+    // LF-100571 — a página de fixture do whatsappNotificationAnchor (a
+    // notificação de WhatsApp abre a âncora da conversa). Material do teste.
+    'fixtures/whatsappNotificationPage.jsx',
     // LF-100361 — stubs que o homepageRoleCards troca pelo layout e pelo botão
     // de responsabilidade (opção replaceModules do renderPage). Material do
     // teste, não testes.
@@ -75,6 +78,7 @@ const HELPERS = new Set([
     // LF-100369 (merge com o main de 19/10) — as violações da paleta em código
     // do main posterior a 07/10, que o designTokensGuard desconta.
     'fixtures/designTokensGuard.main-baseline.json',
+    'fixtures/simulatorRatesNotificationPage.jsx',
     // LF-100327 — a página real das notificações com o aviso por cima, e o
     // stub do Inertia para páginas montadas no browser; quem as corre é o
     // sininhoAvisoCookies.
@@ -86,6 +90,9 @@ const HELPERS = new Set([
     // LF-100369 B4 — um modal migrado real, montado no browser; quem a corre é
     // o modalA11y.
     'fixtures/modalA11yPage.jsx',
+    // LF-1409 — a página do aviso das taxas do simulador, montada pelo
+    // simulatorRatesNotificationClick; material do teste, não um teste.
+    'fixtures/simulatorRatesNotificationPage.jsx',
 ]);
 
 const SUFFIX = '.test.mjs';

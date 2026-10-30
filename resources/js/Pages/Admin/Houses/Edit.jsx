@@ -14,7 +14,7 @@ import { maybeCompressImage, maybeCompressImages } from "@/lib/compressImage";
 import { hasHousingManagementAccess } from "@/Utils/permissions";
 import { Button } from "@/Components/ui/button";
 
-export default function HousesEdit({ auth, house, agents }) {
+export default function HousesEdit({ auth, house, agents, canManageHouses }) {
     const { errors: pageErrors } = usePage().props;
     const { data, setData, put, processing, errors: formErrors, delete: deleteMethod } = useForm({
         title: house.title || "",
@@ -65,11 +65,8 @@ export default function HousesEdit({ auth, house, agents }) {
     const [documentFiles, setDocumentFiles] = useState([]);
     const [showRejectModal, setShowRejectModal] = useState(false);
 
-    // Check if user can approve/reject (only MarketingDirector and RealEstateManager)
-    const canApproveReject = auth.user?.roles?.some(role => {
-        const roleName = typeof role === 'string' ? role : role?.name;
-        return ['MarketingDirector', 'RealEstateManager', 'OperationsDirector'].includes(roleName);
-    });
+    // LF-100576: the server's HousePolicy decides who approves and rejects.
+    const canApproveReject = canManageHouses === true;
 
     // LF-100348: o servidor ignora o «Propriedade Ativa» de um agente numa casa
     // ainda não aprovada (pôr no ar é a aprovação, e é da gestão).
@@ -693,7 +690,7 @@ export default function HousesEdit({ auth, house, agents }) {
                                         </ul>
                                     </div>
                                 )}
-                                {/* Approve/Reject buttons for MarketingDirector and RealEstateManager */}
+                                {/* Approve/reject: whoever HousePolicy lets manage (LF-100576) */}
                                 {canApproveReject && (house.status === 'pending' || house.status === 'pending_changes') && (
                                     <div className="mt-4 pt-4 border-t border-neutral-100">
                                         <p className="text-sm font-semibold text-neutral-800 mb-3">Ações:</p>

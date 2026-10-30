@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Support\OrganogramaAccess;
 use App\Support\VisibilityScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -27,10 +28,19 @@ class OrganogramaController extends Controller
 
     public function index()
     {
+        // LF-100195 — só os papéis que gerem a equipa leem o organograma. A
+        // lista é a de OrganogramaAccess, a mesma que desenha o cartão
+        // (routeAccess.organograma) e o mapa da Mida. 404, como as outras
+        // páginas que um papel não tem (ProcessManagementController).
+        abort_unless(OrganogramaAccess::allows(Auth::user()), 404);
+
         // LF-100309 / LF-100323 — o DE, o DDJ, o Consultor e o Formando (por
         // omissão) só veem a própria estrutura e o superior direto. Decidido
         // pela definição de backoffice, não aqui.
-        $ownStructure = VisibilityScope::restrictsToOwnStructure(Auth::user());
+        // LF-100195 (revisão): só um papel que lê o organograma alarga o
+        // âmbito — um Consultor que também seja Super Gestor de Crédito não
+        // passa a ver a rede (o mesmo cuidado dos candidatos, revisão #384).
+        $ownStructure = VisibilityScope::restrictsToOwnStructure(Auth::user(), OrganogramaAccess::roles());
 
         $data = $ownStructure
             ? $this->buildOwnStructureTree(Auth::user())
@@ -69,7 +79,7 @@ class OrganogramaController extends Controller
         // puxar para baixo de si um DE de outra estrutura por um PATCH à mão e
         // desfazer a restrição que o limita — esconder o nó não é recusar.
         $viewer = Auth::user();
-        if (VisibilityScope::restrictsToOwnStructure($viewer)) {
+        if (VisibilityScope::restrictsToOwnStructure($viewer, OrganogramaAccess::roles())) {
             $allowed = $this->collectDescendantIds($viewer->id);
             $allowed[] = $viewer->id;
 

@@ -1116,8 +1116,15 @@ class FineExtractionService
         $maxPages = max(1, (int) config('services.fine.vision_max_pages', 30));
         $scaleTo = max(256, (int) config('services.fine.vision_scale_to', 1024));
 
-        $dir = sys_get_temp_dir() . '/fine_vision_' . bin2hex(random_bytes(8));
-        if (! mkdir($dir, 0700)) {
+        // #691 F5: the shared OCR temp dir, which the hourly sweep can reach.
+        // No usable shared temp dir: the page images are not written anywhere.
+        try {
+            $base = FineOcr::tmpDir();
+        } catch (RuntimeException) {
+            throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
+        }
+        $dir = $base . '/fine_vision_' . bin2hex(random_bytes(8));
+        if (! @mkdir($dir, 0700)) {
             throw new RuntimeException(self::UNREADABLE_PDF_MESSAGE);
         }
 

@@ -69,6 +69,7 @@ final class RouteCapabilities
         'admin.general-settings.*' => 'admin.definicoes_gerais',
         'admin.commission-settings.*' => 'admin.definicoes_comissoes',
         'admin.credit-simulator-settings.*' => 'admin.simulador_credito',
+        'admin.mida.sources.*' => 'admin.mida_fontes',
         'admin.required-documents.*' => 'admin.documentos_exigidos',
         'documents.manage' => 'admin.documentos',
         'documents.store' => 'admin.documentos',

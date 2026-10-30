@@ -4,11 +4,14 @@ namespace Tests\Feature\Mida;
 
 use App\Models\User;
 use App\Services\Mida\MidaNavigation;
+use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\Fixtures\MidaEvalGrader;
 use Tests\TestCase;
 
 class MidaRoleNavigationTest extends TestCase
 {
+    use RefreshDatabase;
+
     /**
      * The shared eval fixture on purpose: it answers getRoleNames() only, so a
      * guard that reaches for hasRole()/hasAnyRole() (the roles table) shows up
@@ -39,13 +42,14 @@ class MidaRoleNavigationTest extends TestCase
 
     /**
      * LF-100512 — «Reuniões da Mida»: a Mida só oferece o painel a quem o menu
-     * o oferece (MidaMeetingAccess; por omissão só o CEO — nem o SuperAdmin).
+     * o oferece (MidaMeetingAccess; por omissão CEO e SuperAdmin).
      * O alargamento pela definição está em MidaMeetingsTest.
      */
     public function test_mida_meetings_follow_the_access_setting(): void
     {
         $this->assertSame('/mida/reunioes', $this->url('mida_meetings', $this->user('CEO')));
-        foreach (['SuperAdmin', 'Consultant', 'CreditManager', 'MarketingDirector'] as $role) {
+        $this->assertSame('/mida/reunioes', $this->url('mida_meetings', $this->user('SuperAdmin')));
+        foreach (['Consultant', 'CreditManager', 'MarketingDirector'] as $role) {
             $this->assertNull($this->url('mida_meetings', $this->user($role)), $role);
         }
         $this->assertSame(['destination' => 'mida_meetings'],
