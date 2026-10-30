@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\Role;
 use App\Support\Capabilities\CapabilityCatalogue;
+use App\Support\MarketingStudioAccess;
 use App\Support\MidaAccess;
 use App\Support\MidaMeetingAccess;
 use App\Support\ProcessEmailAccess;
@@ -192,6 +193,10 @@ class CapabilitiesSeeder extends Seeder
         'mida.modo_deus' => ['CEO', 'SuperAdmin'],
         'mida.reunioes' => ['CEO', 'SuperAdmin'],
         'mida.reunioes_financeiro' => ['CEO', 'SuperAdmin'],
+
+        // = MarketingStudioAccess::DEFAULT_ROLES (LF-1558); run() grava a
+        // definição `marketing_studio_roles` quando existe.
+        'marketing.estudio' => ['CEO', 'SuperAdmin', 'MarketingDirector'],
     ];
 
     /**
@@ -248,6 +253,7 @@ class CapabilitiesSeeder extends Seeder
         $grants['mida.usar'] = MidaAccess::visibleRoles();
         $grants['mida.reunioes'] = MidaMeetingAccess::roles();
         $grants['email_processos.usar'] = ProcessEmailAccess::visibleRoles();
+        $grants['marketing.estudio'] = MarketingStudioAccess::roles();
 
         $visibility = VisibilityScope::settings();
 

@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\GeneralSetting;
 use App\Models\Role;
+use App\Support\MarketingStudioAccess;
 use App\Support\MidaMeetingAccess;
 use App\Support\ProcessEmailAccess;
 use App\Support\VisibilityScope;
@@ -70,6 +71,14 @@ class GeneralSettingsController extends Controller
             'midaMeetingsAccess' => [
                 'current' => MidaMeetingAccess::roles(),
             ],
+            // LF-1558 — Marketing → Estúdio: quem vê, quotas e teto de custo.
+            'marketingStudio' => [
+                'enabled' => MarketingStudioAccess::enabled(),
+                'roles' => MarketingStudioAccess::roles(),
+                'monthly_quota' => MarketingStudioAccess::baseQuota(),
+                'role_quotas' => (object) MarketingStudioAccess::roleQuotas(),
+                'monthly_budget_eur' => MarketingStudioAccess::monthlyBudgetEur(),
+            ],
             'visibilityScope' => [
                 'roles' => collect(VisibilityScope::ROLES)
                     ->map(fn ($label, $name) => ['name' => $name, 'label' => $label])
@@ -115,6 +124,13 @@ class GeneralSettingsController extends Controller
             // LF-100512 — quem abre «Reuniões da Mida».
             'mida_meetings_access_roles' => 'nullable|array',
             'mida_meetings_access_roles.*' => 'string|max:120',
+            // LF-1558 — Marketing → Estúdio.
+            'marketing_studio_roles' => 'nullable|array',
+            'marketing_studio_roles.*' => 'string|max:120',
+            'marketing_studio_monthly_quota' => 'nullable|integer|min:0|max:10000',
+            'marketing_studio_role_quotas' => 'nullable|array',
+            'marketing_studio_role_quotas.*' => 'nullable|integer|min:0|max:10000',
+            'marketing_studio_monthly_budget_eur' => 'nullable|numeric|min:0|max:100000',
             // LF-100309 — papel => propria_estrutura | rede_inteira.
             'visibility_scope' => 'nullable|array',
             'visibility_scope.*' => ['string', Rule::in(array_keys(VisibilityScope::VALUES))],
@@ -216,6 +232,41 @@ class GeneralSettingsController extends Controller
             GeneralSetting::updateOrCreate(
                 ['key' => \App\Support\MidaMeetingAccess::SETTING_KEY],
                 ['value' => json_encode($meetingRoles), 'type' => 'json']
+            );
+        }
+
+        // LF-1558 — Marketing → Estúdio. Cada chave só é gravada quando o pedido
+        // a traz (um formulário anterior a esta secção não mexe em nada); os
+        // cargos, como nas outras listas, só os que existem — lista vazia =
+        // ninguém. Uma quota por cargo vazia (null) tira a exceção desse cargo.
+        if ($request->exists('marketing_studio_roles')) {
+            GeneralSetting::updateOrCreate(
+                ['key' => MarketingStudioAccess::ROLES_KEY],
+                ['value' => json_encode(array_values(array_intersect((array) ($validated['marketing_studio_roles'] ?? []), $known))), 'type' => 'json']
+            );
+        }
+        if ($request->exists('marketing_studio_monthly_quota') && isset($validated['marketing_studio_monthly_quota'])) {
+            GeneralSetting::updateOrCreate(
+                ['key' => MarketingStudioAccess::QUOTA_KEY],
+                ['value' => (string) (int) $validated['marketing_studio_monthly_quota'], 'type' => 'integer']
+            );
+        }
+        if ($request->exists('marketing_studio_role_quotas')) {
+            $roleQuotas = [];
+            foreach ((array) ($validated['marketing_studio_role_quotas'] ?? []) as $role => $quota) {
+                if (in_array($role, $known, true) && $quota !== null) {
+                    $roleQuotas[$role] = (int) $quota;
+                }
+            }
+            GeneralSetting::updateOrCreate(
+                ['key' => MarketingStudioAccess::ROLE_QUOTAS_KEY],
+                ['value' => json_encode((object) $roleQuotas), 'type' => 'json']
+            );
+        }
+        if ($request->exists('marketing_studio_monthly_budget_eur') && isset($validated['marketing_studio_monthly_budget_eur'])) {
+            GeneralSetting::updateOrCreate(
+                ['key' => MarketingStudioAccess::BUDGET_KEY],
+                ['value' => (string) round((float) $validated['marketing_studio_monthly_budget_eur'], 2), 'type' => 'string']
             );
         }
 

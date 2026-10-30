@@ -131,6 +131,8 @@ class CapabilityParityTest extends TestCase
         // formando = academia.formando; a do convertido não é de papel e os
         // utilizadores deste teste não têm contrato.
         'myContract' => 'academia.formando',
+        // LF-1558 — Marketing → Estúdio (Configurações Gerais).
+        'marketingStudio' => 'marketing.estudio',
     ];
 
     /** permissions.js => capacidade (isCEO é identidade do papel, não capacidade). */
@@ -165,7 +167,7 @@ class CapabilityParityTest extends TestCase
 
         // As guardas que dependem de uma flag de instalação respondem pelo
         // papel quando a flag está ligada.
-        config(['process_email.enabled' => true, 'services.mida.enabled' => true]);
+        config(['process_email.enabled' => true, 'services.mida.enabled' => true, 'services.marketing_studio.enabled' => true]);
 
         foreach ($this->roleNames() as $role) {
             $user = User::factory()->create();
@@ -217,6 +219,7 @@ class CapabilityParityTest extends TestCase
         $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], CapabilitiesSeeder::GRANTS['mida.reunioes_financeiro']);
         $this->assertEqualsCanonicalizing(['CEO', 'SuperAdmin'], MidaMeetingAccess::roles());
         $this->assertEqualsCanonicalizing(ProcessEmailAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['email_processos.usar']);
+        $this->assertEqualsCanonicalizing(\App\Support\MarketingStudioAccess::DEFAULT_ROLES, CapabilitiesSeeder::GRANTS['marketing.estudio']);
         GeneralSetting::updateOrCreate(['key' => MidaMeetingAccess::SETTING_KEY], ['value' => json_encode(['Consultant']), 'type' => 'json']);
         $this->assertSame(['Consultant'], MidaMeetingAccess::roles());
 
@@ -788,6 +791,7 @@ class CapabilityParityTest extends TestCase
             'mida.usar' => fn (User $u) => MidaAccess::allowsUser($u),
             'mida.modo_deus' => $any(MidaAccess::GOD_MODE_ROLES),
             'mida.reunioes' => fn (User $u) => app(MidaMeetingPolicy::class)->viewAny($u)->allowed(),
+            'marketing.estudio' => fn (User $u) => \App\Support\MarketingStudioAccess::allows($u),
             'mida.reunioes_financeiro' => fn (User $u) => app(MidaMeetingFinancePolicy::class)->viewAny($u)->allowed(),
         ];
     }

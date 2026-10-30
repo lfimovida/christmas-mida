@@ -79,6 +79,13 @@ class AppServiceProvider extends ServiceProvider
             fn () => \App\Services\Mida\MidaProviderFactory::forFeature(\App\Services\Mida\MidaProviderFactory::AZURE_ONLY)
         );
 
+        // LF-1558 — o Estúdio de Marketing desenha pelo Azure OpenAI; os testes
+        // ligam um falso a este contrato.
+        $this->app->bind(
+            \App\Services\MarketingStudio\Contracts\ImageGenerator::class,
+            \App\Services\MarketingStudio\AzureOpenAIImageGenerator::class
+        );
+
         // Ticket decisions require JSON, with no fallback request or automatic retry.
         $this->app->bind(\App\Services\Tickets\MidaTicketSuggestionService::class, function ($app) {
             $provider = $app->make(\App\Services\Mida\Contracts\MidaProvider::class);
@@ -429,6 +436,8 @@ class AppServiceProvider extends ServiceProvider
             // da Mida num ticket: os 6/minuto que tinham como `throttle:6,1`.
             'citizen-card-extract' => 6,
             'tickets-mida-suggest' => 6,
+            // LF-1558 — pedir imagens ao Estúdio de Marketing (gerar e repetir).
+            'marketing-studio-generate' => 6,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));

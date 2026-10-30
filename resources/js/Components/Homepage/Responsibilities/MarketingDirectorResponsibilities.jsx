@@ -18,6 +18,7 @@ import RealEstateSettingsCard from "../ResponsibilityCards/RealEstateSettings";
 import RealEstateAnalyticsCard from "../ResponsibilityCards/RealEstateAnalytics";
 import { hasNewsManagementAccess } from "@/Utils/permissions";
 import SimulateCard from "../ResponsibilityCards/Simulate";
+import MarketingStudioCard from "../ResponsibilityCards/MarketingStudio";
 
 export default function MarketingDirectorResponsibilities({ user }) {
     return (
@@ -40,6 +41,7 @@ export default function MarketingDirectorResponsibilities({ user }) {
             <RealEstateSettingsCard invertColors />
             <RealEstateAnalyticsCard invertColors />
             <SimulateCard invertColors />
+            <MarketingStudioCard invertColors />
         </ResponsibilityContainer>
     );
 }
