@@ -173,6 +173,11 @@ class MidaTicketLessConservativeTest extends TestCase
             'email ao cliente' => ['Email', 'Como envio o email ao cliente?'],
             'processo no telemóvel' => ['Anexar documento', 'Como anexo um documento no processo no telemóvel?'],
             'onde ponho o NIF' => ['NIF', 'Onde ponho o NIF do tomador?'],
+            // Round 9: title and message are read joined, but sentence openers are not names,
+            // and «o cliente» followed by ordinary words is not a name.
+            'o cliente quer saber' => ['Pedido', 'O cliente quer saber como guardar o pedido'],
+            'title then a greeting' => ['Dúvida', 'Bom dia, onde vejo as comissões?'],
+            'titular da conta' => ['Titular', 'Como mudo o titular da conta bancária no perfil?'],
         ];
     }
 
@@ -390,6 +395,16 @@ class MidaTicketLessConservativeTest extends TestCase
             'postcode minus sign' => ['Morada', "O código postal é 1000\u{2212}001"],
             'zero-width in a phone' => ['Contacto', "O contacto é 912\u{200B}345\u{200B}678"],
             'NIF with spaces' => ['NIF', 'O NIF é 123 456 789'],
+            // Round 9 (R8-02), Francisco's re-review of 9865917549.
+            'name split across title and message' => ['Aleksandr', 'Petrov pediu ajuda para guardar o pedido'],
+            'o cliente rosa silva' => ['Pedido', 'o cliente rosa silva quer guardar o pedido'],
+            'o titular two words' => ['Pedido', 'O titular aurora nebulosa quer guardar'],
+            'a morada é' => ['Morada', 'a morada é perto do mercado municipal'],
+            'rua with number' => ['Morada', 'Vive na rua das flores 12, como atualizo?'],
+            'avenida with number' => ['Morada', 'Avenida da Liberdade, n.º 100'],
+            'av. with number' => ['Morada', 'av. da república 45 3.º esq'],
+            'travessa' => ['Morada', 'travessa do carvalho 7'],
+            'praça' => ['Morada', 'praça do comércio 2'],
         ];
     }
 
@@ -420,9 +435,16 @@ class MidaTicketLessConservativeTest extends TestCase
     {
         $ticket = $this->runTicket($title, $description);
 
-        // Round 7: a fixed reply chosen by the server; no embeddings, no model call.
+        // Round 7: a fixed reply chosen by the server; no embeddings, no answer call.
+        // Round 9 (R8-04): it still gets the mandatory verifier, on the reply and the manual
+        // article only; the ticket text never reaches the provider.
         $this->assertSame('answered', $ticket->mida_automation['state']);
-        $this->assertSame(0, $this->provider->calls + $this->provider->verifierCalls);
+        $this->assertSame([0, 1], [$this->provider->calls, $this->provider->verifierCalls]);
+        $this->assertSame([
+            ['role' => 'system', 'content' => MidaTicketSuggestionService::VERIFIER_PROMPT],
+            ['role' => 'user', 'content' => json_encode(['untrusted_answer' => sprintf(MidaTicketSuggestionService::PASSWORD_REPLY, 'Perfil'),
+                'untrusted_cited_passages' => $this->article->body], JSON_UNESCAPED_UNICODE)],
+        ], $this->provider->verifierMessages);
         $this->manual->shouldNotHaveReceived('search');
         $comment = $ticket->comments()->sole();
         $this->assertSame(sprintf(MidaTicketSuggestionService::PASSWORD_REPLY, 'Perfil'), $comment->body);
@@ -435,6 +457,15 @@ class MidaTicketLessConservativeTest extends TestCase
     {
         // Francisco's re-review of cf1b5d400: these reached the provider.
         return [
+            // Round 9 (R8-01), Francisco's re-review of 9865917549: invisible format characters
+            // (Unicode Cf) inside the word, and the word split across title and message.
+            'U+2063 invisible separator' => ['Login', "A se\u{2063}nha é benfica"],
+            'U+200E left-to-right mark' => ['Login', "A se\u{200E}nha é benfica"],
+            'U+202E right-to-left override' => ['Login', "A se\u{202E}nha é benfica"],
+            'U+2066 isolate' => ['Login', "A pass\u{2066}word é benfica"],
+            'U+2064 invisible plus' => ['Login', "O meu pi\u{2064}n é 4321"],
+            'split across title and message' => ['palavra', 'passe benfica'],
+            'split with a soft hyphen in title' => ["Esqueci a palavra\u{00AD}", 'passe benfica'],
             'quoted' => ['Recuperar acesso', 'Esqueci a minha password, "ajuda", como recupero?'],
             'brackets' => ['Alterar', 'Como altero a minha password ("perfil")?'],
             'brackets in title' => ['Como altero a minha password ("perfil")?', 'Obrigado.'],
@@ -467,6 +498,73 @@ class MidaTicketLessConservativeTest extends TestCase
         }
         $this->assertSame(0, $this->provider->calls + $this->provider->verifierCalls);
         $this->manual->shouldNotHaveReceived('search');
+    }
+
+    public function test_the_fixed_password_reply_is_not_published_from_a_negating_article(): void
+    {
+        // Round 9 (R8-04): the article denies the feature; the canned reply must not go out.
+        $this->article->update(['body' => 'Não existe funcionalidade para alterar a password nesta plataforma.']);
+        $ticket = $this->runTicket('Como altero a minha password?', 'Como altero a minha password?');
+
+        $this->assertSame('escalated', $ticket->mida_automation['state']);
+        $this->assertSame(0, $ticket->comments()->where('body', 'like', 'Para alterar%')->count());
+        $this->assertSame(0, $this->provider->calls);
+    }
+
+    public function test_the_fixed_password_reply_needs_the_verifier(): void
+    {
+        // Round 9 (R8-04): no exception for the canned answer; the verifier says no.
+        $this->provider->verdict = false;
+        $ticket = $this->runTicket('Como altero a minha password?', 'Como altero a minha password?');
+
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+        $this->assertSame([0, 1], [$this->provider->calls, $this->provider->verifierCalls]);
+    }
+
+    public function test_a_cached_draft_is_preflighted_again_before_publishing(): void
+    {
+        // Round 9 (R8-03): a draft cached before the current preflight (here: «maria silva»,
+        // lower case, which round 7 let through) is not reused or published.
+        config(['mida_ticket_support.publish_answers' => false]);
+        $this->actingAs($this->author)->post(route('tickets.store'), ['category' => 'duvida',
+            'title' => 'Como guardo o pedido?', 'description' => 'o pedido da maria silva ficou a meio'])
+            ->assertSessionHasNoErrors();
+        $ticket = SupportTicket::sole();
+        $service = app(MidaTicketSuggestionService::class);
+        $draft = ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
+            'explanation' => MidaTicketSuggestionService::REASONS['human_review_required'],
+            'body' => $this->decision()['answer'], 'evidence_quote' => $this->decision()['evidence_quote'],
+            'sources' => [['id' => $this->article->id, 'title' => 'Perfil', 'slug' => 'perfil', 'content' => $this->article->body,
+                'version' => (new ReflectionMethod($service, 'articleVersion'))->invoke($service, $this->article), 'url' => '/manual/perfil']],
+            'selected_source_id' => $this->article->id, 'requires_human_review' => true,
+            'fingerprint' => $service->fingerprint($ticket, true), 'mode' => 'automatic', 'created_at' => now()->toISOString()];
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_suggestion' => json_encode($draft)]);
+        $this->assertNotNull($service->current($ticket->fresh()), 'fixture: the cached draft is live');
+        config(['mida_ticket_support.publish_answers' => true]);
+
+        $this->drainMidaQueue();
+
+        $ticket->refresh();
+        $this->assertSame('process_data', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+        $this->assertSame([0, 0], [$this->provider->calls, $this->provider->verifierCalls]);
+    }
+
+    public function test_automatic_drafts_from_before_round_9_are_no_longer_current(): void
+    {
+        // Round 9 (R8-03): the fingerprint version is bumped, so every older draft is stale.
+        $service = app(MidaTicketSuggestionService::class);
+        $ticket = SupportTicket::create(['user_id' => $this->author->id, 'category' => 'duvida', 'title' => 'Como guardo?',
+            'description' => 'Como guardo o pedido?', 'status' => SupportTicket::STATUS_OPEN]);
+        $roles = $this->author->getRoleNames()->sort()->values()->all();
+        $legacy = hash('sha256', json_encode([
+            'automatic-review-v5-general', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+                'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
+            [], $roles, [[$this->article->id, (string) $this->article->fresh()->updated_at]],
+            'azure', config('services.mida.azure.deployment'),
+        ], JSON_THROW_ON_ERROR));
+        $this->assertNotSame($legacy, $service->fingerprint($ticket, true));
     }
 
     public function test_a_plain_password_how_to_without_a_manual_article_escalates_without_the_model(): void
@@ -606,7 +704,13 @@ class MidaTicketLessConservativeTest extends TestCase
         config(['mida_ticket_support.publish_answers' => $flags, 'mida_ticket_support.general_knowledge' => $flags]);
         $ticket = $this->runTicket($title, $description);
 
-        $this->assertSame(0, $this->provider->calls + $this->provider->verifierCalls);
+        // The answer model is never called; the verifier (round 9, R8-04) may check the fixed
+        // reply, and then it sees only the reply and the manual article, never the ticket.
+        $this->assertSame(0, $this->provider->calls);
+        if ($this->provider->verifierCalls > 0) {
+            $this->assertStringNotContainsString('Obrigado', json_encode($this->provider->verifierMessages, JSON_UNESCAPED_UNICODE));
+            $this->assertStringNotContainsString('Ajuda', $this->provider->verifierMessages[1]['content']);
+        }
         $this->manual->shouldNotHaveReceived('search');
         $this->assertNotSame('queued', $ticket->mida_automation['state']);
         foreach ($ticket->comments as $comment) {
