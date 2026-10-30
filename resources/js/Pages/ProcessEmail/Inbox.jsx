@@ -5,6 +5,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { handleToast, toastFlash } from "@/Components/toast";
 import ReconnectBanner from "@/Components/ProcessEmail/ReconnectBanner";
 import AiSummary from "@/Components/ProcessEmail/AiSummary";
+import Checkbox from "@/Components/Checkbox";
 import { emailSummaryPeriodError } from "@/lib/emailAiSummary";
 import { parseRecipients, invalidRecipients, splitQuoted } from "@/lib/processEmail";
 import { FOLDERS, composeBody, composeDefaults, composeSubject, updatedAgo } from "@/lib/mailbox";
@@ -617,7 +618,7 @@ export function MailboxSummary({ period: currentPeriod, userId = null, notice = 
                 <AiSummary userId={userId} payload={{ type: "period", scope, from: iso(from), to: iso(to) }} label="Resumir período" disabled={!from || !to || !validRange || rangeInvalid} className="[&_button]:w-full sm:[&_button]:w-auto" />
             </div>
         </div>
-        <label className="mt-4 flex w-fit items-center gap-2 text-xs font-semibold text-neutral-700"><input type="checkbox" checked={linkedOnly} onChange={e => setLinkedOnly(e.target.checked)} className="rounded border-neutral-300 text-primary focus:ring-primary" />Só emails ligados a processos</label>
+        <label className="mt-4 flex w-fit items-center gap-2 text-xs font-semibold text-neutral-700"><Checkbox checked={linkedOnly} onChange={e => setLinkedOnly(e.target.checked)} />Só emails ligados a processos</label>
         <details className="mt-4 border-t border-neutral-100 pt-3 text-[11px] text-neutral-600"><summary className="w-fit cursor-pointer rounded-lg font-semibold">O que é incluído no resumo?</summary><p className="mt-2">Por omissão, todos os emails da tua caixa no período, recebidos e enviados, ligados ou não a um processo; o texto dos emails sem processo é lido do servidor de email no momento e não fica guardado. Com «Só emails ligados a processos», são usados os emails de processos autorizados e os envios elegíveis da plataforma. Os anexos ficam fora. Os períodos grandes são resumidos por partes.</p></details>
     </section>;
 }
