@@ -247,6 +247,75 @@ class EmailAiSummaryBatchTest extends TestCase
         $this->assertSame(0, DB::table('email_ai_summary_sources')->count());
     }
 
+    /**
+     * #787 re-review R1 — a 429, consent withdrawn during the wait: the
+     * batcher's retry does not resend the batch (one attempt in total).
+     */
+    public function test_consent_withdrawn_during_a_429_wait_is_not_followed_by_a_retry(): void
+    {
+        [$proposal, , $consent] = $this->creditProcess($this->gc, '1565');
+        $this->linkedEmails($proposal, 60);
+        $this->fake->rateLimitOn = [1];
+        EmailSummaryBatcher::$sleeper = function () use ($consent) {
+            \App\Services\RgpdConsentWithdrawalService::withdraw($consent, '245678913', \Illuminate\Http\Request::create('/', 'POST'));
+        };
+
+        $service = app(EmailAiSummarizer::class);
+        $row = $service->request($this->gc, $this->period());
+        $service->generate($row->id, $row->generation);
+
+        $this->assertSame(1, $this->fake->attempts);
+        $this->assertSame([], $this->fake->requests);
+        $this->assertSame(0, EmailAiSummary::count());
+    }
+
+    /**
+     * R1 — the same through the real Azure adapter (HTTP faked, no network):
+     * its own 429 loop re-checks consent before the retry.
+     */
+    public function test_consent_withdrawn_after_an_azure_429_stops_the_adapter_retry(): void
+    {
+        [$proposal, , $consent] = $this->creditProcess($this->gc, '1566');
+        $this->linkedEmails($proposal, 3);
+        $this->app->instance(MidaProvider::class, new \App\Services\Mida\AzureOpenAIProvider);
+        $sent = 0;
+        Http::fake(function () use (&$sent, $consent) {
+            if (++$sent === 1) {
+                \App\Services\RgpdConsentWithdrawalService::withdraw($consent, '245678913', \Illuminate\Http\Request::create('/', 'POST'));
+
+                return Http::response(['error' => ['message' => 'synthetic']], 429, ['Retry-After' => '1']);
+            }
+
+            return Http::response(['choices' => [['message' => ['content' => 'Resumo sintético.'], 'finish_reason' => 'stop']]], 200);
+        });
+
+        $service = app(EmailAiSummarizer::class);
+        $row = $service->request($this->gc, $this->period());
+        $service->generate($row->id, $row->generation);
+
+        $this->assertSame(1, $sent);
+        $this->assertSame(0, EmailAiSummary::count());
+    }
+
+    /** #787 re-review R4 — the process reassigned during a batch: no further request carries its emails. */
+    public function test_losing_access_to_the_process_mid_run_stops_every_further_call(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1567');
+        $this->linkedEmails($proposal, 120);
+        $other = $this->staff('CreditTeamManager', 'nova.gestora.batch@lfimovida.pt');
+        $this->fake->during = function () use ($proposal, $other) {
+            if (count($this->fake->requests) === 1) {
+                $proposal->update(['creator_id' => $other->id, 'credit_manager_id' => $other->id, 'assigned_id' => $other->id]);
+            }
+        };
+
+        $row = $this->summarise($this->gc, $this->period());
+
+        $this->assertCount(1, $this->fake->requests);
+        $this->assertSame('failed', $row->status);
+        $this->assertNull($row->summary);
+    }
+
     /** HIGH-1 — the consent check stands on its own: a withdrawal whose purge has not run yet stops the batches too. */
     public function test_a_withdrawn_process_stops_the_batches_even_before_its_summary_row_is_purged(): void
     {
@@ -478,7 +547,7 @@ class BatchFakeProvider implements MidaProvider
     /** Called with the messages of every request that reaches the model. */
     public ?\Closure $during = null;
 
-    private int $attempts = 0;
+    public int $attempts = 0;
 
     public function name(): string
     {

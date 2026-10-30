@@ -871,6 +871,95 @@ class ProcessEmailHttpTest extends TestCase
     }
 
     /**
+     * #787 re-review R1 — a 429, consent withdrawn during the wait: neither the
+     * batched day (after the response) nor the one-batch day (in the request)
+     * sends the same emails again.
+     */
+    public function test_consent_withdrawn_during_a_429_wait_is_not_followed_by_a_retry_on_a_day(): void
+    {
+        foreach ([45 => 202, 10 => 422] as $count => $status) {
+            $gc = $this->staff('CreditTeamManager', "gc.r1.{$count}@lfimovida.pt");
+            [$proposal, , $consent] = $this->creditProcess($gc, "50{$count}");
+            $provider = $this->countingProvider(function (int $call) {
+                if ($call === 1) {
+                    throw new \App\Services\Mida\MidaProviderException('synthetic 429', 429);
+                }
+            });
+            $day = $this->busyDay($gc, $proposal, $count);
+            \App\Services\ProcessEmail\EmailSummaryBatcher::$sleeper = function () use ($consent) {
+                \App\Services\RgpdConsentWithdrawalService::withdraw($consent, '245678913', \Illuminate\Http\Request::create('/', 'POST'));
+            };
+            try {
+                $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus($status);
+            } finally {
+                \App\Services\ProcessEmail\EmailSummaryBatcher::$sleeper = null;
+            }
+
+            $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+            $this->assertSame(1, $provider->calls, "{$count} emails");
+            $this->assertSame(0, ProcessEmailSummary::where('proposal_id', $proposal->id)->count());
+        }
+    }
+
+    /** #787 re-review R4 — the process reassigned during the first batch of a busy day: nothing more is sent. */
+    public function test_losing_access_to_the_process_during_a_busy_day_stops_every_further_call(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $other = $this->staff('CreditTeamManager', 'outra.gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $provider = $this->countingProvider(function (int $call) use ($proposal, $other) {
+            if ($call === 1) {
+                $proposal->update(['creator_id' => $other->id, 'credit_manager_id' => $other->id, 'assigned_id' => $other->id]);
+            }
+        });
+        $day = $this->busyDay($gc, $proposal, 45);
+
+        $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus(202);
+
+        $this->assertSame(1, $provider->calls);
+        $this->assertNull(ProcessEmailSummary::sole()->summary);
+    }
+
+    /**
+     * #787 re-review R5 — an email deleted between the day count and the read:
+     * the coverage is what was read (44 of 44), never «1 over the limit».
+     */
+    public function test_an_email_deleted_between_the_count_and_the_read_is_not_reported_as_over_the_limit(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $this->countingProvider();
+        $summarizer = app(\App\Services\ProcessEmail\ProcessEmailSummarizer::class);
+        $deleteAfterCount = function () use ($proposal) {
+            $armed = true;
+            DB::listen(function ($query) use (&$armed, $proposal) {
+                if ($armed && str_contains($query->sql, 'COUNT(*) AS c')) {
+                    $armed = false;
+                    DB::table('process_emails')->where('id', ProcessEmail::where('proposal_id', $proposal->id)->min('id'))->delete();
+                }
+            });
+        };
+
+        $day = $this->busyDay($gc, $proposal, 45);
+        $row = $summarizer->summarize($proposal, $day->toDateString(), $gc);
+        $deleteAfterCount();
+        $summarizer->generate($row->id, $row->generation);
+        $coverage = $row->fresh()->coverage;
+        $this->assertSame(44, $coverage['total']);
+        $this->assertSame(44, $coverage['selected']);
+        $this->assertSame(0, $coverage['over_limit']);
+        $this->assertFalse($coverage['partial']);
+
+        ProcessEmail::where('proposal_id', $proposal->id)->delete();
+        ProcessEmailSummary::query()->delete();
+        $quiet = $this->busyDay($gc, $proposal, 10);
+        $deleteAfterCount();
+        $synced = $summarizer->summarize($proposal, $quiet->toDateString(), $gc);
+        $this->assertSame(9, $synced->coverage['total']);
+        $this->assertSame(9, $synced->coverage['selected']);
+    }
+
+    /**
      * #787 review MED-1 — 200 emails when asked, a 201st before the batches
      * run: the summary says 200 of 201, partial, never full coverage.
      */
