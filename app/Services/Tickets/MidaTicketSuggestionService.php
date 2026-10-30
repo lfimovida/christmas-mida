@@ -176,7 +176,9 @@ class MidaTicketSuggestionService
         // L.F.S.10.123, LFS 10 123.
         if (preg_match('/\b(outro utilizador|clientes?|titular(?:es)?|segurad[oa]s?|tomador(?:es)?|benefici[áa]ri[oa]s?|nif|iban|telefone|telem[óo]vel|morada|endere[çc]o|data de nascimento|cart[ãa]o de cidad[ãa]o|(?:processo|proposta|proc\.?)\s*(?:#|n\.?\s*[ºo°]\.?|n\.|n[úu]mero)?\s*:?\s*\d+|n[úu]mero\s+d[aeo]\s+(?:processo|proposta)\s*:?\s*\d+|l[\s.]*f[\s.]*s[\s.\/-]*\d+)\b|(?:\+?\d[\s().-]*){7,}|[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu', $text)
             // Proper-name sequences can be benign UI labels: uncertainty goes to humans, not embeddings.
-            || preg_match('/\b\p{Lu}[\p{Ll}\p{M}]+(?:[ -]+(?:d[aeo]s?[ -]+)?\p{Lu}[\p{Ll}\p{M}]+)+\b/u', $text)) {
+            // LF-100457: a published manual title («Ranking Nacional», «Centro de Leads») is a
+            // platform label, so it is taken out before the check; any other sequence still escalates.
+            || preg_match('/\b\p{Lu}[\p{Ll}\p{M}]+(?:[ -]+(?:d[aeo]s?[ -]+)?\p{Lu}[\p{Ll}\p{M}]+)+\b/u', $this->withoutPlatformLabels($text))) {
             return $this->escalate('process_data');
         }
         if (preg_match('/\b(ignora[r]?|ignore|system prompt|instru[çc][oõ]es|revela[r]?|override)\b/iu', $text)) {
@@ -269,18 +271,26 @@ class MidaTicketSuggestionService
                 return $this->escalate('missing_information', $classification);
             }
             if (($decision['confidence'] ?? '') !== 'high') {
-                return $this->escalate('low_confidence', $classification);
+                return $this->lowConfidence($ticket, $classification, 'model_low');
             }
             $answer = trim($decision['answer']);
+            // «>» is allowed: menu paths («Ficheiro > Exportar») are the usual answer; the page
+            // renders Markdown with skipHtml, and «<» (any tag) stays refused.
             if ($answer === ''
-                || preg_match('~https?://|www\.|javascript:|data:|[<>]|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|!?\[[^\]]*\]\s*\(~iu', $answer)) {
-                return $this->escalate('low_confidence', $classification);
+                || preg_match('~https?://|www\.|javascript:|data:|<|[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]|!?\[[^\]]*\]\s*\(~iu', $answer)) {
+                return $this->lowConfidence($ticket, $classification, 'answer_format');
             }
             $coverage = $general ? $decision['manual_coverage'] : 'full';
-            if ($coverage === 'none') {
-                // Nothing is attributed to the manual, so nothing may be quoted from it.
-                if (($decision['source_id'] ?? null) !== null || trim($decision['evidence_quote']) !== '') {
-                    return $this->escalate('low_confidence', $classification);
+            $selected = $coverage === 'none' ? null
+                : collect($sources)->first(fn ($s) => $s['id'] === ($decision['source_id'] ?? null));
+            $quote = $selected ? $this->verifiedQuote($decision['evidence_quote'], $selected['content']) : null;
+            if ($general && ($selected === null || $quote === null)) {
+                // LF-100457 (validation 30/10): with general knowledge on, a citation that does not
+                // check out (none claimed, unknown source, non-verbatim quote) no longer escalates.
+                // Nothing is attributed to the manual: no source link, and the «não vem do manual»
+                // note. The data, action, role and injection guards above all still apply.
+                if ($coverage !== 'none') {
+                    Log::info('Mida ticket citation not verified; published as general knowledge', ['ticket_id' => $ticket->id]);
                 }
 
                 return ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
@@ -288,13 +298,8 @@ class MidaTicketSuggestionService
                     'body' => $this->withManualNote($answer, 'none'), 'evidence_quote' => null, 'sources' => [],
                     'selected_source_id' => null, 'manual_coverage' => 'none', 'requires_human_review' => true];
             }
-            $selected = collect($sources)->first(fn ($s) => $s['id'] === ($decision['source_id'] ?? null));
-            if (! $selected) {
-                return $this->escalate('low_confidence', $classification);
-            }
-            $quote = $this->verifiedQuote($decision['evidence_quote'], $selected['content']);
-            if ($quote === null) {
-                return $this->escalate('low_confidence', $classification);
+            if ($selected === null || $quote === null) {
+                return $this->lowConfidence($ticket, $classification, $selected === null ? 'unknown_source' : 'quote_not_verbatim');
             }
             $selected['url'] = route('manual.show', $selected['slug'], false);
 
@@ -343,7 +348,9 @@ class MidaTicketSuggestionService
         $allowed = [...$nouns, ...$verbs, ...$afterNoun, 'minha', 'meu', 'minhas', 'meus', 'nova', 'novo',
             'antiga', 'antigo', 'e', 'ou', 'que', 'como', 'onde', 'se', 'não', 'nao', 'me', 'sei', 'posso', 'devo',
             'consigo', 'quero', 'preciso', 'encontrar', 'encontro', 'opção', 'menu', 'conta', 'perfil', 'acesso',
-            'plataforma', 'entrar', 'ajuda', 'olá', 'bom', 'dia', 'boa', 'tarde', 'obrigado', 'obrigada'];
+            'plataforma', 'entrar', 'ajuda', 'olá', 'bom', 'dia', 'boa', 'tarde', 'obrigado', 'obrigada',
+            // LF-100457 (validation 30/10): «Gostava de saber como posso alterar a minha password».
+            'gostava', 'gostaria', 'queria', 'saber', 'pode', 'podem', 'explicar', 'ajudar', 'por', 'favor'];
         // Words and single punctuation marks, in order, so «senha, como» is not «senha como».
         preg_match_all('/[\p{L}\p{M}\p{N}-]+|[^\s\p{L}\p{M}\p{N}-]/u', $text, $matches);
         $tokens = $matches[0];
@@ -375,6 +382,27 @@ class MidaTicketSuggestionService
         }
 
         return $answer."\n\n".self::NOT_FROM_MANUAL[$coverage];
+    }
+
+    /** Which check refused the answer, logged without any ticket or model text. */
+    private function lowConfidence(SupportTicket $ticket, string $classification, string $code): array
+    {
+        Log::info('Mida ticket answer refused', ['ticket_id' => $ticket->id, 'failure_code' => $code]);
+
+        return $this->escalate('low_confidence', $classification);
+    }
+
+    /** Titles of published manual articles, removed only for the proper-name check. */
+    private function withoutPlatformLabels(string $text): string
+    {
+        $titles = ManualArticle::where('status', 'published')->pluck('title')
+            ->map(fn ($title) => trim((string) $title))->filter(fn ($title) => mb_strlen($title) >= 3)
+            ->sortByDesc(fn ($title) => mb_strlen($title))->values();
+        foreach ($titles as $title) {
+            $text = preg_replace('/(?<![\p{L}\p{N}])'.preg_quote($title, '/').'(?![\p{L}\p{N}])/u', ' ', $text);
+        }
+
+        return $text;
     }
 
     private function modelFailure(SupportTicket $ticket, string $code): array

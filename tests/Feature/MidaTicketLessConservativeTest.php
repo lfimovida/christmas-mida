@@ -258,8 +258,7 @@ class MidaTicketLessConservativeTest extends TestCase
             'low confidence' => [['confidence' => 'low'], 'low_confidence'],
             'requires an action' => [['requires_action' => true], 'unauthorized_action'],
             'technical' => [['classification' => 'technical'], 'technical_investigation'],
-            'general answer that cites the manual' => [['manual_coverage' => 'none'], 'low_confidence'],
-            'invented quote' => [['evidence_quote' => 'Clique no botão Alterar password no topo da página.'], 'low_confidence'],
+            'html in answer' => [['answer' => 'Abra o <b>Perfil</b>.'], 'low_confidence'],
             'link in answer' => [['answer' => 'Veja https://exemplo.invalid/perfil.'], 'low_confidence'],
             'coverage missing' => [['manual_coverage' => 'talvez'], 'service_failure'],
         ];
@@ -339,6 +338,8 @@ class MidaTicketLessConservativeTest extends TestCase
         return [
             'altero' => ['Como altero a minha password?', 'Como altero a minha password?'],
             'esqueci' => ['Esqueci-me da senha, como recupero?', 'Esqueci-me da senha, como recupero?'],
+            // Validation 30/10, ticket #1: escalated as security_authorization on «gostava»/«saber».
+            'gostava de saber' => ['Como altero a minha password?', 'Gostava de saber como posso alterar a minha password de acesso à plataforma.'],
         ];
     }
 
@@ -404,6 +405,69 @@ class MidaTicketLessConservativeTest extends TestCase
         app(MidaAutomaticTicketSupport::class)->process($ticket->id, $fingerprint);
         $this->assertNull($ticket->fresh()->mida_automation);
         $this->assertSame(1, $ticket->comments()->count());
+    }
+
+    public static function unverifiedCitations(): array
+    {
+        // Validation 30/10, tickets #6 and #8 (low_confidence with general knowledge on).
+        return [
+            'none with a source id' => [['manual_coverage' => 'none']],
+            'invented quote' => [['evidence_quote' => 'Clique no botão Alterar password no topo da página.']],
+            'unknown source' => [['manual_coverage' => 'partial', 'source_id' => 999999]],
+        ];
+    }
+
+    #[DataProvider('unverifiedCitations')]
+    public function test_an_unverified_citation_is_published_as_general_knowledge_without_sources(array $decision): void
+    {
+        $this->provider->reply = $this->decision($decision);
+        $ticket = $this->runTicket('Como converto um ficheiro Word em PDF?', 'Como posso converter um documento Word em PDF no meu computador antes de o anexar?');
+
+        $this->assertSame('answered', $ticket->mida_automation['state']);
+        $comment = $ticket->comments()->sole();
+        $this->assertSame([], $comment->mida_provenance['sources']);
+        $this->assertSame('none', $comment->mida_provenance['manual_coverage']);
+        $this->assertStringEndsWith(MidaTicketSuggestionService::NOT_FROM_MANUAL['none'], $comment->body);
+    }
+
+    public function test_an_unverified_citation_still_escalates_without_general_knowledge(): void
+    {
+        config(['mida_ticket_support.general_knowledge' => false]);
+        $decision = $this->decision(['evidence_quote' => 'Clique no botão Alterar password no topo da página.']);
+        unset($decision['manual_coverage']); // the manual-only contract has no such field
+        $this->provider->reply = $decision;
+        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+    }
+
+    public function test_a_menu_path_with_gt_is_an_acceptable_answer(): void
+    {
+        $this->provider->reply = $this->decision(['manual_coverage' => 'none', 'source_id' => null, 'evidence_quote' => '',
+            'answer' => 'No Word, use Ficheiro > Guardar como > PDF e anexe o ficheiro criado.']);
+        $ticket = $this->runTicket('Como converto um ficheiro Word em PDF?', 'Como posso converter um documento Word em PDF no meu computador antes de o anexar?');
+
+        $this->assertSame('answered', $ticket->mida_automation['state']);
+        $this->assertStringStartsWith('No Word, use Ficheiro > Guardar como > PDF', $ticket->comments()->sole()->body);
+    }
+
+    public function test_a_published_manual_title_is_not_read_as_a_person_name(): void
+    {
+        // Validation 30/10, ticket #4: «Ranking Nacional» escalated as process_data.
+        ManualArticle::create(['slug' => 'ranking-nacional', 'title' => 'Ranking Nacional', 'category' => 'Geral',
+            'body' => 'O Ranking Nacional mostra a produção dos consultores.', 'status' => 'published',
+            'include_in_mida' => true, 'is_general' => true]);
+        $ticket = $this->runTicket('Como vejo o ranking nacional?', 'Onde consulto o Ranking Nacional e o que mostra?');
+        $this->assertSame('answered', $ticket->mida_automation['state']);
+
+        // A draft title is not a label, and a real name sequence still escalates before search.
+        ManualArticle::create(['slug' => 'aurora', 'title' => 'Aurora Nebulosa', 'category' => 'Geral',
+            'body' => 'Rascunho.', 'status' => 'draft', 'include_in_mida' => true, 'is_general' => true]);
+        $calls = $this->provider->calls;
+        $ticket = $this->runTicket('Como vejo o ranking nacional?', 'A Aurora Nebulosa pediu para ver o Ranking Nacional.');
+        $this->assertSame('process_data', $ticket->mida_automation['reason']);
+        $this->assertSame($calls, $this->provider->calls);
     }
 
     public function test_publish_answers_off_restores_the_internal_draft_only_behaviour(): void
