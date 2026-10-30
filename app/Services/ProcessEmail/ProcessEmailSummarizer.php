@@ -328,8 +328,9 @@ class ProcessEmailSummarizer
         }
         // #787 re-review R4 — whoever asked still sees this process's emails
         // (the page's check, ProcessEmailController::authorizeProcess).
+        // Archived = the platform's own rule (the 403 of EnsureUserIsActive), not a copy of it.
         $user = $userId === null ? null : User::find($userId);
-        if (! $user || (int) $proposal->business_sector_id !== 2 || ! ProcessEmailAccess::canUseMailbox($user) || ! ProcessEmailAccess::allows($user, $proposal)) {
+        if (! $user || \App\Http\Middleware\EnsureUserIsActive::isInactive($user) || (int) $proposal->business_sector_id !== 2 || ! ProcessEmailAccess::canUseMailbox($user) || ! ProcessEmailAccess::allows($user, $proposal)) {
             throw new EmailSummaryRunStopped(EmailSummaryRunStopped::ACCESS);
         }
     }

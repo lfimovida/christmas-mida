@@ -2,6 +2,7 @@
 
 namespace App\Services\ProcessEmail;
 
+use App\Http\Middleware\EnsureUserIsActive;
 use App\Models\EmailAiSummary;
 use App\Models\Proposal;
 use App\Models\User;
@@ -297,7 +298,8 @@ class EmailAiSummarizer
         // with the rules of the selection (EmailSummarySources): the process
         // thread for its emails, the process page for platform previews.
         $user = User::find($requestedBy);
-        if (! $user || $user->hasRole('Inactive') || ! ProcessEmailAccess::canUseMailbox($user)) {
+        // The platform's own rule (the 403 of EnsureUserIsActive), not a copy of it.
+        if (! $user || EnsureUserIsActive::isInactive($user) || ! ProcessEmailAccess::canUseMailbox($user)) {
             throw new EmailSummaryRunStopped(EmailSummaryRunStopped::ACCESS);
         }
         foreach ($links as $link) {
