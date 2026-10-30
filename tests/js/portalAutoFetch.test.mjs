@@ -1,0 +1,113 @@
+// LF-1560 (fatia 2) — «Obter automaticamente» na página do pedido de
+// documentos: a secção só aparece quando o servidor a manda, oferece por
+// documento (o cliente escolhe o que obter e o que carregar à mão), mostra o
+// resultado documento a documento, e o que a página manda pelo WebSocket é só
+// o formato que o serviço aceita.
+//
+// Correr: `node tests/js/portalAutoFetch.test.mjs`.
+import assert from 'node:assert';
+import { readFileSync } from 'node:fs';
+import { loadPage, renderPage, plain } from './renderPage.mjs';
+import { keyMessage, mouseMessage, normalisePoint, textMessages, wheelMessage, MAX_TEXT } from '../../resources/js/lib/portalStreamInput.js';
+
+let passed = 0;
+function test(name, fn) {
+    fn();
+    passed++;
+    console.log('  ok -', name);
+}
+
+const DocumentsRequest = await loadPage('Public/DocumentsRequest.jsx');
+const slot = { holder_id: 1, holder_label: '1.º Titular', holder_name: 'Ana Sousa', uploaded: [] };
+const base = {
+    token: 'tok',
+    financingType: 'Financiamento a 100%',
+    isSubmitted: false,
+    isApproved: false,
+    canSubmit: false,
+    hasPending: false,
+    firstHolder: { name: 'Ana Sousa' },
+    hasSecondHolder: false,
+    requiredDocuments: [{ id: 7, order: 1, title: 'Certidão de Domicílio Fiscal – AT', subtitle: '', is_required: true, is_per_holder: true, slots: [slot] }],
+};
+
+test('sem portalRobot a página é a de sempre', () => {
+    const html = plain(renderPage(DocumentsRequest, base));
+    assert.ok(!html.includes('Obter automaticamente'));
+});
+
+test('com portalRobot: por portal e titular, cada documento com a sua escolha, consentimento e aviso da AT', () => {
+    const html = plain(renderPage(DocumentsRequest, {
+        ...base,
+        portalRobot: {
+            offers: [
+                { holder_id: 1, holder_label: '1.º Titular', holder_name: 'Ana Sousa', portal: 'at', portal_label: 'Portal das Finanças', docs: [{ doc: 'at_irs', label: 'Comprovativo de entrega do IRS' }, { doc: 'at_domicilio', label: 'Certidão de domicílio fiscal' }] },
+                { holder_id: 1, holder_label: '1.º Titular', holder_name: 'Ana Sousa', portal: 'ss', portal_label: 'Segurança Social Direta', docs: [{ doc: 'ss_nao_divida', label: 'Declaração de não dívida (Segurança Social)' }] },
+            ],
+            sessions: [],
+        },
+    }));
+    assert.ok(html.includes('Obter automaticamente das Finanças e da Segurança Social'));
+    assert.ok(html.includes('Comprovativo de entrega do IRS') && html.includes('Certidão de domicílio fiscal'));
+    assert.ok(html.includes('Segurança Social Direta'));
+    assert.ok(html.includes('O que não escolheres, carregas à mão'), 'escolha por documento');
+    assert.ok(html.includes('palavra-passe e os códigos de confirmação não são vistos nem guardados'), 'o consentimento diz o que não guardamos');
+    assert.ok(html.includes('a AT bloqueia o acesso'), 'o aviso das tentativas da AT');
+    // a lista de upload continua lá para o que falhar
+    assert.ok(html.includes('Certidão de Domicílio Fiscal – AT'));
+});
+
+test('o resultado de uma sessão: obtido / carrega à mão, documento a documento', () => {
+    const html = plain(renderPage(DocumentsRequest, {
+        ...base,
+        portalRobot: {
+            offers: [],
+            sessions: [{
+                id: 'u1', holder_id: 1, portal: 'at', portal_label: 'Portal das Finanças', status: 'done', active: false, reason_label: null,
+                documents: [
+                    { doc: 'at_irs', label: 'Comprovativo de entrega do IRS', state: 'filed', note: null },
+                    { doc: 'at_domicilio', label: 'Certidão de domicílio fiscal', state: 'failed', note: 'não está disponível no portal' },
+                ],
+            }],
+        },
+    }));
+    assert.ok(html.includes('Comprovativo de entrega do IRS : obtido e enviado à nossa equipa'));
+    assert.ok(html.includes('Certidão de domicílio fiscal : não foi obtido — carrega-o à mão abaixo'));
+    assert.ok(html.includes('não está disponível no portal'));
+});
+
+test('um ficheiro obtido do portal leva a origem na lista', () => {
+    const html = plain(renderPage(DocumentsRequest, {
+        ...base,
+        requiredDocuments: [{ ...base.requiredDocuments[0], slots: [{ ...slot, uploaded: [{ id: 3, name: 'Certidão de domicílio fiscal.pdf', submitted: true, view_url: '/x', review_status: 'pending', origin_label: 'Obtido automaticamente do portal' }] }] }],
+    }));
+    assert.ok(html.includes('obtido automaticamente do portal'));
+});
+
+test('mensagens: rato normalizado, teclas especiais só da lista, texto partido e sem controlo', () => {
+    const p = normalisePoint(150, 60, { left: 100, top: 50, width: 200, height: 100 });
+    assert.deepEqual(p, { x: 0.25, y: 0.1 });
+    assert.deepEqual(normalisePoint(-10, 9999, { left: 0, top: 0, width: 10, height: 10 }), { x: 0, y: 1 });
+    assert.deepEqual(mouseMessage('down', p, 0, 2), { t: 'm', a: 'down', x: 0.25, y: 0.1, b: 'left', c: 2 });
+    assert.deepEqual(mouseMessage('move', p), { t: 'm', a: 'move', x: 0.25, y: 0.1 });
+    assert.deepEqual(wheelMessage(p, 0, 120.4), { t: 'w', x: 0.25, y: 0.1, dx: 0, dy: 120 });
+    assert.deepEqual(keyMessage('down', 'Tab', true), { t: 'k', a: 'down', k: 'Tab', s: true });
+    assert.equal(keyMessage('down', 'a'), null, 'letras vão como texto');
+    assert.deepEqual(textMessages('ab\ncd'), [{ t: 'x', s: 'abcd' }]);
+    const long = textMessages('x'.repeat(MAX_TEXT + 3));
+    assert.deepEqual(long.map((m) => m.s.length), [MAX_TEXT, 3]);
+});
+
+test('o componente não regista nem guarda o que se escreve (sem console, sem storage, sem pedidos à plataforma com teclas)', () => {
+    const src = readFileSync(new URL('../../resources/js/Components/PortalRobot/PortalAutoFetch.jsx', import.meta.url), 'utf8')
+        + readFileSync(new URL('../../resources/js/lib/portalStreamInput.js', import.meta.url), 'utf8');
+    for (const banned of ['console.', 'localStorage', 'sessionStorage', 'indexedDB', 'toDataURL', 'toBlob', 'gtag', 'dataLayer']) {
+        assert.ok(!src.includes(banned), `${banned} não pode aparecer`);
+    }
+    // os pedidos à plataforma levam só ids: holder_id, portal, docs
+    const posts = [...src.matchAll(/axios\.post\(([^;]+)\);/g)].map((m) => m[1]);
+    assert.ok(posts.length >= 1);
+    for (const p of posts) assert.ok(!/value|text|key|ticket/i.test(p.replace(/route\([^)]*\)/, '')), `pedido suspeito: ${p}`);
+});
+
+console.log(`\n${passed} testes OK`);

@@ -15,6 +15,8 @@ return Application::configure(basePath: dirname(__DIR__))
         // (ver o ficheiro).
         then: function () {
             \Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/mida_meet_callbacks.php');
+            // LF-1560 — callbacks do serviço de sessões dos portais (idem).
+            \Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/portal_robot_callbacks.php');
         },
     )
     ->withMiddleware(function (Middleware $middleware) {

@@ -100,7 +100,7 @@ final class PortalRobotImportService
      * @throws \InvalidArgumentException titular de outro processo, manifest inválido
      * @throws PortalRobotRefused       processo com o consentimento retirado (nada é escrito)
      */
-    public static function import(Proposal $proposal, AccountHolder $holder, string $dir, ?User $by = null, string $source = 'artisan'): ?PortalRobotRun
+    public static function import(Proposal $proposal, AccountHolder $holder, string $dir, ?User $by = null, string $source = 'artisan', bool $autoSubmit = false): ?PortalRobotRun
     {
         if (! self::enabled()) {
             return null;
@@ -115,7 +115,7 @@ final class PortalRobotImportService
         [$root, $entries] = self::readManifest($dir);
         $financingType = (string) ($details->financing_type ?? '');
 
-        $run = DB::transaction(function () use ($proposal, $holder, $root, $entries, $financingType, $by, $source) {
+        $run = DB::transaction(function () use ($proposal, $holder, $root, $entries, $financingType, $by, $source, $autoSubmit) {
             $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
             // Um processo expurgado não ganha documentos nem linhas novas.
             if (! $locked || $locked->rgpdWithdrawn()) {
@@ -182,7 +182,7 @@ final class PortalRobotImportService
                     continue;
                 }
 
-                $document = self::store($locked, $holder, $slot, $path, $entry);
+                $document = self::store($locked, $holder, $slot, $path, $entry, $autoSubmit);
                 $seen[$slot->id . ':' . $sha] = $document->id;
                 $rows[] = array_replace($row, ['outcome' => 'filed', 'document_id' => $document->id]);
             }
@@ -313,7 +313,7 @@ final class PortalRobotImportService
         return array_filter($map, fn ($id) => in_array($id, $alive, true));
     }
 
-    private static function store(Proposal $proposal, AccountHolder $holder, FundingRequiredDocument $slot, string $path, array $entry): Document
+    private static function store(Proposal $proposal, AccountHolder $holder, FundingRequiredDocument $slot, string $path, array $entry, bool $autoSubmit = false): Document
     {
         $label = self::DOC_LABELS[$entry['doc']] ?? $slot->title;
         $name = $label . ($entry['part'] ? " ({$entry['part']})" : '') . '.pdf';
@@ -327,7 +327,14 @@ final class PortalRobotImportService
                 $slot,
                 ($slot->is_per_holder || $slot->isCcSlot()) ? $holder->id : null
             );
-        $document->forceFill(['origin' => self::ORIGIN])->save();
+        // Fatia 2 (André, 30/10): o que o cliente pediu na página e o robô
+        // obteve entra JÁ submetido — a gestora vê-o sem esperar pelo
+        // «Submeter documentos». Só o ficheiro: nem a etapa nem
+        // docs_submitted_at mudam (isso continua a ser o submit do cliente).
+        $document->forceFill(array_filter([
+            'origin'       => self::ORIGIN,
+            'submitted_at' => $autoSubmit && $document->submitted_at === null ? now() : null,
+        ]))->save();
 
         return $document;
     }
@@ -375,6 +382,8 @@ final class PortalRobotImportService
                 'failed_documents'    => $failed,
                 'missing_documents'   => self::missingPortalSlots($proposal, $holder),
                 'obtained_at_formatted' => $run->finished_at?->format('d-m-Y H:i'),
+                // fatia 2: pedidos pelo cliente na página, entram já submetidos
+                'auto_submitted'      => $run->source === 'session',
                 'proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
             ], $proposal);
         } catch (\Throwable $e) {

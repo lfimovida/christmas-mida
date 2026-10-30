@@ -1696,6 +1696,8 @@ class RgpdConsentWithdrawalService
             return;
         }
         DB::table('portal_robot_runs')->where('proposal_id', $proposal->id)->delete();
+        // fatia 2: as sessões de login transmitido (ids, portal, estados)
+        DB::table('portal_robot_sessions')->where('proposal_id', $proposal->id)->delete();
     }
 
     private static function deleteSimulationMaps(?Proposal $proposal): void

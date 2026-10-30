@@ -8,6 +8,7 @@ import Modal from "@/Components/Modal";
 import { Button } from "@/Components/ui/button";
 import { maybeCompressImage } from "@/lib/compressImage";
 import { financingTypeLabel } from "@/lib/financingTypes";
+import PortalAutoFetch from "@/Components/PortalRobot/PortalAutoFetch";
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024; // 16MB — matches server max:16384 and PHP upload_max_filesize
 const SIZE_ERROR_MESSAGE = "O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.";
@@ -249,6 +250,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                     <span className={`text-sm truncate ${rejected ? 'text-red-800 font-semibold' : (f.submitted === false ? 'text-amber-800' : 'text-green-800')}`} title={f.name}>
                                         {f.name}
                                         {f.is_identity && !rejected && <span className="ml-1 text-xs text-green-700">· do início do processo</span>}
+                                        {f.origin_label && !rejected && <span className="ml-1 text-xs text-green-700">· {f.origin_label.toLowerCase()}</span>}
                                         {f.submitted === false && !rejected && <span className="ml-1 text-xs font-semibold">· por submeter</span>}
                                     </span>
                                 </div>
@@ -440,6 +442,8 @@ export default function DocumentsRequest({
     holderNouns = { one: 'titular', many: 'titulares' },
     requiredDocuments,
     propertyRequest = null,
+    // LF-1560 (fatia 2) — «Obter automaticamente» (null = a página de sempre).
+    portalRobot = null,
     // LF-100551: o processo foi concluído — o servidor não manda nada do
     // processo (nem titulares, nem documentos) e a página diz só isso.
     linkUnavailable = false,
@@ -703,6 +707,12 @@ export default function DocumentsRequest({
                     aberta depois de a documentação da análise estar validada. */}
                 {propertyRequest && !awaitingRgpd && (
                     <PropertyDocumentsSection token={token} propertyRequest={propertyRequest} />
+                )}
+
+                {/* LF-1560 (fatia 2) — obter das Finanças / SS: o cliente entra no
+                    portal real e o robô traz os documentos já submetidos. */}
+                {portalRobot && !awaitingRgpd && (
+                    <PortalAutoFetch token={token} portalRobot={portalRobot} />
                 )}
 
                 {/* Edit mode: shown when nothing is submitted (incl. after a rejection) */}
