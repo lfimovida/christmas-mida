@@ -246,6 +246,11 @@ class DocumentUploadController extends Controller
             // Filed by the team through "Outros Documentos" — the page hides the
             // remove button for these (deleteUpload refuses them server-side).
             'staff_upload'  => $d->created_by !== null,
+            // LF-1560 — «obtido automaticamente do portal» (o robô dos
+            // portais); null para o que o cliente ou a equipa carregaram.
+            'origin_label'  => $d->origin === \App\Services\PortalRobot\PortalRobotImportService::ORIGIN
+                ? \App\Services\PortalRobot\PortalRobotImportService::ORIGIN_LABEL
+                : null,
         ])->values()->all();
 
         $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $holderLabels, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {

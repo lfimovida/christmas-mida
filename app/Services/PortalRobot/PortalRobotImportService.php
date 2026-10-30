@@ -1,0 +1,384 @@
+<?php
+
+namespace App\Services\PortalRobot;
+
+use App\Models\AccountHolder;
+use App\Models\Document;
+use App\Models\FundingRequiredDocument;
+use App\Models\PortalRobotRun;
+use App\Models\Proposal;
+use App\Models\User;
+use App\Services\EmailNotificationService;
+use App\Services\FundingDocumentRequestService;
+use App\Services\PropertyDocumentRequestService;
+use App\Support\FundingDocumentsMode;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * LF-1560 (fase B, fatia 1) — arquiva o resultado do robô dos portais.
+ *
+ * O robô (tools/portal-robot) corre num Chrome onde uma PESSOA já fez o login
+ * no portal e deixa numa pasta um `manifest.json` e os PDFs. Aqui cada PDF
+ * entra nos documentos do titular, no espaço do pedido de documentos
+ * (`funding_required_documents`) com o título que o card fixou, como se o
+ * cliente o tivesse carregado na página por token: o mesmo armazenamento
+ * (cifrado, disco privado), as mesmas guardas (processo fechado, documentação
+ * aprovada, fase documental terminada, RGPD por assinar, consentimento
+ * retirado) e o mesmo ciclo (fica «por submeter» até o cliente carregar em
+ * «Submeter documentos»; a gestora revê e aprova como hoje). A diferença é a
+ * origem: `documents.origin = 'portal'` («obtido automaticamente do portal»).
+ *
+ * O que falhou fica marcado no registo de auditoria (`portal_robot_runs`) e
+ * no aviso à gestora. Nada aqui vê ou guarda dados de login.
+ *
+ * Com PORTAL_ROBOT_ENABLED desligada não se escreve nada.
+ */
+final class PortalRobotImportService
+{
+    public const ORIGIN = 'portal';
+
+    public const ORIGIN_LABEL = 'Obtido automaticamente do portal';
+
+    public const MANIFEST = 'manifest.json';
+
+    public const MANIFEST_SCHEMA = 'lf1560-portal-robot/1';
+
+    /** Documento do robô → título do espaço no pedido de documentos (tabela do card LF-1560). */
+    public const SLOT_TITLES = [
+        'at_irs'              => 'Declaração de IRS + Nota de Liquidação',
+        'at_liquidacao'       => 'Declaração de IRS + Nota de Liquidação',
+        'at_domicilio'        => 'Certidão de Domicílio Fiscal – AT',
+        'at_nao_divida'       => 'Certidão de Não Dívida – AT e Segurança Social',
+        'ss_nao_divida'       => 'Certidão de Não Dívida – AT e Segurança Social',
+        'at_predial_negativa' => 'Certidão Predial Negativa – AT',
+        'at_caderneta'        => 'Caderneta Predial',
+        // fase 2 (só com Chave Móvel Digital): o robô ainda não o obtém.
+        'bdp_mapa'            => 'Mapa de Responsabilidades do Banco de Portugal',
+    ];
+
+    /** Nome do ficheiro arquivado e linha do aviso. */
+    public const DOC_LABELS = [
+        'at_irs'              => 'Comprovativo de entrega do IRS',
+        'at_liquidacao'       => 'Nota de liquidação do IRS',
+        'at_domicilio'        => 'Certidão de domicílio fiscal',
+        'at_nao_divida'       => 'Certidão de não dívida (AT)',
+        'ss_nao_divida'       => 'Declaração de não dívida (Segurança Social)',
+        'at_predial_negativa' => 'Certidão predial negativa',
+        'at_caderneta'        => 'Caderneta predial',
+        'bdp_mapa'            => 'Mapa de responsabilidades (Banco de Portugal)',
+    ];
+
+    /** Porque é que um documento não foi arquivado, para o aviso à gestora. */
+    public const OUTCOME_LABELS = [
+        'login_required'    => 'a sessão no portal terminou',
+        'not_available'     => 'não está disponível no portal',
+        'unexpected_screen' => 'o portal mostrou um ecrã inesperado',
+        'error'             => 'erro ao obter do portal',
+        'not_requested'     => 'não faz parte do pedido deste processo',
+        'invalid_file'      => 'o ficheiro recebido não é um PDF válido',
+        'refused'           => 'o processo já não aceita documentos',
+        'duplicate'         => 'já tinha sido arquivado',
+        'unknown_document'  => 'documento desconhecido',
+    ];
+
+    private const ROBOT_STATUSES = ['ok', 'login_required', 'not_available', 'unexpected_screen', 'error'];
+
+    private const MAX_BYTES = 16 * 1024 * 1024; // o mesmo limite do upload do cliente
+
+    public static function enabled(): bool
+    {
+        return (bool) config('portal_robot.enabled');
+    }
+
+    /**
+     * Arquiva o resultado de uma corrida do robô.
+     *
+     * @return PortalRobotRun|null null com a flag desligada (nada foi escrito)
+     *
+     * @throws \InvalidArgumentException titular de outro processo, manifest inválido
+     * @throws PortalRobotRefused       processo com o consentimento retirado (nada é escrito)
+     */
+    public static function import(Proposal $proposal, AccountHolder $holder, string $dir, ?User $by = null, string $source = 'artisan'): ?PortalRobotRun
+    {
+        if (! self::enabled()) {
+            return null;
+        }
+
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+        if (! $details || ! $details->accountHolders()->whereKey($holder->id)->exists()) {
+            throw new \InvalidArgumentException('O titular não pertence a este processo.');
+        }
+
+        [$root, $entries] = self::readManifest($dir);
+        $financingType = (string) ($details->financing_type ?? '');
+
+        $run = DB::transaction(function () use ($proposal, $holder, $root, $entries, $financingType, $by, $source) {
+            $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+            // Um processo expurgado não ganha documentos nem linhas novas.
+            if (! $locked || $locked->rgpdWithdrawn()) {
+                throw new PortalRobotRefused('rgpd_withdrawn');
+            }
+
+            $analysisRefusal = self::analysisRefusal($locked);
+            $propertyRefusal = PropertyDocumentRequestService::pageRefusal($locked) !== null ? 'property_closed' : null;
+            $analysisSlots = FundingDocumentsMode::rowsQuery($financingType)->get();
+            $propertySlots = FundingRequiredDocument::query()->propertySlots()->get();
+            $seen = self::alreadyFiled($locked, $holder);
+
+            $rows = [];
+            $refusals = [];
+            foreach ($entries as $entry) {
+                $row = [
+                    'doc'          => $entry['doc'],
+                    'part'         => $entry['part'],
+                    'robot_status' => $entry['status'],
+                    'outcome'      => null,
+                    'slot_id'      => null,
+                    'document_id'  => null,
+                    'sha256'       => null,
+                ];
+                $title = self::SLOT_TITLES[$entry['doc']] ?? null;
+                if ($title === null) {
+                    $rows[] = array_replace($row, ['outcome' => 'unknown_document']);
+                    continue;
+                }
+                if ($entry['status'] !== 'ok') {
+                    $rows[] = array_replace($row, ['outcome' => $entry['status']]);
+                    continue;
+                }
+
+                $slot = $analysisSlots->first(fn (FundingRequiredDocument $s) => trim($s->title) === $title)
+                    ?? $propertySlots->first(fn (FundingRequiredDocument $s) => trim($s->title) === $title);
+                if (! $slot) {
+                    $rows[] = array_replace($row, ['outcome' => 'not_requested']);
+                    continue;
+                }
+                $row['slot_id'] = $slot->id;
+
+                $refusal = $slot->isPropertySlot() ? $propertyRefusal : $analysisRefusal;
+                if ($refusal !== null) {
+                    $refusals[] = $refusal;
+                    $rows[] = array_replace($row, ['outcome' => 'refused']);
+                    continue;
+                }
+
+                $path = $root . DIRECTORY_SEPARATOR . $entry['file'];
+                $bytes = self::readPdf($path);
+                if ($bytes === null) {
+                    $rows[] = array_replace($row, ['outcome' => 'invalid_file']);
+                    continue;
+                }
+                $sha = hash('sha256', $bytes);
+                $row['sha256'] = $sha;
+                if ($entry['sha256'] !== null && ! hash_equals($entry['sha256'], $sha)) {
+                    $rows[] = array_replace($row, ['outcome' => 'invalid_file']);
+                    continue;
+                }
+                if (isset($seen[$slot->id . ':' . $sha])) {
+                    $rows[] = array_replace($row, ['outcome' => 'duplicate', 'document_id' => $seen[$slot->id . ':' . $sha]]);
+                    continue;
+                }
+
+                $document = self::store($locked, $holder, $slot, $path, $entry);
+                $seen[$slot->id . ':' . $sha] = $document->id;
+                $rows[] = array_replace($row, ['outcome' => 'filed', 'document_id' => $document->id]);
+            }
+
+            $filed = count(array_filter($rows, fn ($r) => in_array($r['outcome'], ['filed', 'duplicate'], true)));
+            $status = match (true) {
+                $rows !== [] && $filed === count($rows) => 'ok',
+                $filed > 0 => 'partial',
+                $refusals !== [] => 'refused',
+                default => 'failed',
+            };
+
+            return PortalRobotRun::create([
+                'proposal_id'       => $locked->id,
+                'account_holder_id' => $holder->id,
+                'requested_by'      => $by?->id,
+                'source'            => $source,
+                'status'            => $status,
+                'refusal'           => $refusals[0] ?? null,
+                'documents'         => $rows,
+                'finished_at'       => now(),
+            ]);
+        });
+
+        if ($run->status !== 'refused') {
+            self::notify($proposal->fresh(), $holder, $run);
+        }
+
+        return $run;
+    }
+
+    /**
+     * As guardas da página do cliente para os documentos da análise
+     * (DocumentUploadController::upload), relidas debaixo do bloqueio.
+     */
+    public static function analysisRefusal(Proposal $proposal): ?string
+    {
+        return match (true) {
+            in_array($proposal->stage, Proposal::COMPLETED_STAGES, true) => 'closed',
+            $proposal->analysisDocsClosedByStage() => 'analysis_closed',
+            $proposal->docs_approved_at !== null => 'approved',
+            $proposal->documentsBlockedByPendingRgpd() => 'rgpd_pending',
+            default => null,
+        };
+    }
+
+    /**
+     * @return array{0: string, 1: list<array{doc: string, part: ?int, status: string, file: ?string, sha256: ?string}>}
+     */
+    public static function readManifest(string $dir): array
+    {
+        $root = realpath($dir);
+        if ($root === false || ! is_dir($root)) {
+            throw new \InvalidArgumentException('A pasta do robô não existe.');
+        }
+        $manifestPath = $root . DIRECTORY_SEPARATOR . self::MANIFEST;
+        if (! is_file($manifestPath)) {
+            throw new \InvalidArgumentException('A pasta do robô não tem manifest.json.');
+        }
+        $manifest = json_decode((string) file_get_contents($manifestPath), true);
+        if (! is_array($manifest) || ($manifest['schema'] ?? null) !== self::MANIFEST_SCHEMA || ! is_array($manifest['results'] ?? null)) {
+            throw new \InvalidArgumentException('manifest.json inválido.');
+        }
+
+        $entries = [];
+        foreach ($manifest['results'] as $r) {
+            if (! is_array($r)) {
+                throw new \InvalidArgumentException('manifest.json inválido.');
+            }
+            $doc = (string) ($r['doc'] ?? '');
+            $status = (string) ($r['status'] ?? '');
+            if (! preg_match('/^[a-z][a-z0-9_]{1,39}$/', $doc) || ! in_array($status, self::ROBOT_STATUSES, true)) {
+                throw new \InvalidArgumentException('manifest.json inválido.');
+            }
+            $file = isset($r['file']) && $r['file'] !== '' ? (string) $r['file'] : null;
+            // só um nome simples dentro da pasta: nada de caminhos
+            if ($file !== null && ! preg_match('/^[a-z0-9_]{1,60}\.pdf$/', $file)) {
+                throw new \InvalidArgumentException('manifest.json inválido.');
+            }
+            if ($status === 'ok' && $file === null) {
+                throw new \InvalidArgumentException('manifest.json inválido.');
+            }
+            $sha = isset($r['sha256']) && is_string($r['sha256']) && preg_match('/^[a-f0-9]{64}$/', $r['sha256']) ? $r['sha256'] : null;
+            $entries[] = [
+                'doc'    => $doc,
+                'part'   => isset($r['part']) && is_int($r['part']) ? $r['part'] : null,
+                'status' => $status,
+                'file'   => $file,
+                'sha256' => $sha,
+            ];
+        }
+
+        return [$root, $entries];
+    }
+
+    /** O PDF, ou null se não existir, for grande demais ou não começar por %PDF. */
+    private static function readPdf(string $path): ?string
+    {
+        if (! is_file($path) || is_link($path)) {
+            return null;
+        }
+        $size = filesize($path);
+        if ($size === false || $size < 5 || $size > self::MAX_BYTES) {
+            return null;
+        }
+        $bytes = file_get_contents($path);
+
+        return is_string($bytes) && str_starts_with($bytes, '%PDF-') ? $bytes : null;
+    }
+
+    /** slot:sha256 → document id, dos imports anteriores deste titular que ainda estão arquivados. */
+    private static function alreadyFiled(Proposal $proposal, AccountHolder $holder): array
+    {
+        $map = [];
+        $runs = PortalRobotRun::where('proposal_id', $proposal->id)->where('account_holder_id', $holder->id)->get();
+        foreach ($runs as $run) {
+            foreach ((array) $run->documents as $row) {
+                if (($row['outcome'] ?? null) === 'filed' && ! empty($row['sha256']) && ! empty($row['document_id'])) {
+                    $map[$row['slot_id'] . ':' . $row['sha256']] = (int) $row['document_id'];
+                }
+            }
+        }
+        if ($map === []) {
+            return [];
+        }
+        $alive = Document::whereIn('id', array_values($map))->whereNull('purged_at')->pluck('id')->all();
+
+        return array_filter($map, fn ($id) => in_array($id, $alive, true));
+    }
+
+    private static function store(Proposal $proposal, AccountHolder $holder, FundingRequiredDocument $slot, string $path, array $entry): Document
+    {
+        $label = self::DOC_LABELS[$entry['doc']] ?? $slot->title;
+        $name = $label . ($entry['part'] ? " ({$entry['part']})" : '') . '.pdf';
+        $file = new UploadedFile($path, $name, 'application/pdf', null, true);
+
+        $document = $slot->isPropertySlot()
+            ? PropertyDocumentRequestService::storeUpload($file, $proposal, $slot)
+            : FundingDocumentRequestService::storeUploadedDocument(
+                $file,
+                $proposal,
+                $slot,
+                ($slot->is_per_holder || $slot->isCcSlot()) ? $holder->id : null
+            );
+        $document->forceFill(['origin' => self::ORIGIN])->save();
+
+        return $document;
+    }
+
+    /** Títulos dos espaços dos portais pedidos neste processo que ainda não têm ficheiro para o titular. */
+    public static function missingPortalSlots(Proposal $proposal, AccountHolder $holder): array
+    {
+        $proposal->loadProposalDetails();
+        $titles = array_values(array_unique(self::SLOT_TITLES));
+        $slots = FundingDocumentsMode::rowsQuery((string) ($proposal->proposalDetails?->financing_type ?? ''))->get()
+            ->filter(fn (FundingRequiredDocument $s) => in_array(trim($s->title), $titles, true));
+        if ($proposal->property_docs_requested_at !== null) {
+            $slots = $slots->merge(FundingRequiredDocument::query()->propertySlots()->get()
+                ->filter(fn (FundingRequiredDocument $s) => in_array(trim($s->title), $titles, true)));
+        }
+
+        return $slots->filter(function (FundingRequiredDocument $s) use ($proposal, $holder) {
+            return ! Document::where('proposal_id', $proposal->id)
+                ->where('funding_required_document_id', $s->id)
+                ->when($s->is_per_holder, fn ($q) => $q->where('account_holder_id', $holder->id))
+                ->whereNull('purged_at')
+                ->exists();
+        })->pluck('title')->values()->all();
+    }
+
+    private static function notify(Proposal $proposal, AccountHolder $holder, PortalRobotRun $run): void
+    {
+        $obtained = [];
+        $failed = [];
+        foreach ((array) $run->documents as $row) {
+            $label = (self::DOC_LABELS[$row['doc']] ?? $row['doc']) . (! empty($row['part']) ? " ({$row['part']})" : '');
+            if (in_array($row['outcome'], ['filed', 'duplicate'], true)) {
+                $obtained[] = $label;
+            } else {
+                $failed[] = $label . ' — ' . (self::OUTCOME_LABELS[$row['outcome']] ?? $row['outcome']);
+            }
+        }
+
+        try {
+            EmailNotificationService::send('funding_portal_documents_obtained', [
+                'proposal_id'         => $proposal->id,
+                'proposal_number'     => $proposal->number,
+                'client_name'         => $holder->name,
+                'obtained_documents'  => $obtained,
+                'failed_documents'    => $failed,
+                'missing_documents'   => self::missingPortalSlots($proposal, $holder),
+                'obtained_at_formatted' => $run->finished_at?->format('d-m-Y H:i'),
+                'proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
+            ], $proposal);
+        } catch (\Throwable $e) {
+            Log::warning('Falha ao avisar a equipa dos documentos obtidos do portal', ['proposal_id' => $proposal->id, 'run_id' => $run->id, 'error' => $e->getMessage()]);
+        }
+    }
+}

@@ -399,6 +399,21 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-1560 — a mesma linha vive na migração 2026_10_30_150000.
+                'key' => 'funding_portal_documents_obtained',
+                'name' => 'Documentos Obtidos Automaticamente do Portal (Notificação ao Staff)',
+                'description' => 'Dispara quando o robô dos portais (AT / Segurança Social) arquiva documentos nos documentos de um titular, com a lista do que foi obtido e do que ainda falta.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CreditManager', 'CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
                 'key' => 'funding_property_documents_submitted',
                 'name' => 'Cliente Enviou os Documentos do Imóvel (Notificação ao Staff)',
                 'description' => 'Dispara quando o cliente carrega em «Enviar à gestora» na secção «Imóvel» da página de documentos.',
@@ -1499,6 +1514,7 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_created',
             'funding_documents_submitted',
             'funding_property_documents_submitted',
+            'funding_portal_documents_obtained',
             'funding_bank_selected',
             'client_report_sent',
             'funding_documents_rejected_consultant',
@@ -1525,6 +1541,7 @@ class EmailNotificationTypesSeeder extends Seeder
         $creditManagerKeys = [
             'funding_documents_submitted',
             'funding_property_documents_submitted',
+            'funding_portal_documents_obtained',
             'funding_rgpd_signed',
             'funding_bank_selected',
             'funding_stage_changed',
