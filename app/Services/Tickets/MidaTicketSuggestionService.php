@@ -277,13 +277,6 @@ class MidaTicketSuggestionService
                 return $this->escalate('low_confidence', $classification);
             }
             $coverage = $general ? $decision['manual_coverage'] : 'full';
-            if ($general && $coverage !== 'full') {
-                // The server note below is the one marker; a model-written one would repeat it.
-                $answer = $this->withoutManualDisclaimer($answer);
-                if ($answer === '') {
-                    return $this->escalate('low_confidence', $classification);
-                }
-            }
             if ($coverage === 'none') {
                 // Nothing is attributed to the manual, so nothing may be quoted from it.
                 if (($decision['source_id'] ?? null) !== null || trim($decision['evidence_quote']) !== '') {
@@ -292,7 +285,7 @@ class MidaTicketSuggestionService
 
                 return ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
                     'explanation' => self::REASONS['human_review_required'],
-                    'body' => $answer."\n\n".self::NOT_FROM_MANUAL['none'], 'evidence_quote' => null, 'sources' => [],
+                    'body' => $this->withManualNote($answer, 'none'), 'evidence_quote' => null, 'sources' => [],
                     'selected_source_id' => null, 'manual_coverage' => 'none', 'requires_human_review' => true];
             }
             $selected = collect($sources)->first(fn ($s) => $s['id'] === ($decision['source_id'] ?? null));
@@ -307,7 +300,7 @@ class MidaTicketSuggestionService
 
             return ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
                 'explanation' => self::REASONS['human_review_required'],
-                'body' => $coverage === 'partial' ? $answer."\n\n".self::NOT_FROM_MANUAL['partial'] : $answer,
+                'body' => $coverage === 'partial' ? $this->withManualNote($answer, 'partial') : $answer,
                 'evidence_quote' => $quote, 'sources' => [$selected],
                 'selected_source_id' => $selected['id'], 'requires_human_review' => true,
                 ...($general ? ['manual_coverage' => $coverage] : [])];
@@ -372,19 +365,16 @@ class MidaTicketSuggestionService
     }
 
     /**
-     * Drops only the phrase «(nota:) isto não vem do manual», with the brackets, dashes
-     * or comma around it and the , : ; right after it, never the content that follows:
-     * «Isto não vem do manual: depois clique em Guardar» keeps «Depois clique em Guardar».
+     * The model's text is never edited. If it already says «não vem do manual» (it is
+     * asked not to), that is the marker; otherwise the server appends its own note.
      */
-    private function withoutManualDisclaimer(string $answer): string
+    private function withManualNote(string $answer, string $coverage): string
     {
-        $answer = preg_replace('/\s*[,;]?\s*[(\[—–-]?\s*(?:nota:\s*)?(?:(?:isto|esta parte|isso)\s+)?n[ãa]o\s+vem\s+do\s+manual\s*[)\]—–-]?\s*[,:;]?\s*/iu', ' ', $answer);
-        $answer = preg_replace('/\s+([.,;:!?])/u', '$1', $answer);
-        $answer = preg_replace('/([.!?])[.,;:]+/u', '$1', $answer);
-        $answer = trim(preg_replace('/[ \t]{2,}/u', ' ', $answer), " \t,;:");
+        if (preg_match('/(?<![\p{L}\p{N}])n[ãa]o\s+vem\s+do\s+manual(?![\p{L}\p{N}])/iu', $answer)) {
+            return $answer;
+        }
 
-        // A word that now opens a sentence starts with a capital.
-        return preg_replace_callback('/(^|[.!?]\s+)(\p{Ll})/u', fn ($m) => $m[1].mb_strtoupper($m[2]), $answer);
+        return $answer."\n\n".self::NOT_FROM_MANUAL[$coverage];
     }
 
     private function modelFailure(SupportTicket $ticket, string $code): array

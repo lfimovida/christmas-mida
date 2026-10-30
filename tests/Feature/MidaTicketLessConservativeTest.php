@@ -188,7 +188,7 @@ class MidaTicketLessConservativeTest extends TestCase
     {
         $this->manual->shouldReceive('search')->andReturn([]);
         $this->provider->reply = $this->decision(['source_id' => null, 'evidence_quote' => '', 'manual_coverage' => 'none',
-            'answer' => 'Em plataformas deste tipo, os documentos anexam-se na página do processo, na zona de documentos. Isto não vem do manual.']);
+            'answer' => 'Em plataformas deste tipo, os documentos anexam-se na página do processo, na zona de documentos.']);
         $ticket = $this->runTicket('Como anexo um documento a um processo?', 'Preciso de juntar um comprovativo.');
 
         $this->assertSame('answered', $ticket->mida_automation['state']);
@@ -209,36 +209,46 @@ class MidaTicketLessConservativeTest extends TestCase
         $ticket = $this->runTicket('Como altero a minha password?', 'Onde mudo a password?');
 
         $comment = $ticket->comments()->sole();
-        $this->assertStringEndsWith(MidaTicketSuggestionService::NOT_FROM_MANUAL['partial'], $comment->body);
-        // The model's own «(isto não vem do manual)» is dropped: the server note is the only one.
-        $this->assertSame(1, mb_substr_count($comment->body, 'não vem do manual'));
-        $this->assertStringStartsWith('Abra o menu do seu nome e escolha Perfil. Use uma password longa.', $comment->body);
+        // The model already marked it: its text is kept as is and the server adds no second note.
+        $this->assertSame('Abra o menu do seu nome e escolha Perfil. Use uma password longa (isto não vem do manual).', $comment->body);
         $this->assertSame($this->article->id, $comment->mida_provenance['sources'][0]['id']);
         $this->assertSame('partial', $comment->mida_provenance['manual_coverage']);
     }
 
-    public static function modelDisclaimers(): array
+    public static function modelAnswers(): array
     {
-        // Review of f6746ff93: only the phrase goes, never the general-knowledge content.
+        // Review of 4b6e297f9: the model's text is never edited (the reviewer's strip4.php cases).
         return [
-            'sentence continues' => ['Abra o Perfil. Isto não vem do manual, mas em geral use uma password longa e com símbolos.',
-                'Abra o Perfil. Mas em geral use uma password longa e com símbolos.'],
-            'colon lead-in' => ['Isto não vem do manual: depois clique em Guardar e saia.', 'Depois clique em Guardar e saia.'],
-            'between dashes' => ['Abra o Perfil — isto não vem do manual — e guarde.', 'Abra o Perfil e guarde.'],
-            'after a comma' => ['Use uma password longa, isto não vem do manual.', 'Use uma password longa.'],
-            'bare lead-in' => ['Não vem do manual: use 12 caracteres', 'Use 12 caracteres'],
-            'in brackets' => ['Abra o Perfil. Use uma password longa (isto não vem do manual).', 'Abra o Perfil. Use uma password longa.'],
-            'nota sentence' => ['Abra o Perfil. Nota: isto não vem do manual.', 'Abra o Perfil.'],
+            ['Abra o Perfil. Use uma password longa (isto não vem do manual).', true],
+            ['Abra o Perfil. Isto não vem do manual, mas em geral use uma password longa e com símbolos.', true],
+            ['Abra o Perfil. Não vem do manual: use 12 caracteres, letras e números.', true],
+            ['Use uma password longa, isto não vem do manual.', true],
+            ['Abra o Perfil — isto não vem do manual — e guarde.', true],
+            ["Passo 1: abra o Perfil.\nIsto não vem do manual: depois clique em Guardar e saia.", true],
+            ['O manual não vem com exemplos; abra o Perfil.', false],
+            ['Isto não vem do manual de instruções do banco, peça-o ao gestor.', true],
+            ['O aviso diz «isto não vem do manual» e pode ignorá-lo.', true],
+            ["- Abra o Perfil\n- Não vem do manual: use uma password longa\n- Guarde", true],
+            ["Abra o Perfil.\n\nNota: isto não vem do manual. Use uma password longa.", true],
+            ['Abra o menu (p. ex. o Perfil) e guarde.', false],
+            ['Escolha Guardar... e aguarde.', false],
+            ['O documento não vem do manual do utilizador mas do banco.', true],
+            ['ABRA O PERFIL. NAO VEM DO MANUAL.', true],
+            ["- Abra o Perfil\n- Use uma password longa\n- Guarde", false],
         ];
     }
 
-    #[DataProvider('modelDisclaimers')]
-    public function test_a_model_written_disclaimer_loses_only_the_phrase(string $answer, string $expected): void
+    #[DataProvider('modelAnswers')]
+    public function test_the_model_text_is_kept_byte_for_byte_and_the_note_appears_once(string $answer, bool $alreadyMarked): void
     {
         $this->provider->reply = $this->decision(['manual_coverage' => 'partial', 'answer' => $answer]);
         $ticket = $this->runTicket('Como altero a minha password?', 'Onde mudo a password?');
+        $body = $ticket->comments()->sole()->body;
 
-        $this->assertSame($expected."\n\n".MidaTicketSuggestionService::NOT_FROM_MANUAL['partial'], $ticket->comments()->sole()->body);
+        $this->assertStringStartsWith($answer, $body);
+        $this->assertSame($alreadyMarked ? $answer : $answer."\n\n".MidaTicketSuggestionService::NOT_FROM_MANUAL['partial'], $body);
+        // One marker: the model's own, or else exactly one server note.
+        $this->assertSame($alreadyMarked ? 0 : 1, mb_substr_count($body, MidaTicketSuggestionService::NOT_FROM_MANUAL['partial']));
     }
 
     public static function stillEscalated(): array
