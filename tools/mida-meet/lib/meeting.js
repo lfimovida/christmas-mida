@@ -689,7 +689,10 @@ export class Meeting {
             await this.speakNow('Não consegui confirmar a ação com a plataforma. Verifique lá, por favor.', gen);
             return true;
         }
-        this.assistantPending = 0;
+        // A new request (not a yes/no) cancels the pending action on the platform: close the window.
+        // A yes/no that was not the follow-up (a «Mida, sim» said while the question was being spoken,
+        // which the platform ignores) leaves it open for the real answer; a follow-up already closed it.
+        if (!isYesNo(stripWake(question))) this.assistantPending = 0;
         const what = r.executed.length ? `executed ${r.executed.join(', ')}` : r.awaitingConfirmation ? 'asked for spoken confirmation' : 'answered';
         this.decision(r.executed.length ? 'assistant-action' : 'assistant', { speaker, reason: `platform ${what}, ${Date.now() - t0} ms`,
             links: r.links.map((l) => l.url) });
