@@ -81,8 +81,11 @@ export const config = {
     turn: {
         // She starts speaking only after nobody has been heard for this long (a real pause).
         pauseMs: num('MIDA_MEET_TURN_PAUSE_MS', 700),
-        // Longest she waits for that pause; after it the answer goes to the meeting chat instead of over someone.
+        // Longest she waits for that pause; after it the answer is kept and only a neutral cue is said at the
+        // next pause («Tenho uma resposta…»). Never the chat: a reply may carry client data.
         maxWaitMs: num('MIDA_MEET_TURN_MAX_WAIT_MS', 8000),
+        // How long a kept answer waits for «Mida» before it is dropped (logged).
+        heldAnswerMs: num('MIDA_MEET_HELD_ANSWER_MS', 120000),
         // A partial result counts as "someone is speaking" for this long after it arrives.
         partialHoldMs: num('MIDA_MEET_TURN_PARTIAL_HOLD_MS', 800),
         // A speech_on with no speech_off after this long is a lost event, not someone still talking.

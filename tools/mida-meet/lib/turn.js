@@ -21,12 +21,21 @@ export const BRIDGE = 'Como dizia, ';
 export const bridged = (sentence) => BRIDGE + sentence.replace(/^(\p{Lu})(?=\p{Ll}|\s)/u, (c) => c.toLowerCase());
 
 // «não, não, continua», «podes continuar», «diz, diz», «sim, continua», «desculpa, continua»: the whole
-// utterance is fillers + a «go on» verb (+ «por favor»). «Não continues» or «diz-me uma coisa» do not match.
+// utterance is fillers + a «go on» verb (+ «por favor»). «Diz-me uma coisa» does not match.
+// A «não» right before the verb (no pause/comma between) negates it: «Não continue.», «Não, não fale.»,
+// «Mida, não fale», «Não diga!» mean STOP, never go on. «Não, não, continua» (commas) still goes on.
 const FILLER = '(?:nao|sim|desculpa|desculpe|perdao|ok|okay|pronto|ah|ai|claro|pois|entao|esta bem|ta bem|mida|ja|olha)';
 const GO_ON = '(?:continua|continue|continuar|podes continuar|pode continuar|podes seguir|pode seguir|segue|siga|diz|diga|fala|fale|vai|vai em frente|acaba|acabe|termina|podes acabar|pode acabar|podes terminar|estavas a dizer|estava a dizer|como estavas a dizer)';
 const TAIL = '(?:por favor|la|entao|mida|a vontade|desculpa|desculpe)';
-const CONTINUE = new RegExp(`^(?:${FILLER} )*${GO_ON}(?: ${GO_ON})*(?: ${TAIL})*$`);
-export const isContinueText = (text) => CONTINUE.test(words(text));
+const SEP = '(?: ,)?';
+const GO_ON_UTTERANCE = new RegExp(`^(?:${FILLER}${SEP} )*${GO_ON}(?:${SEP} ${GO_ON})*(?:${SEP} ${TAIL})*${SEP}$`);
+const NEGATED = new RegExp(`(?:^| )nao ${GO_ON}(?: |$)`);
+const GO_ON_WORD = new RegExp(`(?:^| )(?:nao|${GO_ON})(?: |$)`);
+/** Words with pauses kept as « , » («Não, não fale.» → «nao , nao fale»). */
+const tokens = (s) => norm(s).replace(/[,;:.!?…]+/g, ' , ').replace(/[^a-z0-9, ]/g, ' ').split(/\s+/).filter(Boolean).join(' ').replace(/^(?:, )+|(?: ,)+$/g, '');
+export const isContinueText = (text) => { const t = tokens(text); return GO_ON_UTTERANCE.test(t) && !NEGATED.test(t); };
+/** «Não continue.» / «Não, não fale.» / «Não acabe.»: an order to stop. */
+export const isNegatedGoOn = (text) => { const t = tokens(text); return GO_ON_UTTERANCE.test(t) && NEGATED.test(t); };
 
 // Only a bare yes/no («sim», «não, não», «ok sim»), not «sim, mas qual é o prazo?».
 const BARE_YES = /^(?:(?:sim|ok|okay|claro|isso|exato|certo|pois|confirmo|esta bem|ta bem)\s?)+$/;
@@ -34,5 +43,7 @@ const BARE_NO = /^(?:(?:nao|cancela|cancelar)\s?)+$/;
 export const bareYesNo = (text) => { const w = words(text); return BARE_YES.test(w) ? 'yes' : BARE_NO.test(w) ? 'no' : null; };
 
 /** Short enough to ask the model whether it means «go on» (the fallback after the matcher). */
-export const continueCandidate = (text) => { const w = words(text); return !!w && w.split(' ').length <= 7 && !/\?\s*$/.test(String(text).trim()); };
+// Anything with «não» or a go-on verb was already decided by the matchers above (resume, stop, or new
+// speech such as «continua a dar erro» / «não continua assim»): never left to the model.
+export const continueCandidate = (text) => { const w = words(text); return !!w && w.split(' ').length <= 7 && !/\?\s*$/.test(String(text).trim()) && !GO_ON_WORD.test(w); };
 export const isQuestion = (text) => /\?\s*[»"]?\s*$/.test(String(text).trim());

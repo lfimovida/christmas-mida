@@ -19,8 +19,10 @@ import { request, consumeResponse, mediaUrlResolvedAllowed } from './http.js';
 import { UsageLedger } from './usage.js';
 import { AUTH_STATES, authorizationState, authorizationValid, mediaAuthorized, bindCaptureControl, invalidateForParticipant, requireAuthorization, syntheticAuthorization, PROVIDER_CAPTURE_HOLD } from './authorization.js';
 import { CaptureControl } from './capture-control.js';
-import { splitSentences, bridged, isContinueText, bareYesNo, continueCandidate, isQuestion } from './turn.js';
+import { splitSentences, bridged, isContinueText, isNegatedGoOn, bareYesNo, continueCandidate, isQuestion } from './turn.js';
 
+// LF-100584: the only thing said when nobody paused for her answer; the answer waits for «Mida».
+const HELD_CUE = 'Tenho uma resposta, digam «Mida» quando quiserem.';
 const TERMINAL = new Set(['done', 'fatal', 'cancelled', 'error']);
 const IN_CALL = new Set(['in_call_recording', 'in_call_not_recording']);
 
@@ -103,6 +105,13 @@ export class Meeting {
         this.lastPartialAt = 0;
         this.speaking = null; // { gen, sentences, index, bridge, said[], onDone, confirmation }
         this.interrupted = null; // same, plus { at, rel, speaker }: waits for the interruption's transcript
+        this.held = null; // an answer nobody paused for: { sentences, onDone, confirmation, private, at }
+        this.cueTimer = null;
+        this.relAnchor = null; // { rel, at }: the latest Recall timestamp and when it arrived (estimates «now» on the call's clock)
+        this.segments = new Map(); // speaker name → { on, off } wall clock of their latest speech_on/off
+        this.questionEnd = null; // { rel, at }: when the last «Confirma …?» finished playing
+        this.vadSeen = false;
+        this.vadMissingLogged = false;
         for (const receipt of Object.values(meta.manualReportRequests || {})) {
             if (receipt.status === 'running') {
                 receipt.status = 'failed'; receipt.reason = 'interrupted_by_restart';
@@ -219,8 +228,72 @@ export class Meeting {
         this.speakDone?.resolve('interrupted');
         this.speaking = null;
         this.interrupted = null;
+        this.held = null;
+        if (this.cueTimer) clearInterval(this.cueTimer);
+        this.cueTimer = null;
         this.clearBargeTimers();
         this.broadcast({ type: 'stop' });
+    }
+
+    /** «Now» on the call's relative clock (seconds): the latest Recall timestamp plus the time since it arrived. */
+    nowRel() {
+        return this.relAnchor ? Math.max(this.lastRel, this.relAnchor.rel + (Date.now() - this.relAnchor.at) / 1000) : this.lastRel;
+    }
+
+    /**
+     * MED-2 (review of #804): a yes/no that STARTED before the «Confirma …?» finished playing is never its
+     * answer, however short (a 100 ms «sim» does not barge in, so it is not an interruption either).
+     */
+    startedAfterQuestion(speaker, s) {
+        const q = this.questionEnd;
+        if (!q) return true;
+        if (s + 0.05 < q.rel) return false;
+        const seg = this.segments.get(speaker);
+        return !(seg && seg.on < q.at && (seg.off == null || seg.off >= q.at));
+    }
+
+    /** A queued request that will not be answered: always logged (review of #804). */
+    droppedJob(speaker, followUp, why) {
+        const reason = `${followUp ? 'confirmation «sim»' : 'request'} not answered: ${why}`;
+        if (this.deleted || this.closed) log(this.sid, `dropped ${reason}`);
+        else this.decision('dropped', { speaker, reason });
+    }
+
+    /** No pause came within turn.maxWaitMs: keep the answer, say only a neutral cue at the next pause. */
+    holdAnswer(plan) {
+        if (this.held) this.droppedJob(null, false, 'a newer answer replaced the one kept for later');
+        this.held = { sentences: plan.sentences, bridge: plan.bridge, onDone: plan.onDone, confirmation: plan.confirmation, private: plan.private, at: Date.now() };
+        this.decision('turn-held', { reason: `nobody paused for ${config.turn.maxWaitMs} ms: answer kept, cue at the next pause` });
+        if (this.cueTimer) clearInterval(this.cueTimer);
+        const gen = this.generation;
+        this.cueTimer = setInterval(() => {
+            const stop = () => { clearInterval(this.cueTimer); this.cueTimer = null; };
+            if (!this.held || !this.speechAllowed(gen)) return stop();
+            if (Date.now() - this.held.at > config.turn.heldAnswerMs) {
+                this.held = null;
+                this.droppedJob(null, false, 'the kept answer expired before anyone asked for it');
+                return stop();
+            }
+            if (this.speaking || this.humanSpeaking() || Date.now() - this.lastHumanSpeechAt < config.turn.pauseMs) return;
+            stop();
+            this.chain = this.chain.then(() => this.speakNow(HELD_CUE, gen, { cue: true }))
+                .catch((e) => { if (this.speechAllowed(gen)) this.error('cue failed: ' + e.message); });
+        }, 100);
+        return 'held';
+    }
+
+    /** «Mida» (or «Mida, diz») after the cue: say the kept answer now. */
+    deliverHeld(speaker) {
+        const held = this.held;
+        this.held = null;
+        if (this.cueTimer) clearInterval(this.cueTimer);
+        this.cueTimer = null;
+        const gen = this.generation;
+        this.decision('held-delivered', { speaker, reason: `kept answer said ${Math.round((Date.now() - held.at) / 1000)} s later` });
+        this.chain = this.chain.then(async () => {
+            const out = await this.speakNow(null, gen, { sentences: held.sentences, bridge: held.bridge, onDone: held.onDone, confirmation: held.confirmation, private: held.private });
+            if (out === 'completed') held.onDone?.();
+        }).catch((e) => { if (this.speechAllowed(gen)) { this.error('held answer failed: ' + e.message); this.setState('idle'); } });
     }
 
     clearBargeTimers() {
@@ -255,21 +328,25 @@ export class Meeting {
     }
 
     /** Wait while a barge-in check is pending; false when it stopped her. */
-    async settleBargeIn(gen) {
+    async settleBargeIn(gen, plan) {
         const until = Date.now() + config.turn.bargeInMinSpeechMs + 50;
-        while (this.bargeTimers.size && Date.now() < until && this.speechAllowed(gen)) await new Promise((r) => setTimeout(r, 10));
-        return this.speechAllowed(gen);
+        while (this.bargeTimers.size && Date.now() < until && !plan.bargedIn && this.speechAllowed(gen)) await new Promise((r) => setTimeout(r, 10));
+        return !plan.bargedIn && this.speechAllowed(gen);
     }
 
     onSpeechOn(id, name) {
+        this.vadSeen = true;
         if (this.isBot(name)) return;
         const now = Date.now();
         if (!this.vad.has(id)) this.vad.set(id, { since: now, name });
+        if (name) this.segments.set(name, { on: this.vad.get(id).since, off: null });
         this.lastHumanSpeechAt = now;
         if (this.speaking) this.armBargeIn(id);
     }
 
     onSpeechOff(id) {
+        const v = this.vad.get(id);
+        if (v?.name && this.segments.get(v.name)?.off === null) this.segments.get(v.name).off = Date.now();
         if (this.vad.delete(id)) this.lastHumanSpeechAt = Date.now();
         const t = this.bargeTimers.get(id);
         if (t) {
@@ -302,18 +379,18 @@ export class Meeting {
         this.lastPartialAt = this.lastHumanSpeechAt = Date.now();
     }
 
-    /** Stop her TTS now: abort synthesis, flush the page's audio, keep where she stopped. */
+    /**
+     * Stop her TTS now: abort synthesis, flush the page's audio, keep where she stopped. Only THIS speech
+     * stops: the generation and the queue stay, so other people's queued requests are still answered.
+     */
     bargeIn(speaker, startedAt = Date.now()) {
         const plan = this.speaking;
-        if (!plan || plan.gen !== this.generation || !this.speechAllowed(plan.gen)) return;
+        if (!plan || plan.bargedIn || !this.speechAllowed(plan.gen)) return;
+        plan.bargedIn = true;
         this.speaking = null;
         this.clearBargeTimers();
-        this.generation++;
         this.speechAbort.abort();
         this.speechAbort = new AbortController();
-        this.chain = Promise.resolve();
-        if (this.greetTimer) clearTimeout(this.greetTimer);
-        this.greetTimer = null;
         this.speakDone?.resolve('interrupted');
         this.broadcast({ type: 'stop' });
         const latency = Date.now() - startedAt;
@@ -364,6 +441,12 @@ export class Meeting {
         const said = stripWake(text);
         const where = `sentence ${it.index + 1}/${it.sentences.length}`;
         const command = isCommandText(text);
+        if (!command && isNegatedGoOn(said)) {
+            // «Não continue.», «Não, não fale.»: an order to stop, never «go on» (review of #804).
+            this.decision('interruption', { speaker, reason: `told to stop: answer dropped at ${where}` });
+            this.setState('idle');
+            return true;
+        }
         if (!command && await this.isContinue(said, gen)) {
             if (gen !== this.generation) return true;
             this.decision('resume-speech', { speaker, reason: `asked to go on: resuming at ${where}` });
@@ -392,10 +475,10 @@ export class Meeting {
     resumeSpeech(it) {
         const gen = this.generation;
         if (!this.speechAllowed(gen)) return;
-        const rest = { sentences: it.sentences.slice(it.index), bridge: true, onDone: it.onDone, confirmation: it.confirmation };
+        const rest = { sentences: it.sentences.slice(it.index), bridge: true, onDone: it.onDone, confirmation: it.confirmation, private: it.private };
         this.chain = this.chain.then(async () => {
-            await this.speakNow(null, gen, rest);
-            if (this.speechAllowed(gen)) it.onDone?.();
+            const out = await this.speakNow(null, gen, rest);
+            if (out === 'completed') it.onDone?.();
         }).catch((e) => { if (this.speechAllowed(gen)) { this.error('resume failed: ' + e.message); this.setState('idle'); } });
     }
 
@@ -607,7 +690,10 @@ export class Meeting {
             this.sendState();
         }
         const rel = d.timestamp?.relative;
-        if (typeof rel === 'number') this.lastRel = Math.max(this.lastRel, rel);
+        if (typeof rel === 'number') {
+            this.lastRel = Math.max(this.lastRel, rel);
+            if (!this.relAnchor || rel >= this.relAnchor.rel) this.relAnchor = { rel, at: Date.now() };
+        }
         if (!this.recordingLive) {
             this.recordingLive = true;
             this.maybeGreet();
@@ -653,8 +739,12 @@ export class Meeting {
         }
     }
 
+    /** Her own name, also with a platform suffix («Mida (LF) (Unverified)», «Mida (LF) - convidado»). */
     isBot(name) {
-        return !!name && name.trim().toLowerCase() === config.botName.toLowerCase();
+        if (!name) return false;
+        const n = name.trim().toLowerCase().replace(/\s+/g, ' ');
+        const b = config.botName.trim().toLowerCase().replace(/\s+/g, ' ');
+        return n === b || (n.startsWith(b) && /^[\s(\[\-–—|:]/.test(n.slice(b.length)));
     }
 
     onAudio(d) {
@@ -727,11 +817,16 @@ export class Meeting {
         const e = this.sampleToRel((offsetSec + durationSec) * 16000, checkpoints);
         const speaker = this.speakerFor(s, e);
         if (speaker === null) return; // the bot itself
+        if (!this.vadSeen && !this.vadMissingLogged) {
+            // Without per-participant speech events barge-in cannot fire: make that visible once.
+            this.vadMissingLogged = true;
+            this.decision('vad-missing', { reason: 'speech heard but no participant speech_on yet: barge-in is off until one arrives' });
+        }
         return this.handleUtterance(speaker, text, s, e);
     }
 
     /** Entry point shared by live STT and the admin "simulate" tool (same decisions, same logs). */
-    async handleUtterance(speaker, text, s = this.lastRel, e = this.lastRel) {
+    async handleUtterance(speaker, text, s = this.nowRel(), e = s) {
         if (!mediaAuthorized(this.meta, this.deps)) return;
         store.append(this.sid, 'live.jsonl', { rel: +s.toFixed(2), end: +e.toFixed(2), speaker, text });
         this.emit({ kind: 'transcript', speaker, text, rel: +s.toFixed(2) });
@@ -754,7 +849,10 @@ export class Meeting {
         }
         let followUp = false;
         const answer = stripWake(text);
-        if (!interruption && heardAt <= this.assistantPending && !isCommandText(text) && answer && isYesNo(answer)) {
+        const yesNoInWindow = !interruption && heardAt <= this.assistantPending && !isCommandText(text) && answer && isYesNo(answer);
+        if (yesNoInWindow && !this.startedAfterQuestion(speaker, s)) {
+            this.decision('assistant-skip', { speaker, reason: 'yes/no started before the question finished: not its answer' });
+        } else if (yesNoInWindow) {
             // The answer to Mida's spoken «Confirma …?», with or without her name («Sim, Mida.»):
             // only the platform decides whether it confirms.
             this.assistantPending = 0;
@@ -763,6 +861,14 @@ export class Meeting {
         }
         this.decision(det.kind, { speaker, reason: det.reason, command: det.command, text });
 
+        if (this.held && !followUp && (det.kind === 'bare' || (det.kind === 'addressed' && !det.weak && isContinueText(det.rest)))) {
+            if (!this.speechAllowed(gen)) return;
+            return this.deliverHeld(speaker);
+        }
+        if (this.held && (det.kind === 'addressed' || followUp)) {
+            this.held = null;
+            this.droppedJob(speaker, false, 'a new request replaced the answer kept for later');
+        }
         if (det.kind === 'bare') {
             if (!this.speechAllowed(gen)) return;
             this.pendingBare.set(speaker, Date.now() + config.followUpWindowMs);
@@ -837,18 +943,19 @@ export class Meeting {
         // nobody has heard yet: it is dropped, never sent after that question (review of PR #800).
         const queuedBehindPlatform = this.assistantInFlight > 0;
         this.setState('thinking');
+        const why = () => (this.meta.muted ? 'Mida was silenced' : 'speech was cancelled (stop / meeting end)');
         this.chain = this.chain.then(async () => {
-            if (!this.speechAllowed(gen)) return;
+            if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
             if (this.deps.askPlatformAssistant && queuedBehindPlatform && isYesNo(stripWake(question))) {
                 this.decision('assistant-skip', { speaker, reason: 'yes/no said before Mida asked anything' });
                 this.setState('idle');
                 return;
             }
             if (this.deps.askPlatformAssistant && await this.platformAnswer(speaker, question, followUp, gen, heardAt)) return;
-            if (!this.speechAllowed(gen)) return;
+            if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
             const t0 = Date.now();
             const snippets = await this.countedSearch(question, 4, 0.3);
-            if (!this.speechAllowed(gen)) return;
+            if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
             const kbText = snippets.length
                 ? snippets.map((s, i) => `[${i + 1}] ${s.src}${s.h ? ' — ' + s.h : ''}\n${s.c.slice(0, 1200)}`).join('\n\n')
                 : '(nenhum excerto relevante)';
@@ -856,11 +963,11 @@ export class Meeting {
                 { role: 'system', content: PERSONA() },
                 { role: 'user', content: `Transcrição recente da reunião:\n${this.recentLines(40)}\n\nExcertos da base de conhecimento:\n${kbText}\n\n${speaker} dirigiu-se a si: "${question}"\nResponda em voz (máximo 3 frases curtas).` },
             ], { maxTokens: 220, temperature: 0.4 });
-            if (!this.speechAllowed(gen)) return;
+            if (!this.speechAllowed(gen)) return this.droppedJob(speaker, followUp, why());
             this.decision('answer', { speaker, reason: `LLM ${Date.now() - t0} ms, ${snippets.length} kb snippets`, sources: snippets.map((s) => s.src) });
             const onDone = () => { this.lastAnswerAt = Date.now(); };
-            await this.speakNow(answer, gen, { onDone });
-            if (this.speechAllowed(gen)) onDone();
+            const out = await this.speakNow(answer, gen, { onDone });
+            if (out === 'completed' || out === 'chat') onDone();
         }).catch((e) => { if (this.speechAllowed(gen)) { this.error('answer failed: ' + e.message); this.setState('idle'); } });
     }
 
@@ -877,7 +984,7 @@ export class Meeting {
         try { r = await this.deps.askPlatformAssistant(this.meta, { text: question, speaker, followUp, heardAt }); }
         catch (e) { log(this.sid, `assistant unavailable (${String(e.message).slice(0, 80)})`); }
         finally { this.assistantInFlight--; }
-        if (!this.speechAllowed(gen)) return true;
+        if (!this.speechAllowed(gen)) { this.droppedJob(speaker, followUp, 'speech was cancelled while the platform answered'); return true; }
         if (!r?.handled) {
             if (!followUp) {
                 this.decision('assistant-fallback', { speaker, reason: `platform ${r ? r.reason || 'not handled' : 'unavailable'}; knowledge base answer` });
@@ -885,7 +992,7 @@ export class Meeting {
             }
             // Never answer a «sim» from the knowledge base: say what we know about the action.
             this.decision('assistant', { speaker, reason: 'confirmation not delivered to the platform' });
-            await this.speakNow('Não consegui confirmar a ação com a plataforma. Verifique lá, por favor.', gen);
+            await this.speakNow('Não consegui confirmar a ação com a plataforma. Verifique lá, por favor.', gen, { private: true });
             return true;
         }
         // A new request (not a yes/no) cancels the pending action on the platform: close the window.
@@ -898,15 +1005,17 @@ export class Meeting {
         if (!r.reply) { this.setState('idle'); return true; }
         const onDone = () => {
             this.lastAnswerAt = Date.now();
-            // The answer window opens once the question has been SAID: a «sim» heard during it is not the answer.
-            // After a barge-in this runs only once the resumed question has been said to the end.
+            // The answer window opens once the question has been SAID to the end by voice (never from the chat):
+            // a «sim» that started before this moment is not the answer. After a barge-in this runs only once
+            // the resumed question has been said to the end.
+            if (r.awaitingConfirmation) this.questionEnd = { rel: this.nowRel(), at: Date.now() };
             if (r.awaitingConfirmation) this.assistantPending = Math.min(Date.now() + 120000, Date.parse(r.expiresAt || '') || Date.now() + 120000);
             // A question back («Qual é o NIF?») gets the same short follow-up window as a bare «Mida».
             if (!r.awaitingConfirmation && r.reply.trim().endsWith('?')) this.pendingBare.set(speaker, Date.now() + config.followUpWindowMs);
         };
-        await this.speakNow(r.reply, gen, { onDone, confirmation: r.awaitingConfirmation });
-        if (!this.speechAllowed(gen)) return true;
-        onDone();
+        // private: a platform reply may carry client data; it is spoken, never written to the meeting chat.
+        const out = await this.speakNow(r.reply, gen, { onDone, confirmation: r.awaitingConfirmation, private: true });
+        if (out === 'completed') onDone();
         return true;
     }
 
@@ -921,10 +1030,11 @@ export class Meeting {
     /**
      * Speak `text` (or `opts.sentences`) sentence by sentence: the next sentence is synthesised while the
      * current one plays, and a barge-in knows which sentence it cut. Before the first sentence she waits for
-     * a real pause (LF-100584); if none comes within turn.maxWaitMs the text goes to the meeting chat.
-     * @param {{ sentences?: string[], bridge?: boolean, onDone?: Function, confirmation?: boolean }} opts
+     * a real pause (LF-100584); if none comes within turn.maxWaitMs the answer is kept (see holdAnswer).
+     * @param {{ sentences?: string[], bridge?: boolean, onDone?: Function, confirmation?: boolean, private?: boolean, cue?: boolean }} opts
      *   bridge = resumed after an interruption: the first sentence starts with «Como dizia, …».
-     * @returns {Promise<string|undefined>} the playback outcome ('completed', 'chat', …)
+     *   private = a platform reply: never written to the meeting chat. cue = the neutral «Tenho uma resposta» line.
+     * @returns {Promise<string|undefined>} 'completed' | 'interrupted' (barge-in) | 'held' | 'chat' | 'withheld' | a playback failure
      */
     async speakNow(text, gen, opts = {}) {
         if (!this.speechAllowed(gen)) return;
@@ -943,6 +1053,10 @@ export class Meeting {
         };
         let targets = new Set([...this.avatars].filter((ws) => ws.readyState === 1));
         if (!targets.size) {
+            if (opts.private) {
+                this.decision('chat-withheld', { reason: 'no avatar page connected: a platform reply is never written to the meeting chat' });
+                return 'withheld';
+            }
             this.decision('chat-fallback', { reason: 'no avatar page connected' });
             return sendChat();
         }
@@ -956,8 +1070,9 @@ export class Meeting {
             p.catch(() => { /* awaited below; a prefetch abandoned by a barge-in must not be unhandled */ });
             return p;
         };
-        const plan = { gen, sentences, index: 0, bridge: !!opts.bridge, said: [], onDone: opts.onDone || null, confirmation: !!opts.confirmation };
+        const plan = { gen, sentences, index: 0, bridge: !!opts.bridge, said: [], onDone: opts.onDone || null, confirmation: !!opts.confirmation, private: !!opts.private, bargedIn: false };
         let next = synth(0);
+        let finished = false;
         try {
             for (let i = 0; i < sentences.length; i++) {
                 const { audio, visemes } = await next;
@@ -966,13 +1081,14 @@ export class Meeting {
                     const floor = await this.waitForFloor(gen);
                     if (floor === 'cancelled' || !this.speechAllowed(gen)) return;
                     if (floor === 'timeout') {
-                        this.decision('turn-chat', { reason: `nobody paused for ${config.turn.maxWaitMs} ms: answer sent to the chat instead of spoken over someone` });
-                        return sendChat();
+                        // Never over someone, and never to the chat (it may hold client data): keep it.
+                        if (opts.cue) { log(this.sid, 'cue skipped: still no pause'); return 'skipped'; }
+                        return this.holdAnswer(plan);
                     }
                 }
                 // Someone started talking at the end of the last sentence: do not start a new one over them
                 // before the barge-in check decides (at most bargeInMinSpeechMs).
-                if (i > 0 && !(await this.settleBargeIn(gen))) return 'interrupted';
+                if (i > 0 && !(await this.settleBargeIn(gen, plan))) return plan.bargedIn ? 'interrupted' : undefined;
                 next = i + 1 < sentences.length ? synth(i + 1) : null;
                 for (const ws of targets) if (ws.readyState !== 1 || !this.avatars.has(ws)) targets.delete(ws);
                 if (!targets.size) { this.error('audio playback interrupted before delivery'); return; }
@@ -995,7 +1111,8 @@ export class Meeting {
                     clearTimeout(timer);
                     if (this.speakDone?.id === id) this.speakDone = null;
                 }
-                if (!this.speechAllowed(gen)) return 'interrupted';
+                if (plan.bargedIn) return 'interrupted';
+                if (!this.speechAllowed(gen)) return 'cancelled';
                 if (outcome !== 'completed') {
                     this.error(`audio playback ${outcome}`);
                     this.broadcast({ type: 'stop' });
@@ -1007,8 +1124,16 @@ export class Meeting {
                 targets = new Set([...targets].filter((ws) => this.avatars.has(ws)));
                 if (!targets.size && i + 1 < sentences.length) { this.error('audio playback interrupted before delivery'); return; }
             }
+            finished = true;
         } finally {
             if (this.speaking === plan) this.speaking = null;
+            // Cut by a failure or a stop after some sentences: the minutes still get what she said
+            // (a barge-in writes its own line).
+            if (!finished && !plan.bargedIn && plan.said.length && !this.deleted) {
+                const said = plan.said.join(' ');
+                store.append(this.sid, 'live.jsonl', { rel, speaker: 'Mida', text: said, mida: true, interrupted: true });
+                this.emit({ kind: 'mida_said', speaker: 'Mida', text: said, channel: 'voice', rel });
+            }
         }
         store.append(this.sid, 'live.jsonl', { rel, speaker: 'Mida', text: full, mida: true });
         this.emit({ kind: 'mida_said', speaker: 'Mida', text: full, channel: 'voice', rel });

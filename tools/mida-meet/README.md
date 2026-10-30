@@ -31,7 +31,9 @@ starts speaking only in a real pause (no `speech_on` open, no fresh STT partial 
 She speaks sentence by sentence. When someone else speaks over her for `MIDA_MEET_BARGE_IN_MIN_SPEECH_MS`, the
 TTS stops (synthesis aborted, `stop` flushes the page's audio) and the sentence is kept: «não, não, continua»,
 «podes continuar», «diz, diz»… resume there with «Como dizia, …»; a new question drops the old answer. An
-interruption is never the «sim» of a pending action: a confirmation question cut short is asked again.
+interruption is never the «sim» of a pending action: a confirmation question cut short is asked again, and a
+«sim» that started before the question finished playing is never its answer. A barge-in stops only her current
+speech (queued requests are still answered). Platform replies are never written to the meeting chat.
 
 It started as the LF-100505 prototype (mida-meet.outsmartis.dev). The prototype's own admin panel and the
 IMAP auto-join are still in the code, off by default (see env).
@@ -98,8 +100,8 @@ creation), JSON, header `X-Mida-Meet-Delivery: <uuid>:<n>` (same value on every 
   - `transcript`: a final live line from Azure STT (`speaker` from Recall's speech events, `rel` seconds).
   - `mida_said`: what Mida said, `channel: voice|chat` (chat = no avatar page, or a proactive hint with `confidence`).
   - `decision`: the wake-word/answer log (`decision`: addressed, bare, mention, weak-confirmed, muted, answer,
-    proactive-chat, proactive-skip, chat-fallback, greet, leave, turn-wait, turn-chat, barge-in,
-    interruption, resume-speech…); utterances without a wake word are not sent.
+    proactive-chat, proactive-skip, chat-fallback, greet, leave, turn-wait, turn-held, held-delivered, barge-in,
+    interruption, resume-speech, dropped, chat-withheld, vad-missing…); utterances without a wake word are not sent.
   - `chat`: a participant's chat message in the meeting.
   - `state`: `text` = new status (`joining|live|ended|failed`) or `muted|unmuted|suggestions_on|suggestions_off`.
   - `error`: STT, LLM, TTS, Recall or download errors (the meeting goes on).
@@ -225,7 +227,8 @@ A blank numeric variable counts as unset and uses the default. So do non-numeric
 | `MIDA_MEET_RETENTION_DAYS` | `30` | The daily sweep deletes `ended`/`failed` meetings older than this |
 | `MIDA_MEET_MAX_MEETINGS` | `5` | Meetings joining or live at once; one more create gets `503` |
 | `MIDA_MEET_TURN_PAUSE_MS` | `700` | Mida starts speaking only after nobody has been heard (VAD or STT partial) for this long |
-| `MIDA_MEET_TURN_MAX_WAIT_MS` | `8000` | Longest she waits for that pause; then the reply goes to the meeting chat instead of over someone |
+| `MIDA_MEET_TURN_MAX_WAIT_MS` | `8000` | Longest she waits for that pause; then the answer is kept and only «Tenho uma resposta, digam «Mida» quando quiserem.» is said at the next pause (never the chat) |
+| `MIDA_MEET_HELD_ANSWER_MS` | `120000` | How long a kept answer waits for «Mida» before it is dropped (logged as `dropped`) |
 | `MIDA_MEET_TURN_PARTIAL_HOLD_MS` | `800` | An STT partial counts as "someone is speaking" for this long |
 | `MIDA_MEET_VAD_STALE_MS` | `30000` | A `speech_on` without `speech_off` after this long is treated as a lost event |
 | `MIDA_MEET_BARGE_IN_MIN_SPEECH_MS` | `250` | Someone else's speech must last this long before her TTS stops (shorter = blip/noise) |
