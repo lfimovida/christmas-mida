@@ -9,6 +9,9 @@
 //   node --test tests/js/midaPageContextPrefill.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { midaPageContext } from '../../resources/js/Components/Mida/pageContext.js';
 import { stashPrefill, takePrefill } from '../../resources/js/Components/Mida/prefill.js';
 
@@ -50,6 +53,25 @@ test('o pré-preenchimento é lido uma só vez e só com os campos do formulári
 test('o pré-preenchimento expira', () => {
     stashPrefill({ form: 'lead_create', values: { name: 'Ana' } }, 0);
     assert.equal(takePrefill('lead_create', ['name'], 61_000), null);
+});
+
+// A fiação: sem estas linhas, as funções acima passam e a feature não existe.
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const source = (path) => readFileSync(resolve(root, path), 'utf8');
+
+test('o widget manda a página com cada pergunta e guarda o prefill antes de navegar', () => {
+    const widget = source('resources/js/Components/Mida/MidaWidget.jsx');
+    assert.match(widget, /client\.page = midaPageContext\(getLivePage\(\)\);/);
+    assert.match(widget, /stashPrefill\(action\.prefill\);\s*setStage\(false\);/);
+});
+
+test('o formulário «Nova lead» lê o prefill e só abre o modal (não submete)', () => {
+    const leads = source('resources/js/Pages/Leads/Index.jsx');
+    const start = leads.indexOf('takePrefill("lead_create"');
+    assert.ok(start > 0, 'o efeito de prefill existe');
+    const effect = leads.slice(start, leads.indexOf('const applyFilter'));
+    assert.match(effect, /setShowCreate\(true\)/);
+    assert.doesNotMatch(effect, /post\(|handleCreate|router\./);
 });
 
 test('uma navegação sem prefill limpa o que estava pendente', () => {

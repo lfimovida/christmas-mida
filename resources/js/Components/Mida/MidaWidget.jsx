@@ -270,8 +270,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         // largado enquanto o turno carrega não mude a do turno em curso.
         const turnVoice = lastInputVoiceRef.current;
         lastInputVoiceRef.current = false;
+        const client = { shown_message_id: lastShownAnswerId(messagesRef.current), voice: turnVoice };
         // LF-1559 — a página em que a pessoa está (o servidor verifica o registo).
-        const client = { shown_message_id: lastShownAnswerId(messagesRef.current), voice: turnVoice, page: midaPageContext(getLivePage()) };
+        client.page = midaPageContext(getLivePage());
 
         setInput("");
         setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text }]);
