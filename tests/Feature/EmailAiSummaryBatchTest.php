@@ -316,6 +316,23 @@ class EmailAiSummaryBatchTest extends TestCase
         $this->assertNull($row->summary);
     }
 
+    /** #787 re-review round 3 (R4) — the requester archived (Inactive, credit role kept) during a batch: nothing more is sent. */
+    public function test_an_account_archived_mid_run_stops_every_further_call(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1568');
+        $this->linkedEmails($proposal, 120);
+        $this->fake->during = function () {
+            if (count($this->fake->requests) === 1) {
+                $this->gc->fresh()->assignRole(\App\Http\Middleware\EnsureUserIsActive::INACTIVE_ROLE);
+            }
+        };
+
+        $row = $this->summarise($this->gc, $this->period());
+
+        $this->assertCount(1, $this->fake->requests);
+        $this->assertNull($row->summary);
+    }
+
     /** HIGH-1 — the consent check stands on its own: a withdrawal whose purge has not run yet stops the batches too. */
     public function test_a_withdrawn_process_stops_the_batches_even_before_its_summary_row_is_purged(): void
     {

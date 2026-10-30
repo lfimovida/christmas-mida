@@ -921,6 +921,51 @@ class ProcessEmailHttpTest extends TestCase
     }
 
     /**
+     * #787 re-review round 3 (R4) — the requester archived (role Inactive, the
+     * credit role kept) mid-run: the platform answers her 403, and the day
+     * sends nothing more — batched (after the response) and one-batch with a
+     * 429 (the retry).
+     */
+    public function test_an_account_archived_mid_run_stops_every_further_call_on_a_batched_day(): void
+    {
+        $this->archivedMidRun(45, 202);
+    }
+
+    public function test_an_account_archived_during_a_429_wait_is_not_followed_by_a_retry_on_a_one_batch_day(): void
+    {
+        $this->archivedMidRun(10, 422);
+    }
+
+    private function archivedMidRun(int $count, int $status): void
+    {
+        $gc = $this->staff('CreditTeamManager', "gc.inactive.{$count}@lfimovida.pt");
+        [$proposal] = $this->creditProcess($gc, "51{$count}");
+        $archive = fn () => $gc->fresh()->assignRole(\App\Http\Middleware\EnsureUserIsActive::INACTIVE_ROLE);
+        $provider = $this->countingProvider(function (int $call) use ($count, $archive) {
+            if ($call === 1) {
+                if ($count > 20) {
+                    $archive();
+
+                    return;
+                }
+                throw new \App\Services\Mida\MidaProviderException('synthetic 429', 429);
+            }
+        });
+        $day = $this->busyDay($gc, $proposal, $count);
+        \App\Services\ProcessEmail\EmailSummaryBatcher::$sleeper = fn () => $archive();
+        try {
+            $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])->assertStatus($status);
+        } finally {
+            \App\Services\ProcessEmail\EmailSummaryBatcher::$sleeper = null;
+        }
+
+        $this->assertTrue($gc->fresh()->hasRole('CreditTeamManager'));
+        $this->actingAs($gc->fresh())->getJson(route('process.email.thread', ['id' => $proposal->id]))->assertForbidden();
+        $this->assertSame(1, $provider->calls, "{$count} emails");
+        $this->assertNull(ProcessEmailSummary::where('proposal_id', $proposal->id)->value('summary'));
+    }
+
+    /**
      * #787 re-review R5 — an email deleted between the day count and the read:
      * the coverage is what was read (44 of 44), never «1 over the limit».
      */
