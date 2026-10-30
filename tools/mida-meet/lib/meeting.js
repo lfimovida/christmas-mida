@@ -12,7 +12,7 @@ import * as store from './store.js';
 import * as recall from './recall.js';
 import { chat, tts, createRecognizer } from './azure.js';
 import { searchKb } from './kb.js';
-import { detect, isCommandText } from './wake.js';
+import { detect, isCommandText, isYesNo } from './wake.js';
 import { generateReport, reportMarkdown, bestTranscript, transcriptText } from './report.js';
 import { Outbox } from './outbox.js';
 import { request, consumeResponse, mediaUrlResolvedAllowed } from './http.js';
@@ -82,6 +82,7 @@ export class Meeting {
         this.intervals = []; // { id, s, e }
         this.participants = new Map(meta.participants ? Object.entries(meta.participants) : []);
         this.pendingBare = new Map(); // speaker → expiry ms
+        this.assistantPending = 0; // LF-100582: until when a plain «sim»/«não» answers Mida's «Confirma …?»
         this.chain = Promise.resolve();
         this.generation = 0;
         this.finalsSinceJudge = 0;
@@ -203,6 +204,7 @@ export class Meeting {
         this.speechAbort = new AbortController();
         this.chain = Promise.resolve();
         this.pendingBare.clear();
+        this.assistantPending = 0;
         if (this.greetTimer) clearTimeout(this.greetTimer);
         this.greetTimer = null;
         this.speakDone?.resolve('interrupted');
@@ -550,6 +552,13 @@ export class Meeting {
             this.pendingBare.delete(speaker);
             det = { kind: 'addressed', rest: text, reason: 'follow-up after a bare "Mida"', command: isCommandText(text), weak: false };
         }
+        let followUp = false;
+        if (det.kind === 'none' && Date.now() <= this.assistantPending && isYesNo(text)) {
+            // The answer to Mida's spoken «Confirma …?»: only the platform decides whether it confirms.
+            this.assistantPending = 0;
+            followUp = true;
+            det = { kind: 'addressed', rest: text, reason: 'answer to a spoken confirmation', command: null, weak: false };
+        }
         this.decision(det.kind, { speaker, reason: det.reason, command: det.command, text });
 
         if (det.kind === 'bare') {
@@ -569,7 +578,7 @@ export class Meeting {
             }
             if (det.command === 'silence') return this.silence(speaker);
             if (det.command === 'resume') return this.resume(speaker);
-            return this.enqueueAnswer(speaker, det.rest || text);
+            return this.enqueueAnswer(speaker, det.rest || text, { followUp });
         }
         return this.afterFinal();
     }
@@ -619,11 +628,13 @@ export class Meeting {
         this.sendState();
     }
 
-    enqueueAnswer(speaker, question) {
+    enqueueAnswer(speaker, question, { followUp = false } = {}) {
         const gen = this.generation;
         if (!this.speechAllowed(gen)) return;
         this.setState('thinking');
         this.chain = this.chain.then(async () => {
+            if (!this.speechAllowed(gen)) return;
+            if (this.deps.askPlatformAssistant && await this.platformAnswer(speaker, question, followUp, gen)) return;
             if (!this.speechAllowed(gen)) return;
             const t0 = Date.now();
             const snippets = await this.countedSearch(question, 4, 0.3);
@@ -640,6 +651,42 @@ export class Meeting {
             await this.speakNow(answer, gen);
             if (this.speechAllowed(gen)) this.lastAnswerAt = Date.now();
         }).catch((e) => { if (this.speechAllowed(gen)) { this.error('answer failed: ' + e.message); this.setState('idle'); } });
+    }
+
+    /**
+     * LF-100582: the platform runs the chat's tools as the meeting organiser and returns what to say.
+     * @returns {Promise<boolean>} true when the platform handled it (spoken or deliberately silent);
+     *   false → the caller answers from the knowledge base as before.
+     */
+    async platformAnswer(speaker, question, followUp, gen) {
+        requireAuthorization(this.meta, this.deps);
+        const t0 = Date.now();
+        let r = null;
+        try { r = await this.deps.askPlatformAssistant(this.meta, { text: question, speaker, followUp }); }
+        catch (e) { log(this.sid, `assistant unavailable (${String(e.message).slice(0, 80)})`); }
+        if (!this.speechAllowed(gen)) return true;
+        if (!r?.handled) {
+            if (!followUp) {
+                this.decision('assistant-fallback', { speaker, reason: `platform ${r ? r.reason || 'not handled' : 'unavailable'}; knowledge base answer` });
+                return false;
+            }
+            // Never answer a «sim» from the knowledge base: say what we know about the action.
+            this.decision('assistant', { speaker, reason: 'confirmation not delivered to the platform' });
+            await this.speakNow('Não consegui confirmar a ação com a plataforma. Verifique lá, por favor.', gen);
+            return true;
+        }
+        this.assistantPending = r.awaitingConfirmation
+            ? Math.min(Date.now() + 120000, Date.parse(r.expiresAt || '') || Date.now() + 120000) : 0;
+        const what = r.executed.length ? `executed ${r.executed.join(', ')}` : r.awaitingConfirmation ? 'asked for spoken confirmation' : 'answered';
+        this.decision(r.executed.length ? 'assistant-action' : 'assistant', { speaker, reason: `platform ${what}, ${Date.now() - t0} ms`,
+            links: r.links.map((l) => l.url) });
+        if (!r.reply) { this.setState('idle'); return true; }
+        await this.speakNow(r.reply, gen);
+        if (!this.speechAllowed(gen)) return true;
+        this.lastAnswerAt = Date.now();
+        // A question back («Qual é o NIF?») gets the same short follow-up window as a bare «Mida».
+        if (!r.awaitingConfirmation && r.reply.trim().endsWith('?')) this.pendingBare.set(speaker, Date.now() + config.followUpWindowMs);
+        return true;
     }
 
     enqueueSpeak(text) {

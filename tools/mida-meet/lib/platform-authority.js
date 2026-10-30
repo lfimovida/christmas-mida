@@ -9,6 +9,7 @@
 import crypto from 'node:crypto';
 import { config } from './config.js';
 import { request } from './http.js';
+import { askAssistant } from './platform-assistant.js';
 
 export const SIGNATURE_HEADER = 'x-mida-meet-signature';
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1)$/;
@@ -56,7 +57,11 @@ export function platformAuthority(deps, { key = config.workerToken, fetchImpl = 
         return proof;
     }
 
-    return { ...deps, verifyCaptureAuthority,
+    // LF-100582: woken utterances go to the platform's assistant (organiser's tools) first.
+    const askPlatformAssistant = deps.askPlatformAssistant
+        || ((meta, req) => askAssistant(meta, req, { key, fetchImpl }));
+
+    return { ...deps, verifyCaptureAuthority, askPlatformAssistant,
         attachWorker(value) {
             worker = value;
             const running = new Set();

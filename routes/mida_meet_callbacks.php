@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\MidaMeetAssistantController;
 use App\Http\Controllers\MidaMeetAuthorityController;
 use App\Http\Controllers\MidaMeetCallbackController;
 use Illuminate\Support\Facades\Route;
@@ -24,4 +25,6 @@ Route::prefix('api/mida-meet/{uuid}')
         Route::post('/minutes', [MidaMeetCallbackController::class, 'minutes'])->name('mida-meet.callback.minutes');
         // André 29/10: o worker pergunta aqui se a declaração do organizador ainda o autoriza.
         Route::post('/authority', [MidaMeetAuthorityController::class, 'verify'])->name('mida-meet.callback.authority');
+        // LF-100582: o que pedem à Mida na reunião, feito na plataforma como o organizador.
+        Route::post('/assistant', [MidaMeetAssistantController::class, 'handle'])->name('mida-meet.callback.assistant');
     });

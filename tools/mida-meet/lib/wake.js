@@ -57,6 +57,11 @@ export function detect(text) {
     return { kind: 'mention', rest: raw, reason: `wake "${hit}" mid-sentence (word ${where}/${words.length})`, command: null, weak: true };
 }
 
+// LF-100582: right after Mida asks «Confirma …?» a plain «sim» / «não» is the answer, even without
+// her name. Only yes/no-shaped utterances qualify; the platform decides whether it really confirms.
+const YES_NO = /^(sim|nao|confirmo|confirma|confirmado|pode avancar|avanca|esta bem|de acordo|cancela|cancelar|ok sim)\b/;
+export const isYesNo = (text) => YES_NO.test(norm(text).replace(/^[^a-z]+/, ''));
+
 export const isCommandText = (text) => {
     const n = norm(text);
     return SILENCE.test(n) ? 'silence' : RESUME.test(n) ? 'resume' : null;

@@ -143,6 +143,9 @@ class MidaMeeting extends Model
             'organizer_authority_by' => 'integer',
             'organizer_authority_at' => 'datetime',
             'organizer_authority_revoked_at' => 'datetime',
+            'assistant_conversation_id' => 'integer',
+            'assistant_pending_action_id' => 'integer',
+            'assistant_pending_expires_at' => 'datetime',
         ];
     }
 
