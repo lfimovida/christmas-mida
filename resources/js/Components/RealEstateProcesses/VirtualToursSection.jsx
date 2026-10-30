@@ -5,6 +5,7 @@ import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, v
 import { CSS } from "@dnd-kit/utilities";
 import { FaArrowLeft, FaArrowRight, FaEye, FaEyeSlash, FaGripVertical, FaPen, FaPlus, FaSpinner, FaTrash, FaVrCardboard } from "react-icons/fa";
 import { handleToast, toastFlash } from "@/Components/toast";
+import FileInput from "@/Components/FileInput";
 import { Button } from "@/Components/ui/button";
 import PanoramaViewer from "@/Components/VirtualTours/PanoramaViewer";
 import { moveItem } from "@/lib/virtualTours";
@@ -138,10 +139,10 @@ function NewTourForm({ process, hosts, onDone }) {
                     <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} required placeholder="https://kuula.co/share/…" className={inputClass} />
                 </label>
             )}
-            <label className="block text-xs font-bold text-neutral-700 space-y-1">
+            <div className="text-xs font-bold text-neutral-700 space-y-1">
                 <span>Imagem de capa (opcional)</span>
-                <input type="file" accept=".jpg,.jpeg,.png,.webp" onChange={(e) => setCover(e.target.files?.[0] || null)} className="block text-xs" />
-            </label>
+                <FileInput accept=".jpg,.jpeg,.png,.webp" file={cover} onChange={(e) => setCover(e.target.files?.[0] || null)} buttonLabel="Escolher capa" />
+            </div>
             <div className="flex gap-3 justify-end">
                 <Button variant="dark" type="button" onClick={onDone}>Cancelar</Button>
                 <Button variant="primary" type="submit" disabled={saving || !name.trim()}>{saving ? "A criar…" : "Criar visita"}</Button>
@@ -178,9 +179,9 @@ function TourRow({ process, tour, canManage, canWrite, ask, open, onToggle }) {
                     </button>
                 )}
                 {tour.cover_url ? (
-                    <img src={tour.cover_url} alt="" className="h-10 w-20 object-cover rounded-xl flex-shrink-0" />
+                    <img src={tour.cover_url} alt="" className="h-10 w-20 object-cover rounded-lg flex-shrink-0" />
                 ) : (
-                    <span className="h-10 w-20 rounded-xl bg-neutral-50 flex items-center justify-center flex-shrink-0 text-neutral-400"><FaVrCardboard /></span>
+                    <span className="h-10 w-20 rounded-lg bg-neutral-50 flex items-center justify-center flex-shrink-0 text-neutral-400"><FaVrCardboard /></span>
                 )}
                 <div className="min-w-0 flex-1">
                     <p className="text-sm font-bold text-black break-words">{tour.name}</p>
@@ -284,10 +285,7 @@ function TourEditor({ process, tour, canManage, canWrite, ask }) {
             </div>
             <div className="flex flex-wrap items-center gap-3">
                 {canWrite && (
-                    <label className="text-xs font-bold text-neutral-700">
-                        <span className="mr-2">{tour.has_cover ? "Substituir a capa" : "Imagem de capa"}</span>
-                        <input type="file" accept=".jpg,.jpeg,.png,.webp" onChange={(e) => setCover(e.target.files?.[0] || null)} className="text-xs" />
-                    </label>
+                    <FileInput accept=".jpg,.jpeg,.png,.webp" file={cover} onChange={(e) => setCover(e.target.files?.[0] || null)} buttonLabel={tour.has_cover ? "Substituir a capa" : "Escolher capa"} />
                 )}
                 {canManage && tour.has_cover && (
                     <button type="button" onClick={() => save({ remove_cover: 1 })} className="text-xs font-bold text-neutral-600 hover:text-red-600">Remover a capa</button>
@@ -329,7 +327,7 @@ function TourEditor({ process, tour, canManage, canWrite, ask }) {
                         <ul className="flex gap-3 overflow-x-auto pb-1">
                             {scenes.map((scene, index) => (
                                 <li key={scene.id} className="flex-shrink-0 w-44 space-y-1.5">
-                                    <img src={scene.thumb_url} alt={`Divisão ${scene.name}`} className="h-20 w-44 object-cover rounded-xl" />
+                                    <img src={scene.thumb_url} alt={`Divisão ${scene.name}`} className="h-20 w-44 object-cover rounded-lg" />
                                     <input
                                         key={`${scene.id}-${scene.name}`}
                                         defaultValue={scene.name}

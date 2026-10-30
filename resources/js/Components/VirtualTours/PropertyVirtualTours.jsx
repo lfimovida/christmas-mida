@@ -40,7 +40,7 @@ export default function PropertyVirtualTours({ tours = [] }) {
                                     onClick={() => setActiveId(tour.id)}
                                     className={`flex items-center gap-2 rounded-2xl pl-1.5 pr-4 py-1.5 text-sm font-bold border transition-colors ${selected ? "border-primary bg-primary text-white" : "border-neutral-200 bg-white text-neutral-700 hover:border-primary"}`}
                                 >
-                                    {tour.cover_url && <img src={tour.cover_url} alt="" className="h-9 w-16 object-cover rounded-xl" loading="lazy" />}
+                                    {tour.cover_url && <img src={tour.cover_url} alt="" className="h-9 w-16 object-cover rounded-lg" loading="lazy" />}
                                     {tour.name}
                                 </button>
                             );
