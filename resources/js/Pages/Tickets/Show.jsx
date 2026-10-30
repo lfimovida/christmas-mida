@@ -155,6 +155,7 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                                     {c.body && <div className="break-words text-neutral-900">
                                                         <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>{c.body}</ReactMarkdown>
                                                     </div>}
+                                                    {["partial", "none"].includes(c.manual_coverage) && <p className="mt-2 text-sm"><span className="rounded-lg bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-900">{c.manual_coverage === "partial" ? "Parte desta resposta não vem do manual; baseia-se no conhecimento geral." : "Esta resposta não vem do manual; baseia-se no conhecimento geral."}</span></p>}
                                                     {c.sources?.length > 0 && <p className="mt-2 text-sm text-neutral-600">Fontes consultadas: {c.sources.map((source, index) => <span key={`${source.url}-${index}`}>{index > 0 && ", "}<Link href={source.url} className="font-semibold text-accent hover:underline">Manual — {source.title}</Link></span>)}</p>}
                                                     {c.can_feedback && <div className="mt-3 space-y-2">
                                                         <p className="text-sm font-semibold text-neutral-800">Esta resposta resolveu o problema?</p>

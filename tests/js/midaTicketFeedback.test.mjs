@@ -136,3 +136,17 @@ test('allows safe links and renders code as text while blocking active HTML and 
     assert.doesNotMatch(html, /<(?:script|iframe|img|svg)\b|href="(?:javascript:|data:|vbscript:|\/\/)|\son(?:error|load)=/i);
     assert.match(html, /<code class="language-js">alert\(&quot;literal&quot;\);/);
 });
+
+// LF-100457 (review of 1b1101bb5): the «não vem do manual» marker is a badge driven by the
+// comment's manual_coverage; the model text is rendered as is and never scanned.
+test('shows the not-from-the-manual badge from manual_coverage only', async () => {
+    const Show = await load();
+    const body = 'Use uma password longa.';
+    const html = (coverage) => renderToStaticMarkup(React.createElement(Show, { ...props, comments: [{ ...props.comments[0], body, manual_coverage: coverage }] }));
+    assert.match(html('partial'), /Parte desta resposta não vem do manual/);
+    assert.match(html('none'), /Esta resposta não vem do manual/);
+    assert.doesNotMatch(html('full'), /não vem do manual/);
+    assert.doesNotMatch(html(null), /não vem do manual/);
+    const marked = renderToStaticMarkup(React.createElement(Show, { ...props, comments: [{ ...props.comments[0], body: 'Isto não vem do manual.', manual_coverage: 'full' }] }));
+    assert.equal((marked.match(/não vem do manual/g) || []).length, 1);
+});

@@ -32,12 +32,6 @@ class MidaTicketSuggestionService
         'human_review_required' => 'A sugestão do modelo exige revisão humana da fundamentação e do português de Portugal antes de responder.',
     ];
 
-    /** LF-100457 — added by the server, never left to the model, whenever an answer is not all manual. */
-    public const NOT_FROM_MANUAL = [
-        'partial' => '_Nota: parte desta resposta não vem do manual; baseia-se no conhecimento geral da plataforma e do setor._',
-        'none' => '_Nota: isto não vem do manual; a resposta baseia-se no conhecimento geral da plataforma e do setor._',
-    ];
-
     public function __construct(private MidaManualService $manual, private MidaProvider $provider) {}
 
     public static function available(?User $user, ?Request $request = null): bool
@@ -284,29 +278,34 @@ class MidaTicketSuggestionService
             $selected = $coverage === 'none' ? null
                 : collect($sources)->first(fn ($s) => $s['id'] === ($decision['source_id'] ?? null));
             $quote = $selected ? $this->verifiedQuote($decision['evidence_quote'], $selected['content']) : null;
+            // LF-100457 (review of 1b1101bb5): general knowledge is only for topics outside the LF
+            // platform. Anything about LF screens, menus or buttons needs a verified citation.
+            $platform = $general && $this->mentionsPlatform($answer);
             if ($general && ($selected === null || $quote === null)) {
-                // LF-100457 (validation 30/10): with general knowledge on, a citation that does not
-                // check out (none claimed, unknown source, non-verbatim quote) no longer escalates.
-                // Nothing is attributed to the manual: no source link, and the «não vem do manual»
-                // note. The data, action, role and injection guards above all still apply.
-                if ($coverage !== 'none') {
-                    Log::info('Mida ticket citation not verified; published as general knowledge', ['ticket_id' => $ticket->id]);
+                if ($platform) {
+                    return $this->lowConfidence($ticket, $classification, 'platform_without_citation');
                 }
 
+                // Outside the platform (e.g. Word → PDF): published with no source link and
+                // manual_coverage=none, which the page shows as «não vem do manual».
                 return ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
                     'explanation' => self::REASONS['human_review_required'],
-                    'body' => $this->withManualNote($answer, 'none'), 'evidence_quote' => null, 'sources' => [],
+                    'body' => $answer, 'evidence_quote' => null, 'sources' => [],
                     'selected_source_id' => null, 'manual_coverage' => 'none', 'requires_human_review' => true];
             }
             if ($selected === null || $quote === null) {
                 return $this->lowConfidence($ticket, $classification, $selected === null ? 'unknown_source' : 'quote_not_verbatim');
             }
+            if ($platform && ! $this->platformTermsCited($answer, $quote)) {
+                return $this->lowConfidence($ticket, $classification, 'platform_term_not_cited');
+            }
             $selected['url'] = route('manual.show', $selected['slug'], false);
 
+            // The model text is never edited: the «não vem do manual» marker is the comment's
+            // manual_coverage, rendered by the page.
             return ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
                 'explanation' => self::REASONS['human_review_required'],
-                'body' => $coverage === 'partial' ? $this->withManualNote($answer, 'partial') : $answer,
-                'evidence_quote' => $quote, 'sources' => [$selected],
+                'body' => $answer, 'evidence_quote' => $quote, 'sources' => [$selected],
                 'selected_source_id' => $selected['id'], 'requires_human_review' => true,
                 ...($general ? ['manual_coverage' => $coverage] : [])];
 
@@ -351,6 +350,22 @@ class MidaTicketSuggestionService
             'plataforma', 'entrar', 'ajuda', 'olá', 'bom', 'dia', 'boa', 'tarde', 'obrigado', 'obrigada',
             // LF-100457 (validation 30/10): «Gostava de saber como posso alterar a minha password».
             'gostava', 'gostaria', 'queria', 'saber', 'pode', 'podem', 'explicar', 'ajudar', 'por', 'favor'];
+        // Review of 1b1101bb5: a how-to with a value marker («A antiga: ajuda.», «é perfil»)
+        // escalates even when the value is an allowed word. Markers: «:» or «=», a word such as
+        // antiga/atual/nova/anterior/era/é/foi within four words of the noun, or any sentence
+        // after a question mark (title and message are checked one at a time).
+        if (preg_match('/[:=]/u', $text)) {
+            return true;
+        }
+        foreach (preg_split('/\n/u', $text) as $part) {
+            if (preg_match('/\?\s*\S/u', $part)) {
+                return true;
+            }
+        }
+        if (preg_match('/(?<![\p{L}-])(?:password|senha|palavrapasse|pin)(?:\W+[\p{L}\p{N}-]+){0,4}?\W+(?:antiga|antigo|atual|actual|nova|novo|anterior|era|é|foi)(?![\p{L}-])'
+            .'|(?<![\p{L}-])(?:antiga|antigo|atual|actual|nova|novo|anterior|era|é|foi)(?:\W+[\p{L}\p{N}-]+){0,3}?\W+(?:password|senha|palavrapasse|pin)(?![\p{L}-])/u', $text)) {
+            return true;
+        }
         // Words and single punctuation marks, in order, so «senha, como» is not «senha como».
         preg_match_all('/[\p{L}\p{M}\p{N}-]+|[^\s\p{L}\p{M}\p{N}-]/u', $text, $matches);
         $tokens = $matches[0];
@@ -371,17 +386,55 @@ class MidaTicketSuggestionService
         return false;
     }
 
-    /**
-     * The model's text is never edited. If it already says «não vem do manual» (it is
-     * asked not to), that is the marker; otherwise the server appends its own note.
-     */
-    private function withManualNote(string $answer, string $coverage): string
+    /** LF platform vocabulary: UI words, a published manual title or a known page name. */
+    private function mentionsPlatform(string $answer): bool
     {
-        if (preg_match('/(?<![\p{L}\p{N}])n[ãa]o\s+vem\s+do\s+manual(?![\p{L}\p{N}])/iu', $answer)) {
-            return $answer;
+        if (preg_match('/(?<![\p{L}\p{N}])(?:menus?|separador(?:es)?|bot[ãa]o|bot[õo]es|clique|clicar|carregue|carregar\s+em|'
+            .'ecr[ãa]s?|p[áa]ginas?|painel|sec[çc][ãa]o|sec[çc][õo]es|opç[ãa]o|opç[õo]es|ícone|separador|barra\s+lateral|'
+            .'dashboard|perfil|defini[çc][õo]es|configura[çc][õo]es|plataforma|portal)(?![\p{L}\p{N}])/iu', $answer)) {
+            return true;
+        }
+        foreach ($this->platformLabels() as $title) {
+            if (preg_match('/(?<![\p{L}\p{N}])'.preg_quote($title, '/').'(?![\p{L}\p{N}])/iu', $answer)) {
+                return true;
+            }
         }
 
-        return $answer."\n\n".self::NOT_FROM_MANUAL[$coverage];
+        return false;
+    }
+
+    /**
+     * Every LF screen, menu or button the answer names must appear in the cited passage:
+     * «quoted» or **bold** labels, «a > b» path segments and capitalised words that do not
+     * open a sentence or line.
+     */
+    private function platformTermsCited(string $answer, string $quote): bool
+    {
+        $terms = [];
+        preg_match_all('/«([^»]{2,60})»|"([^"]{2,60})"|\*\*([^*]{2,60})\*\*/u', $answer, $m);
+        foreach ([...$m[1], ...$m[2], ...$m[3]] as $term) {
+            $terms[] = $term;
+        }
+        foreach (preg_split('/\R/u', $answer) as $line) {
+            if (str_contains($line, '>')) {
+                foreach (explode('>', $line) as $segment) {
+                    preg_match('/[\p{L}\p{N}][\p{L}\p{N} -]*$/u', trim($segment, " .,;:*_«»\"'"), $last);
+                    if (($last[0] ?? '') !== '') {
+                        $terms[] = $last[0];
+                    }
+                }
+            }
+            preg_match_all('/(?<=[\p{Ll}\p{N},;:(] )\p{Lu}[\p{Ll}\p{M}]+(?: (?:d[aeo]s? )?\p{Lu}[\p{Ll}\p{M}]+)*/u', $line, $caps);
+            array_push($terms, ...$caps[0]);
+        }
+        foreach ($terms as $term) {
+            $term = trim(preg_replace('/^[\s*_]+|[\s*_]+$/u', '', $term));
+            if (mb_strlen($term) >= 2 && mb_stripos($quote, $term) === false) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /** Which check refused the answer, logged without any ticket or model text. */
@@ -392,13 +445,18 @@ class MidaTicketSuggestionService
         return $this->escalate('low_confidence', $classification);
     }
 
+    /** @return list<string> titles of published manual articles, longest first */
+    private function platformLabels(): array
+    {
+        return ManualArticle::where('status', 'published')->pluck('title')
+            ->map(fn ($title) => trim((string) $title))->filter(fn ($title) => mb_strlen($title) >= 3)
+            ->sortByDesc(fn ($title) => mb_strlen($title))->values()->all();
+    }
+
     /** Titles of published manual articles, removed only for the proper-name check. */
     private function withoutPlatformLabels(string $text): string
     {
-        $titles = ManualArticle::where('status', 'published')->pluck('title')
-            ->map(fn ($title) => trim((string) $title))->filter(fn ($title) => mb_strlen($title) >= 3)
-            ->sortByDesc(fn ($title) => mb_strlen($title))->values();
-        foreach ($titles as $title) {
+        foreach ($this->platformLabels() as $title) {
             $text = preg_replace('/(?<![\p{L}\p{N}])'.preg_quote($title, '/').'(?![\p{L}\p{N}])/u', ' ', $text);
         }
 
@@ -618,14 +676,15 @@ knowledge only as allowed below.',
 
 This answer is published to the ticket author as an automatic MIDA answer; the author can mark it
 resolved or ask for human support, so help whenever you reasonably can. Prefer the supplied
-authorized manual articles. You MAY also use general knowledge of how web platforms work and of the
-Portuguese insurance and credit-intermediation sector. Never invent LF-specific menus, buttons,
-deadlines, prices, rules, permissions or commitments that no supplied article states; describe
-them generically instead. Changing one's own password or profile data is a usage question.
+authorized manual articles. You MAY use general knowledge ONLY for topics outside the LF platform
+(e.g. office software, the browser, the Portuguese insurance and credit-intermediation sector).
+Anything about LF screens, pages, menus, tabs or buttons must come from the selected article and be
+named exactly as it is written there; never invent LF-specific menus, buttons, deadlines, prices,
+rules, permissions or commitments. Changing one's own password or profile data is a usage question.
 Return exactly one more string field, manual_coverage: "full" when one supplied article supports
 every instruction; "partial" when it supports part and the rest is general knowledge; "none" when no supplied
-article helps, with source_id null and evidence_quote empty. The server itself adds the note
-«isto não vem do manual»: do not write it in the answer. For full/partial, evidence_quote
+article helps, with source_id null and evidence_quote empty. The page itself shows that a
+reply is not from the manual («isto não vem do manual»): do not write it in the answer. For full/partial, evidence_quote
 follows the rules above for the selected article. Missing documentation alone is not a reason to
 escalate a simple usage question. sufficient_information=true means you can give a useful, correct
 answer; confidence "high" means you are confident it helps. If you cannot help, use unknown/low.

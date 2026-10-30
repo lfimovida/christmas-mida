@@ -56,8 +56,11 @@ class MidaTicketLessConservativeTest extends TestCase
         $this->author->assignRole('Consultant');
         $this->manager = User::factory()->create(['email_verified_at' => now()]);
         $this->manager->assignRole('CEO');
-        // Only the master switches: every other knob keeps its shipped default.
+        // The DEV validation set-up: master on plus the three opt-in knobs (they ship OFF,
+        // see test_the_shipped_defaults_are_the_27_10_internal_draft_flow).
         config(['mida_ticket_support.enabled' => true, 'services.mida.enabled' => true,
+            'mida_ticket_support.publish_answers' => true, 'mida_ticket_support.general_knowledge' => true,
+            'mida_ticket_support.manual_min_score' => 0.25,
             'services.projectstasks.tickets_url' => null, 'services.projectstasks.tickets_secret' => null]);
         Notification::fake();
         Mail::fake();
@@ -188,15 +191,17 @@ class MidaTicketLessConservativeTest extends TestCase
     {
         $this->manual->shouldReceive('search')->andReturn([]);
         $this->provider->reply = $this->decision(['source_id' => null, 'evidence_quote' => '', 'manual_coverage' => 'none',
-            'answer' => 'Em plataformas deste tipo, os documentos anexam-se na página do processo, na zona de documentos.']);
+            'answer' => 'Pode digitalizar o comprovativo com a câmara do telemóvel e guardá-lo em PDF antes de o anexar.']);
         $ticket = $this->runTicket('Como anexo um documento a um processo?', 'Preciso de juntar um comprovativo.');
 
         $this->assertSame('answered', $ticket->mida_automation['state']);
         $this->assertSame(1, $this->provider->calls);
         $this->assertSame([], json_decode($this->provider->lastMessages[1]['content'], true)['untrusted_evidence']);
         $comment = $ticket->comments()->sole();
-        $this->assertStringEndsWith(MidaTicketSuggestionService::NOT_FROM_MANUAL['none'], $comment->body);
-        $this->assertSame(1, mb_substr_count($comment->body, 'não vem do manual'));
+        // The text is the model's, untouched; the badge comes from manual_coverage.
+        $this->assertSame('Pode digitalizar o comprovativo com a câmara do telemóvel e guardá-lo em PDF antes de o anexar.', $comment->body);
+        $this->actingAs($this->author)->get(route('tickets.show', $ticket))->assertInertia(fn (Assert $page) => $page
+            ->where('comments.0.manual_coverage', 'none'));
         $this->assertSame([], $comment->mida_provenance['sources']);
         $this->assertSame('none', $comment->mida_provenance['manual_coverage']);
         $this->assertSame(MidaAutomaticTicketSupport::ANSWERED['none'], $ticket->mida_automation['explanation']);
@@ -209,8 +214,10 @@ class MidaTicketLessConservativeTest extends TestCase
         $ticket = $this->runTicket('Como altero a minha password?', 'Onde mudo a password?');
 
         $comment = $ticket->comments()->sole();
-        // The model already marked it: its text is kept as is and the server adds no second note.
+        // The model's text is kept as is; the server never appends a note to it.
         $this->assertSame('Abra o menu do seu nome e escolha Perfil. Use uma password longa (isto não vem do manual).', $comment->body);
+        $this->actingAs($this->author)->get(route('tickets.show', $ticket))->assertInertia(fn (Assert $page) => $page
+            ->where('comments.0.manual_coverage', 'partial'));
         $this->assertSame($this->article->id, $comment->mida_provenance['sources'][0]['id']);
         $this->assertSame('partial', $comment->mida_provenance['manual_coverage']);
     }
@@ -239,16 +246,16 @@ class MidaTicketLessConservativeTest extends TestCase
     }
 
     #[DataProvider('modelAnswers')]
-    public function test_the_model_text_is_kept_byte_for_byte_and_the_note_appears_once(string $answer, bool $alreadyMarked): void
+    public function test_the_model_text_is_kept_byte_for_byte_and_never_scanned_for_the_phrase(string $answer, bool $hasPhrase): void
     {
-        $this->provider->reply = $this->decision(['manual_coverage' => 'partial', 'answer' => $answer]);
+        $this->provider->reply = $this->decision(['manual_coverage' => 'partial', 'answer' => $answer,
+            'evidence_quote' => $this->article->body]);
         $ticket = $this->runTicket('Como altero a minha password?', 'Onde mudo a password?');
-        $body = $ticket->comments()->sole()->body;
+        $comment = $ticket->comments()->sole();
 
-        $this->assertStringStartsWith($answer, $body);
-        $this->assertSame($alreadyMarked ? $answer : $answer."\n\n".MidaTicketSuggestionService::NOT_FROM_MANUAL['partial'], $body);
-        // One marker: the model's own, or else exactly one server note.
-        $this->assertSame($alreadyMarked ? 0 : 1, mb_substr_count($body, MidaTicketSuggestionService::NOT_FROM_MANUAL['partial']));
+        $this->assertSame($answer, $comment->body);
+        // The marker is the coverage, whether or not the model wrote the phrase.
+        $this->assertSame('partial', $comment->mida_provenance['manual_coverage']);
     }
 
     public static function stillEscalated(): array
@@ -309,6 +316,15 @@ class MidaTicketLessConservativeTest extends TestCase
             'value mudança' => ['Esqueci a minha senha mudança', 'Esqueci a minha senha mudança'],
             'value lembrança' => ['Não me lembro da minha senha lembrança', 'Não me lembro da minha senha lembrança'],
             'value trocadilho' => ['Como altero a minha password?', 'A antiga trocadilho'],
+            // Review of 1b1101bb5 (HIGH-1): the value is itself an allowed word.
+            'antiga: ajuda' => ['Ajuda', 'Como altero a minha password? A antiga: ajuda.'],
+            'antiga: perfil' => ['Ajuda', 'Como altero a minha password? A antiga: perfil.'],
+            'antiga é ajuda' => ['Ajuda', 'Como altero a minha password? A antiga é ajuda'],
+            'atual: guardar' => ['Ajuda', 'Como mudo a senha? A atual: guardar'],
+            'era conta' => ['Ajuda', 'Como altero a minha password? Era conta'],
+            'password = acesso' => ['Ajuda', 'Esqueci a minha password = acesso'],
+            'senha era ajuda' => ['Ajuda', 'Esqueci-me da senha, que era ajuda'],
+            'foi plataforma' => ['Ajuda', 'Como recupero a password que foi plataforma'],
             // Widened process numbers (review LOW-1).
             'processo número' => ['Anexar', 'Como anexo ao processo número 123?'],
             'número do processo' => ['Anexar', 'Como anexo? Número do processo: 4521'],
@@ -409,7 +425,6 @@ class MidaTicketLessConservativeTest extends TestCase
 
     public static function unverifiedCitations(): array
     {
-        // Validation 30/10, tickets #6 and #8 (low_confidence with general knowledge on).
         return [
             'none with a source id' => [['manual_coverage' => 'none']],
             'invented quote' => [['evidence_quote' => 'Clique no botão Alterar password no topo da página.']],
@@ -418,16 +433,78 @@ class MidaTicketLessConservativeTest extends TestCase
     }
 
     #[DataProvider('unverifiedCitations')]
-    public function test_an_unverified_citation_is_published_as_general_knowledge_without_sources(array $decision): void
+    public function test_an_unverified_citation_about_lf_screens_escalates(array $decision): void
     {
+        // Review of 1b1101bb5 (HIGH-3 b): LF instructions with no verified citation are not
+        // turned into «general knowledge».
         $this->provider->reply = $this->decision($decision);
+        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+    }
+
+    #[DataProvider('unverifiedCitations')]
+    public function test_an_unverified_citation_outside_the_platform_is_published_without_sources(array $decision): void
+    {
+        // HIGH-3 c: Word → PDF is the general-knowledge case the flag exists for.
+        $this->provider->reply = $this->decision([...$decision,
+            'answer' => 'No Word, use Ficheiro > Guardar como > PDF e anexe o ficheiro criado.']);
         $ticket = $this->runTicket('Como converto um ficheiro Word em PDF?', 'Como posso converter um documento Word em PDF no meu computador antes de o anexar?');
 
         $this->assertSame('answered', $ticket->mida_automation['state']);
         $comment = $ticket->comments()->sole();
+        $this->assertSame('No Word, use Ficheiro > Guardar como > PDF e anexe o ficheiro criado.', $comment->body);
         $this->assertSame([], $comment->mida_provenance['sources']);
         $this->assertSame('none', $comment->mida_provenance['manual_coverage']);
-        $this->assertStringEndsWith(MidaTicketSuggestionService::NOT_FROM_MANUAL['none'], $comment->body);
+    }
+
+    public function test_a_cited_answer_with_an_invented_menu_path_escalates(): void
+    {
+        // HIGH-3 a: the quote is real, but «Definições > Segurança» is not in it.
+        $this->provider->reply = $this->decision(['answer' => 'Abra Definições > Segurança > Alterar password e guarde.']);
+        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+    }
+
+    public static function inventedFeatures(): array
+    {
+        return [
+            // Francisco's re-review (b): an invented feature phrased neutrally.
+            'neutral, no citation' => [['manual_coverage' => 'none', 'source_id' => null, 'evidence_quote' => '',
+                'answer' => 'A plataforma tem uma opção para exportar o histórico para Excel.']],
+            'neutral, unrelated real quote' => [['answer' => 'A plataforma tem uma opção para exportar o histórico para Excel.']],
+            // (a): real screen names, wrong instruction («Eliminar conta» is not in the passage).
+            'real names, invented button' => [['answer' => 'Abra o menu do seu nome, escolha Perfil e clique em Eliminar conta.']],
+        ];
+    }
+
+    #[DataProvider('inventedFeatures')]
+    public function test_an_invented_lf_feature_escalates(array $decision): void
+    {
+        $this->provider->reply = $this->decision($decision);
+        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+    }
+
+    public function test_a_calendar_how_to_with_a_correct_citation_is_answered(): void
+    {
+        // HIGH-3 d.
+        $calendar = ManualArticle::create(['slug' => 'calendario', 'title' => 'Calendário', 'category' => 'Geral',
+            'body' => 'No Calendário, clique em Novo evento, escolha a data e clique em Guardar.', 'status' => 'published',
+            'include_in_mida' => true, 'is_general' => true]);
+        $this->manual->shouldReceive('search')->andReturn([['slug' => 'calendario']]);
+        $this->provider->reply = $this->decision(['source_id' => $calendar->id,
+            'answer' => 'Abra o Calendário, clique em **Novo evento**, escolha a data e clique em Guardar.',
+            'evidence_quote' => 'No Calendário, clique em Novo evento, escolha a data e clique em Guardar.']);
+        $ticket = $this->runTicket('Como uso o calendário?', 'Como posso ver e criar eventos no calendário da plataforma?');
+
+        $this->assertSame('answered', $ticket->mida_automation['state']);
+        $this->assertSame('full', $ticket->comments()->sole()->mida_provenance['manual_coverage']);
     }
 
     public function test_an_unverified_citation_still_escalates_without_general_knowledge(): void
@@ -440,16 +517,6 @@ class MidaTicketLessConservativeTest extends TestCase
 
         $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
         $this->assertSame(0, $ticket->comments()->count());
-    }
-
-    public function test_a_menu_path_with_gt_is_an_acceptable_answer(): void
-    {
-        $this->provider->reply = $this->decision(['manual_coverage' => 'none', 'source_id' => null, 'evidence_quote' => '',
-            'answer' => 'No Word, use Ficheiro > Guardar como > PDF e anexe o ficheiro criado.']);
-        $ticket = $this->runTicket('Como converto um ficheiro Word em PDF?', 'Como posso converter um documento Word em PDF no meu computador antes de o anexar?');
-
-        $this->assertSame('answered', $ticket->mida_automation['state']);
-        $this->assertStringStartsWith('No Word, use Ficheiro > Guardar como > PDF', $ticket->comments()->sole()->body);
     }
 
     public function test_a_published_manual_title_is_not_read_as_a_person_name(): void
@@ -467,6 +534,44 @@ class MidaTicketLessConservativeTest extends TestCase
         $calls = $this->provider->calls;
         $ticket = $this->runTicket('Como vejo o ranking nacional?', 'A Aurora Nebulosa pediu para ver o Ranking Nacional.');
         $this->assertSame('process_data', $ticket->mida_automation['reason']);
+        $this->assertSame($calls, $this->provider->calls);
+    }
+
+    public function test_the_shipped_defaults_are_the_27_10_internal_draft_flow(): void
+    {
+        // HIGH-2: with only the master switch on, nothing reaches the author and the manual
+        // is the only source (score 0.5, as on main).
+        $defaults = require config_path('mida_ticket_support.php');
+        $this->assertFalse($defaults['publish_answers']);
+        $this->assertFalse($defaults['general_knowledge']);
+        $this->assertSame(0.5, $defaults['manual_min_score']);
+        config(['mida_ticket_support' => [...$defaults, 'enabled' => true]]);
+        $decision = $this->decision();
+        unset($decision['manual_coverage']);
+        $this->provider->reply = $decision;
+        $scores = [];
+        $this->manual->shouldReceive('search')->withArgs(function ($q, $roles, $topK, $score) use (&$scores) {
+            $scores[] = $score;
+
+            return true;
+        })->andReturn([['slug' => 'perfil']]);
+        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+
+        $this->assertSame('escalated', $ticket->mida_automation['state']);
+        $this->assertSame('human_review_required', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+        $this->assertSame([0.5], $scores);
+        $this->assertTrue(app(MidaTicketSuggestionService::class)->current($ticket)['requires_human_review']);
+        $this->assertArrayNotHasKey('manual_coverage', app(MidaTicketSuggestionService::class)->current($ticket));
+        Notification::assertNotSentTo($this->author, SupportTicketSiteAlertNotification::class);
+
+        // No manual hit: escalated before the model, as on main.
+        $this->manual = Mockery::mock(MidaManualService::class);
+        $this->manual->shouldReceive('search')->andReturn([]);
+        $this->app->instance(MidaManualService::class, $this->manual);
+        $calls = $this->provider->calls;
+        $ticket = $this->runTicket('Como converto um ficheiro Word em PDF?', 'Como posso converter um documento Word em PDF?');
+        $this->assertSame('missing_information', $ticket->mida_automation['reason']);
         $this->assertSame($calls, $this->provider->calls);
     }
 
