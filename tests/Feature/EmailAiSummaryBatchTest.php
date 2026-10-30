@@ -222,6 +222,71 @@ class EmailAiSummaryBatchTest extends TestCase
         $this->assertArrayNotHasKey('missing', $json['coverage']);
     }
 
+    /**
+     * #787 review HIGH-1 — consent withdrawn while the first batch is with the
+     * model: the purge deletes the summary row, and no further email of the
+     * revoked process may reach the provider (no map call, no reduce call).
+     */
+    public function test_consent_withdrawn_during_the_first_batch_stops_every_further_provider_call(): void
+    {
+        [$proposal, , $consent] = $this->creditProcess($this->gc, '1562');
+        $this->linkedEmails($proposal, 120); // 3 batches of 40 + 1 reduce without the guard
+        $this->fake->during = function () use ($consent) {
+            if (count($this->fake->requests) === 1) {
+                \App\Services\RgpdConsentWithdrawalService::withdraw($consent, '245678913', \Illuminate\Http\Request::create('/', 'POST'));
+            }
+        };
+
+        $service = app(EmailAiSummarizer::class);
+        $row = $service->request($this->gc, $this->period());
+        $service->generate($row->id, $row->generation);
+
+        $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+        $this->assertCount(1, $this->fake->requests);
+        $this->assertSame(0, EmailAiSummary::count()); // not recreated
+        $this->assertSame(0, DB::table('email_ai_summary_sources')->count());
+    }
+
+    /** HIGH-1 — the consent check stands on its own: a withdrawal whose purge has not run yet stops the batches too. */
+    public function test_a_withdrawn_process_stops_the_batches_even_before_its_summary_row_is_purged(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1563');
+        $this->linkedEmails($proposal, 120);
+        $this->fake->during = function () use ($proposal) {
+            if (count($this->fake->requests) === 1) {
+                DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Recusado RGPD']);
+            }
+        };
+
+        $row = $this->summarise($this->gc, $this->period());
+
+        $this->assertCount(1, $this->fake->requests);
+        $this->assertSame('failed', $row->status);
+        $this->assertNull($row->summary);
+    }
+
+    /**
+     * #787 review MED-4 — «the whole mailbox» is the local index: the summary
+     * and the inbox say since when emails are synced, so N of N is not read as
+     * «everything on the mail server».
+     */
+    public function test_a_whole_mailbox_summary_and_the_inbox_say_since_when_emails_are_synced(): void
+    {
+        [$proposal] = $this->creditProcess($this->gc, '1564');
+        $this->connectMailbox($this->gc);
+        $this->linkedEmails($proposal, 3);
+        $oldest = ProcessEmail::orderBy('sent_at')->firstOrFail()->sent_at->toIso8601String();
+
+        $row = $this->summarise($this->gc, $this->period());
+        $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $row->id))->assertOk()
+            ->assertJsonPath('indexed_since', $oldest);
+        $linked = $this->summarise($this->gc, $this->period(EmailSummarySources::SCOPE_LINKED));
+        $this->actingAs($this->gc)->getJson(route('process-email.ai-summary-status', $linked->id))->assertOk()
+            ->assertJsonPath('indexed_since', null);
+        $this->actingAs($this->gc)->get(route('process-email.inbox'))->assertOk()
+            ->assertInertia(fn (\Inertia\Testing\AssertableInertia $page) => $page->where('indexSince', $oldest));
+    }
+
     public function test_every_batch_failing_fails_the_summary_without_text(): void
     {
         [$proposal] = $this->creditProcess($this->gc, '1552');

@@ -565,3 +565,22 @@ test('visible retry button recovers from a failed request and blocks simultaneou
         assert.equal(find(tree, 'button').props.disabled, false);
     } finally { delete globalThis.__summaryAxios; }
 });
+
+test('#787 review MED-4: the mailbox summary says it reads only synced emails, since when, and the caps', () => {
+    const tree = render(React.createElement(MailboxSummary, { userId: 5, indexSince: '2026-09-30T08:00:00Z', period: { from: '2026-10-01T09:00:00Z', to: '2026-10-06T09:00:00Z' } }));
+    const text = walkText(tree);
+    assert.match(text, /Só entram os emails já sincronizados na plataforma \(desde 30\/09\/2026\)/);
+    assert.match(text, /até 1000 emails por resumo/);
+    assert.match(text, /o texto de cada email é cortado a 2000 caracteres/);
+    const none = walkText(render(React.createElement(MailboxSummary, { userId: 5, indexSince: null, period: { from: '2026-10-01T09:00:00Z', to: '2026-10-06T09:00:00Z' } })));
+    assert.match(none, /Ainda não há emails sincronizados/);
+});
+
+test('#787 review MED-4: a whole-mailbox summary reads «Resumo dos N emails sincronizados (desde …)»', () => {
+    const tree = render(React.createElement(AiSummary, { payload: { type: 'period' }, initial: { status: 'completed', text: 'Resumo sintético.',
+        indexed_since: '2026-09-30T08:00:00Z', coverage: { total: 12, selected: 12, failed: 0, unavailable: 0, partial: false, batches: 1 }, missing: [], missing_count: 0 } }));
+    assert.match(walkText(tree), /Resumo dos 12 emails sincronizados \(desde 30\/09\/2026\)/);
+    const partial = render(React.createElement(AiSummary, { payload: { type: 'period' }, initial: { status: 'completed', text: 'Resumo sintético.',
+        indexed_since: '2026-09-30T08:00:00Z', coverage: { total: 12, selected: 10, failed: 2, unavailable: 0, partial: true, batches: 1 }, missing: [], missing_count: 2 } }));
+    assert.match(walkText(partial), /10 de 12 emails sincronizados \(desde 30\/09\/2026\) analisados/);
+});
