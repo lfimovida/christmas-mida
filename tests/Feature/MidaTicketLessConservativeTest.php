@@ -15,10 +15,10 @@ use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
-use Illuminate\Support\Facades\Queue;
 use Inertia\Testing\AssertableInertia as Assert;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -64,7 +64,8 @@ class MidaTicketLessConservativeTest extends TestCase
             'services.projectstasks.tickets_url' => null, 'services.projectstasks.tickets_secret' => null]);
         Notification::fake();
         Mail::fake();
-        Queue::fake();
+        // Round 8: no Queue::fake(). Tickets go through the real route, the real queued job on
+        // the mida_tickets database connection and the worker command the scheduler runs.
         Http::preventStrayRequests();
         $this->article = ManualArticle::create(['slug' => 'perfil', 'title' => 'Perfil', 'category' => 'Geral',
             'body' => 'Para alterar a password, abra o menu do seu nome e escolha Perfil. Na secção Password, indique a atual e a nova e clique em Guardar.',
@@ -83,20 +84,26 @@ class MidaTicketLessConservativeTest extends TestCase
 
             public mixed $verdict = true;
 
+            /** Answer of the no-sources verifier: a bool for {"platform_claims": …}, raw text or a Throwable. */
+            public mixed $claims = false;
+
             public int $verifierCalls = 0;
 
             public array $verifierMessages = [];
 
             public function chat(array $messages, array $tools = []): array
             {
-                if (($messages[0]['content'] ?? null) === MidaTicketSuggestionService::VERIFIER_PROMPT) {
+                $system = $messages[0]['content'] ?? null;
+                if (in_array($system, [MidaTicketSuggestionService::VERIFIER_PROMPT, MidaTicketSuggestionService::NO_PLATFORM_CLAIMS_PROMPT], true)) {
                     $this->verifierCalls++;
                     $this->verifierMessages = $messages;
-                    if ($this->verdict instanceof \Throwable) {
-                        throw $this->verdict;
+                    [$key, $value] = $system === MidaTicketSuggestionService::VERIFIER_PROMPT
+                        ? ['supported', $this->verdict] : ['platform_claims', $this->claims];
+                    if ($value instanceof \Throwable) {
+                        throw $value;
                     }
 
-                    return ['content' => is_string($this->verdict) ? $this->verdict : json_encode(['supported' => $this->verdict]),
+                    return ['content' => is_string($value) ? $value : json_encode([$key => $value]),
                         'tool_calls' => [], 'finish_reason' => 'stop'];
                 }
                 $this->calls++;
@@ -126,15 +133,30 @@ class MidaTicketLessConservativeTest extends TestCase
             'evidence_quote' => 'Para alterar a password, abra o menu do seu nome e escolha Perfil.', 'manual_coverage' => 'full'], $extra);
     }
 
-    private function runTicket(string $title, string $description): SupportTicket
+    /**
+     * Round 8: the production path. The author posts the ticket (SupportTicketController::store
+     * → MidaAutomaticTicketSupport::schedule), AnalyzeSupportTicket lands in the jobs table of
+     * the mida_tickets connection, and the worker command from routes/console.php runs it.
+     */
+    private function runTicket(string $title, string $description, bool $drained = true): SupportTicket
     {
-        $ticket = SupportTicket::create(['user_id' => $this->author->id, 'category' => 'duvida', 'title' => $title,
-            'description' => $description, 'status' => SupportTicket::STATUS_OPEN]);
-        $support = app(MidaAutomaticTicketSupport::class);
-        $support->schedule($ticket);
-        $support->process($ticket->id, $ticket->fresh()->mida_automation['fingerprint']);
+        $before = (int) SupportTicket::max('id');
+        $this->actingAs($this->author)->post(route('tickets.store'), ['category' => 'duvida', 'title' => $title,
+            'description' => $description])->assertSessionHasNoErrors();
+        $ticket = SupportTicket::where('id', '>', $before)->sole();
+        $this->drainMidaQueue($drained);
 
         return $ticket->fresh();
+    }
+
+    /** The scheduler's command: queue:work mida_tickets --queue=mida-tickets --stop-when-empty. */
+    private function drainMidaQueue(bool $drained = true): void
+    {
+        $this->artisan('queue:work', ['connection' => 'mida_tickets', '--queue' => 'mida-tickets',
+            '--stop-when-empty' => true, '--tries' => 3, '--sleep' => 0])->assertExitCode(0);
+        if ($drained) {
+            $this->assertSame(0, DB::table('jobs')->where('queue', 'mida-tickets')->count(), 'the worker left a job behind');
+        }
     }
 
     public static function simpleQuestions(): array
@@ -161,7 +183,7 @@ class MidaTicketLessConservativeTest extends TestCase
 
         $this->assertSame('answered', $ticket->mida_automation['state']);
         $this->assertNull($ticket->mida_automation['reason']);
-        $this->assertSame(1, $this->provider->calls);
+        $this->assertSame([1, 1], [$this->provider->calls, $this->provider->verifierCalls]);
         $this->assertSame(SupportTicket::STATUS_OPEN, $ticket->status);
         $this->assertNull($ticket->assigned_to);
         $comment = $ticket->comments()->sole();
@@ -216,7 +238,8 @@ class MidaTicketLessConservativeTest extends TestCase
         $ticket = $this->runTicket('Como anexo um documento a um processo?', 'Preciso de juntar um comprovativo.');
 
         $this->assertSame('answered', $ticket->mida_automation['state']);
-        $this->assertSame(1, $this->provider->calls);
+        // Round 8: a published answer without sources still gets one verifier call.
+        $this->assertSame([1, 1], [$this->provider->calls, $this->provider->verifierCalls]);
         $this->assertSame([], json_decode($this->provider->lastMessages[1]['content'], true)['untrusted_evidence']);
         $comment = $ticket->comments()->sole();
         // The text is the model's, untouched; the badge comes from manual_coverage.
@@ -355,6 +378,18 @@ class MidaTicketLessConservativeTest extends TestCase
             'proc.' => ['Anexar', 'Como anexo ao proc. 123?'],
             'L.F.S.' => ['Anexar', 'Como anexo ao L.F.S.10.123?'],
             'LFS spaced' => ['Anexar', 'Como anexo ao LFS 10 123?'],
+            // Round 8 (HIGH-4), Francisco's re-review of 5b965ff8b.
+            'all-caps name' => ['Cliente', 'O cliente é MARIA SILVA.'],
+            'all-caps name in title' => ['MARIA SILVA', 'Como guardo o pedido?'],
+            'lowercase first name' => ['Pedido', 'o cliente joão quer saber como guardar o pedido'],
+            'lowercase first name, unaccented' => ['Pedido', 'a maria pediu para guardar'],
+            'first name alone' => ['Pedido', 'Como guardo o pedido da Inês?'],
+            'phone with slashes' => ['Contacto', 'O contacto é 912/345/678'],
+            'phone with dots' => ['Contacto', 'O contacto é 912.345.678'],
+            'postcode en-dash' => ['Morada', "O código postal é 1000\u{2013}001"],
+            'postcode minus sign' => ['Morada', "O código postal é 1000\u{2212}001"],
+            'zero-width in a phone' => ['Contacto', "O contacto é 912\u{200B}345\u{200B}678"],
+            'NIF with spaces' => ['NIF', 'O NIF é 123 456 789'],
         ];
     }
 
@@ -491,7 +526,7 @@ class MidaTicketLessConservativeTest extends TestCase
             'untrusted_cited_passages' => $this->decision()['evidence_quote']], $payload);
     }
 
-    public function test_the_semantic_check_follows_publish_unless_set(): void
+    public function test_the_semantic_check_is_mandatory_while_publishing(): void
     {
         config(['mida_ticket_support.semantic_check' => null, 'mida_ticket_support.publish_answers' => true]);
         $this->assertTrue(MidaTicketSuggestionService::semanticCheckEnabled());
@@ -499,9 +534,222 @@ class MidaTicketLessConservativeTest extends TestCase
         $this->assertFalse(MidaTicketSuggestionService::semanticCheckEnabled());
         config(['mida_ticket_support.semantic_check' => true]);
         $this->assertTrue(MidaTicketSuggestionService::semanticCheckEnabled());
+        // Round 8 (HIGH-3a): the flag cannot switch the check off while publishing.
         config(['mida_ticket_support.semantic_check' => false, 'mida_ticket_support.publish_answers' => true]);
-        $this->assertFalse(MidaTicketSuggestionService::semanticCheckEnabled());
+        $this->assertTrue(MidaTicketSuggestionService::semanticCheckEnabled());
         $this->assertNull((require config_path('mida_ticket_support.php'))['semantic_check']);
+    }
+
+    public function test_the_job_path_sends_the_provider_exactly_this(): void
+    {
+        // Round 8: recorded through the real route, jobs table and worker command.
+        $this->actingAs($this->author)->post(route('tickets.store'), ['category' => 'duvida',
+            'title' => 'Como altero o meu perfil?', 'description' => 'Não sei onde mudar os dados do perfil.'])
+            ->assertSessionHasNoErrors();
+        $ticket = SupportTicket::sole();
+        $job = DB::table('jobs')->where('queue', 'mida-tickets')->sole();
+        $payload = json_decode($job->payload, true);
+        $this->assertSame(\App\Jobs\AnalyzeSupportTicket::class, $payload['displayName']);
+        $command = unserialize($payload['data']['command']);
+        $this->assertSame([$ticket->id, $ticket->mida_automation['fingerprint'], false],
+            [$command->ticketId, $command->fingerprint, $command->failureOnly]);
+        $this->assertStringNotContainsString('perfil', $job->payload);
+
+        $this->drainMidaQueue();
+
+        $this->assertSame('answered', $ticket->fresh()->mida_automation['state']);
+        $this->assertSame([1, 1], [$this->provider->calls, $this->provider->verifierCalls]);
+        $this->assertSame([
+            'authorized_role_names' => ['Consultant'],
+            'untrusted_ticket' => ['title' => 'Como altero o meu perfil?', 'description' => 'Não sei onde mudar os dados do perfil.'],
+            'untrusted_evidence' => [['id' => $this->article->id, 'title' => 'Perfil', 'slug' => 'perfil',
+                'content' => $this->article->body, 'version' => $ticket->fresh()->comments()->sole()->mida_provenance['sources'][0]['version']]],
+        ], json_decode($this->provider->lastMessages[1]['content'], true));
+        $this->assertSame(['role', 'content'], array_keys($this->provider->lastMessages[0]));
+        $this->assertSame([
+            ['role' => 'system', 'content' => MidaTicketSuggestionService::VERIFIER_PROMPT],
+            ['role' => 'user', 'content' => json_encode(['untrusted_answer' => $this->decision()['answer'],
+                'untrusted_cited_passages' => $this->decision()['evidence_quote']], JSON_UNESCAPED_UNICODE)],
+        ], $this->provider->verifierMessages);
+        $comment = $ticket->fresh()->comments()->sole();
+        $this->assertSame(MidaTicketSuggestionService::verificationHash(app(MidaTicketSuggestionService::class)->current($ticket->fresh()) ?? [
+            'body' => $comment->body, 'evidence_quote' => $this->decision()['evidence_quote'],
+            'sources' => [['id' => $this->article->id]], 'manual_coverage' => 'full']), $comment->mida_provenance['verification_sha256']);
+    }
+
+    public static function credentialVariants(): array
+    {
+        // Francisco's re-review of 5b965ff8b: these reached the provider.
+        $variants = [
+            'U+2011' => "Como altero a minha palavra\u{2011}passe?",
+            'U+2013' => "Como altero a minha palavra\u{2013}passe?",
+            'U+2212' => "Como altero a minha palavra\u{2212}passe?",
+            'soft hyphen' => "Como altero a minha palavra\u{00AD}passe?",
+            'decomposed código' => "Esqueci o co\u{0301}digo de acesso",
+            'newline split' => "Esqueci a palavra\npasse",
+        ];
+        $cases = [];
+        foreach ($variants as $name => $text) {
+            foreach (['title' => [$text, 'Obrigado.'], 'description' => ['Ajuda', $text]] as $where => $pair) {
+                foreach ([true, false] as $flags) {
+                    $cases["$name in $where, flags ".($flags ? 'on' : 'off')] = [...$pair, $flags];
+                }
+            }
+        }
+
+        return $cases;
+    }
+
+    #[DataProvider('credentialVariants')]
+    public function test_credential_words_in_unicode_variants_never_reach_the_provider(string $title, string $description, bool $flags): void
+    {
+        config(['mida_ticket_support.publish_answers' => $flags, 'mida_ticket_support.general_knowledge' => $flags]);
+        $ticket = $this->runTicket($title, $description);
+
+        $this->assertSame(0, $this->provider->calls + $this->provider->verifierCalls);
+        $this->manual->shouldNotHaveReceived('search');
+        $this->assertNotSame('queued', $ticket->mida_automation['state']);
+        foreach ($ticket->comments as $comment) {
+            if ($comment->mida_provenance['kind'] === 'answer') {
+                $this->assertSame(sprintf(MidaTicketSuggestionService::PASSWORD_REPLY, 'Perfil'), $comment->body);
+            }
+        }
+    }
+
+    public function test_an_invented_lf_claim_without_sources_is_checked_and_escalates(): void
+    {
+        // Round 8 (HIGH-2): «Pode exportar o histórico para Excel diretamente», coverage none.
+        $this->manual->shouldReceive('search')->andReturn([]);
+        $this->provider->claims = true;
+        $this->provider->reply = $this->decision(['manual_coverage' => 'none', 'source_id' => null, 'evidence_quote' => '',
+            'answer' => 'Pode exportar o histórico para Excel diretamente.']);
+        $ticket = $this->runTicket('Exportar histórico', 'Consigo exportar o histórico?');
+
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+        $this->assertSame(1, $this->provider->verifierCalls);
+        $this->assertSame([
+            ['role' => 'system', 'content' => MidaTicketSuggestionService::NO_PLATFORM_CLAIMS_PROMPT],
+            ['role' => 'user', 'content' => json_encode(['untrusted_answer' => 'Pode exportar o histórico para Excel diretamente.'], JSON_UNESCAPED_UNICODE)],
+        ], $this->provider->verifierMessages);
+    }
+
+    public static function claimRefusals(): array
+    {
+        return [
+            'claims' => [true],
+            'verifier error' => [new \RuntimeException('unavailable')],
+            'duplicate keys' => ['{"platform_claims":true,"platform_claims":false}'],
+            'wrong key' => ['{"supported": true}'],
+            'extra key' => ['{"platform_claims": false, "why": "x"}'],
+            'string value' => ['{"platform_claims": "false"}'],
+        ];
+    }
+
+    #[DataProvider('claimRefusals')]
+    public function test_a_general_answer_needs_the_verifier_to_confirm_no_platform_claims(mixed $claims): void
+    {
+        $this->manual->shouldReceive('search')->andReturn([]);
+        $this->provider->claims = $claims;
+        $this->provider->reply = $this->decision(['manual_coverage' => 'none', 'source_id' => null, 'evidence_quote' => '',
+            'answer' => 'No Word, escolha Ficheiro e Guardar como PDF.']);
+        $ticket = $this->runTicket('Como converto um ficheiro Word em PDF?', 'Como posso converter um documento Word em PDF?');
+
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+        $this->assertSame(1, $this->provider->verifierCalls);
+    }
+
+    public function test_publishing_ignores_semantic_check_false(): void
+    {
+        // Round 8 (HIGH-3a): MIDA_TICKET_SEMANTIC_CHECK=false no longer publishes unverified.
+        config(['mida_ticket_support.semantic_check' => false]);
+        $this->provider->verdict = false;
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
+
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+        $this->assertSame(1, $this->provider->verifierCalls);
+    }
+
+    public function test_a_cached_unverified_draft_is_verified_on_the_exact_text_at_publish(): void
+    {
+        // Round 8 (HIGH-3b): the draft is made while publishing is off (no verifier), then the
+        // flag goes on before the worker picks the job up.
+        config(['mida_ticket_support.publish_answers' => false, 'mida_ticket_support.semantic_check' => false]);
+        $this->actingAs($this->author)->post(route('tickets.store'), ['category' => 'duvida',
+            'title' => 'Como altero o meu perfil?', 'description' => 'Não sei onde mudar os dados do perfil.'])
+            ->assertSessionHasNoErrors();
+        $ticket = SupportTicket::sole();
+        $cached = app(MidaTicketSuggestionService::class)->generateAutomatically($ticket);
+        $this->assertSame('suggested', $cached['status']);
+        $this->assertSame([1, 0], [$this->provider->calls, $this->provider->verifierCalls]);
+
+        config(['mida_ticket_support.publish_answers' => true]);
+        $this->provider->verdict = false;
+        $this->drainMidaQueue();
+
+        $ticket->refresh();
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+        $this->assertSame([1, 1], [$this->provider->calls, $this->provider->verifierCalls]);
+        $this->assertSame(json_encode(['untrusted_answer' => $cached['body'], 'untrusted_cited_passages' => $cached['evidence_quote']],
+            JSON_UNESCAPED_UNICODE), $this->provider->verifierMessages[1]['content']);
+    }
+
+    public function test_a_cached_draft_confirmed_at_publish_records_the_verified_hash(): void
+    {
+        config(['mida_ticket_support.publish_answers' => false]);
+        $this->actingAs($this->author)->post(route('tickets.store'), ['category' => 'duvida',
+            'title' => 'Como altero o meu perfil?', 'description' => 'Não sei onde mudar os dados do perfil.'])
+            ->assertSessionHasNoErrors();
+        $ticket = SupportTicket::sole();
+        $cached = app(MidaTicketSuggestionService::class)->generateAutomatically($ticket);
+        config(['mida_ticket_support.publish_answers' => true]);
+        $this->drainMidaQueue();
+
+        $comment = $ticket->fresh()->comments()->sole();
+        $this->assertSame($cached['body'], $comment->body);
+        $this->assertSame(MidaTicketSuggestionService::verificationHash($cached), $comment->mida_provenance['verification_sha256']);
+        $this->assertSame([1, 1], [$this->provider->calls, $this->provider->verifierCalls]);
+    }
+
+    public static function verdictShapes(): array
+    {
+        return [
+            'duplicate keys, last true' => ['{"supported":false,"supported":true}', null],
+            'duplicate keys, escaped' => ['{"supported":false,"\\u0073upported":true}', null],
+            'extra key' => ['{"supported": true, "note": "ok"}', null],
+            'string' => ['{"supported": "true"}', null],
+            'array' => ['[true]', null],
+            'prose' => ['Sim: {"supported": true}', null],
+            'fenced' => ["```json\n{\"supported\": true}\n```", true],
+            'plain true' => ['{"supported": true}', true],
+            'plain false' => ['{ "supported" : false }', false],
+        ];
+    }
+
+    #[DataProvider('verdictShapes')]
+    public function test_the_verifier_json_is_parsed_strictly(string $content, ?bool $expected): void
+    {
+        $this->assertSame($expected, MidaTicketSuggestionService::strictVerdict($content, 'supported'));
+    }
+
+    public function test_a_duplicate_key_verdict_escalates_through_the_job(): void
+    {
+        $this->provider->verdict = '{"supported":false,"supported":true}';
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
+
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+    }
+
+    public function test_names_in_any_case_are_not_mistaken_for_platform_words(): void
+    {
+        // Round 8 (HIGH-4) false-positive guard: acronyms, manual titles and «Word»/«PDF» pass.
+        $ticket = $this->runTicket('Como envio o PDF ao cliente?', 'Onde ponho o NIF e o IBAN do tomador no Perfil?');
+
+        $this->assertSame('answered', $ticket->mida_automation['state']);
     }
 
     public function test_an_invented_excel_export_without_a_citation_escalates(): void
@@ -530,7 +778,8 @@ class MidaTicketLessConservativeTest extends TestCase
     public function test_published_mode_revalidates_the_source_before_publishing(): void
     {
         $this->provider->callback = fn () => $this->article->update(['body' => $this->article->body.' Versão nova.']);
-        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
+        // The job is released for a retry (the source changed under it), so one stays queued.
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.', drained: false);
 
         $this->assertNotSame('answered', $ticket->mida_automation['state']);
         $this->assertSame(0, $ticket->comments()->whereNotNull('mida_key')->count());

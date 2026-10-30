@@ -105,6 +105,16 @@ class MidaAutomaticTicketSupport
             }
             $draft = $failed || ! config('services.mida.enabled')
                 ? $this->failure() : $this->suggestions->generateAutomatically($ticket);
+            // Round 8 (Francisco): the verifier runs here, in the publish path, on the exact text
+            // that would be published, also for a cached draft made before a flag change. The
+            // hash it returns is checked again inside the publishing transaction.
+            $verified = null;
+            if ($draft['status'] === 'suggested' && config('mida_ticket_support.publish_answers')) {
+                $verified = $this->suggestions->verifyForPublication($ticket, $draft);
+                if ($verified === null) {
+                    $draft = $this->suggestions->unconfirmed($ticket, $draft);
+                }
+            }
             $ticket->refresh();
             if (! self::enabled()) {
                 return 'done';
@@ -117,7 +127,7 @@ class MidaAutomaticTicketSupport
             if (! $lock->isOwnedByCurrentProcess()) {
                 return 'busy';
             }
-            DB::transaction(function () use ($id, $fingerprint, $draft, $lock) {
+            DB::transaction(function () use ($id, $fingerprint, $draft, $lock, $verified) {
                 $ticket = SupportTicket::whereKey($id)->lockForUpdate()->first();
                 if (! $ticket || ! self::enabled() || ! $lock->isOwnedByCurrentProcess()) {
                     return;
@@ -134,6 +144,10 @@ class MidaAutomaticTicketSupport
                 // LF-100457 (29/10): a validated answer goes to the author, labelled automatic;
                 // «Não resolveu» hands it to a human. With publish_answers off it stays a draft.
                 $answer = $draft['status'] === 'suggested' && config('mida_ticket_support.publish_answers');
+                if ($answer && ($verified === null
+                    || ! hash_equals($verified, MidaTicketSuggestionService::verificationHash($draft)))) {
+                    return;
+                }
                 // A true quote and the model's verdict do not prove semantic support or pt-PT.
                 if ($draft['status'] === 'suggested' && ! $answer) {
                     $draft['reason'] = 'human_review_required';
@@ -145,6 +159,7 @@ class MidaAutomaticTicketSupport
                     'status_from' => $from, 'status_to' => $ticket->status,
                     'requires_human_review' => ! $answer,
                     'body_sha256' => $answer ? hash('sha256', $draft['body']) : null,
+                    'verification_sha256' => $answer ? $verified : null,
                     'manual_coverage' => $answer ? ($draft['manual_coverage'] ?? 'full') : null,
                     'reason' => $answer ? null : $draft['reason'], 'sources' => array_map(fn ($s) => ['id' => $s['id'],
                         'slug' => $s['slug'], 'version' => $s['version']], $draft['sources'])];

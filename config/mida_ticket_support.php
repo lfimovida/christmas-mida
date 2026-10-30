@@ -18,9 +18,10 @@ return [
     'general_knowledge' => EnvDefault::get('MIDA_TICKET_GENERAL_KNOWLEDGE', false),
     // Minimum similarity of a manual passage (0-1). The MIDA chat uses 0.25.
     'manual_min_score' => (float) EnvDefault::get('MIDA_TICKET_MANUAL_MIN_SCORE', 0.5),
-    // A second model call confirms that the cited passage supports every LF instruction
-    // before an answer with sources is published or drafted. Unset = on whenever
-    // publish_answers is on (MidaTicketSuggestionService::semanticCheckEnabled()).
+    // A second model call checks every answer: with sources, the cited passage must support
+    // each LF instruction; without sources, the answer must make no claim about the platform.
+    // Always on while publish_answers is on (it runs in the publish path, on the exact text);
+    // this flag only turns it on for internal drafts (MidaTicketSuggestionService::semanticCheckEnabled()).
     'semantic_check' => EnvDefault::get('MIDA_TICKET_SEMANTIC_CHECK'),
     // The scheduler drains the `mida_tickets` queue every minute (routes/console.php).
     // false when a dedicated `queue:work mida_tickets` worker runs instead.
