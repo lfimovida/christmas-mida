@@ -371,14 +371,20 @@ class MidaTicketSuggestionService
         return false;
     }
 
-    /** Drops «(isto não vem do manual)» asides and sentences that only say it. */
+    /**
+     * Drops only the phrase «(nota:) isto não vem do manual», with the brackets, dashes
+     * or comma around it and the , : ; right after it, never the content that follows:
+     * «Isto não vem do manual: depois clique em Guardar» keeps «Depois clique em Guardar».
+     */
     private function withoutManualDisclaimer(string $answer): string
     {
-        $phrase = '(?:isto|esta parte|isso)?\s*n[ãa]o\s+vem\s+do\s+manual';
-        $answer = preg_replace('/\s*[(\[—–-]\s*'.$phrase.'\s*[)\]]?/iu', '', $answer);
-        $answer = preg_replace('/(?:^|(?<=[.!?]))\s*(?:nota:\s*)?'.$phrase.'[^.!?]*[.!?]?/iu', '', $answer);
+        $answer = preg_replace('/\s*[,;]?\s*[(\[—–-]?\s*(?:nota:\s*)?(?:(?:isto|esta parte|isso)\s+)?n[ãa]o\s+vem\s+do\s+manual\s*[)\]—–-]?\s*[,:;]?\s*/iu', ' ', $answer);
+        $answer = preg_replace('/\s+([.,;:!?])/u', '$1', $answer);
+        $answer = preg_replace('/([.!?])[.,;:]+/u', '$1', $answer);
+        $answer = trim(preg_replace('/[ \t]{2,}/u', ' ', $answer), " \t,;:");
 
-        return trim(preg_replace('/[ \t]{2,}/u', ' ', $answer));
+        // A word that now opens a sentence starts with a capital.
+        return preg_replace_callback('/(^|[.!?]\s+)(\p{Ll})/u', fn ($m) => $m[1].mb_strtoupper($m[2]), $answer);
     }
 
     private function modelFailure(SupportTicket $ticket, string $code): array

@@ -217,6 +217,30 @@ class MidaTicketLessConservativeTest extends TestCase
         $this->assertSame('partial', $comment->mida_provenance['manual_coverage']);
     }
 
+    public static function modelDisclaimers(): array
+    {
+        // Review of f6746ff93: only the phrase goes, never the general-knowledge content.
+        return [
+            'sentence continues' => ['Abra o Perfil. Isto não vem do manual, mas em geral use uma password longa e com símbolos.',
+                'Abra o Perfil. Mas em geral use uma password longa e com símbolos.'],
+            'colon lead-in' => ['Isto não vem do manual: depois clique em Guardar e saia.', 'Depois clique em Guardar e saia.'],
+            'between dashes' => ['Abra o Perfil — isto não vem do manual — e guarde.', 'Abra o Perfil e guarde.'],
+            'after a comma' => ['Use uma password longa, isto não vem do manual.', 'Use uma password longa.'],
+            'bare lead-in' => ['Não vem do manual: use 12 caracteres', 'Use 12 caracteres'],
+            'in brackets' => ['Abra o Perfil. Use uma password longa (isto não vem do manual).', 'Abra o Perfil. Use uma password longa.'],
+            'nota sentence' => ['Abra o Perfil. Nota: isto não vem do manual.', 'Abra o Perfil.'],
+        ];
+    }
+
+    #[DataProvider('modelDisclaimers')]
+    public function test_a_model_written_disclaimer_loses_only_the_phrase(string $answer, string $expected): void
+    {
+        $this->provider->reply = $this->decision(['manual_coverage' => 'partial', 'answer' => $answer]);
+        $ticket = $this->runTicket('Como altero a minha password?', 'Onde mudo a password?');
+
+        $this->assertSame($expected."\n\n".MidaTicketSuggestionService::NOT_FROM_MANUAL['partial'], $ticket->comments()->sole()->body);
+    }
+
     public static function stillEscalated(): array
     {
         return [
