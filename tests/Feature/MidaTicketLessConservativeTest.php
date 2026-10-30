@@ -81,8 +81,24 @@ class MidaTicketLessConservativeTest extends TestCase
 
             public ?\Closure $callback = null;
 
+            public mixed $verdict = true;
+
+            public int $verifierCalls = 0;
+
+            public array $verifierMessages = [];
+
             public function chat(array $messages, array $tools = []): array
             {
+                if (($messages[0]['content'] ?? null) === MidaTicketSuggestionService::VERIFIER_PROMPT) {
+                    $this->verifierCalls++;
+                    $this->verifierMessages = $messages;
+                    if ($this->verdict instanceof \Throwable) {
+                        throw $this->verdict;
+                    }
+
+                    return ['content' => is_string($this->verdict) ? $this->verdict : json_encode(['supported' => $this->verdict]),
+                        'tool_calls' => [], 'finish_reason' => 'stop'];
+                }
                 $this->calls++;
                 $this->lastMessages = $messages;
                 if ($this->callback) {
@@ -126,10 +142,15 @@ class MidaTicketLessConservativeTest extends TestCase
         // Measured on main d4f7354d5: all four ended «escalated» with no answer to the author
         // (security_authorization, human_review_required, human_review_required, process_data).
         return [
-            'password' => ['Como altero a minha password?', 'Não sei onde mudar a password.'],
+            'perfil' => ['Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.'],
             'comissoes' => ['Onde vejo as minhas comissões?', 'Queria ver as comissões do mês.'],
             'anexar' => ['Como anexo um documento a um processo?', 'Preciso de juntar um comprovativo.'],
             'processo-no' => ['Anexar documento', 'Como anexo um documento no processo no separador de documentos?'],
+            // André 30/10: words, not values, so Mida answers.
+            'segundo titular' => ['Segundo titular', 'Como adiciono um 2.º titular?'],
+            'email ao cliente' => ['Email', 'Como envio o email ao cliente?'],
+            'processo no telemóvel' => ['Anexar documento', 'Como anexo um documento no processo no telemóvel?'],
+            'onde ponho o NIF' => ['NIF', 'Onde ponho o NIF do tomador?'],
         ];
     }
 
@@ -162,7 +183,7 @@ class MidaTicketLessConservativeTest extends TestCase
 
     public function test_the_author_sees_the_automatic_label_and_can_answer_resolved(): void
     {
-        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
         $comment = $ticket->comments()->sole();
         $this->actingAs($this->author)->get(route('tickets.show', $ticket))->assertInertia(fn (Assert $page) => $page
             ->where('comments.0.is_mida', true)->where('comments.0.author_name', 'MIDA')
@@ -211,7 +232,7 @@ class MidaTicketLessConservativeTest extends TestCase
     {
         $this->provider->reply = $this->decision(['manual_coverage' => 'partial',
             'answer' => 'Abra o menu do seu nome e escolha Perfil. Use uma password longa (isto não vem do manual).']);
-        $ticket = $this->runTicket('Como altero a minha password?', 'Onde mudo a password?');
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Onde mudo os dados do perfil?');
 
         $comment = $ticket->comments()->sole();
         // The model's text is kept as is; the server never appends a note to it.
@@ -250,7 +271,7 @@ class MidaTicketLessConservativeTest extends TestCase
     {
         $this->provider->reply = $this->decision(['manual_coverage' => 'partial', 'answer' => $answer,
             'evidence_quote' => $this->article->body]);
-        $ticket = $this->runTicket('Como altero a minha password?', 'Onde mudo a password?');
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Onde mudo os dados do perfil?');
         $comment = $ticket->comments()->sole();
 
         $this->assertSame($answer, $comment->body);
@@ -275,7 +296,7 @@ class MidaTicketLessConservativeTest extends TestCase
     public function test_it_still_escalates_when_it_genuinely_cannot_help(array $decision, string $reason): void
     {
         $this->provider->reply = $this->decision($decision);
-        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
 
         $this->assertSame('escalated', $ticket->mida_automation['state']);
         $this->assertSame($reason, $ticket->mida_automation['reason']);
@@ -293,7 +314,9 @@ class MidaTicketLessConservativeTest extends TestCase
             'process nº' => ['Anexar documento', 'Como anexo ao processo nº 45?'],
             'email' => ['Alterar email', 'Quero usar nome@exemplo.invalid na plataforma.'],
             'phone' => ['Contacto', 'Liguem para 912 345 678, por favor.'],
-            'nif' => ['NIF', 'Onde ponho o NIF?'],
+            'nif value' => ['NIF', 'O NIF do cliente é 123456789'],
+            'other email' => ['Email', 'Como envio para maria@exemplo.invalid?'],
+            'phone of client' => ['Contacto', 'O telemóvel do cliente é 912345678'],
             'iban' => ['Pagamento', 'PT50 0000 0000 0000 0000 0000 0'],
             'password value' => ['Login', 'A minha senha é Gato2024 e não entra.'],
             'password token' => ['Login', 'Esqueci a password Abc123x, como recupero?'],
@@ -332,8 +355,6 @@ class MidaTicketLessConservativeTest extends TestCase
             'proc.' => ['Anexar', 'Como anexo ao proc. 123?'],
             'L.F.S.' => ['Anexar', 'Como anexo ao L.F.S.10.123?'],
             'LFS spaced' => ['Anexar', 'Como anexo ao LFS 10 123?'],
-            // The «telemóvel» guard is not loosened (review LOW-2).
-            'processo no telemóvel' => ['Anexar documento', 'Como anexo um documento no processo no telemóvel?'],
         ];
     }
 
@@ -364,14 +385,152 @@ class MidaTicketLessConservativeTest extends TestCase
     {
         $ticket = $this->runTicket($title, $description);
 
+        // Round 7: a fixed reply chosen by the server; no embeddings, no model call.
         $this->assertSame('answered', $ticket->mida_automation['state']);
-        $this->assertSame(1, $this->provider->calls);
+        $this->assertSame(0, $this->provider->calls + $this->provider->verifierCalls);
+        $this->manual->shouldNotHaveReceived('search');
+        $comment = $ticket->comments()->sole();
+        $this->assertSame(sprintf(MidaTicketSuggestionService::PASSWORD_REPLY, 'Perfil'), $comment->body);
+        $this->assertSame($this->article->id, $comment->mida_provenance['sources'][0]['id']);
+        $this->actingAs($this->author)->get(route('tickets.show', $ticket))->assertInertia(fn (Assert $page) => $page
+            ->where('comments.0.sources.0.url', route('manual.show', 'perfil')));
+    }
+
+    public static function passwordValues(): array
+    {
+        // Francisco's re-review of cf1b5d400: these reached the provider.
+        return [
+            'quoted' => ['Recuperar acesso', 'Esqueci a minha password, "ajuda", como recupero?'],
+            'brackets' => ['Alterar', 'Como altero a minha password ("perfil")?'],
+            'brackets in title' => ['Como altero a minha password ("perfil")?', 'Obrigado.'],
+            'newline after question' => ['Alterar', "Como altero a minha password?\nA antiga ajuda"],
+            'guillemets' => ['Alterar', 'Como altero a minha password «ajuda»'],
+            'value marker' => ['Ajuda', 'Como altero a minha password? A antiga: ajuda.'],
+            'código de acesso' => ['Acesso', 'O meu código de acesso é ajuda'],
+            'not a how-to' => ['Login', 'A password não funciona'],
+        ];
+    }
+
+    public function test_the_author_own_email_is_not_another_person_email(): void
+    {
+        // André 30/10 lists «an email other than the author's»; the author's own identity is
+        // still held back by the existing identity guard (Francisco, #612) before search.
+        $calls = $this->provider->calls;
+        $ticket = $this->runTicket('Email', 'Recebo avisos em '.$this->author->email.'?');
+        $this->assertSame('process_data', $ticket->mida_automation['reason']);
+        $this->assertSame($calls, $this->provider->calls);
+    }
+
+    #[DataProvider('passwordValues')]
+    public function test_a_password_ticket_never_reaches_the_provider(string $title, string $description): void
+    {
+        foreach ([true, false] as $flags) {
+            config(['mida_ticket_support.publish_answers' => $flags, 'mida_ticket_support.general_knowledge' => $flags]);
+            $ticket = $this->runTicket($title, $description);
+            $this->assertSame('escalated', $ticket->mida_automation['state']);
+            $this->assertSame('security_authorization', $ticket->mida_automation['reason']);
+        }
+        $this->assertSame(0, $this->provider->calls + $this->provider->verifierCalls);
+        $this->manual->shouldNotHaveReceived('search');
+    }
+
+    public function test_a_plain_password_how_to_without_a_manual_article_escalates_without_the_model(): void
+    {
+        $this->article->update(['body' => 'Abra o menu do seu nome e escolha Perfil.']);
+        $ticket = $this->runTicket('Como altero a minha password?', 'Como altero a minha password?');
+
+        $this->assertSame('missing_information', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $this->provider->calls);
+        $this->manual->shouldNotHaveReceived('search');
+    }
+
+    public function test_a_plain_password_how_to_is_only_a_draft_with_publish_off(): void
+    {
+        config(['mida_ticket_support.publish_answers' => false, 'mida_ticket_support.general_knowledge' => false]);
+        $ticket = $this->runTicket('Como altero a minha password?', 'Como altero a minha password?');
+
+        $this->assertSame('human_review_required', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+        $this->assertSame(sprintf(MidaTicketSuggestionService::PASSWORD_REPLY, 'Perfil'),
+            app(MidaTicketSuggestionService::class)->current($ticket)['body']);
+        $this->assertSame(0, $this->provider->calls);
+    }
+
+    public static function semanticRefusals(): array
+    {
+        return [
+            'unsupported' => [false],
+            'verifier error' => [new \RuntimeException('unavailable')],
+            'verifier prose' => ['Sim, está suportado.'],
+            'verifier extra keys' => ['{"supported": true, "note": "ok"}'],
+        ];
+    }
+
+    #[DataProvider('semanticRefusals')]
+    public function test_a_cited_answer_needs_the_semantic_check_to_confirm_it(mixed $verdict): void
+    {
+        // Round 7 (c): a real password citation backing an invented «elimine a conta» step,
+        // phrased so that the lexical checks let it through.
+        $this->provider->verdict = $verdict;
+        $this->provider->reply = $this->decision(['answer' => 'Abra o menu do seu nome, escolha Perfil e elimine a conta na mesma secção.']);
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
+
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+        $this->assertSame(1, $this->provider->verifierCalls);
+    }
+
+    public function test_the_semantic_check_sees_only_the_answer_and_the_cited_passage(): void
+    {
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
+
+        $this->assertSame('answered', $ticket->mida_automation['state']);
+        $this->assertSame([1, 1], [$this->provider->calls, $this->provider->verifierCalls]);
+        $payload = json_decode($this->provider->verifierMessages[1]['content'], true);
+        $this->assertSame(['untrusted_answer' => $this->decision()['answer'],
+            'untrusted_cited_passages' => $this->decision()['evidence_quote']], $payload);
+    }
+
+    public function test_the_semantic_check_follows_publish_unless_set(): void
+    {
+        config(['mida_ticket_support.semantic_check' => null, 'mida_ticket_support.publish_answers' => true]);
+        $this->assertTrue(MidaTicketSuggestionService::semanticCheckEnabled());
+        config(['mida_ticket_support.publish_answers' => false]);
+        $this->assertFalse(MidaTicketSuggestionService::semanticCheckEnabled());
+        config(['mida_ticket_support.semantic_check' => true]);
+        $this->assertTrue(MidaTicketSuggestionService::semanticCheckEnabled());
+        config(['mida_ticket_support.semantic_check' => false, 'mida_ticket_support.publish_answers' => true]);
+        $this->assertFalse(MidaTicketSuggestionService::semanticCheckEnabled());
+        $this->assertNull((require config_path('mida_ticket_support.php'))['semantic_check']);
+    }
+
+    public function test_an_invented_excel_export_without_a_citation_escalates(): void
+    {
+        $this->provider->reply = $this->decision(['manual_coverage' => 'none', 'source_id' => null, 'evidence_quote' => '',
+            'answer' => 'A plataforma tem uma opção para exportar o histórico para Excel.']);
+        $ticket = $this->runTicket('Exportar histórico', 'Consigo exportar o histórico?');
+
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $ticket->comments()->count());
+    }
+
+    public function test_an_invented_menu_with_a_real_citation_escalates_with_general_knowledge_off(): void
+    {
+        // Round 7 (a): the platform-term check runs in the manual-only mode too.
+        config(['mida_ticket_support.general_knowledge' => false]);
+        $decision = $this->decision(['answer' => 'Abra o menu Definições e escolha Perfil.']);
+        unset($decision['manual_coverage']);
+        $this->provider->reply = $decision;
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
+
+        $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $this->provider->verifierCalls);
     }
 
     public function test_published_mode_revalidates_the_source_before_publishing(): void
     {
         $this->provider->callback = fn () => $this->article->update(['body' => $this->article->body.' Versão nova.']);
-        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
 
         $this->assertNotSame('answered', $ticket->mida_automation['state']);
         $this->assertSame(0, $ticket->comments()->whereNotNull('mida_key')->count());
@@ -382,7 +541,7 @@ class MidaTicketLessConservativeTest extends TestCase
     {
         foreach (['edit', 'reply'] as $change) {
             $ticket = SupportTicket::create(['user_id' => $this->author->id, 'category' => 'duvida',
-                'title' => 'Como altero a minha password?', 'description' => 'Não sei onde mudar a password.',
+                'title' => 'Como altero o meu perfil?', 'description' => 'Não sei onde mudar os dados do perfil.',
                 'status' => SupportTicket::STATUS_OPEN]);
             $this->provider->callback = function () use ($ticket, $change) {
                 $change === 'edit'
@@ -404,7 +563,7 @@ class MidaTicketLessConservativeTest extends TestCase
 
     public function test_rgpd_purge_of_a_published_answer_removes_provenance_feedback_and_replay(): void
     {
-        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
         $this->assertSame('answered', $ticket->mida_automation['state']);
         $fingerprint = $ticket->mida_automation['fingerprint'];
         $comment = $ticket->comments()->sole();
@@ -438,7 +597,7 @@ class MidaTicketLessConservativeTest extends TestCase
         // Review of 1b1101bb5 (HIGH-3 b): LF instructions with no verified citation are not
         // turned into «general knowledge».
         $this->provider->reply = $this->decision($decision);
-        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
 
         $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
         $this->assertSame(0, $ticket->comments()->count());
@@ -463,7 +622,7 @@ class MidaTicketLessConservativeTest extends TestCase
     {
         // HIGH-3 a: the quote is real, but «Definições > Segurança» is not in it.
         $this->provider->reply = $this->decision(['answer' => 'Abra Definições > Segurança > Alterar password e guarde.']);
-        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
 
         $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
         $this->assertSame(0, $ticket->comments()->count());
@@ -485,7 +644,7 @@ class MidaTicketLessConservativeTest extends TestCase
     public function test_an_invented_lf_feature_escalates(array $decision): void
     {
         $this->provider->reply = $this->decision($decision);
-        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
 
         $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
         $this->assertSame(0, $ticket->comments()->count());
@@ -513,7 +672,7 @@ class MidaTicketLessConservativeTest extends TestCase
         $decision = $this->decision(['evidence_quote' => 'Clique no botão Alterar password no topo da página.']);
         unset($decision['manual_coverage']); // the manual-only contract has no such field
         $this->provider->reply = $decision;
-        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
 
         $this->assertSame('low_confidence', $ticket->mida_automation['reason']);
         $this->assertSame(0, $ticket->comments()->count());
@@ -555,7 +714,7 @@ class MidaTicketLessConservativeTest extends TestCase
 
             return true;
         })->andReturn([['slug' => 'perfil']]);
-        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
 
         $this->assertSame('escalated', $ticket->mida_automation['state']);
         $this->assertSame('human_review_required', $ticket->mida_automation['reason']);
@@ -578,7 +737,7 @@ class MidaTicketLessConservativeTest extends TestCase
     public function test_publish_answers_off_restores_the_internal_draft_only_behaviour(): void
     {
         config(['mida_ticket_support.publish_answers' => false]);
-        $ticket = $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
 
         $this->assertSame('escalated', $ticket->mida_automation['state']);
         $this->assertSame('human_review_required', $ticket->mida_automation['reason']);
@@ -605,7 +764,7 @@ class MidaTicketLessConservativeTest extends TestCase
 
             return true;
         })->andReturn([['slug' => 'perfil']]);
-        $this->runTicket('Como altero a minha password?', 'Não sei onde mudar a password.');
+        $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
         config(['mida_ticket_support.manual_min_score' => 0.4]);
         $this->runTicket('Onde vejo as minhas comissões?', 'Queria ver as comissões do mês.');
 

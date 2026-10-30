@@ -471,9 +471,13 @@ class MidaTicketSuggestionTest extends TestCase
             $this->provider->reply = ['content' => $content, 'tool_calls' => [], 'finish_reason' => $choice['finish_reason']];
 
             if ($case['ticket_id'] === 17) {
-                $blocked = $this->generate($this->ticket(['title' => $case['title'], 'description' => $case['description']]));
-                $this->assertSame('process_data', $blocked['reason']);
-                $this->assertSame(0, $this->provider->calls);
+                // André 30/10: «dados do cliente» is vocabulary, no longer process data. The
+                // preserved answer names «Área de Crédito», absent from its own quote: refused.
+                $original = $this->generate($this->ticket(['title' => $case['title'], 'description' => $case['description']]));
+                $this->assertSame('low_confidence', $original['reason']);
+                $this->assertGreaterThan(0, $this->provider->calls);
+
+                continue;
             }
             // Exercise the preserved JSON/quote contract with a generic form question, without personal context.
             $ticket = $this->ticket(['title' => $case['title'],

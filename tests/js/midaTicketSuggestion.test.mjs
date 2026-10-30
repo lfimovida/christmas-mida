@@ -78,3 +78,18 @@ test('coalesces same-tick clicks and sends a fresh token for deliberate reanalys
     act(() => secondForm.props.onSubmit({ preventDefault() {} }));
     assert.deepEqual(calls.at(-1).data, { expected_generation: suggestion.generation_id });
 });
+
+// LF-100457 round 7: the draft's origin label comes from manual_coverage / its sources.
+test('labels a draft by where it comes from', async () => {
+    const Component = await load();
+    const html = (extra) => renderToStaticMarkup(React.createElement(Component, { ticket, suggestion: { ...suggestion, ...extra } }));
+    assert.match(html({}), /Orientação encontrada no manual/);
+    assert.match(html({ manual_coverage: 'full' }), /Orientação encontrada no manual/);
+    assert.match(html({ manual_coverage: 'partial' }), /Orientação em parte encontrada no manual/);
+    for (const extra of [{ manual_coverage: 'none', sources: [] }, { manual_coverage: 'none' }, { sources: [] }]) {
+        const out = html(extra);
+        assert.match(out, /Orientação de conhecimento geral \(não vem do manual\)/);
+        assert.doesNotMatch(out, /Orientação encontrada no manual/);
+    }
+    assert.match(html({ status: 'escalate' }), /Intervenção humana necessária/);
+});
