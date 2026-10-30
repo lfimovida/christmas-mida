@@ -94,10 +94,49 @@ describe('portal robot against the mock portal', { skip: findChrome() ? false : 
     test('no active Domicílio certificate: issued only with --allow-issue', async () => {
         const off = await run({ domicilioActive: false }, 'at_domicilio');
         assert.equal(off.byDoc('at_domicilio')[0].status, 'not_available');
+        assert.equal(off.byDoc('at_domicilio')[0].note, 'no_active_row');
         assert.equal(off.mock.issued.O, 0);
         const on = await run({ domicilioActive: false }, 'at_domicilio', { allowIssue: true });
         assert.equal(on.byDoc('at_domicilio')[0].status, 'ok');
+        assert.equal(on.byDoc('at_domicilio')[0].note, 'issued');
         assert.equal(on.mock.issued.O, 1);
+    });
+
+    test('the active Domicílio is found through the form, not a direct GET of the list', async () => {
+        const { byDoc, mock, lines } = await run({}, 'at_domicilio');
+        assert.equal(byDoc('at_domicilio')[0].status, 'ok');
+        assert.equal(byDoc('at_domicilio')[0].note, 'existing_certificate');
+        assert.equal(mock.state.fetchedExisting, 'O');
+        const paths = mock.requests.filter((r) => r.host === 'www').map((r) => r.path);
+        assert.ok(paths.includes('/pt/consultaCertidoesForm.action'));
+        assert.ok(paths.indexOf('/pt/consultaCertidoesForm.action') < paths.indexOf('/pt/consultaCertidoes.action'));
+        const list = lines.map((l) => JSON.parse(l)).find((l) => l.event === 'certificate_list');
+        assert.deepEqual([list.rows, list.links, list.matches], [2, 1, 1]); // counts only
+    });
+
+    test('the list reached without the form is empty: what the old direct GET got', async () => {
+        const mock = await startMockPortal({});
+        try {
+            const res = await fetch(`${mock.hosts.www}/pt/consultaCertidoes.action?tipoCertidao=&estado=&dataInicial=&dataFinal=&continuarButton=Continuar`);
+            assert.ok(!(await res.text()).includes('tipoCertidao=O'));
+        } finally {
+            await mock.close();
+        }
+    });
+
+    test('each reason for not reusing a certificate is told apart, with counts only in the logs', async () => {
+        const noLink = await run({ domicilioListed: false }, 'at_domicilio');
+        assert.equal(noLink.byDoc('at_domicilio')[0].note, 'no_link_of_type');
+        const broken = await run({ certListBroken: true }, 'at_domicilio');
+        assert.equal(broken.byDoc('at_domicilio')[0].note, 'list_not_shown');
+        const expired = await run({ domicilioActive: false }, 'at_domicilio');
+        assert.equal(expired.byDoc('at_domicilio')[0].note, 'no_active_row');
+        for (const r of [noLink, broken, expired]) {
+            assert.equal(r.byDoc('at_domicilio')[0].status, 'not_available');
+            assert.equal(r.mock.issued.O, 0);
+            const all = r.lines.join('\n');
+            assert.ok(!/Activa|Expirada|999999990|C2/.test(all));
+        }
     });
 
     test('AT session expired: login_required, the login page is never touched, SS goes on', async () => {

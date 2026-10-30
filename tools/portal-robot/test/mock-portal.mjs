@@ -40,6 +40,8 @@ export function defaultScenario() {
         irsNoTable: false, // unexpected screen on the comprovativos page
         dadosPessoaisDetourOnce: false,
         domicilioActive: true,
+        domicilioListed: true, // false: no Domicílio row at all
+        certListBroken: false, // the results page without a table
         predialNegativaRefused: false,
         properties: [{ predioId: 111 }, { predioId: 222 }],
         // SS
@@ -226,17 +228,41 @@ export async function startMockPortal(initial = {}) {
                 state.fetchedExisting = u.searchParams.get('tipoCertidao');
                 return pdf(res, `certidao existente ${state.fetchedExisting}`, null);
             }
+            if (u.pathname === '/consultaCertidoesForm.action') return redirect(res, '/pt/consultaCertidoesForm.action');
+            if (u.pathname === '/pt/consultaCertidoesForm.action') {
+                state.certFormSeen = true; // the list only answers after the form (hypothesis of the live run, 30/10)
+                return send(
+                    res,
+                    200,
+                    html(
+                        'Consultar Certidões',
+                        `<form name="consultaCertidoes" action="consultaCertidoes.action" method="get">
+                           <select name="tipoCertidao"><option value="">Todas</option><option value="O">Domicílio Fiscal</option></select>
+                           <select name="estado"><option value="">Todos</option><option value="A">Activa</option><option value="E">Expirada</option></select>
+                           <input name="dataInicial" value=""><input name="dataFinal" value="">
+                           <input type="submit" name="continuarButton" value="Continuar"></form>`,
+                    ),
+                );
+            }
             if (u.pathname === '/pt/consultaCertidoes.action') {
-                const rows = [
-                    ['21', 'Expirada', 'C1'],
-                    ['O', state.domicilioActive ? 'Activa' : 'Expirada', 'C2'],
-                ]
+                if (state.certListBroken) return send(res, 200, html('Consultar Certidões', '<p>Pedido inválido.</p>'));
+                const all = [['21', 'Expirada', 'C1']];
+                if (state.domicilioListed) all.push(['O', state.domicilioActive ? 'Activa' : 'Expirada', 'C2']);
+                // reached without the form: an empty list
+                const rows = (state.certFormSeen ? all : [])
                     .map(
                         ([t, e, id]) =>
                             `<tr><td>Tipo ${t}</td><td>${e}</td><td>2026-10-01</td><td><a href="consultaInfoCertidao.action?certidaoId=${id}">+Info</a></td><td><a target="_blank" href="consultaCertidao.action?nif=999999990&certidaoId=${id}&tipoCertidao=${t}">Obter</a></td></tr>`,
                     )
                     .join('');
-                return send(res, 200, html('Consultar Certidões', `<table><tbody>${rows}</tbody></table>`));
+                return send(
+                    res,
+                    200,
+                    html(
+                        'Consultar Certidões',
+                        `<table><thead><tr><th>TIPO</th><th>ESTADO</th><th>DATA</th><th></th><th></th></tr></thead><tbody>${rows}</tbody></table>`,
+                    ),
+                );
             }
             return send(res, 404, 'nope');
         },

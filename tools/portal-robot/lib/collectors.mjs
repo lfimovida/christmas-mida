@@ -94,33 +94,62 @@ async function atLiquidacao(ctx) {
 
 /**
  * AT 3/4 — an ACTIVE certificate of `tipo` already on «Consultar Certidões».
- * Returns null when there is none (or the list is not there): the caller
- * decides whether a new one may be issued.
+ *
+ * Through the form, as a human does (map AT 3): GET consultaCertidoesForm.action,
+ * then «Continuar» with the default filters (Todas). Live run of 30/10: a
+ * direct GET of the results URL came back without the active Domicílio
+ * certificate the same account showed by hand.
+ *
+ * Returns { parts } when found, else { reason }: list_not_shown (no form or no
+ * results table), no_link_of_type (no «Obter» link of this tipo) or
+ * no_active_row (links of this tipo, none on an «Activa» row). Logs counts only.
  */
 async function atActiveCertificate(ctx, tipo) {
     const { page, hosts, timeouts } = ctx;
-    await open(
-        ctx,
-        `${hosts.www}/pt/consultaCertidoes.action?tipoCertidao=&estado=&dataInicial=&dataFinal=&continuarButton=Continuar`,
-    );
+    await open(ctx, `${hosts.www}/consultaCertidoesForm.action`);
+    const submit = page.locator('form[name="consultaCertidoes"] [name="continuarButton"]');
+    if (!(await appears(submit, timeouts.element))) {
+        ctx.log('certificate_list', { doc: ctx.doc, reason: 'no_form' });
+        return { reason: 'list_not_shown' };
+    }
+    await Promise.all([
+        page.waitForURL((u) => u.pathname.endsWith('/consultaCertidoes.action'), { timeout: timeouts.nav }).catch(() => {}),
+        submit.click(),
+    ]);
+    await page.waitForLoadState('load', { timeout: timeouts.nav }).catch(() => {});
+    await settle(ctx);
+    if (
+        !new URL(page.url()).pathname.endsWith('/consultaCertidoes.action') ||
+        !(await appears(page.locator('table').first(), timeouts.element))
+    ) {
+        ctx.log('certificate_list', { doc: ctx.doc, reason: 'no_results_table' });
+        return { reason: 'list_not_shown' };
+    }
+
+    const rows = await page.locator('tr:has(td)').count();
     const links = page.locator(`a[href*="consultaCertidao.action"][href*="tipoCertidao=${tipo}"]`);
-    if (!(await appears(links.first(), Math.min(timeouts.element, 5000)))) return null;
     const n = await links.count();
+    let ofType = 0;
+    let active = -1;
     for (let i = 0; i < n; i++) {
         const href = (await links.nth(i).getAttribute('href')) || '';
         // the tipo must be exactly this one (tipoCertidao=O, not tipoCertidao=O2…)
         if (!new RegExp(`[?&]tipoCertidao=${tipo}(&|$)`).test(href)) continue;
-        const row = links.nth(i).locator('xpath=ancestor::tr[1]');
+        ofType++;
+        if (active >= 0) continue;
         // the ESTADO cell reads «Activa» (A); compared cell by cell, never logged
-        const cells = await row.locator('td').allTextContents().catch(() => []);
-        if (!cells.some((c) => /^a(c)?tiva$/i.test(c.trim()))) continue;
-        const link = links.nth(i);
-        const pdf = await capturePdf(ctx, () => link.click(), {
-            match: (u) => u.origin === hosts.www && u.pathname.endsWith('/consultaCertidao.action'),
-        });
-        return [{ buf: pdf.buf, note: 'existing_certificate' }];
+        const cells = await links.nth(i).locator('xpath=ancestor::tr[1]').locator('td').allTextContents().catch(() => []);
+        if (cells.some((c) => /^a(c)?tiva$/i.test(c.trim()))) active = i;
     }
-    return null;
+    ctx.log('certificate_list', { doc: ctx.doc, rows, links: ofType, matches: active >= 0 ? 1 : 0 });
+    if (ofType === 0) return { reason: 'no_link_of_type' };
+    if (active < 0) return { reason: 'no_active_row' };
+
+    const link = links.nth(active);
+    const pdf = await capturePdf(ctx, () => link.click(), {
+        match: (u) => u.origin === hosts.www && u.pathname.endsWith('/consultaCertidao.action'),
+    });
+    return { parts: [{ buf: pdf.buf, note: 'existing_certificate' }] };
 }
 
 /** AT 3/5/6 — issue a certificate: form → emissaoCertidao → POST target=_blank, PDF inline. */
@@ -154,11 +183,13 @@ async function atIssueCertificate(ctx, tipo) {
 
 function atCertificate(tipo, { reuseActive }) {
     return async (ctx) => {
+        let reason = 'issue_not_allowed';
         if (reuseActive) {
             const existing = await atActiveCertificate(ctx, tipo);
-            if (existing) return existing;
+            if (existing.parts) return existing.parts;
+            reason = existing.reason;
         }
-        if (!ctx.allowIssue) return notAvailable(reuseActive ? 'no_active_certificate' : 'issue_not_allowed');
+        if (!ctx.allowIssue) return notAvailable(reason);
         return atIssueCertificate(ctx, tipo);
     };
 }
