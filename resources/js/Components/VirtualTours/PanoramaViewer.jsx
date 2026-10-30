@@ -16,7 +16,14 @@ export default function PanoramaViewer({ scenes = [], autoLoad = false, classNam
     const viewerRef = useRef(null);
     const [current, setCurrent] = useState(scenes[0] ? sceneKey(scenes[0]) : null);
     const [failed, setFailed] = useState(false);
-    const signature = scenes.map((s) => `${s.id}:${s.url}`).join("|");
+    const signature = JSON.stringify(
+        scenes.map(({ id, name, url, thumb_url }) => ({
+            id,
+            name,
+            url,
+            thumb_url,
+        }))
+    );
 
     useEffect(() => {
         let cancelled = false;
