@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Concerns;
 use App\Models\MidaMeeting;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * The worker's signed callbacks (/authority, /assistant): one door, two rooms.
@@ -17,6 +18,9 @@ use Illuminate\Http\Response;
  */
 trait MidaMeetSignedCallback
 {
+    /** Longer than any request can live (the worker gives up after 75 s), and than an authority proof (300 s). */
+    private const NONCE_TTL_SECONDS = 900;
+
     /**
      * @return array{key: string, data: array, nonce: string, meeting: MidaMeeting}|Response
      *                                                                                       the verified request, or the refusal to send back
@@ -40,6 +44,11 @@ trait MidaMeetSignedCallback
         $nonce = is_array($data) ? ($data['nonce'] ?? null) : null;
         if (! is_string($nonce) || ! preg_match('/^[A-Za-z0-9_-]{16,128}$/', $nonce)) {
             return $this->plain(['error' => 'invalid'], 422);
+        }
+        // A signed request is good once: a captured one replayed (a «sim», a lease) is refused.
+        // The worker makes a new nonce per request, retries included.
+        if (! Cache::add('mida-meet-nonce:'.hash('sha256', $nonce), 1, now()->addSeconds(self::NONCE_TTL_SECONDS))) {
+            return $this->plain(['error' => 'replayed'], 409);
         }
 
         $meeting = MidaMeeting::where('uuid', $uuid)->first();

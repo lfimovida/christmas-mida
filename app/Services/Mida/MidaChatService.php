@@ -905,7 +905,8 @@ class MidaChatService
         // Long-term memory is part of the prompt, not part of the history: it has
         // to survive the end of a conversation, which the history never does.
         $recalled = [];
-        $memoryBlock = $this->memoryBlock($user, $recalled);
+        // A meeting is heard by everyone in the call: the organiser's memory stays out.
+        $memoryBlock = $this->meetingTurn ? '' : $this->memoryBlock($user, $recalled);
         if ($recalled !== []) {
             foreach ($store->memorySnapshot($recalled, $user) as $id => $version) {
                 $memoryVersions[$id] = isset($memoryVersions[$id]) && $memoryVersions[$id] !== $version ? 0 : $version;
@@ -918,6 +919,7 @@ class MidaChatService
             $user,
             $this->tools->availableWriteTools($user),
             $memoryBlock,
+            ! $this->meetingTurn,
         );
 
         $messages = [['role' => 'system', 'content' => $system]];

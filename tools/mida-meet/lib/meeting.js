@@ -12,7 +12,7 @@ import * as store from './store.js';
 import * as recall from './recall.js';
 import { chat, tts, createRecognizer } from './azure.js';
 import { searchKb } from './kb.js';
-import { detect, isCommandText, isYesNo } from './wake.js';
+import { detect, isCommandText, isYesNo, stripWake } from './wake.js';
 import { generateReport, reportMarkdown, bestTranscript, transcriptText } from './report.js';
 import { Outbox } from './outbox.js';
 import { request, consumeResponse, mediaUrlResolvedAllowed } from './http.js';
@@ -83,6 +83,7 @@ export class Meeting {
         this.participants = new Map(meta.participants ? Object.entries(meta.participants) : []);
         this.pendingBare = new Map(); // speaker → expiry ms
         this.assistantPending = 0; // LF-100582: until when a plain «sim»/«não» answers Mida's «Confirma …?»
+        this.assistantInFlight = 0; // /assistant requests running (a yes said meanwhile is not an answer)
         this.chain = Promise.resolve();
         this.generation = 0;
         this.finalsSinceJudge = 0;
@@ -545,6 +546,7 @@ export class Meeting {
         this.lastRel = Math.max(this.lastRel, e);
         if (this.closed || !this.avatarAllowed() || !authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
         const gen = this.generation;
+        const heardAt = Date.now();
 
         let det = detect(text);
         const pending = this.pendingBare.get(speaker);
@@ -553,11 +555,13 @@ export class Meeting {
             det = { kind: 'addressed', rest: text, reason: 'follow-up after a bare "Mida"', command: isCommandText(text), weak: false };
         }
         let followUp = false;
-        if (det.kind === 'none' && Date.now() <= this.assistantPending && isYesNo(text)) {
-            // The answer to Mida's spoken «Confirma …?»: only the platform decides whether it confirms.
+        const answer = stripWake(text);
+        if (heardAt <= this.assistantPending && !isCommandText(text) && answer && isYesNo(answer)) {
+            // The answer to Mida's spoken «Confirma …?», with or without her name («Sim, Mida.»):
+            // only the platform decides whether it confirms.
             this.assistantPending = 0;
             followUp = true;
-            det = { kind: 'addressed', rest: text, reason: 'answer to a spoken confirmation', command: null, weak: false };
+            det = { kind: 'addressed', rest: answer, reason: 'answer to a spoken confirmation', command: null, weak: false };
         }
         this.decision(det.kind, { speaker, reason: det.reason, command: det.command, text });
 
@@ -578,7 +582,7 @@ export class Meeting {
             }
             if (det.command === 'silence') return this.silence(speaker);
             if (det.command === 'resume') return this.resume(speaker);
-            return this.enqueueAnswer(speaker, det.rest || text, { followUp });
+            return this.enqueueAnswer(speaker, det.rest || text, { followUp, heardAt });
         }
         return this.afterFinal();
     }
@@ -628,13 +632,21 @@ export class Meeting {
         this.sendState();
     }
 
-    enqueueAnswer(speaker, question, { followUp = false } = {}) {
+    enqueueAnswer(speaker, question, { followUp = false, heardAt = Date.now() } = {}) {
         const gen = this.generation;
         if (!this.speechAllowed(gen)) return;
+        // A yes/no said while a platform request is running was not an answer to a question
+        // nobody has heard yet: it is dropped, never sent after that question (review of PR #800).
+        const queuedBehindPlatform = this.assistantInFlight > 0;
         this.setState('thinking');
         this.chain = this.chain.then(async () => {
             if (!this.speechAllowed(gen)) return;
-            if (this.deps.askPlatformAssistant && await this.platformAnswer(speaker, question, followUp, gen)) return;
+            if (this.deps.askPlatformAssistant && queuedBehindPlatform && isYesNo(stripWake(question))) {
+                this.decision('assistant-skip', { speaker, reason: 'yes/no said before Mida asked anything' });
+                this.setState('idle');
+                return;
+            }
+            if (this.deps.askPlatformAssistant && await this.platformAnswer(speaker, question, followUp, gen, heardAt)) return;
             if (!this.speechAllowed(gen)) return;
             const t0 = Date.now();
             const snippets = await this.countedSearch(question, 4, 0.3);
@@ -658,12 +670,14 @@ export class Meeting {
      * @returns {Promise<boolean>} true when the platform handled it (spoken or deliberately silent);
      *   false → the caller answers from the knowledge base as before.
      */
-    async platformAnswer(speaker, question, followUp, gen) {
+    async platformAnswer(speaker, question, followUp, gen, heardAt = Date.now()) {
         requireAuthorization(this.meta, this.deps);
         const t0 = Date.now();
         let r = null;
-        try { r = await this.deps.askPlatformAssistant(this.meta, { text: question, speaker, followUp }); }
+        this.assistantInFlight++;
+        try { r = await this.deps.askPlatformAssistant(this.meta, { text: question, speaker, followUp, heardAt }); }
         catch (e) { log(this.sid, `assistant unavailable (${String(e.message).slice(0, 80)})`); }
+        finally { this.assistantInFlight--; }
         if (!this.speechAllowed(gen)) return true;
         if (!r?.handled) {
             if (!followUp) {
@@ -675,8 +689,7 @@ export class Meeting {
             await this.speakNow('Não consegui confirmar a ação com a plataforma. Verifique lá, por favor.', gen);
             return true;
         }
-        this.assistantPending = r.awaitingConfirmation
-            ? Math.min(Date.now() + 120000, Date.parse(r.expiresAt || '') || Date.now() + 120000) : 0;
+        this.assistantPending = 0;
         const what = r.executed.length ? `executed ${r.executed.join(', ')}` : r.awaitingConfirmation ? 'asked for spoken confirmation' : 'answered';
         this.decision(r.executed.length ? 'assistant-action' : 'assistant', { speaker, reason: `platform ${what}, ${Date.now() - t0} ms`,
             links: r.links.map((l) => l.url) });
@@ -684,6 +697,8 @@ export class Meeting {
         await this.speakNow(r.reply, gen);
         if (!this.speechAllowed(gen)) return true;
         this.lastAnswerAt = Date.now();
+        // The answer window opens once the question has been SAID: a «sim» heard during it is not the answer.
+        if (r.awaitingConfirmation) this.assistantPending = Math.min(Date.now() + 120000, Date.parse(r.expiresAt || '') || Date.now() + 120000);
         // A question back («Qual é o NIF?») gets the same short follow-up window as a bare «Mida».
         if (!r.awaitingConfirmation && r.reply.trim().endsWith('?')) this.pendingBare.set(speaker, Date.now() + config.followUpWindowMs);
         return true;

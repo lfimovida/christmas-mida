@@ -61,6 +61,9 @@ export function detect(text) {
 // her name. Only yes/no-shaped utterances qualify; the platform decides whether it really confirms.
 const YES_NO = /^(sim|nao|confirmo|confirma|confirmado|pode avancar|avanca|esta bem|de acordo|cancela|cancelar|ok sim)\b/;
 export const isYesNo = (text) => YES_NO.test(norm(text).replace(/^[^a-z]+/, ''));
+/** «Sim, Mida.» / «Mida, sim.» → «Sim» / «sim.»: her name (strong forms) is not part of the answer. */
+export const stripWake = (text) => String(text).replace(/(^|[\s,.!?:;])(m[ií]da|midda|maida|meida)(?=$|[\s,.!?:;])[\s,.!?:;]*/giu, '$1')
+    .replace(/^[\s,.!?:;]+/, '').replace(/[\s,;:]+$/, '').trim();
 
 export const isCommandText = (text) => {
     const n = norm(text);

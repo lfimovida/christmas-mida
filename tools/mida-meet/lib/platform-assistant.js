@@ -1,7 +1,7 @@
 // LF-100582 (André 30/10): «Mida, cria uma proposta de seguro para o João Teste». The worker never calls
 // a model with tools itself: it forwards what was said to the platform, which runs the chat's own tool
 // loop as the meeting organiser and answers with the text to speak.
-//   POST <callback_url>/assistant  {uuid, generation, bot_id, nonce, text, speaker, follow_up}
+//   POST <callback_url>/assistant  {uuid, generation, bot_id, nonce, text, speaker, follow_up, heard_at}
 //   Authorization: Bearer <meeting callback_token>
 //   X-Mida-Meet-Signature: hex HMAC-SHA256(MIDA_MEET_WORKER_TOKEN, body)
 // Same door as /authority (lib/platform-authority.js): only a 200 signed over `<nonce>.<body>` for this
@@ -18,7 +18,7 @@ const safeEqual = (a, b) => typeof a === 'string' && typeof b === 'string' && a.
 const clip = (s, n) => (typeof s === 'string' ? s.slice(0, n) : '');
 
 /** @returns {Promise<{handled: boolean, reply: string, links: {label: string, url: string}[], awaitingConfirmation: boolean, expiresAt: string|null, executed: string[], reason: string|null}>} */
-export async function askAssistant(meta, { text, speaker = null, followUp = false }, { key = config.workerToken, fetchImpl = globalThis.fetch, timeoutMs = 75000 } = {}) {
+export async function askAssistant(meta, { text, speaker = null, followUp = false, heardAt = null }, { key = config.workerToken, fetchImpl = globalThis.fetch, timeoutMs = 75000 } = {}) {
     if (typeof key !== 'string' || key.length < 16) throw unavailable('no worker token');
     if (typeof meta?.callbackUrl !== 'string' || typeof meta.callbackToken !== 'string' || !meta.callbackToken || !meta.uuid) throw unavailable('no callback');
     const target = new URL(meta.callbackUrl);
@@ -27,7 +27,9 @@ export async function askAssistant(meta, { text, speaker = null, followUp = fals
     target.pathname = `${target.pathname.replace(/\/$/, '')}/assistant`;
     const nonce = crypto.randomBytes(24).toString('base64url');
     const body = JSON.stringify({ uuid: meta.uuid, generation: meta.generation || null, bot_id: meta.botId || null, nonce,
-        text: clip(String(text || ''), 1000), speaker: speaker ? clip(String(speaker), 120) : null, follow_up: !!followUp });
+        text: clip(String(text || ''), 1000), speaker: speaker ? clip(String(speaker), 120) : null, follow_up: !!followUp,
+        // When it was heard: the platform refuses a «sim» heard before its question.
+        heard_at: Number.isFinite(heardAt) ? new Date(heardAt).toISOString() : null });
     let res, raw;
     try {
         res = await request(fetchImpl, target.href, {

@@ -27,6 +27,10 @@ return new class extends Migration
             if (! Schema::hasColumn('mida_meetings', 'assistant_pending_expires_at')) {
                 $table->timestamp('assistant_pending_expires_at')->nullable();
             }
+            // When it was bound, in ms: a «sim» heard before that is not the answer.
+            if (! Schema::hasColumn('mida_meetings', 'assistant_pending_bound_ms')) {
+                $table->unsignedBigInteger('assistant_pending_bound_ms')->nullable();
+            }
         });
     }
 
@@ -36,7 +40,7 @@ return new class extends Migration
             return;
         }
         Schema::table('mida_meetings', function (Blueprint $table) {
-            foreach (['assistant_pending_expires_at', 'assistant_pending_action_id', 'assistant_conversation_id'] as $column) {
+            foreach (['assistant_pending_bound_ms', 'assistant_pending_expires_at', 'assistant_pending_action_id', 'assistant_conversation_id'] as $column) {
                 if (Schema::hasColumn('mida_meetings', $column)) {
                     $table->dropColumn($column);
                 }

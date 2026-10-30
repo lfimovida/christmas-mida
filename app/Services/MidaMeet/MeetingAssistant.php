@@ -47,7 +47,11 @@ final class MeetingAssistant
     /**
      * @return array{handled: bool, reply: string, links: list<array{label: string, url: string}>, awaiting_confirmation: bool, expires_at: ?string, executed: list<string>, reason?: string}
      */
-    public function handle(MidaMeeting $meeting, #[SensitiveParameter] string $text, bool $followUp): array
+    /**
+     * @param  ?int  $heardAtMs  when the worker heard the utterance (epoch ms); a yes heard before the
+     *                           question was bound is not its answer
+     */
+    public function handle(MidaMeeting $meeting, #[SensitiveParameter] string $text, bool $followUp, ?int $heardAtMs = null): array
     {
         $organizer = User::find($meeting->requested_by);
         if (! $organizer || $organizer->hasRole('Inactive') || ! MidaAccess::forUser($organizer)) {
@@ -63,7 +67,7 @@ final class MeetingAssistant
             // Write tools run the platform's controllers, which read Auth::user().
             Auth::guard('web')->setUser($organizer);
 
-            return $this->turn($meeting->fresh(), $organizer, trim($text), $followUp);
+            return $this->turn($meeting->fresh(), $organizer, trim($text), $followUp, $heardAtMs);
         } finally {
             if ($previous) {
                 Auth::guard('web')->setUser($previous);
@@ -74,16 +78,26 @@ final class MeetingAssistant
         }
     }
 
-    private function turn(MidaMeeting $meeting, User $organizer, #[SensitiveParameter] string $text, bool $followUp): array
+    private function turn(MidaMeeting $meeting, User $organizer, #[SensitiveParameter] string $text, bool $followUp, ?int $heardAtMs): array
     {
         $conversation = $this->conversation($meeting, $organizer);
         $gate = app(MidaWriteGate::class);
-        $named = MidaConfirmation::parse($text);
+        // «Sim, Mida.»: her name is how the room addresses her, not part of the answer.
+        $named = MidaConfirmation::parse(trim(preg_replace('/\bmida\b[\s,.!:;]*/iu', ' ', $text) ?? ''));
         $saysYes = $named !== null;
         $bound = $meeting->assistant_pending_action_id;
 
         if ($bound !== null) {
             $expired = $meeting->assistant_pending_expires_at === null || $meeting->assistant_pending_expires_at->isPast();
+            // A yes counts only as THE answer to the question: sent as its follow-up and heard
+            // after the action was bound. A «sim» said earlier (queued while the first request
+            // was still running) or out of that context confirms nothing and leaves the question open.
+            if (! $expired && $saysYes && (! $followUp || $heardAtMs === null
+                || $meeting->assistant_pending_bound_ms === null || $heardAtMs < $meeting->assistant_pending_bound_ms)) {
+                Log::info('Reunião da Mida #'.$meeting->id.': «sim» fora da resposta à pergunta ignorado');
+
+                return self::reply('');
+            }
             // One shot: whatever this turn is, the binding is used up.
             $this->bind($meeting, null);
             if ($expired) {
@@ -186,7 +200,8 @@ final class MeetingAssistant
 
     private function bind(MidaMeeting $meeting, ?int $actionId, $expires = null): void
     {
-        $meeting->forceFill(['assistant_pending_action_id' => $actionId, 'assistant_pending_expires_at' => $actionId ? $expires : null])->save();
+        $meeting->forceFill(['assistant_pending_action_id' => $actionId, 'assistant_pending_expires_at' => $actionId ? $expires : null,
+            'assistant_pending_bound_ms' => $actionId ? (int) now()->getPreciseTimestamp(3) : null])->save();
     }
 
     /** «Confirma: Iniciar proposta de seguro, Nome João Teste…?» from the server-rendered block, never the model's prose. */

@@ -20,9 +20,11 @@ use Illuminate\Support\Facades\Log;
  * estar de pé para esta geração e este bot, com a reunião a decorrer
  * (MeetingAuthority::verify, operação lease ao vivo). Recusas: 423 assinado.
  *
- * Corpo: {uuid, generation, bot_id, nonce, text, speaker?, follow_up?}.
- * follow_up = um «sim»/«não» ouvido sem a palavra «Mida» logo a seguir a uma
- * pergunta de confirmação.
+ * Corpo: {uuid, generation, bot_id, nonce, text, speaker?, follow_up?, heard_at?}.
+ * follow_up = um «sim»/«não» dito como resposta a uma pergunta de confirmação
+ * (depois de ela ser dita); heard_at = quando o worker o ouviu (ISO 8601). Um
+ * «sim» só confirma com os dois, e ouvido depois de a ação ficar ligada.
+ * Um pedido assinado só vale uma vez (nonce): repetido dá 409.
  */
 class MidaMeetAssistantController extends Controller
 {
@@ -59,7 +61,15 @@ class MidaMeetAssistantController extends Controller
             return $this->signed($key, $nonce, ['handled' => false, 'reason' => $reason], 423);
         }
 
-        $result = $assistant->handle($meeting, $text, (bool) ($data['follow_up'] ?? false));
+        $heardAt = null;
+        if (is_string($data['heard_at'] ?? null) && strlen($data['heard_at']) <= 40) {
+            try {
+                $heardAt = (int) \Illuminate\Support\Carbon::parse($data['heard_at'])->getPreciseTimestamp(3);
+            } catch (\Throwable) {
+                $heardAt = null;
+            }
+        }
+        $result = $assistant->handle($meeting, $text, (bool) ($data['follow_up'] ?? false), $heardAt);
 
         return $this->signed($key, $nonce, [...$result, 'uuid' => $meeting->uuid, 'nonce' => $nonce], 200);
     }

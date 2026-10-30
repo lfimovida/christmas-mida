@@ -146,6 +146,7 @@ class MidaMeeting extends Model
             'assistant_conversation_id' => 'integer',
             'assistant_pending_action_id' => 'integer',
             'assistant_pending_expires_at' => 'datetime',
+            'assistant_pending_bound_ms' => 'integer',
         ];
     }
 
