@@ -317,29 +317,46 @@ class MidaTicketSuggestionService
      * LF-100457 — inverted on purpose: a mention of password/senha/palavra-passe/PIN is
      * a risk unless the text asks how to change/recover one («como altero», «onde mudo»,
      * «esqueci», «não me lembro») and EVERY word of title and message is a stopword, a
-     * how-to verb or plain account vocabulary. Any other word could be the value, wherever
-     * it sits: «a minha senha benfica», «password, benfica, não entra», «mudei a password
-     * para benfica», «Como altero a password? A atual é benfica».
+     * how-to verb (closed list of exact forms) or plain account vocabulary, and the word
+     * right after the noun, with no punctuation between, is a determiner or preposition.
+     * Any other word could be the value, wherever it sits: «a minha senha benfica»,
+     * «password, benfica, não entra», «mudei a password para benfica», «Esqueci a minha
+     * password acesso», «Como altero a password? A atual é benfica».
      */
     private function mayContainPassword(string $text): bool
     {
-        if (! preg_match('/\b(?:password|senha|palavra[- ]passe|pin)\b/iu', $text)) {
+        $nouns = ['password', 'senha', 'palavrapasse', 'pin'];
+        $text = mb_strtolower(preg_replace('/palavra[- ]passe/iu', 'palavrapasse', $text));
+        if (! preg_match('/\b(?:password|senha|palavrapasse|pin)\b/u', $text)) {
             return false;
         }
-        $verb = '(?:alter|mud|recuper|redefin|troc|repor|rep[oô]|lembr)\p{L}*';
-        if (! preg_match('/\b(?:como|onde)\s+(?:(?:é\s+que\s+)?(?:posso|devo|consigo|se)\s+)?'.$verb
-            .'|\besqueci|\bn[ãa]o\s+me\s+lembro/iu', $text)) {
+        $verbs = ['altero', 'alterar', 'altera', 'mudo', 'mudar', 'muda', 'recupero', 'recuperar', 'recupera',
+            'redefino', 'redefinir', 'redefine', 'troco', 'trocar', 'troca', 'reponho', 'repor', 'lembro', 'lembrar',
+            'esqueci', 'esqueci-me'];
+        $verb = '(?:'.implode('|', array_map('preg_quote', $verbs)).')';
+        if (! preg_match('/(?<![\p{L}-])(?:(?:como|onde)\s+(?:(?:é\s+que\s+)?(?:posso|devo|consigo|se)\s+)?'.$verb
+            .'|esqueci(?:-me)?|n[ãa]o\s+me\s+lembro)(?![\p{L}-])/u', $text)) {
             return true;
         }
-        $allowed = ['password', 'senha', 'palavrapasse', 'pin', 'a', 'o', 'as', 'os', 'um', 'uma', 'da', 'de',
-            'do', 'das', 'dos', 'à', 'ao', 'na', 'no', 'minha', 'meu', 'minhas', 'meus', 'nova', 'novo', 'antiga',
-            'antigo', 'e', 'ou', 'que', 'como', 'onde', 'se', 'não', 'nao', 'me', 'sei', 'posso', 'devo',
-            'consigo', 'quero', 'preciso', 'esqueci', 'esqueci-me', 'encontrar', 'encontro', 'opção', 'menu',
-            'conta', 'perfil', 'acesso', 'plataforma', 'entrar', 'ajuda', 'olá', 'bom', 'dia', 'boa', 'tarde',
-            'obrigado', 'obrigada'];
-        $text = preg_replace('/palavra[- ]passe/iu', 'palavrapasse', $text);
-        foreach (preg_split('/[\s.?!,;:()"\'«»]+/u', mb_strtolower($text), -1, PREG_SPLIT_NO_EMPTY) as $word) {
-            if (! in_array($word, $allowed, true) && ! preg_match('/^'.$verb.'$/u', $word)) {
+        // Allowed right after the noun: only determiners and prepositions («senha da conta»).
+        $afterNoun = ['a', 'o', 'as', 'os', 'da', 'de', 'do', 'das', 'dos', 'à', 'ao', 'na', 'no', 'para'];
+        $allowed = [...$nouns, ...$verbs, ...$afterNoun, 'minha', 'meu', 'minhas', 'meus', 'nova', 'novo',
+            'antiga', 'antigo', 'e', 'ou', 'que', 'como', 'onde', 'se', 'não', 'nao', 'me', 'sei', 'posso', 'devo',
+            'consigo', 'quero', 'preciso', 'encontrar', 'encontro', 'opção', 'menu', 'conta', 'perfil', 'acesso',
+            'plataforma', 'entrar', 'ajuda', 'olá', 'bom', 'dia', 'boa', 'tarde', 'obrigado', 'obrigada'];
+        // Words and single punctuation marks, in order, so «senha, como» is not «senha como».
+        preg_match_all('/[\p{L}\p{M}\p{N}-]+|[^\s\p{L}\p{M}\p{N}-]/u', $text, $matches);
+        $tokens = $matches[0];
+        foreach ($tokens as $i => $token) {
+            if (! preg_match('/^[\p{L}\p{M}\p{N}-]+$/u', $token)) {
+                continue;
+            }
+            if (! in_array($token, $allowed, true)) {
+                return true;
+            }
+            $next = $tokens[$i + 1] ?? null;
+            if (in_array($token, $nouns, true) && $next !== null && preg_match('/^[\p{L}\p{M}\p{N}-]+$/u', $next)
+                && ! in_array($next, $afterNoun, true)) {
                 return true;
             }
         }
