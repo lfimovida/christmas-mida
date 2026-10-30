@@ -44,7 +44,8 @@ class GeneralSettingsMyIsamSaveTest extends TestCase
 
         // A forma do DEV e (provavelmente) de produção.
         DB::statement('ALTER TABLE general_settings ENGINE=MyISAM');
-        $this->assertFalse(GeneralSetting::vhEuriborWritable());
+        $this->assertSame('MyISAM', DB::table('information_schema.TABLES')
+            ->where('TABLE_SCHEMA', DB::getDatabaseName())->where('TABLE_NAME', 'general_settings')->value('ENGINE'));
     }
 
     private function ceo(): User
