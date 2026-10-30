@@ -223,6 +223,15 @@ test('with the answer window already open, a «sim» said over another reply is 
     assert.equal(calls.length, 0);
     assert.equal(m.assistantPending, window, 'the pending action is untouched');
     assert.deepEqual(player.spoken(), [S1, 'Como dizia, o seguro auto cobre danos próprios.', S2, S3], 'agreement = go on');
+    // Not a bare yes: it is new speech, and still never the confirmation.
+    const again = m.enqueueSpeak(ANSWER);
+    await h.waitFor(() => player.spoken().length === 5, { what: 'another answer playing' });
+    await interrupt(m, player);
+    await again;
+    await m.handleUtterance('Rui', 'Sim, pode avançar com isso.');
+    await m.chain;
+    assert.equal(calls.length, 0, 'a yes-shaped interruption is not forwarded as the follow-up');
+    assert.equal(m.assistantPending, window);
 });
 
 test('turn-taking: she never starts while someone is speaking, and starts after a real pause', async () => {
