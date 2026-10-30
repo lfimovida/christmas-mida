@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     balloonPosition,
+    effectiveProgress,
     pageMatches,
     requestedTourKey,
     shouldAutoStart,
@@ -42,12 +43,28 @@ test('o ?visita= do URL só aceita chaves com a forma das do servidor', () => {
     assert.equal(requestedTourKey('?visita=a"b'), null);
 });
 
-test('um link da Mida abre a visita só se for local e tiver ?visita=', () => {
-    assert.deepEqual(tourLink('/pagina-inicial?visita=pagina-inicial', origin), { key: 'pagina-inicial', path: '/pagina-inicial?visita=pagina-inicial' });
-    assert.equal(tourLink('/manual/processos-de-credito', origin), null, 'link do artigo: link normal');
-    assert.equal(tourLink('https://evil.example/?visita=pagina-inicial', origin), null);
-    assert.equal(tourLink('//evil.example/?visita=pagina-inicial', origin), null);
-    assert.equal(tourLink('javascript:alert(1)//?visita=x', origin), null);
+test('um link da Mida abre a visita só se for exatamente o url de uma visita desta pessoa', () => {
+    const tours = { 'pagina-inicial': { url: '/pagina-inicial?visita=pagina-inicial' } };
+    assert.deepEqual(tourLink('/pagina-inicial?visita=pagina-inicial', origin, tours), { key: 'pagina-inicial', path: '/pagina-inicial?visita=pagina-inicial' });
+    assert.equal(tourLink('/manual/processos-de-credito', origin, tours), null, 'link do artigo: link normal');
+    // Revisão do #793: qualquer caminho local com ?visita= deixou de bastar.
+    assert.equal(tourLink('/comissoes?visita=pagina-inicial', origin, tours), null, 'outra página com a chave');
+    assert.equal(tourLink('/pagina-inicial?visita=pagina-inicial&x=1', origin, tours), null, 'url com mais parâmetros');
+    assert.equal(tourLink('/processos?visita=processos-de-credito', origin, tours), null, 'visita que a pessoa não tem');
+    assert.equal(tourLink('/pagina-inicial?visita=pagina-inicial', origin, undefined), null, 'sem visitas (flag desligado)');
+    assert.equal(tourLink('https://evil.example/?visita=pagina-inicial', origin, tours), null);
+    assert.equal(tourLink('//evil.example/?visita=pagina-inicial', origin, tours), null);
+    assert.equal(tourLink('javascript:alert(1)//?visita=x', origin, tours), null);
+});
+
+test('o progresso local conta quando é da mesma versão ou mais recente que o do servidor', () => {
+    assert.deepEqual(effectiveProgress(undefined, { version: 2, status: 'seen' }), { version: 2, status: 'seen' });
+    assert.deepEqual(effectiveProgress({ version: 1, status: 'skipped' }, { version: 2, status: 'seen' }), { version: 2, status: 'seen' });
+    assert.deepEqual(effectiveProgress({ version: 2, status: 'skipped' }, { version: 1, status: 'seen' }), { version: 2, status: 'skipped' });
+    assert.equal(effectiveProgress(undefined, null), null);
+    // Uma versão local antiga não esconde a versão nova da visita.
+    assert.equal(shouldAutoStart(tour, effectiveProgress(undefined, { version: 2, status: 'seen' })), true);
+    assert.equal(shouldAutoStart(tour, effectiveProgress(undefined, { version: 3, status: 'seen' })), false);
 });
 
 test('fechar a visita tira o ?visita= do URL e deixa o resto', () => {

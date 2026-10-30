@@ -44,19 +44,63 @@ export function requestedTourKey(search) {
 
 /**
  * Um link (de uma resposta da Mida, por exemplo) que abre uma visita: devolve
- * o caminho local e a chave, ou null para tudo o que não é um link interno com
- * `?visita=`.
+ * o caminho local e a chave SÓ quando é exatamente o `url` de uma das visitas
+ * desta pessoa (`tours`, do prop `guidedTours`). Qualquer outro link — mesmo
+ * local e com `?visita=` — fica um link normal.
  */
-export function tourLink(href, origin) {
+export function tourLink(href, origin, tours) {
     if (typeof href !== "string" || !href.startsWith("/") || href.startsWith("//")) return null;
+    if (!tours || typeof tours !== "object") return null;
     try {
         const url = new URL(href, origin);
         if (url.origin !== origin) return null;
         const key = requestedTourKey(url.search);
-        return key ? { key, path: url.pathname + url.search } : null;
+        const tour = key ? tours[key] : null;
+        if (!tour || typeof tour.url !== "string") return null;
+        const known = new URL(tour.url, origin);
+        const path = url.pathname + url.search;
+        return known.origin === origin && known.pathname + known.search === path ? { key, path } : null;
     } catch {
         return null;
     }
+}
+
+/**
+ * Plano B do progresso, no browser: quando a gravação no servidor falha (rede,
+ * uma rota recusada a uma função), a visita de primeiro acesso não pode voltar
+ * a abrir a cada página. Fica a versão vista/saltada por pessoa e visita no
+ * localStorage. Tudo em try/catch: sem localStorage (modo privado, bloqueado)
+ * nada parte, só se perde o plano B.
+ */
+const LOCAL_PREFIX = "lf-guided-tour";
+
+function localKey(userId, key) {
+    return `${LOCAL_PREFIX}:${userId ?? "anon"}:${key}`;
+}
+
+export function rememberLocally(userId, key, version) {
+    try {
+        window.localStorage.setItem(localKey(userId, key), String(Number(version) || 1));
+    } catch {
+        /* sem localStorage: fica só o servidor */
+    }
+}
+
+/** A versão desta visita que este browser já viu/saltou por esta pessoa, ou null. */
+export function locallyDone(userId, key) {
+    try {
+        const v = window.localStorage.getItem(localKey(userId, key));
+        return v === null ? null : { version: Number(v) || 0, status: "seen" };
+    } catch {
+        return null;
+    }
+}
+
+/** O progresso que conta: o do servidor, ou o local quando é de uma versão igual ou mais recente. */
+export function effectiveProgress(serverProgress, local) {
+    if (!local) return serverProgress ?? null;
+    if (!serverProgress) return local;
+    return Number(local.version) > Number(serverProgress.version || 0) ? local : serverProgress;
 }
 
 /** O URL atual sem o `?visita=`, para um recarregar não reabrir a visita. */

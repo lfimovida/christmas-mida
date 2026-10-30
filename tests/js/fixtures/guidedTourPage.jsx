@@ -7,7 +7,7 @@ import GuidedTourRunner from '@/Components/GuidedTour/GuidedTourRunner';
 
 window.__records = [];
 
-function Page({ guidedTours, component, search, anchors }) {
+function Page({ guidedTours, component, search, anchors, userId = 7, failRecord = false }) {
     return (
         <div>
             <a href="#antes" id="antes">Antes</a>
@@ -25,7 +25,13 @@ function Page({ guidedTours, component, search, anchors }) {
                 guidedTours={guidedTours}
                 component={component}
                 search={search}
-                record={(key, status) => window.__records.push({ key, status })}
+                userId={userId}
+                record={(key, status) => {
+                    window.__records.push({ key, status });
+                    // Como o 403 do servidor: o GuidedTourMount engole o erro.
+                    if (failRecord) return Promise.reject(new Error('403')).catch(() => {});
+                    return Promise.resolve();
+                }}
             />
         </div>
     );

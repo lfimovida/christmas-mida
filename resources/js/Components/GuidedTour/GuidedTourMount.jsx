@@ -11,6 +11,7 @@ import { withoutTourParam } from "@/lib/guidedTour";
 export default function GuidedTourMount() {
     const { props, component, url } = usePage();
     const guidedTours = props?.guidedTours ?? null;
+    const userId = props?.authUserId ?? null;
     const search = typeof url === "string" && url.includes("?") ? url.slice(url.indexOf("?")) : "";
 
     const record = useCallback((key, status) => {
@@ -37,6 +38,7 @@ export default function GuidedTourMount() {
             component={component}
             search={search}
             record={record}
+            userId={userId}
             onClosed={onClosed}
         />
     );

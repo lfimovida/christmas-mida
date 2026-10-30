@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import GuidedTour from "./GuidedTour";
-import { blockingOverlay, pageMatches, presentSteps, requestedTourKey, shouldAutoStart } from "@/lib/guidedTour";
+import { blockingOverlay, effectiveProgress, locallyDone, pageMatches, presentSteps, rememberLocally, requestedTourKey, shouldAutoStart } from "@/lib/guidedTour";
 
 /**
  * LF-1553 — decide QUANDO uma visita abre nesta página, sem saber de Inertia
@@ -16,6 +16,10 @@ import { blockingOverlay, pageMatches, presentSteps, requestedTourKey, shouldAut
  *    inicial abrem um instante depois de a página aparecer). Se um modal abrir
  *    a meio, a visita esconde-se e volta quando ele fechar.
  *  • Sem nenhuma âncora na página, não abre (e não grava nada).
+ *  • O que a pessoa fechou fica também no localStorage (por pessoa, visita e
+ *    versão): se a gravação no servidor falhar, a visita não volta a abrir
+ *    sozinha a cada página (revisão do #793 — o 3D Designer, a quem a rota
+ *    era recusada, via-a em todas as visitas).
  */
 const POLL_MS = 400;
 const CLEAR_CHECKS = 2;
@@ -28,7 +32,7 @@ export function resetGuidedTourSession() {
     closedInThisTab.clear();
 }
 
-export default function GuidedTourRunner({ guidedTours, component, search, record, onClosed }) {
+export default function GuidedTourRunner({ guidedTours, component, search, record, onClosed, userId = null }) {
     const [active, setActive] = useState(null);
     const [blocked, setBlocked] = useState(false);
     const clearCountRef = useRef(0);
@@ -47,7 +51,7 @@ export default function GuidedTourRunner({ guidedTours, component, search, recor
             return { tour: tours[asked], requested: true };
         }
         const auto = Object.values(tours).find((t) => pageMatches(t, component)
-            && shouldAutoStart(t, progress[t.key])
+            && shouldAutoStart(t, effectiveProgress(progress[t.key], locallyDone(userId, t.key)))
             && !closedInThisTab.has(t.key));
         return auto ? { tour: auto, requested: false } : null;
     })();
@@ -75,9 +79,12 @@ export default function GuidedTourRunner({ guidedTours, component, search, recor
         if (!current) return;
         closedInThisTab.add(current.tour.key);
         if (current.requested) handledRequestRef.current = current.tour.key;
-        if (status) record?.(current.tour.key, status);
+        if (status) {
+            rememberLocally(userId, current.tour.key, current.tour.version);
+            record?.(current.tour.key, status);
+        }
         onClosed?.(current.tour.key, status);
-    }, [active, record, onClosed]);
+    }, [active, record, onClosed, userId]);
 
     if (!active) return null;
 

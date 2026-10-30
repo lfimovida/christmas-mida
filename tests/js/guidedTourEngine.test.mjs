@@ -91,9 +91,13 @@ const BASE = {
     anchors: ['primeira', 'segunda', 'terceira'],
 };
 
-async function pagina(props = {}, { viewport = { width: 1280, height: 800 }, before } = {}) {
-    const page = await browser.newPage({ viewport, reducedMotion: 'reduce' });
-    await page.setContent(html, { waitUntil: 'load' });
+// Servida numa origem http (não about:blank), para haver localStorage.
+const ORIGIN = 'http://lf-tour.test/';
+
+async function pagina(props = {}, { viewport = { width: 1280, height: 800 }, before, context } = {}) {
+    const page = context ? await context.newPage() : await browser.newPage({ viewport, reducedMotion: 'reduce' });
+    await page.route(ORIGIN + '**', (route) => route.fulfill({ status: 200, contentType: 'text/html', body: html }));
+    await page.goto(ORIGIN);
     if (before) await page.evaluate(before);
     await page.evaluate((p) => window.__mount(p), { ...BASE, ...props });
     return page;
@@ -281,5 +285,46 @@ test('no telemóvel (375×667) o balão fica todo dentro do ecrã, em todos os p
         const next = page.getByRole('button', { name: i < 2 ? 'Seguinte' : 'Terminar' });
         await next.click();
     }
+    await page.close();
+});
+
+test('se a gravação falhar (403 do 3D Designer), a visita não volta a abrir sozinha neste browser', async () => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    const primeira = await pagina({ failRecord: true }, { context });
+    await abre(primeira);
+    await primeira.getByRole('button', { name: 'Saltar visita' }).click();
+    assert.deepEqual(await primeira.evaluate(() => window.__records), [{ key: 'pagina-inicial', status: 'skipped' }]);
+    await primeira.close();
+
+    // Página nova (o próximo acesso), o servidor continua sem progresso.
+    const segunda = await pagina({ failRecord: true }, { context });
+    await segunda.waitForTimeout(1500);
+    assert.equal(await segunda.locator(balao).count(), 0, 'o localStorage segura a visita fechada');
+    await segunda.close();
+
+    // Outra pessoa no mesmo browser continua a recebê-la.
+    const outra = await pagina({ failRecord: true, userId: 8 }, { context });
+    await abre(outra);
+    await outra.close();
+
+    // E uma versão nova volta a abrir.
+    const nova = await pagina({ failRecord: true, guidedTours: { tours: { [TOUR.key]: { ...TOUR, version: 3 } }, progress: {} } }, { context });
+    await abre(nova);
+    await nova.close();
+    await context.close();
+});
+
+test('sem localStorage (bloqueado) a visita abre e fecha sem erro', async () => {
+    const page = await pagina({}, {
+        before: () => {
+            Object.defineProperty(window, 'localStorage', { get() { throw new Error('SecurityError'); } });
+        },
+    });
+    const erros = [];
+    page.on('pageerror', (e) => erros.push(e.message));
+    await abre(page);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector(balao, { state: 'detached' });
+    assert.deepEqual(erros, []);
     await page.close();
 });
