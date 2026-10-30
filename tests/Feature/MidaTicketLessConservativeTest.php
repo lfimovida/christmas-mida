@@ -567,6 +567,92 @@ class MidaTicketLessConservativeTest extends TestCase
         $this->assertNotSame($legacy, $service->fingerprint($ticket, true));
     }
 
+    public static function francisco12(): array
+    {
+        // Round 10: Francisco's 12 independent round-8 failures, inputs verbatim.
+        // [title, description, expected [searches, generations, verifier calls], answered, fixture]
+        return [
+            '1 palavra / passe' => ['palavra', 'passe benfica', [0, 0, 0], false, null],
+            '2 U+2063' => ['Pedido', "A se\u{2063}nha é benfica", [0, 0, 0], false, null],
+            '3 U+200E' => ['Pedido', "A se\u{200E}nha é benfica", [0, 0, 0], false, null],
+            '4 aleksandr petrov' => ['Pedido', 'o cliente aleksandr petrov pediu ajuda', [0, 0, 0], false, null],
+            '5 rosa silva' => ['Pedido', 'o cliente rosa silva pediu ajuda', [0, 0, 0], false, null],
+            '6 Aleksandr / Petrov' => ['Aleksandr', 'Petrov', [0, 0, 0], false, null],
+            '7 morada' => ['Pedido', 'a morada é rua das flores, 12, primeiro esquerdo', [0, 0, 0], false, null],
+            '8 #123' => ['Pedido', 'como anexo ao #123?', [0, 0, 0], false, null],
+            '9 legacy v5 draft' => ['Pedido', 'o cliente maria silva pediu ajuda', [null, null, 0], false, 'legacy'],
+            '10 negating article' => ['Como altero a minha password?', 'Como recupero a minha password?', [null, null, null], false, 'negating'],
+            '11 Santiago (place)' => ['Ajuda', 'Como consulto o tempo em Santiago?', [1, 1, 1], true, null],
+            '12 Salvador (place)' => ['Ajuda', 'Como consulto o tempo em Salvador?', [1, 1, 1], true, null],
+        ];
+    }
+
+    #[DataProvider('francisco12')]
+    public function test_francisco_round_8_independent_cases_through_the_job(string $title, string $description, array $expected, bool $answered, ?string $fixture): void
+    {
+        config(['mida_ticket_support.semantic_check' => false]);
+        $searches = 0;
+        $this->manual->shouldReceive('search')->andReturnUsing(function () use (&$searches) {
+            $searches++;
+
+            return [['slug' => 'perfil']];
+        });
+        $this->provider->reply = $this->decision(['answer' => 'Abra o menu do seu nome e escolha Perfil.',
+            'evidence_quote' => $this->article->body]);
+        if ($fixture === 'negating') {
+            $this->article->update(['body' => 'Não existe funcionalidade para alterar a password nesta plataforma.']);
+            $this->provider->verdict = false;
+        }
+        if ($fixture === 'legacy') {
+            // A round-7 draft cached with the v5 fingerprint, before the job runs.
+            $this->actingAs($this->author)->post(route('tickets.store'), ['category' => 'duvida', 'title' => $title,
+                'description' => $description])->assertSessionHasNoErrors();
+            $ticket = SupportTicket::sole();
+            $service = app(MidaTicketSuggestionService::class);
+            $version = (new ReflectionMethod($service, 'articleVersion'))->invoke($service, $this->article);
+            $v5 = hash('sha256', json_encode([
+                'automatic-review-v5-general', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+                    'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
+                [], $this->author->getRoleNames()->sort()->values()->all(), [[$this->article->id, (string) $this->article->fresh()->updated_at]],
+                'azure', config('services.mida.azure.deployment'),
+            ], JSON_THROW_ON_ERROR));
+            SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_suggestion' => json_encode([
+                'status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
+                'explanation' => MidaTicketSuggestionService::REASONS['human_review_required'],
+                'body' => 'A maria silva deve abrir o menu do seu nome e escolher Perfil.', 'evidence_quote' => $this->article->body,
+                'sources' => [['id' => $this->article->id, 'title' => 'Perfil', 'slug' => 'perfil', 'content' => $this->article->body,
+                    'version' => $version, 'url' => '/manual/perfil']],
+                'selected_source_id' => $this->article->id, 'manual_coverage' => 'full', 'requires_human_review' => true,
+                'fingerprint' => $v5, 'mode' => 'automatic', 'created_at' => now()->toISOString()])]);
+            $this->drainMidaQueue();
+            $ticket->refresh();
+        } else {
+            $ticket = $this->runTicket($title, $description);
+        }
+
+        $answers = $ticket->comments()->get()->filter(fn ($c) => ($c->mida_provenance['kind'] ?? null) === 'answer')->count();
+        $counts = [$searches, $this->provider->calls, $this->provider->verifierCalls];
+        foreach ($expected as $i => $value) {
+            if ($value !== null) {
+                $this->assertSame($value, $counts[$i], 'P/G/V = '.implode('/', $counts).', C = '.$answers);
+            }
+        }
+        $this->assertSame($answered, $ticket->mida_automation['state'] === 'answered', 'P/G/V = '.implode('/', $counts).', C = '.$answers);
+        $this->assertSame($answered ? 1 : 0, $answers);
+    }
+
+    public function test_a_first_name_after_a_party_noun_is_still_a_person(): void
+    {
+        // Round 10: the place rule does not cover «o cliente Santiago Costa».
+        $ticket = $this->runTicket('Pedido', 'o cliente Santiago Costa pediu ajuda');
+        $this->assertSame('process_data', $ticket->mida_automation['reason']);
+        $ticket = $this->runTicket('Pedido', 'O pedido é para Santiago Costa');
+        $this->assertSame('process_data', $ticket->mida_automation['reason']);
+        $ticket = $this->runTicket('Pedido', 'o pedido da Inês ficou a meio');
+        $this->assertSame('process_data', $ticket->mida_automation['reason']);
+        $this->assertSame(0, $this->provider->calls);
+    }
+
     public function test_a_plain_password_how_to_without_a_manual_article_escalates_without_the_model(): void
     {
         $this->article->update(['body' => 'Abra o menu do seu nome e escolha Perfil.']);
