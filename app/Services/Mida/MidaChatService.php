@@ -43,6 +43,9 @@ class MidaChatService
     /** The notice for shown previews this turn cancelled (beginTurn), or null. */
     private ?string $turnCancelled = null;
 
+    /** LF-1559 — the page this turn was sent from, verified for the user (MidaPageContext), or null. */
+    private ?array $pageContext = null;
+
     public const EMAIL_CONTEXT_NOTICE = 'Contexto limitado aos emails disponíveis; pode conter prévias ou texto truncado. Anexos não analisados. Pendências são possíveis inferências, não o estado oficial do processo. Consulta de fontes locais, sem confirmação da sincronização ou do estado atual da caixa externa.';
 
     private readonly MidaProvider $provider;
@@ -279,6 +282,12 @@ class MidaChatService
         if (\Illuminate\Support\Facades\DB::connection()->getDriverName() === 'mysql') {
             $user = $user->fresh(['roles']) ?? throw new RuntimeException('A conversa já não está disponível.');
         }
+
+        // LF-1559 — what the browser says about the page is a claim: only the
+        // route resolved here and a record this user may see go any further.
+        $this->pageContext = app(MidaPageContext::class)->resolve($user, $client['page'] ?? null);
+        unset($client['page']);
+        $client['page_record'] = $this->pageContext['record'] ?? null;
 
         // Anything but a confirmation cancels the conversation's pending writes,
         // and the answer says so (only when a shown preview was cancelled).
@@ -556,7 +565,7 @@ class MidaChatService
                         $snapshots[$id] = $captured[$id] ?? 0;
                     }
                 }
-                if ($tc['name'] === 'navigate_platform' && $result['ok'] && isset($result['navigation'])) {
+                if (in_array($tc['name'], ['navigate_platform', 'open_page'], true) && $result['ok'] && isset($result['navigation'])) {
                     $navigation = $result['navigation'];
                     $final = ['content' => 'A abrir '.$navigation['label'].'…'];
                     if ($emit) {
@@ -905,6 +914,9 @@ class MidaChatService
         );
 
         $messages = [['role' => 'system', 'content' => $system]];
+        if ($this->pageContext !== null) {
+            $messages[] = ['role' => 'system', 'content' => MidaPageContext::promptBlock($this->pageContext)];
+        }
         if ($omitted > 0) {
             $messages[] = [
                 'role' => 'system',

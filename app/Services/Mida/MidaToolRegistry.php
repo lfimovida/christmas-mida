@@ -149,6 +149,8 @@ class MidaToolRegistry
     private const TOOL_LABELS = [
         'get_process_email_context' => 'A consultar as comunicações do processo…',
         'navigate_platform' => 'A preparar a navegação…',
+        'open_page' => 'A preparar a página…',
+        'get_house' => 'A consultar a casa…',
         'get_current_user' => 'A confirmar quem és…',
         'list_processes' => 'A consultar os processos de crédito…',
         'get_process' => 'A abrir o processo…',
@@ -502,6 +504,10 @@ class MidaToolRegistry
             in_array($name, ['list_notifications', 'mark_notification_read'], true) => ! VisualDesignerAccess::restricts($user),
             // These are general sources or the caller's own assistant/profile.
             // MidaController enforces MidaAccess; no private business page is needed.
+            // LF-1559 — atrás da flag; cada destino de open_page verifica o
+            // seu próprio acesso (MidaNavigation::openPage), get_house a casa.
+            $name === 'open_page' => MidaPageContext::enabled(),
+            $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
@@ -571,6 +577,10 @@ class MidaToolRegistry
 
     public function executeForChat(string $name, #[\SensitiveParameter] array $args, User $user): array
     {
+        // LF-1559 — «aqui» / «este processo»: sem id, a ferramenta recebe o
+        // registo aberto, que o MidaChatService já verificou para esta pessoa.
+        // Antes de tudo, para a pré-visualização e a confirmação verem os mesmos argumentos.
+        $args = MidaPageContext::withRecordDefault($name, $args, $this->turnClient['page_record'] ?? null);
         $store = app(MidaFragmentStore::class);
         // Lead mutations can also read a converted process. Capture that origin
         // before the tool runs, exactly as for direct process arguments.
@@ -985,6 +995,8 @@ class MidaToolRegistry
 
             $result = match ($name) {
                 'navigate_platform' => app(MidaNavigation::class)->resolve($args, $user),
+                'open_page' => app(MidaNavigation::class)->openPage($args, $user, $this),
+                'get_house' => $this->getHouse($args, $user),
                 'get_current_user' => $this->getCurrentUser($user),
                 'list_processes' => $this->listProcesses($args, $user),
                 'get_process' => $this->getProcess($args, $user),
@@ -2478,6 +2490,38 @@ class MidaToolRegistry
 
     // ---------------------------------------------------------------- WRITE --
 
+    /**
+     * LF-1559 — uma casa da Gestão de Imóveis, com a regra da página de edição
+     * (readableHouse). Só o que o formulário mostra sobre o anúncio; as notas
+     * privadas e os contactos ficam de fora.
+     */
+    private function getHouse(array $args, User $user): array
+    {
+        $house = $this->readableHouse($user, (int) ($args['house_id'] ?? 0));
+        if ($house === null) {
+            return $this->fail('Casa não encontrada ou sem acesso.');
+        }
+        $pending = is_array($house->pending_changes) ? $house->pending_changes : [];
+
+        return $this->ok([
+            'id' => $house->id,
+            'title' => $house->title,
+            'status' => $house->status ?? 'approved',
+            'is_active' => (bool) $house->is_active,
+            'pending_change_fields' => array_values(array_map('strval', array_keys($pending))),
+            'listing_type' => $house->listing_type,
+            'property_type' => $house->property_type,
+            'price' => $house->price !== null ? (float) $house->price : null,
+            'bedrooms' => $house->bedrooms,
+            'area' => $house->area !== null ? (float) $house->area : null,
+            'city' => $house->city,
+            'district' => $house->district,
+            'images' => $house->images()->count(),
+            'documents' => $house->documents()->count(),
+            'updated_at' => optional($house->updated_at)->toDateTimeString(),
+        ]);
+    }
+
     private function addLeadNote(array $args, User $user): array
     {
         $lead = Lead::find((int) ($args['lead_id'] ?? 0));
@@ -3475,6 +3519,32 @@ class MidaToolRegistry
             && app(MidaFragmentStore::class)->withdrawnProcessIds([$processId]) === [];
     }
 
+    /**
+     * LF-1559 — a lead que a Mida pode ler para esta pessoa: o Centro de Leads
+     * que a plataforma lhe oferece e a mesma visibilidade das ferramentas de
+     * leads (Lead::visibleTo, sem as leads em retirada).
+     */
+    public function canReadLead(User $user, int $leadId): bool
+    {
+        return $leadId > 0 && \App\Support\HomepageNavigationAccess::leadCentre($user)
+            && $this->visibleLeadsQuery($user)->whereKey($leadId)->exists();
+    }
+
+    /**
+     * LF-1559 — a casa da Gestão de Imóveis que esta pessoa abre: a rota
+     * (HousingManagementAccess) e, dentro dela, HousePolicy::update (a gestão
+     * vê todas; o Agente Imobiliário só as suas).
+     */
+    public function readableHouse(User $user, int $houseId): ?\App\Models\House
+    {
+        if ($houseId < 1 || ! \App\Support\HousingManagementAccess::allows($user)) {
+            return null;
+        }
+        $house = \App\Models\House::find($houseId);
+
+        return $house !== null && app(\App\Policies\HousePolicy::class)->update($user, $house)->allowed() ? $house : null;
+    }
+
     /** The same role/team scope as canReadProcess, resolved once for a history. */
     public function readableProcessIds(User $user, array $processIds): array
     {
@@ -4086,6 +4156,37 @@ class MidaToolRegistry
                             'destination' => ['type' => 'string', 'enum' => array_keys(MidaNavigation::DESTINATIONS)],
                             'month' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 12],
                             'year' => ['type' => 'integer', 'minimum' => 2000, 'maximum' => 2100],
+                        ],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
+            'open_page' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'open_page',
+                    'description' => 'Abre para o utilizador REVER uma página da plataforma: um formulário pré-preenchido (form) ou o detalhe de um registo (record_type + record_id). Nunca submete nem grava: o utilizador revê e submete ele próprio. Use quando o utilizador pedir para abrir/preparar um formulário («prepara-me uma lead para a Ana, 912…») ou abrir um processo, lead ou casa concretos. Para as páginas gerais use navigate_platform.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'form' => ['type' => 'string', 'enum' => array_keys(MidaNavigation::PREFILL_FORMS), 'description' => 'lead_create: o formulário «Nova lead» do Centro de Leads.'],
+                            'prefill' => ['type' => 'object', 'description' => 'Valores para o formulário. lead_create: name, phone, email, interest, source, notes. Só o que o utilizador disse; nunca invente.'],
+                            'record_type' => ['type' => 'string', 'enum' => array_keys(MidaNavigation::RECORD_PAGES)],
+                            'record_id' => ['type' => 'integer', 'minimum' => 1],
+                        ],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
+            'get_house' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'get_house',
+                    'description' => 'Consulta UMA casa da Gestão de Imóveis: estado de aprovação, se está ativa, alterações pendentes de aprovação, preço, tipologia, localização, número de fotografias e documentos. Apenas leitura. Use para «como está esta casa?» ou «o que falta nesta casa?».',
+                    'parameters' => [
+                        'type' => 'object', 'required' => ['house_id'],
+                        'properties' => [
+                            'house_id' => ['type' => 'integer', 'minimum' => 1],
                         ],
                         'additionalProperties' => false,
                     ],

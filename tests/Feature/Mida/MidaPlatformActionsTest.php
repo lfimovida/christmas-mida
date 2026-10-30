@@ -1,0 +1,293 @@
+<?php
+
+namespace Tests\Feature\Mida;
+
+use App\Models\House;
+use App\Models\Lead;
+use App\Models\MidaConversation;
+use App\Models\User;
+use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\Mida\MidaChatService;
+use App\Services\Mida\MidaPageContext;
+use App\Services\Mida\MidaToolRegistry;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Notification;
+use Spatie\Permission\Models\Role;
+use Tests\Concerns\MakesProcessEmailFixtures;
+use Tests\Fixtures\MidaFakeProvider;
+use Tests\TestCase;
+
+/**
+ * LF-1559 (1.ª fatia) — a Mida age na plataforma: o contexto da página, o
+ * open_page (abrir e pré-preencher, nunca submeter) e o get_house.
+ *
+ * O que estes testes prendem é o lado do servidor que o browser não controla:
+ * um id que a pessoa não vê nunca chega ao prompt, o «aqui» só vale para o
+ * registo verificado, e cada ferramenta recusa quem a plataforma não serve.
+ */
+class MidaPlatformActionsTest extends TestCase
+{
+    use MakesProcessEmailFixtures, RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->setUpProcessEmail();
+        config(['process_email.enabled' => false, 'services.mida.platform_actions_enabled' => true]);
+        foreach (['RealEstateAgent', 'RealEstateManager'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        Http::preventStrayRequests();
+        Mail::fake();
+        Notification::fake();
+    }
+
+    private function chat(User $user, MidaFakeProvider $provider, string $text, array $page): \App\Models\MidaMessage
+    {
+        $this->app->instance(MidaProvider::class, $provider);
+        $this->actingAs($user);
+        $conversation = MidaConversation::create(['user_id' => $user->id, 'title' => 'Nova conversa']);
+
+        return app(MidaChatService::class)->send($conversation, $user, $text, ['shown_message_id' => null, 'voice' => false, 'page' => $page]);
+    }
+
+    private function systemText(MidaFakeProvider $provider): string
+    {
+        return implode("\n", array_map(fn ($m) => (string) $m['content'], $provider->messagesWithRole('system')));
+    }
+
+    private function house(User $agent, array $attrs = []): House
+    {
+        return House::create($attrs + [
+            'title' => 'Moradia T3 em Vila Real', 'listing_type' => 'buy', 'location' => 'Rua das Flores 12',
+            'city' => 'Vila Real', 'district' => 'Vila Real', 'property_type' => 'Moradia T3',
+            'price' => 240000, 'bedrooms' => 3, 'bathrooms' => 2, 'area' => 108,
+            'status' => 'approved', 'is_active' => true, 'agent_id' => $agent->id,
+            'private_notes' => 'SEGREDO_INTERNO',
+        ]);
+    }
+
+    // ------------------------------------------------------------ 1. contexto
+
+    public function test_an_own_process_on_the_page_reaches_the_prompt(): void
+    {
+        $ceo = $this->staff('CEO', 'ctx-own@synthetic.test');
+        [$process] = $this->creditProcess($ceo, 'LFS.10.901');
+        $provider = (new MidaFakeProvider)->willAnswer('OK');
+
+        $this->chat($ceo, $provider, 'Em que etapa está?', ['path' => '/processos/detalhe/LFS.10.901', 'record' => ['type' => 'process', 'id' => $process->id]]);
+
+        $system = $this->systemText($provider);
+        $this->assertStringContainsString('o processo de crédito «LFS.10.901» (id '.$process->id.')', $system);
+        $this->assertStringContainsString('«process.detail»', $system);
+    }
+
+    public function test_a_process_the_user_cannot_see_is_dropped_silently(): void
+    {
+        $ceo = $this->staff('CEO', 'ctx-owner@synthetic.test');
+        $consultant = $this->staff('Consultant', 'ctx-foreign@synthetic.test');
+        [$process] = $this->creditProcess($ceo, 'LFS.10.902');
+        $provider = (new MidaFakeProvider)->willAnswer('OK');
+
+        $this->chat($consultant, $provider, 'Em que etapa está?', ['path' => '/processos/detalhe/LFS.10.902', 'record' => ['type' => 'process', 'id' => $process->id]]);
+
+        $system = $this->systemText($provider);
+        $this->assertStringNotContainsString('LFS.10.902', $system);
+        $this->assertStringNotContainsString('(id '.$process->id.')', $system);
+        $this->assertStringNotContainsString('está a ver', $system);
+    }
+
+    public function test_a_foreign_lead_and_house_are_dropped_and_own_ones_kept(): void
+    {
+        $owner = $this->staff('Consultant', 'lead-owner@synthetic.test');
+        $other = $this->staff('Consultant', 'lead-other@synthetic.test');
+        $lead = Lead::create(['name' => 'Cliente Sintético', 'phone' => '910000000', 'source' => 'pessoal',
+            'interest' => 'seguro', 'status' => 'novo', 'owner_id' => $owner->id, 'assigned_consultant_id' => $owner->id]);
+        $context = app(MidaPageContext::class);
+
+        $this->assertSame($lead->id, $context->resolve($owner, ['path' => '/leads/'.$lead->id, 'record' => ['type' => 'lead', 'id' => $lead->id]])['record']['id']);
+        $this->assertNull($context->resolve($other, ['path' => '/leads/'.$lead->id, 'record' => ['type' => 'lead', 'id' => $lead->id]])['record']);
+
+        $agent = $this->staff('RealEstateAgent', 'house-agent@synthetic.test');
+        $rival = $this->staff('RealEstateAgent', 'house-rival@synthetic.test');
+        $house = $this->house($agent);
+        $this->assertSame('Moradia T3 em Vila Real', $context->resolve($agent, ['path' => '/x', 'record' => ['type' => 'house', 'id' => $house->id]])['record']['label']);
+        $this->assertNull($context->resolve($rival, ['path' => '/x', 'record' => ['type' => 'house', 'id' => $house->id]]));
+        // Um tipo inventado ou um id que não é inteiro também caem.
+        $this->assertNull($context->resolve($agent, ['record' => ['type' => 'user', 'id' => $agent->id]]));
+        $this->assertNull($context->resolve($agent, ['record' => ['type' => 'house', 'id' => [$house->id]]]));
+    }
+
+    /** A proposta de seguro segue a regra do detalhe (InsuranceProposalViewAccess): o Consultor só as suas. */
+    public function test_an_insurance_proposal_follows_the_review_page_rule(): void
+    {
+        \App\Models\BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'seguros']);
+        $status = (new \App\Models\ProposalStatus)->forceFill(['slug' => 'mida-ctx-insurance', 'name' => 'Pendente', 'business_sector_id' => 1]);
+        $status->save();
+        $mine = $this->staff('Consultant', 'ins-own@synthetic.test');
+        $other = $this->staff('Consultant', 'ins-other@synthetic.test');
+        $proposal = \App\Models\Proposal::create(['business_sector_id' => 1, 'proposal_status_id' => $status->id,
+            'creator_id' => $mine->id, 'number' => 'SEG.10.001']);
+        $page = ['path' => '/x', 'record' => ['type' => 'insurance_proposal', 'id' => $proposal->id]];
+        $context = app(MidaPageContext::class);
+
+        $this->assertSame('SEG.10.001', $context->resolve($mine, $page)['record']['label']);
+        $this->assertNull($context->resolve($other, $page));
+    }
+
+    public function test_with_the_flag_off_the_page_is_ignored(): void
+    {
+        config(['services.mida.platform_actions_enabled' => false]);
+        $ceo = $this->staff('CEO', 'ctx-off@synthetic.test');
+        [$process] = $this->creditProcess($ceo, 'LFS.10.903');
+        $provider = (new MidaFakeProvider)->willAnswer('OK');
+
+        $this->chat($ceo, $provider, 'Olá', ['path' => '/processos/detalhe/LFS.10.903', 'record' => ['type' => 'process', 'id' => $process->id]]);
+
+        $this->assertStringNotContainsString('CONTEXTO DA PÁGINA', $this->systemText($provider));
+        $this->assertNotContains('open_page', $provider->offeredTools());
+        $this->assertNotContains('get_house', $provider->offeredTools());
+    }
+
+    /** «Adiciona aqui uma nota»: sem process_id, a pré-visualização e a confirmação usam o processo aberto. */
+    public function test_a_write_without_id_uses_the_open_process_and_still_needs_confirmation(): void
+    {
+        $ceo = $this->staff('CEO', 'ctx-write@synthetic.test');
+        [$process] = $this->creditProcess($ceo, 'LFS.10.904');
+        $page = ['path' => '/processos/detalhe/LFS.10.904', 'record' => ['type' => 'process', 'id' => $process->id]];
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('add_process_note', ['note' => 'NOTA_AQUI', 'dry_run' => true])
+            ->willAnswer('PREVIEW')
+            ->willCallTool('add_process_note', ['note' => 'NOTA_AQUI', 'dry_run' => false], 'call_2')
+            ->willAnswer('DONE');
+
+        $preview = $this->chat($ceo, $provider, 'Adiciona aqui uma nota: NOTA_AQUI', $page);
+        $this->assertStringContainsString('Ação por confirmar', $preview->fresh()->content);
+        $this->assertSame(0, DB::table('process_notes')->where('note', 'NOTA_AQUI')->count(), 'A pré-visualização não escreve.');
+
+        $reference = DB::table('mida_write_actions')->where('conversation_id', $preview->conversation_id)->value('reference');
+        app(MidaChatService::class)->send($preview->conversation->fresh(), $ceo, 'sim, confirmo '.$reference, ['shown_message_id' => null, 'voice' => false, 'page' => $page]);
+
+        $this->assertSame(1, DB::table('process_notes')->where('proposal_id', $process->id)->where('note', 'NOTA_AQUI')->count());
+    }
+
+    public function test_a_foreign_open_record_never_becomes_the_default_id(): void
+    {
+        $ceo = $this->staff('CEO', 'ctx-default-owner@synthetic.test');
+        $consultant = $this->staff('Consultant', 'ctx-default-foreign@synthetic.test');
+        [$process] = $this->creditProcess($ceo, 'LFS.10.905');
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('get_process', [])
+            ->willAnswer('OK');
+
+        $this->chat($consultant, $provider, 'Como está este processo?', ['path' => '/x', 'record' => ['type' => 'process', 'id' => $process->id]]);
+
+        // Sem registo verificado, a ferramenta não recebe id nenhum e recusa.
+        $results = $provider->toolResults(1);
+        $this->assertCount(1, $results);
+        $this->assertArrayHasKey('error', $results[0]);
+        $this->assertStringNotContainsString('LFS.10.905', json_encode($results, JSON_UNESCAPED_UNICODE));
+    }
+
+    // ------------------------------------------------------------ 2. open_page
+
+    public function test_open_page_prefills_the_lead_form_with_whitelisted_keys_only(): void
+    {
+        $ceo = $this->staff('CEO', 'open-lead@synthetic.test');
+        $result = app(MidaToolRegistry::class)->execute('open_page', ['form' => 'lead_create', 'prefill' => [
+            'name' => 'Ana Sintética', 'phone' => '912000000', 'interest' => 'seguro',
+            'source' => 'inventada', 'status' => 'ganho', 'assigned_consultant_id' => 7, 'dry_run' => false,
+        ]], $ceo);
+
+        $this->assertTrue($result['ok'], $result['content']);
+        $this->assertSame('/leads', $result['navigation']['url']);
+        $this->assertSame(['form' => 'lead_create', 'values' => ['name' => 'Ana Sintética', 'phone' => '912000000', 'interest' => 'seguro']],
+            $result['navigation']['prefill']);
+        // O modelo só fica a saber que campos foram preenchidos, nunca os valores; e nada foi submetido.
+        $content = json_decode($result['content'], true);
+        $this->assertSame(['name', 'phone', 'interest'], $content['prefilled_fields']);
+        $this->assertFalse($content['submitted']);
+        $this->assertStringNotContainsString('Ana Sintética', $result['content']);
+        $this->assertSame(0, Lead::count());
+    }
+
+    public function test_open_page_refuses_the_lead_form_to_a_role_without_the_lead_centre(): void
+    {
+        $manager = $this->staff('CreditManager', 'open-lead-refused@synthetic.test');
+        $result = app(MidaToolRegistry::class)->execute('open_page', ['form' => 'lead_create', 'prefill' => ['name' => 'X']], $manager);
+
+        $this->assertFalse($result['ok']);
+        $this->assertArrayNotHasKey('navigation', $result);
+    }
+
+    public function test_open_page_opens_only_records_the_user_may_see(): void
+    {
+        $ceo = $this->staff('CEO', 'open-rec-owner@synthetic.test');
+        $consultant = $this->staff('Consultant', 'open-rec-foreign@synthetic.test');
+        [$process] = $this->creditProcess($ceo, 'LFS.10.906');
+        $registry = app(MidaToolRegistry::class);
+
+        $own = $registry->execute('open_page', ['record_type' => 'process', 'record_id' => $process->id], $ceo);
+        $this->assertTrue($own['ok'], $own['content']);
+        $this->assertSame('/processos/por-id/'.$process->id, $own['navigation']['url']);
+
+        $foreign = $registry->execute('open_page', ['record_type' => 'process', 'record_id' => $process->id], $consultant);
+        $this->assertFalse($foreign['ok']);
+        $this->assertStringNotContainsString('LFS.10.906', $foreign['content']);
+    }
+
+    public function test_open_page_through_the_chat_navigates_and_never_writes(): void
+    {
+        $ceo = $this->staff('CEO', 'open-chat@synthetic.test');
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('open_page', ['form' => 'lead_create', 'prefill' => ['name' => 'Rui Sintético', 'email' => 'rui@cliente.test']]);
+
+        $answer = $this->chat($ceo, $provider, 'Prepara-me uma lead para o Rui, rui@cliente.test', ['path' => '/painel']);
+
+        $this->assertSame('A abrir o formulário «Nova lead»…', $answer->content);
+        $this->assertSame(['name' => 'Rui Sintético', 'email' => 'rui@cliente.test'], $answer->navigation['prefill']['values']);
+        $this->assertSame(0, Lead::count());
+        $this->assertSame(0, DB::table('mida_write_actions')->count());
+    }
+
+    // ------------------------------------------------------------ 3. get_house
+
+    public function test_get_house_reads_the_agents_own_house_and_refuses_anyone_else(): void
+    {
+        $agent = $this->staff('RealEstateAgent', 'gh-agent@synthetic.test');
+        $rival = $this->staff('RealEstateAgent', 'gh-rival@synthetic.test');
+        $manager = $this->staff('RealEstateManager', 'gh-manager@synthetic.test');
+        $consultant = $this->staff('Consultant', 'gh-consultant@synthetic.test');
+        $house = $this->house($agent, ['pending_changes' => ['price' => 250000]]);
+        $registry = app(MidaToolRegistry::class);
+
+        $own = $registry->execute('get_house', ['house_id' => $house->id], $agent);
+        $this->assertTrue($own['ok'], $own['content']);
+        $data = json_decode($own['content'], true);
+        $this->assertSame('Moradia T3 em Vila Real', $data['title']);
+        $this->assertSame(['price'], $data['pending_change_fields']);
+        $this->assertStringNotContainsString('SEGREDO_INTERNO', $own['content']);
+
+        $this->assertTrue($registry->execute('get_house', ['house_id' => $house->id], $manager)['ok']);
+        $this->assertFalse($registry->execute('get_house', ['house_id' => $house->id], $rival)['ok']);
+        // Fora da Gestão de Imóveis a ferramenta nem é oferecida.
+        $this->assertFalse($registry->mayUseTool('get_house', $consultant));
+        $this->assertFalse($registry->execute('get_house', ['house_id' => $house->id], $consultant)['ok']);
+    }
+
+    public function test_get_house_defaults_to_the_open_house(): void
+    {
+        $agent = $this->staff('RealEstateAgent', 'gh-default@synthetic.test');
+        $house = $this->house($agent);
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('get_house', [])
+            ->willAnswer('OK');
+
+        $this->chat($agent, $provider, 'Como está esta casa?', ['path' => '/admin/imoveis/'.$house->id.'/editar', 'record' => ['type' => 'house', 'id' => $house->id]]);
+
+        $this->assertSame('Moradia T3 em Vila Real', $provider->toolResults(1)[0]['title'] ?? null);
+    }
+}

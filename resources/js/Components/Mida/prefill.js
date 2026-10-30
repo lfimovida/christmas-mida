@@ -1,0 +1,41 @@
+/**
+ * LF-1559 — os valores que a Mida preparou para um formulário (open_page).
+ *
+ * A Mida navega e o formulário de destino lê os valores UMA vez, ao montar, e
+ * abre-se já preenchido para a pessoa rever. Nada é submetido: quem carrega em
+ * «Guardar» é a pessoa. Os valores ficam só em memória (nunca no URL nem no
+ * armazenamento do browser: são nomes e contactos de clientes) e expiram, para
+ * um formulário aberto mais tarde à mão não aparecer preenchido do nada.
+ */
+const TTL_MS = 60_000;
+
+let pending = null;
+
+/** Guarda os valores de `form` para a próxima montagem desse formulário. */
+export function stashPrefill(prefill, now = Date.now()) {
+    if (!prefill || typeof prefill.form !== 'string' || !prefill.values || typeof prefill.values !== 'object') {
+        pending = null;
+        return;
+    }
+    const values = {};
+    for (const [key, value] of Object.entries(prefill.values)) {
+        if (typeof value === 'string') values[key] = value;
+    }
+    pending = { form: prefill.form, values, at: now };
+}
+
+/**
+ * Os valores guardados para `form`, só desta vez. `allowed` são os campos que o
+ * formulário aceita: qualquer outra chave é largada.
+ */
+export function takePrefill(form, allowed, now = Date.now()) {
+    const entry = pending;
+    if (!entry || entry.form !== form) return null;
+    pending = null;
+    if (now - entry.at > TTL_MS) return null;
+    const values = {};
+    for (const key of allowed) {
+        if (typeof entry.values[key] === 'string') values[key] = entry.values[key];
+    }
+    return Object.keys(values).length > 0 ? values : null;
+}

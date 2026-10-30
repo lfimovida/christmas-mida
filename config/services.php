@@ -137,6 +137,10 @@ return [
     'mida' => [
         'email_context_enabled' => EnvDefault::get('MIDA_EMAIL_CONTEXT_ENABLED', false),
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
+        // LF-1559 — a Mida age na plataforma: contexto da página aberta (registo
+        // verificado no servidor), open_page (abrir uma página/formulário para a
+        // pessoa rever, sem submeter) e get_house. Desligado: tudo como antes.
+        'platform_actions_enabled' => EnvDefault::get('MIDA_PLATFORM_ACTIONS_ENABLED', false),
         // Approved 90-day quarantine window; normal conversation scope is pending.
         // Keep the effective purge off until scope approval and the first dry-run.
         'retention_days' => EnvDefault::get('MIDA_CONVERSATION_RETENTION_DAYS', 90),

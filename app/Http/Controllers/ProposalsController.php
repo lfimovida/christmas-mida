@@ -945,7 +945,7 @@ class ProposalsController extends Controller
         // privacy as the Coordinator ($isCoordinator below: policyholder
         // anonymised, CC / important documents hidden). The list page already
         // let both coordinators in; the detail page 404'd the national one.
-        if (!in_array($user_role, ['CEO', 'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator', 'FinancialDirector', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'CreditManager'])) {
+        if (! \App\Support\InsuranceProposalViewAccess::roleAllows($user)) {
             abort(404);
         }
 
@@ -965,30 +965,11 @@ class ProposalsController extends Controller
             abort(404);
         }
 
-        // LF-100341 — a mesma regra da lista «Rever Propostas»: uma proposta
-        // criada pelo CEO é produção pessoal dele e um coordenador não a abre,
-        // nem digitando o id. Sem isto o detalhe mostrava a proposta e, através
-        // dela, a apólice que reviewPolicy() já recusa.
-        if (! \App\Support\ProductionScope::viewerMaySee($user, $proposal->creator_id !== null ? (int) $proposal->creator_id : null)) {
-            abort(404);
-        }
-
-        // CEO and Coordinator can view all proposals (no restrictions)
-        // Consultant can only view proposals they created or are assigned to
-        if ($user_role == 'Consultant' && $proposal->creator_id != $user->id && $proposal->assigned_id != $user->id) {
-            abort(403, 'Só pode ver as suas próprias propostas.');
-        }
-
-        // DE and DDJ can view their own and team's proposals (created or assigned).
-        // LF-100264: VIEW scope — a DE opens what his «Mais >>» lists show.
-        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
-            $teamMembers = $user->getTeamViewScope();
-            $teamMemberIds = $teamMembers->pluck('id')->toArray();
-            $teamMemberIds[] = $user->id; // Include themselves
-
-            if (!in_array($proposal->creator_id, $teamMemberIds) && !in_array($proposal->assigned_id, $teamMemberIds)) {
-                abort(403, 'Só pode ver propostas da sua equipa.');
-            }
+        // LF-100341 (produção pessoal do CEO), Consultor (as suas), DE/DDJ (a
+        // equipa): a regra vive em InsuranceProposalViewAccess, que a Mida
+        // também usa para o contexto da página (LF-1559).
+        if ($refusal = \App\Support\InsuranceProposalViewAccess::refusal($user, $proposal)) {
+            $refusal[1] === '' ? abort($refusal[0]) : abort($refusal[0], $refusal[1]);
         }
 
         // Allow viewing proposals in any status - removed restriction to enable viewing all proposals

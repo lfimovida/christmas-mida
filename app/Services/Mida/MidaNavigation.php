@@ -556,6 +556,121 @@ class MidaNavigation
         return ['ok' => true, 'navigation' => $action, 'content' => json_encode($action, JSON_UNESCAPED_UNICODE)];
     }
 
+    /**
+     * LF-1559 — os formulários que open_page pode pré-preencher. Só campos de
+     * texto/escolha que a pessoa revê de uma vista de olhos; tudo o que não está
+     * aqui é largado sem aviso. `access` diz quem a plataforma deixa usar o
+     * formulário (a mesma regra da ferramenta de escrita equivalente).
+     */
+    public const PREFILL_FORMS = [
+        'lead_create' => [
+            'route' => 'leads.index',
+            'label' => 'o formulário «Nova lead»',
+            'fields' => [
+                'name' => ['max' => 255],
+                'phone' => ['max' => 32],
+                'email' => ['max' => 255],
+                'interest' => ['allowed' => \App\Models\Lead::INTERESTS],
+                'source' => ['allowed' => \App\Models\Lead::SOURCES],
+                'notes' => ['max' => 2000],
+            ],
+        ],
+    ];
+
+    /** LF-1559 — o detalhe de um registo: tipo => [rota, artigo]. */
+    public const RECORD_PAGES = [
+        'process' => ['process.detail.by-id', 'o processo'],
+        'lead' => ['leads.show', 'a lead'],
+        'house' => ['admin.houses.edit', 'a casa'],
+    ];
+
+    /**
+     * open_page: uma navegação para a pessoa REVER — um formulário com valores
+     * já escritos ou o detalhe de um registo. Nunca submete: o cliente só
+     * navega e preenche. Os valores do formulário vão na acção de navegação (que
+     * não fica guardada: MidaMessage::$navigation) e nunca no conteúdo que volta
+     * ao modelo, que só fica a saber que campos foram preenchidos.
+     */
+    public function openPage(array $args, User $user, MidaToolRegistry $tools): array
+    {
+        $form = $args['form'] ?? null;
+        $recordType = $args['record_type'] ?? null;
+        if (($form === null) === ($recordType === null)) {
+            return $this->failure('Indique um formulário ou um registo a abrir, não os dois.');
+        }
+
+        if ($form !== null) {
+            $spec = is_string($form) ? (self::PREFILL_FORMS[$form] ?? null) : null;
+            if ($spec === null) {
+                return $this->failure('Esse formulário não pode ser preparado pela Mida.');
+            }
+            // Quem a plataforma deixa criar leads: o Centro de Leads do perfil
+            // (o mesmo gate do create_lead).
+            if ($form === 'lead_create' && ! HomepageNavigationAccess::leadCentre($user)) {
+                return $this->failure('Esse ecrã não faz parte do seu perfil.');
+            }
+            if (! Route::has($spec['route'])) {
+                return $this->failure('Esta página não está disponível neste ambiente.');
+            }
+            $values = self::prefillValues($spec['fields'], $args['prefill'] ?? []);
+            $action = ['url' => route($spec['route'], [], false), 'label' => $spec['label'],
+                'prefill' => ['form' => $form, 'values' => $values]];
+
+            return ['ok' => true, 'navigation' => $action, 'content' => json_encode([
+                'url' => $action['url'], 'label' => $action['label'], 'prefilled_fields' => array_keys($values),
+                'submitted' => false,
+            ], JSON_UNESCAPED_UNICODE)];
+        }
+
+        $page = is_string($recordType) ? (self::RECORD_PAGES[$recordType] ?? null) : null;
+        $id = filter_var($args['record_id'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        if ($page === null || $id === false) {
+            return $this->failure('Indique o tipo e o id do registo a abrir.');
+        }
+        // A mesma verificação das ferramentas desse tipo; um registo que a pessoa
+        // não vê recebe a mesma frase de um que não existe.
+        $reference = match ($recordType) {
+            'process' => $tools->canReadProcess($user, $id) ? (string) (\App\Models\Proposal::whereKey($id)->value('number') ?: $id) : null,
+            'lead' => $tools->canReadLead($user, $id) ? \App\Models\Lead::find($id)?->reference() : null,
+            'house' => $tools->readableHouse($user, $id)?->title,
+        };
+        if ($reference === null) {
+            return $this->failure('Registo não encontrado ou sem acesso.');
+        }
+        [$routeName, $noun] = $page;
+        if (! Route::has($routeName)) {
+            return $this->failure('Esta página não está disponível neste ambiente.');
+        }
+        $action = ['url' => route($routeName, ['id' => $id], false), 'label' => $noun.' «'.$reference.'»'];
+
+        return ['ok' => true, 'navigation' => $action, 'content' => json_encode($action, JSON_UNESCAPED_UNICODE)];
+    }
+
+    /**
+     * Só as chaves da lista do formulário, só texto, com o tamanho da validação
+     * do controlador; uma escolha fora da lista é largada (não corrigida).
+     *
+     * @param  array<string, array{max?: int, allowed?: list<string>}>  $fields
+     * @return array<string, string>
+     */
+    public static function prefillValues(array $fields, mixed $prefill): array
+    {
+        $values = [];
+        foreach (is_array($prefill) ? $prefill : [] as $key => $value) {
+            $rule = is_string($key) ? ($fields[$key] ?? null) : null;
+            if ($rule === null || ! (is_string($value) || is_int($value))) {
+                continue;
+            }
+            $value = trim((string) $value);
+            if ($value === '' || (isset($rule['allowed']) && ! in_array($value, $rule['allowed'], true))) {
+                continue;
+            }
+            $values[$key] = mb_substr($value, 0, $rule['max'] ?? 255);
+        }
+
+        return $values;
+    }
+
     private function failure(string $message): array
     {
         return ['ok' => false, 'content' => json_encode(['error' => $message], JSON_UNESCAPED_UNICODE)];
