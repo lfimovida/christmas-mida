@@ -6,6 +6,7 @@ import { handleToast, toastFlash } from "@/Components/toast";
 import { useAskDialog } from "@/Components/AskDialog";
 import { hasReachedStage } from "@/lib/realEstateProcess";
 import { Button } from "@/Components/ui/button";
+import VirtualToursSection from "@/Components/RealEstateProcesses/VirtualToursSection";
 
 const toastErrors = (errors, fallback) =>
     handleToast({ message: Object.values(errors || {})[0] || fallback, type: "error" });
@@ -237,6 +238,19 @@ export default function MarketingCard({ process, canManage, stages = [] }) {
                             </div>
                         )}
                     </section>
+
+                    {/* ------------------------------------ visitas virtuais (LF-1554) */}
+                    {/* null = flag REAL_ESTATE_VIRTUAL_TOURS_ENABLED desligada. */}
+                    {Array.isArray(marketing.virtual_tours) && (
+                        <VirtualToursSection
+                            process={process}
+                            tours={marketing.virtual_tours}
+                            hosts={marketing.virtual_tour_hosts || []}
+                            canManage={canManage}
+                            canWrite={canWrite}
+                            ask={ask}
+                        />
+                    )}
 
                     {/* ------------------------------------------- texto do anúncio */}
                     <section>

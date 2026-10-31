@@ -638,6 +638,11 @@ class RgpdRetentionInventoryTest extends TestCase
         'policy_status_histories'             => self::SEGUROS,
         'rvs_syncs'                           => self::SEGUROS . ' — execuções da sincronização RVS',
         'houses'                              => 'imóveis do site imobiliário',
+        // LF-1554 — visitas virtuais 360°: nome da visita/divisão, tipo, link
+        // Kuula/Matterport/CloudPano e caminhos das imagens re-codificadas (sem
+        // EXIF). Imagens do imóvel, como `house_images`, não de um titular.
+        'house_virtual_tours'                 => 'visitas virtuais de imóveis (nome, tipo, link externo, capa) — LF-1554',
+        'house_virtual_tour_scenes'           => 'divisões das visitas virtuais de imóveis (nome, caminhos das imagens 360°) — LF-1554',
         'manual_article_chunks'               => self::SITE,
         'manual_article_tombstones'           => self::SITE . ' — slugs do manual apagados no admin (LF-100441)',
         'manual_articles'                     => self::SITE,
