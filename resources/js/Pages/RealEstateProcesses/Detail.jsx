@@ -24,7 +24,7 @@ const toastErrors = (errors, fallback) => handleToast({ message: Object.values(e
 
 
 /** Cartão de contacto (Superior Hierárquico / Consultor) — como o ContactCard do crédito. */
-function ContactCard({ title, person, emptyText }) {
+function ContactCard({ title, person, emptyText, extraPeople = [] }) {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-sm w-full lg:w-auto lg:min-w-[220px]">
             <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">{title}</h3>
@@ -39,6 +39,15 @@ function ContactCard({ title, person, emptyText }) {
                     </div>
                 </div>
             ) : <p className="text-neutral-600 text-sm">{emptyText}</p>}
+            {/* LF-289 — DE e DDJ da cadeia do responsável, como no crédito. */}
+            {person && extraPeople.map((extra) => (
+                <div key={extra.label} className="mt-4 pt-3 border-t border-neutral-200" data-testid={`contact-extra-${extra.label}`}>
+                    <p className="text-neutral-600 text-xs font-semibold uppercase">{extra.label}</p>
+                    <p className="text-neutral-900 font-medium text-sm">{extra.name}</p>
+                    {extra.phone && <p className="text-neutral-700 text-xs sm:text-sm">{extra.phone}</p>}
+                    {extra.email && <p className="text-neutral-700 text-xs sm:text-sm break-all">{extra.email}</p>}
+                </div>
+            ))}
         </div>
     );
 }
@@ -909,7 +918,15 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         </section>
 
                         <section className="flex flex-col sm:flex-row gap-4">
-                            <ContactCard title="Superior Hierárquico" person={process.supervisor} emptyText="Sem superior hierárquico definido." />
+                            <ContactCard
+                                title="Superior Hierárquico"
+                                person={process.supervisor}
+                                emptyText="Sem superior hierárquico definido."
+                                extraPeople={[
+                                    process.supervisor?.team_director && { label: "DE", ...process.supervisor.team_director },
+                                    process.supervisor?.district_director && { label: "DDJ", ...process.supervisor.district_director },
+                                ].filter(Boolean)}
+                            />
                             <ContactCard title="Consultor Responsável" person={process.consultant} emptyText="Sem consultor associado." />
                         </section>
 
