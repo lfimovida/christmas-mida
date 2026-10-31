@@ -44,6 +44,15 @@ class AcademyConsultantContractReviewTest extends TestCase
     {
         parent::setUp();
 
+        // LF-100511 — a minuta é gerada com o DomPDF, e AcademyQuizAttemptsController
+        // engole qualquer falha dessa geração (Log::warning, «best-effort»). Com um
+        // vendor/ desatualizado (sem barryvdh/laravel-dompdf) o teste de submissão
+        // chegava ao fim sem contrato e falhava longe da causa, em
+        // assertDatabaseHas(academy_consultant_contracts), como se fosse estado da BD.
+        $this->assertTrue(class_exists(\Barryvdh\DomPDF\Facade\Pdf::class),
+            'barryvdh/laravel-dompdf não está em vendor/ (vendor desatualizado): corra «composer install». '
+            .'Sem ele a minuta nunca é gerada e os testes que esperam o contrato falham em silêncio.');
+
         Storage::fake('private');
         Notification::fake();
 
@@ -335,7 +344,12 @@ class AcademyConsultantContractReviewTest extends TestCase
 
         $attempt->refresh();
         $this->assertLessThanOrEqual(5, (float) $attempt->score, 'A mesma pergunta não pode contar mais do que uma vez');
-        $this->assertSame(1, $attempt->answers()->count(), 'Uma resposta por pergunta');
+        // LF-100564 — a gravação é agora uma só transação: a inserção repetida
+        // desfaz também a primeira resposta (antes ficava 1, a meio), por isso a
+        // tentativa continua «em curso», sem respostas nem nota, e pode ser
+        // entregue de novo. Nunca mais do que uma resposta por pergunta.
+        $this->assertSame(0, $attempt->answers()->count(), 'A entrega falhada não deixa respostas a meio');
+        $this->assertSame('in_progress', $attempt->status);
         $this->assertDatabaseMissing('academy_consultant_contracts', ['trainee_id' => $trainee->id]);
         Notification::assertSentTimes(AcademyContractReadyNotification::class, 0);
     }

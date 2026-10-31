@@ -99,11 +99,15 @@ return Application::configure(basePath: dirname(__DIR__))
             // Counts arrivals at catalogued feature pages (all work happens in
             // terminate(), after the response) — see CountFeatureVisit.
             \App\Http\Middleware\CountFeatureVisit::class,
+            // LF-100558 — as páginas saem com `no-store` (todas: um documento
+            // aberto sem sessão passa a ter sessão ao entrar, sem recarregar):
+            // depois de sair, o Voltar não mostra a cópia guardada.
+            \App\Http\Middleware\NoStoreForPages::class,
         ]);
 
         $middleware->group('api', [
             \App\Http\Middleware\EnsureApiSession::class, // Ensure session is available for API routes
-            \Illuminate\Routing\Middleware\ThrottleRequests::class . ':api', // Rate limiting
+            \Illuminate\Routing\Middleware\ThrottleRequests::class.':api', // Rate limiting
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class, // For session-based API auth (Sanctum)
             // LF-100349 — as rotas `auth:web` do grupo api (/api/news,
             // /api/commission-policies, /api/commission-summary, mock-mode)
@@ -120,6 +124,15 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prependToPriorityList(
             before: \Illuminate\Routing\Middleware\SubstituteBindings::class,
             prepend: \App\Http\Middleware\RestrictVisualDesigner::class,
+        );
+
+        // LF-100289 — o StartSessionIfCookie (fotografias de imóveis) corre onde
+        // correria o StartSession que substitui: antes de quem lê a sessão
+        // (recusa do «3D Designer», autenticação, model binding). Não o estende
+        // — ver a classe —, por isso a posição tem de ser dada aqui.
+        $middleware->appendToPriorityList(
+            after: \Illuminate\Session\Middleware\StartSession::class,
+            append: \App\Http\Middleware\StartSessionIfCookie::class,
         );
 
         $middleware->group('guest', [
@@ -158,6 +171,17 @@ return Application::configure(basePath: dirname(__DIR__))
         // PÚBLICO limpa-os do pedido inteiro (CreditSimulatorController::
         // forgetIncome), porque lá não existe sequer campo de rendimento.
         $exceptions->dontFlash(['income_1', 'income_2']);
+
+        // MIDA alone handles private failures through its existing reporter.
+        // Every other module continues through Laravel/Sentry unchanged.
+        $exceptions->report(function (\Throwable $e) {
+            if (! request()->is('web-api/mida/*')) {
+                return null;
+            }
+            app(\App\Services\Mida\MidaErrorReporter::class)->captureTurnFailure($e, \Illuminate\Support\Facades\Auth::user(), null, 'unhandled');
+
+            return false;
+        });
 
         // Only forward unhandled exceptions to Glitchtip outside of local —
         // we don't want dev-laptop errors filling the shared Discord channel.
@@ -202,7 +226,7 @@ return Application::configure(basePath: dirname(__DIR__))
             if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json([
                     'message' => 'Não autenticado. Por favor, inicie sessão.',
-                    'error' => 'Unauthenticated'
+                    'error' => 'Unauthenticated',
                 ], 401);
             }
 
@@ -215,7 +239,7 @@ return Application::configure(basePath: dirname(__DIR__))
             if ($request->expectsJson() || $request->is('api/*')) {
                 return response()->json([
                     'message' => 'CSRF token mismatch. Please refresh and try again.',
-                    'error' => 'Token Mismatch'
+                    'error' => 'Token Mismatch',
                 ], 419);
             }
 
@@ -268,8 +292,8 @@ return Application::configure(basePath: dirname(__DIR__))
                     $previous = $fallback;
                 }
 
-                if ($isAcademyUpload && !str_contains($previous, 'upload_error=')) {
-                    $previous .= (str_contains($previous, '?') ? '&' : '?') . 'upload_error=' . $limitMb;
+                if ($isAcademyUpload && ! str_contains($previous, 'upload_error=')) {
+                    $previous .= (str_contains($previous, '?') ? '&' : '?').'upload_error='.$limitMb;
                 }
 
                 return redirect()->to($previous, 303);
@@ -330,9 +354,10 @@ return Application::configure(basePath: dirname(__DIR__))
                 //
                 // Mas por ADESÃO, não por omissão: quem escreve a recusa marca-a
                 // com o cabeçalho `X-Refusal-Reason`. O handler apanha TODOS os
-                // 403 da aplicação, e 51 das 118 mensagens distintas de
-                // `abort(403, …)` ainda estão em inglês (LF-100226) — deixar
-                // passar qualquer uma punha inglês num ecrã pt-PT, que é o
+                // 403 da aplicação, e as mensagens de `abort(403, …)` eram
+                // 51 de 118 em inglês até ao LF-100226 (hoje estão em pt-PT, com um
+                // teste-guarda) — deixar passar qualquer uma sem decisão de quem a
+                // escreve punha texto não revisto num ecrã, que é o
                 // contrário do que esta mudança quer. A classe exata é o segundo
                 // cinto: o `abort()` do Laravel lança um HttpException
                 // exatamente desta classe, e as bibliotecas lançam subclasses
@@ -357,20 +382,20 @@ return Application::configure(basePath: dirname(__DIR__))
             }
 
             // Only hide errors in production (when APP_DEBUG is false)
-            if (!config('app.debug')) {
+            if (! config('app.debug')) {
                 // Log the error for debugging purposes
                 \Illuminate\Support\Facades\Log::error('Application Error', [
-                    'message' => $e->getMessage(),
                     'file' => $e->getFile(),
                     'line' => $e->getLine(),
-                    'trace' => $e->getTraceAsString(),
-                ]);
+                ] + ($request->is('web-api/mida/*')
+                    ? ['exception_class' => $e::class]
+                    : ['message' => $e->getMessage(), 'trace' => $e->getTraceAsString()]));
 
                 // Return generic error message
                 if ($request->expectsJson() || $request->is('api/*')) {
                     return response()->json([
                         'message' => 'Ocorreu um erro. Por favor, tente novamente mais tarde.',
-                        'error' => 'Internal Server Error'
+                        'error' => 'Internal Server Error',
                     ], 500);
                 }
 
@@ -382,4 +407,3 @@ return Application::configure(basePath: dirname(__DIR__))
             return null;
         });
     })->create();
-

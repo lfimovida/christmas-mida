@@ -9,13 +9,14 @@ import { useEffect } from "react";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
 
-export default function GeneralSettings({ auth, settings, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null }) {
+export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null }) {
     const { flash } = usePage().props;
 
     const { data, setData, post, processing, errors } = useForm({
         cc_upload_mandatory: settings?.cc_upload_mandatory?.value ?? true,
         cc_upload_mandatory_funding: settings?.cc_upload_mandatory_funding?.value ?? false,
         vh_default_euribor: settings?.vh_default_euribor?.value ?? '2.217',
+        vh_euribor_version: vhEuriborVersion,
         // LF-1145 — coberturas do seguro de vida cotado pelo Mapa de Simulações.
         life_quote_itp60: settings?.life_quote_itp60?.value ?? true,
         life_quote_doencas_graves: settings?.life_quote_doencas_graves?.value ?? true,
@@ -26,7 +27,7 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
         credit_intermediation_civil_liability_policy_valid_until: settings?.credit_intermediation_civil_liability_policy_valid_until?.value ?? '',
         credit_intermediation_insurance_contracts_number: settings?.credit_intermediation_insurance_contracts_number?.value ?? '',
         credit_intermediation_insurance_contracts_validity_period: settings?.credit_intermediation_insurance_contracts_validity_period?.value ?? '',
-        mida_speech_voice: settings?.mida_speech_voice?.value ?? 'fernanda_warm',
+        mida_speech_voice: settings?.mida_speech_voice?.value ?? 'ava',
         mida_speech_style: settings?.mida_speech_style?.value ?? '',
         mida_speech_rate: settings?.mida_speech_rate?.value ?? '',
         // Quem vê a Mida: só a lista de cargos. Vazia = ninguém. O default do
@@ -37,10 +38,10 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
             ? settings.mida_visible_roles.value
             : ['CEO', 'SuperAdmin', 'MarketingDirector'],
         // LF-100512 — quem abre «Reuniões da Mida». Vazia = ninguém; o default
-        // do servidor (MidaMeetingAccess::DEFAULT_ROLES) é só o CEO.
+        // do servidor (MidaMeetingAccess::DEFAULT_ROLES) são CEO e SuperAdmin.
         mida_meetings_access_roles: Array.isArray(midaMeetingsAccess?.current)
             ? midaMeetingsAccess.current
-            : (Array.isArray(settings?.mida_meetings_access_roles?.value) ? settings.mida_meetings_access_roles.value : ['CEO']),
+            : (Array.isArray(settings?.mida_meetings_access_roles?.value) ? settings.mida_meetings_access_roles.value : ['CEO', 'SuperAdmin']),
         // LF-100309 — âmbito de visibilidade por cargo (papel => valor). O
         // servidor manda o que está em vigor, já com os valores por omissão.
         visibility_scope: { ...(visibilityScope?.current ?? {}) },
@@ -98,11 +99,16 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                 ...data,
                 _method: 'PUT'
             },
-            onSuccess: () => {
+            onSuccess: (page) => {
+                setData((previous) => ({
+                    ...previous,
+                    vh_default_euribor: page.props.settings?.vh_default_euribor?.value ?? previous.vh_default_euribor,
+                    vh_euribor_version: page.props.vhEuriborVersion ?? previous.vh_euribor_version,
+                }));
                 handleToast({ message: 'Configurações atualizadas com sucesso!', type: 'success' });
             },
-            onError: () => {
-                handleToast({ message: 'Erro ao atualizar configurações', type: 'error' });
+            onError: (formErrors) => {
+                handleToast({ message: formErrors?.vh_default_euribor || 'Erro ao atualizar configurações', type: 'error' });
             }
         });
     };
@@ -206,8 +212,9 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                                 />
                                                 <p className="text-sm text-neutral-700 mt-1">
                                                     {settings?.vh_default_euribor?.description ||
-                                                     'Valor padrão da taxa Euribor para o simulador de Vida Habitação. Valor entre 0 e 5%.'}
+                                                      'Valor padrão da taxa Euribor para o simulador de Vida Habitação. Valor entre 0 e 5%.'}
                                                 </p>
+                                                {errors.vh_default_euribor && <p className="text-sm text-red-600 mt-1">{errors.vh_default_euribor}</p>}
                                             </div>
                                         </div>
                                     </div>
@@ -527,10 +534,11 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
                                 <div className="border border-neutral-100 rounded-lg p-4">
                                     <h3 className="text-lg font-semibold text-primary mb-1">Voz da Mida</h3>
                                     <p className="text-xs text-neutral-600 mb-4">
-                                        Só vozes nativas de português europeu. As vozes de geração nova da Microsoft
-                                        soam mais vivas mas falam português do Brasil, por isso ficaram de fora. As
-                                        opções «ritmo e tom ajustados» são a mesma voz, um pouco mais lenta e mais
-                                        aguda, o que lhe tira algum ar mecânico.
+                                        Só vozes femininas que falam português europeu. A Ava é uma voz multilingue
+                                        de alta definição a falar português de Portugal; a Harper é a nova voz nativa
+                                        da Microsoft, ainda em pré-visualização. As opções «ritmo e tom ajustados» da
+                                        Fernanda e da Raquel são a mesma voz, um pouco mais lenta e mais aguda, o que
+                                        lhe tira algum ar mecânico.
                                     </p>
                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                                         <div>
@@ -624,4 +632,3 @@ export default function GeneralSettings({ auth, settings, midaVoices = {}, roles
         </>
     );
 }
-

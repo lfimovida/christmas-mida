@@ -277,7 +277,7 @@ class AcademyScheduleController extends Controller
 
         // If schedule is for a class, notify all enrolled trainees
         if ($schedule->class_id) {
-            $enrollments = AcademyClassEnrollment::where('class_id', $schedule->class_id)
+            $enrollments = AcademyClassEnrollment::active()->where('class_id', $schedule->class_id)
                 ->with('trainee.user')
                 ->get();
 
@@ -459,7 +459,7 @@ class AcademyScheduleController extends Controller
         }
 
         // Get schedules for the trainee or their enrolled classes
-        $enrolledClassIds = $trainee->enrollments()->pluck('class_id')->toArray();
+        $enrolledClassIds = $trainee->activeEnrollments()->pluck('class_id')->toArray();
 
         $schedules = AcademySchedule::where(function ($query) use ($trainee, $enrolledClassIds) {
             $query->where('trainee_id', $trainee->id)
@@ -507,7 +507,7 @@ class AcademyScheduleController extends Controller
 
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
         $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
-            $q->whereIn('class_id', $trainerClassIds);
+            $q->active()->whereIn('class_id', $trainerClassIds);
         })->with(['user:id,name', 'candidate:id,nome_completo'])->get();
 
         return Inertia::render('Academy/Schedule/Index', [
@@ -540,7 +540,7 @@ class AcademyScheduleController extends Controller
 
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
         $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
-            $q->whereIn('class_id', $trainerClassIds);
+            $q->active()->whereIn('class_id', $trainerClassIds);
         })->with(['user:id,name', 'candidate:id,nome_completo'])->get();
 
         return Inertia::render('Academy/Schedule/Create', [

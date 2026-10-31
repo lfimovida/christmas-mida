@@ -45,7 +45,9 @@ class FineFieldMapperTest extends TestCase
         return [
             'percent with comma' => ['1,5%', 1.5],
             'percent with dot' => ['1.5%', 1.5],
-            'bare fraction becomes percent' => ['0,015', 1.5],
+            // LF-100212: a bare number is the percentage itself, never a
+            // fraction ×100 (0,05 is 0,05%, not 5%); the doubt goes to «Rever».
+            'bare small number stays' => ['0,015', 0.015],
             'whole percent no sign' => ['2', 2.0],
             'spread three decimals' => ['0,500%', 0.5],
             // Sub-1% spreads returned as the percentage number must pass through
@@ -54,15 +56,14 @@ class FineFieldMapperTest extends TestCase
             'sub-one-percent spread comma' => ['0,70', 0.7],
             'sub-one-percent spread low' => ['0.65', 0.65],
             'high spread unaffected' => ['1.9', 1.9],
-            // Only genuinely tiny fractions (<0.1) are still scaled up.
-            'tiny fraction still scaled' => ['0,015', 1.5],
+            'small spread with sign' => ['0,050%', 0.05],
         ];
     }
 
     public function test_parse_percent_scalars(): void
     {
         $this->assertSame(0.75, FineFieldMapper::parsePercent(0.75));
-        $this->assertSame(1.5, FineFieldMapper::parsePercent(0.015));
+        $this->assertSame(0.015, FineFieldMapper::parsePercent(0.015));
         $this->assertSame(1.9, FineFieldMapper::parsePercent(1.9));
     }
 

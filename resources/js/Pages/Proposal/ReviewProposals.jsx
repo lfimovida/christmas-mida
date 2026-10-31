@@ -129,7 +129,9 @@ export default function ReviewProposals({
     const isAdministrative = ["AdministrativeCoordinator", "CreditManager"].includes(userRole);
     const isTeamRole = ["TeamDirector", "JuniorDistrictDirector"].includes(userRole);
     const isConsultant = userRole === "Consultant";
-    const isCEOOrCoordinatorOrFinancial = ["CEO", "Coordinator", "FinancialDirector"].includes(userRole);
+    // LF-1503 — o Coordenador Nacional lê a rede toda (o ramo do Coordenador
+    // em ProposalsController::reviewProposals), por isso filtra por pessoa.
+    const isCEOOrCoordinatorOrFinancial = ["CEO", "Coordinator", "NationalCoordinator", "FinancialDirector"].includes(userRole);
     const showUserFilter = isAdministrative || isTeamRole || isCEOOrCoordinatorOrFinancial;
 
     const getTargetRoute = (sector) => {

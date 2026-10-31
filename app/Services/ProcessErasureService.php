@@ -54,6 +54,10 @@ class ProcessErasureService
      */
     public static function collectFor(int $proposalId): array
     {
+        // Do not delete discovery/consent evidence while a withdrawal is incomplete.
+        RgpdConsentWithdrawalService::reconcileWithdrawal($proposalId);
+        $proposal = \App\Models\Proposal::findOrFail($proposalId);
+        $midaToken = app(\App\Services\Mida\MidaFragmentStore::class)->beginErasure($proposal);
         $rows = [];
         foreach (self::TABLES_BY_PROPOSAL_ID as $table) {
             if (Schema::hasTable($table)) {
@@ -75,12 +79,13 @@ class ProcessErasureService
             ->all();
 
         return [
-            'rows'        => $rows,
+            'mida' => ['proposal_id' => $proposalId, 'token' => $midaToken],
+            'rows' => $rows,
             'consent_ids' => ProposalRgpdConsent::where('proposal_id', $proposalId)
                 ->whereNull('rejected_at')
                 ->pluck('id')
                 ->all(),
-            'fine_paths'  => ProcessManagementController::fineFilePathsOutsideDirectory($proposalId),
+            'fine_paths' => ProcessManagementController::fineFilePathsOutsideDirectory($proposalId),
         ];
     }
 
@@ -96,6 +101,10 @@ class ProcessErasureService
     public static function deleteRowsFor(array $collected): void
     {
         foreach ($collected['rows'] as $table => $ids) {
+            if ($table === 'mida_message_proposals') {
+                // Discovery survives until the durable post-commit cleanup has completed.
+                continue;
+            }
             foreach (array_chunk($ids, 500) as $chunk) {
                 DB::table($table)->whereIn('id', $chunk)->delete();
             }
@@ -124,7 +133,7 @@ class ProcessErasureService
 
         foreach (['private', 'public'] as $diskName) {
             foreach (['proposals', 'bank-attachments', 'client-report-insurance'] as $root) {
-                self::deleteDirectory($diskName, $root . '/' . $proposalId, $proposalId);
+                self::deleteDirectory($diskName, $root.'/'.$proposalId, $proposalId);
             }
         }
     }
@@ -139,15 +148,15 @@ class ProcessErasureService
             if (! $disk->deleteDirectory($directory) || ! $disk->directoryMissing($directory)) {
                 Log::error('Eliminar processo: a pasta do processo NÃO saiu do disco', [
                     'proposal_id' => $proposalId,
-                    'disk'        => $diskName,
-                    'directory'   => $directory,
+                    'disk' => $diskName,
+                    'directory' => $directory,
                 ]);
             }
         } catch (\Throwable $e) {
             Log::error('Eliminar processo: erro a apagar a pasta do processo', [
                 'proposal_id' => $proposalId,
-                'disk'        => $diskName,
-                'error'       => $e->getMessage(),
+                'disk' => $diskName,
+                'error_class' => $e::class,
             ]);
         }
     }

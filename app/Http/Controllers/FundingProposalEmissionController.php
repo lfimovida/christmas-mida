@@ -297,9 +297,33 @@ class FundingProposalEmissionController extends Controller
             return response()->json(['error' => $message], 422);
         }
 
+        // LF-100554 — the mandatory check below counts session entries: drop
+        // the ones whose file this session did not upload, and say so.
+        [$proposal, $discarded] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
+        session()->put('proposal', $proposal);
+        if (!empty($discarded)) {
+            $message = CCDocumentController::discardedIdentityDocumentsMessage($discarded);
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['general' => $message, 'cc_documents' => $message]);
+            }
+            return response()->json(['error' => $message], 422);
+        }
+
+        [$proposal, $importantDropped] = CCDocumentController::reconcileImportantDocument($proposal);
+        session()->put('proposal', $proposal);
+        if ($importantDropped) {
+            $message = CCDocumentController::IMPORTANT_DOCUMENT_DISCARDED_MESSAGE;
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['general' => $message]);
+            }
+            return response()->json(['error' => $message], 422);
+        }
+
         // Validate CC document uploads when mandatory (funding-specific flag).
         if (\App\Models\GeneralSetting::isCCUploadMandatoryFunding()) {
-            $ccDocuments = $proposal['cc_documents'] ?? [];
+            // LF-100376: conta o ficheiro, não só a chave — um rascunho restaurado
+            // pode trazer o caminho de um ficheiro que a limpeza diária já apagou.
+            $ccDocuments = \App\Support\WizardTempUpload::usableCcDocuments($proposal['cc_documents'] ?? []);
             $missingDocs = [];
 
             foreach ($steps as $stepKey => $step) {
@@ -460,7 +484,7 @@ class FundingProposalEmissionController extends Controller
                             'proposal_number' => $proposalDB->number,
                             'client_name' => $firstHolderName,
                             'submitted_by_name' => $proposalDB->creator?->name,
-                            'detail_url' => url("/processos/detalhe/{$proposalDB->id}"),
+                            'detail_url' => url("/processos/detalhe/{$proposalDB->detailKey()}"),
                         ],
                         $proposalDB->fresh(),
                         null,
@@ -663,6 +687,14 @@ class FundingProposalEmissionController extends Controller
             ];
         }
 
+        // LF-100554 — never show as uploaded a file this session did not upload.
+        [$proposal, $discardedIdentityDocuments] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
+        session()->put('proposal', $proposal);
+        // LF-100376 (depois da reconciliação acima): só o que a emissão vai
+        // contar (o ficheiro ainda existe) — a página não pode mostrar como
+        // carregado um CC que a limpeza já apagou.
+        $proposal = \App\Support\WizardTempUpload::withoutMissingFiles($proposal);
+
         $existingDocuments = collect($proposal['cc_documents'] ?? [])->map(fn($doc) => [
             'titular_type' => $doc['titular_type'],
             'titular_index' => $doc['titular_index'],
@@ -672,7 +704,10 @@ class FundingProposalEmissionController extends Controller
             'size' => $doc['size'],
         ])->values()->toArray();
 
-        // LF-249 — o "Documento Importante" já carregado nesta sessão (single slot).
+        // LF-249 — o "Documento Importante" já carregado nesta sessão (single slot),
+        // só se foi esta sessão a carregá-lo (LF-100554).
+        [$proposal, $discardedImportantDocument] = CCDocumentController::reconcileImportantDocument($proposal);
+        session()->put('proposal', $proposal);
         $importantDocument = isset($proposal['important_document'])
             ? ['name' => $proposal['important_document']['original_name'] ?? 'Documento', 'size' => $proposal['important_document']['size'] ?? null]
             : null;
@@ -683,6 +718,8 @@ class FundingProposalEmissionController extends Controller
             'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatoryFunding(),
             'existingDocuments' => $existingDocuments,
             'importantDocument' => $importantDocument,
+            'discardedIdentityDocuments' => $discardedIdentityDocuments,
+            'discardedImportantDocument' => $discardedImportantDocument,
         ]);
     }
 
@@ -720,8 +757,10 @@ class FundingProposalEmissionController extends Controller
                 }
 
                 // Get file from temp storage
-                $tempPath = $ccData['temp_path'];
-                if (!Storage::disk('local')->exists($tempPath)) {
+                // LF-100554 — temp_path is client-controllable (restoreDraft):
+                // only a file in this session's own temp folder is copied.
+                $tempPath = CCDocumentController::ownedTempPath($ccData['temp_path'] ?? null, CCDocumentController::CC_TEMP_DIR, 'funding-submit');
+                if ($tempPath === null || !Storage::disk('local')->exists($tempPath)) {
                     continue; // Skip if file not found
                 }
 
@@ -746,7 +785,7 @@ class FundingProposalEmissionController extends Controller
                 );
 
                 // Delete temp file
-                Storage::disk('local')->delete($tempPath);
+                CCDocumentController::deleteOwnedTemp($tempPath, 'funding-submit');
 
             } catch (\Exception $e) {
                 // Log error but don't fail the entire proposal creation

@@ -49,18 +49,18 @@ export default function MockConsultantResponsibilities() {
                 <div onClick={() => handleCardClick('proposal.review')}>
                     <ReviewProposalsCard invertColors />
                 </div>
-                <div onClick={() => handleCardClick('process.index')}>
+                <div onClick={() => handleCardClick('processes')}>
                     <ProcessManagementCard invertColors />
                 </div>
                 <div onClick={() => handleCardClick('performance.analysis')}>
                     <PerformanceEvaluationCard invertColors />
                 </div>
                 {(
-                    <div onClick={() => handleCardClick('calendar.index')}>
+                    <div onClick={() => handleCardClick('calendar')}>
                         <CalendarCard invertColors />
                     </div>
                 )}
-                <div onClick={() => handleCardClick('credit.index')}>
+                <div onClick={() => handleCardClick('comissoes')}>
                     <CreditCard invertColors />
                 </div>
             </ResponsibilityContainer>

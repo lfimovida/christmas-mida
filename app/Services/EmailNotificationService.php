@@ -490,6 +490,47 @@ class EmailNotificationService
         }
     }
 
+    /**
+     * LF-100188 — quem recebe CÓPIA de um tipo cujo destinatário principal é
+     * escolhido pelo próprio envio (EmailNotificationType::FIXED_PRIMARY_RECIPIENT_KEYS):
+     * os bancos de um processo, o cliente. É a configuração da página, lida
+     * como em qualquer outro tipo (funções, emails, utilizador relacionado,
+     * responsável, Gestora de Crédito), sem o endereço dinâmico — esse é o
+     * principal e o envio trata dele. Vazio quando o tipo está desligado, não
+     * admite cópias, ou a resolução falha (as cópias nunca bloqueiam o envio).
+     *
+     * @param  array<int,string>  $exclude  endereços que já recebem (o principal)
+     * @return array<int, array{email: string, name: string}>
+     */
+    public static function copyRecipients(string $typeKey, ?Model $relatedModel = null, array $exclude = []): array
+    {
+        try {
+            $type = EmailNotificationType::where('key', $typeKey)->where('is_active', true)->first();
+            $setting = $type?->setting;
+            if (! $type || ! $type->allowsCopies() || ! $setting || ! $setting->is_enabled) {
+                return [];
+            }
+
+            $seen = array_map(fn ($e) => mb_strtolower(trim((string) $e)), $exclude);
+            $copies = [];
+            foreach (self::getRecipients($setting->loadMissing('notificationType'), $relatedModel) as $recipient) {
+                $email = $recipient instanceof User ? $recipient->email : (is_string($recipient) ? $recipient : null);
+                $key = $email ? mb_strtolower(trim($email)) : null;
+                if (! $key || ! filter_var($email, FILTER_VALIDATE_EMAIL) || in_array($key, $seen, true)) {
+                    continue;
+                }
+                $seen[] = $key;
+                $copies[] = ['email' => $email, 'name' => $recipient instanceof User ? $recipient->name : $email];
+            }
+
+            return $copies;
+        } catch (\Throwable $e) {
+            Log::warning("Could not resolve copy recipients of '{$typeKey}': " . $e->getMessage());
+
+            return [];
+        }
+    }
+
     private static function recipientKey(mixed $recipient): ?string
     {
         if ($recipient instanceof User) {

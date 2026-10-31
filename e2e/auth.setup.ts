@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import { test as setup, expect } from '@playwright/test';
 import { AUTH_DIR, ROLES, Side, authFile, baseFor, credentials, assertSafeTargets } from './helpers/env';
 import { denyOptionalCookies } from './helpers/cookies.helper';
+import { WRONG_CREDENTIALS } from './fixtures/pages/login.page';
 
 // Um teste por papel; cada projecto `setup-<papel>` corre só o seu (grep no
 // título). Grava o storageState APENAS depois de um login confirmado — nunca
@@ -35,7 +36,7 @@ for (const side of SIDES)
       // Até 3 tentativas: com vários setups em paralelo a staging (um só
       // contentor PHP) pode demorar a servir o formulário. Credenciais erradas
       // NÃO se repetem — falham logo, com a razão.
-      const loginError = page.getByText('Utilizador ou password errados.');
+      const loginError = page.getByText(WRONG_CREDENTIALS);
       let lastError = '';
       for (let attempt = 1; attempt <= 3; attempt++) {
         try {

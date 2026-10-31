@@ -14,6 +14,7 @@ import PersonSelectorInput from "@/Components/PersonSelectorInput";
 import CheckboxInput from "@/Components/CheckboxInput";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import PhotoUpload from "@/Components/PhotoUpload";
+import BusinessCardField from "@/Components/BusinessCardField";
 import { format } from 'date-fns';
 import { useState, useEffect } from 'react';
 import { Pencil, Trash2, Check, X, Plus, History } from 'lucide-react';
@@ -23,7 +24,7 @@ import { fieldClass } from '@/lib/fieldStyles';
 import { cn } from '@/lib/utils';
 import { Button } from "@/Components/ui/button";
 
-const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId, readOnly, allowedRoleNames, canEditRole = false, showInlineSubmit = false, processing = false }) => {
+const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoChange, currentPhoto, roleHistory, userId, readOnly, allowedRoleNames, canEditRole = false, canManageRoleHistory = true, showInlineSubmit = false, processing = false }) => {
     const roleLocked = readOnly && !canEditRole;
     // LF-100429: a recusa de passar a Designer 3D com apólices ativas chega
     // pelo formulário (useForm) ou pelos pedidos do popup/histórico (router).
@@ -72,8 +73,66 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
                 </div>
             )}
 
-            <RoleHistorySection roleHistory={roleHistory} userId={userId} readOnly={roleLocked} allowedRoleNames={allowedRoleNames} />
+            {/* LF-1506 — o Coordenador Nacional muda o cargo mas não edita o histórico (canManageRoleHistory). */}
+            <RoleHistorySection roleHistory={roleHistory} userId={userId} readOnly={roleLocked || !canManageRoleHistory} allowedRoleNames={allowedRoleNames} />
         </div>
+    );
+};
+
+// LF-1411 — «já fez o curso PDEADS». Guarda por conta própria (rota
+// staff.pdeads-course.update), não pelo formulário da ficha: quem gere a equipa
+// marca o curso sem poder editar o resto. Quem só vê, vê o estado.
+const PdeadsCourseSection = ({ userId, course }) => {
+    const [done, setDone] = useState(course.done);
+    const [on, setOn] = useState(course.on ?? '');
+    const [saving, setSaving] = useState(false);
+    const [errors, setErrors] = useState({});
+
+    const save = (e) => {
+        e?.preventDefault();
+        setSaving(true);
+        router.put(route('staff.pdeads-course.update', { id: userId }), { done, on: done && on ? on : null }, {
+            preserveScroll: true,
+            onSuccess: () => { setErrors({}); handleToast({ message: 'Curso PDEADS atualizado com sucesso!', type: 'success' }); },
+            onError: (errs) => setErrors(errs),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    return (
+        <form onSubmit={save} className="mt-10 bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+            <span className="text-primary text-lg font-black">Curso PDEADS</span>
+            <CheckboxInput
+                name="pdeads_course_done"
+                labelName="Fez o curso PDEADS"
+                checked={done}
+                disabled={!course.can_edit}
+                onChange={(e) => setDone(e.target.checked)}
+            />
+            {done && (
+                <DateInput
+                    title="Data em que fez o curso"
+                    optional
+                    value={on}
+                    maxDate={format(new Date(), 'yyyy-MM-dd')}
+                    disabled={!course.can_edit}
+                    onChange={(e) => setOn(e.target.value)}
+                    errorMessage={errors.on}
+                />
+            )}
+            {course.marked_at && (
+                <p className="text-sm text-neutral-700">
+                    Última alteração por {course.marked_by_name ?? 'um utilizador entretanto removido'} em {course.marked_at}.
+                </p>
+            )}
+            {course.can_edit && (
+                <div>
+                    <PrimaryButton type="submit" disabled={saving}>
+                        {saving ? 'A guardar...' : 'Guardar curso PDEADS'}
+                    </PrimaryButton>
+                </div>
+            )}
+        </form>
     );
 };
 
@@ -798,7 +857,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
     );
 };
 
-export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, readOnly = false, teamSize = 0, demotingRoleIds = [] }) {
+export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, canManageRoleHistory = true, readOnly = false, teamSize = 0, demotingRoleIds = [], pdeadsCourse = null }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -988,6 +1047,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                     readOnly={readOnly}
                     allowedRoleNames={allowedRoleNames}
                     canEditRole={canEditRole}
+                    canManageRoleHistory={canManageRoleHistory}
                     showInlineSubmit={canEditRole && readOnly}
                     processing={processing}
                 />
@@ -1064,6 +1124,13 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                         </table>
                     </div>
                 )}
+
+                <BusinessCardField
+                    userId={user.id}
+                    has={!!user.has_business_card}
+                    canManage={!!user.can_manage_business_card}
+                    errors={errors}
+                />
 
                 {!readOnly && (
                     <div className="flex justify-between items-center">
@@ -1152,6 +1219,9 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                             </div>
                 </Modal>
             </form>
+
+            {/* LF-1411 — fora do <form> da ficha (um <form> dentro de outro não é HTML válido): o Enter na data grava o curso, não a ficha. */}
+            {pdeadsCourse && <PdeadsCourseSection userId={user.id} course={pdeadsCourse} />}
         </GenericResponsibilityLayout>
     );
 }

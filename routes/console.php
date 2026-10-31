@@ -4,6 +4,46 @@ use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
+use App\Models\MidaDataSource;
+
+// Privacy cleanup runs even with the MIDA UI/provider switched off.
+Schedule::command('mida:retry-withdrawal-purges --limit=25')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA withdrawal cleanup remains pending; retry required.'));
+
+// Write-confirmation rows: expired previews and orphans (hashes and ids only).
+Schedule::command('mida:prune-write-actions')
+    ->dailyAt('03:15')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA write-confirmation cleanup failed; retry required.'));
+
+// Activation requires approved scope, a first dry-run and a runtime opt-in.
+Schedule::command('mida:prune-private-history')
+    ->dailyAt('03:30')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(30)
+    ->when(fn () => \App\Console\Commands\PruneMidaPrivateHistory::purgeEnabled())
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA retention cleanup failed; retry required.'));
+
+// #691 F5: crash leftovers of the OCR/FINE temp dirs (client document pages),
+// swept even when no later OCR run would do it. Per server: the dirs are local.
+Schedule::command('fine:sweep-ocr-temp')
+    ->hourly()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('OCR temp cleanup failed; retry required.'));
+
+Schedule::command('settings:detect-external')
+    ->dailyAt('18:30')->timezone('Europe/Lisbon')
+    ->onOneServer()->withoutOverlapping(180);
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -99,6 +139,17 @@ Schedule::command('process-email:dev-autolink')
     ->withoutOverlapping()
     ->when(fn () => (bool) config('process_email.dev_autolink'));
 
+// LF-1409 — lembrete mensal (dia 1, 08:30 de Lisboa) para rever a Euribor, a
+// TAEG e o Imposto do Selo dos simuladores. Liga-se, desliga-se e escolhe-se
+// quem recebe em Definições de Email («Lembrete Mensal — Euribor, TAEG e
+// Imposto do Selo»). 08:30 e não de madrugada: é um pedido a uma pessoa, e
+// fica longe das limpezas das 06:30-06:55 e dos lembretes das 07:00-07:25.
+Schedule::command('reminders:simulator-rates')
+    ->monthlyOn(1, '08:30')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // Envios agendados de documentos aos bancos. Corre a cada minuto para respeitar
 // a hora escolhida pela GC; só processa agendamentos "pending" já vencidos.
 Schedule::command('banks:send-scheduled')
@@ -137,6 +188,16 @@ Schedule::command('academy:auto-send-tests')
 // academy:purge-contract-id-documents --dry-run`.
 Schedule::command('academy:purge-contract-id-documents')
     ->dailyAt('07:20')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
+// LF-319 — retenção do currículo do formulário público de recrutamento: o de
+// candidatos não inscritos é apagado ao fim de ACADEMY_CANDIDATE_CV_RETENTION_DAYS
+// dias (180 por defeito). Antes da primeira corrida: `php artisan
+// academy:purge-candidate-cvs --dry-run`.
+Schedule::command('academy:purge-candidate-cvs')
+    ->dailyAt('07:25')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
@@ -250,7 +311,7 @@ Schedule::command('tickets:sync-projectstasks')
 Schedule::command('mida:sync-dre --limit=20')
     ->cron('30 5,13,21 * * *')
     ->timezone('Europe/Lisbon')
-    ->when(fn () => (bool) config('services.mida.enabled'))
+    ->when(fn () => (bool) config('services.mida.enabled') && MidaDataSource::isEnabled('dre'))
     ->onOneServer()
     ->withoutOverlapping(60)
     ->runInBackground()
@@ -260,7 +321,7 @@ Schedule::command('mida:sync-dre --limit=20')
 Schedule::command('mida:sync-impic --limit=5')
     ->weeklyOn(1, '05:45')
     ->timezone('Europe/Lisbon')
-    ->when(fn () => (bool) config('services.mida.enabled'))
+    ->when(fn () => (bool) config('services.mida.enabled') && MidaDataSource::isEnabled('impic'))
     ->onOneServer()
     ->withoutOverlapping(60)
     ->runInBackground()
@@ -272,6 +333,26 @@ Schedule::command('mida:sync-impic --limit=5')
 // passagem diária apaga os que têm mais de 24 h e nenhuma FINE submetida usa.
 Schedule::command('fines:purge-abandoned')
     ->dailyAt('06:50')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
+// Ficheiros temporários dos assistentes de criação (LF-100376): o CC dos
+// titulares e o «Documento Importante» ficam em temp/ com o caminho só na
+// sessão; um assistente abandonado deixava-os no disco para sempre. Esta
+// passagem diária apaga os que têm mais de 24 h (ou mais do que a sessão).
+Schedule::command('proposals:purge-abandoned-uploads')
+    ->dailyAt('06:55')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
+// LF-1404 — retenção do histórico do simulador de crédito interno
+// (internal_credit_simulations). Desligado enquanto
+// CREDIT_SIM_INTERNAL_RETENTION_MONTHS não tiver prazo (LF-100135): corre e não
+// apaga nada. Ver PurgeInternalCreditSimulations e RgpdRetentionInventoryTest.
+Schedule::command('credit-simulator:purge-internal-history')
+    ->dailyAt('06:30')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
@@ -307,3 +388,10 @@ Schedule::command('mida-meetings:sync --reconcile')
     ->onOneServer()
     ->withoutOverlapping(30)
     ->runInBackground();
+
+// Finish existing authorised erasure plans even when Mida/email AI is disabled.
+// A crashed worker's lease is released by MySQL; active peers keep their lease.
+Schedule::command('mida:reconcile-erasures --limit=100')
+    ->everyFiveMinutes()
+    ->onOneServer()
+    ->withoutOverlapping(10);

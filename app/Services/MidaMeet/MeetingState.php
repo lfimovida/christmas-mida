@@ -38,6 +38,9 @@ class MeetingState
 
             $wasFinished = $locked->isFinished();
             $fill = ['status' => $status, 'last_callback_at' => now()];
+            if (array_key_exists('capture', $data)) {
+                MeetingCapture::apply($locked, $data['capture']);
+            }
 
             if (is_string($data['bot_id'] ?? null) && $data['bot_id'] !== '') {
                 $fill['bot_id'] = mb_substr($data['bot_id'], 0, 120);

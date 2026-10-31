@@ -102,6 +102,15 @@ return [
         ? (int) env('CREDIT_SIM_LEAD_RETENTION_MONTHS')
         : null,
 
+    // LF-1404 — a mesma costura para o histórico do simulador INTERNO
+    // (internal_credit_simulations: consultor + resumo, pseudónimo). Sem prazo
+    // decidido pela LF-100135 fica null e o comando diário
+    // `credit-simulator:purge-internal-history` não apaga nada; com N meses,
+    // apaga as linhas com mais de N meses. EnvDefault: "" do compose = null.
+    'internal_history_retention_months' => \App\Support\EnvDefault::get('CREDIT_SIM_INTERNAL_RETENTION_MONTHS') === null
+        ? null
+        : (int) \App\Support\EnvDefault::get('CREDIT_SIM_INTERNAL_RETENTION_MONTHS'),
+
     // M-E — o piso do que este motor sabe simular.
     //
     // O simulador é, de uma ponta à outra, um motor de CRÉDITO À HABITAÇÃO:

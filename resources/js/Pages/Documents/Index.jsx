@@ -10,6 +10,9 @@ import { cn } from "@/lib/utils";
 
 export default function DocumentsIndex({ auth, documents, users, pagination = null, filters = {} }) {
     const [previewDoc, setPreviewDoc] = useState(null);
+    // LF-100575: an <img> cannot show the server's sentence for a missing or
+    // unreadable file, so a failed image preview says it here instead.
+    const [failedPreviewId, setFailedPreviewId] = useState(null);
 
     const isPreviewable = (doc) => {
         const ext = doc.path?.split('.').pop()?.toLowerCase() || '';
@@ -167,7 +170,7 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                                     <div className="flex flex-col sm:flex-row gap-2 flex-shrink-0 w-full sm:w-auto">
                                                         {isPreviewable(item) && (
                                                             <button
-                                                                onClick={() => setPreviewDoc(item)}
+                                                                onClick={() => { setFailedPreviewId(null); setPreviewDoc(item); }}
                                                                 className="bg-neutral-500 hover:bg-neutral-700 text-white px-4 py-2 rounded-full font-bold transition-colors text-center text-sm w-full sm:w-auto"
                                                             >
                                                                 Pré-visualizar
@@ -247,10 +250,15 @@ export default function DocumentsIndex({ auth, documents, users, pagination = nu
                                         className="w-full h-[70vh] border rounded-lg"
                                         title={previewDoc.name}
                                     />
+                                ) : failedPreviewId === previewDoc.id ? (
+                                    <p className="py-12 text-center text-sm text-neutral-600">
+                                        Não foi possível mostrar este ficheiro. Contacte o suporte.
+                                    </p>
                                 ) : (
                                     <img
                                         src={route('documents.view', previewDoc.id)}
                                         alt={previewDoc.name}
+                                        onError={() => setFailedPreviewId(previewDoc.id)}
                                         className="max-w-full max-h-[70vh] object-contain rounded-lg"
                                     />
                                 )}

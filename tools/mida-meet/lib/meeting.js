@@ -12,12 +12,13 @@ import * as store from './store.js';
 import * as recall from './recall.js';
 import { chat, tts, createRecognizer } from './azure.js';
 import { searchKb } from './kb.js';
-import { detect, isCommandText } from './wake.js';
+import { detect, isCommandText, isYesNo, stripWake } from './wake.js';
 import { generateReport, reportMarkdown, bestTranscript, transcriptText } from './report.js';
 import { Outbox } from './outbox.js';
 import { request, consumeResponse, mediaUrlResolvedAllowed } from './http.js';
 import { UsageLedger } from './usage.js';
-import { AUTH_STATES, authorizationState, authorizationValid, invalidateForParticipant, requireAuthorization, syntheticAuthorization, PROVIDER_CAPTURE_HOLD } from './authorization.js';
+import { AUTH_STATES, authorizationState, authorizationValid, mediaAuthorized, bindCaptureControl, invalidateForParticipant, requireAuthorization, syntheticAuthorization, PROVIDER_CAPTURE_HOLD } from './authorization.js';
+import { CaptureControl } from './capture-control.js';
 
 const TERMINAL = new Set(['done', 'fatal', 'cancelled', 'error']);
 const IN_CALL = new Set(['in_call_recording', 'in_call_not_recording']);
@@ -68,6 +69,7 @@ export class Meeting {
             sid: meta.sid, uuid: meta.uuid || meta.sid, url: meta.callbackUrl || null, token: meta.callbackToken || null,
             generation: meta.generation || null,
             cfg: config.callbacks, fetchImpl: deps.fetchCallback || fetch,
+            mayDeliver: item => !this.captureControl || authorizationValid(this.meta, deps) || this.safeControlDelivery(item),
             onDrop: (item, reason) => this.emit({ kind: 'error', text: `callback ${item.type} #${item.id} dropped: ${reason}`, outbox_drop: true }),
         });
         this.greetTimer = null;
@@ -80,6 +82,8 @@ export class Meeting {
         this.intervals = []; // { id, s, e }
         this.participants = new Map(meta.participants ? Object.entries(meta.participants) : []);
         this.pendingBare = new Map(); // speaker → expiry ms
+        this.assistantPending = 0; // LF-100582: until when a plain «sim»/«não» answers Mida's «Confirma …?»
+        this.assistantInFlight = 0; // /assistant requests running (a yes said meanwhile is not an answer)
         this.chain = Promise.resolve();
         this.generation = 0;
         this.finalsSinceJudge = 0;
@@ -98,11 +102,35 @@ export class Meeting {
                 meta.finalReport = true;
             }
         }
-        if (!authorizationValid(meta, deps)) { this.outbox.stop(); this.save(); }
+        if (meta.captureMode === 'controlled' || meta.capture !== undefined) {
+            meta.captureMode = 'controlled';
+            this.captureControl = new CaptureControl({
+                meta,
+                save: () => {
+                    this.save();
+                    queueMicrotask(() => {
+                        if (!this.deleted && !this.closed) {
+                            this.sendState();
+                            this.broadcast({ type: 'capture', capture: this.captureControl.snapshot() });
+                        }
+                    });
+                },
+                stopLocal: () => this.stopUnauthorizedProcessing(),
+                provider: { ...deps.recall, startRecording: (id, body, permit) => deps.recall.startRecording(id, body, permit, { uuid: meta.uuid, generation: meta.generation }) },
+                recordingConfig: () => recall.buildRecordingConfig({ sid: this.sid, generation: meta.generation }),
+                verify: deps.verifyCaptureAuthority || null,
+                recovered: meta.capture !== undefined,
+            });
+            bindCaptureControl(meta, this.captureControl);
+        } else if (!authorizationValid(meta, deps)) { this.outbox.stop(); this.save(); }
     }
 
     // Internal adapter boundary only; there is deliberately no UI/HTTP approval authority.
     setAuthorization({ status, generation, evidenceRef = null, participantIds = [] }) {
+        if (this.captureControl) {
+            if (status === 'valid') throw new Error(PROVIDER_CAPTURE_HOLD);
+            this.captureControl.fail(`authorization_${status}`);
+        }
         if (!AUTH_STATES.has(status) || generation !== this.meta.generation || !Array.isArray(participantIds)) throw new Error('invalid authorization state or generation');
         if (['refused', 'revoked'].includes(authorizationState(this.meta)) && !['refused', 'revoked'].includes(status)) throw new Error('authorization remains blocked for this generation');
         if (status === 'valid' && (this.deps.syntheticOnly !== true || typeof evidenceRef !== 'string' || !evidenceRef.trim())) throw new Error(PROVIDER_CAPTURE_HOLD);
@@ -122,7 +150,7 @@ export class Meeting {
         for (const socket of this.audioSockets) { try { socket.close(1008, 'authorization required'); } catch {} }
         this.audioSockets.clear();
         this.closeAvatars();
-        this.outbox.stop();
+        if (this.meta.captureMode !== 'controlled') this.outbox.stop();
     }
 
     save() {
@@ -162,11 +190,13 @@ export class Meeting {
     /** False once the meeting ended or failed: the avatar token stops opening the page or its socket. */
     avatarAllowed() {
         const st = platformStatus(this.meta.status);
+        if (this.captureControl) return (st === 'joining' || st === 'live')
+            && ['joining', 'awaiting_authorization', 'authorized', 'starting', 'capturing'].includes(this.captureControl.snapshot().state);
         return (st === 'joining' || st === 'live') && authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly });
     }
 
     speechAllowed(gen = this.generation) {
-        return !this.deleted && !this.closed && !this.meta.muted && this.avatarAllowed() && gen === this.generation;
+        return !this.deleted && !this.closed && !this.meta.muted && this.avatarAllowed() && mediaAuthorized(this.meta, this.deps) && gen === this.generation;
     }
 
     cancelSpeech() {
@@ -175,6 +205,7 @@ export class Meeting {
         this.speechAbort = new AbortController();
         this.chain = Promise.resolve();
         this.pendingBare.clear();
+        this.assistantPending = 0;
         if (this.greetTimer) clearTimeout(this.greetTimer);
         this.greetTimer = null;
         this.speakDone?.resolve('interrupted');
@@ -223,6 +254,7 @@ export class Meeting {
         return {
             uuid: this.meta.uuid || null,
             generation: this.meta.generation || null,
+            ...(this.captureControl ? { capture: this.captureControl.snapshot() } : {}),
             status: platformStatus(this.meta.status),
             recall_status: this.meta.status || null,
             bot_id: this.meta.botId || null,
@@ -235,7 +267,10 @@ export class Meeting {
             stt: !!this.recognizer,
             last_event_at: this.lastEventAt || null,
             minutes_status: this.meta.reportStatus || null,
-            authorization: { status: authorizationState(this.meta), generation: this.meta.generation, checked_at: this.meta.authorization.checkedAt, evidence_hash: this.meta.authorization.evidenceHash || null, scope: this.meta.authorization.scope || 'unverified', provider_capture_held: this.deps.syntheticOnly !== true },
+            authorization: this.captureControl
+                ? { status: authorizationValid(this.meta, this.deps) ? 'valid' : 'pending', generation: this.meta.generation,
+                    scope: 'server_verifier', provider_capture_held: !mediaAuthorized(this.meta, this.deps) }
+                : { status: authorizationState(this.meta), generation: this.meta.generation, checked_at: this.meta.authorization.checkedAt, evidence_hash: this.meta.authorization.evidenceHash || null, scope: this.meta.authorization.scope || 'unverified', provider_capture_held: this.deps.syntheticOnly !== true },
             error: this.meta.error || null,
             usage: this.usage(),
         };
@@ -244,7 +279,7 @@ export class Meeting {
     artifactInfo(kind) {
         if (this.meta.artifacts?.[kind]?.status === 'not_produced') return { status: 'not_produced', size: null, sha256: null, content_type: kind === 'minutes' ? 'text/markdown' : null };
         let p, contentType;
-        if (kind === 'recording') { p = this.meta.recording && store.file(this.sid, this.meta.recording); contentType = 'video/mp4'; }
+        if (kind === 'recording') { p = this.meta.recording && store.file(this.sid, this.meta.recording); contentType = this.meta.recording?.toLowerCase().endsWith('.mp3') ? 'audio/mpeg' : 'video/mp4'; }
         else if (kind === 'transcript') { p = store.file(this.sid, 'recall-final.json'); contentType = 'text/plain; charset=utf-8'; if (!fs.existsSync(p)) p = store.file(this.sid, 'live.jsonl'); }
         else { p = store.file(this.sid, 'report.json'); contentType = 'text/markdown'; }
         if (!p || !fs.existsSync(p) || fs.statSync(p).size === 0) return { status: kind === 'recording' && this.meta.recordingRecovery?.status === 'failed' ? 'failed' : kind === 'minutes' && this.meta.reportStatus && this.meta.reportStatus.startsWith('erro') ? 'failed' : 'pending', size: null, sha256: null, content_type: contentType };
@@ -301,14 +336,41 @@ export class Meeting {
         });
     }
 
+    /** André 29/10: once per session, on entering the call, Mida says in the chat that it records (controlled meetings). */
+    joinNotice() {
+        if (!this.captureControl || this.meta.joinNoticeAt || !this.meta.botId || typeof this.deps.recall?.sendChat !== 'function') return;
+        this.meta.joinNoticeAt = new Date().toISOString();
+        this.save();
+        Promise.resolve().then(() => this.deps.recall.sendChat(this.meta.botId, config.joinNotice))
+            .catch((e) => log(this.sid, `join notice not sent: ${String(e?.message || e).slice(0, 200)}`));
+    }
+
+    /**
+     * André 30/10: Mida is available as soon as it is in the call. The worker asks the platform
+     * for capture itself (the same `capture` authority check as «Pedir verificação»), once per
+     * generation; a denial leaves capture blocked exactly as a denied button press would.
+     */
+    autoStartCapture() {
+        const control = this.captureControl;
+        if (!config.autoCapture || !control || control.snapshot().state !== 'awaiting_authorization') return;
+        const generation = control.snapshot().generation;
+        if (this.autoCaptureGeneration === generation) return;
+        this.autoCaptureGeneration = generation;
+        Promise.resolve().then(() => control.start({ generation, request_id: `auto-${generation}` }))
+            .then(() => this.sendState())
+            .catch((e) => { log(this.sid, `auto capture not started: ${String(e?.message || e).slice(0, 200)}`); this.sendState(); });
+    }
+
     /** Recall status changed: record timestamps and tell the platform. */
     onStatus(code, at = new Date().toISOString()) {
+        this.captureControl?.observe(code);
         const prev = platformStatus(this.meta.status);
         this.meta.status = code;
         const now = platformStatus(code);
         if (now === 'live' && !this.meta.liveAt) this.meta.liveAt = at;
         if ((now === 'ended' || now === 'failed') && !this.meta.endedAt) this.meta.endedAt = at;
         this.save();
+        if (IN_CALL.has(code)) { this.joinNotice(); this.autoStartCapture(); }
         if (prev !== now) this.emit({ kind: 'state', text: now, recall_status: code });
         this.sendState();
         if (!this.avatarAllowed()) {
@@ -320,17 +382,31 @@ export class Meeting {
 
     sendState() {
         const { avatars, stt, last_event_at, minutes_status, uuid, ...body } = this.state();
+        if (this.captureControl && !authorizationValid(this.meta, this.deps)) {
+            this.outbox.send('state', { generation: this.meta.generation, status: body.status, recall_status: body.recall_status,
+                bot_id: body.bot_id, capture: body.capture });
+            return;
+        }
         this.outbox.send('state', { generation: this.meta.generation || null, ...body });
+    }
+
+    safeControlDelivery(item) {
+        const body = item.body;
+        return item.type === 'state' && body?.uuid === this.meta.uuid && body.generation === this.meta.generation
+            && body.capture?.mode === 'controlled' && body.capture.generation === this.meta.generation
+            && Object.keys(body).every(key => ['uuid', 'generation', 'status', 'recall_status', 'bot_id', 'capture'].includes(key))
+            && Object.keys(body.capture).every(key => ['mode', 'state', 'revision', 'generation', 'reason', 'provider_confirmed'].includes(key));
     }
 
     // ---------- Recall realtime input ----------
 
     onRecallEvent(msg) {
-        if (!authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
+        if (!mediaAuthorized(this.meta, this.deps)) return;
         const ev = msg.event;
         const d = msg.data?.data || {};
         const p = d.participant;
         const participantId = p?.id != null ? String(p.id) : null;
+        if (this.captureControl && (participantId || ev?.startsWith('participant_events.')) && !this.captureControl.participant(participantId, p)) return;
         if (participantId && this.meta.authorization?.participantIds && !this.meta.authorization.participantIds.map(String).includes(participantId) && invalidateForParticipant(this.meta, participantId)) {
             this.stopUnauthorizedProcessing(); this.save();
             this.emit({ kind: 'state', text: 'processing authorization: pending; reason: uncovered_participant' });
@@ -391,7 +467,7 @@ export class Meeting {
     }
 
     onAudio(d) {
-        if (!d.buffer || this.closed || !this.avatarAllowed() || !authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
+        if (!d.buffer || this.closed || !this.avatarAllowed() || !mediaAuthorized(this.meta, this.deps)) return;
         if (!this.recognizer) {
             const session = ++this.sttSession;
             const checkpoints = this.checkpoints;
@@ -454,7 +530,7 @@ export class Meeting {
     // ---------- live utterances ----------
 
     async onFinal({ text, offsetSec, durationSec }, checkpoints = this.checkpoints) {
-        if (this.deleted || this.closed || !authorizationValid(this.meta, this.deps)) return;
+        if (this.deleted || this.closed || !mediaAuthorized(this.meta, this.deps)) return;
         const s = this.sampleToRel(offsetSec * 16000, checkpoints);
         const e = this.sampleToRel((offsetSec + durationSec) * 16000, checkpoints);
         const speaker = this.speakerFor(s, e);
@@ -464,18 +540,28 @@ export class Meeting {
 
     /** Entry point shared by live STT and the admin "simulate" tool (same decisions, same logs). */
     async handleUtterance(speaker, text, s = this.lastRel, e = this.lastRel) {
-        if (!authorizationValid(this.meta, this.deps)) return;
+        if (!mediaAuthorized(this.meta, this.deps)) return;
         store.append(this.sid, 'live.jsonl', { rel: +s.toFixed(2), end: +e.toFixed(2), speaker, text });
         this.emit({ kind: 'transcript', speaker, text, rel: +s.toFixed(2) });
         this.lastRel = Math.max(this.lastRel, e);
         if (this.closed || !this.avatarAllowed() || !authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
         const gen = this.generation;
+        const heardAt = Date.now();
 
         let det = detect(text);
         const pending = this.pendingBare.get(speaker);
         if (det.kind === 'none' && pending && Date.now() <= pending) {
             this.pendingBare.delete(speaker);
             det = { kind: 'addressed', rest: text, reason: 'follow-up after a bare "Mida"', command: isCommandText(text), weak: false };
+        }
+        let followUp = false;
+        const answer = stripWake(text);
+        if (heardAt <= this.assistantPending && !isCommandText(text) && answer && isYesNo(answer)) {
+            // The answer to Mida's spoken «Confirma …?», with or without her name («Sim, Mida.»):
+            // only the platform decides whether it confirms.
+            this.assistantPending = 0;
+            followUp = true;
+            det = { kind: 'addressed', rest: answer, reason: 'answer to a spoken confirmation', command: null, weak: false };
         }
         this.decision(det.kind, { speaker, reason: det.reason, command: det.command, text });
 
@@ -496,7 +582,7 @@ export class Meeting {
             }
             if (det.command === 'silence') return this.silence(speaker);
             if (det.command === 'resume') return this.resume(speaker);
-            return this.enqueueAnswer(speaker, det.rest || text);
+            return this.enqueueAnswer(speaker, det.rest || text, { followUp, heardAt });
         }
         return this.afterFinal();
     }
@@ -546,11 +632,21 @@ export class Meeting {
         this.sendState();
     }
 
-    enqueueAnswer(speaker, question) {
+    enqueueAnswer(speaker, question, { followUp = false, heardAt = Date.now() } = {}) {
         const gen = this.generation;
         if (!this.speechAllowed(gen)) return;
+        // A yes/no said while a platform request is running was not an answer to a question
+        // nobody has heard yet: it is dropped, never sent after that question (review of PR #800).
+        const queuedBehindPlatform = this.assistantInFlight > 0;
         this.setState('thinking');
         this.chain = this.chain.then(async () => {
+            if (!this.speechAllowed(gen)) return;
+            if (this.deps.askPlatformAssistant && queuedBehindPlatform && isYesNo(stripWake(question))) {
+                this.decision('assistant-skip', { speaker, reason: 'yes/no said before Mida asked anything' });
+                this.setState('idle');
+                return;
+            }
+            if (this.deps.askPlatformAssistant && await this.platformAnswer(speaker, question, followUp, gen, heardAt)) return;
             if (!this.speechAllowed(gen)) return;
             const t0 = Date.now();
             const snippets = await this.countedSearch(question, 4, 0.3);
@@ -567,6 +663,48 @@ export class Meeting {
             await this.speakNow(answer, gen);
             if (this.speechAllowed(gen)) this.lastAnswerAt = Date.now();
         }).catch((e) => { if (this.speechAllowed(gen)) { this.error('answer failed: ' + e.message); this.setState('idle'); } });
+    }
+
+    /**
+     * LF-100582: the platform runs the chat's tools as the meeting organiser and returns what to say.
+     * @returns {Promise<boolean>} true when the platform handled it (spoken or deliberately silent);
+     *   false → the caller answers from the knowledge base as before.
+     */
+    async platformAnswer(speaker, question, followUp, gen, heardAt = Date.now()) {
+        requireAuthorization(this.meta, this.deps);
+        const t0 = Date.now();
+        let r = null;
+        this.assistantInFlight++;
+        try { r = await this.deps.askPlatformAssistant(this.meta, { text: question, speaker, followUp, heardAt }); }
+        catch (e) { log(this.sid, `assistant unavailable (${String(e.message).slice(0, 80)})`); }
+        finally { this.assistantInFlight--; }
+        if (!this.speechAllowed(gen)) return true;
+        if (!r?.handled) {
+            if (!followUp) {
+                this.decision('assistant-fallback', { speaker, reason: `platform ${r ? r.reason || 'not handled' : 'unavailable'}; knowledge base answer` });
+                return false;
+            }
+            // Never answer a «sim» from the knowledge base: say what we know about the action.
+            this.decision('assistant', { speaker, reason: 'confirmation not delivered to the platform' });
+            await this.speakNow('Não consegui confirmar a ação com a plataforma. Verifique lá, por favor.', gen);
+            return true;
+        }
+        // A new request (not a yes/no) cancels the pending action on the platform: close the window.
+        // A yes/no that was not the follow-up (a «Mida, sim» said while the question was being spoken,
+        // which the platform ignores) leaves it open for the real answer; a follow-up already closed it.
+        if (!isYesNo(stripWake(question))) this.assistantPending = 0;
+        const what = r.executed.length ? `executed ${r.executed.join(', ')}` : r.awaitingConfirmation ? 'asked for spoken confirmation' : 'answered';
+        this.decision(r.executed.length ? 'assistant-action' : 'assistant', { speaker, reason: `platform ${what}, ${Date.now() - t0} ms`,
+            links: r.links.map((l) => l.url) });
+        if (!r.reply) { this.setState('idle'); return true; }
+        await this.speakNow(r.reply, gen);
+        if (!this.speechAllowed(gen)) return true;
+        this.lastAnswerAt = Date.now();
+        // The answer window opens once the question has been SAID: a «sim» heard during it is not the answer.
+        if (r.awaitingConfirmation) this.assistantPending = Math.min(Date.now() + 120000, Date.parse(r.expiresAt || '') || Date.now() + 120000);
+        // A question back («Qual é o NIF?») gets the same short follow-up window as a bare «Mida».
+        if (!r.awaitingConfirmation && r.reply.trim().endsWith('?')) this.pendingBare.set(speaker, Date.now() + config.followUpWindowMs);
+        return true;
     }
 
     enqueueSpeak(text) {
@@ -636,7 +774,7 @@ export class Meeting {
     }
 
     setState(state) {
-        this.broadcast({ type: 'state', state, muted: !!this.meta.muted });
+        this.broadcast({ type: 'state', state, muted: !!this.meta.muted, capture: this.captureControl?.snapshot() });
     }
 
     broadcast(obj) {
@@ -646,7 +784,7 @@ export class Meeting {
 
     addAvatar(ws) {
         this.avatars.add(ws);
-        ws.send(JSON.stringify({ type: 'hello', muted: !!this.meta.muted }));
+        ws.send(JSON.stringify({ type: 'hello', muted: !!this.meta.muted, capture: this.captureControl?.snapshot() }));
         log(this.sid, `avatar connected (${this.avatars.size})`);
     }
 
@@ -703,7 +841,7 @@ export class Meeting {
     // ---------- lifecycle ----------
 
     async poll(now = Date.now()) {
-        if (!authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
+        if (!this.captureControl && !authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
         if (!this.meta.botId) return;
         // "done" keeps being polled until the minutes went out (Recall's pt transcript arrives minutes later).
         // After the minutes, one more poll retries a recording Recall had not published yet.
@@ -722,6 +860,15 @@ export class Meeting {
             return this.onStatus('error');
         }
         const st = recall.lastStatus(bot);
+        if (this.captureControl) {
+            if (bot.id !== this.meta.botId || bot.metadata?.app !== 'mida-meet' || bot.metadata?.sid !== this.sid || bot.metadata?.generation !== this.meta.generation) {
+                this.captureControl.fail('bot_identity_mismatch');
+                return;
+            }
+            const before = this.captureControl.snapshot().revision;
+            if (st) this.captureControl.observe(st.code);
+            if (this.captureControl.snapshot().revision !== before) this.sendState();
+        }
         if (st && st.code !== this.meta.status) {
             log(this.sid, `status ${this.meta.status} -> ${st.code}${st.sub_code ? ' (' + st.sub_code + ')' : ''}`);
             this.meta.subCode = st.sub_code || null;
@@ -770,7 +917,21 @@ export class Meeting {
 
     async finish(bot, now = Date.now()) {
         if (!authorizationValid(this.meta, { syntheticOnly: !!this.deps.syntheticOnly })) return;
-        const m = recall.mediaUrls(bot);
+        if (this.captureControl && bot?.recordings?.length === 1
+            && bot.recordings[0].media_shortcuts?.audio_mixed?.format !== 'mp3'
+            && typeof this.deps.recall.getAudioMixed === 'function') {
+            const recording = bot.recordings[0];
+            if (typeof recording.id === 'string' && /^[a-f0-9-]{36}$/i.test(recording.id)) {
+                try {
+                    const list = await this.deps.recall.getAudioMixed(recording.id);
+                    if (!authorizationValid(this.meta, this.deps)) return;
+                    const mp3s = (Array.isArray(list?.results) ? list.results : []).filter(item => item?.format === 'mp3');
+                    if (mp3s.length === 1) bot = { ...bot, recordings: [{ ...recording,
+                        media_shortcuts: { ...recording.media_shortcuts, audio_mixed: mp3s[0] } }] };
+                } catch { this.error('MP3 artifact metadata unavailable'); }
+            }
+        }
+        const m = recall.mediaUrls(bot, { controlled: !!this.captureControl });
         if (m.transcript && !this.meta.recallTranscript) {
             try {
                 if (this.deps.fetchMedia === fetch && !await mediaUrlResolvedAllowed(m.transcript)) throw new Error('media host not allowed');
@@ -785,22 +946,25 @@ export class Meeting {
             } catch { this.error('transcript download failed'); }
         }
         if (!authorizationValid(this.meta, this.deps)) return;
+        const controlledAudio = !!this.captureControl;
+        const media = controlledAudio ? m.audio : m.video;
         if (!this.meta.recording && this.recordingRecoveryAllowed(now)) {
-            if (!m.video) {
+            if (!media) {
                 const r = this.meta.recordingRecovery || { status: 'pending', attempts: 0, startedAt: new Date().toISOString() };
                 this.meta.recordingRecovery = { ...r, status: 'pending', attempts: (r.attempts || 0) + 1, lastAttemptAt: new Date().toISOString(), lastClassification: 'not_yet_published', nextAttemptAt: new Date(Date.now() + config.recordingRecovery.retryMs).toISOString() };
                 this.save();
             }
         }
-        if (m.video && !this.meta.recording && this.recordingRecoveryAllowed(now)) {
+        if (media && !this.meta.recording && this.recordingRecoveryAllowed(now)) {
             this.meta.recordingRecovery = { ...(this.meta.recordingRecovery || {}), status: 'pending', attempts: (this.meta.recordingRecovery?.attempts || 0) + 1, lastAttemptAt: new Date().toISOString() };
             this.save();
             try {
-                if (this.deps.fetchMedia === fetch && !await mediaUrlResolvedAllowed(m.video)) throw new Error('media host not allowed');
-                await consumeResponse(this.deps.fetchMedia, m.video, {}, { timeoutMs: 30 * 60 * 1000 }, async (res, signal) => {
+                if (this.deps.fetchMedia === fetch && !await mediaUrlResolvedAllowed(media)) throw new Error('media host not allowed');
+                await consumeResponse(this.deps.fetchMedia, media, {}, { timeoutMs: 30 * 60 * 1000 }, async (res, signal) => {
                 if (!authorizationValid(this.meta, this.deps)) return;
                 if (res.ok && res.body) {
-                    const tmp = store.file(this.sid, 'recording.mp4.part');
+                    const extension = controlledAudio ? 'mp3' : 'mp4';
+                    const tmp = store.file(this.sid, `recording.${extension}.part`);
                     let total = 0;
                     const authorized = () => authorizationValid(this.meta, this.deps);
                     const bounded = new Transform({ transform(chunk, _enc, cb) { total += chunk.length; if (!authorized()) cb(new Error('authorization required')); else if (total > 2 * 1024 * 1024 * 1024) cb(new Error('recording exceeds 2 GiB')); else cb(null, chunk); } });
@@ -808,8 +972,8 @@ export class Meeting {
                     if (!authorized()) return;
                     const fd = fs.openSync(tmp, 'r+');
                     try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-                    fs.renameSync(tmp, store.file(this.sid, 'recording.mp4'));
-                    this.meta.recording = 'recording.mp4';
+                    fs.renameSync(tmp, store.file(this.sid, `recording.${extension}`));
+                    this.meta.recording = `recording.${extension}`;
                     this.meta.recordingRecovery = { ...this.meta.recordingRecovery, status: 'ready', readyAt: new Date().toISOString(), lastClassification: 'available' };
                     this.save();
                     log(this.sid, 'recording downloaded');
@@ -944,6 +1108,14 @@ export class Meeting {
 
     async leave() {
         if (!this.meta.botId) throw new Error('meeting has no bot');
+        if (this.captureControl) {
+            try { await this.captureControl.stop({ generation: this.meta.generation, request_id: 'leave-capture' }); }
+            catch (error) {
+                await this.captureControl.boundBot();
+                await this.deps.recall.leaveCall(this.meta.botId);
+                throw error;
+            }
+        }
         await this.deps.recall.leaveCall(this.meta.botId);
         this.decision('leave', { reason: 'pedido da plataforma' });
     }
@@ -955,6 +1127,8 @@ export class Meeting {
     }
 
     close() {
+        if (this.captureControl && ['starting', 'capturing', 'stopping'].includes(this.captureControl.snapshot().state)) this.captureControl.fail('worker_shutdown');
+        this.captureControl?.dispose();
         this.closed = true;
         this.cancelSpeech();
         this.stopStt();

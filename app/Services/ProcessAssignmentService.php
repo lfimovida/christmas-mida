@@ -196,7 +196,7 @@ class ProcessAssignmentService
                 'gc_name'          => $gc->name,
                 'previous_gc_name' => null,
                 'assigned_by_name' => 'Atribuição automática (predefinição de ' . ($creator?->name ?: 'agente') . ')',
-                'detail_url'       => url("/processos/detalhe/{$proposal->id}"),
+                'detail_url'       => url("/processos/detalhe/{$proposal->detailKey()}"),
             ];
 
             EmailNotificationService::send(
@@ -282,7 +282,7 @@ class ProcessAssignmentService
                 'gc_name'          => $gc->name,
                 'previous_gc_name' => null,
                 'assigned_by_name' => 'Atribuição automática (lead do formulário público do website)',
-                'detail_url'       => url("/processos/detalhe/{$proposal->id}"),
+                'detail_url'       => url("/processos/detalhe/{$proposal->detailKey()}"),
             ], $proposal->fresh(), null, Auth::id());
         } catch (\Throwable $e) {
             Log::warning('Failed to send website-lead GC assignment notification: ' . $e->getMessage(), [
@@ -450,6 +450,33 @@ class ProcessAssignmentService
     {
         $userRole = $user->getRoleNames()->first();
         return in_array($userRole, self::reassignRolesFor($businessSectorId));
+    }
+
+    /**
+     * LF-100264 — may this user reassign THIS proposal?
+     *
+     * Reassigning is an EDIT. The top roles reassign anywhere, as before; a
+     * Diretor de Equipa / DDJ only a proposal created by or assigned to
+     * someone in his EDIT team (getTeamMembers(): the directs for a DE) or
+     * himself — the same creator/assigned pair the review lists scope on.
+     * Seeing a second-level proposal (getTeamViewScope) does not make it his
+     * to move. Before this the PATCH checked the role and the assignee only,
+     * so any insurance proposal id could be reassigned.
+     */
+    public static function canReassignProposal(User $user, Proposal $proposal, ?int $businessSectorId = null): bool
+    {
+        if (!self::canReassign($user, $businessSectorId)) {
+            return false;
+        }
+
+        if (in_array($user->getRoleNames()->first(), self::topRolesFor($businessSectorId), true)) {
+            return true;
+        }
+
+        $ids = $user->getTeamMembers()->pluck('id')->push($user->id)->map(fn ($id) => (int) $id)->all();
+
+        return in_array((int) $proposal->creator_id, $ids, true)
+            || ($proposal->assigned_id && in_array((int) $proposal->assigned_id, $ids, true));
     }
 
     /**

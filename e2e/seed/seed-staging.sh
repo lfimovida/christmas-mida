@@ -5,12 +5,19 @@
 #   E2E_SEED_PASSWORD=… e2e/seed/seed-staging.sh <uuid-coolify-da-staging> [--dry-run]
 #
 # Sem E2E_SEED_PASSWORD no ambiente, usa E2E_WRITE_CONSULTANT_PASSWORD do .env.e2e
-# (a mesma password das contas dev+N da staging). Recusa o DEV. Idempotente.
+# (a mesma password das contas dev+N da staging). Recusa o DEV (por uuid, antigo
+# e novo, e pelo APP_URL do contentor; se o APP_URL não se lê, recusa). Idempotente.
 set -euo pipefail
 
 UUID="${1:-}"
 [[ -n "$UUID" ]] || { echo "uso: $0 <uuid-coolify-da-staging> [--dry-run]" >&2; exit 2; }
-[[ "$UUID" != "bbo06wn4h3qix4r3qj5crp20" ]] || { echo "RECUSADO: esse uuid é o DEV" >&2; exit 2; }
+# O DEV mudou de Coolify a 26/10 (uuid novo): a lista tem os dois. Mas o uuid
+# fica velho de cada vez que o DEV muda, por isso o domínio (abaixo) é a guarda real.
+DEV_UUIDS=(bbo06wn4h3qix4r3qj5crp20 r9n59otj4oqyb8zhosmunqpb)
+DEV_HOST="lf.outsmartis.dev"
+for d in "${DEV_UUIDS[@]}"; do
+  [[ "$UUID" != "$d" ]] || { echo "RECUSADO: esse uuid é o DEV" >&2; exit 2; }
+done
 DRY=0; [[ "${2:-}" == "--dry-run" ]] && DRY=1
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -21,6 +28,16 @@ fi
 
 APP="$(docker ps --format '{{.Names}}' | /usr/bin/grep -E "^app-${UUID}-" | head -1)"
 [[ -n "$APP" ]] || { echo "Contentor app-${UUID}-* não encontrado" >&2; exit 2; }
+
+# Guarda pelo domínio: lê SÓ o APP_URL do contentor (nunca o env inteiro).
+# Falha fechada: sem APP_URL legível, recusa.
+APP_URL_C="$(docker exec "$APP" printenv APP_URL 2>/dev/null)" || APP_URL_C=""
+APP_URL_C="${APP_URL_C//[$'\r\n ']/}"
+[[ -n "$APP_URL_C" ]] || { echo "RECUSADO: não consegui ler o APP_URL do contentor ${APP}" >&2; exit 2; }
+APP_HOST="$(printf '%s' "$APP_URL_C" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://##; s#[/:?].*$##' | tr 'A-Z' 'a-z')"
+if [[ "$APP_HOST" == "$DEV_HOST" || "${APP_URL_C,,}" == *"$DEV_HOST"* ]]; then
+  echo "RECUSADO: o APP_URL do contentor (${APP_HOST}) é o DEV" >&2; exit 2
+fi
 
 export E2E_SEED_PASSWORD
 export E2E_SEED_ROLES="${E2E_SEED_ROLES:-}"

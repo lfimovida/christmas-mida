@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Services\Mida\MidaDreSyncService;
+use App\Models\MidaDataSource;
 use Illuminate\Console\Command;
 use Throwable;
 
@@ -23,6 +24,10 @@ class MidaSyncDre extends Command
         if (! config('services.mida.enabled')) {
             $this->warn('Mida está desativada (MIDA_ENABLED=false) — nada foi sincronizado.');
 
+            return self::SUCCESS;
+        }
+        if (! MidaDataSource::isEnabled('dre')) {
+            $this->warn('A fonte DRE está desativada — nada foi sincronizado.');
             return self::SUCCESS;
         }
 
