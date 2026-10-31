@@ -52,11 +52,26 @@ class ProfileController extends Controller
         
         $request->user()->fill($validated);
 
-        if ($request->user()->isDirty('email')) {
+        // LF-100154 — com o User a implementar MustVerifyEmail, pôr isto a null
+        // fecha as rotas `verified` até o link ser clicado. Só se faz quando o
+        // email de verificação pode mesmo sair (Definições de Email): com o tipo
+        // desligado o link nunca chegava e a pessoa ficava trancada fora da
+        // própria conta por ter corrigido o email.
+        $mustReverify = $request->user()->isDirty('email')
+            && \App\Notifications\EmailVerificationNotification::canSend();
+
+        if ($mustReverify) {
             $request->user()->email_verified_at = null;
         }
 
         $request->user()->save();
+
+        if ($mustReverify) {
+            $sent = $request->user()->sendEmailVerificationNotification();
+
+            return Redirect::route('verification.notice')
+                ->with('status', $sent ? 'verification-link-sent' : 'verification-link-failed');
+        }
 
         return Redirect::route('profile.edit');
     }

@@ -2,20 +2,28 @@
 
 namespace App\Models;
 
-// use Illuminate\Contracts\Auth\MustVerifyEmail;
 
 use App\Casts\PasswordCast;
+use App\Notifications\EmailVerificationNotification;
 use App\Notifications\CustomResetPasswordNotification;
 use App\Services\Academy\AcademyConsultantContractService;
 use App\Support\AccountDeletionGuard;
 use Carbon\Carbon;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\URL;
 use Spatie\Permission\Traits\HasRoles;
 
-class User extends Authenticatable
+/**
+ * LF-100154 — implementa MustVerifyEmail: sem isto o middleware `verified`
+ * deixava passar toda a gente. As contas que já existiam foram marcadas como
+ * verificadas pela migração 2026_10_31_100000 (no DEV, 405 de 416 tinham
+ * email_verified_at a null). Ver creating() em boot() para as contas novas.
+ */
+class User extends Authenticatable implements MustVerifyEmail
 {
     use HasFactory, HasRoles, Notifiable {
         HasRoles::assignRole as protected spatieAssignRole;
@@ -343,6 +351,17 @@ class User extends Authenticatable
     {
         parent::boot();
 
+        // LF-100154 — todas as contas são criadas por alguém da casa (equipa em
+        // /equipa/criar, /registar do SuperAdmin, inscrição de formandos pela
+        // Academia, importação da carteira, seeders): nasce já verificada. Só
+        // fica por verificar quem o pedir EXPLICITAMENTE com
+        // 'email_verified_at' => null (um futuro auto-registo tem de o fazer).
+        static::creating(function ($user) {
+            if (! array_key_exists('email_verified_at', $user->getAttributes())) {
+                $user->email_verified_at = now();
+            }
+        });
+
         // LF-100432 — `users` é pai, em cascata, de comissões, recibos,
         // pagamentos e processos. Nenhum caminho apaga uma conta que os tenha.
         static::deleting(function ($user) {
@@ -511,6 +530,44 @@ class User extends Authenticatable
     public function sendPasswordResetNotification($token)
     {
         $this->notify(new CustomResetPasswordNotification($token));
+    }
+
+    /**
+     * LF-100154 — o email de verificação passa pelo interruptor das Definições
+     * de Email (tipo `email_verification`), nunca pelo VerifyEmail do Laravel.
+     * O destinatário é resolvido aqui e é sempre o próprio endereço a verificar:
+     * a linha da configuração existe para o ligar/desligar, não para escolher
+     * a quem vai (um link de verificação não tem outro destinatário legítimo).
+     *
+     * @return bool true só quando a notificação foi entregue ao canal de email.
+     */
+    public function sendEmailVerificationNotification()
+    {
+        if (! EmailVerificationNotification::canSend()) {
+            Log::info('LF-100154: email de verificação desligado nas Definições de Email; não enviado.', ['user_id' => $this->getKey()]);
+
+            return false;
+        }
+
+        $url = URL::temporarySignedRoute(
+            'verification.verify',
+            now()->addMinutes((int) config('auth.verification.expire', 60)),
+            ['id' => $this->getKey(), 'hash' => sha1($this->getEmailForVerification())]
+        );
+
+        try {
+            $this->notify(new EmailVerificationNotification([
+                'user_name' => $this->name,
+                'verification_url' => $url,
+                'expires_minutes' => (int) config('auth.verification.expire', 60),
+            ]));
+        } catch (\Throwable $e) {
+            Log::warning('LF-100154: falhou o envio do email de verificação.', ['user_id' => $this->getKey(), 'error' => $e->getMessage()]);
+
+            return false;
+        }
+
+        return true;
     }
 
     public function entryResponsible()

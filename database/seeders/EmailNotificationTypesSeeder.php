@@ -968,6 +968,24 @@ class EmailNotificationTypesSeeder extends Seeder
 
             // System
             [
+                // LF-100154 — o destinatário é resolvido em código (sempre o
+                // próprio endereço a verificar, User::sendEmailVerificationNotification);
+                // a linha existe pelo interruptor. "roles" sem funções para não
+                // mandar uma cópia do link a mais ninguém.
+                'key' => 'email_verification',
+                'name' => 'Verificação do Endereço de Email',
+                'description' => 'Quando um utilizador altera o próprio email no perfil: envia-lhe o link para confirmar o endereço novo. Desligado, a alteração de email deixa de exigir verificação (para ninguém ficar sem acesso por um email que não chega).',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
                 'key' => 'new_user_registered',
                 'name' => 'Novo Utilizador Registado',
                 'description' => 'Quando um novo membro da equipa é registado',

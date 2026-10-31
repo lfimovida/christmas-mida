@@ -16,14 +16,22 @@ export default function VerifyEmail({ status }) {
         <GuestLayout>
             <Head title="Verificação de Email" />
 
+            {/* LF-100154 — hoje só chega aqui quem alterou o próprio email no perfil. */}
             <div className="mb-4 text-sm text-neutral-700">
-                Obrigado por se registar! Antes de começar, pode verificar o seu endereço de email clicando no
-                link que acabámos de enviar? Se não recebeu o email, teremos todo o gosto em enviar outro.
+                Antes de continuar, confirme o seu endereço de email clicando no link que lhe enviámos.
+                Se não recebeu o email, podemos enviar outro. Se o endereço estiver errado, pode corrigi-lo
+                no <Link href={route('profile.edit')} className="underline hover:text-neutral-900">perfil</Link>.
             </div>
 
             {status === 'verification-link-sent' && (
                 <div className="mb-4 font-medium text-sm text-green-600">
-                    Um novo link de verificação foi enviado para o endereço de email que forneceu durante o registo.
+                    Enviámos um link de verificação para o seu endereço de email.
+                </div>
+            )}
+
+            {status === 'verification-link-failed' && (
+                <div className="mb-4 font-medium text-sm text-red-600">
+                    Não foi possível enviar o email de verificação. Tente novamente mais tarde ou contacte a administração.
                 </div>
             )}
 
