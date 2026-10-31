@@ -5427,10 +5427,16 @@ class ProcessManagementController extends Controller
 
         // Options for the "Associar Parceiro(a) de Negócio" select — the
         // reusable contacts memory (business_partners, como os bank_contacts).
-        // Only loaded for users who can associate one.
+        // Only loaded for users who can associate one. LF-1106: only the
+        // contacts this user has (all of them for the SGC and the CEO), plus
+        // the one already on this process, so the select always holds it.
         $partnerOptions = [];
         if ($permissions['canAssignPartner']) {
-            $partnerOptions = \App\Models\BusinessPartner::orderBy('name')
+            $partnerOptions = \App\Models\BusinessPartner::query()
+                ->when(!\App\Models\BusinessPartner::seesAll(Auth::user()), fn ($query) => $query->where(fn ($q) => $q
+                    ->visibleTo(Auth::user())
+                    ->when($proposal->business_partner_id, fn ($q, $currentId) => $q->orWhere('id', $currentId))))
+                ->orderBy('name')
                 ->get(['id', 'name', 'email', 'phone'])
                 ->map(fn (\App\Models\BusinessPartner $p) => [
                     'id'    => $p->id,
@@ -14111,6 +14117,14 @@ class ProcessManagementController extends Controller
             );
         } elseif (!empty($validated['business_partner_id'])) {
             $newPartner = \App\Models\BusinessPartner::find($validated['business_partner_id']);
+            // LF-1106 — only a contact this user has (or the one already on
+            // this process). Same message as a contact that does not exist, so
+            // the id cannot be used to probe other GCs' contacts.
+            if ($newPartner
+                && (int) $newPartner->id !== (int) $proposal->business_partner_id
+                && !$newPartner->isVisibleTo(Auth::user())) {
+                return back()->withErrors(['business_partner_id' => 'O contacto selecionado não existe.']);
+            }
         }
 
         $oldPartner = $proposal->businessPartner;
@@ -14123,6 +14137,10 @@ class ProcessManagementController extends Controller
 
         $proposal->business_partner_id = $newPartner?->id;
         $proposal->save();
+
+        // LF-1106 — the contact becomes one of the actor's (she created or
+        // associated it) and of the process's Gestora de Crédito.
+        $newPartner?->grantTo($actor->id, $proposal->credit_manager_id);
 
         try {
             ProposalStatusHistory::create([
