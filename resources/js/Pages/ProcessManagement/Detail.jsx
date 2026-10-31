@@ -9607,13 +9607,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             canSendToBanks={!!effectivePermissions.canSendToBanks && canSendDocumentsToBanks}
                                             hasBankSendDraft={!!bankSendDraft}
                                         />
-                                    </section>
-                                )}
-
-                                {/* LF-1101 — pedidos «Outros documentos» (opcionais, título da gestora). */}
-                                {showDocsPanel && docsRequest?.extra_requests && (
-                                    <section id="extra-doc-requests-section" className="mb-6 sm:mb-8">
-                                        <ExtraDocumentRequestsCard proposalId={proposal?.id} requests={docsRequest.extra_requests} />
+                                        {/* LF-1101 — pedidos «Outros documentos» (opcionais, título da gestora). */}
+                                        {docsRequest?.extra_requests && (
+                                            <div id="extra-doc-requests-section" className="mt-6">
+                                                <ExtraDocumentRequestsCard proposalId={proposal?.id} requests={docsRequest.extra_requests} />
+                                            </div>
+                                        )}
                                     </section>
                                 )}
 
