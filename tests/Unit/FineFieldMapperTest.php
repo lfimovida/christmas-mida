@@ -448,6 +448,32 @@ class FineFieldMapperTest extends TestCase
     }
 
     /**
+     * LF-100131 — replacing the TAN value keeps what LF-100212 found about the
+     * TAN the model read: its «Rever» reasons, and a confidence already
+     * lowered by them.
+     */
+    public function test_the_initial_period_tan_keeps_the_review_of_the_tan_read(): void
+    {
+        $result = $this->mapper->normalize(['cenarios' => [[
+            'tipo_cenario' => ['value' => 'mista', 'confidence' => 1],
+            'montante_credito' => ['value' => 200000, 'confidence' => 1],
+            'prazo_meses' => ['value' => 360, 'confidence' => 1],
+            'taxa_fixa_meses' => ['value' => 24, 'confidence' => 1],
+            'taxa_fixa_taxa' => ['value' => 2.85, 'confidence' => 1],
+            'tan' => ['value' => 80, 'confidence' => 1],
+            'spread' => ['value' => 0.7, 'confidence' => 1],
+            'indexante' => ['value' => 'Euribor a 6 meses', 'confidence' => 1],
+            'prestacao' => ['value' => 827.11, 'confidence' => 1],
+        ]]]);
+
+        $cell = $result['scenarios'][0]['mapped']['euribor'];
+        $this->assertSame('2,85%', $cell['value']);
+        $this->assertSame('taxa_fixa_taxa', $cell['source']);
+        $this->assertSame(0.5, $cell['confidence']);
+        $this->assertContains('TAN fora do habitual (0,3% a 8,5%)', $cell['review']);
+    }
+
+    /**
      * LF-100131 — the override needs the instalment as proof. Cases from the
      * same E2E map, and the edges the card does not decide, keep the extracted
      * TAN.

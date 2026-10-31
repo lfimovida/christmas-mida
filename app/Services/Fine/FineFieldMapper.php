@@ -219,7 +219,14 @@ class FineFieldMapper
         // período variável (Santander: 738,33€ a 2,8% fixa, TAN 3,336%).
         $initialTan = $this->initialPeriodTan($extracted, $confidence);
         if ($initialTan !== null) {
-            $mapped['euribor'] = $initialTan;
+            // Só o valor muda: os motivos do «Rever» e as notas da TAN lida
+            // (LF-100212) ficam na célula, e uma confiança já baixada por eles
+            // não volta a subir com a da taxa fixa.
+            $previous = $mapped['euribor'] ?? [];
+            if (! empty($previous['review'])) {
+                $initialTan['confidence'] = min($initialTan['confidence'] ?? 0.5, $previous['confidence'] ?? 0.5);
+            }
+            $mapped['euribor'] = $initialTan + array_intersect_key($previous, ['review' => true, 'notes' => true]);
         }
 
         // D2: the structure of the rate replaces any projected instalment.
