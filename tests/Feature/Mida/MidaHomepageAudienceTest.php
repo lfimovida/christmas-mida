@@ -23,6 +23,10 @@ class MidaHomepageAudienceTest extends TestCase
             ['FinancialDirector', true, true, false, false],
             ['SuperAdmin', true, true, false, true],
             ['CreditTeamManager', false, false, true, false],
+            // LF-100353 (review of #651): the card now lives in «Área Comercial» too.
+            ['Coordinator', true, true, true, true],
+            ['NationalCoordinator', true, true, true, true],
+            ['OperationsDirector', true, true, true, true],
         ] as [$role, $insurance, $atRisk, $personalCommissions, $leadCentre]) {
             Role::findOrCreate($role, 'web');
             $user = User::factory()->create([

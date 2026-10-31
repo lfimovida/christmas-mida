@@ -200,7 +200,9 @@ class AcademyDocumentsController extends Controller
             ];
         });
 
-        return $trainees->merge($trainers)->unique('id')->values();
+        // map() sobre uma Eloquent\Collection vazia devolve uma Eloquent\Collection, e o
+        // merge() dela chama getKey() em cada array: passar a coleção base.
+        return $trainees->toBase()->merge($trainers->toBase())->unique('id')->values();
     }
 
     public function store(Request $request)
@@ -629,7 +631,7 @@ class AcademyDocumentsController extends Controller
 
         // Get trainees in trainer's classes
         $traineeUserIds = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
-            $q->whereIn('class_id', $trainerClassIds);
+            $q->active()->whereIn('class_id', $trainerClassIds);
         })->pluck('user_id')->toArray();
 
         // Only list "library" documents; exclude candidate-specific documents
@@ -668,7 +670,7 @@ class AcademyDocumentsController extends Controller
 
         // Get only trainees in their classes
         $academyUsers = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
-            $q->whereIn('class_id', $trainerClassIds);
+            $q->active()->whereIn('class_id', $trainerClassIds);
         })->with('user')->get()->map(function ($trainee) {
             return [
                 'id' => $trainee->user_id,
@@ -701,7 +703,7 @@ class AcademyDocumentsController extends Controller
         $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id')->toArray();
 
         $academyUsers = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
-            $q->whereIn('class_id', $trainerClassIds);
+            $q->active()->whereIn('class_id', $trainerClassIds);
         })->with('user')->get()->map(function ($trainee) {
             return [
                 'id' => $trainee->user_id,

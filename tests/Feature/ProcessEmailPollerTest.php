@@ -319,8 +319,11 @@ class ProcessEmailPollerTest extends TestCase
             'message_id' => $id, 'context' => ['bank_name' => 'BPI'], 'sent_at' => now()->subDays(3),
         ]);
         $big = str_repeat('x', 5000);
+        // Relative to today: a fixed date falls outside initial_sync_days (30)
+        // as time passes, and the poller then never fetches it.
+        $date = now()->setTimezone('+01:00')->subDays(2)->setTime(9, 30);
         $this->imap->deliver($gc->email, "Auto-Submitted: auto-replied\r\n" . $this->rawEmail([
-            'from' => 'g@bpi.test', 'subject' => 'Re: x', 'in_reply_to' => $id, 'date' => 'Mon, 28 Sep 2026 09:30:00 +0100', 'body' => $big,
+            'from' => 'g@bpi.test', 'subject' => 'Re: x', 'in_reply_to' => $id, 'date' => $date->format(DATE_RFC2822), 'body' => $big,
         ]));
 
         $this->poller()->pollMailbox($mailbox->id);
@@ -330,7 +333,7 @@ class ProcessEmailPollerTest extends TestCase
         $this->assertSame([], $this->imap->rawFetches);
         // A hora do Date do email, na hora da aplicação (não a hora da leitura).
         $this->assertSame(
-            \Illuminate\Support\Carbon::parse('2026-09-28 09:30:00 +0100')->setTimezone(config('app.timezone'))->format('Y-m-d H:i'),
+            $date->copy()->setTimezone(config('app.timezone'))->format('Y-m-d H:i'),
             $email->sent_at->format('Y-m-d H:i')
         );
         $this->assertSame(0, ProposalBankResponse::count());

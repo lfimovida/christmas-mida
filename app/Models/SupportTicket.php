@@ -72,6 +72,8 @@ class SupportTicket extends Model
     ];
 
     protected $casts = [
+        'mida_suggestion' => 'array',
+        'mida_automation' => 'array',
         'projectstasks_synced_at' => 'datetime',
         'resolved_at' => 'datetime',
         'closed_at' => 'datetime',
@@ -90,6 +92,17 @@ class SupportTicket extends Model
     public function comments(): HasMany
     {
         return $this->hasMany(SupportTicketComment::class)->orderBy('created_at')->orderBy('id');
+    }
+
+    /** A human edit invalidates queued work without changing ticket workflow states. */
+    public function invalidateMidaAutomation(): void
+    {
+        $automation = $this->mida_automation;
+        if (($automation['state'] ?? null) === 'queued') {
+            $automation['state'] = 'invalidated';
+            $automation['reason'] = 'ticket_changed';
+            $this->forceFill(['mida_automation' => $automation]);
+        }
     }
 
     /** Pode ver e gerir todos os tickets. */

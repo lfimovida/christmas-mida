@@ -63,6 +63,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'housingManagement' => 'admin.houses.index',
         // LF-100338
         'processes' => 'processes',
+        // LF-100195 — o cartão «Organograma» (OrganogramaAccess).
+        'organograma' => 'organograma.index',
         // LF-1166 — Processos de Imobiliário.
         'realEstateProcesses' => 'real-estate.processes',
         'commissionsFinancial' => 'commissions.financial',
@@ -78,6 +80,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'processEmail' => 'process-email.inbox',
         // LF-100512 — «Reuniões da Mida» no menu (só CEO por omissão).
         'midaMeetings' => 'mida-meetings.index',
+        // LF-100361 — o painel financeiro das reuniões (CEO + SuperAdmin).
+        'midaMeetingFinance' => 'mida-meetings.finance',
         // LF-1161 — «O Meu Contrato» (o formando; o convertido em leitura).
         'myContract' => 'academy.trainee.contract',
     ];
@@ -96,6 +100,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'dashboardLeads' => 'homepage',
         'housingManagement' => 'homepage',
         'processes' => 404,
+        'organograma' => 404,
         'realEstateProcesses' => 403,
         'commissionsFinancial' => 403,
         'dashboardTeam' => 'dashboard',
@@ -108,6 +113,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
         'paymentsConsultant' => 'homepage',
         'processEmail' => 404,
         'midaMeetings' => 403,
+        'midaMeetingFinance' => 403,
         // LF-1161 — o mesmo redirect que o `role:Trainee` dava.
         'myContract' => 'homepage',
     ];
@@ -264,8 +270,10 @@ class HomepageCardRouteCoherenceTest extends TestCase
     {
         return [
             'CEO' => ['CEO'],
-            // O Coordenador Nacional saiu (LF-1374 tinha-lhe aberto a rota): sem
-            // «Área Administrativa», a página também não abre por URL.
+            // LF-1503 (André 22/10) — o Coordenador Nacional voltou: a rede
+            // toda, com o cartão na sua página inicial (não tem «Área
+            // Administrativa»).
+            'Coordenador Nacional' => ['NationalCoordinator'],
             'Coordenador' => ['Coordinator'],
             'Consultor' => ['Consultant'],
             'Formando' => ['Trainee'],
@@ -312,7 +320,7 @@ class HomepageCardRouteCoherenceTest extends TestCase
             // tem id menor que OperationsDirector no RolesSeeder).
             'Diretor de Operações + CEO' => ['OperationsDirector', 'CEO'],
             'Diretor de Operações + Coordenador Nacional' => ['OperationsDirector', 'NationalCoordinator'],
-            // O Diretor de Equipa é servido; o Coordenador Nacional já não é.
+            // Dois papéis que a rota serve, com ramos de dados diferentes (LF-1503).
             'Diretor de Equipa + Coordenador Nacional' => ['TeamDirector', 'NationalCoordinator'],
         ];
     }
@@ -450,8 +458,8 @@ class HomepageCardRouteCoherenceTest extends TestCase
         $user = $this->userWithRole($role);
         $access = $this->routeAccessOnHomepage($user);
         // O papel continua a receber cartões (não é um routeAccess todo a false).
-        // «Rever Propostas» só para o Coordenador: o Nacional já não a tem.
-        $this->assertSame($role === 'Coordinator', $access['reviewProposals']);
+        // LF-1503 — os dois coordenadores revêem propostas.
+        $this->assertTrue($access['reviewProposals']);
         $this->assertTrue($access['processes']);
 
         foreach (self::COORDINATOR_REFUSED as $card) {

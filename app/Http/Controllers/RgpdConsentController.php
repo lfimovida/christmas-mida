@@ -56,6 +56,7 @@ class RgpdConsentController extends Controller
             && RgpdConsentWithdrawalService::isAnonymised($consent);
 
         $state = match (true) {
+            RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id) => 'withdrawal_pending',
             $wiped                  => 'withdrawn',
             $isBlockedByFunding     => 'withdrawal_blocked',
             $consent->isRejected()  => 'expired',
@@ -406,7 +407,7 @@ class RgpdConsentController extends Controller
                                     ? \App\Support\FinancingType::label($details?->financing_type)
                                     : $details?->financing_type,
                                 'signed_at_formatted' => now()->format('d-m-Y H:i'),
-                                'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                                'proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                                 // LF-1494: a company process names its company and,
                                 // with documents paused, did not move on by itself.
                                 'company_name'        => \App\Support\FinancingType::isCompany($details?->financing_type) ? $details?->company_name : null,
@@ -444,6 +445,7 @@ class RgpdConsentController extends Controller
             $result = RgpdConsentWithdrawalService::withdraw($consent, $validated['nif'], $request);
 
             return match ($result) {
+                RgpdConsentWithdrawalService::RESULT_PENDING_ERASURE,
                 RgpdConsentWithdrawalService::RESULT_OK =>
                     redirect()->route('public.rgpd.show', ['token' => $consent->token]),
                 RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN =>
@@ -577,8 +579,8 @@ class RgpdConsentController extends Controller
                 EmailNotificationService::send(
                     'rgpd_consent_expired',
                     [
-                        'client_name'     => $consent->client_name,
-                        'client_email'    => $consent->client_email,
+                        // LF-100504: só o número do processo e ids, como na
+                        // retirada (LF-100375) — o sino ao staff sobrevive à recusa.
                         'proposal_id'     => $consent->proposal_id,
                         'proposal_number' => $consent->proposal?->number,
                         'sent_at'         => optional($consent->sent_at)->format('Y-m-d H:i'),

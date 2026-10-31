@@ -206,4 +206,32 @@ test('a página nunca lê a caixa: só pede a vez ao scheduler e recarrega a lis
     assert.match(src, /process-email:unread/);
 });
 
+for (const [name, address, expected] of [
+    [null, 'remetente@example.test', '&lt;remetente@example.test&gt;'],
+    ['Nome conhecido', null, 'Nome conhecido'],
+    [null, null, 'Remetente desconhecido'],
+    [' ', '', 'Remetente desconhecido'],
+    [null, 'endereço inválido', 'Remetente desconhecido'],
+    ['Banco BPI', 'gestor@bpi.test', 'Banco BPI &lt;gestor@bpi.test&gt;'],
+]) {
+    test(`remetente no detalhe: ${name ?? 'sem nome'} / ${address ?? 'sem endereço'}`, () => {
+        const selected = detail({ from_name: name, from_email: address });
+        const out = html({ selected });
+        assert.ok(out.includes(expected));
+        assert.doesNotMatch(out, /&lt;&gt;/);
+        assert.equal(selected.from_name, name);
+        assert.equal(selected.from_email, address);
+    });
+}
+
+for (const recipients of [[], ['destinatario@example.test']]) {
+    test(`destinatário no detalhe: ${recipients.length ? 'conhecido' : 'indisponível'}`, () => {
+        const selected = detail({ to_emails: recipients });
+        const out = html({ selected });
+        assert.ok(out.includes(recipients[0] || 'Destinatário não disponível'));
+        assert.doesNotMatch(out, /<dd[^>]*>—<\/dd>/);
+        assert.deepEqual(selected.to_emails, recipients);
+    });
+}
+
 console.log(`\n${passed} testes passaram`);

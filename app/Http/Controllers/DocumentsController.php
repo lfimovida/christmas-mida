@@ -18,6 +18,13 @@ use Symfony\Component\HttpFoundation\HeaderUtils;
 
 class DocumentsController extends Controller
 {
+    private const MISSING_FILE_MESSAGE = 'Este documento já não tem ficheiro disponível. Contacte o suporte.';
+
+    private const PURGED_FILE_MESSAGE = 'Este documento foi removido ao abrigo do RGPD.';
+
+    // Same wording as AcademyConsultantContractService's unreadable-file error.
+    private const UNREADABLE_FILE_MESSAGE = 'Não foi possível abrir o ficheiro neste momento. Foi registado um erro; tente novamente mais tarde ou contacte o suporte.';
+
     /**
      * Display a listing of documents accessible by the current user
      */
@@ -269,7 +276,8 @@ class DocumentsController extends Controller
         if ($proposal->creator_id === $user->id || $proposal->assigned_id === $user->id) {
             return true;
         }
-        $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
+        // LF-100264: só serve view() e download() — é VER, com a equipa de ver.
+        $teamMemberIds = $user->getTeamViewScope()->pluck('id')->toArray();
         return in_array($proposal->creator_id, $teamMemberIds, true)
             || in_array($proposal->assigned_id, $teamMemberIds, true);
     }
@@ -299,6 +307,10 @@ class DocumentsController extends Controller
 
             if (!$this->canAccessDocument($document, $user)) {
                 abort(403, 'Não tem permissão para visualizar este documento.');
+            }
+
+            if ($this->fileIsUnreadable($document)) {
+                return $this->fileUnavailable(self::UNREADABLE_FILE_MESSAGE, 500);
             }
 
             // Sensitive documents (identity docs + client-submitted required
@@ -331,7 +343,7 @@ class DocumentsController extends Controller
                 ]);
             }
 
-            abort(404, 'Ficheiro não encontrado.');
+            return $this->fileMissing($document);
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             // Let genuine 403/404 responses through instead of masking them as 500.
             throw $e;
@@ -361,6 +373,10 @@ class DocumentsController extends Controller
                 abort(403, 'Não tem permissão para descarregar este documento.');
             }
 
+            if ($this->fileIsUnreadable($document)) {
+                return $this->fileUnavailable(self::UNREADABLE_FILE_MESSAGE, 500);
+            }
+
             // Sensitive documents are encrypted — decrypt and stream them as a
             // download.
             if ($document->encrypted && DocumentStorageService::diskFor($document->path)) {
@@ -378,7 +394,7 @@ class DocumentsController extends Controller
                 return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
             }
 
-            abort(404, 'Ficheiro não encontrado.');
+            return $this->fileMissing($document);
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             throw $e;
         } catch (\Exception $e) {
@@ -749,6 +765,7 @@ class DocumentsController extends Controller
     public function publicView($id)
     {
         $document = $this->findPubliclyServableDocument($id);
+        $this->abortIfUnreadable($document);
         // is_public is the authorization; the file itself sits on the private
         // disk (LF-100089) and is streamed from here, so an imóvel's public
         // brochure keeps working while its non-public siblings in the same
@@ -771,6 +788,7 @@ class DocumentsController extends Controller
     public function publicDownload($id)
     {
         $document = $this->findPubliclyServableDocument($id);
+        $this->abortIfUnreadable($document);
         $disk = DocumentStorageService::diskFor($document->path);
         if (!$disk) {
             abort(404, 'Ficheiro não encontrado.');
@@ -832,6 +850,134 @@ class DocumentsController extends Controller
             $name,
             str_replace('%', '', Str::ascii($name))
         );
+    }
+
+    /**
+     * The public routes have no screen to go back to: an unreadable file stays
+     * the logged 500 there.
+     */
+    private function abortIfUnreadable(Document $document): void
+    {
+        if ($this->fileIsUnreadable($document)) {
+            abort(500, self::UNREADABLE_FILE_MESSAGE);
+        }
+    }
+
+    /**
+     * A file the web user cannot read (typically written by root through
+     * artisan, or inside a root-owned 0700 folder where exists() says false)
+     * failed after this controller's try/catch: view as a logged 500, download
+     * and the public routes as a 200 dying mid-stream. A missing file is not
+     * this case (false); an existing-but-unreadable one is logged (ids and mode
+     * only, never the name) and true.
+     */
+    private function fileIsUnreadable(Document $document): bool
+    {
+        if (!$document->path) {
+            return false;
+        }
+
+        $disk = DocumentStorageService::diskFor($document->path);
+        if ($disk) {
+            $target = Storage::disk($disk)->path($document->path);
+        } else {
+            // exists() is false both for a missing file and for one behind a
+            // folder the web user cannot enter: only the second is our problem.
+            $target = dirname(Storage::disk(DocumentStorageService::DISK)->path($document->path));
+            if (!is_dir($target)) {
+                return false;
+            }
+        }
+
+        if ($this->isReadableFile($target)) {
+            return false;
+        }
+
+        Log::error('Document file exists but is not readable by the web user', [
+            'document_id' => $document->id,
+            'user_id' => Auth::id(),
+            'mode' => substr(sprintf('%o', @fileperms($target) ?: 0), -4),
+            'owner_uid' => @fileowner($target),
+            'process_uid' => function_exists('posix_geteuid') ? posix_geteuid() : null,
+        ]);
+
+        return true;
+    }
+
+    /**
+     * LF-100575: the row exists, the user may open it, but its file is gone.
+     * Logged by id (never the name or path) so the team learns which file to
+     * restore; the user gets a notice instead of a page that reads like a
+     * permissions problem. A row the RGPD withdrawal purged has no file on
+     * purpose: nothing to restore, so it is said and not logged.
+     */
+    private function fileMissing(Document $document)
+    {
+        if ($document->purged_at) {
+            return $this->fileUnavailable(self::PURGED_FILE_MESSAGE, 404);
+        }
+
+        Log::warning('Document file is missing', [
+            'document_id' => $document->id,
+            'user_id' => Auth::id(),
+        ]);
+
+        return $this->fileUnavailable(self::MISSING_FILE_MESSAGE, 404);
+    }
+
+    /**
+     * Answer a file that cannot be served where the user asked for it. A click
+     * on one of these plain links is a page navigation whose Referer is the
+     * screen holding the link: back there with the notice as a flash toast.
+     * With no Referer (a new tab opened with rel=noreferrer, a typed URL) there
+     * is no screen to go back to: the app's error page says it. A preview
+     * (iframe, image) would render a redirect, the whole app, inside the frame,
+     * and a browser that sends no Sec-Fetch-Dest may be such a preview: those
+     * get the sentence alone with the error status. The session's previous URL
+     * is deliberately not a fallback: it can be another document's preview or
+     * download.
+     */
+    private function fileUnavailable(string $message, int $status)
+    {
+        $request = request();
+        $isPage = $request->header('Sec-Fetch-Dest') === 'document';
+        $referer = $request->headers->get('referer');
+
+        if ($isPage && $referer
+            && $referer !== $request->fullUrl()
+            && parse_url($referer, PHP_URL_HOST) === $request->getHost()) {
+            return redirect()->to($referer)->with('error', $message);
+        }
+
+        if ($isPage) {
+            // No screen to go back to (new tab, typed URL): the app's own error
+            // page, with its way home.
+            return response()->view('errors.generic', [
+                'status' => $status,
+                'title' => 'Ficheiro indisponível',
+                'message' => $message,
+            ], $status);
+        }
+
+        return response(
+            '<!DOCTYPE html><html lang="pt-PT"><head><meta charset="utf-8">'
+                . '<meta name="viewport" content="width=device-width, initial-scale=1"></head>'
+                . '<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;'
+                . 'padding:1rem;box-sizing:border-box;font-family:system-ui,sans-serif;color:#525252;text-align:center">'
+                . '<p style="margin:0">' . e($message) . '</p></body></html>',
+            $status,
+            [
+                'Content-Type' => 'text/html; charset=UTF-8',
+                'X-Content-Type-Options' => 'nosniff',
+                'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
+            ]
+        );
+    }
+
+    /** Separado para os testes (como root, is_readable() é sempre verdadeiro). */
+    protected function isReadableFile(string $absolutePath): bool
+    {
+        return is_readable($absolutePath);
     }
 
     /**

@@ -108,6 +108,8 @@ return [
     'mida_meet' => [
         'worker_url' => EnvDefault::get('MIDA_MEET_WORKER_URL', ''),
         'worker_token' => EnvDefault::get('MIDA_MEET_WORKER_TOKEN', ''),
+        // Local pilot: expose callbacks only, while the platform UI stays private.
+        'callback_origin' => EnvDefault::get('MIDA_MEET_CALLBACK_ORIGIN', ''),
         'timeout' => (int) EnvDefault::get('MIDA_MEET_WORKER_TIMEOUT', 15),
         // O POST de criação: o worker responde 202 enquanto a Recall cria o bot
         // (até ~5 min) e a plataforma repete; corre fora do pedido do ecrã.
@@ -133,9 +135,39 @@ return [
     ],
 
     'mida' => [
+        'email_context_enabled' => EnvDefault::get('MIDA_EMAIL_CONTEXT_ENABLED', false),
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
+        // Approved 90-day quarantine window; normal conversation scope is pending.
+        // Keep the effective purge off until scope approval and the first dry-run.
+        'retention_days' => EnvDefault::get('MIDA_CONVERSATION_RETENTION_DAYS', 90),
+        'retention_purge_enabled' => EnvDefault::get('MIDA_RETENTION_PURGE_ENABLED', false),
+        // LF-100457: manual generation by existing ticket managers; never automatic sending.
+        'ticket_drafts_enabled' => EnvDefault::get('MIDA_TICKET_DRAFTS_ENABLED', false),
+
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
-        'provider' => EnvDefault::get('MIDA_PROVIDER', 'azure'),
+        // LF-100059 — fornecedor de IA por funcionalidade de TEXTO: `azure` (por
+        // omissão) ou `fireworks`. MIDA_PROVIDER é o nome antigo do do chat e
+        // continua a valer quando MIDA_AI_PROVIDER não está definida. A FINE, a
+        // OCR do CC e os embeddings ficam sempre no Azure (MidaProviderFactory).
+        'provider' => strtolower(trim((string) EnvDefault::get('MIDA_AI_PROVIDER', fn () => EnvDefault::get('MIDA_PROVIDER', 'azure')))),
+        // Resumos de email e rascunhos de tickets levam dados de clientes: só
+        // mudam com uma decisão explícita, nunca por arrasto do chat.
+        'email_summary_provider' => strtolower(trim((string) EnvDefault::get('MIDA_EMAIL_SUMMARY_PROVIDER', 'azure'))),
+        'ticket_drafts_provider' => strtolower(trim((string) EnvDefault::get('MIDA_TICKET_DRAFTS_PROVIDER', 'azure'))),
+        // Se o Fireworks falhar (429/5xx/sem ligação, depois das suas tentativas),
+        // repetir no Azure — só com isto a true e o Azure configurado.
+        'fallback_azure' => filter_var(EnvDefault::get('MIDA_AI_FALLBACK_AZURE', false), FILTER_VALIDATE_BOOLEAN),
+        'fireworks' => [
+            'api_key' => env('FIREWORKS_API_KEY'),
+            'base_url' => EnvDefault::get('FIREWORKS_BASE_URL', 'https://api.fireworks.ai/inference/v1'),
+            'model' => EnvDefault::get('FIREWORKS_MODEL', 'accounts/fireworks/models/deepseek-v4p1-flash'),
+            // Segundo modelo no Fireworks quando o primeiro falha (vazio = nenhum).
+            'fallback_model' => EnvDefault::get('FIREWORKS_FALLBACK_MODEL', ''),
+            // Os mesmos tempos do Azure: 60 s por pedido, 120 s em streaming, 10 s para ligar.
+            'timeout' => (int) EnvDefault::get('FIREWORKS_TIMEOUT', 60),
+            'stream_timeout' => (int) EnvDefault::get('FIREWORKS_STREAM_TIMEOUT', 120),
+            'connect_timeout' => (int) EnvDefault::get('FIREWORKS_CONNECT_TIMEOUT', 10),
+        ],
         // When on, Mida knows her own origin story (created by Francisco with
         // his daughter Luana's help) and tells it when asked where she came
         // from. Flag-gated so it can be turned on/off per environment.
@@ -170,15 +202,38 @@ return [
 
             // Voices offered in Definições Gerais, keyed by option id — two options can share the
             // same Azure voice with different prosody, which is the only expressive control the
-            // pt-PT voices accept.
+            // older pt-PT voices accept.
             //
-            // Only European Portuguese NATIVE voices are listed on purpose. The high-definition
-            // multilingual voices sound far more alive but speak Brazilian Portuguese, which is
-            // wrong for L&F. Microsoft's single new-generation pt-PT voice (Rui) is male, so there
-            // is no natural-sounding female pt-PT option today; these are the best available.
+            // Only FEMALE voices that speak European Portuguese are listed, on purpose. Listened
+            // to on 24/10/2026 (LF-100553), same sentence, swedencentral:
+            //  - en-US-Ava:DragonHDLatestNeural speaks pt-PT as a secondary locale and sounds
+            //    natural and Portuguese; the browser wraps the text in <lang xml:lang="pt-PT">
+            //    for any voice whose own locale is not pt-PT (useMidaAzureVoice.buildSsml).
+            //  - pt-PT-Harper:MAI-Voice-2.1-Flash (new-generation native voice, preview) sounds
+            //    good. Its HD sibling, pt-PT-Harper:MAI-Voice-2.1, comes out Brazilian: left out.
+            //  - de-DE-Seraphina:DragonHDLatestNeural does not sound native: left out.
+            //  - Rui and Grant are male: left out.
+            // The new voices are Azure "Preview" (no SLA, may change); the older Fernanda and
+            // Raquel options stay so the setting can fall back to a GA voice without a deploy.
+            // The first entry is the fallback when the setting is empty or names an option that
+            // no longer exists (MidaController::speechToken).
             'voices' => [
+                'ava' => [
+                    'label' => 'Ava — multilingue HD, português europeu (recomendada)',
+                    'voice' => 'en-US-Ava:DragonHDLatestNeural',
+                    'rate' => '0%',
+                    'pitch' => '0%',
+                    'styles' => [],
+                ],
+                'harper_flash' => [
+                    'label' => 'Harper — nova geração, nativa pt-PT (pré-visualização)',
+                    'voice' => 'pt-PT-Harper:MAI-Voice-2.1-Flash',
+                    'rate' => '0%',
+                    'pitch' => '0%',
+                    'styles' => [],
+                ],
                 'fernanda_warm' => [
-                    'label' => 'Fernanda — ritmo e tom ajustados (recomendada)',
+                    'label' => 'Fernanda — ritmo e tom ajustados',
                     'voice' => 'pt-PT-FernandaNeural',
                     'rate' => '-4%',
                     'pitch' => '+6%',
@@ -259,7 +314,7 @@ return [
                 'series_i' => [
                     'allowed_document_types' => [
                         'Lei', 'Decreto-Lei', 'Decreto Regulamentar', 'Portaria',
-                        'Resolução do Conselho de Ministros', 'Lei Orgânica',
+                        'Resolução do Conselho de Ministros', 'Lei Orgânica', 'Declaração de Retificação',
                     ],
                     // The RSS concatenates issuer and summary without a field
                     // separator. Only exact, known prefixes are extracted.
@@ -269,6 +324,11 @@ return [
                         'Finanças',
                     ],
                     'topics' => [
+                        'fiscal' => [
+                            'imposto municipal sobre as transmissões onerosas', 'cimt',
+                            'imposto municipal sobre transmissões', 'imt',
+                            'imposto do selo', 'orçamento do estado',
+                        ],
                         'insurance' => [
                             'atividade seguradora', 'empresas de seguros', 'contrato de seguro',
                             'contratos de seguro', 'distribuição de seguros', 'mediação de seguros',
@@ -379,6 +439,14 @@ return [
         // Hard ceilings on the agentic tool loop (mirrors TheCalendar guardrails).
         'max_tool_iterations' => (int) env('MIDA_MAX_TOOL_ITERATIONS', 6),
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
+        // LF-100363 — orçamento de tokens do HISTÓRICO enviado ao modelo em cada
+        // turno (estimado por caracteres, ver MidaChatService::withinBudget). Sem
+        // ele a conversa inteira ia sempre: com mensagens de 4000 caracteres e
+        // respostas de 2048 tokens, ~35 turnos passavam a janela de 128k do
+        // gpt-4o (o deployment de DEV) e todos os pedidos seguintes davam 400.
+        // 16000 deixa folga para o prompt de sistema + ferramentas (~9–12k
+        // medidos em DEV) dentro dos 30k TPM do deployment de DEV. Vazio → omisso.
+        'history_max_tokens' => max(1000, (int) EnvDefault::get('MIDA_HISTORY_MAX_TOKENS', 16000)),
     ],
 
     // LF-1468 — push para a app móvel (OneSignal, app «Grupo L&F App»). A app
@@ -481,6 +549,13 @@ return [
         'auto_reply_enabled' => env('BANK_EMAIL_AUTO_REPLY_ENABLED', false),
     ],
 
+    // All three gates require an explicit decision before sending CC images to Azure.
+    'citizen_card' => [
+        'enabled' => EnvDefault::get('CC_EXTRACTION_ENABLED', false),
+        'legal_approved' => EnvDefault::get('CC_EXTRACTION_LEGAL_APPROVED', false),
+        'provider_approved' => EnvDefault::get('CC_EXTRACTION_PROVIDER_APPROVED', false),
+    ],
+
     // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the
     // Mida Azure OpenAI deployment for extraction — no separate AI stack. Inert
     // until FINE_EXTRACTION_ENABLED is on AND Mida's Azure endpoint/key are set.
@@ -521,22 +596,55 @@ return [
         // when the var is unset, which expands to "" — still falls back to the
         // binary on PATH instead of trying to run an empty command.
         'pdftotext_bin' => trim((string) env('FINE_PDFTOTEXT_BIN')) ?: 'pdftotext',
-        // Max characters of extracted FINE text sent to the model. Real bank
-        // FINEs run 18–29 pages / ~50k–125k chars (the offer table, seguros and
-        // reembolso antecipado sit deep, past page 10), so the whole document
-        // must reach the model — the previous 24k cap dropped the tail sections.
-        // 200k chars is ~50k tokens worst case, well inside gpt-4o's 128k window
-        // (~$0.06–0.12/call); the cap only guards against pathological uploads.
-        'max_chars' => (int) env('FINE_MAX_CHARS', 200000),
+        // LF-1524 — o texto da FINE lê-se TODO. Real bank FINEs run 18–29 pages /
+        // ~50k–125k chars and go in ONE request, as always. A longer text (87
+        // pages, processo 5054) is split on page boundaries into parts of at
+        // most FINE_CHUNK_MAX_CHARS, read one after the other and merged
+        // (FineExtractionService::extractText). Medido: 200k caracteres de uma
+        // FINE real ≈ 42k tokens (prod, 26/10); texto denso com quadros ≈ 72k
+        // (o antigo «≈ 50k tokens» estava errado). 150k ≈ 32k tokens reais: uma
+        // parte + o prompt + a resposta cabem na quota por minuto (prod 150k,
+        // dev 50k). `?:`/is_numeric pela mesma razão dos outros (env vazia).
+        'chunk_max_chars' => is_numeric(env('FINE_CHUNK_MAX_CHARS')) ? max(1000, (int) env('FINE_CHUNK_MAX_CHARS')) : 150000,
+        // Limite de SEGURANÇA do texto todo (antes era o corte de cada FINE, aos
+        // 200k). O que passar dele não se lê e o ecrã de revisão diz «Só foram
+        // lidas as páginas 1–N de M». 0 = sem limite.
+        'max_chars' => is_numeric(env('FINE_MAX_CHARS')) ? max(0, (int) env('FINE_MAX_CHARS')) : 1500000,
+        // Num texto que não cabe num pedido, as páginas que são SÓ quadro de
+        // amortização (plano financeiro) não vão ao modelo (FineTextChunker).
+        'skip_repayment_tables' => filter_var(EnvDefault::get('FINE_SKIP_REPAYMENT_TABLES', true), FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true,
+        // Tempo máximo de UMA análise (texto, OCR e imagens, todas as partes).
+        // Não há fila de trabalhos em produção (QUEUE_CONNECTION=sync, LF-100160):
+        // a análise corre no pedido web, e o Apache dá 300 s. Uma parte nova só
+        // começa se couber (FINE_PART_MIN_SECONDS, ou a parte mais lenta até ali);
+        // senão a análise acaba com o que leu e diz que páginas faltam. 0 = sem prazo.
+        'total_budget_seconds' => max(0, (int) EnvDefault::get('FINE_TOTAL_BUDGET_SECONDS', 240)),
+        'part_min_seconds' => max(0, (int) EnvDefault::get('FINE_PART_MIN_SECONDS', 30)),
+        // A FATIA da quota por minuto do deployment que as FINEs podem usar,
+        // partilhada entre análises ao mesmo tempo (cache). Prod: o
+        // `thecalendar-openai` tem 150k e é partilhado com o TheCalendar, por isso
+        // 100k por omissão (revisão #762); dev (`lf-fines-openai`, 50k): 40000.
+        // As partes esperam pela janela em vez de baterem num 429; 0 = só o
+        // tratamento do 429 no provider (Retry-After / x-ratelimit-reset-*).
+        'tokens_per_minute' => max(0, (int) EnvDefault::get('FINE_TOKENS_PER_MINUTE', 100000)),
+        // Estimativa de caracteres por token antes da primeira resposta (depois
+        // usa-se o rácio real): 3 é prudente (texto real 4,8; quadros 2,8).
+        'chars_per_token' => max(0.5, (float) EnvDefault::get('FINE_CHARS_PER_TOKEN', 3)),
+        // LF-1524 — tamanho máximo do PDF carregado, em MB (era 20 fixo; uma FINE
+        // de 87 páginas digitalizada a 150 dpi tem ~30 MB). O PHP aceita 2 GB e o
+        // Apache 2,2 GB (Dockerfile), por isso só este limite conta.
+        'max_upload_mb' => max(1, (int) EnvDefault::get('FINE_MAX_UPLOAD_MB', 40)),
         // LF-100447 — quando o texto do PDF não se lê (vazio, digitalizado, ou
         // fontes Type 3 sem ToUnicode que dão letras trocadas), as páginas vão
         // ao modelo como imagens. pdftoppm é do mesmo poppler-utils que o
         // pdftotext; `?:` pela mesma razão do pdftotext_bin.
         'pdftoppm_bin' => trim((string) env('FINE_PDFTOPPM_BIN')) ?: 'pdftoppm',
-        // Páginas enviadas no máximo (as FINEs reais têm 18–29). Cada página A4
-        // a 1024 px ≈ 765 tokens de entrada: 30 páginas ≈ 23k tokens, que contam
-        // para a quota por minuto do deployment como o texto conta.
-        'vision_max_pages' => is_numeric(env('FINE_VISION_MAX_PAGES')) ? max(1, (int) env('FINE_VISION_MAX_PAGES')) : 30,
+        // LF-1524 — limite de SEGURANÇA das páginas lidas por OCR ou como imagem
+        // (era 30 e as páginas 31+ perdiam-se com uma linha no log). As páginas
+        // leem-se todas, em lotes/partes, até ao prazo da análise; o que ficar
+        // por ler aparece no ecrã de revisão. Cada página A4 a 1024 px ≈ 765
+        // tokens de entrada (o Azure reserva ~1250).
+        'vision_max_pages' => is_numeric(env('FINE_VISION_MAX_PAGES')) ? max(1, (int) env('FINE_VISION_MAX_PAGES')) : 200,
         // Lado maior de cada página, em píxeis (ver FineExtractionService::pdfToImages).
         'vision_scale_to' => is_numeric(env('FINE_VISION_SCALE_TO')) ? max(256, (int) env('FINE_VISION_SCALE_TO')) : 1024,
         // Tokens de entrada que UM pedido de imagens pode pedir (páginas + prompt +
@@ -576,9 +684,15 @@ return [
         // OCRs ao mesmo tempo no servidor, entre pedidos. Sem lugar livre em 10 s,
         // lêem-se as páginas como imagens.
         'ocr_max_runs' => max(1, (int) EnvDefault::get('FINE_OCR_MAX_RUNS', 2)),
-        // Orçamento de tempo de TODO o OCR; passado, lê-se como imagens. Fica bem
-        // abaixo dos 300 s do pedido web: o modelo ainda demora a seguir.
+        // Orçamento de tempo de cada LOTE de OCR (FINE_OCR_BATCH_PAGES páginas, 30:
+        // uma FINE normal é um lote só, como antes); passado no primeiro, lê-se
+        // como imagens. LF-1524 — os lotes seguintes correm até
+        // FINE_OCR_TOTAL_BUDGET_SECONDS desde o início da análise (o modelo
+        // ainda tem de ler o texto); um que falhe ou não caiba pára o OCR e o
+        // ecrã de revisão diz que páginas faltam.
         'ocr_budget_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_BUDGET_SECONDS', 60)),
+        'ocr_batch_pages' => max(1, (int) EnvDefault::get('FINE_OCR_BATCH_PAGES', 30)),
+        'ocr_total_budget_seconds' => max(1, (int) EnvDefault::get('FINE_OCR_TOTAL_BUDGET_SECONDS', 150)),
         // Segundos a esperar por um lugar de OCR (ver ocr_max_runs) antes de desistir.
         'ocr_slot_wait_seconds' => max(0, (int) EnvDefault::get('FINE_OCR_SLOT_WAIT_SECONDS', 10)),
         // Tempo máximo de UM passo (render ou OCR de uma página); o orçamento acima
@@ -589,10 +703,25 @@ return [
         // de um OCR que falhou ou de um texto de OCR sem FINE: ela leva 2–4 min e
         // o pedido web tem 300 s. Mais vale a mensagem que diz o que fazer.
         'vision_after_ocr_seconds' => max(0, (int) EnvDefault::get('FINE_VISION_AFTER_OCR_SECONDS', 90)),
-        // Diretório do OCR (páginas de clientes, 0700); vazio = o /tmp do sistema.
-        'ocr_tmp_dir' => trim((string) EnvDefault::get('FINE_OCR_TMP_DIR')),
+        // Diretório do OCR/FINE/CC (páginas de clientes, 0700). Por omissão no
+        // volume storage, partilhado pelos contentores app (onde o OCR corre) e
+        // scheduler (onde o fine:sweep-ocr-temp varre o que um crash deixou);
+        // o /tmp de cada contentor não se vê do outro (#691 F5).
+        'ocr_tmp_dir' => trim((string) EnvDefault::get('FINE_OCR_TMP_DIR', fn () => storage_path('app/ocr-tmp'))),
         // `nice` dos processos de OCR (0 = sem nice).
         'ocr_nice' => max(0, min(19, (int) EnvDefault::get('FINE_OCR_NICE', 10))),
+    ],
+
+    // LF-100261 — avisos no Discord quando a API da Real Vida cai e quando
+    // volta. Vazio = desligado (dev e stagings não enviam nada).
+    'rvs_alerts' => [
+        'discord_webhook' => (string) EnvDefault::get('DISCORD_ALERTS_WEBHOOK', ''),
+        // Histerese: «em baixo» só com N falhas na janela; «recuperada» só com
+        // N sucessos seguidos ou X segundos sem falhas desde a última.
+        'down_failures' => max(1, (int) EnvDefault::get('RVS_ALERT_DOWN_FAILURES', 2)),
+        'down_window_seconds' => max(1, (int) EnvDefault::get('RVS_ALERT_DOWN_WINDOW_SECONDS', 300)),
+        'recover_successes' => max(1, (int) EnvDefault::get('RVS_ALERT_RECOVER_SUCCESSES', 3)),
+        'recover_quiet_seconds' => max(1, (int) EnvDefault::get('RVS_ALERT_RECOVER_QUIET_SECONDS', 600)),
     ],
 
 ];

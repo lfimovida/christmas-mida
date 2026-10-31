@@ -29,6 +29,7 @@ use App\Services\Insurance\RealVidaCredentials;
 use App\Services\Insurance\ProductLimits;
 use App\Services\LeadCaptureService;
 use App\Services\MockModeService;
+use App\Services\Rvs\RvsOutageAlerter;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 
@@ -384,7 +385,11 @@ class SimulateController extends Controller
             $detail .= ': ' . Str::limit($body, 300);
         }
 
-        return new InsurerUnavailableException("{$api} API indisponível ({$detail})", $status, $previous);
+        $exception = new InsurerUnavailableException("{$api} API indisponível ({$detail})", $status, $previous);
+        // LF-100261: aviso no Discord (uma vez por queda; nunca parte a simulação).
+        RvsOutageAlerter::failure($api, $status, $previous ?? $exception);
+
+        return $exception;
     }
 
     /**
@@ -823,6 +828,8 @@ class SimulateController extends Controller
                     throw new \Exception('Token not found in authentication response');
                 }
 
+                RvsOutageAlerter::success('Authentication');
+
                 return $token;
             }
 
@@ -1028,6 +1035,7 @@ class SimulateController extends Controller
             if ($response->successful()) {
                 $data = $response->json();
                 Log::info("VP API Response", $this->apiResponseLogContext($response, $data));
+                RvsOutageAlerter::success('VP');
                 return $data;
             }
 
@@ -1120,6 +1128,7 @@ class SimulateController extends Controller
             if ($response->successful()) {
                 $data = $response->json();
                 Log::info("Health API Response", $this->apiResponseLogContext($response, $data));
+                RvsOutageAlerter::success('Health');
                 return $data;
             }
 
@@ -1251,6 +1260,7 @@ class SimulateController extends Controller
             if ($response->successful()) {
                 $data = $response->json();
                 Log::info("Personal Accidents API Response", $this->apiResponseLogContext($response, $data));
+                RvsOutageAlerter::success('Personal Accidents');
                 return $data;
             }
 
@@ -1328,6 +1338,8 @@ class SimulateController extends Controller
         if (isset($result['error']) && ! isset($result['sucesso'])) {
             throw new \RuntimeException('VH API answer could not be parsed: ' . $result['error']);
         }
+
+        RvsOutageAlerter::success('VH');
 
         return $result;
     }
@@ -2049,7 +2061,16 @@ class SimulateController extends Controller
 
             return $simulation;
         } catch (\Exception $e) {
-            Log::error("Error saving simulation: " . $e->getMessage());
+            // LF-100153 — a QueryException message carries the SQL with the
+            // bindings inside: the email, the phone and the whole form_data
+            // (NIF, date of birth, health answers). The exception goes in the
+            // context and RedactClientData (on every channel) writes its
+            // class, SQLSTATE and SQL with `?`, without the values.
+            Log::error('Error saving simulation', [
+                'simulation_type' => $simulationType,
+                'is_public' => (bool) $isPublic,
+                'exception' => $e,
+            ]);
             // Don't throw - simulation should still work even if saving fails
             return null;
         }

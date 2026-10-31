@@ -395,7 +395,7 @@ class FundingDocumentRequestService
                     'documents_count'         => $summary['filled'],
                     'documents_total'         => $summary['total'],
                     'is_resubmission'         => $isResubmission,
-                    'proposal_detail_url'     => url("/processos/detalhe/{$proposal->id}"),
+                    'proposal_detail_url'     => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ],
                 $proposal,
                 null,
@@ -603,10 +603,15 @@ class FundingDocumentRequestService
      *
      * Returns null when the action is not on offer at all: the documentation is
      * already submitted or approved, the process is outside "Documentos
-     * requisitados", or a required document is still missing — the normal
-     * request/reminder flow applies. Otherwise returns ['blocker' => ?string]:
-     * null means the action can run; a string is the reason it cannot yet,
-     * worded for the credit manager.
+     * requisitados", or the financing type asks for no documents. Otherwise
+     * returns ['blocker' => ?string]: null means the action can run; a string
+     * is the reason it cannot yet, worded for the credit manager. When the
+     * reason is missing documents, 'missing' lists them grouped by holder and
+     * 'multi_holder' says whether the groups need their holder headings.
+     *
+     * LF-1516 — a missing required document is a blocker, not "not on offer":
+     * hiding the button there left a credit manager who had filed everything
+     * she had with no way to tell what was in the way.
      *
      * The blockers keep the one rule the shortcut must not break: nothing the
      * CLIENT sent is approved without having been seen. Uploads still waiting
@@ -622,9 +627,30 @@ class FundingDocumentRequestService
             return null;
         }
 
-        $slots = $proposal->fundingDocumentSlotSummary(true);
-        if ($slots['total'] === 0 || $slots['filled'] < $slots['total']) {
+        if ($proposal->fundingDocumentSlotSummary(true)['total'] === 0) {
             return null;
+        }
+
+        if ($proposal->documentsBlockedByPendingRgpd()) {
+            return ['blocker' => 'Falta a assinatura do RGPD de ' . implode(', ', $proposal->pendingRgpdHolderNames()) . '.'];
+        }
+
+        // LF-1516 — slots with no file at all, the client's uploads still
+        // waiting for his "Submeter" included: those are not asked for again
+        // here, the next check covers them. The list travels with the blocker,
+        // grouped by holder, because the panel hides empty categories before
+        // the client submits — the note is the only place that names them.
+        $missing = $proposal->fundingMissingDocumentSlots(false);
+        if ($missing !== []) {
+            return [
+                'blocker' => count($missing) === 1
+                    ? 'Falta 1 documento obrigatório para avançar.'
+                    : 'Faltam ' . count($missing) . ' documentos obrigatórios para avançar.',
+                'missing' => self::missingDocumentsByHolder($proposal, $missing),
+                // Whose documents they are has to show on any process with more
+                // than one holder, even when only one of them still owes some.
+                'multi_holder' => $proposal->proposalDetails->accountHolders()->count() > 1,
+            ];
         }
 
         return ['blocker' => self::staffAdvanceBlocker($proposal)];
@@ -632,13 +658,6 @@ class FundingDocumentRequestService
 
     private static function staffAdvanceBlocker(Proposal $proposal): ?string
     {
-        if ($proposal->documentsBlockedByPendingRgpd()) {
-            return 'Falta a assinatura do RGPD de ' . implode(', ', $proposal->pendingRgpdHolderNames()) . '.';
-        }
-        if (!$proposal->ccRequirementMet()) {
-            return 'Falta a frente ou o verso do Cartão de Cidadão de um titular.';
-        }
-
         // Client uploads not yet published: they only reach the team when he
         // presses "Submeter documentos" (submitForReview).
         $unsubmitted = Document::where('proposal_id', $proposal->id)
@@ -653,11 +672,46 @@ class FundingDocumentRequestService
                 : "O cliente tem {$unsubmitted} documentos carregados no link por submeter — pede-lhe para carregar em «Submeter documentos».";
         }
 
+        if (!$proposal->ccRequirementMet()) {
+            return 'Falta a frente ou o verso do Cartão de Cidadão de um titular.';
+        }
+
         if (self::clientDocumentsStillOpen($proposal)->isNotEmpty()) {
             return 'Há documentos enviados pelo cliente que foram devolvidos ou ficaram por validar — o cliente tem de voltar a submeter.';
         }
 
         return null;
+    }
+
+    /**
+     * LF-1516 — the missing slots grouped the way the credit manager files
+     * them: one group per holder, in the panel's order and with its label
+     * («1º Titular», «Sócio-gerente 2»), then the documents shared by the
+     * process (holder null). Titles without the holder suffix — the group
+     * already says whose they are.
+     *
+     * @return list<array{holder: ?string, name: ?string, documents: list<string>}>
+     */
+    private static function missingDocumentsByHolder(Proposal $proposal, array $missing): array
+    {
+        $proposal->loadProposalDetails();
+        $labels = \App\Support\HolderLabel::map($proposal->proposalDetails, 'title');
+
+        $groups = [];
+        foreach (array_keys($labels) as $holderId) {
+            $groups[$holderId] = ['holder' => $labels[$holderId], 'name' => null, 'documents' => []];
+        }
+        $groups['shared'] = ['holder' => null, 'name' => null, 'documents' => []];
+
+        foreach ($missing as $slot) {
+            $key = $slot['account_holder_id'] && isset($groups[$slot['account_holder_id']])
+                ? $slot['account_holder_id']
+                : 'shared';
+            $groups[$key]['name'] ??= $slot['holder_name'] ? trim((string) $slot['holder_name']) : null;
+            $groups[$key]['documents'][] = $slot['title'];
+        }
+
+        return array_values(array_filter($groups, fn ($group) => $group['documents'] !== []));
     }
 
     /**
@@ -743,7 +797,7 @@ class FundingDocumentRequestService
             $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
             $state = $locked ? self::staffAdvanceState($locked) : null;
             if ($state === null) {
-                return 'A documentação já não está à espera do cliente, ou falta algum documento obrigatório.';
+                return 'Esta ação só está disponível com o processo em «Documentos requisitados», antes de o cliente submeter.';
             }
             if ($state['blocker'] !== null) {
                 return $state['blocker'];
@@ -968,7 +1022,7 @@ class FundingDocumentRequestService
             EmailNotificationService::send(
                 'funding_documents_rejected_consultant',
                 $sharedPayload + [
-                    'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                    'proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}"),
                 ],
                 $proposal
             );

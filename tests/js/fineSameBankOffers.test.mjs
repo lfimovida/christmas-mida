@@ -181,7 +181,8 @@ test('o nome do novo cenário pode ser apagado: a sugestão só entra ao escolhe
 test('submete ANTES de mexer no mapa: um 409 não deixa valores na coluna errada', () => {
     const fn = detail.slice(detail.indexOf('const applyFineReview = async () => {'));
     const submitAt = fn.indexOf("route('process.fines.submit-analysed'");
-    const writeAt = fn.indexOf('clone[f.bucket][f.col][col] = f.proposed;');
+    // LF-1163: the FINE's values reach the map through simFineApplyCell.
+    const writeAt = fn.indexOf('simFineApplyCell(clone, f.bucket, f.col, col, f.proposed);');
     assert.ok(submitAt > 0 && writeAt > 0);
     assert.ok(submitAt < writeAt, 'o envio tem de vir antes da escrita no mapa');
     // O 409 reabre a escolha e sai sem aplicar.

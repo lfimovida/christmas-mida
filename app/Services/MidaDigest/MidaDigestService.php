@@ -243,7 +243,7 @@ class MidaDigestService
             if (! $user->hasRole('Trainee')) {
                 return null; // no calendar route they can open
             }
-            $classIds = $trainee->enrollments()->pluck('class_id')->all();
+            $classIds = $trainee->activeEnrollments()->pluck('class_id')->all();
             $query->where(fn ($q) => $q->where('trainee_id', $trainee->id)->orWhereIn('class_id', $classIds));
             $url = route('academy.trainee.schedule');
         } else {
@@ -314,7 +314,8 @@ class MidaDigestService
                 ->orWhere('assigned_id', $user->id));
         }
 
-        $teamIds = $user->getTeamMembers()->pluck('id')->toArray();
+        // LF-100264: o resumo só lê — a equipa de ver.
+        $teamIds = $user->getTeamViewScope()->pluck('id')->toArray();
         $teamIds[] = $user->id;
 
         return $base->where(fn ($q) => $q

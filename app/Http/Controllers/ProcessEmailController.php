@@ -20,6 +20,7 @@ use App\Services\ProcessEmail\MailboxException;
 use App\Services\ProcessEmail\ProcessEmailSender;
 use App\Services\ProcessEmail\ProcessEmailSummarizer;
 use App\Services\ProcessEmail\SmtpMailerFactory;
+use App\Support\EmailSummaryFidelity;
 use App\Support\ProcessEmailAccess;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -332,7 +333,7 @@ class ProcessEmailController extends Controller
         [$all, $parties] = self::withParties($proposal, $all);
 
         $summaries = ProcessEmailSummary::where('proposal_id', $proposal->id)->get()->mapWithKeys(fn ($s) => [
-            $s->day->toDateString() => [
+            $s->day->toDateString() => EmailSummaryFidelity::METADATA + [
                 'text'  => $s->summary,
                 'stale' => self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString())),
             ],
@@ -366,6 +367,7 @@ class ProcessEmailController extends Controller
         $withdrawn = $proposal->stage === 'Recusado RGPD';
 
         return [
+            'ai_enabled'           => ProcessEmailSummarizer::enabled() && ! $withdrawn,
             'unread'               => self::unreadCount($user),
             'mailbox'              => self::mailboxPayload($user),
             'send'                 => self::sendState($user, $proposal),
@@ -438,7 +440,7 @@ class ProcessEmailController extends Controller
             throw ValidationException::withMessages(['summary' => $e->getMessage()]);
         }
 
-        return response()->json(['day' => $data['day'], 'text' => $summary->summary, 'stale' => false]);
+        return response()->json(EmailSummaryFidelity::METADATA + ['day' => $data['day'], 'text' => $summary->summary, 'stale' => false]);
     }
 
     // ------------------------------------------------------------------

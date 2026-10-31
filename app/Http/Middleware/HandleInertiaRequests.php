@@ -87,6 +87,8 @@ class HandleInertiaRequests extends Middleware
                 // (as três rotas têm o mesmo middleware; os três cartões leem esta).
                 'housingManagement' => \App\Support\HousingManagementAccess::allows($user),
                 'processes' => \App\Support\ProcessManagementAccess::allows($user),
+                // LF-100195 — o cartão «Organograma»: a mesma guarda do controlador.
+                'organograma' => \App\Support\OrganogramaAccess::allows($user),
                 // LF-1166 — Processos de Imobiliário (the route's own guard).
                 'realEstateProcesses' => \App\Http\Controllers\RealEstateProcessController::canOpen($user),
                 'commissionsFinancial' => \App\Http\Controllers\ComissoesController::canOpenFinancial($user),

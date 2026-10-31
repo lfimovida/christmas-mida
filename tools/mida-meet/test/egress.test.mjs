@@ -33,12 +33,21 @@ test('callback and media allowlists fail closed and do not constrain join URLs',
         assert.ok(h.lib.app.callbackUrlProblem('https://platform.synthetic.test.evil.test/api'));
         assert.equal(destinationAllowed('https://media.synthetic.test:444/media'), false);
         assert.equal(await mediaUrlResolvedAllowed('https://media.synthetic.test/media?signature=synthetic'), true);
+        for (const value of ['https://media.synthetic.test.evil.test/media', 'https://sub.media.synthetic.test/media',
+            'https://platform.synthetic.test/media', 'https://user:password@media.synthetic.test/media',
+            'http://media.synthetic.test/media', 'https://media.synthetic.test:444/media']) {
+            assert.equal(await mediaUrlResolvedAllowed(value), false, value);
+        }
+        assert.equal(await mediaUrlResolvedAllowed('https://media.synthetic.test/media#fragment'), false);
+        assert.equal(destinationAllowed('https://media.synthetic.test/media#fragment'), false);
         assert.equal(destinationAllowed('http://127.0.0.1:9'), false);
     } finally { [cfg.callbackOrigins, cfg.mediaHosts, cfg.allowHttp] = before; }
 });
 
 test('HTTPS socket lookup reuses the checked addresses and preserves TLS hostname', async () => {
     const before = cfg.mediaHosts; cfg.mediaHosts = ['media.synthetic.test'];
+    const previousTls = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
     let lookups = 0, connects = 0;
     try {
         const response = await pinnedFetch('https://media.synthetic.test/recording?signature=synthetic', {}, {
@@ -48,7 +57,7 @@ test('HTTPS socket lookup reuses the checked addresses and preserves TLS hostnam
                 assert.equal(options.hostname, 'media.synthetic.test');
                 assert.equal(options.servername, 'media.synthetic.test');
                 assert.equal(options.agent, false);
-                assert.equal(options.rejectUnauthorized, undefined);
+                assert.equal(options.rejectUnauthorized, true);
                 options.lookup('media.synthetic.test', { all: true }, (err, rows) => {
                     assert.equal(err, null); assert.deepEqual(rows, [{ address: '8.8.8.8', family: 4 }]);
                 });
@@ -62,7 +71,11 @@ test('HTTPS socket lookup reuses the checked addresses and preserves TLS hostnam
         });
         assert.equal(await response.text(), 'synthetic');
         assert.equal(lookups, 1); assert.equal(connects, 1);
-    } finally { cfg.mediaHosts = before; }
+    } finally {
+        cfg.mediaHosts = before;
+        if (previousTls === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+        else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previousTls;
+    }
 });
 
 test('abort during DNS and a forbidden answer cannot start an external socket', async () => {
