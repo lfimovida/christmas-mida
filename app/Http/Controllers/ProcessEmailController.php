@@ -332,12 +332,7 @@ class ProcessEmailController extends Controller
         $all = $items->concat($platform)->concat($notes)->sortBy('sort_at')->values();
         [$all, $parties] = self::withParties($proposal, $all);
 
-        $summaries = ProcessEmailSummary::where('proposal_id', $proposal->id)->get()->mapWithKeys(fn ($s) => [
-            $s->day->toDateString() => EmailSummaryFidelity::METADATA + [
-                'text'  => $s->summary,
-                'stale' => self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString())),
-            ],
-        ]);
+        $summaries = self::daySummaries($proposal);
 
         return response()->json([
             // The envelope count after this read, for the header (LF-100372).
@@ -357,6 +352,21 @@ class ProcessEmailController extends Controller
     }
 
     /**
+     * Os resumos por dia da MIDA (LF-100393), por dia (Y-m-d), cada um com o
+     * aviso de fidelidade e se ficou desatualizado. O fio antigo e a timeline
+     * (LF-100578) mostram os mesmos.
+     */
+    private static function daySummaries(Proposal $proposal)
+    {
+        return ProcessEmailSummary::where('proposal_id', $proposal->id)->get()->mapWithKeys(fn ($s) => [
+            $s->day->toDateString() => EmailSummaryFidelity::METADATA + [
+                'text'  => $s->summary,
+                'stale' => self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString())),
+            ],
+        ]);
+    }
+
+    /**
      * O que o compositor de email precisa (caixa, estado de envio, destinatários
      * sugeridos, categorias para «Guardar como documento»): o mesmo que o fio
      * devolve, sem os emails. Usado pela timeline do processo (LF-100452).
@@ -368,6 +378,9 @@ class ProcessEmailController extends Controller
 
         return [
             'ai_enabled'           => ProcessEmailSummarizer::enabled() && ! $withdrawn,
+            // LF-100578: o resumo do dia também na timeline, que só tem este contexto.
+            'ai_notice'            => self::AI_NOTICE,
+            'summaries'            => self::daySummaries($proposal),
             'unread'               => self::unreadCount($user),
             'mailbox'              => self::mailboxPayload($user),
             'send'                 => self::sendState($user, $proposal),
