@@ -11,6 +11,9 @@
 //   PORTAL_STREAM_ALLOWED_HOSTS  egress allowlist override (comma-separated, see lib/stream/egress.mjs)
 //   PORTAL_STREAM_EGRESS_URL     docker launcher: the egress proxy the session containers use
 //   PORTAL_STREAM_IMAGE, PORTAL_STREAM_NETWORK, PORTAL_STREAM_MEMORY  docker launcher
+//   PORTAL_STREAM_MAX_SECONDS    docker launcher: hard lifetime of a session container (default 1500)
+//   PORTAL_STREAM_INSTANCE       docker launcher: instance label (default: hostname; must differ between
+//                                the old and the new container of a rolling deploy)
 //   CHROME_BIN                   local launcher
 //
 // Do not point this at the real portals from a machine where the AT/SS
@@ -43,15 +46,17 @@ let launcher;
 // MED-3: whatever a previous run of this service left behind goes first
 const reaped = reapOrphans();
 log('startup_reap', { count: reaped.killed + reaped.removed });
+const maxSeconds = Number(env.PORTAL_STREAM_MAX_SECONDS || 1500);
 if ((env.PORTAL_STREAM_LAUNCHER || 'local') === 'docker') {
-    log('startup_reap', { count: await reapOrphanContainers() });
+    // only this instance's leftovers and containers past their lifetime: a rolling deploy keeps the old instance's live sessions
+    log('startup_reap', { count: await reapOrphanContainers({ maxSeconds }) });
     launcher = new DockerLauncher({
         image: env.PORTAL_STREAM_IMAGE,
         network: env.PORTAL_STREAM_NETWORK,
         proxyUrl: env.PORTAL_STREAM_EGRESS_URL,
         memory: env.PORTAL_STREAM_MEMORY || '768m',
         // hard lifetime of a session container (the session itself ends far sooner)
-        maxSeconds: Number(env.PORTAL_STREAM_MAX_SECONDS || 1500),
+        maxSeconds,
     });
 } else {
     egress = await startEgressProxy({ allow, log });

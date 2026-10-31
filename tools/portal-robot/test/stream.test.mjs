@@ -105,17 +105,26 @@ const alive = (pid) => {
     }
 };
 
-async function startFakeLaravel() {
+/**
+ * delay: {kind: ms} holds that callback's answer; failFirst: {kind: n} answers
+ * the first n of that kind with 503 (the service must retry).
+ */
+async function startFakeLaravel({ delay = {}, failFirst = {} } = {}) {
     const calls = [];
+    const seen = {};
     const server = http.createServer((req, res) => {
         let body = '';
         req.on('data', (c) => (body += c));
-        req.on('end', () => {
+        req.on('end', async () => {
             const u = new URL(req.url, 'http://x');
             const m = /^\/internal\/portal-robot\/sessions\/([^/]+)\/([a-z]+)$/.exec(u.pathname);
             const ok = verifyRequest(SECRET, req.headers[SIGNATURE_HEADER], req.method, u.pathname, body);
-            calls.push({ sid: m && m[1], kind: m && m[2], signed: ok, raw: body, body: JSON.parse(body || '{}') });
-            res.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' }).end('{}');
+            const kind = m && m[2];
+            seen[kind] = (seen[kind] || 0) + 1;
+            const status = !ok ? 401 : seen[kind] <= (failFirst[kind] || 0) ? 503 : 200;
+            calls.push({ sid: m && m[1], kind, signed: ok, status, raw: body, body: JSON.parse(body || '{}') });
+            if (delay[kind]) await new Promise((r) => setTimeout(r, delay[kind]));
+            res.writeHead(status, { 'content-type': 'application/json' }).end('{}');
         });
     });
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -165,9 +174,9 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         for (const pid of launched) if (pid && alive(pid)) process.kill(pid, 'SIGKILL');
     });
 
-    async function create(body, { sign = true } = {}) {
+    async function create(body, { sign = true, base = stream.url } = {}) {
         const raw = JSON.stringify({ nif_hmac: HOLDER_HMAC, ...body });
-        const r = await fetch(`${stream.url}/sessions`, {
+        const r = await fetch(`${base}/sessions`, {
             method: 'POST',
             headers: { 'content-type': 'application/json', ...(sign ? { [SIGNATURE_HEADER]: signRequest(SECRET, 'POST', '/sessions', raw) } : {}) },
             body: raw,
@@ -176,8 +185,8 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
     }
 
     /** A client page: connects, says hello, collects phases and frames. */
-    function client(ticket, { origin = ORIGIN } = {}) {
-        const ws = new WebSocket(`${stream.url.replace('http', 'ws')}/ws`, { origin });
+    function client(ticket, { origin = ORIGIN, base = stream.url } = {}) {
+        const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, { origin });
         const phases = [];
         let frames = 0;
         let firstFrame = null;
@@ -446,6 +455,60 @@ describe('streamed login against the mock portal', { skip: findChrome() ? false 
         const raw = JSON.stringify({ sid: newSid(), portal: 'at', docs: ['at_irs'] });
         const r = await fetch(`${stream.url}/sessions`, { method: 'POST', headers: { [SIGNATURE_HEADER]: signRequest(SECRET, 'POST', '/sessions', raw) }, body: raw });
         assert.equal(r.status, 400);
+    });
+
+    /** A second stream server against its own fake Laravel (same mock portal and egress). */
+    async function sideServer(laravelOpts, extra) {
+        const lv = await startFakeLaravel(laravelOpts);
+        const srv = await startStreamServer({
+            secret: SECRET,
+            callbackBase: lv.url,
+            launcher: { launch: async (sid) => { const h = await new LocalChromeLauncher({ proxyUrl: egress.url }).launch(sid); launched.push(h.pid, h.chromePid); return h; } },
+            hosts: mock.hosts,
+            allowedOrigins: [ORIGIN],
+            log: () => {},
+            robotTimeouts: ROBOT_TIMEOUTS,
+            ...extra,
+        });
+        return { lv, srv, close: async () => { await srv.close(); await lv.close(); } };
+    }
+
+    test('LOW-4: a slow result delivery is not cut short by the collect timer', async () => {
+        // the robot finishes well inside the 6 s collect window; Laravel then takes 7 s to answer the result
+        const side = await sideServer({ delay: { result: 7_000 } }, { timeouts: { ...FAST, collect: 6_000 } });
+        try {
+            const sid = newSid();
+            assert.equal((await create({ sid, portal: 'at', docs: ['at_irs'] }, { base: side.srv.url })).status, 201);
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB), { base: side.srv.url });
+            await c.phase('login');
+            await login(c);
+            await c.phase('done');
+            const mine = side.lv.calls.filter((x) => x.sid === sid).map((x) => x.kind);
+            assert.ok(mine.includes('result'));
+            assert.ok(!mine.includes('failed'), `the collect timer fired after the robot was done: ${mine.join(',')}`);
+            assert.ok(!c.phases.some((p) => p.phase === 'ended'));
+        } finally {
+            await side.close();
+        }
+    });
+
+    test('LOW-5: every callback is retried until Laravel takes it', async () => {
+        const side = await sideServer({ failFirst: { streaming: 1, authenticated: 2 } }, { timeouts: FAST, retryBaseMs: 50 });
+        try {
+            const sid = newSid();
+            assert.equal((await create({ sid, portal: 'at', docs: ['at_irs'] }, { base: side.srv.url })).status, 201);
+            const c = client(mintTicket(SECRET, sid, 60, Date.now(), TAB), { base: side.srv.url });
+            await c.phase('login');
+            await login(c);
+            await c.phase('done');
+            const of = (kind) => side.lv.calls.filter((x) => x.sid === sid && x.kind === kind).map((x) => x.status);
+            await waitFor(() => of('authenticated').length >= 3, 5_000);
+            assert.deepEqual(of('streaming'), [503, 200]);
+            assert.deepEqual(of('authenticated'), [503, 503, 200]);
+            assert.deepEqual(of('result'), [200]);
+        } finally {
+            await side.close();
+        }
     });
 
     test('the session browser cannot leave the allowlist (even to localhost)', async () => {

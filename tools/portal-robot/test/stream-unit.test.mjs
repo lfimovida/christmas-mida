@@ -9,7 +9,7 @@ import path from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { isAllowed, isInternalAddress, resolveAllowed, startEgressProxy } from '../lib/stream/egress.mjs';
-import { SESSION_LABEL, chromeArgs, dockerRunArgs, findChrome, reapOrphans } from '../lib/stream/launcher.mjs';
+import { INSTANCE_LABEL, SESSION_LABEL, chromeArgs, dockerRunArgs, findChrome, reapOrphanContainers, reapOrphans } from '../lib/stream/launcher.mjs';
 import { MAX_TEXT, parseMessage, toCdp } from '../lib/stream/input.mjs';
 import { loginStartUrl, looksAuthenticated } from '../lib/stream/session.mjs';
 import { mintTicket, signRequest, verifyRequest, verifyTicket } from '../lib/stream/sign.mjs';
@@ -202,6 +202,33 @@ describe('MED-3: the session browser does not outlive the service', () => {
         assert.equal(args[args.indexOf('--stop-timeout') + 1], '5');
         assert.ok(joined.includes('exec timeout -s KILL'));
         assert.equal(args[args.indexOf('/usr/bin/chromium') - 1], '900');
+    });
+
+    test('R2-1: the container reaper keeps another instance\'s live sessions (rolling deploy)', async () => {
+        const args = dockerRunArgs({ name: 'n', network: 'net', image: 'img', proxyUrl: 'http://p:1', memory: '1g', cpus: '1', maxSeconds: 900, instance: 'svc-new' });
+        assert.ok(args.includes(`${INSTANCE_LABEL}=svc-new`));
+        const now = Date.parse('2026-10-31T10:00:00Z');
+        const calls = [];
+        const run = async (bin, a) => {
+            calls.push(a);
+            if (a[0] === 'ps') {
+                return {
+                    stdout: [
+                        'aaaaaaaaaaaa\tsvc-new\t2026-10-31 09:59:00 +0000 UTC', // this instance, previous run: orphan
+                        'bbbbbbbbbbbb\tsvc-old\t2026-10-31 09:58:00 +0000 UTC', // the old instance, live: kept
+                        'cccccccccccc\tsvc-old\t2026-10-31 09:30:00 +0000 UTC', // past 900 s + 60: stuck
+                        'dddddddddddd\t\t2026-10-31 09:59:30 +0000 UTC', // no instance label, young: kept
+                    ].join('\n'),
+                };
+            }
+            return { stdout: '' };
+        };
+        const n = await reapOrphanContainers({ instance: 'svc-new', maxSeconds: 900, now, run });
+        assert.equal(n, 2);
+        assert.deepEqual(calls.at(-1), ['rm', '-fv', 'aaaaaaaaaaaa', 'cccccccccccc']);
+        // a third instance: only the stuck one goes
+        assert.equal(await reapOrphanContainers({ instance: 'svc-third', maxSeconds: 900, now, run }), 1);
+        assert.deepEqual(calls.at(-1), ['rm', '-fv', 'cccccccccccc']);
     });
 
     test('reapOrphans removes what a dead service left and nothing of a live one', () => {

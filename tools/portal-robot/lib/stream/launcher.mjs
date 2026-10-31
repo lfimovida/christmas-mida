@@ -21,7 +21,10 @@
 //    folders carry the owning service pid, so a live sibling is never touched).
 //  - docker: CDP listens on the container's own address (never 0.0.0.0),
 //    `timeout -s KILL` caps the browser's lifetime, the container is labelled,
-//    and reapOrphanContainers() at startup removes every labelled container.
+//    and reapOrphanContainers() at startup removes the containers this
+//    instance left behind (its own instance label) plus any labelled
+//    container older than the hard lifetime. A rolling deploy's new instance
+//    never touches the old one's live sessions (R2-1, review of #805).
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -245,20 +248,41 @@ export function reapOrphans(tmpRoot = os.tmpdir()) {
 }
 
 export const SESSION_LABEL = 'lf1560.portal-robot=session';
+export const INSTANCE_LABEL = 'lf1560.portal-robot.instance';
 
-/** Startup (docker launcher): every labelled session container belongs to a previous run of the service. */
-export async function reapOrphanContainers(docker = 'docker') {
-    const { stdout } = await execFileP(docker, ['ps', '-aq', '--filter', `label=${SESSION_LABEL}`], { timeout: 30_000 });
-    const ids = stdout.split(/\s+/).filter(Boolean);
-    if (ids.length) await execFileP(docker, ['rm', '-fv', ...ids], { timeout: 60_000 });
-    return ids.length;
+/** This service instance: the container hostname by default (a restart keeps it, a new deploy does not). */
+export const defaultInstance = () => String(process.env.PORTAL_STREAM_INSTANCE || os.hostname()).replace(/[^a-zA-Z0-9_.-]/g, '').slice(0, 63) || 'default';
+
+/**
+ * Startup (docker launcher). Removes a labelled session container when it was
+ * started by THIS instance (a previous run of it, so nothing of it is live) or
+ * when it is older than maxSeconds + a minute (past its hard lifetime: stuck).
+ * Another instance's younger containers are live sessions: left alone.
+ * @param {{docker?: string, instance?: string, maxSeconds?: number, now?: number, run?: Function}} o
+ * @returns {Promise<number>} how many were removed
+ */
+export async function reapOrphanContainers({ docker = 'docker', instance = defaultInstance(), maxSeconds = 1500, now = Date.now(), run = execFileP } = {}) {
+    const { stdout } = await run(docker, ['ps', '-a', '--filter', `label=${SESSION_LABEL}`, '--format', `{{.ID}}\t{{.Label "${INSTANCE_LABEL}"}}\t{{.CreatedAt}}`], { timeout: 30_000 });
+    const stale = [];
+    for (const line of String(stdout).split('\n')) {
+        const [id, owner, createdAt] = line.split('\t');
+        if (!id || !/^[a-f0-9]{6,64}$/.test(id.trim())) continue;
+        // "2026-10-30 23:51:49 +0000 UTC"
+        const m = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) ([+-]\d\d)(\d\d)/.exec(String(createdAt || '').trim());
+        const created = m ? Date.parse(`${m[1]}T${m[2]}${m[3]}:${m[4]}`) : NaN;
+        const tooOld = Number.isFinite(created) && now - created > (maxSeconds + 60) * 1000;
+        if ((owner || '').trim() === instance || tooOld) stale.push(id.trim());
+    }
+    if (stale.length) await run(docker, ['rm', '-fv', ...stale], { timeout: 60_000 });
+    return stale.length;
 }
 
 /** The `docker run` arguments of one session (pure, unit-tested). */
-export function dockerRunArgs({ name, network, image, proxyUrl, memory, cpus, maxSeconds }) {
+export function dockerRunArgs({ name, network, image, proxyUrl, memory, cpus, maxSeconds, instance = defaultInstance() }) {
     return [
         'run', '-d', '--rm', '--name', name,
         '--label', SESSION_LABEL,
+        '--label', `${INSTANCE_LABEL}=${instance}`,
         '--network', network,
         '--memory', memory, '--memory-swap', memory,
         '--cpus', cpus, '--pids-limit', '256',
@@ -282,14 +306,14 @@ export function dockerRunArgs({ name, network, image, proxyUrl, memory, cpus, ma
  * `internal: true` with the egress proxy as its only other member.
  */
 export class DockerLauncher {
-    constructor({ image, network, proxyUrl, memory = '768m', cpus = '1', docker = 'docker', maxSeconds = 1500 }) {
+    constructor({ image, network, proxyUrl, memory = '768m', cpus = '1', docker = 'docker', maxSeconds = 1500, instance = defaultInstance() }) {
         if (!image || !network || !proxyUrl) throw new Error('DockerLauncher needs image, network and proxyUrl');
-        Object.assign(this, { image, network, proxyUrl, memory, cpus, docker, maxSeconds });
+        Object.assign(this, { image, network, proxyUrl, memory, cpus, docker, maxSeconds, instance });
     }
 
     async launch(sid) {
         const name = `lf1560-session-${String(sid).replace(/[^a-zA-Z0-9]/g, '').slice(0, 40)}`;
-        const args = dockerRunArgs({ name, network: this.network, image: this.image, proxyUrl: this.proxyUrl, memory: this.memory, cpus: this.cpus, maxSeconds: this.maxSeconds });
+        const args = dockerRunArgs({ name, network: this.network, image: this.image, proxyUrl: this.proxyUrl, memory: this.memory, cpus: this.cpus, maxSeconds: this.maxSeconds, instance: this.instance });
         await execFileP(this.docker, args, { timeout: 30_000 });
         const docker = this.docker;
         let killed = false;
