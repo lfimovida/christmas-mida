@@ -49,3 +49,9 @@ test('Manual: grelha de artigos com 3 colunas em desktop e contentor largo', () 
     assert.match(manual, /max-w-7xl mx-auto/);
     assert.doesNotMatch(manual, /md:grid-cols-2/);
 });
+
+test('LF-289: os dois cartões do superior recebem as linhas DE e DDJ', () => {
+    assert.equal([...src.matchAll(/extraPeople=\{superiorExtraPeople\}/g)].length, 2);
+    assert.match(src, /label: 'DE'/);
+    assert.match(src, /label: 'DDJ'/);
+});
