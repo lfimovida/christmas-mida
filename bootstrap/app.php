@@ -126,6 +126,15 @@ return Application::configure(basePath: dirname(__DIR__))
             prepend: \App\Http\Middleware\RestrictVisualDesigner::class,
         );
 
+        // LF-100289 — o StartSessionIfCookie (fotografias de imóveis) corre onde
+        // correria o StartSession que substitui: antes de quem lê a sessão
+        // (recusa do «3D Designer», autenticação, model binding). Não o estende
+        // — ver a classe —, por isso a posição tem de ser dada aqui.
+        $middleware->appendToPriorityList(
+            after: \Illuminate\Session\Middleware\StartSession::class,
+            append: \App\Http\Middleware\StartSessionIfCookie::class,
+        );
+
         $middleware->group('guest', [
             \App\Http\Middleware\RedirectIfAuthenticated::class,
         ]);
