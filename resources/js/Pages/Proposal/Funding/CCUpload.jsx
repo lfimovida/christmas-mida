@@ -205,6 +205,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                                     titularName={titular.name}
                                     titularType={titular.type}
                                     titularIndex={titular.index}
+                                    titularToken={titular.token || null}
                                     defaultDocumentType={dtype}
                                     existingFront={existing ? (existing.front || existing.single || null) : null}
                                     existingBack={existing?.back || null}
