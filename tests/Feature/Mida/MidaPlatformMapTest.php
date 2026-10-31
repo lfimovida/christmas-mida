@@ -256,4 +256,39 @@ class MidaPlatformMapTest extends TestCase
         $this->assertFalse($navigation->resolve(['destination' => 'at_risk_policies'], $admin)['ok']);
         $this->assertFalse($navigation->resolve(['destination' => 'commissions'], $admin)['ok']);
     }
+
+    /**
+     * LF-1488 — «onde está o meu contrato?»: o cartão «O Meu Contrato» (LF-1161)
+     * segue ConsultantContractAccess, por pessoa. A Mida só encaminha a quem o tem.
+     */
+    public function test_my_contract_is_in_the_map_only_for_who_the_card_is_offered_to(): void
+    {
+        $mapFor = function (string $role, ?int $contractId): string {
+            $user = MidaEvalGrader::fakeUser($role);
+            $user->forceFill(['can_access_insurance' => true, 'academy_contract_id' => $contractId]);
+
+            return MidaSystemPrompt::platformMap($user);
+        };
+        $has = fn (string $map) => in_array('/academia/contrato', $this->mapPaths($map), true);
+
+        // Consultor convertido com o contrato assinado devolvido; e o promovido
+        // depois (o cartão segue a flag, não o cargo).
+        $this->assertTrue($has($mapFor('Consultant', 7)));
+        $this->assertTrue($has($mapFor('Coordinator', 7)));
+        $this->assertStringContainsString('O Meu Contrato', $mapFor('Consultant', 7));
+        // Sem contrato (consultor que nunca foi formando) e o CEO: sem a linha.
+        $this->assertFalse($has($mapFor('Consultant', null)));
+        $this->assertFalse($has($mapFor('CEO', null)));
+        $this->assertStringNotContainsString('O Meu Contrato', $mapFor('CEO', null));
+        // O formando abre a página (ConsultantContractAccess::allows), mas a sua
+        // página inicial não tem o cartão (showMyContract=false): sem a linha.
+        \Spatie\Permission\Models\Role::findOrCreate('Trainee', 'web');
+        $trainee = \App\Models\User::factory()->create();
+        $trainee->assignRole('Trainee');
+        $this->assertTrue(\App\Support\ConsultantContractAccess::allows($trainee));
+        $this->assertFalse($has(MidaSystemPrompt::platformMap($trainee)));
+        $this->assertStringNotContainsString('O Meu Contrato', MidaSystemPrompt::platformMap($trainee));
+
+        $this->assertContains('/academia/contrato', $this->getRoutes());
+    }
 }
