@@ -5814,9 +5814,12 @@ class ProcessManagementController extends Controller
             'partnerOptions' => $partnerOptions,
             // DEV-only reminder-day simulator card. The backend route is
             // independently gated (404 in production) — this flag only
-            // controls frontend visibility.
+            // controls frontend visibility, and follows the route's own rule
+            // (roles + her-own-process for the GC) so the button is not drawn
+            // for someone the route refuses (LF-100382).
             'devDebug' => [
-                'remindersEnabled' => !app()->environment('production'),
+                'remindersEnabled' => !app()->environment('production')
+                    && \App\Http\Controllers\DevReminderDebugController::canSimulateFor(Auth::user(), $proposal),
             ],
             // FINE auto-analysis (Phase 1) — the "Analisar FINE" control on the
             // Mapa de Simulações is inert unless the flag is on. The backend
