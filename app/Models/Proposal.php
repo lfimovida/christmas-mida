@@ -1342,7 +1342,7 @@ class Proposal extends Model
         if (!($details instanceof FundingProposal)) {
             return ['checklist' => [], 'other_documents_count' => 0];
         }
-        $requirements = \App\Support\FundingDocumentsMode::rows($details->financing_type);
+        $requirements = \App\Support\FundingDocumentsMode::rowsForProposal($details->financing_type, $this->id);
         $holders = $details->accountHolders()->orderByDesc('first_holder')->orderBy('id')->get();
         $holderIds = $holders->pluck('id');
         // One batch also covers legacy holder-bound attachments/identification.
@@ -1627,7 +1627,8 @@ class Proposal extends Model
             return $empty;
         }
 
-        $requiredDocs = \App\Support\FundingDocumentsMode::rows($details->financing_type);
+        // LF-1101: os pedidos «Outros documentos» entram no ciclo de validação.
+        $requiredDocs = \App\Support\FundingDocumentsMode::rowsForProposal($details->financing_type, $this->id);
         if ($requiredDocs->isEmpty()) {
             return $empty;
         }

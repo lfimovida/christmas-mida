@@ -154,7 +154,8 @@ class DocumentUploadController extends Controller
         // partially-filled proposal with no financing_type gets the «Crédito
         // Pessoal» list, so the page is never empty; staff can correct the
         // type on the detail page.
-        $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
+        // LF-1101: e os pedidos «Outros documentos» da gestora, opcionais.
+        $requiredDocs = \App\Support\FundingDocumentsMode::rowsForProposal($financingType, $proposal->id);
         if (empty($financingType)) {
             $financingType = 'Análise de Crédito';
         }
@@ -520,7 +521,7 @@ class DocumentUploadController extends Controller
         // exige o titular. Antes aceitava-se um slot de outro tipo (o ficheiro
         // ficava arquivado fora do ciclo de validação) ou um CC sem titular.
         $financingType = (string) ($proposal->proposalDetails?->financing_type ?? '');
-        $slotIds = \App\Support\FundingDocumentsMode::rowsQuery($financingType)->pluck('id');
+        $slotIds = \App\Support\FundingDocumentsMode::rowsForProposal($financingType, $proposal->id)->pluck('id');
         if (! $slotIds->contains($requiredDoc->id)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'required_document_id' => 'Este documento não faz parte do pedido deste processo.',

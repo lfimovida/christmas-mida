@@ -538,6 +538,12 @@ class RgpdConsentWithdrawalService
                 ]);
             });
 
+        // LF-1101 — o título dos pedidos «Outros documentos» é escrito pela
+        // gestora para ESTE cliente e pode nomeá-lo («CV da Joana»). A linha
+        // fica (os ficheiros expurgados apontam para ela), o texto não.
+        \App\Models\FundingRequiredDocument::where('proposal_id', $proposal->id)
+            ->update(['title' => self::PURGED_PLACEHOLDER, 'subtitle' => null]);
+
         // Files the Gestora de Crédito attached by hand to an email for a bank
         // live outside the `documents` table, so walking that table alone left
         // client paperwork on disk after a withdrawal. They carry no row to

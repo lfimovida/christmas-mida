@@ -3892,7 +3892,8 @@ class ProcessManagementController extends Controller
             // expected documents; we group the actual uploads by slot + holder so
             // each checklist row can show its files / "em falta" status.
             $financingType = $proposal->proposalDetails?->financing_type ?? '';
-            $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
+            // LF-1101: e os pedidos «Outros documentos» deste processo.
+            $requiredDocs = \App\Support\FundingDocumentsMode::rowsForProposal($financingType, $proposal->id);
             $slotHolderIds = $proposal->proposalDetails?->accountHolders?->pluck('id') ?? collect();
             // Staging: the credit team only sees uploads the client has actually
             // submitted. Pending uploads (added after the last submission) stay
@@ -4156,7 +4157,7 @@ class ProcessManagementController extends Controller
             // "Documentos carregados" continuam vedados (canViewDocuments=false).
             $proposal->loadProposalDetails();
             $financingType = $proposal->proposalDetails?->financing_type ?? '';
-            $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
+            $requiredDocs = \App\Support\FundingDocumentsMode::rowsForProposal($financingType, $proposal->id);
             $scaffoldRow = fn ($req) => [
                 'required_document_id' => $req->id,
                 'title'         => $req->title,
@@ -4955,6 +4956,11 @@ class ProcessManagementController extends Controller
                     'last_rejection_note'         => $proposal->docs_last_rejection_note,
                     'last_rejection_by_name'      => $rejectedByUser?->name,
                     'can_validate'                => $this->canManageDocsValidation($proposal),
+                    // LF-1101 — os pedidos «Outros documentos» e se a gestora os pode gerir.
+                    'extra_requests'              => \App\Services\FundingExtraDocumentRequestService::panelPayload(
+                        $proposal,
+                        $this->canManageDocsValidation($proposal) && $this->canEditProposal($proposal, 'upload_document')
+                    ),
                     // The stage the approval will leave the process in, so the
                     // confirmation dialog names it (LF-1097: a post-approval
                     // invalidation restores the stage it took the process from).
@@ -9787,7 +9793,7 @@ class ProcessManagementController extends Controller
         // detalhe mostra, pelo modo escolhido em Documentos Exigidos).
         $proposal->loadProposalDetails();
         $financingType = $proposal->proposalDetails?->financing_type ?? '';
-        $requiredDocs = \App\Support\FundingDocumentsMode::rows($financingType);
+        $requiredDocs = \App\Support\FundingDocumentsMode::rowsForProposal($financingType, $proposal->id);
         $requiredDoc = $requiredDocs->firstWhere('id', (int) $validated['funding_required_document_id']);
         if (! $requiredDoc) {
             throw \Illuminate\Validation\ValidationException::withMessages([
@@ -14461,5 +14467,129 @@ class ProcessManagementController extends Controller
         }
 
         return $ccDocuments;
+    }
+
+    /**
+     * LF-1101 — «Outros documentos»: a gestora acrescenta ao processo um ou
+     * mais pedidos de documentos opcionais com o título que escreve e, se
+     * pedir, o cliente recebe UM email com a lista (funding_additional_docs_request).
+     */
+    public function storeExtraDocRequests(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canManageDocsValidation($proposal) || ! $this->canEditProposal($proposal, 'upload_document')) {
+            abort(403, 'Apenas a gestão de crédito pode pedir documentos ao cliente.');
+        }
+
+        $validated = $request->validate([
+            'titles'   => ['required', 'array', 'min:1', 'max:' . \App\Services\FundingExtraDocumentRequestService::MAX_PER_PROCESS],
+            // Linhas em branco do formulário caem abaixo, não são erro.
+            'titles.*' => ['nullable', 'string', 'max:' . \App\Services\FundingExtraDocumentRequestService::TITLE_MAX],
+            'notify'   => ['sometimes', 'boolean'],
+        ], [
+            'titles.required'   => 'Escreve o título do documento a pedir.',
+            'titles.*.max'      => 'O título tem no máximo ' . \App\Services\FundingExtraDocumentRequestService::TITLE_MAX . ' caracteres.',
+        ]);
+
+        $titles = collect($validated['titles'])
+            ->map(fn ($t) => \App\Services\FundingExtraDocumentRequestService::cleanTitle($t))
+            ->filter()
+            ->unique(fn ($t) => mb_strtolower($t))
+            ->values()
+            ->all();
+        if ($titles === []) {
+            return back()->withErrors(['extra_requests' => 'Escreve o título do documento a pedir.']);
+        }
+
+        $result = DB::transaction(function () use ($proposal, $titles, $validated) {
+            $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+            if ($refusal = \App\Services\FundingExtraDocumentRequestService::manageRefusal($locked)) {
+                return ['error' => $refusal];
+            }
+            $existing = \App\Services\FundingExtraDocumentRequestService::requests($locked);
+            if ($existing->count() + count($titles) > \App\Services\FundingExtraDocumentRequestService::MAX_PER_PROCESS) {
+                return ['error' => 'Um processo tem no máximo ' . \App\Services\FundingExtraDocumentRequestService::MAX_PER_PROCESS . ' pedidos de outros documentos.'];
+            }
+
+            return ['proposal' => $locked];
+        });
+        if (isset($result['error'])) {
+            return back()->withErrors(['extra_requests' => $result['error']]);
+        }
+
+        $outcome = \App\Services\FundingExtraDocumentRequestService::create(
+            $result['proposal'], $titles, Auth::user(), (bool) ($validated['notify'] ?? false)
+        );
+
+        $count = $outcome['created']->count();
+        $saved = $count === 1 ? 'Pedido guardado.' : "{$count} pedidos guardados.";
+
+        return match ($outcome['emailed']) {
+            true    => back()->with('success', $saved . ' O cliente foi avisado por email.'),
+            false   => back()->with('warning', $saved . ' O email ao cliente NÃO saiu (desligado em Definições de Email, ou o 1.º titular sem email válido).'),
+            default => back()->with('success', $saved),
+        };
+    }
+
+    /** LF-1101 — mudar o título de um pedido «Outros documentos». Não avisa o cliente. */
+    public function updateExtraDocRequest(Request $request, $proposalId, $requestId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canManageDocsValidation($proposal) || ! $this->canEditProposal($proposal, 'upload_document')) {
+            abort(403, 'Apenas a gestão de crédito pode pedir documentos ao cliente.');
+        }
+        $extra = FundingRequiredDocument::query()->extrasFor($proposal->id)->findOrFail($requestId);
+
+        $validated = $request->validate([
+            'title' => ['required', 'string', 'max:' . \App\Services\FundingExtraDocumentRequestService::TITLE_MAX],
+        ], [
+            'title.required' => 'Escreve o título do documento a pedir.',
+            'title.max'      => 'O título tem no máximo ' . \App\Services\FundingExtraDocumentRequestService::TITLE_MAX . ' caracteres.',
+        ]);
+        $title = \App\Services\FundingExtraDocumentRequestService::cleanTitle($validated['title']);
+        if ($title === '') {
+            return back()->withErrors(['extra_requests' => 'Escreve o título do documento a pedir.']);
+        }
+        if ($refusal = \App\Services\FundingExtraDocumentRequestService::manageRefusal($proposal)) {
+            return back()->withErrors(['extra_requests' => $refusal]);
+        }
+
+        \App\Services\FundingExtraDocumentRequestService::rename($proposal, $extra, $title, Auth::user());
+
+        return back()->with('success', 'Título alterado.');
+    }
+
+    /** LF-1101 — remover um pedido «Outros documentos» que ainda não tem ficheiros. */
+    public function destroyExtraDocRequest($proposalId, $requestId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canManageDocsValidation($proposal) || ! $this->canEditProposal($proposal, 'upload_document')) {
+            abort(403, 'Apenas a gestão de crédito pode pedir documentos ao cliente.');
+        }
+
+        $error = DB::transaction(function () use ($proposal, $requestId) {
+            $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+            $extra = FundingRequiredDocument::query()->extrasFor($locked->id)->lockForUpdate()->find($requestId);
+            if (! $extra) {
+                return 'Pedido não encontrado.';
+            }
+            if ($refusal = \App\Services\FundingExtraDocumentRequestService::manageRefusal($locked)) {
+                return $refusal;
+            }
+            // Debaixo do bloqueio do processo, o mesmo que o upload do cliente toma.
+            if ($refusal = \App\Services\FundingExtraDocumentRequestService::removeRefusal($extra)) {
+                return $refusal;
+            }
+            \App\Services\FundingExtraDocumentRequestService::remove($locked, $extra, Auth::user());
+
+            return null;
+        });
+
+        return $error
+            ? back()->withErrors(['extra_requests' => $error])
+            : back()->with('success', 'Pedido removido.');
     }
 }

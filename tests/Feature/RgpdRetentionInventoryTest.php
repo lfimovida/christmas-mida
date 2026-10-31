@@ -70,6 +70,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'bank_fines' => 'BankFine::where',
         'bank_send_drafts' => 'BankSendDraft::where',
         'documents' => 'Document::where',
+        // LF-1101: os pedidos «Outros documentos» de um processo (proposal_id).
+        'funding_required_documents' => "FundingRequiredDocument::where('proposal_id', \$proposal->id)",
         'fine_extractions' => 'FineExtraction::where',
         'funding_proposals' => "DB::table('funding_proposals')",
         'funding_simulation_maps' => "DB::table('funding_simulation_maps')->where('proposal_id', \$proposal->id)->delete();",
@@ -254,6 +256,12 @@ class RgpdRetentionInventoryTest extends TestCase
         'bank_send_drafts.note' => 'linha apagada (deleteBankSendDrafts)',
         'bank_send_drafts.recipients' => 'linha apagada (deleteBankSendDrafts)',
         'documents.review_note' => self::PURGED_TEXT.' (purgeDocuments)',
+        // LF-1101 — a lista de documentos pedidos: as linhas dos tipos são
+        // referência; as de um processo têm o título escrito pela gestora.
+        'funding_required_documents.title' => self::PURGED_TEXT.' (purgeDocuments) nas linhas de um processo (pedidos «Outros documentos»); nas da lista dos tipos é texto de referência',
+        'funding_required_documents.subtitle' => self::PURGED_TEXT.' (purgeDocuments) nas linhas de um processo; nas da lista dos tipos é texto de referência',
+        'funding_required_documents.financing_type' => 'mantida: o tipo de financiamento (ou o marcador #processo), sem dados do titular',
+        'funding_required_documents.kind' => 'mantida: discriminador técnico (cc, imovel, extra), sem dados do titular',
         'fine_extractions.confidence' => self::PURGED_TEXT.' (purgeFines)',
         'fine_extractions.error_message' => self::PURGED_TEXT.' (purgeFines)',
         'fine_extractions.extracted' => self::PURGED_TEXT.' (purgeFines)',
@@ -671,7 +679,6 @@ class RgpdRetentionInventoryTest extends TestCase
         'family_relationships' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'feature_visits' => 'telemetria de utilização por colaborador',
         'full_life_proposals' => self::SEGUROS,
-        'funding_required_documents' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'genders' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'home_life_insurance_types' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'insurance_coverages' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
