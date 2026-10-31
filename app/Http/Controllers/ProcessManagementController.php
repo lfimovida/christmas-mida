@@ -1091,7 +1091,7 @@ class ProcessManagementController extends Controller
             // aprova nem se avisa o cliente de que a documentação está validada.
             if (! $proposal->ccRequirementMet()) {
                 return back()->withErrors([
-                    'docs_validate' => 'Falta o Cartão de Cidadão (frente e verso) de pelo menos um titular — a documentação só pode ser aprovada quando estiver completo.',
+                    'docs_validate' => 'Falta o documento de identificação (Cartão de Cidadão: frente e verso) de pelo menos um titular — a documentação só pode ser aprovada quando estiver completo.',
                 ]);
             }
 
@@ -3924,6 +3924,9 @@ class ProcessManagementController extends Controller
                 ->where('is_sensitive', true)
                 ->get()
                 ->groupBy('account_holder_id');
+            // LF-1104: the identity document each holder was registered with.
+            $slotHolderTypes = ($proposal->proposalDetails?->accountHolders ?? collect())
+                ->mapWithKeys(fn ($h) => [$h->id => \App\Support\HolderIdentity::type($h->identity_document_type)]);
 
             // One lookup for every uploader the checklist may need (staff slot
             // uploads + identity documents) — feeds the "Carregado por X (cargo)"
@@ -3945,7 +3948,7 @@ class ProcessManagementController extends Controller
                 ->pluck('media_document_id')
                 ->flip();
 
-            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder, $proposal, $uploaderInfo, $whatsappDocIds) {
+            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder, $slotHolderTypes, $proposal, $uploaderInfo, $whatsappDocIds) {
                 $key = $req->id . ':' . ($holderId ?? 'null');
                 $files = [];
 
@@ -3965,13 +3968,16 @@ class ProcessManagementController extends Controller
                             // upload in the right place. Legacy: no type = CC.
                             'document_side' => $idDoc->document_side ?: $idDoc->cc_side,
                             'identity_document_type' => $idType,
-                            // A passport or título de residência is shown here so it
-                            // is not lost, but it does NOT satisfy the Cartão de
-                            // Cidadão the client is still asked for, and so it is not
-                            // part of the validation cycle either — the category
-                            // status below ignores it, and fundingValidationSummary
-                            // never picked it up.
-                            'identity_only' => $idType !== 'cc',
+                            // A document of another type than the holder's (a
+                            // passport of a holder registered with a CC) is shown
+                            // here so it is not lost, but it does NOT satisfy the
+                            // identity document the client is still asked for, and
+                            // so it is not part of the validation cycle either —
+                            // the category status below ignores it, and
+                            // fundingValidationSummary never picks it up. LF-1104:
+                            // the holder's own type (passport for a passport
+                            // holder) is the requirement and is validated.
+                            'identity_only' => $idType !== ($slotHolderTypes[$holderId] ?? 'cc'),
                             'uploaded_by'      => $uploaderInfo[$idDoc->created_by]['name'] ?? null,
                             'uploaded_by_role' => $uploaderInfo[$idDoc->created_by]['role'] ?? null,
                         ];

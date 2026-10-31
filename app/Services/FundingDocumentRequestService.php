@@ -270,7 +270,11 @@ class FundingDocumentRequestService
         Proposal $proposal,
         FundingRequiredDocument $requiredDoc,
         ?int $accountHolderId,
-        ?string $ccSide = null
+        ?string $ccSide = null,
+        // LF-1104: the holder's identity document when it is not a CC
+        // (passport, título de residência, other) — recorded on the upload so
+        // it is labelled and counted as that type, and never read as a CC.
+        ?string $identityType = null
     ): Document {
         // Unique suffix so several files in the same slot (uploaded within the
         // same second) don't collide on the storage path.
@@ -321,6 +325,7 @@ class FundingDocumentRequestService
             'funding_required_document_id'  => $requiredDoc->id,
             'document_type'                 => 'funding_required',
             'document_side'                 => $ccSide, // 'front'/'back' for the CC slot
+            'identity_document_type'        => $identityType,
             'is_sensitive'                  => true,
             'encrypted'                     => true,
         ]);
@@ -673,7 +678,7 @@ class FundingDocumentRequestService
         }
 
         if (!$proposal->ccRequirementMet()) {
-            return 'Falta a frente ou o verso do Cartão de Cidadão de um titular.';
+            return 'Falta o documento de identificação de um titular (do Cartão de Cidadão, a frente e o verso).';
         }
 
         if (self::clientDocumentsStillOpen($proposal)->isNotEmpty()) {
@@ -739,16 +744,16 @@ class FundingDocumentRequestService
         return $slotFiles->merge($rejectedCc);
     }
 
-    /** The holders' Cartão de Cidadão on file (identity documents, both sides). */
+    /**
+     * The holders' identity documents on file (both sides of a CC). LF-1104:
+     * the document of each holder's own type (a passport for a passport holder).
+     */
     private static function identityCcQuery(Proposal $proposal)
     {
         $proposal->loadProposalDetails();
-        $holderIds = $proposal->proposalDetails?->accountHolders()->pluck('id') ?? collect();
+        $holders = $proposal->proposalDetails?->accountHolders()->get(['id', 'identity_document_type']) ?? collect();
 
-        return Document::whereIn('account_holder_id', $holderIds)
-            ->where('document_type', 'cc')
-            ->where('is_sensitive', true)
-            ->where(fn ($q) => $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type'))
+        return \App\Support\HolderIdentity::onFileQuery($holders)
             ->whereNull('purged_at');
     }
 
