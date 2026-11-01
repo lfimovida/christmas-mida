@@ -482,9 +482,13 @@ class ProcessClientEmailController extends Controller
         $bankSubject = BankEmailCorrelation::subject($proposal, '', $email->subject);
         // LF-252: each titular's email carries HIS withdrawal link (his consent,
         // his NIF). Only the titular's own email: banks and copies get none.
-        $withdrawUrls = $email->links()->whereNotNull('account_holder_id')->get()
-            ->mapWithKeys(fn ($l) => [mb_strtolower(trim((string) $l->recipient_email)) => \App\Models\ProposalRgpdConsent::withdrawUrlForHolder($proposal, (int) $l->account_holder_id)])
-            ->all();
+        // An address two titulares share gets none (withdrawUrlForHolder).
+        $withdrawUrls = [];
+        foreach ($email->links()->whereNotNull('account_holder_id')->get() as $l) {
+            $key = mb_strtolower(trim((string) $l->recipient_email));
+            $url = \App\Models\ProposalRgpdConsent::withdrawUrlForHolder($proposal, (int) $l->account_holder_id);
+            $withdrawUrls[$key] = array_key_exists($key, $withdrawUrls) && $withdrawUrls[$key] !== $url ? null : $url;
+        }
         $build = fn (?array $from, array $toRecipients, ?string $replyUrl, ?string $deadline, string $messageId, ?string $copyFor, ?string $subject = null) => new ProcessClientEmailMail(
             subjectLine: $subject ?? $email->subject,
             bodyText: $email->body,

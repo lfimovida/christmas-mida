@@ -94,24 +94,85 @@ class ProposalRgpdConsent extends Model
 
     /**
      * LF-252 — the withdrawal link of ONE titular, for an email addressed to
-     * him alone: his own consent, so the NIF he is asked for is his. Falls
-     * back to the process's link when he has no consent row.
+     * him alone: his own consent, so the page shows HIS data and asks for HIS
+     * NIF. Null when he has no consent row, or when his address is shared with
+     * another titular of the process (that mailbox is not his alone, and the
+     * page would show his NIF, email and phone to the other one).
      */
     public static function withdrawUrlForHolder(?\App\Models\Proposal $proposal, ?int $accountHolderId): ?string
     {
-        if (! $proposal) {
+        if (! $proposal || ! $accountHolderId) {
             return null;
         }
 
-        $consent = $accountHolderId ? self::where('proposal_id', $proposal->id)
+        $consent = self::where('proposal_id', $proposal->id)
             ->where('account_holder_id', $accountHolderId)
             ->whereNull('superseded_at')
             ->latest('id')
-            ->first() : null;
+            ->first();
+        if (! $consent) {
+            return null;
+        }
 
-        return $consent
-            ? route('public.rgpd.show', ['token' => $consent->token])
-            : self::withdrawUrlForProposal($proposal);
+        $addresses = self::recipientAddressesByHolder($proposal);
+        $own = $addresses[$accountHolderId] ?? [];
+        foreach ($addresses as $holderId => $emails) {
+            if ($holderId !== $accountHolderId && array_intersect($own, $emails) !== []) {
+                return null;
+            }
+        }
+
+        return route('public.rgpd.show', ['token' => $consent->token]);
+    }
+
+    /**
+     * LF-252 — the withdrawal link for the person an email is addressed to,
+     * resolved by that ADDRESS: the one titular whose holder record or active
+     * consent carries it. No match, or more than one titular on the address,
+     * means no link — never another titular's page.
+     */
+    public static function withdrawUrlForRecipient(?\App\Models\Proposal $proposal, ?string $email): ?string
+    {
+        $email = mb_strtolower(trim((string) $email));
+        if (! $proposal || $email === '') {
+            return null;
+        }
+
+        $matches = [];
+        foreach (self::recipientAddressesByHolder($proposal) as $holderId => $emails) {
+            if (in_array($email, $emails, true)) {
+                $matches[] = $holderId;
+            }
+        }
+
+        return count($matches) === 1 ? self::withdrawUrlForHolder($proposal, $matches[0]) : null;
+    }
+
+    /**
+     * Every address each titular of the process is known by: his holder
+     * record and his active consents, normalised.
+     *
+     * @return array<int, string[]> account_holder_id => addresses
+     */
+    private static function recipientAddressesByHolder(\App\Models\Proposal $proposal): array
+    {
+        $normalise = fn ($e) => mb_strtolower(trim((string) $e));
+        $map = [];
+
+        $consents = self::where('proposal_id', $proposal->id)
+            ->whereNull('superseded_at')
+            ->whereNotNull('account_holder_id')
+            ->get(['account_holder_id', 'client_email']);
+        foreach ($consents as $c) {
+            $map[(int) $c->account_holder_id][] = $normalise($c->client_email);
+        }
+
+        $holders = \App\Models\AccountHolder::whereIn('id', array_keys($map))->get(['id', 'email']);
+        foreach ($holders as $h) {
+            $map[(int) $h->id][] = $normalise($h->email);
+        }
+
+        return array_map(fn ($emails) => array_values(array_unique(array_filter($emails))), $map);
     }
 
     public function proposal()

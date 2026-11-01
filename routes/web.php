@@ -281,7 +281,10 @@ Route::group(['prefix' => 'publico'], function () {
     // RGPD consent (token-based, no auth)
     Route::get('/rgpd/{token}', [\App\Http\Controllers\RgpdConsentController::class, 'show'])->name('public.rgpd.show');
     Route::post('/rgpd/{token}/aceitar', [\App\Http\Controllers\RgpdConsentController::class, 'accept'])->name('public.rgpd.accept');
-    Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])->name('public.rgpd.reject');
+    // LF-252: NIF-checked withdrawal, same limiter as the real-estate one.
+    Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])
+        ->middleware('throttle:rgpd-withdrawal')
+        ->name('public.rgpd.reject');
     // Change just the WhatsApp permission, after signing (LF-152). Art. 7(3):
     // withdrawing has to be as easy as giving, and the only withdrawal this page
     // offered cancelled the financing process along with it.

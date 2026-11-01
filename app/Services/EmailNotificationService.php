@@ -140,7 +140,7 @@ class EmailNotificationService
             // own copy only, so a sender that forgot it is still covered and
             // staff copies never get the client's link.
             $clientWithdrawUrl = $dynamicAddress !== null && empty($data['rgpd_withdraw_url'])
-                ? self::clientWithdrawUrl($typeKey, $relatedModel)
+                ? self::clientWithdrawUrl($typeKey, $relatedModel, $dynamicAddress)
                 : null;
 
             // Send notifications
@@ -545,10 +545,14 @@ class EmailNotificationService
 
     /**
      * LF-252 — the withdrawal link for a client-facing email of a credit or
-     * real-estate process; null for any other type or model. The confirmation
-     * of a refusal/withdrawal (rgpd_consent_rejected) does not get one.
+     * real-estate process, resolved by the RECIPIENT's address: the consent of
+     * the titular/owner the email goes to, and nobody else's (#819 review — a
+     * co-holder used to get the 1st titular's page, with his NIF, email and
+     * phone). No exact match, or an address shared by two titulares: no link.
+     * Null for any other type or model; the confirmation of a
+     * refusal/withdrawal (rgpd_consent_rejected) does not get one.
      */
-    private static function clientWithdrawUrl(string $typeKey, ?Model $relatedModel): ?string
+    private static function clientWithdrawUrl(string $typeKey, ?Model $relatedModel, string $recipient): ?string
     {
         if (! EmailNotificationType::isClientFacingKey($typeKey) || $typeKey === 'rgpd_consent_rejected') {
             return null;
@@ -556,8 +560,8 @@ class EmailNotificationService
 
         try {
             return match (true) {
-                $relatedModel instanceof \App\Models\Proposal => \App\Models\ProposalRgpdConsent::withdrawUrlForProposal($relatedModel),
-                $relatedModel instanceof \App\Models\RealEstateProcess => \App\Models\RealEstateRgpdConsent::withdrawUrlForProcess($relatedModel),
+                $relatedModel instanceof \App\Models\Proposal => \App\Models\ProposalRgpdConsent::withdrawUrlForRecipient($relatedModel, $recipient),
+                $relatedModel instanceof \App\Models\RealEstateProcess => \App\Models\RealEstateRgpdConsent::withdrawUrlForProcess($relatedModel, $recipient),
                 default => null,
             };
         } catch (\Throwable $e) {

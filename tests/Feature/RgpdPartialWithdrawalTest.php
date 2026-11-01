@@ -219,6 +219,41 @@ class RgpdPartialWithdrawalTest extends TestCase
         $this->assertStringContainsString($url, $html);
     }
 
+    /** #819 review (HIGH): the co-holder used to get the 1st titular's page. */
+    public function test_each_titular_gets_his_own_link_and_never_the_other_ones(): void
+    {
+        [$proposal, $first] = $this->makeProcess(funded: false);
+        $second = $this->addHolder($proposal, 'rui@teste.pt', '245678914');
+
+        foreach (['joana@teste.pt', 'rui@teste.pt', 'estranho@teste.pt'] as $to) {
+            EmailNotificationService::send('funding_cancelled_client', ['client_name' => 'X', 'new_stage' => 'Cancelado'], $proposal, $to);
+        }
+
+        $links = [];
+        Notification::assertSentOnDemand(\App\Notifications\FundingCancelledClientNotification::class, function ($n, $channels, $to) use (&$links) {
+            $links[$to->routes['mail']] = $n->logData()['rgpd_withdraw_url'] ?? null;
+
+            return true;
+        });
+        $this->assertSame(route('public.rgpd.show', ['token' => $first->token]), $links['joana@teste.pt']);
+        $this->assertSame(route('public.rgpd.show', ['token' => $second->token]), $links['rui@teste.pt'], 'o co-titular recebe o SEU link');
+        $this->assertArrayHasKey('estranho@teste.pt', $links);
+        $this->assertNull($links['estranho@teste.pt'], 'um endereço que não é de nenhum titular não leva link');
+    }
+
+    public function test_an_address_shared_by_two_titulares_gets_no_link(): void
+    {
+        [$proposal, $first] = $this->makeProcess(funded: false);
+        $second = $this->addHolder($proposal, 'joana@teste.pt', '245678914');
+
+        EmailNotificationService::send('funding_cancelled_client', ['client_name' => 'X', 'new_stage' => 'Cancelado'], $proposal, 'Joana@Teste.pt');
+
+        Notification::assertSentOnDemand(\App\Notifications\FundingCancelledClientNotification::class, fn ($n) => ($n->logData()['rgpd_withdraw_url'] ?? null) === null);
+        // The GC free email and the client report resolve per holder: same rule.
+        $this->assertNull(ProposalRgpdConsent::withdrawUrlForHolder($proposal, $first->account_holder_id));
+        $this->assertNull(ProposalRgpdConsent::withdrawUrlForHolder($proposal, $second->account_holder_id));
+    }
+
     public function test_the_gc_free_email_and_the_report_carry_the_link_only_in_the_clients_copy(): void
     {
         $url = 'https://lf.test/publico/rgpd/abc';
@@ -235,6 +270,33 @@ class RgpdPartialWithdrawalTest extends TestCase
     }
 
     // -- fixtures -------------------------------------------------------------
+
+    /** A signed 2nd titular on the same process. */
+    private function addHolder(Proposal $proposal, string $email, string $nif): ProposalRgpdConsent
+    {
+        $holder = new AccountHolder();
+        $holder->forceFill([
+            'funding_proposal_id' => FundingProposal::where('proposal_id', $proposal->id)->value('id'),
+            'name' => 'Rui Martins',
+            'email' => $email,
+            'phone_number' => '913 000 000',
+            'first_holder' => false,
+        ])->save();
+
+        $consent = new ProposalRgpdConsent();
+        $consent->forceFill([
+            'proposal_id' => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'client_name' => 'Rui Martins',
+            'client_email' => $email,
+            'client_nif' => $nif,
+            'token' => bin2hex(random_bytes(32)),
+            'sent_at' => now()->subDays(3),
+            'signed_at' => now()->subDays(2),
+        ])->save();
+
+        return $consent->fresh();
+    }
 
     private function enableBankNotice(): void
     {
