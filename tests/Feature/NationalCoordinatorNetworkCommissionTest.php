@@ -390,6 +390,54 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
         $this->assertEqualsWithDelta(51.33, \App\Models\CancellationDebtBalance::latestBalanceFor($this->coordA->id), 0.01);
     }
 
+    /**
+     * LF-1393 (revisão #822, MED-A) — só se devolve o que foi pago. Desligado
+     * desde setembro: a linha de setembro foi gravada com líquido 0, nada foi
+     * pago. A anulação de outubro não cria dívida (nem desligado em outubro,
+     * nem religado), e não há linha de devolução.
+     */
+    public function test_a_refund_of_a_line_from_an_off_month_never_becomes_debt(): void
+    {
+        $policy = $this->companyPolicies[0];
+        $ceo = $this->makeUser('CEO');
+        \App\Support\PayFlags::set($this->coordA, \App\Support\PayFlags::COMMISSIONS, false, \Carbon\Carbon::create(2026, 9, 1), $ceo);
+
+        $september = $this->generate($this->coordA->fresh(), 9);
+        $this->assertNotNull($september);
+        $this->assertSame(0.0, (float) $september->net_amount);
+        $this->assertGreaterThan(0, CommissionPolicy::where('commission_id', $september->id)->where('policy_number', $policy->number)->where('status', 'A')->count(), 'âncora: a linha original existe');
+
+        PolicyPayment::create([
+            'policy_id' => $policy->id, 'receipt_number' => 'R-X-1', 'payment_status' => 'paid',
+            'premium_total' => 100.0, 'premium_commercial' => 100.0,
+            'period_from' => '2026-09-03', 'period_to' => '2026-10-02', 'payment_date' => '2026-09-03',
+        ]);
+        PolicyPayment::create([
+            'policy_id' => $policy->id, 'receipt_number' => 'R-C-1', 'payment_status' => 'cancelled',
+            'premium_total' => 100.0, 'premium_commercial' => 100.0,
+            'period_from' => '2026-10-15', 'period_to' => '2026-10-15', 'due_date' => '2026-10-15',
+        ]);
+        $policy->update(['cancel_date' => '2026-10-15', 'cancellation_cycle_month' => 10, 'cancellation_cycle_year' => 2026]);
+
+        // Outubro ainda desligado: sem dívida.
+        $october = $this->generate($this->coordA->fresh(), 10);
+        $this->assertSame(0.0, (float) ($october?->cancellation_debt_created ?? 0));
+        $this->assertSame(0.0, \App\Models\CancellationDebtBalance::latestBalanceFor($this->coordA->id));
+
+        // Religado a partir de outubro: a devolução também não desconta.
+        \App\Support\PayFlags::set($this->coordA->fresh(), \App\Support\PayFlags::COMMISSIONS, true, \Carbon\Carbon::create(2026, 10, 1), $ceo);
+        $october = $this->generate($this->coordA->fresh(), 10);
+        $this->assertSame(0.0, (float) ($october?->commission_refund_total ?? 0));
+        $this->assertSame(0.0, (float) ($october?->cancellation_debt_created ?? 0));
+        $this->assertSame(0, CommissionPolicy::where('user_id', $this->coordA->id)->where('policy_number', $policy->number)->where('status', 'C')->count());
+        $this->assertSame(0.0, \App\Models\CancellationDebtBalance::latestBalanceFor($this->coordA->id));
+
+        // Âncora: o outro coordenador, ligado em setembro, continua a devolver.
+        $this->generate($this->coordB, 9);
+        $this->generate($this->coordB, 10);
+        $this->assertSame(1, CommissionPolicy::where('user_id', $this->coordB->id)->where('policy_number', $policy->number)->where('status', 'C')->count());
+    }
+
     // ------------------------------------- LF-1475: os CN não ganham uns sobre os outros
 
     private function roleHistory(User $user, string $role, string $start, ?string $end = null): void

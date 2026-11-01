@@ -4,6 +4,9 @@ namespace App\Services\Commissions;
 
 use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
+use App\Models\CommissionPolicy;
+use App\Models\UserPayFlagChange;
+use Illuminate\Support\Facades\DB;
 use App\Models\RoleHistory;
 use App\Models\User;
 use App\Support\PayFlags;
@@ -100,6 +103,18 @@ class CommissionGenerator
         // Calculate commission
         $commissionSummary = $commissionCalculator->calculate($user, $currentDate);
 
+        // LF-1393 (revisão #822, MED-A) — só se devolve o que foi pago. Uma
+        // devolução cuja linha original (A) só existe em meses com «recebe
+        // comissões» desligado (líquido 0, nada pago) sai do resumo: nem
+        // desconta deste mês, nem vira dívida de cancelados.
+        $unpaid = $this->dropRefundsOfUnpaidLines($commissionSummary, $user, (int) $month, (int) $year);
+        if ($unpaid > 0) {
+            $commissionSummary->commission_refund_total = round(max(0.0, $commissionSummary->commission_refund_total - $unpaid), 2);
+            $commissionSummary->gross_commission = round($commissionSummary->gross_commission + $unpaid, 2);
+            $commissionSummary->net_amount = round($commissionSummary->net_amount + $unpaid, 2);
+            Log::info("Devoluções de linhas nunca pagas (meses com «recebe comissões» desligado) retiradas para {$user->name} em {$month}/{$year}: {$unpaid}€ (LF-1393)");
+        }
+
         if ($payoutOff) {
             $commissionSummary->payout_off = true;
             $commissionSummary->net_amount = 0.0;
@@ -132,5 +147,63 @@ class CommissionGenerator
 
         CommissionToDBConverter::saveToDatabase($commissionSummary, $user->id);
 
+    }
+
+    /**
+     * As devoluções (linhas C) deste resumo cuja linha original ativa (A),
+     * deste utilizador e desta apólice (número atual ou anterior), só existe
+     * em meses anteriores em que ele tinha «recebe comissões» desligado. Sem
+     * nenhuma linha original não se mexe (regra de sempre: a apólice pode ser
+     * de antes da plataforma). Devolve o total retirado.
+     */
+    private function dropRefundsOfUnpaidLines(CommissionSummary $summary, User $user, int $month, int $year): float
+    {
+        // Sem nenhuma alteração ao interruptor, todos os meses foram pagos.
+        if (! UserPayFlagChange::where('user_id', $user->id)->where('flag', PayFlags::COMMISSIONS)->exists()) {
+            return 0.0;
+        }
+
+        $offMonth = [];
+        $isOff = function (int $y, int $m) use (&$offMonth, $user): bool {
+            return $offMonth["{$y}-{$m}"] ??= ! PayFlags::receivesCommissions($user, $y, $m);
+        };
+
+        $families = ['P' => ['P', 'WP'], 'WP' => ['P', 'WP'], 'T' => ['T', 'WT'], 'WT' => ['T', 'WT']];
+        $details = [
+            'P' => $summary->getPersonal(),
+            'T' => $summary->getTeam(),
+            'WP' => $summary->getPersonalWallet(),
+            'WT' => $summary->getTeamWallet(),
+        ];
+
+        $removed = 0.0;
+        foreach ($details as $type => $detail) {
+            $removed += $detail->dropCancelledPolicies(function ($line) use ($user, $month, $year, $type, $families, $isOff) {
+                $policy = $line['policy'] ?? null;
+                if (! $policy || (float) ($line['total_commission'] ?? 0) <= 0) {
+                    return false;
+                }
+                $numbers = collect([$policy->number]);
+                if ($policy->id) {
+                    $changes = DB::table('policy_number_changes')->where('policy_id', $policy->id)->get(['old_number', 'new_number']);
+                    $numbers = $numbers->merge($changes->pluck('old_number'))->merge($changes->pluck('new_number'));
+                }
+                $originals = CommissionPolicy::where('user_id', $user->id)
+                    ->whereIn('policy_number', $numbers->filter()->unique()->values()->all())
+                    ->where('status', 'A')
+                    ->whereIn('type', $families[$type])
+                    ->whereHas('commission', fn ($q) => $q->where(fn ($w) => $w->where('year', '<', $year)
+                        ->orWhere(fn ($w2) => $w2->where('year', $year)->where('month', '<', $month))))
+                    ->with('commission:id,year,month')
+                    ->get();
+                if ($originals->isEmpty()) {
+                    return false;
+                }
+
+                return $originals->every(fn ($row) => $isOff((int) $row->commission->year, (int) $row->commission->month));
+            });
+        }
+
+        return round($removed, 2);
     }
 }
