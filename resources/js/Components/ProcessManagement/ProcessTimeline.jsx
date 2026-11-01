@@ -24,7 +24,7 @@ import {
 import { handleToast } from "@/Components/toast";
 import { useCollapseMemory } from "@/lib/collapseMemory";
 import WhatsAppMedia from "@/Components/ProcessManagement/WhatsAppMedia";
-import { AttachmentChip, Composer, EmailBody, SaveDocumentModal } from "@/Components/ProcessManagement/ProcessEmailCard";
+import { AttachmentChip, Composer, DaySummary, EmailBody, SaveDocumentModal } from "@/Components/ProcessManagement/ProcessEmailCard";
 import AiSummary from "@/Components/ProcessEmail/AiSummary";
 import { ClientEmailLinks, ComposeModal, ReplyDocument, useClientEmailState } from "@/Components/ProcessManagement/ClientEmailPanel";
 import { dayLabel } from "@/lib/processEmail";
@@ -712,6 +712,20 @@ export default function ProcessTimeline({
                             {groups.map((g) => (
                                 <section key={g.day} aria-label={dayLabel(g.day)} className="mb-2">
                                     <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-neutral-400">{dayLabel(g.day)}</p>
+                                    {/* LF-100578: o resumo do dia da MIDA, como no antigo «Email do processo»:
+                                        só nos dias com emails da caixa à vista e para quem vê o email do processo. */}
+                                    {emailCtx && dayHasMailboxEmail(g) && (
+                                        <div className="mb-2">
+                                            <DaySummary
+                                                day={g.day}
+                                                summary={emailCtx.summaries?.[g.day]}
+                                                aiEnabled={!!emailCtx.ai_enabled && !data.withdrawn}
+                                                aiNotice={emailCtx.ai_notice}
+                                                proposalId={proposalId}
+                                                onDone={(s) => s?.day && setData((p) => (p.email ? { ...p, email: { ...p.email, summaries: { ...(p.email.summaries || {}), [s.day]: s } } } : p))}
+                                            />
+                                        </div>
+                                    )}
                                     <ol>
                                         {g.blocks.map((block) => {
                                             const renderEntry = (item) => (
@@ -817,6 +831,12 @@ export default function ProcessTimeline({
             )}
         </div>
     );
+}
+
+// Um dia com pelo menos um email da caixa (fonte «email», não apagado): o resumo
+// do dia é sobre esses (ProcessEmailSummarizer); notas e WhatsApp não contam.
+export function dayHasMailboxEmail(group) {
+    return (group?.blocks || []).some((b) => b.kind !== "run" && b.item?.source === "email" && !b.item?.meta?.purged);
 }
 
 // O que só a primeira página traz (fontes, pessoas, contexto do email, candidatos).
