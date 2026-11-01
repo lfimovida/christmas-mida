@@ -254,6 +254,40 @@ class RgpdPartialWithdrawalTest extends TestCase
         $this->assertNull(ProposalRgpdConsent::withdrawUrlForHolder($proposal, $second->account_holder_id));
     }
 
+    /** #819 re-review LOW 1: a holder with no consent row still shares the mailbox. */
+    public function test_an_address_shared_with_a_holder_who_has_no_consent_gets_no_link(): void
+    {
+        [$proposal, $first] = $this->makeProcess(funded: false);
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => FundingProposal::where('proposal_id', $proposal->id)->value('id'),
+            'name' => 'Rui Martins', 'email' => 'JOANA@teste.pt', 'phone_number' => '913 000 000', 'first_holder' => false,
+        ])->save();
+
+        EmailNotificationService::send('funding_cancelled_client', ['client_name' => 'X', 'new_stage' => 'Cancelado'], $proposal, 'joana@teste.pt');
+
+        Notification::assertSentOnDemand(\App\Notifications\FundingCancelledClientNotification::class, fn ($n) => ($n->logData()['rgpd_withdraw_url'] ?? null) === null);
+        $this->assertNull(ProposalRgpdConsent::withdrawUrlForHolder($proposal, $first->account_holder_id));
+        $this->assertNull(ProposalRgpdConsent::withdrawUrlForProposal($proposal));
+    }
+
+    /** #819 re-review LOW 2: no flagged 1st titular must not fall back to the 2nd's page. */
+    public function test_the_first_holder_link_fails_closed_without_a_flagged_first_holder(): void
+    {
+        [$proposal, $first] = $this->makeProcess(funded: false);
+        AccountHolder::whereKey($first->account_holder_id)->update(['first_holder' => false]);
+
+        // Only one titular: still his link.
+        $this->assertSame(route('public.rgpd.show', ['token' => $first->token]), ProposalRgpdConsent::withdrawUrlForProposal($proposal));
+
+        // Two titulares, none flagged, the 2nd's consent is the latest: no link.
+        $this->addHolder($proposal, 'rui@teste.pt', '245678914');
+        $this->assertNull(ProposalRgpdConsent::withdrawUrlForProposal($proposal));
+
+        // Flagged again: the 1st titular's own link, never the 2nd's.
+        AccountHolder::whereKey($first->account_holder_id)->update(['first_holder' => true]);
+        $this->assertSame(route('public.rgpd.show', ['token' => $first->token]), ProposalRgpdConsent::withdrawUrlForProposal($proposal));
+    }
+
     public function test_the_gc_free_email_and_the_report_carry_the_link_only_in_the_clients_copy(): void
     {
         $url = 'https://lf.test/publico/rgpd/abc';

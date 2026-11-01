@@ -60,11 +60,16 @@ class ProposalRgpdConsent extends Model
     }
 
     /**
-     * Public URL the client should follow to retire (or revisit) their RGPD
-     * consent. We resolve it from the first holder's active (non-superseded)
-     * consent — that's the canonical entry point the client received in the
-     * original signing email. Returns null for legacy proposals that never
-     * went through the consent flow, so callers can skip injection silently.
+     * Public URL the 1st titular should follow to retire (or revisit) his RGPD
+     * consent — for the emails addressed to HIM (docs requests, reminders,
+     * expiries). Returns null for legacy proposals that never went through the
+     * consent flow, so callers can skip injection silently.
+     *
+     * LF-252 (#819 review): fails closed. It used to fall back to the latest
+     * active consent when no holder was flagged first_holder — which could be
+     * the 2nd titular's page, sent to the 1st. Now: the flagged 1st titular,
+     * or the only titular of the process; anything else gets no link. The
+     * shared-address rule of withdrawUrlForHolder() applies too.
      */
     public static function withdrawUrlForProposal(?\App\Models\Proposal $proposal): ?string
     {
@@ -72,24 +77,21 @@ class ProposalRgpdConsent extends Model
             return null;
         }
 
-        $consent = self::where('proposal_id', $proposal->id)
-            ->whereNull('superseded_at')
-            ->whereHas('accountHolder', fn ($q) => $q->where('first_holder', true))
-            ->latest('id')
-            ->first();
+        $holders = self::processHolders($proposal);
+        $first = $holders->where('first_holder', true);
+        $holder = $first->count() === 1 ? $first->first() : ($holders->count() === 1 ? $holders->first() : null);
 
-        if (!$consent) {
-            // Fall back to any active consent on the proposal — covers older
-            // proposals where first_holder wasn't flagged.
-            $consent = self::where('proposal_id', $proposal->id)
-                ->whereNull('superseded_at')
-                ->latest('id')
-                ->first();
-        }
+        return $holder ? self::withdrawUrlForHolder($proposal, (int) $holder->id) : null;
+    }
 
-        return $consent
-            ? route('public.rgpd.show', ['token' => $consent->token])
-            : null;
+    /** Every account holder of the process (via its funding_proposals row). */
+    private static function processHolders(\App\Models\Proposal $proposal): \Illuminate\Support\Collection
+    {
+        $detailIds = \Illuminate\Support\Facades\DB::table('funding_proposals')->where('proposal_id', $proposal->id)->pluck('id');
+
+        return $detailIds->isEmpty()
+            ? collect()
+            : \App\Models\AccountHolder::whereIn('funding_proposal_id', $detailIds)->get(['id', 'email', 'first_holder']);
     }
 
     /**
@@ -167,7 +169,11 @@ class ProposalRgpdConsent extends Model
             $map[(int) $c->account_holder_id][] = $normalise($c->client_email);
         }
 
-        $holders = \App\Models\AccountHolder::whereIn('id', array_keys($map))->get(['id', 'email']);
+        // EVERY holder of the process, also those without a consent row: a 2nd
+        // titular who has not signed yet but uses the 1st one's address shares
+        // that mailbox all the same (#819 review).
+        $holders = self::processHolders($proposal)
+            ->merge(\App\Models\AccountHolder::whereIn('id', array_keys($map))->get(['id', 'email', 'first_holder']));
         foreach ($holders as $h) {
             $map[(int) $h->id][] = $normalise($h->email);
         }
