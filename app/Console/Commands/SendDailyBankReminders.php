@@ -302,6 +302,8 @@ class SendDailyBankReminders extends Command
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 continue;
             }
+            // LF-1100: the CC this process set for this bank goes along.
+            $cc = \App\Support\BankProcessCc::for($proposal->id, [$log->bank_name, $log->recipient_name], $email);
 
             try {
                 $messageId = BankEmailCorrelation::messageId($proposal);
@@ -328,8 +330,9 @@ class SendDailyBankReminders extends Command
 
                     return $mail;
                 };
-                $sendReminder = function (?array $from) use ($buildReminder, $messageId, $email) {
-                    Mail::to($email)->send($buildReminder($from, $messageId));
+                $sendReminder = function (?array $from) use ($buildReminder, $messageId, $email, $cc) {
+                    $pending = Mail::to($email);
+                    ($cc !== [] ? $pending->cc($cc) : $pending)->send($buildReminder($from, $messageId));
                 };
                 GcSenderFallback::send(
                     $senderEmail ? ['address' => $senderEmail, 'name' => $gc->name] : null,
@@ -349,6 +352,7 @@ class SendDailyBankReminders extends Command
                     'context'         => [
                         'bank_name' => $log->bank_name,
                         'daily_reminder' => true,
+                        'cc' => $cc,
                         // So the history line says what this reminder said,
                         // not merely that one went out (LF-1085).
                         'body_preview' => ProcessManagementController::emailBodyPreview(self::REMINDER_TEXT),
@@ -362,7 +366,8 @@ class SendDailyBankReminders extends Command
                     'bank_daily_reminder',
                     $email,
                     fn () => $buildReminder(null, null),
-                    ['bank' => $log->recipient_name]
+                    ['bank' => $log->recipient_name],
+                    $cc
                 );
             } catch (\Throwable $e) {
                 Log::error('Falha ao enviar lembrete diário ao banco', [
@@ -387,6 +392,7 @@ class SendDailyBankReminders extends Command
                     'context'         => [
                         'bank_name'      => $log->bank_name,
                         'daily_reminder' => true,
+                        'cc'             => $cc,
                         'failed'         => true,
                         'failure_reason' => $reason ?: \Illuminate\Support\Str::limit($e->getMessage(), 300),
                         'body_preview'   => ProcessManagementController::emailBodyPreview(self::REMINDER_TEXT),

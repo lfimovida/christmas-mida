@@ -5590,6 +5590,8 @@ class ProcessManagementController extends Controller
                         // Attempt that never left + why (LF-1118).
                         'failed' => $l->email_type_key === self::BANK_EMAIL_FAILED_TYPE,
                         'failure_reason' => $context['failure_reason'] ?? null,
+                        // LF-1100: the CC that went with it (absent on older rows).
+                        'cc' => array_values(array_filter((array) ($context['cc'] ?? []), 'is_string')),
                         'sent_at_formatted' => $l->sent_at?->format('d-m-Y H:i'),
                     ];
                 })->values(),
@@ -5612,6 +5614,13 @@ class ProcessManagementController extends Controller
                     'reminders_muted_at' => $r->reminders_muted_at?->format('d-m-Y H:i'),
                 ]]),
             'banksDailyReminderTime' => $proposal->banks_daily_reminder_time,
+            // LF-1100: emails em CC por banco, deste processo ({bank_name: [..]}).
+            'processBankCc' => (object) \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+                ->whereNotNull('cc_emails')
+                ->get(['bank_name', 'cc_emails'])
+                ->filter(fn ($row) => is_array($row->cc_emails) && $row->cc_emails !== [])
+                ->mapWithKeys(fn ($row) => [$row->bank_name => array_values($row->cc_emails)])
+                ->all(),
             // Per-process opt-in for automatic mail towards the banks — OFF
             // unless the GC armed it (André, 23/08 — LF-355/LF-357).
             'banksAutoRemindersEnabled' => (bool) $proposal->banks_auto_reminders_enabled,
@@ -8178,6 +8187,54 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-1100 — os emails em CC de um banco NESTE processo (um ou mais). Rota
+     * própria e fora de BankManagerPrecedence::FIELDS: o CC não existe no
+     * cadastro do banco, por isso não tem camada de baixo nem entra no «repor».
+     * Vazio limpa. Um endereço inválido recusa o pedido inteiro, a dizer qual.
+     */
+    public function updateBankManagerCc(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $data = $request->validate([
+            'bank_name' => ['required', 'string', 'max:255'],
+            'cc' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, self::REFUSAL_REASON_HEADER);
+        }
+
+        [$emails, $invalid] = \App\Support\BankProcessCc::parse($data['cc'] ?? null);
+        if ($invalid !== []) {
+            return redirect()->back()->withErrors(['cc' => 'Email inválido em CC: ' . implode(', ', $invalid) . '.']);
+        }
+        if (count($emails) > \App\Support\BankProcessCc::MAX) {
+            return redirect()->back()->withErrors(['cc' => 'No máximo ' . \App\Support\BankProcessCc::MAX . ' emails em CC por banco.']);
+        }
+
+        $row = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+            ->where('bank_name', $data['bank_name'])->first();
+        if ($row === null && $emails === []) {
+            return redirect()->back()->with('success', 'CC do banco limpo.');
+        }
+
+        \App\Models\ProposalBankManager::updateOrCreate(
+            ['proposal_id' => $proposal->id, 'bank_name' => $data['bank_name']],
+            ['cc_emails' => $emails === [] ? null : $emails]
+        );
+
+        return redirect()->back()->with('success', $emails === [] ? 'CC do banco limpo.' : 'CC do banco atualizado.');
+    }
+
+    /**
      * Send the process documents to the banks with the GC's personalised note.
      * Gestora de Crédito / Super Gestora / CEO only. Bank emails are persisted
      * per process (proposal_bank_managers), never in the shared bank_contacts.
@@ -8616,6 +8673,8 @@ class ProcessManagementController extends Controller
         $failed = [];
         $failureReasons = [];
         foreach ($recipients as $r) {
+            // LF-1100: the CC this process set for this bank (none = TO only).
+            $cc = \App\Support\BankProcessCc::for($proposal->id, [$r['bank_name'] ?? null], $r['email'] ?? null);
             try {
                 // Minted here, before the send, so it is known whatever the
                 // transport does with it — this is the id a bank's reply quotes
@@ -8652,8 +8711,10 @@ class ProcessManagementController extends Controller
 
                     return $mail;
                 };
-                $sendToBank = function (?array $from) use ($r, $buildMail, $messageId) {
-                    \Illuminate\Support\Facades\Mail::to($r['email'])->send($buildMail($from, $messageId));
+                $sendToBank = function (?array $from) use ($r, $buildMail, $messageId, $cc) {
+                    $pending = \Illuminate\Support\Facades\Mail::to($r['email']);
+                    // Only when there is one: no CC = the exact call as before.
+                    ($cc !== [] ? $pending->cc($cc) : $pending)->send($buildMail($from, $messageId));
                 };
                 \App\Support\GcSenderFallback::send(
                     $senderEmail ? ['address' => $senderEmail, 'name' => $gc->name] : null,
@@ -8669,6 +8730,8 @@ class ProcessManagementController extends Controller
                     'subject'         => $subject,
                     'context'         => [
                         'bank_name' => $r['bank_name'],
+                        // LF-1100: who was copied, for the history line.
+                        'cc' => $cc,
                         // The history line has to say WHICH email went out,
                         // not just that one did (LF-1085) — with several
                         // reminders and custom emails per bank the rows were
@@ -8706,7 +8769,8 @@ class ProcessManagementController extends Controller
                     'documents_sent_to_bank',
                     $r['email'],
                     fn () => $buildMail(null, null),
-                    ['bank' => $r['bank_name']]
+                    ['bank' => $r['bank_name']],
+                    $cc
                 );
             } catch (\Throwable $e) {
                 $failed[] = $r['bank_name'];
@@ -8733,6 +8797,7 @@ class ProcessManagementController extends Controller
                     'subject'         => $subject,
                     'context'         => [
                         'bank_name'      => $r['bank_name'],
+                        'cc'             => $cc,
                         'failed'         => true,
                         'failure_reason' => $reason ?: \Illuminate\Support\Str::limit($e->getMessage(), 300),
                         'body_preview'   => self::emailBodyPreview($note),
@@ -8889,10 +8954,12 @@ class ProcessManagementController extends Controller
      * @param  callable(): \App\Mail\ProcessDocumentsToBanksMail  $build  um Mailable novo por cópia
      * @return int quantas cópias saíram
      */
-    public static function sendBankEmailCopies(Proposal $proposal, string $typeKey, string $bankEmail, callable $build, array $context = []): int
+    public static function sendBankEmailCopies(Proposal $proposal, string $typeKey, string $bankEmail, callable $build, array $context = [], array $bankCc = []): int
     {
         $sent = 0;
-        foreach (\App\Services\EmailNotificationService::copyRecipients($typeKey, $proposal, [$bankEmail]) as $copy) {
+        // LF-1100: whoever is already in the bank email's CC got it — no
+        // second, internal copy to the same address.
+        foreach (\App\Services\EmailNotificationService::copyRecipients($typeKey, $proposal, [$bankEmail, ...$bankCc]) as $copy) {
             try {
                 \Illuminate\Support\Facades\Mail::to($copy['email'])->send($build()->asInternalCopy());
                 $sent++;

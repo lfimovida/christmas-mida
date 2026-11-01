@@ -979,6 +979,10 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/gestor-banco', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManager'])
             ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.update-bank-manager');
+        // LF-1100: emails em CC de um banco, POR PROCESSO.
+        Route::patch('/{id}/gestor-banco/cc', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManagerCc'])
+            ->middleware('authz:assertBankManagerProcessScope')
+            ->name('process.update-bank-manager-cc');
 
         // Bancos Mutuantes (Fase 3): FINES por banco + relatório ao cliente.
         //

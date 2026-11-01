@@ -13,6 +13,7 @@ import { Button } from "@/Components/ui/button";
 // LF-100369 F6 — separadores do detalhe (lógica pura, testada em tests/js).
 import { availableDetailTabs, tabFromSearch, tabFromHash, effectiveTab, tabForSection, urlWithTab, DETAIL_TABS } from "@/lib/processDetailTabs";
 import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { normaliseCcInput } from "@/lib/bankCc";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/Components/ui/tabs";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
@@ -6722,7 +6723,48 @@ function GestorCell({ proposalId, bank, field, placeholder, type = "text", canMa
     );
 }
 
-function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false, onAnalyzeFine = null, fineAnalyzing = false, getInsurancePdfBlob = null, fineError = null, onRetryFine = null, onDismissFineError = null, flushMapSave = null, orphanedBankNames = [], getSendFineWarnings = null }) {
+// LF-1100 — emails em CC deste banco NESTE processo (um ou mais, separados por
+// vírgula). Seguem em todos os envios do processo para o banco: documentos,
+// envios agendados e lembretes automáticos. Grava ao sair do campo; vazio limpa.
+// Não há CC no cadastro do banco, por isso não há valor global a repor.
+function BankCcCell({ proposalId, bankName, emails = [], canManage }) {
+    const joined = (emails || []).join(", ");
+    const [val, setVal] = useState(joined);
+    const [saving, setSaving] = useState(false);
+    useEffect(() => { setVal(joined); }, [joined]);
+
+    if (!canManage) return <GestorPill value={joined} placeholder="Sem CC" />;
+
+    const persist = (next) => {
+        if (normaliseCcInput(next) === normaliseCcInput(joined)) return; // sem alteração
+        setSaving(true);
+        router.patch(route('process.update-bank-manager-cc', { id: proposalId }), { bank_name: bankName, cc: next || null }, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => handleToast({ message: next ? 'CC do banco atualizado.' : 'CC do banco limpo.', type: 'success' }),
+            onError: (e) => {
+                setVal(joined);
+                handleToast({ message: 'Não foi possível guardar o CC', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' });
+            },
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    return (
+        <input
+            type="text"
+            value={val}
+            onChange={(e) => setVal(e.target.value)}
+            onBlur={() => persist(val.trim())}
+            placeholder="email1, email2"
+            aria-label={`Emails em CC — ${bankName}`}
+            disabled={saving}
+            className={`w-full rounded-lg px-3 py-2 text-center text-sm text-neutral-800 border-0 focus:ring-2 focus:ring-accent placeholder-accent/60 disabled:opacity-60 ${joined ? "bg-accent/10 ring-1 ring-accent/30" : "bg-neutral-100"}`}
+        />
+    );
+}
+
+function BanksProcessCard({ proposalId, banks = [], bankCc = {}, fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false, onAnalyzeFine = null, fineAnalyzing = false, getInsurancePdfBlob = null, fineError = null, onRetryFine = null, onDismissFineError = null, flushMapSave = null, orphanedBankNames = [], getSendFineWarnings = null }) {
     const [showReport, setShowReport] = useState(false);
     // LF-100233 — colunas sem FINE válida à espera de confirmação no «Enviar»
     // (null = diálogo fechado).
@@ -7134,6 +7176,10 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                         <tr>
                             <td className="text-sm text-neutral-700 py-2 pr-4 whitespace-nowrap">Contacto Telefónico</td>
                             {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="gestor_contacto" placeholder="Contacto" canManage={canManage} /></td>))}
+                        </tr>
+                        <tr>
+                            <td className="text-sm text-neutral-700 py-2 pr-4 whitespace-nowrap">CC (um ou mais emails)</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><BankCcCell proposalId={proposalId} bankName={b.bank_name} emails={bankCc?.[b.bank_name] || []} canManage={canManage} /></td>))}
                         </tr>
                     </tbody>
                 </table>
@@ -7612,6 +7658,8 @@ const LIVE_SYNC_PROPS = [
     'bankFines',
     'clientReport',
     'processBankManagers',
+    // LF-1100: CC por banco deste processo.
+    'processBankCc',
     // LF-100449: o contacto RESOLVIDO que o cartão «Comunicação com os Bancos»,
     // o modal de envio e o mapa leem. Sem ele no fio, uma correção feita noutra
     // sessão (matriz do Mapa) nunca chegava a este cartão: o envio seguinte
@@ -7765,7 +7813,7 @@ function useLiveProcessState({ processId, revision, paused }) {
     }, [processId]);
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {}, timelineEnabled = false }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], processBankCc = {}, bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {}, timelineEnabled = false }) {
     // LF-1494: «sócio-gerente» on a company process, «titular» otherwise.
     const holderNouns = useHolderNouns();
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
@@ -9768,6 +9816,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             <BanksProcessCard
                                                 proposalId={proposal?.id}
                                                 banks={processBankManagers}
+                                                bankCc={processBankCc}
                                                 fines={bankFines}
                                                 clientReport={clientReport}
                                                 getMapPdfBlob={() => (mapPdfBlobRef.current ? mapPdfBlobRef.current() : null)}
