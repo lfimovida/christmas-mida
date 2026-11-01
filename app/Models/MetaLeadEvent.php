@@ -19,8 +19,14 @@ class MetaLeadEvent extends Model
     public const STATUS_FAILED = 'failed';
     public const STATUS_IGNORED = 'ignored';
 
-    /** Tentativas antes de desistir (falhas da Graph API, lead sem contacto…). */
-    public const MAX_ATTEMPTS = 5;
+    /**
+     * Revisão #842 — espera depois de cada tentativa falhada (minutos): as
+     * tentativas espalham-se por ~5 h e um corte de minutos não perde a lead.
+     */
+    public const BACKOFF_MINUTES = [1, 5, 15, 60, 240];
+
+    /** Tentativas antes de desistir: a primeira mais uma por cada espera. */
+    public const MAX_ATTEMPTS = 6;
 
     /** Um `processing` mais velho do que isto foi um processo que morreu a meio. */
     public const STALE_PROCESSING_MINUTES = 15;
@@ -34,6 +40,8 @@ class MetaLeadEvent extends Model
         'attempts',
         'last_error',
         'lead_id',
+        'next_attempt_at',
+        'failed_alerted_at',
         'meta_created_at',
         'processed_at',
     ];
@@ -42,6 +50,8 @@ class MetaLeadEvent extends Model
         'attempts' => 'integer',
         'meta_created_at' => 'datetime',
         'processed_at' => 'datetime',
+        'next_attempt_at' => 'datetime',
+        'failed_alerted_at' => 'datetime',
     ];
 
     public function lead()

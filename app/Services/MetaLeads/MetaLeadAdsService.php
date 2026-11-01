@@ -91,7 +91,7 @@ class MetaLeadAdsService
                 }
 
                 $created = is_numeric($value['created_time'] ?? null)
-                    ? now()->setTimestamp((int) $value['created_time'])
+                    ? \Illuminate\Support\Carbon::createFromTimestamp((int) $value['created_time'])->setTimezone(config('app.timezone'))
                     : null;
 
                 $recorded += DB::table('meta_lead_events')->insertOrIgnore([
@@ -144,7 +144,8 @@ class MetaLeadAdsService
 
         MetaLeadEvent::query()
             ->where(function ($q) {
-                $q->where('status', MetaLeadEvent::STATUS_PENDING)
+                $q->where(fn ($q) => $q->where('status', MetaLeadEvent::STATUS_PENDING)
+                        ->where(fn ($q) => $q->whereNull('next_attempt_at')->orWhere('next_attempt_at', '<=', now())))
                     ->orWhere(fn ($q) => $q->where('status', MetaLeadEvent::STATUS_PROCESSING)
                         ->where('updated_at', '<', now()->subMinutes(MetaLeadEvent::STALE_PROCESSING_MINUTES)));
             })
@@ -234,9 +235,12 @@ class MetaLeadAdsService
     private function fail(MetaLeadEvent $event, string $code): string
     {
         $final = $event->attempts >= MetaLeadEvent::MAX_ATTEMPTS;
+        $waits = MetaLeadEvent::BACKOFF_MINUTES;
+        $wait = $waits[min(max($event->attempts, 1), count($waits)) - 1];
         $event->forceFill([
             'status' => $final ? MetaLeadEvent::STATUS_FAILED : MetaLeadEvent::STATUS_PENDING,
             'last_error' => $code,
+            'next_attempt_at' => $final ? null : now()->addMinutes($wait),
             'processed_at' => $final ? now() : null,
         ])->save();
 
@@ -245,9 +249,56 @@ class MetaLeadAdsService
                 'event_id' => $event->id,
                 'error' => $code,
             ]);
+            self::alertFailed($event);
         }
 
         return $event->status;
+    }
+
+    /**
+     * Revisão #842 — a direção sabe que uma lead da Meta ficou por tratar, pelas
+     * Definições de Email (`meta_lead_failed`). Só ids e o código do erro,
+     * nunca dados da pessoa.
+     */
+    private static function alertFailed(MetaLeadEvent $event): void
+    {
+        try {
+            EmailNotificationService::send('meta_lead_failed', [
+                'event_id' => $event->id,
+                'leadgen_id' => $event->leadgen_id,
+                'form_id' => $event->form_id,
+                'ad_id' => $event->ad_id,
+                'attempts' => $event->attempts,
+                'last_error' => $event->last_error,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Meta lead ads: aviso de lead falhada não saiu', ['event_id' => $event->id, 'error' => get_class($e)]);
+        }
+
+        // A retenção da linha conta a partir do aviso.
+        $event->forceFill(['failed_alerted_at' => now()])->save();
+    }
+
+    /**
+     * Revisão #842 — volta a pôr na fila leads falhadas (meta-leads:retry):
+     * tentativas a zero, sem espera.
+     *
+     * @param  list<int>|null  $ids  null = todas as falhadas
+     * @return int quantas
+     */
+    public static function retryFailed(?array $ids = null): int
+    {
+        return MetaLeadEvent::query()
+            ->where('status', MetaLeadEvent::STATUS_FAILED)
+            ->when($ids !== null, fn ($q) => $q->whereIn('id', $ids))
+            ->update([
+                'status' => MetaLeadEvent::STATUS_PENDING,
+                'attempts' => 0,
+                'next_attempt_at' => null,
+                'processed_at' => null,
+                'failed_alerted_at' => null,
+                'updated_at' => now(),
+            ]);
     }
 
     /** A lead da Graph → Centro de Leads, consentimento e aviso. */
@@ -416,7 +467,8 @@ class MetaLeadAdsService
             $at = $event->meta_created_at;
             if (is_string($graphLead['created_time'] ?? null)) {
                 try {
-                    $at = \Illuminate\Support\Carbon::parse($graphLead['created_time']);
+                    // A Meta manda UTC («+0000»); grava-se na hora da app (Lisboa).
+                    $at = \Illuminate\Support\Carbon::parse($graphLead['created_time'])->setTimezone(config('app.timezone'));
                 } catch (\Throwable) {
                     // fica a hora do aviso do webhook
                 }
@@ -460,9 +512,17 @@ class MetaLeadAdsService
     {
         $days = max(1, (int) config('services.meta_leads.event_retention_days', 90));
 
+        $cutoff = now()->subDays($days);
+
+        // Uma falhada só sai 90 dias depois do aviso; resolvida (meta-leads:retry)
+        // deixa de estar failed. Sem aviso registado, fica.
         return MetaLeadEvent::query()
-            ->whereIn('status', [MetaLeadEvent::STATUS_PROCESSED, MetaLeadEvent::STATUS_IGNORED, MetaLeadEvent::STATUS_FAILED])
-            ->where('processed_at', '<', now()->subDays($days))
+            ->where(fn ($q) => $q
+                ->where(fn ($q) => $q->whereIn('status', [MetaLeadEvent::STATUS_PROCESSED, MetaLeadEvent::STATUS_IGNORED])
+                    ->where('processed_at', '<', $cutoff))
+                ->orWhere(fn ($q) => $q->where('status', MetaLeadEvent::STATUS_FAILED)
+                    ->whereNotNull('failed_alerted_at')
+                    ->where('failed_alerted_at', '<', $cutoff)))
             ->delete();
     }
 }

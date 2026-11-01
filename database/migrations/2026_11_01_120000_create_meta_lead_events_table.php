@@ -36,6 +36,10 @@ return new class extends Migration
                 // Só um código técnico (p. ex. «graph_http_400»), nunca a resposta da Meta.
                 $table->string('last_error', 120)->nullable();
                 $table->unsignedBigInteger('lead_id')->nullable()->index();
+                // Revisão #842: espera entre tentativas (MetaLeadEvent::BACKOFF_MINUTES).
+                $table->timestamp('next_attempt_at')->nullable()->index();
+                // Quando a direção foi avisada de que a lead falhou de vez.
+                $table->timestamp('failed_alerted_at')->nullable();
                 $table->timestamp('meta_created_at')->nullable();
                 $table->timestamp('processed_at')->nullable();
                 $table->timestamps();
@@ -64,14 +68,40 @@ return new class extends Migration
                 'include_assigned' => false,
             ]
         );
+
+        // Revisão #842 — uma lead da Meta que falhou todas as tentativas. Só ids.
+        $failed = EmailNotificationType::updateOrCreate(
+            ['key' => 'meta_lead_failed'],
+            [
+                'name' => 'Lead da Meta por Tratar (falhou)',
+                'description' => 'Quando uma lead de um anúncio da Meta falha todas as tentativas de entrar no Centro de Leads. Leva só ids; tentar de novo com php artisan meta-leads:retry.',
+                'category' => 'leads',
+                'is_active' => true,
+            ]
+        );
+
+        EmailNotificationSetting::firstOrCreate(
+            ['email_notification_type_id' => $failed->id],
+            [
+                'is_enabled' => true,
+                'recipient_type' => 'roles',
+                'recipient_roles' => ['CEO', 'MarketingDirector'],
+                'recipient_emails' => [],
+                'user_related_field' => null,
+                'include_supervisor' => false,
+                'include_assigned' => false,
+            ]
+        );
     }
 
     public function down(): void
     {
-        $type = EmailNotificationType::where('key', 'new_meta_lead')->first();
-        if ($type) {
-            EmailNotificationSetting::where('email_notification_type_id', $type->id)->delete();
-            $type->delete();
+        foreach (['new_meta_lead', 'meta_lead_failed'] as $key) {
+            $type = EmailNotificationType::where('key', $key)->first();
+            if ($type) {
+                EmailNotificationSetting::where('email_notification_type_id', $type->id)->delete();
+                $type->delete();
+            }
         }
 
         Schema::dropIfExists('meta_lead_events');

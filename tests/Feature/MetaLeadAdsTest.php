@@ -8,6 +8,7 @@ use App\Models\Lead;
 use App\Models\MarketingConsent;
 use App\Models\MetaLeadEvent;
 use App\Models\User;
+use App\Notifications\MetaLeadFailedNotification;
 use App\Notifications\NewMetaLeadNotification;
 use App\Services\MetaLeads\MetaLeadAdsService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -344,6 +345,10 @@ class MetaLeadAdsTest extends TestCase
         $this->assertSame(1, $event->attempts);
         $this->assertSame(0, Lead::count());
 
+        // A segunda tentativa espera pelo backoff (1 min).
+        $this->artisan('meta-leads:process')->assertSuccessful();
+        $this->assertSame(1, $event->fresh()->attempts);
+        $this->travel(2)->minutes();
         $this->artisan('meta-leads:process')->assertSuccessful();
         $event->refresh();
         $this->assertSame(MetaLeadEvent::STATUS_PROCESSED, $event->status);
@@ -384,22 +389,127 @@ class MetaLeadAdsTest extends TestCase
         Http::assertSentCount(2);
     }
 
-    public function test_a_graph_failure_is_retried_then_given_up_without_storing_the_response(): void
+    public function test_a_graph_failure_is_retried_with_backoff_then_given_up_and_management_is_told(): void
     {
+        Notification::fake();
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $consultant = User::factory()->create();
+        $consultant->assignRole('Consultant');
         Http::fake([self::GRAPH => Http::response(['error' => ['message' => 'Marta Exemplo marta@example.invalid']], 400)]);
         $this->postWebhook($this->fixture('webhook-leadgen.json'));
 
+        $started = now();
+        $waited = 0;
         for ($i = 1; $i <= MetaLeadEvent::MAX_ATTEMPTS; $i++) {
             $this->artisan('meta-leads:process')->assertSuccessful();
             $event = MetaLeadEvent::sole();
             $this->assertSame($i, $event->attempts);
-            $this->assertSame($i < MetaLeadEvent::MAX_ATTEMPTS ? MetaLeadEvent::STATUS_PENDING : MetaLeadEvent::STATUS_FAILED, $event->status);
             $this->assertSame('graph_http_400', $event->last_error);
+
+            if ($i < MetaLeadEvent::MAX_ATTEMPTS) {
+                $this->assertSame(MetaLeadEvent::STATUS_PENDING, $event->status);
+                $wait = MetaLeadEvent::BACKOFF_MINUTES[$i - 1];
+                $this->assertEqualsWithDelta(now()->addMinutes($wait)->getTimestamp(), $event->next_attempt_at->getTimestamp(), 2);
+
+                // Antes da espera acabar não há nova tentativa.
+                $this->travel($wait - 1)->minutes();
+                $this->artisan('meta-leads:process')->assertSuccessful();
+                $this->assertSame($i, $event->fresh()->attempts, "tentativa {$i}: correu antes do backoff");
+                $this->travel(1)->minutes();
+                $waited += $wait;
+            }
         }
+
+        $this->assertSame(MetaLeadEvent::STATUS_FAILED, $event->status);
+        $this->assertNotNull($event->failed_alerted_at);
+        $this->assertSame(array_sum(MetaLeadEvent::BACKOFF_MINUTES), $waited, 'as tentativas espalham-se por horas');
+        $this->assertGreaterThanOrEqual(5 * 60, $started->diffInMinutes(now()));
 
         $this->artisan('meta-leads:process')->assertSuccessful();
         Http::assertSentCount(MetaLeadEvent::MAX_ATTEMPTS);
         $this->assertSame(0, Lead::count());
+
+        // O aviso: só ids, pelas Definições de Email, à direção.
+        Notification::assertSentTo($ceo, MetaLeadFailedNotification::class, function ($n) use ($ceo, $event) {
+            $data = $n->toArray($ceo)['data'];
+            $this->assertSame(['event_id', 'leadgen_id', 'form_id', 'ad_id', 'attempts', 'last_error'], array_keys($data));
+            $this->assertStringNotContainsString('Marta', json_encode($data));
+
+            return $data['event_id'] === $event->id && $data['leadgen_id'] === self::LEADGEN;
+        });
+        Notification::assertSentToTimes($ceo, MetaLeadFailedNotification::class, 1);
+        Notification::assertNotSentTo($consultant, MetaLeadFailedNotification::class);
+    }
+
+    public function test_the_failure_alert_obeys_the_email_settings_switch_and_renders(): void
+    {
+        $this->assertTrue(EmailNotificationSetting::where('email_notification_type_id', EmailNotificationType::where('key', 'meta_lead_failed')->value('id'))->value('is_enabled'));
+
+        $html = view('emails.notifications.meta-lead-failed', ['data' => [
+            'event_id' => 7, 'leadgen_id' => self::LEADGEN, 'form_id' => '1', 'ad_id' => null, 'attempts' => 6, 'last_error' => 'graph_http_400',
+        ]])->render();
+        $this->assertStringContainsString('meta-leads:retry 7', $html);
+        $this->assertStringContainsString(self::LEADGEN, $html);
+
+        Notification::fake();
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        EmailNotificationSetting::where('email_notification_type_id', EmailNotificationType::where('key', 'meta_lead_failed')->value('id'))
+            ->update(['is_enabled' => false]);
+        Http::fake([self::GRAPH => Http::response([], 500)]);
+        $this->postWebhook($this->fixture('webhook-leadgen.json'));
+        MetaLeadEvent::query()->update(['attempts' => MetaLeadEvent::MAX_ATTEMPTS - 1]);
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+
+        $this->assertSame(MetaLeadEvent::STATUS_FAILED, MetaLeadEvent::sole()->status);
+        Notification::assertNothingSent();
+    }
+
+    public function test_retry_puts_failed_leads_back_in_the_queue(): void
+    {
+        $failed = MetaLeadEvent::create(['leadgen_id' => self::LEADGEN, 'status' => MetaLeadEvent::STATUS_FAILED, 'attempts' => 6, 'processed_at' => now(), 'failed_alerted_at' => now(), 'last_error' => 'graph_http_500']);
+        $other = MetaLeadEvent::create(['leadgen_id' => '2', 'status' => MetaLeadEvent::STATUS_FAILED, 'attempts' => 6, 'processed_at' => now(), 'failed_alerted_at' => now()]);
+
+        $this->artisan('meta-leads:retry')->assertExitCode(\Illuminate\Console\Command::INVALID);
+        $this->artisan('meta-leads:retry', ['ids' => [$failed->id]])->assertSuccessful();
+
+        $failed->refresh();
+        $this->assertSame(MetaLeadEvent::STATUS_PENDING, $failed->status);
+        $this->assertSame(0, $failed->attempts);
+        $this->assertNull($failed->next_attempt_at);
+        $this->assertNull($failed->failed_alerted_at);
+        $this->assertSame(MetaLeadEvent::STATUS_FAILED, $other->fresh()->status);
+
+        $this->fakeGraph();
+        $this->artisan('meta-leads:process')->assertSuccessful();
+        $this->assertSame(MetaLeadEvent::STATUS_PROCESSED, $failed->fresh()->status);
+        $this->assertSame(1, Lead::count());
+
+        $this->artisan('meta-leads:retry', ['--all' => true])->assertSuccessful();
+        $this->assertSame(MetaLeadEvent::STATUS_PENDING, $other->fresh()->status);
+    }
+
+    /** Revisão #842 (LOW): a hora da Meta (UTC) grava-se na hora de Lisboa; verão = UTC+1. */
+    public function test_meta_times_are_stored_in_the_app_timezone(): void
+    {
+        // Como em produção (APP_TIMEZONE vazio = Lisboa); o phpunit corre em UTC.
+        config(['app.timezone' => 'Europe/Lisbon']);
+        $previous = date_default_timezone_get();
+        date_default_timezone_set('Europe/Lisbon');
+        $this->beforeApplicationDestroyed(fn () => date_default_timezone_set($previous));
+        $summer = 1784108400; // 2026-07-15 09:40:00 UTC
+        $body = str_replace('1761990000', (string) $summer, $this->fixture('webhook-leadgen.json'));
+        $graph = json_decode($this->fixture('graph-lead.json'), true);
+        $graph['created_time'] = '2026-07-15T09:40:00+0000';
+        $this->fakeGraph($graph);
+        $this->postWebhook($body)->assertOk();
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+
+        $this->assertSame('2026-07-15 10:40:00', \Illuminate\Support\Facades\DB::table('meta_lead_events')->value('meta_created_at'));
+        $this->assertSame('2026-07-15 10:40:00', \Illuminate\Support\Facades\DB::table('marketing_consents')->value('consented_at'));
     }
 
     public function test_a_lead_without_contact_is_ignored(): void
@@ -453,9 +563,17 @@ class MetaLeadAdsTest extends TestCase
         $recent = MetaLeadEvent::create(['leadgen_id' => '2', 'status' => MetaLeadEvent::STATUS_PROCESSED, 'processed_at' => now()->subDays(10)]);
         $pending = MetaLeadEvent::create(['leadgen_id' => '3', 'status' => MetaLeadEvent::STATUS_PENDING]);
 
-        $this->assertSame(1, MetaLeadAdsService::purgeOldEvents());
+        // Falhadas: só 90 dias depois do aviso; sem aviso registado, ficam.
+        $failedOld = MetaLeadEvent::create(['leadgen_id' => '4', 'status' => MetaLeadEvent::STATUS_FAILED, 'processed_at' => now()->subDays(200), 'failed_alerted_at' => now()->subDays(91)]);
+        $failedRecent = MetaLeadEvent::create(['leadgen_id' => '5', 'status' => MetaLeadEvent::STATUS_FAILED, 'processed_at' => now()->subDays(200), 'failed_alerted_at' => now()->subDays(10)]);
+        $failedUnalerted = MetaLeadEvent::create(['leadgen_id' => '6', 'status' => MetaLeadEvent::STATUS_FAILED, 'processed_at' => now()->subDays(200)]);
+
+        $this->assertSame(2, MetaLeadAdsService::purgeOldEvents());
         $this->assertNull($old->fresh());
         $this->assertNotNull($recent->fresh());
         $this->assertNotNull($pending->fresh());
+        $this->assertNull($failedOld->fresh());
+        $this->assertNotNull($failedRecent->fresh());
+        $this->assertNotNull($failedUnalerted->fresh());
     }
 }
