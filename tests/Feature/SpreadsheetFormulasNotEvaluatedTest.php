@@ -239,10 +239,14 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
         // same — but a SUBTOTAL over zeros is a real 0 and must pass.
         $path = $this->workbook(function ($sheet) {
             $sheet->fromArray([['Mediadores:', 'Mediador Inventado 105', 'Totais:']], null, 'A1');
-            $sheet->fromArray([['Jan', 0, null]], null, 'A2');
+            $sheet->setCellValue('A2', 'Jan');
+            // setCellValue, not fromArray: fromArray skips a 0 (loose null
+            // comparison), and an absent input would not test anything.
+            $sheet->setCellValue('B2', 0);
             $sheet->setCellValue('A3', 'Totais:');
             $sheet->setCellValue('B3', '=SUBTOTAL(9,B2:B2)');
         }, 'cached');
+        $this->assertTrue(IOFactory::load($path)->getActiveSheet()->cellExists('B2'), 'pré-condição: a entrada existe e vale 0');
         $this->debtUser();
 
         $this->artisan('import:cancellation-debt-excel', [
