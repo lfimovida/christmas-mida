@@ -267,6 +267,38 @@ class WhatsAppUnmatchedAdminTest extends TestCase
         $this->assertSame(0, ProcessNote::where('proposal_id', $proposal->id)->count());
     }
 
+    /**
+     * A corrida: o RGPD é recusado DEPOIS da primeira verificação e antes do
+     * lock. A transação do associar começa, o processo passa a «Recusado RGPD»
+     * nesse instante, e a re-leitura sob lock tem de recusar (sem ela, a
+     * mensagem e o telefone entravam num processo já fechado).
+     */
+    public function test_a_refusal_that_lands_between_the_check_and_the_lock_still_writes_nothing(): void
+    {
+        [$proposal, $holder] = $this->process();
+        $row = $this->held();
+        $cm = $this->user('CreditManager');
+
+        $fired = false;
+        \Illuminate\Support\Facades\Event::listen(\Illuminate\Database\Events\TransactionBeginning::class, function () use (&$fired, $proposal) {
+            if ($fired) {
+                return;
+            }
+            $fired = true;
+            \Illuminate\Support\Facades\DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Recusado RGPD']);
+        });
+
+        $this->actingAs($cm)
+            ->post(route('whatsapp-unmatched.associate', $row->id), ['account_holder_id' => $holder->id, 'update_phone' => true])
+            ->assertForbidden();
+
+        $this->assertTrue($fired, 'Premissa: a recusa entrou durante o pedido.');
+        $this->assertDatabaseHas('whatsapp_unmatched_messages', ['id' => $row->id]);
+        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertSame('912 345 678', $holder->fresh()->phone_number);
+        $this->assertSame(0, ProcessNote::where('proposal_id', $proposal->id)->count());
+    }
+
     /** Consentimento assinado e depois retirado: o processo já não aceita dados novos do cliente. */
     public function test_a_process_whose_rgpd_consent_was_withdrawn_takes_neither_the_message_nor_the_phone(): void
     {

@@ -153,6 +153,14 @@ class WhatsAppUnmatchedController extends Controller
         }
 
         $moved = DB::transaction(function () use ($message, $holder, $proposal, $updatePhone, $phone) {
+            // Primeiro o processo, sob lock — a mesma ordem da retirada/recusa
+            // do RGPD (writeUnlessRgpdWithdrawn) — e re-ler: o RGPD pode ter
+            // sido recusado entre a verificação acima e aqui.
+            $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+            if ($locked === null || $locked->rgpdRefusedWriteRefusal() !== null || $locked->rgpdWithdrawn()) {
+                abort(403, ProcessManagementController::RGPD_WITHDRAWN_REFUSAL, ['X-Refusal-Reason' => '1']);
+            }
+
             // Apagar primeiro: se outra pessoa já tratou esta linha, apaga 0 e
             // nada se escreve — a mensagem nunca entra duas vezes na conversa.
             if (WhatsAppUnmatchedMessage::whereKey($message->id)->delete() !== 1) {
@@ -177,11 +185,6 @@ class WhatsAppUnmatchedController extends Controller
                 'created_at' => $message->created_at,
             ]);
 
-            // Re-ler sob lock: o RGPD pode ter sido recusado entre a leitura e aqui.
-            $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
-            if ($locked->rgpdRefusedWriteRefusal() !== null || $locked->rgpdWithdrawn()) {
-                abort(403, ProcessManagementController::RGPD_WITHDRAWN_REFUSAL, ['X-Refusal-Reason' => '1']);
-            }
 
             if ($updatePhone && $holder->phone_number !== $phone) {
                 $previous = (string) $holder->phone_number;
