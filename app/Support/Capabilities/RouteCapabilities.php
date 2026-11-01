@@ -113,6 +113,9 @@ final class RouteCapabilities
         'organograma.update-supervisor' => 'organograma.mudar_supervisor',
 
         // ------------------------------------------------- Crédito (processos)
+        'bancos-mutuantes.store' => 'bancos.gerir_empresa',
+        'bancos-mutuantes.update' => 'bancos.gerir_empresa',
+        'bancos-mutuantes.destroy' => 'bancos.gerir_empresa',
         'bancos-mutuantes.*' => 'bancos.gerir',
         'process.dev.simulate-reminder-day' => 'processos.debug_lembretes',
         'process.store' => 'processos.criar',

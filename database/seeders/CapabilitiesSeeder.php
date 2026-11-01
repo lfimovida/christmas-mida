@@ -134,7 +134,11 @@ class CapabilitiesSeeder extends Seeder
         // ReviewProposalsAccess::ROLES (mais a flag can_access_insurance do utilizador)
         'propostas.rever' => ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee'],
         'propostas.atribuir' => ['CreditManager', 'CEO', 'JuniorDistrictDirector', 'TeamDirector'],
-        'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO'],
+        // LF-1102: o Administrativo entra para manter as predefinições da empresa;
+        // a Gestora de Crédito fica (o seu contacto por banco), mas sem as editar.
+        'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO', 'AdministrativeCoordinator'],
+        // = BancoMutuanteController::COMPANY_EDITOR_ROLES
+        'bancos.gerir_empresa' => ['CEO', 'AdministrativeCoordinator', 'CreditManager'],
         // = ProcessEmailAccess::DEFAULT_ROLES (o teste confirma), dentro de
         // ProcessEmailAccess::ROLES, mais a flag process_email.enabled. LF-100454:
         // quem vê a caixa é a definição `process_email_access_roles`; run() grava-a
