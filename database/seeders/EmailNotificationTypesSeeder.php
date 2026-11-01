@@ -1079,6 +1079,22 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-1138 — a mesma entrada vive na migração
+                // 2026_11_01_120000_seed_microsite_recruitment_email; muda as duas.
+                'key' => 'microsite_recruitment_submitted',
+                'name' => 'Candidatura pelo Microsite do Diretor',
+                'description' => 'Aviso ao diretor quando alguém se candidata à sua equipa através do seu microsite («Junta-te à minha equipa»).',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'owner_id',
+                ],
+            ],
+            [
                 'key' => 'recruitment_candidate_confirmation',
                 'name' => 'Confirmação de Candidatura ao Candidato',
                 'description' => 'Email enviado ao candidato confirmando que a candidatura foi recebida.',

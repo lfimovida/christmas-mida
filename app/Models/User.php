@@ -178,6 +178,19 @@ class User extends Authenticatable
     }
 
     /**
+     * LF-1138 — o microsite deste utilizador tem «Junta-te à minha equipa»:
+     * microsite vivo E um papel recrutador (AcademyCandidatePolicy::DIRECTOR_TIER,
+     * o mesmo conjunto que trabalha o funil de recrutamento). O consultor não
+     * recruta; o CEO (que tem microsite mas não está no DIRECTOR_TIER) também
+     * não ganha a secção. A página e a rota de candidatura perguntam aqui.
+     */
+    public function micrositeRecruits(): bool
+    {
+        return $this->hasLiveMicrosite()
+            && $this->hasAnyRole(\App\Policies\AcademyCandidatePolicy::DIRECTOR_TIER);
+    }
+
+    /**
      * O URL público do microsite deste utilizador (/consultor/{slug}), ou null
      * se não tiver um microsite vivo (hasLiveMicrosite: a mesma regra com que
      * a página pública decide servir ou dar 404), por isso um link devolvido
