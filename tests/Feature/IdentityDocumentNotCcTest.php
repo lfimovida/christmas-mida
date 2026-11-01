@@ -324,4 +324,40 @@ class IdentityDocumentNotCcTest extends TestCase
         // 2.º titular registado com passaporte: é o documento pedido.
         $this->assertSame([$archived->id => true, $requested->id => false], $flags);
     }
+
+    /**
+     * Revisão do #811: o passaporte carregado e ainda por submeter não aparece
+     * à equipa (staging), e depois de submetido diz «Passaporte», não «Cartão
+     * de Cidadão».
+     */
+    public function test_an_unsubmitted_passport_is_hidden_from_staff_and_labelled_by_its_type_once_submitted(): void
+    {
+        $proposal = $this->makeProcess('cc', 'passport');
+        [$first, $second] = $this->holders($proposal);
+        $this->identityOnFile($proposal, $first, 'cc', 'front');
+        $this->identityOnFile($proposal, $first, 'cc', 'back');
+        $this->upload($proposal, $second, null, 'passaporte.pdf')->assertSessionHasNoErrors();
+        $passport = Document::where('account_holder_id', $second->id)->firstOrFail();
+        // A página de revisão lista os estados do setor pelo slug «fundings».
+        \App\Models\BusinessSector::whereKey(2)->update(['slug' => 'fundings']);
+
+        $staffIds = function () use ($proposal, $second) {
+            $cc = collect($this->actingAs($this->creditManager)->get("/processos/detalhe/{$proposal->id}")
+                ->assertOk()->viewData('page')['props']['ccDocuments'] ?? [])->firstWhere('titular_id', $second->id);
+            $review = collect($this->actingAs($this->creditManager)->get(route('proposal.review-funding-specific', $proposal->id))->assertOk()
+                ->viewData('page')['props']['ccDocuments'] ?? [])->firstWhere('titular_id', $second->id);
+
+            return [collect($cc['documents'] ?? [])->keyBy('id')->all(), collect($review['documents'] ?? [])->pluck('id')->all()];
+        };
+
+        [$detail, $review] = $staffIds();
+        $this->assertArrayNotHasKey($passport->id, $detail, 'por submeter: a equipa não o vê');
+        $this->assertNotContains($passport->id, $review);
+
+        $this->post(route('public.docs.submit', ['token' => $proposal->docs_request_token]))->assertSessionDoesntHaveErrors('submit');
+
+        [$detail] = $staffIds();
+        $this->assertArrayHasKey($passport->id, $detail, 'submetido: aparece');
+        $this->assertSame('Passaporte (enviado pelo cliente)', $detail[$passport->id]['label']);
+    }
 }

@@ -4101,11 +4101,18 @@ class ProcessManagementController extends Controller
                     $ccReqId = optional($requiredDocs->first(fn ($r) => $r->isCcSlot()))->id;
                     $holderCCs = Document::where('account_holder_id', $holder->id)
                         ->where(function($q) use ($ccReqId) {
+                            // LF-1104: um upload no pedido do CC (com tipo, se for
+                            // um passaporte) só entra pelo ramo de baixo, já
+                            // submetido — a equipa nunca vê o que o cliente ainda
+                            // não submeteu.
                             $q->where(function($id) {
-                                $id->where('document_type', 'cc')
-                                   ->orWhere(function($subQ) {
-                                       $subQ->whereNotNull('identity_document_type')
-                                            ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                                $id->whereNull('funding_required_document_id')
+                                   ->where(function ($t) {
+                                       $t->where('document_type', 'cc')
+                                         ->orWhere(function($subQ) {
+                                             $subQ->whereNotNull('identity_document_type')
+                                                  ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                                         });
                                    });
                             });
                             if ($ccReqId) {
@@ -4127,7 +4134,10 @@ class ProcessManagementController extends Controller
                                 'document_side' => $doc->document_side,
                                 'identity_document_type' => $doc->identity_document_type,
                                 'is_slot_upload' => $isSlotUpload,
-                                'label' => $isSlotUpload ? 'Cartão de Cidadão (enviado pelo cliente)' : $doc->identityLabel(),
+                                // LF-1104: o rótulo diz o tipo (um passaporte não é «Cartão de Cidadão»).
+                                'label' => $isSlotUpload
+                                    ? \App\Support\HolderIdentity::label($doc->identity_document_type) . ' (enviado pelo cliente)'
+                                    : $doc->identityLabel(),
                                 'purged' => $doc->purged_at !== null,
                             ];
                         });
