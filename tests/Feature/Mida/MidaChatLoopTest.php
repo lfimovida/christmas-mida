@@ -1206,11 +1206,22 @@ class MidaChatLoopTest extends TestCase
         }
     }
 
-    /** O `verified` da rota é inerte (User não implementa MustVerifyEmail): a Mida não recusa. */
-    public function test_leads_navigation_does_not_ask_for_a_confirmed_email(): void
+    /**
+     * LF-100154 — o `verified` da rota passou a valer (User implementa
+     * MustVerifyEmail): sem email confirmado a rota manda para /verificar-email
+     * e a Mida recusa, dizendo porquê; confirmado, abre.
+     */
+    public function test_leads_navigation_follows_the_verified_middleware(): void
     {
         $user = $this->user('Consultant');
         $user->email_verified_at = null;
+        $result = app(MidaToolRegistry::class)->execute('navigate_platform', ['destination' => 'leads'], $user);
+
+        $this->assertFalse($result['ok']);
+        $this->assertArrayNotHasKey('navigation', $result);
+        $this->assertStringContainsString('Confirme primeiro o seu endereço de email', json_decode($result['content'], true)['error']);
+
+        $user->email_verified_at = now();
         $result = app(MidaToolRegistry::class)->execute('navigate_platform', ['destination' => 'leads'], $user);
 
         $this->assertTrue($result['ok']);

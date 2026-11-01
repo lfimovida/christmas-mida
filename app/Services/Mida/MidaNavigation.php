@@ -25,8 +25,8 @@ class MidaNavigation
         'commissions' => ['comissoes', 'as comissões'],
         'processes' => ['processes', 'os processos de crédito'],
         // O simulador interno: a página «Simular» (/simular) oferece-o a todos
-        // os perfis autenticados. O `verified` da rota não trava ninguém (User
-        // não implementa MustVerifyEmail), por isso a Mida também não exige.
+        // os perfis autenticados. A rota tem `verified`: desde a LF-100154 trava
+        // quem mudou o email e ainda não o confirmou, e a Mida também (resolve()).
         'credit_simulator' => ['credit-simulator.internal', 'o simulador de crédito'],
         'policies' => ['proposal.review', 'as apólices'],
         'at_risk_policies' => ['reminders.at-risk', 'as apólices em risco'],
@@ -502,10 +502,6 @@ class MidaNavigation
         if ($destination === 'mida_finance' && !app(MidaMeetingFinancePolicy::class)->viewAny($user)->allowed()) {
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
-        // Sem verificação de email: o `verified` de /leads e /simulador-credito
-        // não trava ninguém (User não implementa MustVerifyEmail), e recusar aqui
-        // era dizer a quase todos que confirmassem um email que a plataforma
-        // nunca pede (MidaPlatformMapTest).
         if (in_array($destination, ['documents', 'calendar'], true)
             && !isset(self::ACADEMY_DESTINATIONS[$homepageRole])
             && !HomepageNavigationAccess::genericDocumentsCalendar($user)) {
@@ -530,6 +526,14 @@ class MidaNavigation
         if (VisualDesignerAccess::restricts($user)
             && !VisualDesignerAccess::allowsRoute(Route::getRoutes()->getByName($routeName), 'GET')) {
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+        // LF-100154 — o `verified` passou a valer (User implementa
+        // MustVerifyEmail): a rota manda para /verificar-email quem ainda não
+        // confirmou o email (hoje: quem o mudou no perfil). A Mida segue o que a
+        // plataforma deixa abrir, lido no middleware da própria rota.
+        if (!$user->hasVerifiedEmail()
+            && in_array('verified', Route::getRoutes()->getByName($routeName)?->gatherMiddleware() ?? [], true)) {
+            return $this->failure('Confirme primeiro o seu endereço de email (link enviado por email) para abrir esse ecrã.');
         }
         // /apolices redirects here without selecting the policies tab.
         $parameters = $destination === 'policies' ? ['view' => 'policies'] : [];

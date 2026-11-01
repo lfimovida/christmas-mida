@@ -33,6 +33,7 @@ class ProfileTest extends TestCase
 
     public function test_profile_information_can_be_updated(): void
     {
+        \Illuminate\Support\Facades\Notification::fake();
         $user = User::factory()->create();
 
         $response = $this
@@ -42,9 +43,11 @@ class ProfileTest extends TestCase
                 'email' => 'test@example.com',
             ]);
 
+        // LF-100154 — email novo: fica por verificar e segue para o ecrã que o
+        // explica (o link foi enviado; ver EmailVerificationEnforcementTest).
         $response
             ->assertSessionHasNoErrors()
-            ->assertRedirect('/perfil');
+            ->assertRedirect(route('verification.notice'));
 
         $user->refresh();
 
