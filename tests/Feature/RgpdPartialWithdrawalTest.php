@@ -17,6 +17,7 @@ use App\Models\User;
 use App\Notifications\RgpdConsentExpiredNotification;
 use App\Notifications\RgpdWithdrawalBankNoticeNotification;
 use App\Services\Mida\MidaFragmentStore;
+use App\Services\EmailNotificationService;
 use App\Services\RgpdConsentWithdrawalService;
 use Database\Seeders\EmailNotificationTypesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -198,6 +199,39 @@ class RgpdPartialWithdrawalTest extends TestCase
         $this->post(route('public.rgpd.reject', $consent->token), ['nif' => self::NIF]);
 
         Notification::assertSentOnDemandTimes(RgpdWithdrawalBankNoticeNotification::class, 0);
+    }
+
+    // -- link de retirada nos emails do crédito ------------------------------
+
+    public function test_a_credit_client_email_without_the_link_gets_the_titulars_own_link(): void
+    {
+        [$proposal, $consent] = $this->makeProcess(funded: false);
+        $url = route('public.rgpd.show', ['token' => $consent->token]);
+
+        EmailNotificationService::send('funding_deeded_client', ['client_name' => 'Joana Martins', 'proposal_number' => $proposal->number], $proposal, 'joana@teste.pt');
+
+        Notification::assertSentOnDemand(\App\Notifications\FundingDeededClientNotification::class, function ($n, $channels, $to) use ($url) {
+            return $to->routes['mail'] === 'joana@teste.pt' && ($n->logData()['rgpd_withdraw_url'] ?? null) === $url;
+        });
+
+        $html = (string) (new \App\Notifications\FundingDeededClientNotification(['client_name' => 'Joana', 'rgpd_withdraw_url' => $url], $proposal))
+            ->toMail(new \Illuminate\Notifications\AnonymousNotifiable)->render();
+        $this->assertStringContainsString($url, $html);
+    }
+
+    public function test_the_gc_free_email_and_the_report_carry_the_link_only_in_the_clients_copy(): void
+    {
+        $url = 'https://lf.test/publico/rgpd/abc';
+        $client = new \App\Mail\ProcessClientEmailMail('Assunto', 'Corpo', 'LFS.11.001', [['email' => 'joana@teste.pt', 'name' => 'Joana']], rgpdWithdrawUrl: $url);
+        $copy = new \App\Mail\ProcessClientEmailMail('Assunto', 'Corpo', 'LFS.11.001', [['email' => 'gc@lf.pt', 'name' => 'GC']], copyFor: 'Joana', rgpdWithdrawUrl: $url);
+        $this->assertStringContainsString('retirar o seu consentimento RGPD', $client->render());
+        $this->assertStringContainsString($url, $client->render());
+        $this->assertStringNotContainsString($url, $copy->render());
+
+        $report = new \App\Mail\ClientReportMail('Corpo', 'LFS.11.001', 'Joana', [], 'Joana', 'client', rgpdWithdrawUrl: $url);
+        $internal = new \App\Mail\ClientReportMail('Corpo', 'LFS.11.001', 'Joana', [], 'GC', 'internal', rgpdWithdrawUrl: $url);
+        $this->assertStringContainsString($url, $report->render());
+        $this->assertStringNotContainsString($url, $internal->render());
     }
 
     // -- fixtures -------------------------------------------------------------
