@@ -44,7 +44,10 @@ return new class extends Migration
             EmailNotificationSetting::firstOrCreate(
                 ['email_notification_type_id' => $type->id],
                 [
-                    'is_enabled' => true,
+                    // DESLIGADOS: um email novo a clientes reais liga-se de
+                    // propósito, em Definições de Email, depois de a L&F
+                    // aprovar o texto.
+                    'is_enabled' => false,
                     'recipient_type' => 'user_related',
                     'recipient_roles' => null,
                     'recipient_emails' => [],

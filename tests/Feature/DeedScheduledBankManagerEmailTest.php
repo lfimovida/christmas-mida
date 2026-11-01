@@ -53,6 +53,11 @@ class DeedScheduledBankManagerEmailTest extends TestCase
             'email'           => 'rita@bpi.example.invalid',
             'gestor_contacto' => '210000111',
         ]);
+
+        // Ship OFF (see the first test); the behaviour tests switch them on,
+        // as an admin would in Definições de Email.
+        $this->setEnabled('funding_deed_scheduled_client', true);
+        $this->setEnabled('funding_deed_scheduled_consultant', true);
     }
 
     private function makeProposal(string $stage = 'Crédito Aprovado', ?string $selectedBank = 'BPI'): Proposal
@@ -138,12 +143,16 @@ class DeedScheduledBankManagerEmailTest extends TestCase
         return (fn () => $this->data)->call($notification);
     }
 
-    public function test_the_types_ship_switchable_in_email_settings(): void
+    public function test_the_types_ship_switched_off_in_email_settings(): void
     {
+        // The migration's own row, before setUp switched them on.
+        $this->artisan('migrate:rollback', ['--path' => 'database/migrations/2026_11_01_120000_add_deed_scheduled_notification_types.php']);
+        $this->artisan('migrate', ['--path' => 'database/migrations/2026_11_01_120000_add_deed_scheduled_notification_types.php']);
+
         foreach (['funding_deed_scheduled_client' => 'form_email', 'funding_deed_scheduled_consultant' => 'creator_id'] as $key => $field) {
             $type = EmailNotificationType::where('key', $key)->first();
             $this->assertNotNull($type, "{$key} tem de existir em Definições de Email");
-            $this->assertTrue($type->setting->is_enabled);
+            $this->assertFalse($type->setting->is_enabled, "{$key} sai DESLIGADO: liga-se depois de a L&F aprovar o texto");
             $this->assertSame($field, $type->setting->user_related_field);
         }
         $this->assertContains('funding_deed_scheduled_client', EmailNotificationType::CLIENT_FACING_KEYS);

@@ -618,7 +618,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
-                    'is_enabled' => true,
+                    'is_enabled' => false, // LF-1112: liga-se depois de a L&F aprovar o texto
                     'recipient_type' => 'user_related',
                     'recipient_roles' => null,
                     'recipient_emails' => [],
@@ -632,7 +632,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
-                    'is_enabled' => true,
+                    'is_enabled' => false, // LF-1112: liga-se depois de a L&F aprovar o texto
                     'recipient_type' => 'user_related',
                     'recipient_roles' => null,
                     'recipient_emails' => [],
