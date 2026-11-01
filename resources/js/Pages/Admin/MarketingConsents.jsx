@@ -149,12 +149,9 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                             </Button>
                             {/* LF-1141: leva os filtros APLICADOS (os do URL), não o que está escrito e ainda não foi filtrado. */}
                             {can.export && (
-                                <a
-                                    href={route("admin.marketing-consents.export", exportParams(filters))}
-                                    className="inline-flex items-center justify-center rounded-md border border-neutral-300 bg-white px-4 py-2 text-sm font-semibold text-neutral-800 hover:bg-neutral-50"
-                                >
-                                    Exportar CSV
-                                </a>
+                                <Button variant="secondary" asChild>
+                                    <a href={route("admin.marketing-consents.export", exportParams(filters))}>Exportar CSV</a>
+                                </Button>
                             )}
                         </form>
 
