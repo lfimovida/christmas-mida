@@ -653,7 +653,8 @@ class ProcessEmailController extends Controller
     {
         $proposal->loadProposalDetails();
         $type = $proposal->proposalDetails?->financing_type ?? '';
-        $docs = \App\Support\FundingDocumentsMode::rows($type);
+        // LF-1101: e os pedidos «Outros documentos» deste processo.
+        $docs = \App\Support\FundingDocumentsMode::rowsForProposal($type, $proposal->id);
         $docs = $docs->reject(fn ($d) => $d->isCcSlot())->values();
 
         return $asModels

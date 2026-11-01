@@ -7042,6 +7042,12 @@ class ProcessManagementController extends Controller
         // client upload.
         if (!empty($validated['funding_required_document_id'])) {
             $requiredDoc = FundingRequiredDocument::findOrFail($validated['funding_required_document_id']);
+            // LF-1101: um pedido «Outros documentos» só existe no processo que o fez.
+            if ($requiredDoc->isExtraSlot() && (int) $requiredDoc->proposal_id !== (int) $proposal->id) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'funding_required_document_id' => 'Esse pedido não pertence a este processo.',
+                ]);
+            }
             $holderId = $requiredDoc->is_per_holder ? ($validated['holder_id'] ?? null) : null;
 
             $this->writeUnlessRgpdWithdrawn($proposal, function () use ($request, $proposal, $requiredDoc, $holderId) {
