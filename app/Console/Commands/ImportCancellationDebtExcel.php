@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\CancellationDebtBalance;
 use App\Models\User;
+use App\Support\SpreadsheetSavedValues;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -230,8 +231,9 @@ class ImportCancellationDebtExcel extends Command
     {
         $spreadsheet = IOFactory::load($path);
         $sheet = $spreadsheet->getActiveSheet();
-        // calcFormulas=true (so SUBTOTAL rows return numbers), formatData=false (no currency formatting)
-        $rows = $sheet->toArray(null, true, false, true);
+        // SUBTOTAL rows read as the number the workbook saved (LF-1140: the
+        // formula is never run here); no currency formatting.
+        $rows = SpreadsheetSavedValues::toArray($sheet, cellRef: true);
 
         // Find the header row by locating "Mediadores:" in column A
         $headerRow = [];
@@ -293,7 +295,7 @@ class ImportCancellationDebtExcel extends Command
     {
         $spreadsheet = IOFactory::load($path);
         $sheet = $spreadsheet->getActiveSheet();
-        $rows = $sheet->toArray(null, true, false, true);
+        $rows = SpreadsheetSavedValues::toArray($sheet, cellRef: true);
 
         // Find header row(s) by looking for "Dezembro" in column B
         // and record the column indices of Total and 2025 relative to that header.

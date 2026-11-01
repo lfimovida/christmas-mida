@@ -9,6 +9,7 @@ use App\Models\PolicyPriceHistory;
 use App\Models\PolicyStatus;
 use App\Models\RoleHistory;
 use App\Models\User;
+use App\Support\SpreadsheetSavedValues;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -391,7 +392,7 @@ class ImportCarteira extends Command
                 // Handle formulas (e.g. =SUM(...))
                 if (is_string($totalRaw) && str_starts_with($totalRaw, '=')) {
                     try {
-                        $portfolioTotal = (float) $totalCell->getCalculatedValue();
+                        $portfolioTotal = (float) SpreadsheetSavedValues::value($totalCell);
                     } catch (\Exception $e) {
                         $portfolioTotal = 0;
                     }
@@ -408,7 +409,7 @@ class ImportCarteira extends Command
                         $gVal = $gCell->getValue();
                         if (is_string($gVal) && stripos($gVal, '=SUM') === 0) {
                             try {
-                                $portfolioTotal = (float) $gCell->getCalculatedValue();
+                                $portfolioTotal = (float) SpreadsheetSavedValues::value($gCell);
                                 if ($portfolioTotal > 0) {
                                     $this->addWarning("Agent {$agentCode}: Portfolio total cell was empty, used column G SUM fallback (€" . round($portfolioTotal, 2) . ")");
                                 }
@@ -501,16 +502,16 @@ class ImportCarteira extends Command
             $splitting = trim((string) ($sheet->getCell("E{$row}")->getValue() ?? ''));
             $chargedAmount = $this->parseNumber($sheet->getCell("F{$row}")->getValue());
 
-            // Column G often has formulas (e.g. "=F10*2") — use getCalculatedValue()
+            // Column G often has formulas (e.g. "=F10*2"): read the result the
+            // workbook saved (LF-1140 — the formula is never run here). With no
+            // saved result, derive it from the charged amount and splitting.
             $gCell = $sheet->getCell("G{$row}");
             $gValue = $gCell->getValue();
             if (is_string($gValue) && str_starts_with($gValue, '=')) {
-                try {
-                    $annualizedAmount = (float) $gCell->getCalculatedValue();
-                } catch (\Exception $e) {
-                    // Fallback: derive from charged amount and splitting
-                    $annualizedAmount = $this->deriveAnnualizedAmount($chargedAmount, $splitting);
-                }
+                $saved = SpreadsheetSavedValues::value($gCell);
+                $annualizedAmount = is_numeric($saved)
+                    ? (float) $saved
+                    : $this->deriveAnnualizedAmount($chargedAmount, $splitting);
             } else {
                 $annualizedAmount = $this->parseNumber($gValue);
             }

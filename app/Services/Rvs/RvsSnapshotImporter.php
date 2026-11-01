@@ -4,9 +4,9 @@ namespace App\Services\Rvs;
 
 use App\Models\Policy;
 use App\Models\RvsSnapshotReceipt;
+use App\Support\SpreadsheetSavedValues;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
-use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Shared\Date as XlsDate;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
@@ -251,33 +251,16 @@ class RvsSnapshotImporter
     }
 
     /**
-     * Every cell of the sheet as the file stored it — formulas NEVER evaluated.
-     *
-     * LF-1140 — toArray(calculateFormulas: true) ran PhpSpreadsheet's
-     * calculation engine on every formula cell, and the CSV reader turns any
-     * text cell that starts with "=" into a formula. That engine implements
-     * WEBSERVICE(), so an uploaded file could make the server fetch a URL. A
-     * formula cell is read here as the value Excel saved with it (its cached
-     * result); a formula with no saved result — every CSV one — reads as null.
+     * Every cell of the sheet as the file stored it — formulas NEVER evaluated
+     * (LF-1140 hardening; see SpreadsheetSavedValues). A formula cell reads as
+     * the result Excel saved with it; one with no saved result (every CSV
+     * "=..." cell) reads as null.
      *
      * @return array<int,array<int,mixed>>
      */
     private function cellValues(Worksheet $sheet): array
     {
-        $raw = $sheet->toArray(null, false, false, false);
-
-        foreach ($sheet->getCoordinates(false) as $coordinate) {
-            $cell = $sheet->getCell($coordinate);
-            if (! $cell->isFormula()) {
-                continue;
-            }
-            [$column, $row] = Coordinate::coordinateFromString($coordinate);
-            $cached = $cell->getOldCalculatedValue();
-            $raw[(int) $row - 1][Coordinate::columnIndexFromString($column) - 1] =
-                (is_string($cached) && str_starts_with($cached, '=')) ? null : $cached;
-        }
-
-        return $raw;
+        return SpreadsheetSavedValues::toArray($sheet);
     }
 
     /**
