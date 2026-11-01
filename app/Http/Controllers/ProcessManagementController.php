@@ -3699,9 +3699,12 @@ class ProcessManagementController extends Controller
             $response['email'] = \App\Support\ProcessEmailAccess::allows($user, $proposal)
                 ? ProcessEmailController::composerContext($user, $proposal)
                 : null;
-            // Ponto de extensão da LF-100456: emails que a triagem sugere para
-            // este processo, à espera de confirmação. Vazio até lá.
-            $response['candidates'] = [];
+            // LF-100456: os emails DA CAIXA DELA que a triagem sugere para
+            // este processo, à espera de confirmação (só ela os vê; vazio com
+            // a triagem desligada ou sem acesso ao email do processo).
+            $response['candidates'] = \App\Support\ProcessEmailAccess::allows($user, $proposal) && $proposal->stage !== 'Recusado RGPD'
+                ? \App\Services\ProcessEmail\EmailTriage::timelineCandidates($user, $proposal)
+                : [];
             $response['withdrawn'] = $proposal->stage === 'Recusado RGPD';
         }
 

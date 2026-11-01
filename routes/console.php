@@ -129,6 +129,18 @@ Schedule::command('process-email:sweep-mailboxes')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-100456 — emails perdidos: os emails da caixa sem processo que parecem de
+// um processo da dona ficam como sugestão (ela confirma ou rejeita). Só com
+// PROCESS_EMAIL_TRIAGE=true (o comando também recusa sem ele); no máximo
+// process_email.triage.max_per_run emails por corrida.
+Schedule::command('process-email:triage')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->when(fn () => \App\Services\ProcessEmail\EmailTriage::enabled());
+
 // LF-1469 — SÓ DEV (PROCESS_EMAIL_DEV_AUTOLINK=true): a caixa de testes ligada
 // a quem passar a ter cargo de gestão de crédito. O comando recusa em produção;
 // o `when` nem o deixa correr com o interruptor desligado.

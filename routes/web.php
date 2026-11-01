@@ -901,6 +901,16 @@ Route::middleware('auth')->group(function () {
             ->whereNumber('emailId')
             ->middleware('authz:assertCanUseMailbox')
             ->name('process-email.unlink');
+        // LF-100456 — a sugestão da triagem («parece do processo X»): ela
+        // confirma (liga, como acima) ou rejeita. Nunca liga sozinho.
+        Route::post('/email/{emailId}/sugestao/confirmar', [\App\Http\Controllers\MailboxController::class, 'confirmSuggestion'])
+            ->whereNumber('emailId')
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.suggestion.confirm');
+        Route::post('/email/{emailId}/sugestao/rejeitar', [\App\Http\Controllers\MailboxController::class, 'rejectSuggestion'])
+            ->whereNumber('emailId')
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.suggestion.reject');
         // Anexo de um email do índice: lido do servidor de email, não guardado.
         Route::get('/email/{emailId}/anexos-servidor/{index}', [\App\Http\Controllers\MailboxController::class, 'liveAttachment'])
             ->whereNumber('emailId')

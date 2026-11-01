@@ -1798,6 +1798,11 @@ class RgpdConsentWithdrawalService
             ]);
 
         DB::table('process_email_summaries')->where('proposal_id', $proposal->id)->delete();
+
+        // LF-100456 — a triagem dos emails perdidos não sugere mais este
+        // processo: a ligação «este email parece do titular X» sai. Se o
+        // email voltar à triagem, o processo retirado já não é candidato.
+        DB::table('process_email_suggestions')->where('proposal_id', $proposal->id)->delete();
     }
 
     /**
