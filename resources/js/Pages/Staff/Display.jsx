@@ -8,6 +8,7 @@ import { Link, router, usePage } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import { paginate, readPageParam, withPageParam } from "@/lib/clientPagination";
 import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
 
 // LF-100369 F6 — 24 pessoas por página (divide as grelhas de 2, 3 e 4 colunas).
 const STAFF_PAGE_SIZE = 24;
@@ -91,10 +92,13 @@ export default function Display({
         (r) => (typeof r === 'string' ? r : r?.name) === 'CreditTeamManager'
     ) ?? false;
 
-    const [selectedCategoryIndex, setSelectedCategoryIndex] = useState(0);
-    const [searchQuery, setSearchQuery] = useState("");
+    // LF-279 — categoria, pesquisa e filtro PDEADS mantêm-se até o browser
+    // fechar. Guarda-se o texto escrito (não o normalizado), para a caixa de
+    // pesquisa voltar a mostrar o que a pessoa escreveu.
+    const [selectedCategoryIndex, setSelectedCategoryIndex] = useSessionFilter("category", 0);
+    const [searchText, setSearchText] = useSessionFilter("search", "");
     // LF-1411 — 0 = todos, 1 = já fizeram o curso PDEADS, 2 = ainda não fizeram.
-    const [pdeadsFilter, setPdeadsFilter] = useState(0);
+    const [pdeadsFilter, setPdeadsFilter] = useSessionFilter("pdeads", 0);
     // LF-100369 F6 — página atual, lida da URL (?pagina=N) ao abrir, para o
     // recarregar e o «voltar» manterem a página.
     const [page, setPage] = useState(() =>
@@ -105,8 +109,10 @@ export default function Display({
     const normalize = (str) =>
         str?.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") ?? "";
 
+    const searchQuery = normalize(searchText);
+
     const handleSearch = (query) => {
-        setSearchQuery(normalize(query));
+        setSearchText(query ?? "");
         setPage(1);
     };
 
@@ -195,6 +201,7 @@ export default function Display({
                             name: category.label,
                         }))}
                         optionSelectCallback={handleCategorySelect}
+                        selectedValue={selectedCategoryIndex}
                     />
 
                     <SimpleDropdown
@@ -205,6 +212,7 @@ export default function Display({
                             { id: 2, name: "Ainda não fizeram o curso" },
                         ]}
                         optionSelectCallback={handlePdeadsFilter}
+                        selectedValue={pdeadsFilter}
                     />
 
                     {/* LF-100308 — só a quem a rota /equipa/criar deixa passar. */}
@@ -218,6 +226,7 @@ export default function Display({
                 <SearchInput
                     placeholder="Procura aqui um utilizador..."
                     onSearch={handleSearch}
+                    initialValue={searchText}
                 />
             </div>
 

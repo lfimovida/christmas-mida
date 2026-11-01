@@ -20,6 +20,7 @@ import { invalidResponseAction } from '@/lib/inertiaFeedback';
 import { installDraftSessionSync } from '@/Utils/draftStorage';
 import { guardBackForwardLoad, installHistoryGuard, readInitialPage } from '@/lib/historyGuard';
 import AppErrorBoundaryFallback from '@/Components/AppErrorBoundaryFallback';
+import { installFilterMemory } from '@/lib/filterMemory';
 import { recordVisit } from '@/lib/breadcrumbs';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
@@ -148,6 +149,10 @@ createInertiaApp({
         // quem está na sessão: sair, a sessão expirar (página de entrada) ou
         // entrar com outra conta apaga os da pessoa anterior.
         installDraftSessionSync({ getProps: getLivePageProps, subscribe: subscribeLivePageProps });
+
+        // LF-279 — os filtros das listas mantêm-se ao sair e voltar à página,
+        // até o browser fechar (sessionStorage, só para quem os escolheu).
+        installFilterMemory({ router, getProps: getLivePageProps });
 
         root.render(
             <QueryClientProvider client={queryClient}>
