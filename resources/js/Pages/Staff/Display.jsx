@@ -3,6 +3,8 @@ import { Button } from "@/Components/ui/button";
 import SearchInput from "@/Components/SearchInput";
 import SimpleDropdown from "@/Components/SimpleDropdown";
 import TeamDisplay from "@/Components/Staff/TeamDisplay";
+import StaffBulkChange from "@/Components/Staff/StaffBulkChange";
+import { handleToast } from "@/Components/toast";
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import { Link, router, usePage } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
@@ -34,6 +36,7 @@ export default function Display({
     trainees,
     trainers,
     designers,
+    bulkChange = null,
 }) {
     // Ensure all arrays are defined
     const safeArray = (arr) => arr || [];
@@ -101,6 +104,29 @@ export default function Display({
         typeof window === "undefined" ? 1 : readPageParam(window.location.search)
     );
     const listTopRef = useRef(null);
+
+    // LF-1394 — alteração em massa: só aparece a quem o servidor deixa
+    // (bulkChange). A seleção guarda o nome para o diálogo e sobrevive à
+    // mudança de página e de filtro.
+    const [selecting, setSelecting] = useState(false);
+    const [selected, setSelected] = useState(() => new Map());
+    const [bulkOpen, setBulkOpen] = useState(false);
+    const selection = selecting
+        ? {
+              isSelected: (id) => selected.has(id),
+              toggle: (person) =>
+                  setSelected((prev) => {
+                      const next = new Map(prev);
+                      if (next.has(person.id)) next.delete(person.id);
+                      else next.set(person.id, person.name);
+                      return next;
+                  }),
+          }
+        : null;
+    const stopSelecting = () => {
+        setSelecting(false);
+        setSelected(new Map());
+    };
 
     const normalize = (str) =>
         str?.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "") ?? "";
@@ -207,6 +233,13 @@ export default function Display({
                         optionSelectCallback={handlePdeadsFilter}
                     />
 
+                    {bulkChange && (
+                        <Button variant={selecting ? "secondary" : "dark"} className="uppercase" type="button"
+                            onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>
+                            {selecting ? "Cancelar seleção" : "Alteração em massa"}
+                        </Button>
+                    )}
+
                     {/* LF-100308 — só a quem a rota /equipa/criar deixa passar. */}
                     {canRegisterStaff && (
                         <Button variant="dark" className="uppercase" asChild>
@@ -221,6 +254,28 @@ export default function Display({
                 />
             </div>
 
+            {selecting && (
+                <div className="sticky top-2 z-20 mt-4 flex flex-wrap items-center gap-3 rounded-2xl border border-neutral-100 bg-white p-3 shadow-sm">
+                    <span className="text-sm font-semibold text-neutral-800">
+                        {selected.size === 1 ? "1 pessoa selecionada" : `${selected.size} pessoas selecionadas`}
+                    </span>
+                    <Button variant="secondary" size="sm" type="button"
+                        onClick={() => setSelected((prev) => {
+                            const next = new Map(prev);
+                            pageData.items.forEach(({ person }) => person?.id != null && next.set(person.id, person.name));
+                            return next;
+                        })}>
+                        Selecionar esta página
+                    </Button>
+                    <Button variant="secondary" size="sm" type="button" disabled={selected.size === 0} onClick={() => setSelected(new Map())}>
+                        Limpar
+                    </Button>
+                    <Button variant="primary" size="sm" type="button" disabled={selected.size === 0} onClick={() => setBulkOpen(true)}>
+                        Alterar cargo / supervisor
+                    </Button>
+                </div>
+            )}
+
             <div ref={listTopRef} className="scroll-mt-6 py-8 flex flex-col gap-8">
                 {pageData.total > 0 && (
                     <p className="text-sm text-neutral-700">
@@ -234,6 +289,7 @@ export default function Display({
                         title={group.title}
                         people={group.people}
                         currentUser={auth.user}
+                        selection={selection}
                     />
                 ))}
 
@@ -250,6 +306,20 @@ export default function Display({
                     onPageChange={handlePageChange}
                 />
             </div>
+            {bulkChange && (
+                <StaffBulkChange
+                    show={bulkOpen}
+                    onClose={() => setBulkOpen(false)}
+                    ids={[...selected.keys()]}
+                    bulkChange={bulkChange}
+                    onDone={(message) => {
+                        setBulkOpen(false);
+                        stopSelecting();
+                        handleToast({ message, type: "success" });
+                        router.reload({ preserveScroll: true });
+                    }}
+                />
+            )}
         </GenericResponsibilityLayout>
     );
 }
