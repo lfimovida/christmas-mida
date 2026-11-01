@@ -434,6 +434,9 @@ class AppServiceProvider extends ServiceProvider
             // da Mida num ticket: os 6/minuto que tinham como `throttle:6,1`.
             'citizen-card-extract' => 6,
             'tickets-mida-suggest' => 6,
+            // LF-324 — gravar e importar os rascunhos da emissão na conta.
+            'proposal-drafts-store' => 30,
+            'proposal-drafts-import' => 60,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));

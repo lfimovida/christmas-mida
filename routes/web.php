@@ -55,6 +55,12 @@ Route::get('/consultor/{slug}', [\App\Http\Controllers\MicrositeController::clas
 Route::post('/consultor/{slug}/contacto', [\App\Http\Controllers\MicrositeController::class, 'store'])
     ->middleware('throttle:microsite-contact')
     ->name('microsite.store');
+// LF-1138 — candidatura «Junta-te à minha equipa» no microsite de um diretor:
+// os mesmos limites do formulário público de recrutamento (por IP; o por email
+// vive no controller).
+Route::post('/consultor/{slug}/candidatura', [\App\Http\Controllers\MicrositeRecruitmentController::class, 'apply'])
+    ->middleware(['throttle:public-forms', 'throttle:recruitment-form'])
+    ->name('microsite.apply');
 
 Route::get('/imobiliario', [RealEstateController::class, 'index'])->name('real-estate');
 Route::get('/imobiliario/search', [RealEstateController::class, 'search'])->name('real-estate.search');
@@ -777,6 +783,18 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/docs/lembrete', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocsReminder'])
             ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.reminder');
+        // LF-1101 — «Outros documentos»: pedidos opcionais com título da gestora.
+        Route::post('/{proposalId}/docs/pedidos-adicionais', [\App\Http\Controllers\ProcessManagementController::class, 'storeExtraDocRequests'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->name('process.docs.extra-requests.store');
+        Route::patch('/{proposalId}/docs/pedidos-adicionais/{requestId}', [\App\Http\Controllers\ProcessManagementController::class, 'updateExtraDocRequest'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.update');
+        Route::delete('/{proposalId}/docs/pedidos-adicionais/{requestId}', [\App\Http\Controllers\ProcessManagementController::class, 'destroyExtraDocRequest'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.destroy');
         // LF-1460 — documentos do imóvel para a avaliação: pedir/reenviar,
         // lembrar o cliente, e o estado «Avaliação pedida em <data>».
         Route::post('/{proposalId}/imovel/pedido', [\App\Http\Controllers\ProcessManagementController::class, 'sendPropertyDocsRequest'])
@@ -901,6 +919,16 @@ Route::middleware('auth')->group(function () {
             ->whereNumber('emailId')
             ->middleware('authz:assertCanUseMailbox')
             ->name('process-email.unlink');
+        // LF-100456 — a sugestão da triagem («parece do processo X»): ela
+        // confirma (liga, como acima) ou rejeita. Nunca liga sozinho.
+        Route::post('/email/{emailId}/sugestao/confirmar', [\App\Http\Controllers\MailboxController::class, 'confirmSuggestion'])
+            ->whereNumber('emailId')
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.suggestion.confirm');
+        Route::post('/email/{emailId}/sugestao/rejeitar', [\App\Http\Controllers\MailboxController::class, 'rejectSuggestion'])
+            ->whereNumber('emailId')
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.suggestion.reject');
         // Anexo de um email do índice: lido do servidor de email, não guardado.
         Route::get('/email/{emailId}/anexos-servidor/{index}', [\App\Http\Controllers\MailboxController::class, 'liveAttachment'])
             ->whereNumber('emailId')
@@ -979,6 +1007,10 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/gestor-banco', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManager'])
             ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.update-bank-manager');
+        // LF-1100: emails em CC de um banco, POR PROCESSO.
+        Route::patch('/{id}/gestor-banco/cc', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManagerCc'])
+            ->middleware('authz:assertBankManagerProcessScope')
+            ->name('process.update-bank-manager-cc');
 
         // Bancos Mutuantes (Fase 3): FINES por banco + relatório ao cliente.
         //
@@ -1190,6 +1222,10 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/flyers', [\App\Http\Controllers\RealEstateProcessController::class, 'storeFlyer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('store-flyer');
         Route::patch('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateFlyer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('flyerId')->name('update-flyer');
         Route::delete('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteFlyer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('flyerId')->name('delete-flyer');
+        // LF-100460 — publicações para redes sociais (imagem no tamanho da rede + legenda).
+        Route::post('/{id}/publicacoes', [\App\Http\Controllers\RealEstateProcessController::class, 'storeSocialPost'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('store-social-post');
+        Route::patch('/{id}/publicacoes/{postId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateSocialPost'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('postId')->name('update-social-post');
+        Route::delete('/{id}/publicacoes/{postId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteSocialPost'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('postId')->name('delete-social-post');
         Route::get('/{id}/flyers/{flyerId}/imprimir', [\App\Http\Controllers\RealEstateProcessController::class, 'printFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('print-flyer');
 
         // ------------------------------------------- propostas (LF-100244)
@@ -1602,6 +1638,10 @@ Route::middleware('auth')->group(function () {
     Route::patch('/organograma/{user}/supervisor', [\App\Http\Controllers\OrganogramaController::class, 'updateSupervisor'])
         ->middleware('role:CEO|OperationsDirector|NationalCoordinator|AdministrativeCoordinator|FinancialDirector')
         ->name('organograma.update-supervisor');
+    // LF-1394 — várias pessoas para o mesmo supervisor; as mesmas regras, pessoa a pessoa.
+    Route::patch('/organograma/supervisor-em-massa', [\App\Http\Controllers\OrganogramaController::class, 'bulkUpdateSupervisor'])
+        ->middleware('role:CEO|OperationsDirector|NationalCoordinator|AdministrativeCoordinator|FinancialDirector')
+        ->name('organograma.bulk-update-supervisor');
 
     // Ajustes de comissões, exclusão/reposição de apólices e publicação do mês.
     // LF-100159 — cada um destes métodos abre com o MESMO `hasAnyRole(['CEO',

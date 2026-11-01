@@ -7,6 +7,7 @@ use App\Models\Document;
 use App\Models\MarketingConsent;
 use App\Models\MidaConversation;
 use App\Models\MidaMessage;
+use App\Models\ProcessEmailSuggestion;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
@@ -537,6 +538,12 @@ class RgpdConsentWithdrawalService
                     'purged_at' => now(),
                 ]);
             });
+
+        // LF-1101 — o título dos pedidos «Outros documentos» é escrito pela
+        // gestora para ESTE cliente e pode nomeá-lo («CV da Joana»). A linha
+        // fica (os ficheiros expurgados apontam para ela), o texto não.
+        \App\Models\FundingRequiredDocument::where('proposal_id', $proposal->id)
+            ->update(['title' => self::PURGED_PLACEHOLDER, 'subtitle' => null]);
 
         // Files the Gestora de Crédito attached by hand to an email for a bank
         // live outside the `documents` table, so walking that table alone left
@@ -1798,6 +1805,11 @@ class RgpdConsentWithdrawalService
             ]);
 
         DB::table('process_email_summaries')->where('proposal_id', $proposal->id)->delete();
+
+        // LF-100456 — a triagem dos emails perdidos não sugere mais este
+        // processo: a ligação «este email parece do titular X» sai, e o email
+        // fica marcado como já triado (none), para nunca voltar ao modelo.
+        ProcessEmailSuggestion::forgetProposal((int) $proposal->id);
     }
 
     /**

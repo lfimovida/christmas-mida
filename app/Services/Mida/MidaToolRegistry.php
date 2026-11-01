@@ -211,15 +211,10 @@ class MidaToolRegistry
         return self::TOOL_LABELS[$tool] ?? 'A consultar os dados…';
     }
 
-    /** Roles allowed to view credit processes (mirrors ProcessManagementController::checkAccess). */
-    private const PROCESS_VIEW_ROLES = [
-        'CreditManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector',
-        'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator',
-        'OperationsDirector', 'FinancialDirector',
-    ];
-
-    /** LF-100316: the case manager needs lookup for documentary review, not pipeline or notes. */
-    private const PROCESS_LOOKUP_ROLES = [...self::PROCESS_VIEW_ROLES, 'CreditTeamManager'];
+    // LF-100350 — quem vê processos pela Mida (listar, ver, pipeline, notas,
+    // FINE…) é ProcessManagementAccess::midaRoles(): a lista da rota
+    // /processos, não uma cópia. A cópia antiga («mirrors checkAccess») tinha
+    // esquecido a Gestora de Equipa de Crédito e os regionais.
 
     /** Roles that can move a process stage / priority / assignment. */
     private const PROCESS_EDIT_ROLES = [
@@ -230,7 +225,7 @@ class MidaToolRegistry
     /**
      * Roles that may CREATE a credit process. Mirrors the $canCreateProcesso
      * list inside ProcessManagementController::store() — deliberately narrower
-     * than PROCESS_VIEW_ROLES (a Consultant creates processes through the
+     * than ProcessManagementAccess::midaRoles() (a Consultant creates processes through the
      * emission wizard, which is session-driven and not drivable from a tool).
      */
     private const PROCESS_CREATE_ROLES = [
@@ -3495,9 +3490,7 @@ class MidaToolRegistry
 
     private function processLookupQuery(User $user, bool $filterWithdrawn = true)
     {
-        return $user->getRoleNames()->first() === 'CreditTeamManager'
-            ? ($filterWithdrawn ? $this->withoutWithdrawnProcesses(ProcessManagementAccess::proposalsQuery($user)) : ProcessManagementAccess::proposalsQuery($user))
-            : $this->visibleProposalsQuery($user, $filterWithdrawn);
+        return $this->visibleProposalsQuery($user, $filterWithdrawn);
     }
 
     private function withoutWithdrawnProcesses($query)
@@ -3508,29 +3501,38 @@ class MidaToolRegistry
     }
 
     /**
-     * Existing MIDA scope, preserved for tools outside documentary review.
-     *
-     * LF-100264 — READ tools: the team the platform lets the role SEE
-     * (getTeamViewScope; a Diretor de Equipa's whole structure, like
-     * /processos). The WRITE tools look the process up through
+     * READ tools: exactly the processes /processos shows this user —
+     * ProcessManagementAccess::proposalsQuery(), the query the controller
+     * lists with (LF-100350; was a copy that gave the Gestora de Equipa de
+     * Crédito her team instead of her assigned cases, and the regionals
+     * nothing). The WRITE tools look the process up through
      * actionableProposalsQuery() instead, the team he may EDIT.
      * filterWithdrawn (main): exclui os processos retirados da Mida.
      */
     private function visibleProposalsQuery(User $user, bool $filterWithdrawn = true)
     {
-        return $this->teamProposalsQuery($user, $user->getTeamViewScope(), $filterWithdrawn);
+        $query = ProcessManagementAccess::proposalsQuery($user);
+
+        return $filterWithdrawn ? $this->withoutWithdrawnProcesses($query) : $query;
     }
 
     /**
      * WRITE tools (note, priority, stage, assignment, …): the processes the
-     * role may act on — getTeamMembers(), the directs for a Diretor de
-     * Equipa, as ProcessManagementController::canEditProposal(). The
-     * controller re-checks anyway; this keeps a dry-run from previewing an
-     * action on a process the platform will then refuse (LF-100264).
+     * role may act on, as ProcessManagementController::canEditProposal()
+     * decides — the Gestora de Equipa de Crédito on her assigned cases
+     * (proposalAssignedToGc, the same predicate as proposalsQuery), everyone
+     * else on RegionalCoordinators::teamMembers() (the directs for a Diretor
+     * de Equipa; a regional's structure). The controller re-checks anyway;
+     * this keeps a dry-run from previewing an action on a process the
+     * platform will then refuse (LF-100264).
      */
     private function actionableProposalsQuery(User $user)
     {
-        return $this->teamProposalsQuery($user, $user->getTeamMembers());
+        if ($user->getRoleNames()->first() === 'CreditTeamManager') {
+            return ProcessManagementAccess::proposalsQuery($user);
+        }
+
+        return $this->teamProposalsQuery($user, \App\Support\RegionalCoordinators::teamMembers($user));
     }
 
     private function teamProposalsQuery(User $user, $team, bool $filterWithdrawn = false)
@@ -3668,6 +3670,11 @@ class MidaToolRegistry
             'amount' => $row['amount'] ?? 0,
             'days_overdue' => $row['days_overdue'] ?? 0,
             'due_date' => $row['due_date'] ? (string) $row['due_date'] : null,
+            // LF-1140 — the same Multibanco reference the «Apólices em risco»
+            // table shows this viewer; null = «sem referência MB». Both or
+            // neither: half a pair cannot be paid.
+            'mb_entity' => ($row['entity_mb'] ?? null) && ($row['reference_mb'] ?? null) ? $row['entity_mb'] : null,
+            'mb_reference' => ($row['entity_mb'] ?? null) && ($row['reference_mb'] ?? null) ? $row['reference_mb'] : null,
         ];
 
         if ($showOwner) {
@@ -4117,7 +4124,7 @@ class MidaToolRegistry
                 ],
             ],
             'list_processes' => [
-                'roles' => self::PROCESS_LOOKUP_ROLES,
+                'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'list_processes',
                     'description' => 'Lista processos de crédito (gestão de crédito) visíveis para o utilizador, com filtros opcionais. Devolve apenas os processos a que o utilizador tem acesso.',
@@ -4133,7 +4140,7 @@ class MidaToolRegistry
                 ],
             ],
             'get_process' => [
-                'roles' => self::PROCESS_LOOKUP_ROLES,
+                'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'get_process',
                     'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, notas recentes) pelo seu ID.',
@@ -4345,7 +4352,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_at_risk_policies',
-                    'description' => 'Lista as apólices de uma das categorias da carteira Real Vida (em cobrança, atraso, anulação, cobrados, anulados), das mais críticas para as menos. No cartão "overdue" pode filtrar por prioridade (dias de atraso).',
+                    'description' => 'Lista as apólices de uma das categorias da carteira Real Vida (em cobrança, atraso, anulação, cobrados, anulados), das mais críticas para as menos. No cartão "overdue" pode filtrar por prioridade (dias de atraso). Cada apólice traz a referência Multibanco do recibo (mb_entity + mb_reference) quando a Real Vida a emitiu; null = sem referência MB (ex.: débito direto).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -4372,7 +4379,7 @@ class MidaToolRegistry
                 ],
             ],
             'get_process_pipeline_counts' => [
-                'roles' => self::PROCESS_VIEW_ROLES,
+                'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'get_process_pipeline_counts',
                     'description' => 'Distribuição dos processos de crédito visíveis por etapa e por prioridade, com o total e quantos ainda estão em curso. Use para "como está o meu pipeline" antes de listar processos.',
@@ -4380,7 +4387,7 @@ class MidaToolRegistry
                 ],
             ],
             'get_process_documents_status' => [
-                'roles' => array_values(array_diff(ProcessManagementAccess::ROLES, ['Trainee'])),
+                'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'get_process_documents_status',
                     'description' => 'Consultar APENAS quando o utilizador pedir a revisão documental de um processo de crédito. Devolve checklist e estados em falta, pendente, rejeitado e aprovado na plataforma, FINEs por banco/cenário e casos sem FINE válida, e contagem de Outros Documentos. Read-only: não aprova, rejeita nem analisa o conteúdo dos ficheiros; presença não significa aprovação. Listas vazias significam zero itens; secções indisponíveis não foram consultadas.',
@@ -4516,7 +4523,7 @@ class MidaToolRegistry
             ],
 
             'add_process_note' => [
-                'roles' => self::PROCESS_VIEW_ROLES,
+                'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'add_process_note',
                     'description' => 'Adiciona uma nota a um processo de crédito. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',

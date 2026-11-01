@@ -14,6 +14,7 @@ import MarketingCard from "@/Components/RealEstateProcesses/MarketingCard";
 import AdvertisingCard from "@/Components/RealEstateProcesses/AdvertisingCard";
 import CampaignsCard from "@/Components/RealEstateProcesses/CampaignsCard";
 import FlyersCard from "@/Components/RealEstateProcesses/FlyersCard";
+import SocialPostsCard from "@/Components/RealEstateProcesses/SocialPostsCard";
 import OffersCard from "@/Components/RealEstateProcesses/OffersCard";
 import CpcvCard from "@/Components/RealEstateProcesses/CpcvCard";
 import CreditAnalysisCard from "@/Components/RealEstateProcesses/CreditAnalysisCard";
@@ -947,6 +948,8 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <AdvertisingCard process={process} constants={constants} canManage={permissions.canManageMarketing} />
                         <CampaignsCard process={process} constants={constants} canManage={permissions.canManageCampaigns} />
                         <FlyersCard process={process} constants={constants} canManage={permissions.canManageFlyers} />
+                        {/* LF-100460 — publicações para redes sociais (imagem no tamanho da rede + legenda). */}
+                        <SocialPostsCard process={process} constants={constants} canManage={permissions.canManageSocialPosts} />
                         {/* LF-100244 — propostas, CPCV e a ligação à análise de crédito. */}
                         <OffersCard process={process} constants={constants} canManage={permissions.canManageOffers} />
                         <CpcvCard process={process} constants={constants} canManage={permissions.canManageCpcv} />

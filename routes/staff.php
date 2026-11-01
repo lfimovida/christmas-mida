@@ -8,6 +8,9 @@ Route::middleware(['auth', 'staff.access'])->group(function () {
         Route::get('/', [StaffController::class, 'index'])->name('staff');
         Route::get('/criar', [StaffController::class, 'create'])->name('staff.create');
         Route::post('/criar', [StaffController::class, 'store'])->name('staff.store');
+        // LF-1394 — alteração em massa de cargo/supervisor. Antes das rotas
+        // /{id}: o POST /{id} apanhava «alteracao-em-massa» como id.
+        Route::post('/alteracao-em-massa', [StaffController::class, 'bulkUpdate'])->name('staff.bulk-update');
         Route::get('/{id}/editar', [StaffController::class, 'edit'])->name('staff.edit');
         Route::put('/{id}', [StaffController::class, 'update'])->name('staff.update');
         Route::patch('/{id}', [StaffController::class, 'update'])->name('staff.update');

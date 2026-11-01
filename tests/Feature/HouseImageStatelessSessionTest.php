@@ -38,6 +38,7 @@ class HouseImageStatelessSessionTest extends TestCase
         $process = $this->makeProcess($consultant);
         $this->signRgpd($process);
         $this->registerContract($process);
+        $this->deliverEnergyCertificate($process);
         $process->house->update(['is_active' => true]);
         $manager = $this->userWithRole('RealEstateManager');
         $this->actingAs($manager)

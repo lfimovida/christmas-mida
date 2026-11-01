@@ -112,6 +112,7 @@ final class RouteCapabilities
         'payments.consultant' => 'pagamentos.consultores',
         'consultant-contracts.*' => 'contratos_consultores.gerir',
         'organograma.update-supervisor' => 'organograma.mudar_supervisor',
+        'organograma.bulk-update-supervisor' => 'organograma.mudar_supervisor',
 
         // ------------------------------------------------- Crédito (processos)
         'bancos-mutuantes.*' => 'bancos.gerir',

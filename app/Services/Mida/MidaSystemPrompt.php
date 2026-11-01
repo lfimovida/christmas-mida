@@ -246,7 +246,12 @@ class MidaSystemPrompt
         $lines[] = 'Painel → /painel'.($dashboard('dashboard.wallets') ? '; carteiras → /painel/carteiras' : '').' (valor da carteira e desbloqueio).';
         $lines[] = 'Seguros → '.$join(['/simular' => true, '/simulacoes' => $insurance]).' (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais).';
         if (ReviewProposalsAccess::allows($user)) {
-            $lines[] = 'Rever propostas e apólices → /proposta/revisao (também /apolices).';
+            // LF-1403 — quem entra nas duas listas tem um só cartão «Rever» na
+            // página inicial, com os separadores Seguros e Crédito (ReviewTabs);
+            // a mesma condição que o cartão e os separadores leem de routeAccess.
+            $lines[] = ProcessManagementAccess::allows($user)
+                ? 'Rever (cartão «Rever» na página inicial) → /proposta/revisao (separador Seguros: propostas e apólices; também /apolices) e /processos (separador Crédito: processos de crédito).'
+                : 'Rever propostas e apólices → /proposta/revisao (também /apolices).';
         }
         if (MidaNavigation::offersAtRisk($user)) {
             $lines[] = 'Carteira Real Vida / cobranças → /lembretes/apolices-em-risco (apólices em cobrança, com atraso e em processo de anulação).';

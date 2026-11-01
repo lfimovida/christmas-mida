@@ -41,6 +41,7 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         'funding_documents_reminder',
         'funding_property_documents_request',
         'funding_property_documents_reminder',
+        'funding_additional_docs_request',
         'funding_documents_expired',
         'funding_documents_rejected',
         'funding_document_removed_client',
@@ -48,6 +49,7 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         'funding_approved_client',
         'funding_cancelled_client',
         'funding_deeded_client',
+        'funding_deed_scheduled_client', // LF-1112
     ];
 
     protected $data;
