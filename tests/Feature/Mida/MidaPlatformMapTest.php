@@ -173,6 +173,26 @@ class MidaPlatformMapTest extends TestCase
         $this->assertDoesNotMatchRegularExpression($alias, $prompt('Consultant', false));
     }
 
+    /**
+     * LF-1403 — quem entra nas duas listas tem um só cartão «Rever» (separadores
+     * Seguros e Crédito); a Mida descreve-o assim só a esses perfis, pela mesma
+     * condição que o cartão (ReviewProposalsAccess + ProcessManagementAccess).
+     */
+    public function test_the_unified_review_card_is_described_only_to_who_has_both_lists(): void
+    {
+        $unified = 'cartão «Rever» na página inicial';
+
+        $this->assertStringContainsString($unified, $this->mapFor('Consultant'));
+        $this->assertStringContainsString($unified, $this->mapFor('TeamDirector'));
+        $this->assertStringContainsString($unified, $this->mapFor('NationalCoordinator'));
+        // Só /processos, sem a revisão de seguros: continua «Processos de Crédito».
+        $this->assertStringNotContainsString($unified, $this->mapFor('OperationsDirector'));
+        $this->assertStringNotContainsString($unified, $this->mapFor('CreditManager'));
+        // Conta só-crédito: não entra em /proposta/revisao.
+        $this->assertStringNotContainsString($unified, $this->mapFor('Consultant', false));
+        $this->assertStringNotContainsString('/proposta/revisao', $this->mapFor('Consultant', false));
+    }
+
     public function test_the_credit_simulator_is_a_destination_of_its_own(): void
     {
         $navigation = app(MidaNavigation::class);

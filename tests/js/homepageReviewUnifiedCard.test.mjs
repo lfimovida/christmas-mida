@@ -121,9 +121,15 @@ for (const file of unified) {
 for (const file of plain) {
     const Component = await loadComponent(file, { inertiaStub: INERTIA_STUB });
 
+    // O próprio ficheiro pode desenhar «Processos de Crédito» (não é o caso de
+    // nenhum hoje); o cartão de revisão é que não pode juntar outro.
+    const ownProcessesCards = /ResponsibilityCards\/ProcessManagement['"]/.test(readFileSync(join(jsRoot, file), 'utf8')) ? 1 : 0;
+
     test(`${file}: sem withCredit, só crédito não ganha cartão de revisão`, () => {
         const html = render(Component, { reviewProposals: false, processes: true });
+        assert.ok(html.includes('href="/__route__/'), 'não renderizou cartão nenhum — a verificação seria vazia');
         assert.strictEqual(count(html, REVIEW), 0);
+        assert.strictEqual(count(html, PROCESSES), ownProcessesCards);
         assert.ok(!html.includes('>Rever</span>'));
     });
 }
