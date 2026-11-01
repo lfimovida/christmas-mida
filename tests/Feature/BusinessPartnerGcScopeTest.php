@@ -162,6 +162,79 @@ class BusinessPartnerGcScopeTest extends TestCase
         $this->assertSame(['Imobiliária da Ana', 'Imobiliária da Beatriz'], $this->detail($this->gcAna, $this->process($this->gcAna))['options']);
     }
 
+    /**
+     * Review of #812 (MED): «Novo contacto» with the email of another GC's
+     * contact used to reuse it — her phone showed on Ana's process, it joined
+     * Ana's picker, and Ana's typed name renamed Beatriz's contact everywhere.
+     */
+    public function test_creating_a_partner_with_another_gcs_email_gives_her_her_own_contact_and_reveals_nothing(): void
+    {
+        $proposal = $this->process($this->gcAna);
+
+        $response = $this->associate($this->gcAna, $proposal, ['new_partner' => ['name' => 'Nome da Ana', 'email' => 'Beatriz-Parceiro@example.invalid']]);
+
+        // The same answer as for an email nobody has.
+        $response->assertSessionHasNoErrors()->assertSessionHas('success', 'Parceiro de Negócio associado: Nome da Ana.');
+
+        // Beatriz's contact is untouched…
+        $this->assertSame('Imobiliária da Beatriz', $this->partnerOfBeatriz->fresh()->name);
+        $this->assertSame('922222222', $this->partnerOfBeatriz->fresh()->phone);
+        $this->assertNotSame($this->partnerOfBeatriz->id, $proposal->fresh()->business_partner_id);
+
+        // …and Ana sees only what she typed.
+        $props = $this->actingAs($this->gcAna)->get(route('process.detail', ['processId' => $proposal->id]))->viewData('page')['props'];
+        $this->assertSame('Nome da Ana', $props['proposal']['businessPartner']['name']);
+        $this->assertNull($props['proposal']['businessPartner']['phone']);
+        $this->assertSame(['Imobiliária da Ana', 'Nome da Ana'], $this->detail($this->gcAna, $this->process($this->gcAna))['options']);
+        $this->assertSame(['Imobiliária da Beatriz'], $this->detail($this->gcBeatriz, $this->process($this->gcBeatriz))['options']);
+
+        // Her own contact is still reused by email.
+        $this->associate($this->gcAna, $this->process($this->gcAna), ['new_partner' => ['name' => 'Nome da Ana', 'email' => 'beatriz-parceiro@example.invalid', 'phone' => '933333333']])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(1, BusinessPartner::where('email', 'beatriz-parceiro@example.invalid')->where('name', 'Nome da Ana')->count());
+        $this->assertSame('922222222', $this->partnerOfBeatriz->fresh()->phone);
+    }
+
+    public function test_a_gc_newly_assigned_to_a_process_gets_its_partner(): void
+    {
+        $sgc = $this->user('CreditManager', 'Super GC');
+        $proposal = $this->process($this->gcAna, $this->partnerOfAna);
+
+        $this->actingAs($sgc)->post("/processos/{$proposal->id}/gestora-credito", ['credit_manager_id' => $this->gcBeatriz->id])
+            ->assertSessionHasNoErrors();
+        $this->assertSame($this->gcBeatriz->id, $proposal->fresh()->credit_manager_id);
+
+        $this->assertSame(['Imobiliária da Ana', 'Imobiliária da Beatriz'], $this->detail($this->gcBeatriz, $this->process($this->gcBeatriz))['options']);
+    }
+
+    /** Review of #812 (LOW): more pairs than one chunk, none skipped. */
+    public function test_the_backfill_grants_every_pair_across_chunks(): void
+    {
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first()
+            ?? tap((new ProposalStatus())->forceFill(['slug' => 'funding-pending-validation', 'name' => 'Pendente', 'business_sector_id' => 2]))->save();
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        $now = now();
+        DB::table('business_partners')->insert(collect(range(1, 1100))->map(fn ($i) => [
+            'name' => "P{$i}", 'email' => "p{$i}@example.invalid", 'created_at' => $now, 'updated_at' => $now,
+        ])->all());
+        $ids = DB::table('business_partners')->where('email', 'like', 'p%@example.invalid')->pluck('id');
+        $this->assertCount(1100, $ids);
+        foreach ($ids->chunk(500) as $chunk) {
+            DB::table('proposals')->insert($chunk->map(fn ($id) => [
+                'business_sector_id' => 2, 'proposal_status_id' => $status->id, 'stage' => 'Novo', 'priority' => 'media',
+                'creator_id' => $this->gcAna->id, 'credit_manager_id' => $this->gcBeatriz->id, 'business_partner_id' => $id,
+                'created_at' => $now, 'updated_at' => $now,
+            ])->values()->all());
+        }
+        DB::table('business_partner_user')->delete();
+
+        $migration = require database_path('migrations/2026_10_31_120000_create_business_partner_user_table.php');
+        $migration->up();
+
+        $this->assertSame(1100, DB::table('business_partner_user')->where('user_id', $this->gcAna->id)->whereIn('business_partner_id', $ids)->count());
+        $this->assertSame(1100, DB::table('business_partner_user')->where('user_id', $this->gcBeatriz->id)->whereIn('business_partner_id', $ids)->count());
+    }
+
     public function test_the_migration_gives_existing_partners_to_the_gc_and_creator_of_their_processes(): void
     {
         $consultant = $this->user('Consultant', 'Consultor');

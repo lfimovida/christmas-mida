@@ -49,7 +49,10 @@ return new class extends Migration
                 ->whereNotNull($column)
                 ->select(['business_partner_id', $column.' as user_id'])
                 ->distinct()
+                // (partner, user) is unique after distinct: a total order, so
+                // the OFFSET pages of chunk() neither skip nor repeat pairs.
                 ->orderBy('business_partner_id')
+                ->orderBy('user_id')
                 ->chunk(500, function ($rows) use ($now) {
                     DB::table('business_partner_user')->insertOrIgnore($rows->map(fn ($row) => [
                         'business_partner_id' => (int) $row->business_partner_id,

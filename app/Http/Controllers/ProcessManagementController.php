@@ -14104,6 +14104,11 @@ class ProcessManagementController extends Controller
             // Memória de contactos: o email é a chave natural — associar "o
             // mesmo" parceiro reutiliza o contacto (e atualiza os dados
             // preenchidos) em vez de o duplicar.
+            // LF-1106 — só entre os contactos que quem associa vê: o de outra
+            // GC com o mesmo email nunca é lido nem alterado; ela fica com um
+            // contacto seu, com o que escreveu, e a resposta é a mesma de um
+            // email novo (sem oráculo).
+            $email = mb_strtolower(trim($validated['new_partner']['email']));
             $values = ['name' => trim($validated['new_partner']['name'])];
             if (!empty($validated['new_partner']['phone'])) {
                 $values['phone'] = trim($validated['new_partner']['phone']);
@@ -14111,10 +14116,16 @@ class ProcessManagementController extends Controller
             if (!empty($validated['new_partner']['nif'])) {
                 $values['nif'] = trim($validated['new_partner']['nif']);
             }
-            $newPartner = \App\Models\BusinessPartner::updateOrCreate(
-                ['email' => mb_strtolower(trim($validated['new_partner']['email']))],
-                $values
-            );
+            $newPartner = \App\Models\BusinessPartner::query()
+                ->visibleTo(Auth::user())
+                ->where('email', $email)
+                ->orderBy('id')
+                ->first();
+            if ($newPartner) {
+                $newPartner->update($values);
+            } else {
+                $newPartner = \App\Models\BusinessPartner::create(['email' => $email] + $values);
+            }
         } elseif (!empty($validated['business_partner_id'])) {
             $newPartner = \App\Models\BusinessPartner::find($validated['business_partner_id']);
             // LF-1106 — only a contact this user has (or the one already on
@@ -14222,6 +14233,9 @@ class ProcessManagementController extends Controller
 
         $proposal->credit_manager_id = $newGc?->id;
         $proposal->save();
+
+        // LF-1106 — the process's partner becomes one of the new GC's contacts.
+        $proposal->businessPartner?->grantTo($newGc?->id);
 
         // Audit trail — who assigned, old GC, new GC, when. Rendered in the
         // GC card's history on the detail page (parsed by gcAssignmentHistory).
