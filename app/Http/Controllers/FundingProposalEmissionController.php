@@ -515,6 +515,9 @@ class FundingProposalEmissionController extends Controller
                 ]);
             }
 
+            // LF-324 — the draft this session continued is now a proposal.
+            \App\Models\ProposalDraft::forgetSessionDraft(Auth::id(), session()->get('proposal', []));
+
             // Clear session after successful submission
             session()->forget('proposal');
 

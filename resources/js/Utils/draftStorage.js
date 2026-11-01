@@ -1,5 +1,12 @@
 /**
- * Utility functions for managing proposal drafts in localStorage
+ * Utility functions for managing proposal drafts
+ *
+ * LF-324 — os rascunhos passaram a ser guardados na conta do utilizador, no
+ * servidor (`saveDraftFromSession` → POST proposal.drafts.store), para
+ * continuar noutro dispositivo. O que segue sobre o localStorage é o que resta
+ * dos rascunhos antigos deste browser: a página «Rascunhos» oferece enviá-los
+ * para a conta (`importLocalDrafts`) e apaga-os daqui; até lá continuam a ser
+ * só do próprio e a sair ao terminar a sessão (LF-100557).
  *
  * LF-100557 — os rascunhos guardam dados de clientes (NIF, CC, respostas de
  * saúde) e vivem no browser, que pode ser partilhado por várias pessoas
@@ -51,65 +58,6 @@ export function getAllDrafts(ownerId = currentOwnerId()) {
     } catch (error) {
         console.error('Error reading drafts from localStorage:', error?.message);
         return [];
-    }
-}
-
-/**
- * Save a draft to localStorage
- * @param {Object} proposalData - The proposal session data to save
- * @param {string} draftName - Optional name for the draft
- * @returns {string} - The draft ID
- */
-export function saveDraft(proposalData, draftName = null) {
-    try {
-        const ownerId = currentOwnerId();
-        if (ownerId === null) {
-            throw new Error('Sessão não identificada. Inicie sessão novamente.');
-        }
-        // Só os rascunhos do próprio: o que for de outra pessoa não volta a ser escrito.
-        const drafts = getAllDrafts();
-        
-        // Generate draft ID
-        const draftId = `draft_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-        
-        // Get business sector name for display
-        const businessSectorId = proposalData?.steps?.['proposal.business-sector']?.business_sector;
-        const sectorName = businessSectorId == 1 ? 'Seguros' : businessSectorId == 2 ? 'Financiamentos' : 'Desconhecido';
-        
-        // Get insurance type name if available
-        let typeName = sectorName;
-        if (businessSectorId == 1 && proposalData?.steps?.['proposal.insurance-type']) {
-            const insuranceTypeId = proposalData.steps['proposal.insurance-type'].insurance;
-            const typeNames = {
-                1: 'Saúde e Hospitalização',
-                2: 'Vida Habitação',
-                3: 'Acidentes Pessoais',
-                4: 'Vida Pleno'
-            };
-            typeName = `${sectorName} - ${typeNames[insuranceTypeId] || 'Desconhecido'}`;
-        }
-        
-        const draft = {
-            id: draftId,
-            name: draftName || typeName,
-            timestamp: new Date().toISOString(),
-            userId: ownerId,
-            data: proposalData
-        };
-        
-        // Add to beginning of array
-        drafts.unshift(draft);
-        
-        // Limit number of drafts
-        if (drafts.length > MAX_DRAFTS) {
-            drafts.splice(MAX_DRAFTS);
-        }
-        
-        localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(drafts));
-        return draftId;
-    } catch (error) {
-        console.error('Error saving draft to localStorage:', error?.message);
-        throw error;
     }
 }
 
@@ -241,34 +189,67 @@ export function isLocalStorageAvailable() {
     }
 }
 
-/**
- * Save draft with current session data and optional form data
- * @param {Object} formData - Optional form data to merge with session
- * @param {string} stepKey - Optional step key for the form data
- * @returns {Promise<string>} - The draft ID
- */
-export async function saveDraftFromSession(formData = null, stepKey = null) {
-    if (!isLocalStorageAvailable()) {
-        throw new Error('O armazenamento local não está disponível.');
+/** A mensagem que o servidor deu (422/403/429), ou uma genérica. */
+function serverMessage(error, fallback) {
+    const data = error?.response?.data;
+    if (data && typeof data.message === 'string' && data.message.trim() !== '') {
+        return data.message;
     }
-    
-    // Get current session data from server
-    const response = await fetch(route('proposal.session-data'));
-    if (!response.ok) {
-        throw new Error('Erro ao obter dados da sessão.');
+    if (error?.response?.status === 429) {
+        return 'Demasiadas gravações seguidas. Tente daqui a um minuto.';
     }
-    
-    const sessionData = await response.json();
-    
-    // Merge form data if provided
-    const proposalData = { ...sessionData };
-    if (formData && stepKey) {
-        proposalData.steps = {
-            ...(sessionData.steps || {}),
-            [stepKey]: formData
-        };
-    }
-    
-    return saveDraft(proposalData);
+    return fallback;
 }
 
+/**
+ * LF-324 — guarda o rascunho na conta do utilizador.
+ *
+ * O servidor grava a sessão do assistente que ELE tem (não a que o browser
+ * diz ter), mais o formulário do passo atual, ainda por submeter. Sem
+ * ficheiros: o CC volta a ser carregado ao retomar.
+ *
+ * @param {Object} formData - Optional form data of the current step
+ * @param {string} stepKey - The step key for the form data
+ * @returns {Promise<number>} - The draft ID
+ */
+export async function saveDraftFromSession(formData = null, stepKey = null) {
+    const body = {};
+    if (formData && stepKey) {
+        body.step_key = stepKey;
+        body.form_data = formData;
+    }
+
+    try {
+        const response = await window.axios.post(route('proposal.drafts.store'), body);
+        return response.data?.id;
+    } catch (error) {
+        throw new Error(serverMessage(error, 'Não foi possível guardar o rascunho.'));
+    }
+}
+
+/**
+ * LF-324 — envia para a conta os rascunhos que o utilizador ainda tem neste
+ * browser e apaga cada um daqui assim que o servidor o aceita. Um que o
+ * servidor recuse (autoria inválida, demasiado grande) fica, e é contado.
+ *
+ * @param {number|string|null} ownerId o `authUserId` da página
+ * @param {(draft: object) => Promise<unknown>} [send] para os testes
+ * @returns {Promise<{imported: number, failed: number}>}
+ */
+export async function importLocalDrafts(
+    ownerId,
+    send = (draft) => window.axios.post(route('proposal.drafts.import'), { draft_data: draft.data }),
+) {
+    let imported = 0;
+    let failed = 0;
+    for (const draft of getAllDrafts(ownerId)) {
+        try {
+            await send(draft);
+            deleteDraft(draft.id, ownerId);
+            imported += 1;
+        } catch (error) {
+            failed += 1;
+        }
+    }
+    return { imported, failed };
+}

@@ -105,9 +105,15 @@ Route::middleware(['auth', 'proposal'])->group(function () {
             Route::post('/submeter', [InsuranceProposalEmissionController::class, 'insuranceSubmit'])->name('proposal.insurance-submit');
         });
 
+        // LF-324 — rascunhos na conta do utilizador (proposal_drafts): só o dono
+        // os lista, retoma ou apaga (findOwnDraft: o de outra pessoa é um 404).
+        // Gravar lê a sessão do servidor; importar traz um rascunho antigo do
+        // localStorage e passa pela regra de autoria, como retomar.
         Route::get('/rascunhos', [ProposalEmissionController::class, 'drafts'])->name('proposal.drafts');
-        Route::get('/session-data', [ProposalEmissionController::class, 'getSessionData'])->name('proposal.session-data');
-        Route::post('/restaurar-rascunho', [ProposalEmissionController::class, 'restoreDraft'])->middleware('authz:assertCanIssueAs')->name('proposal.restore-draft');
+        Route::post('/rascunhos', [ProposalEmissionController::class, 'storeDraft'])->middleware('throttle:30,1')->name('proposal.drafts.store');
+        Route::post('/rascunhos/importar', [ProposalEmissionController::class, 'importDraft'])->middleware(['authz:normalisedCreator', 'throttle:60,1'])->name('proposal.drafts.import');
+        Route::post('/rascunhos/{draft}/continuar', [ProposalEmissionController::class, 'restoreDraft'])->whereNumber('draft')->middleware('authz:findOwnDraft,normalisedCreator')->name('proposal.restore-draft');
+        Route::delete('/rascunhos/{draft}', [ProposalEmissionController::class, 'destroyDraft'])->whereNumber('draft')->middleware('authz:findOwnDraft')->name('proposal.drafts.destroy');
 
         // CC Document upload routes
         Route::post('/upload-cc', [CCDocumentController::class, 'uploadDuringCreation'])->name('proposal.upload-cc');

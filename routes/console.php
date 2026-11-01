@@ -347,6 +347,14 @@ Schedule::command('proposals:purge-abandoned-uploads')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-324 — rascunhos da emissão guardados na conta (proposal_drafts): 30 dias
+// desde a última gravação, depois apagados (decisão do André, 26/10).
+Schedule::command('proposals:purge-expired-drafts')
+    ->dailyAt('06:50')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // LF-1404 — retenção do histórico do simulador de crédito interno
 // (internal_credit_simulations). Desligado enquanto
 // CREDIT_SIM_INTERNAL_RETENTION_MONTHS não tiver prazo (LF-100135): corre e não

@@ -581,6 +581,10 @@ class RgpdRetentionInventoryTest extends TestCase
         // nenhum endereço em claro. Não há titular de crédito; saem por tempo.
         'mail_guard_state' => self::MAIL_GUARD,
         'mail_guard_locks' => self::MAIL_GUARD,
+        // LF-324 — rascunhos da emissão na conta de quem os gravou. Ainda não
+        // há processo (nem proposal_id): a retirada de consentimento de um
+        // processo não os alcança; têm retenção própria (::PROPOSAL_DRAFTS_RETENTION).
+        'proposal_drafts' => 'rascunho do assistente de emissão (LF-324): payload cifrado (APP_KEY) com dados de clientes ainda sem processo, nunca ficheiros; só o dono o vê; apagado 30 dias após a última gravação pelo proposals:purge-expired-drafts diário, ao emitir a proposta e com a conta',
         // LF-100571 — o último número de processo usado por âmbito (credit, …),
         // para não reutilizar o número de um processo apagado. Só contadores.
         'process_number_sequences' => 'contador de numeração por âmbito; sem dados de titulares',
@@ -1102,6 +1106,35 @@ class RgpdRetentionInventoryTest extends TestCase
         '$endedBefore($finished(),$transcriptCutoff)' => 'app/Console/Commands/PurgeMidaMeetings.php',
         "\$counts['events']+=\$events->delete();" => 'app/Console/Commands/PurgeMidaMeetings.php',
     ];
+
+    /**
+     * LF-324 — a retenção dos rascunhos da emissão, passo a passo. Marcador =>
+     * ficheiro. Os comportamentos estão provados em ProposalDraftAccountTest;
+     * isto garante que nenhum passo desaparece em silêncio.
+     */
+    private const PROPOSAL_DRAFTS_RETENTION = [
+        "Schedule::command('proposals:purge-expired-drafts')->dailyAt(" => 'routes/console.php',
+        '$expired->delete();' => 'app/Console/Commands/PurgeExpiredProposalDrafts.php',
+        "'payload' => 'encrypted:array'," => 'app/Models/ProposalDraft.php',
+        "'expires_at' => now()->addDays(self::RETENTION_DAYS)," => 'app/Models/ProposalDraft.php',
+        "FILE_KEYS = ['cc_documents', 'important_document'," => 'app/Models/ProposalDraft.php',
+        "ProposalDraft::query()->where('user_id', \$user->getKey())->delete();" => 'app/Models/User.php',
+        '\\App\\Models\\ProposalDraft::forgetSessionDraft(' => 'app/Http/Controllers/FundingProposalEmissionController.php',
+        "ProposalDraft::forgetSessionDraft(Auth::id(), session()->get('proposal', []));" => 'app/Http/Controllers/InsuranceProposalEmissionController.php',
+    ];
+
+    public function test_proposal_drafts_have_their_own_retention_and_it_is_scheduled(): void
+    {
+        foreach (self::PROPOSAL_DRAFTS_RETENTION as $marker => $file) {
+            $flat = preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                $flat,
+                "A retenção dos rascunhos da emissão (LF-324) perdeu um passo em {$file}: {$marker}",
+            );
+        }
+        $this->assertSame(30, \App\Models\ProposalDraft::RETENTION_DAYS, 'decisão do André (26/10): 30 dias');
+    }
 
     public function test_mida_meetings_have_their_own_retention_and_it_is_scheduled(): void
     {
