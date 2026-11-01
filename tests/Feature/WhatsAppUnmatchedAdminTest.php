@@ -7,6 +7,8 @@ use App\Models\AccountHolder;
 use App\Models\BusinessSector;
 use App\Models\FundingProposal;
 use App\Models\Proposal;
+use App\Models\ProcessNote;
+use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
 use App\Models\WhatsAppMessage;
@@ -107,7 +109,7 @@ class WhatsAppUnmatchedAdminTest extends TestCase
     {
         $this->held();
 
-        foreach (['CEO', 'CreditManager', 'CreditTeamManager'] as $role) {
+        foreach (['CEO', 'CreditManager'] as $role) {
             $this->actingAs($this->user($role))
                 ->get(route('whatsapp-unmatched.index'))
                 ->assertOk()
@@ -124,7 +126,7 @@ class WhatsAppUnmatchedAdminTest extends TestCase
         [, $holder] = $this->process();
         $row = $this->held();
 
-        foreach (['Consultant', 'TeamDirector', 'Coordinator', 'FinancialDirector', 'SuperAdmin', 'MarketingDirector'] as $role) {
+        foreach (['CreditTeamManager', 'Consultant', 'TeamDirector', 'Coordinator', 'FinancialDirector', 'SuperAdmin', 'MarketingDirector'] as $role) {
             $u = $this->user($role);
             $this->assertRefused($this->actingAs($u)->get(route('whatsapp-unmatched.index')));
             $this->assertRefused($this->actingAs($u)->getJson(route('whatsapp-unmatched.search', ['q' => 'Maria'])));
@@ -196,6 +198,95 @@ class WhatsAppUnmatchedAdminTest extends TestCase
         $this->assertSame('+351931112233', $holder->fresh()->phone_number);
     }
 
+    /**
+     * O consentimento WhatsApp foi dado para o número antigo. Trocar o número
+     * num clique não pode levar os envios seguintes a quem escreveu: o opt-in
+     * cai e tem de ser pedido de novo, e o histórico do processo diz quem
+     * mudou, quando, e só os 3 últimos dígitos de cada número.
+     */
+    public function test_changing_the_phone_drops_the_whatsapp_opt_in_and_leaves_a_masked_history_line(): void
+    {
+        [$proposal, $holder] = $this->process();
+        $holder->recordWhatsAppOptIn(true, AccountHolder::WHATSAPP_SOURCE_STAFF, 'Aceito WhatsApp', null);
+        $holder->save();
+        $this->assertTrue((bool) $holder->fresh()->whatsapp_opt_in);
+        $row = $this->held();
+        $ceo = $this->user('CEO');
+
+        $this->actingAs($ceo)
+            ->post(route('whatsapp-unmatched.associate', $row->id), ['account_holder_id' => $holder->id, 'update_phone' => true])
+            ->assertSessionHas('success');
+
+        $fresh = $holder->fresh();
+        $this->assertSame('+351931112233', $fresh->phone_number);
+        $this->assertFalse((bool) $fresh->whatsapp_opt_in);
+        $this->assertNull($fresh->whatsapp_opt_in_at);
+
+        $note = ProcessNote::where('proposal_id', $proposal->id)->sole();
+        $this->assertSame($ceo->id, (int) $note->user_id);
+        $this->assertNotNull($note->created_at);
+        $this->assertStringContainsString('…678', $note->note);
+        $this->assertStringContainsString('…233', $note->note);
+        $this->assertStringContainsString('pedido de novo', $note->note);
+        // Nunca o número completo, em nenhum dos formatos.
+        foreach (['912345678', '912 345 678', '931112233', '+351931112233'] as $full) {
+            $this->assertStringNotContainsString($full, $note->note);
+        }
+        // Nota interna: não sai para o cliente.
+        $this->assertEmpty($note->delivery_channels);
+    }
+
+    public function test_associating_without_changing_the_phone_keeps_the_opt_in_and_writes_no_history_line(): void
+    {
+        [$proposal, $holder] = $this->process();
+        $holder->recordWhatsAppOptIn(true, AccountHolder::WHATSAPP_SOURCE_STAFF, 'Aceito WhatsApp', null);
+        $holder->save();
+        $row = $this->held();
+
+        $this->actingAs($this->user('CreditManager'))
+            ->post(route('whatsapp-unmatched.associate', $row->id), ['account_holder_id' => $holder->id])
+            ->assertSessionHas('success');
+
+        $this->assertTrue((bool) $holder->fresh()->whatsapp_opt_in);
+        $this->assertSame(0, ProcessNote::where('proposal_id', $proposal->id)->count());
+    }
+
+    /** «Recusado RGPD»: o processo foi expurgado; nem a mensagem nem o telefone voltam. */
+    public function test_a_process_refused_under_rgpd_takes_neither_the_message_nor_the_phone(): void
+    {
+        [$proposal, $holder] = $this->process(['stage' => 'Recusado RGPD'], '[removido]');
+        $row = $this->held();
+
+        $this->actingAs($this->user('CreditManager'))
+            ->post(route('whatsapp-unmatched.associate', $row->id), ['account_holder_id' => $holder->id, 'update_phone' => true])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('whatsapp_unmatched_messages', ['id' => $row->id]);
+        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertSame('[removido]', $holder->fresh()->phone_number);
+        $this->assertSame(0, ProcessNote::where('proposal_id', $proposal->id)->count());
+    }
+
+    /** Consentimento assinado e depois retirado: o processo já não aceita dados novos do cliente. */
+    public function test_a_process_whose_rgpd_consent_was_withdrawn_takes_neither_the_message_nor_the_phone(): void
+    {
+        [$proposal, $holder] = $this->process();
+        ProposalRgpdConsent::create([
+            'proposal_id' => $proposal->id, 'account_holder_id' => $holder->id,
+            'client_name' => $holder->name, 'client_email' => $holder->email,
+            'sent_at' => now()->subDay(), 'signed_at' => now()->subDay(), 'rejected_at' => now(),
+        ]);
+        $row = $this->held();
+
+        $this->actingAs($this->user('CEO'))
+            ->post(route('whatsapp-unmatched.associate', $row->id), ['account_holder_id' => $holder->id, 'update_phone' => true])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('whatsapp_unmatched_messages', ['id' => $row->id]);
+        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertSame('912 345 678', $holder->fresh()->phone_number);
+    }
+
     public function test_an_unreadable_sender_cannot_become_the_holder_phone_and_nothing_is_written(): void
     {
         [, $holder] = $this->process();
@@ -221,44 +312,34 @@ class WhatsAppUnmatchedAdminTest extends TestCase
         $this->assertStringContainsString('O cliente enviou', (string) WhatsAppMessage::sole()->body);
     }
 
-    /** IDOR: a gestora só associa a processos que lhe estão atribuídos. */
-    public function test_a_credit_team_manager_cannot_associate_to_a_process_outside_her_scope(): void
+    /**
+     * Uma linha retida não tem processo, logo não tem gestora: a Gestor(a) de
+     * Crédito não lê nem descarta a lista, nem associa — nem a um processo seu.
+     */
+    public function test_a_credit_team_manager_has_no_access_even_to_her_own_process(): void
     {
         $gc = $this->user('CreditTeamManager');
-        [, $foreign] = $this->process();
-        [$mine, $own] = $this->process(['credit_manager_id' => $gc->id], '913 000 000');
+        [, $own] = $this->process(['credit_manager_id' => $gc->id], '913 000 000');
         $row = $this->held();
 
-        $this->actingAs($gc)
-            ->post(route('whatsapp-unmatched.associate', $row->id), ['account_holder_id' => $foreign->id])
-            ->assertNotFound();
+        $this->assertRefused($this->actingAs($gc)->post(route('whatsapp-unmatched.associate', $row->id), ['account_holder_id' => $own->id]));
+        $this->assertRefused($this->actingAs($gc)->delete(route('whatsapp-unmatched.destroy', $row->id)));
+        $this->assertRefused($this->actingAs($gc)->get(route('whatsapp-unmatched.index')));
         $this->assertDatabaseHas('whatsapp_unmatched_messages', ['id' => $row->id]);
         $this->assertSame(0, WhatsAppMessage::count());
-
-        $this->actingAs($gc)
-            ->post(route('whatsapp-unmatched.associate', $row->id), ['account_holder_id' => $own->id])
-            ->assertSessionHas('success');
-        $this->assertSame($mine->id, (int) WhatsAppMessage::sole()->proposal_id);
+        $this->assertNull($this->sharedCount($gc));
     }
 
-    public function test_search_only_returns_holders_of_processes_the_searcher_sees(): void
+    public function test_search_finds_holders_by_name_and_process_number(): void
     {
-        $gc = $this->user('CreditTeamManager');
         $this->process();
-        [$mine] = $this->process(['credit_manager_id' => $gc->id], '913 000 000');
+        [$second] = $this->process([], '913 000 000');
+        $cm = $this->user('CreditManager');
 
-        $results = $this->actingAs($gc)
-            ->getJson(route('whatsapp-unmatched.search', ['q' => 'Maria']))
-            ->assertOk()
-            ->json('results');
+        $this->assertCount(2, $this->actingAs($cm)->getJson(route('whatsapp-unmatched.search', ['q' => 'Maria']))->json('results'));
+        $results = $this->actingAs($cm)->getJson(route('whatsapp-unmatched.search', ['q' => (string) $second->number]))->json('results');
         $this->assertCount(1, $results);
-        $this->assertSame($mine->id, $results[0]['proposal_id']);
-
-        // Pelo número do processo também.
-        $this->assertCount(1, $this->actingAs($gc)->getJson(route('whatsapp-unmatched.search', ['q' => (string) $mine->number]))->json('results'));
-
-        // A Super Gestora vê os dois.
-        $this->assertCount(2, $this->actingAs($this->user('CreditManager'))->getJson(route('whatsapp-unmatched.search', ['q' => 'Maria']))->json('results'));
+        $this->assertSame($second->id, $results[0]['proposal_id']);
     }
 
     public function test_a_row_already_handled_is_not_written_twice(): void
@@ -280,7 +361,7 @@ class WhatsAppUnmatchedAdminTest extends TestCase
         $row = $this->held();
         $other = $this->held();
 
-        $this->actingAs($this->user('CreditTeamManager'))
+        $this->actingAs($this->user('CreditManager'))
             ->delete(route('whatsapp-unmatched.destroy', $row->id))
             ->assertSessionHas('success');
 

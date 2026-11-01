@@ -285,6 +285,10 @@ class MidaSystemPrompt
         if (\App\Support\MidaMeetingAccess::allows($user)) {
             $lines[] = 'Reuniões da Mida → /mida/reunioes (enviar a Mida a uma reunião Zoom, Meet ou Teams; estado, ata e gravação).';
         }
+        // LF-1132 — a mesma lista de papéis da rota (WhatsAppUnmatchedAccess).
+        if (\App\Support\WhatsAppUnmatchedAccess::allowsByRoleNames($user)) {
+            $lines[] = 'WhatsApp por associar → /whatsapp/por-associar (menu da conta: mensagens de números sem titular; associar a um titular ou descartar).';
+        }
         if ($dashboard('dashboard.payments')) {
             $lines[] = 'Pagamentos → /painel/pagamentos.';
         }

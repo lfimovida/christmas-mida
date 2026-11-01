@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\AccountHolder;
+use App\Models\ProcessNote;
+use App\Models\Proposal;
 use App\Models\WhatsAppMessage;
 use App\Models\WhatsAppUnmatchedMessage;
 use App\Support\PhoneNumber;
@@ -107,6 +109,14 @@ class WhatsAppUnmatchedController extends Controller
         ]);
     }
 
+    /** «…123»: só os 3 últimos dígitos, para o histórico não guardar o número. */
+    public static function maskPhone(string $phone): string
+    {
+        $digits = preg_replace('/\D/', '', $phone);
+
+        return $digits === '' ? '(sem número)' : '…'.substr($digits, -3);
+    }
+
     public function associate(Request $request, int $id)
     {
         $data = $request->validate([
@@ -125,6 +135,16 @@ class WhatsAppUnmatchedController extends Controller
             ->with('fundingProposal.proposal')
             ->firstOrFail();
         $proposal = $holder->fundingProposal->proposal;
+
+        // Um processo «Recusado RGPD» ou com o consentimento retirado não aceita
+        // dados novos do cliente: nem a mensagem, nem o telefone de volta num
+        // titular anonimizado. A mesma recusa das outras escritas do processo.
+        if ($refusal = $proposal->rgpdRefusedWriteRefusal()) {
+            abort(403, $refusal, ['X-Refusal-Reason' => '1']);
+        }
+        if ($proposal->rgpdWithdrawn()) {
+            abort(403, ProcessManagementController::RGPD_WITHDRAWN_REFUSAL, ['X-Refusal-Reason' => '1']);
+        }
 
         $updatePhone = (bool) ($data['update_phone'] ?? false);
         $phone = PhoneNumber::toE164((string) $message->phone);
@@ -157,8 +177,34 @@ class WhatsAppUnmatchedController extends Controller
                 'created_at' => $message->created_at,
             ]);
 
-            if ($updatePhone) {
+            // Re-ler sob lock: o RGPD pode ter sido recusado entre a leitura e aqui.
+            $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+            if ($locked->rgpdRefusedWriteRefusal() !== null || $locked->rgpdWithdrawn()) {
+                abort(403, ProcessManagementController::RGPD_WITHDRAWN_REFUSAL, ['X-Refusal-Reason' => '1']);
+            }
+
+            if ($updatePhone && $holder->phone_number !== $phone) {
+                $previous = (string) $holder->phone_number;
+                // O consentimento WhatsApp foi dado para o número antigo: quem
+                // escreveu do número novo não consentiu. Um clique não pode
+                // passar os envios futuros para outra pessoa — pede-se de novo.
+                $hadOptIn = (bool) $holder->whatsapp_opt_in;
+                $holder->recordWhatsAppOptIn(false, (string) $holder->whatsapp_opt_in_source, '');
                 $holder->forceFill(['phone_number' => $phone])->save();
+
+                // Histórico do processo: quem, quando (created_at) e o quê,
+                // sem números completos — só os 3 últimos dígitos.
+                ProcessNote::create([
+                    'proposal_id' => $proposal->id,
+                    'user_id' => Auth::id(),
+                    'note' => sprintf(
+                        'Telefone de %s alterado a partir de uma mensagem WhatsApp por associar: %s → %s.%s',
+                        $holder->name ?: 'titular',
+                        self::maskPhone($previous),
+                        self::maskPhone($phone),
+                        $hadOptIn ? ' O consentimento WhatsApp foi retirado e tem de ser pedido de novo ao titular.' : ''
+                    ),
+                ]);
             }
 
             return true;

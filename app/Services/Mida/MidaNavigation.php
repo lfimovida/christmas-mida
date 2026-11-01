@@ -8,6 +8,7 @@ use App\Policies\MidaMeetingFinancePolicy;
 use App\Support\DashboardObjectiveShortcuts;
 use App\Support\HomepageNavigationAccess;
 use App\Support\MidaMeetingAccess;
+use App\Support\WhatsAppUnmatchedAccess;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
 use App\Support\VisualDesignerAccess;
@@ -37,6 +38,8 @@ class MidaNavigation
         // LF-100512 — o painel das reuniões da Mida (MidaMeetingAccess).
         'mida_meetings' => ['mida-meetings.index', 'as reuniões da Mida'],
         'mida_finance' => ['mida-meetings.finance', 'o painel financeiro da Mida'],
+        // LF-1132 — WhatsAppUnmatchedAccess (o `role:` da rota).
+        'whatsapp_unmatched' => ['whatsapp-unmatched.index', 'as mensagens WhatsApp por associar'],
     ];
 
     /**
@@ -91,6 +94,7 @@ class MidaNavigation
         'commissions' => 'comissoes',
         'mida_meetings' => 'reunioes(?: da mida)?',
         'mida_finance' => '(?:painel )?financeiro(?: da mida)?',
+        'whatsapp_unmatched' => '(?:mensagens )?whats ?app por associar',
     ];
 
     /**
@@ -497,6 +501,10 @@ class MidaNavigation
         // LF-100512 — a mesma regra que desenha o item do menu e que a
         // MidaMeetingPolicy aplica à rota (Definições Gerais, só CEO por omissão).
         if ($destination === 'mida_meetings' && !MidaMeetingAccess::allows($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+        // LF-1132 — a mesma lista de papéis da rota e do contador no menu.
+        if ($destination === 'whatsapp_unmatched' && !WhatsAppUnmatchedAccess::allowsByRoleNames($user)) {
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
         if ($destination === 'mida_finance' && !app(MidaMeetingFinancePolicy::class)->viewAny($user)->allowed()) {
