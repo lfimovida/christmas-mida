@@ -747,6 +747,13 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:canEditProposal')
             ->name('process.holder.rgpd-resend');
 
+        // LF-1164 — canal das notificações automáticas ao cliente (Email /
+        // Email + WhatsApp), escolhido pela GC no detalhe do processo.
+        Route::put('/{proposalId}/canal-notificacoes', [\App\Http\Controllers\ProcessManagementController::class, 'updateNotificationChannel'])
+            ->whereNumber('proposalId')
+            ->middleware('authz:canEditProposal')
+            ->name('process.notification-channel.update');
+
         // Resend the docs-request email (used when the auto-dispatch failed)
         Route::post('/{proposalId}/docs-request/resend', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRequest'])
             ->middleware('authz:canEditProposal')

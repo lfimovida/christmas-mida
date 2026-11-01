@@ -619,7 +619,7 @@ class ProcessManagementController extends Controller
         // looks at the address, so refusing up here threw away the one channel
         // still open — and the titular whose email is wrong is exactly the one
         // for whom WhatsApp is worth having.
-        $rgpdDelivery = \App\Services\WhatsAppService::deliveryPreviewFor('rgpd_consent_request', $holder);
+        $rgpdDelivery = \App\Services\WhatsAppService::deliveryPreviewFor('rgpd_consent_request', $holder, $proposal);
         $emailUsable = (bool) filter_var($holder->email, FILTER_VALIDATE_EMAIL);
         if (! $emailUsable && ! $rgpdDelivery['whatsapp']) {
             return back()->withErrors(['rgpd_resend' => 'O titular não tem um email válido e o WhatsApp não está disponível para ele. Edita os dados e tenta novamente.']);
@@ -4462,7 +4462,7 @@ class ProcessManagementController extends Controller
                 // process numbers its managing partners by this order (LF-1494).
                 'accountHolders' => ($fundingDetails?->accountHolders ?? collect())
                     ->sortBy([['first_holder', 'desc'], ['id', 'asc']])->values()
-                    ->map(function ($holder) use ($holderDocuments, $requiredChecklist, $isCoordinator) {
+                    ->map(function ($holder) use ($holderDocuments, $requiredChecklist, $isCoordinator, $proposal) {
                     // Anonymize holder name for Coordinator
                     $holderName = $holder->name;
                     if ($isCoordinator) {
@@ -4502,10 +4502,10 @@ class ProcessManagementController extends Controller
                         // two. Computed by WhatsAppService from the same gates
                         // the send uses — see deliveryPreviewFor().
                         'rgpd_resend_delivery' => \App\Services\WhatsAppService::deliveryPreviewFor(
-                            'rgpd_consent_request', $holder
+                            'rgpd_consent_request', $holder, $proposal
                         ),
                         'docs_resend_delivery' => \App\Services\WhatsAppService::deliveryPreviewFor(
-                            'funding_documents_request', $holder
+                            'funding_documents_request', $holder, $proposal
                         ),
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
                         'birth_date' => $holder->birth_date,
@@ -5378,6 +5378,8 @@ class ProcessManagementController extends Controller
             'canAddAccountHolder' => $this->canAddAccountHolder($proposal)
                 && !in_array($proposal->stage, \App\Services\SecondHolderService::BLOCKED_STAGES, true),
             'canAddProcessNote' => $this->canEditProposal($proposal, 'add_note'),
+            // LF-1164 — o canal das notificações automáticas ao cliente.
+            'canChooseNotificationChannel' => $this->canChooseNotificationChannel($proposal),
             // LF-1459 — «Enviar email ao cliente» no cartão das notas.
             'canSendClientEmail' => $this->canWriteToClient($proposal),
             'canUploadDocuments' => $this->canEditProposal($proposal, 'upload_document'),
@@ -5510,6 +5512,12 @@ class ProcessManagementController extends Controller
             'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'permissions' => $permissions,
+            // LF-1164 — «canais do processo»: o que a GC escolheu para as
+            // notificações automáticas e se o WhatsApp está disponível (e porquê não).
+            'notificationChannel' => \App\Support\ProcessNotificationChannels::stateFor(
+                $proposal,
+                $permissions['canChooseNotificationChannel']
+            ),
             // Global bank registry. The columns cover both consumers: the
             // "Comunicação com os Bancos" box (horário/canal preferencial) and the
             // "Bancos Mutuantes" card (id/logo).
@@ -9898,6 +9906,77 @@ class ProcessManagementController extends Controller
      * acaba antes e o expurgo apanha a linha, ou a retirada acaba antes e a
      * escrita é recusada.
      */
+    /**
+     * LF-1164 — quem escolhe o canal das notificações automáticas: a gestão de
+     * crédito (Gestora de Crédito, Diretora de Crédito, CEO), e só num processo
+     * que já pode editar (o âmbito de sempre, canEditProposal).
+     */
+    private function canChooseNotificationChannel(Proposal $proposal): bool
+    {
+        $user = Auth::user();
+
+        return $user
+            && $user->hasAnyRole(['CreditTeamManager', 'CreditManager', 'CEO', 'SuperAdmin'])
+            && $this->canEditProposal($proposal, 'account_holder');
+    }
+
+    /**
+     * LF-1164 — PUT /processos/{proposalId}/canal-notificacoes: a GC escolhe
+     * «Email» ou «Email + WhatsApp» para as notificações automáticas ao cliente.
+     * «Email + WhatsApp» só com o canal ligado e o consentimento de um titular
+     * registado (ProcessNotificationChannels::whatsappBlockedReason); mesmo
+     * escolhido, cada envio continua a passar pelas guardas do WhatsAppService.
+     * Fica uma nota no processo com quem mudou e para quê.
+     */
+    public function updateNotificationChannel(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (! $this->canChooseNotificationChannel($proposal)) {
+            abort(403, 'Não tens permissão para mudar o canal das notificações deste processo.');
+        }
+
+        $validated = $request->validate([
+            'channel' => ['required', 'string', \Illuminate\Validation\Rule::in(\App\Support\ProcessNotificationChannels::CHOICES)],
+        ]);
+        $channel = $validated['channel'];
+
+        if ($channel === \App\Support\ProcessNotificationChannels::EMAIL_WHATSAPP) {
+            $blocked = \App\Support\ProcessNotificationChannels::whatsappBlockedReason($proposal);
+            if ($blocked !== null) {
+                return back()->withErrors(['channel' => $blocked === 'whatsapp_off'
+                    ? 'O WhatsApp está desligado na plataforma (Definições de Email).'
+                    : 'Nenhum titular autorizou o WhatsApp: as notificações só podem ir por email.']);
+            }
+        }
+
+        if (\App\Support\ProcessNotificationChannels::choice($proposal) === $channel
+            && $proposal->client_notification_channel !== null) {
+            return back()->with('success', 'O canal das notificações já era este.');
+        }
+
+        $label = \App\Support\ProcessNotificationChannels::LABELS[$channel];
+        $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $channel, $label) {
+            $proposal->forceFill([
+                'client_notification_channel' => $channel,
+                'client_notification_channel_set_by' => Auth::id(),
+                'client_notification_channel_set_at' => now(),
+            ])->save();
+
+            \App\Models\ProcessNote::create([
+                'proposal_id' => $proposal->id,
+                'user_id' => Auth::id(),
+                'note' => 'Canal das notificações automáticas ao cliente: ' . $label . ' (escolhido por ' . Auth::user()->name . ').',
+                'assigned_to' => null,
+                'delivery_channels' => null,
+                'recipient_holder_id' => null,
+            ]);
+        });
+
+        return back()->with('success', 'Canal das notificações automáticas: ' . $label . '.');
+    }
+
     private function writeUnlessRgpdWithdrawn(Proposal $proposal, callable $write): mixed
     {
         return DB::transaction(function () use ($proposal, $write) {
