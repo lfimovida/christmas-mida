@@ -14,6 +14,7 @@ use App\Models\RealEstateCampaign;
 use App\Models\RealEstateCpcv;
 use App\Models\RealEstateCpcvSignatureRequest;
 use App\Models\RealEstateFlyer;
+use App\Models\RealEstateSocialPost;
 use App\Models\RealEstateListingContractRequest;
 use App\Models\RealEstateOffer;
 use App\Models\RealEstateOfferChoiceRequest;
@@ -165,6 +166,8 @@ class RealEstateProcessController extends Controller
             // marketing: quem trabalha o imóvel anuncia-o.
             'canManageCampaigns' => $edit,
             'canManageFlyers' => $edit,
+            // LF-100460 — as publicações para redes sociais, como os flyers.
+            'canManageSocialPosts' => $edit,
             'canManageAutoAdvance' => $edit,
             // LF-100244 — propostas, CPCV e crédito seguem a mesma permissão
             // de edição: quem trabalha o processo fecha o negócio.
@@ -240,6 +243,12 @@ class RealEstateProcessController extends Controller
             'flyerTextFields' => RealEstateFlyer::TEXT_FIELDS,
             'flyerFieldMax' => RealEstateFlyer::FIELD_MAX,
             'flyerMaxSpecs' => RealEstateFlyer::MAX_SPECS,
+            // LF-100460 — publicações para redes sociais.
+            'socialPostFormats' => RealEstateSocialPost::FORMATS,
+            'socialPostFormatLabels' => RealEstateSocialPost::FORMAT_LABELS,
+            'socialPostTextFields' => RealEstateSocialPost::TEXT_FIELDS,
+            'socialPostFieldMax' => RealEstateSocialPost::FIELD_MAX,
+            'socialPostCaptionMax' => RealEstateSocialPost::CAPTION_MAX,
             // LF-100244 — o vocabulário das propostas, do CPCV e das duas vias
             // da análise de crédito vive no servidor, como o resto.
             'offerStatusLabels' => RealEstateOffer::STATUS_LABELS,
@@ -855,6 +864,7 @@ class RealEstateProcessController extends Controller
                 // do campaignsPayload. Carregá-las aqui sem escopo e filtrar
                 // depois era a maneira de a regra se perder numa refactorização.
                 'campaigns.creator', 'flyers.heroImage', 'flyers.creator', 'flyers.editor',
+                'socialPosts.heroImage', 'socialPosts.creator', 'socialPosts.editor',
                 // LF-100244 — propostas, CPCV e a ligação ao crédito.
                 'offers.registrar', 'offerLinks.creator',
                 'cpcv.signedDocument', 'cpcv.signedRegistrar', 'cpcv.author',
@@ -988,6 +998,9 @@ class RealEstateProcessController extends Controller
                 'cpcv' => $this->cpcvPayload($process),
                 'credit' => $this->creditPayload($process),
                 'flyers_locked_reason' => $this->gateLockedReason($process, 'Os flyers deste imóvel só abrem'),
+                // LF-100460 — publicações para redes sociais (imagem + legenda).
+                'social_posts' => $this->socialPostsPayload($process),
+                'social_posts_locked_reason' => $this->gateLockedReason($process, 'As publicações deste imóvel só abrem'),
                 'auto_advance' => [
                     'enabled' => (bool) $process->auto_advance_enabled,
                     'stop_stage' => RealEstateStageAutoAdvance::STOP_STAGE,
@@ -3469,6 +3482,139 @@ class RealEstateProcessController extends Controller
         $process->flyers()->whereKey($flyerId)->firstOrFail()->delete();
 
         return redirect()->back()->with('success', 'Flyer removido.');
+    }
+
+    // ============================== publicações para redes sociais (LF-100460)
+
+    private function socialPostsPayload(RealEstateProcess $process): array
+    {
+        $house = $process->resolvedHouse();
+        $missing = $process->propertyMissing();
+
+        return $process->socialPosts->map(function (RealEstateSocialPost $p) use ($house, $missing) {
+            $hero = $p->heroImage;
+            [$width, $height] = RealEstateSocialPost::FORMATS[$p->format] ?? RealEstateSocialPost::FORMATS['square'];
+
+            return [
+                'id' => $p->id,
+                'format' => $p->format,
+                'format_label' => RealEstateSocialPost::FORMAT_LABELS[$p->format] ?? $p->format,
+                'width' => $width,
+                'height' => $height,
+                'fields' => $p->fields,
+                'caption' => (string) $p->caption,
+                'hero_house_image_id' => $hero?->id,
+                'hero_src' => $hero?->url,
+                // A mesma frase dos flyers: diz o que se sabe.
+                'hero_status' => $hero
+                    ? 'ok'
+                    : (($house && $house->images->isNotEmpty()) ? 'none_chosen' : 'no_photos'),
+                'changes' => $p->changesSinceSnapshot($house),
+                'property_missing' => $missing,
+                'created_by' => $p->creator?->name,
+                'updated_by' => $p->editor?->name,
+                'updated_at_formatted' => $p->updated_at?->format('d-m-Y H:i'),
+            ];
+        })->values()->all();
+    }
+
+    public function storeSocialPost(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para criar publicações neste processo.');
+        }
+        $this->assertMarketingUnlocked($process);
+
+        $validated = $request->validate([
+            'format' => 'required|in:' . implode(',', array_keys(RealEstateSocialPost::FORMATS)),
+        ], ['format.in' => 'Formato de publicação desconhecido.']);
+
+        $house = $process->resolvedHouse();
+        if (! $house) {
+            throw ValidationException::withMessages([
+                'format' => 'O processo não tem imóvel associado, por isso não há dados para preencher a publicação.',
+            ]);
+        }
+
+        $process->socialPosts()->create([
+            'format' => $validated['format'],
+            'fields' => RealEstateSocialPost::defaultFields($process, $house),
+            'caption' => RealEstateSocialPost::defaultCaption($process, $house),
+            'source_snapshot' => RealEstateFlyer::snapshotOf($house),
+            'hero_house_image_id' => $house->images->first()?->id,
+            'created_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success',
+            'Publicação «' . RealEstateSocialPost::FORMAT_LABELS[$validated['format']] . '» criada com os dados do imóvel. Edita a imagem e a legenda à vontade.');
+    }
+
+    public function updateSocialPost(Request $request, $id, $postId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para editar publicações neste processo.');
+        }
+        $this->assertMarketingUnlocked($process);
+
+        $post = $process->socialPosts()->whereKey($postId)->firstOrFail();
+        $house = $process->resolvedHouse();
+
+        $rules = [
+            'format' => 'required|in:' . implode(',', array_keys(RealEstateSocialPost::FORMATS)),
+            'hero_house_image_id' => 'nullable|integer',
+            'caption' => 'nullable|string|max:' . RealEstateSocialPost::CAPTION_MAX,
+        ];
+        foreach (RealEstateSocialPost::FIELD_MAX as $field => $max) {
+            $rules[$field] = 'nullable|string|max:' . $max;
+        }
+        $validated = $request->validate($rules, [
+            'format.in' => 'Formato de publicação desconhecido.',
+            'caption.max' => 'A legenda passa dos ' . RealEstateSocialPost::CAPTION_MAX . ' caracteres que o Instagram aceita.',
+        ]);
+
+        $heroId = $validated['hero_house_image_id'] ?? null;
+        if ($heroId !== null) {
+            // A fotografia tem de ser DESTE imóvel (a mesma regra dos flyers).
+            $belongs = $house && $house->images->contains(fn ($i) => (int) $i->id === (int) $heroId);
+            if (! $belongs) {
+                throw ValidationException::withMessages([
+                    'hero_house_image_id' => 'Essa fotografia não é deste imóvel.',
+                ]);
+            }
+        }
+
+        $fields = [];
+        foreach (array_keys(RealEstateSocialPost::FIELD_MAX) as $field) {
+            $fields[$field] = (string) ($validated[$field] ?? '');
+        }
+
+        $post->update([
+            'format' => $validated['format'],
+            'fields' => $fields,
+            'caption' => (string) ($validated['caption'] ?? ''),
+            'source_snapshot' => RealEstateFlyer::snapshotOf($house),
+            'hero_house_image_id' => $heroId,
+            'updated_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success', 'Publicação guardada.');
+    }
+
+    public function deleteSocialPost(Request $request, $id, $postId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para apagar publicações neste processo.');
+        }
+
+        $process->socialPosts()->whereKey($postId)->firstOrFail()->delete();
+
+        return redirect()->back()->with('success', 'Publicação removida.');
     }
 
     /**
