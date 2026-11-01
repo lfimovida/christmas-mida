@@ -132,7 +132,8 @@ class ClientReportMail extends Mailable
                 'choiceUrl' => $this->choiceUrl,
                 'footerContact' => $this->footerContact,
                 'withInsurancePdf' => $this->withInsurancePdf,
-                'rgpdWithdrawUrl' => $this->audience === 'client' ? $this->rgpdWithdrawUrl : null,
+                // Not the property name: public properties override with() in the view.
+                'clientRgpdWithdrawUrl' => $this->audience === 'client' ? $this->rgpdWithdrawUrl : null,
             ],
         );
     }

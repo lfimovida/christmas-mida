@@ -80,7 +80,8 @@ class ProcessClientEmailMail extends Mailable
                 'replyDeadline' => $this->replyDeadline,
                 'fileNames' => array_map(fn ($f) => $f['name'], $this->files),
                 'footerContact' => $this->footerContact,
-                'rgpdWithdrawUrl' => $this->copyFor ? null : $this->rgpdWithdrawUrl,
+                // Not the property name: public properties override with() in the view.
+                'clientRgpdWithdrawUrl' => $this->copyFor ? null : $this->rgpdWithdrawUrl,
             ],
         );
     }
