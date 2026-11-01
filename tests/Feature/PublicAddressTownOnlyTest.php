@@ -267,4 +267,31 @@ class PublicAddressTownOnlyTest extends TestCase
         $this->assertFalse($this->hasGps($path));
         @unlink($path);
     }
+
+    /** Correr o backfill outra vez não reencoda: um WEBP com perdas ou um JPEG perderia qualidade a cada volta. */
+    public function test_stripping_twice_leaves_the_bytes_identical(): void
+    {
+        if (! extension_loaded('imagick') || ! function_exists('imagewebp')) {
+            $this->markTestSkipped('Imagick e GD com WEBP são precisos.');
+        }
+
+        $img = imagecreatetruecolor(64, 48);
+        for ($x = 0; $x < 64; $x++) {
+            imageline($img, $x, 0, $x, 47, imagecolorallocate($img, ($x * 4) % 256, 90, 255 - ($x * 4) % 256));
+        }
+        $webp = sys_get_temp_dir().'/lf-strip-'.uniqid().'.webp';
+        imagewebp($img, $webp, 60);
+
+        $jpeg = $this->jpegWithGps();
+
+        foreach (['webp' => $webp, 'jpeg' => $jpeg] as $kind => $path) {
+            $this->assertTrue(\App\Support\ImageMetadataStripper::strip($path), "$kind: 1.ª volta");
+            clearstatcache();
+            $first = sha1_file($path);
+            $this->assertTrue(\App\Support\ImageMetadataStripper::strip($path), "$kind: 2.ª volta");
+            clearstatcache();
+            $this->assertSame($first, sha1_file($path), "$kind: a 2.ª volta reescreveu o ficheiro");
+            @unlink($path);
+        }
+    }
 }

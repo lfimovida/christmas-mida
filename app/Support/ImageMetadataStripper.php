@@ -20,7 +20,11 @@ final class ImageMetadataStripper
 {
     private const FORMATS = ['JPEG', 'JPG', 'PNG', 'WEBP'];
 
-    /** True quando o ficheiro foi reescrito sem metadados. */
+    /**
+     * True quando o ficheiro fica sem metadados: reescrito agora, ou já
+     * estava limpo (e então não se toca, nem um byte). False quando não se
+     * conseguiu ler, escrever ou o formato não é suportado.
+     */
     public static function strip(string $path): bool
     {
         if (! extension_loaded('imagick') || ! is_file($path)) {
@@ -41,12 +45,25 @@ final class ImageMetadataStripper
                 return false;
             }
 
+            // Já limpa: não se reescreve. Cada reencode de um JPEG ou de um
+            // WEBP com perdas perde qualidade, por isso o backfill só é
+            // idempotente se um ficheiro sem metadados ficar byte a byte igual.
+            if (! self::hasMetadata($image)) {
+                return true;
+            }
+
+            // A qualidade do original (sem isto o Imagick usaria a sua).
+            $quality = (int) $image->getImageCompressionQuality();
+
             self::applyOrientation($image);
 
             $profiles = $image->getImageProfiles('icc', true);
             $image->stripImage();
             if (isset($profiles['icc'])) {
                 $image->profileImage('icc', $profiles['icc']);
+            }
+            if ($quality > 0) {
+                $image->setImageCompressionQuality($quality);
             }
 
             $bytes = $image->getImageBlob();
@@ -90,6 +107,25 @@ final class ImageMetadataStripper
         }
 
         return true;
+    }
+
+    /**
+     * Há alguma coisa a tirar? Perfis EXIF/XMP/IPTC/8BIM (o ICC fica), um
+     * comentário, ou uma orientação EXIF por aplicar.
+     */
+    private static function hasMetadata(\Imagick $image): bool
+    {
+        foreach (array_keys($image->getImageProfiles('*', false)) as $name) {
+            if (strtolower((string) $name) !== 'icc') {
+                return true;
+            }
+        }
+        if ($image->getImageProperties('comment', false) !== []) {
+            return true;
+        }
+        $orientation = $image->getImageOrientation();
+
+        return $orientation !== \Imagick::ORIENTATION_UNDEFINED && $orientation !== \Imagick::ORIENTATION_TOPLEFT;
     }
 
     private static function applyOrientation(\Imagick $image): void

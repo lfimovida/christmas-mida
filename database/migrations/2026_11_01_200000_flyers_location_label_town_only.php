@@ -33,15 +33,18 @@ return new class extends Migration
             ->chunk(200, function ($rows) use (&$changed) {
                 foreach ($rows as $row) {
                     $street = trim((string) $row->location);
+                    $town = trim((string) $row->city);
                     $fields = json_decode((string) $row->fields, true);
-                    if ($street === '' || ! is_array($fields)) {
+                    // Uma «morada» curta ou igual à localidade (ex.: «Braga»)
+                    // apanharia rótulos que só têm a localidade.
+                    if (mb_strlen($street) < 6 || mb_strtolower($street) === mb_strtolower($town) || ! is_array($fields)) {
                         continue;
                     }
                     $label = (string) ($fields['location_label'] ?? '');
                     if ($label === '' || mb_stripos($label, $street) === false) {
                         continue;
                     }
-                    $fields['location_label'] = trim((string) $row->city);
+                    $fields['location_label'] = $town;
                     DB::table('real_estate_flyers')->where('id', $row->id)->update([
                         'fields' => json_encode($fields, JSON_UNESCAPED_UNICODE),
                     ]);
