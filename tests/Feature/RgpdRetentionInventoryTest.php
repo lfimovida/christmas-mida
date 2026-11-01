@@ -581,6 +581,10 @@ class RgpdRetentionInventoryTest extends TestCase
         // nenhum endereço em claro. Não há titular de crédito; saem por tempo.
         'mail_guard_state' => self::MAIL_GUARD,
         'mail_guard_locks' => self::MAIL_GUARD,
+        // LF-100054 — caixa de entrada do webhook dos lead ads da Meta: só ids
+        // da Meta (leadgen/página/formulário/anúncio), estado e um código de erro
+        // técnico; os dados da pessoa vão da Graph API diretamente para `leads`.
+        'meta_lead_events' => 'avisos do webhook da Meta (LF-100054): só ids da Meta, estado e código técnico, nunca nome/email/telefone; apagados 90 dias depois de tratados pelo meta-leads:process',
         // LF-100571 — o último número de processo usado por âmbito (credit, …),
         // para não reutilizar o número de um processo apagado. Só contadores.
         'process_number_sequences' => 'contador de numeração por âmbito; sem dados de titulares',

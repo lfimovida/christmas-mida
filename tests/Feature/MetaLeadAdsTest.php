@@ -1,0 +1,377 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\EmailNotificationSetting;
+use App\Models\EmailNotificationType;
+use App\Models\Lead;
+use App\Models\MarketingConsent;
+use App\Models\MetaLeadEvent;
+use App\Models\User;
+use App\Notifications\NewMetaLeadNotification;
+use App\Services\MetaLeads\MetaLeadAdsService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request as HttpRequest;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Notification;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100054 — Leads Fase 3: lead ads da Meta → Centro de Leads.
+ *
+ * A Meta nunca é chamada: a Graph API é um Http::fake com o fixture
+ * tests/Fixtures/meta-leads/graph-lead.json e qualquer outro pedido falha
+ * (preventStrayRequests). O webhook é o fixture webhook-leadgen.json, assinado
+ * aqui com um segredo de teste.
+ */
+class MetaLeadAdsTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const SECRET = 'test-app-secret';
+    private const LEADGEN = '999000000000301';
+    private const GRAPH = 'https://graph.example.test/v21.0/999000000000301*';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['CEO', 'MarketingDirector', 'Consultant'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+
+        config([
+            'services.meta_leads.enabled' => true,
+            'services.meta_leads.app_secret' => self::SECRET,
+            'services.meta_leads.verify_token' => 'test-verify-token',
+            'services.meta_leads.page_access_token' => 'test-page-token',
+            'services.meta_leads.graph_url' => 'https://graph.example.test',
+            'services.meta_leads.api_version' => 'v21.0',
+            'services.meta_leads.page_ids' => '',
+            'services.meta_leads.form_interests' => '',
+            'services.meta_leads.default_interest' => 'seguro',
+            'services.meta_leads.marketing_consent_key' => 'marketing_lf',
+        ]);
+
+        Http::preventStrayRequests();
+    }
+
+    private function fixture(string $name): string
+    {
+        return file_get_contents(base_path("tests/Fixtures/meta-leads/{$name}"));
+    }
+
+    private function postWebhook(string $body, ?string $signature = 'valid')
+    {
+        $headers = ['CONTENT_TYPE' => 'application/json'];
+        if ($signature === 'valid') {
+            $headers['HTTP_X_HUB_SIGNATURE_256'] = 'sha256='.hash_hmac('sha256', $body, self::SECRET);
+        } elseif ($signature !== null) {
+            $headers['HTTP_X_HUB_SIGNATURE_256'] = $signature;
+        }
+
+        return $this->call('POST', '/webhooks/meta-leads', [], [], [], $headers, $body);
+    }
+
+    private function fakeGraph(?array $lead = null, int $status = 200): void
+    {
+        Http::fake([
+            self::GRAPH => Http::response($lead ?? json_decode($this->fixture('graph-lead.json'), true), $status),
+        ]);
+    }
+
+    // --- aperto de mão --------------------------------------------------
+
+    public function test_the_handshake_echoes_the_challenge_only_with_the_right_token(): void
+    {
+        $this->get('/webhooks/meta-leads?hub.mode=subscribe&hub.verify_token=test-verify-token&hub.challenge=1158201444')
+            ->assertOk()
+            ->assertSee('1158201444', false)
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+        $this->get('/webhooks/meta-leads?hub.mode=subscribe&hub.verify_token=wrong&hub.challenge=1')->assertForbidden();
+        $this->get('/webhooks/meta-leads?hub.mode=subscribe&hub.challenge=1')->assertForbidden();
+
+        config(['services.meta_leads.verify_token' => null]);
+        $this->get('/webhooks/meta-leads?hub.mode=subscribe&hub.verify_token=&hub.challenge=1')->assertForbidden();
+    }
+
+    public function test_with_the_flag_off_both_routes_are_a_404(): void
+    {
+        config(['services.meta_leads.enabled' => false]);
+
+        $this->get('/webhooks/meta-leads?hub.mode=subscribe&hub.verify_token=test-verify-token&hub.challenge=1')->assertNotFound();
+        $this->postWebhook($this->fixture('webhook-leadgen.json'))->assertNotFound();
+        $this->assertSame(0, MetaLeadEvent::count());
+    }
+
+    public function test_the_flag_is_off_by_default(): void
+    {
+        $config = require base_path('config/services.php');
+        // Sem META_LEADS_ENABLED no ambiente de testes.
+        $this->assertFalse($config['meta_leads']['enabled']);
+    }
+
+    // --- assinatura -----------------------------------------------------
+
+    public function test_a_missing_or_bad_signature_is_refused_and_records_nothing(): void
+    {
+        $body = $this->fixture('webhook-leadgen.json');
+
+        $this->postWebhook($body, null)->assertForbidden();
+        $this->postWebhook($body, 'sha256='.hash_hmac('sha256', $body, 'another-secret'))->assertForbidden();
+        $this->postWebhook($body, 'sha1='.hash_hmac('sha1', $body, self::SECRET))->assertForbidden();
+        // Assinado, mas o corpo foi alterado depois.
+        $signed = 'sha256='.hash_hmac('sha256', $body, self::SECRET);
+        $this->postWebhook(str_replace('999000000000301', '999000000000302', $body), $signed)->assertForbidden();
+
+        config(['services.meta_leads.app_secret' => null]);
+        $this->postWebhook($body, 'sha256='.hash_hmac('sha256', $body, ''))->assertForbidden();
+
+        $this->assertSame(0, MetaLeadEvent::count());
+    }
+
+    public function test_an_oversized_body_is_refused_before_anything(): void
+    {
+        $body = json_encode(['object' => 'page', 'pad' => str_repeat('a', 300 * 1024)]);
+        $this->postWebhook($body)->assertStatus(413);
+        $this->assertSame(0, MetaLeadEvent::count());
+    }
+
+    // --- registo idempotente ---------------------------------------------
+
+    public function test_a_signed_leadgen_is_recorded_once_even_when_meta_redelivers(): void
+    {
+        $body = $this->fixture('webhook-leadgen.json');
+
+        $this->postWebhook($body)->assertOk()->assertJson(['received' => true, 'recorded' => 1]);
+        $this->postWebhook($body)->assertOk()->assertJson(['recorded' => 0]);
+
+        $event = MetaLeadEvent::sole();
+        $this->assertSame(self::LEADGEN, $event->leadgen_id);
+        $this->assertSame('444000000000201', $event->form_id);
+        $this->assertSame(MetaLeadEvent::STATUS_PENDING, $event->status);
+        // O webhook não lê a Graph: responde já.
+        Http::assertNothingSent();
+    }
+
+    public function test_other_objects_fields_pages_and_bad_ids_are_not_recorded(): void
+    {
+        config(['services.meta_leads.page_ids' => '100000000000001']);
+        $payload = ['object' => 'page', 'entry' => [['id' => '1', 'changes' => [
+            ['field' => 'feed', 'value' => ['leadgen_id' => '1']],
+            ['field' => 'leadgen', 'value' => ['leadgen_id' => '../../etc', 'page_id' => '100000000000001']],
+            ['field' => 'leadgen', 'value' => ['leadgen_id' => '555', 'page_id' => '200000000000002']],
+            ['field' => 'leadgen', 'value' => ['leadgen_id' => '556', 'page_id' => '100000000000001']],
+        ]]]];
+
+        $this->postWebhook(json_encode($payload))->assertOk()->assertJson(['recorded' => 1]);
+        $this->postWebhook(json_encode(['object' => 'instagram'] + $payload))->assertOk()->assertJson(['recorded' => 0]);
+
+        $this->assertSame(['556'], MetaLeadEvent::pluck('leadgen_id')->all());
+    }
+
+    public function test_the_webhook_is_throttled(): void
+    {
+        $body = $this->fixture('webhook-leadgen.json');
+        for ($i = 0; $i < 300; $i++) {
+            $this->postWebhook($body, null);
+        }
+        $this->postWebhook($body)->assertStatus(429);
+    }
+
+    // --- tratamento -------------------------------------------------------
+
+    public function test_processing_creates_a_lead_centre_lead_with_consent_and_tells_management(): void
+    {
+        Notification::fake();
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $consultant = User::factory()->create();
+        $consultant->assignRole('Consultant');
+        $this->fakeGraph();
+        $this->postWebhook($this->fixture('webhook-leadgen.json'))->assertOk();
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+
+        $lead = Lead::sole();
+        $this->assertSame('centro_lf', $lead->source);
+        $this->assertSame(Lead::CHANNEL_META_LEAD_ADS, $lead->capture_channel);
+        $this->assertSame('pool', $lead->pool_state);
+        $this->assertSame('Marta Exemplo', $lead->name);
+        $this->assertSame('marta.exemplo@example.invalid', $lead->email);
+        $this->assertSame('912000111', $lead->phone_normalized);
+        $this->assertSame('seguro', $lead->interest);
+        $this->assertStringContainsString('que seguro procura: Vida Habitação', $lead->notes);
+
+        $event = MetaLeadEvent::sole();
+        $this->assertSame(MetaLeadEvent::STATUS_PROCESSED, $event->status);
+        $this->assertSame($lead->id, $event->lead_id);
+
+        $consent = MarketingConsent::sole();
+        $this->assertSame(MarketingConsent::SOURCE_META_LEAD_ADS, $consent->source);
+        $this->assertTrue($consent->consented);
+        $this->assertSame($lead->getMorphClass(), $consent->consentable_type);
+        $this->assertSame($lead->id, (int) $consent->consentable_id);
+
+        Notification::assertSentTo($ceo, NewMetaLeadNotification::class,
+            fn ($n) => ($n->toArray($ceo)['data']['detail_url'] ?? null) === route('leads.show', $lead->id));
+        Notification::assertNotSentTo($consultant, NewMetaLeadNotification::class);
+
+        // Lida com o token da página e o appsecret_proof.
+        Http::assertSent(fn (HttpRequest $r) => str_starts_with($r->url(), 'https://graph.example.test/v21.0/'.self::LEADGEN)
+            && $r->hasHeader('Authorization', 'Bearer test-page-token')
+            && $r['appsecret_proof'] === hash_hmac('sha256', 'test-page-token', self::SECRET));
+    }
+
+    public function test_the_alert_obeys_the_email_settings_switch(): void
+    {
+        Notification::fake();
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        EmailNotificationSetting::where('email_notification_type_id', EmailNotificationType::where('key', 'new_meta_lead')->value('id'))
+            ->update(['is_enabled' => false]);
+        $this->fakeGraph();
+        $this->postWebhook($this->fixture('webhook-leadgen.json'));
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+
+        $this->assertSame(1, Lead::count());
+        Notification::assertNothingSent();
+    }
+
+    public function test_the_alert_email_renders(): void
+    {
+        $html = view('emails.notifications.new-meta-lead', ['data' => [
+            'lead_name' => 'Marta', 'lead_email' => 'm@example.invalid', 'interest' => 'seguro',
+            'marketing_consent' => null, 'detail_url' => 'https://app.example/leads/1',
+        ]])->render();
+
+        $this->assertStringContainsString('Facebook/Instagram', $html);
+        $this->assertStringContainsString('Não perguntado no formulário', $html);
+        $this->assertStringContainsString('https://app.example/leads/1', $html);
+    }
+
+    public function test_no_consent_is_recorded_when_the_form_did_not_ask(): void
+    {
+        config(['services.meta_leads.marketing_consent_key' => 'marketing_lf']);
+        $lead = json_decode($this->fixture('graph-lead.json'), true);
+        unset($lead['custom_disclaimer_responses']);
+        $this->fakeGraph($lead);
+        $this->postWebhook($this->fixture('webhook-leadgen.json'));
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+
+        $this->assertSame(1, Lead::count());
+        $this->assertSame(0, MarketingConsent::count());
+    }
+
+    public function test_an_unchecked_box_is_recorded_as_a_decline(): void
+    {
+        $lead = json_decode($this->fixture('graph-lead.json'), true);
+        $lead['custom_disclaimer_responses'][0]['is_checked'] = '';
+        $this->fakeGraph($lead);
+        $this->postWebhook($this->fixture('webhook-leadgen.json'));
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+
+        $this->assertFalse(MarketingConsent::sole()->consented);
+    }
+
+    public function test_processing_twice_creates_one_lead(): void
+    {
+        $graph = json_decode($this->fixture('graph-lead.json'), true);
+        Http::fake([
+            self::GRAPH => Http::response($graph),
+            'https://graph.example.test/v21.0/999000000000399*' => Http::response(['id' => '999000000000399'] + $graph),
+        ]);
+        $this->postWebhook($this->fixture('webhook-leadgen.json'));
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+        $this->artisan('meta-leads:process')->assertSuccessful();
+        // A mesma pessoa noutro anúncio: dedupe por email/telefone, nota na timeline.
+        $other = str_replace('999000000000301', '999000000000399', $this->fixture('webhook-leadgen.json'));
+        $this->postWebhook($other);
+        $this->artisan('meta-leads:process')->assertSuccessful();
+
+        $this->assertSame(1, Lead::count());
+        $this->assertSame(2, MetaLeadEvent::where('status', MetaLeadEvent::STATUS_PROCESSED)->count());
+        Http::assertSentCount(2);
+    }
+
+    public function test_a_graph_failure_is_retried_then_given_up_without_storing_the_response(): void
+    {
+        Http::fake([self::GRAPH => Http::response(['error' => ['message' => 'Marta Exemplo marta@example.invalid']], 400)]);
+        $this->postWebhook($this->fixture('webhook-leadgen.json'));
+
+        for ($i = 1; $i <= MetaLeadEvent::MAX_ATTEMPTS; $i++) {
+            $this->artisan('meta-leads:process')->assertSuccessful();
+            $event = MetaLeadEvent::sole();
+            $this->assertSame($i, $event->attempts);
+            $this->assertSame($i < MetaLeadEvent::MAX_ATTEMPTS ? MetaLeadEvent::STATUS_PENDING : MetaLeadEvent::STATUS_FAILED, $event->status);
+            $this->assertSame('graph_http_400', $event->last_error);
+        }
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+        Http::assertSentCount(MetaLeadEvent::MAX_ATTEMPTS);
+        $this->assertSame(0, Lead::count());
+    }
+
+    public function test_a_lead_without_contact_is_ignored(): void
+    {
+        $this->fakeGraph(['id' => self::LEADGEN, 'field_data' => [['name' => 'full_name', 'values' => ['Sem Contacto']]]]);
+        $this->postWebhook($this->fixture('webhook-leadgen.json'));
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+
+        $this->assertSame(MetaLeadEvent::STATUS_IGNORED, MetaLeadEvent::sole()->status);
+        $this->assertSame(0, Lead::count());
+    }
+
+    public function test_a_graph_body_for_another_lead_is_not_used(): void
+    {
+        $graph = json_decode($this->fixture('graph-lead.json'), true);
+        $graph['id'] = '123';
+        $this->fakeGraph($graph);
+        $this->postWebhook($this->fixture('webhook-leadgen.json'));
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+
+        $this->assertSame('graph_unexpected_body', MetaLeadEvent::sole()->last_error);
+        $this->assertSame(0, Lead::count());
+    }
+
+    public function test_the_command_does_nothing_with_the_flag_off_or_without_a_token(): void
+    {
+        $this->postWebhook($this->fixture('webhook-leadgen.json'));
+
+        config(['services.meta_leads.page_access_token' => null]);
+        $this->artisan('meta-leads:process')->assertSuccessful();
+        config(['services.meta_leads.page_access_token' => 'test-page-token', 'services.meta_leads.enabled' => false]);
+        $this->artisan('meta-leads:process')->assertSuccessful();
+
+        Http::assertNothingSent();
+        $this->assertSame(MetaLeadEvent::STATUS_PENDING, MetaLeadEvent::sole()->status);
+    }
+
+    public function test_a_form_can_be_mapped_to_an_interest(): void
+    {
+        config(['services.meta_leads.form_interests' => '444000000000201:financiamento, 1:bogus']);
+        $this->assertSame('financiamento', MetaLeadAdsService::interestFor('444000000000201'));
+        $this->assertSame('seguro', MetaLeadAdsService::interestFor('1'));
+        $this->assertSame('seguro', MetaLeadAdsService::interestFor(null));
+    }
+
+    public function test_old_handled_events_are_purged_and_pending_ones_kept(): void
+    {
+        $old = MetaLeadEvent::create(['leadgen_id' => '1', 'status' => MetaLeadEvent::STATUS_PROCESSED, 'processed_at' => now()->subDays(91)]);
+        $recent = MetaLeadEvent::create(['leadgen_id' => '2', 'status' => MetaLeadEvent::STATUS_PROCESSED, 'processed_at' => now()->subDays(10)]);
+        $pending = MetaLeadEvent::create(['leadgen_id' => '3', 'status' => MetaLeadEvent::STATUS_PENDING]);
+
+        $this->assertSame(1, MetaLeadAdsService::purgeOldEvents());
+        $this->assertNull($old->fresh());
+        $this->assertNotNull($recent->fresh());
+        $this->assertNotNull($pending->fresh());
+    }
+}

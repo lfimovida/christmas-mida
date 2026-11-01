@@ -125,6 +125,22 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-100054 — uma lead de um anúncio da Meta (lead ads) entrou no
+                // Centro de Leads (webhook + meta-leads:process).
+                'key' => 'new_meta_lead',
+                'name' => 'Nova Lead da Meta (Facebook/Instagram)',
+                'description' => 'Quando chega uma lead de um anúncio da Meta (lead ads). Entra como lead no Centro de Leads.',
+                'category' => 'leads',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CEO', 'MarketingDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
                 // LF-1131 / LF-1137 — uma lead do simulador de crédito foi
                 // atribuída a alguém no Centro de Leads. O destinatário muda a
                 // cada atribuição, por isso é user_related sobre

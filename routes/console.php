@@ -347,6 +347,14 @@ Schedule::command('proposals:purge-abandoned-uploads')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-100054 — lead ads da Meta: lê na Graph API as leads que o webhook registou
+// e põe-nas no Centro de Leads; apaga as linhas (só ids) tratadas há mais de
+// 90 dias. Com META_LEADS_ENABLED desligado não faz nada.
+Schedule::command('meta-leads:process --limit=25')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
 // LF-1404 — retenção do histórico do simulador de crédito interno
 // (internal_credit_simulations). Desligado enquanto
 // CREDIT_SIM_INTERNAL_RETENTION_MONTHS não tiver prazo (LF-100135): corre e não
