@@ -448,4 +448,23 @@ class House extends Model
     {
         return $this->publicationState()['reason'];
     }
+
+    /**
+     * A localização que pode sair para fora (site público, flyer, redes): a
+     * localidade e o distrito, nunca `location`. No processo imobiliário esse
+     * campo é a «Morada» (RealEstateProcesses/Create.jsx, Detail.jsx): rua e
+     * número de porta do proprietário.
+     */
+    public function publicLocality(): string
+    {
+        $parts = [];
+        foreach ([$this->city, $this->district] as $part) {
+            $part = trim((string) $part);
+            if ($part !== '' && ! in_array(mb_strtolower($part), array_map('mb_strtolower', $parts), true)) {
+                $parts[] = $part;
+            }
+        }
+
+        return implode(', ', $parts);
+    }
 }

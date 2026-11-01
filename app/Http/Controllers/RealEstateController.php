@@ -262,7 +262,9 @@ class RealEstateController extends Controller
         $data = [
             'id' => $house->id,
             'listing_type' => $house->listing_type,
-            'location' => $house->location,
+            // Só a localidade, nunca a rua: `houses.location` é a «Morada» do
+            // proprietário. O ecrã mostra `location`, por isso leva a localidade.
+            'location' => $house->publicLocality(),
             'city' => $house->city,
             'property_type' => $house->property_type,
             'price' => $house->price,
@@ -307,10 +309,8 @@ class RealEstateController extends Controller
                 'energy_rating' => $house->energy_rating,
                 'description' => $house->description,
                 'location_description' => $house->location_description,
-                'coordinates' => [
-                    'lat' => $house->latitude,
-                    'lng' => $house->longitude,
-                ],
+                // Sem coordenadas: um ponto exato no mapa é a morada. O mapa
+                // procura a localidade (PropertyMap geocodifica `location`).
                 'agent_id' => $house->agent_id,
                 'agent_phone' => $agentPhone,
                 // LF-1554 — só com a flag ligada; só as publicadas, pela ordem.

@@ -165,15 +165,7 @@ class RealEstateSocialPost extends Model
      */
     public static function publicLocality(?House $house): string
     {
-        $parts = [];
-        foreach ([$house?->city, $house?->district] as $part) {
-            $part = trim((string) $part);
-            if ($part !== '' && ! in_array(mb_strtolower($part), array_map('mb_strtolower', $parts), true)) {
-                $parts[] = $part;
-            }
-        }
-
-        return implode(', ', $parts);
+        return $house?->publicLocality() ?? '';
     }
 
     /** @return string[] hashtags a partir dos dados (cidade, tipologia, negócio) */

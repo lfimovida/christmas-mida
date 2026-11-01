@@ -236,7 +236,9 @@ class RealEstateFlyer extends Model
             'kicker' => $isRent ? 'Arrenda-se' : 'Vende-se',
             'headline' => $house?->title ?: ($house?->property_type ?: 'Imóvel'),
             'price_label' => self::formatPrice($house?->price) ?? 'Sob consulta',
-            'location_label' => trim(implode(', ', array_filter([$house?->location, $house?->city]))) ?: '',
+            // Só a localidade (e o distrito), nunca a rua: `houses.location` é a
+            // «Morada» do proprietário e o flyer é impresso e distribuído.
+            'location_label' => $house?->publicLocality() ?? '',
             'body' => self::bodyFrom($process, $house),
             'cta' => 'Marca a tua visita com a L&F Imovida.',
             'contact_name' => $consultant?->name ?? '',
