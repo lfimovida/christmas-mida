@@ -110,8 +110,8 @@ Route::middleware(['auth', 'proposal'])->group(function () {
         // Gravar lê a sessão do servidor; importar traz um rascunho antigo do
         // localStorage e passa pela regra de autoria, como retomar.
         Route::get('/rascunhos', [ProposalEmissionController::class, 'drafts'])->name('proposal.drafts');
-        Route::post('/rascunhos', [ProposalEmissionController::class, 'storeDraft'])->middleware('throttle:30,1')->name('proposal.drafts.store');
-        Route::post('/rascunhos/importar', [ProposalEmissionController::class, 'importDraft'])->middleware(['authz:normalisedCreator', 'throttle:60,1'])->name('proposal.drafts.import');
+        Route::post('/rascunhos', [ProposalEmissionController::class, 'storeDraft'])->middleware('throttle:proposal-drafts-store')->name('proposal.drafts.store');
+        Route::post('/rascunhos/importar', [ProposalEmissionController::class, 'importDraft'])->middleware(['authz:normalisedCreator', 'throttle:proposal-drafts-import'])->name('proposal.drafts.import');
         Route::post('/rascunhos/{draft}/continuar', [ProposalEmissionController::class, 'restoreDraft'])->whereNumber('draft')->middleware('authz:findOwnDraft,normalisedCreator')->name('proposal.restore-draft');
         Route::delete('/rascunhos/{draft}', [ProposalEmissionController::class, 'destroyDraft'])->whereNumber('draft')->middleware('authz:findOwnDraft')->name('proposal.drafts.destroy');
 
