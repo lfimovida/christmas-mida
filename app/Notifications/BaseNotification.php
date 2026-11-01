@@ -79,6 +79,9 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         'rgpd_consent_rejected',
         'rgpd_consent_expired',
         'funding_cancelled_client',
+        // LF-252: o aviso aos bancos que receberam o dossier sai precisamente
+        // porque o processo foi retirado.
+        'rgpd_withdrawal_bank_notice',
     ];
 
     /**
