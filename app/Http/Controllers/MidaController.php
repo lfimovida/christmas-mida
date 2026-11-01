@@ -27,8 +27,10 @@ class MidaController extends Controller
         // The widget is only mounted for whoever may see her, but the API is
         // the real gate: MIDA_ENABLED alone is not enough since visibility
         // became a business setting (Definições Gerais → «Quem vê a Mida»).
-        // Same answer as the shared midaEnabled prop, god mode included.
-        if (! MidaAccess::forUser(request()->user(), request())) {
+        // Same answer as the shared midaEnabled prop, god mode included —
+        // plus the trainee on the Academy training screen (LF-1511,
+        // MidaAccess::academyForUser), whose inline panel uses this same API.
+        if (! MidaAccess::chatForUser(request()->user(), request())) {
             abort(404);
         }
     }

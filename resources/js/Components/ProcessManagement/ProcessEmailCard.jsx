@@ -313,14 +313,16 @@ export function SaveDocumentModal({ attachment, data, proposalId, onClose, onSav
     );
 }
 
-function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDone }) {
+// O resumo do dia da MIDA. Usado aqui e na timeline do processo (LF-100578);
+// onDone recebe o resumo novo que o servidor devolveu.
+export function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDone }) {
     const [loading, setLoading] = useState(false);
 
     const run = async () => {
         setLoading(true);
         try {
-            await axios.post(route("process.email.summarize", { id: proposalId }), { day });
-            onDone();
+            const res = await axios.post(route("process.email.summarize", { id: proposalId }), { day });
+            onDone(res?.data);
         } catch (e) {
             handleToast({ message: errorMessage(e, "Não foi possível resumir os emails."), type: "error" });
         } finally {
@@ -511,7 +513,7 @@ export default function ProcessEmailCard({ proposalId, revision = null, onDocume
                                                     aiEnabled={data.ai_enabled && g.items.some((i) => i.kind === "email")}
                                                     aiNotice={data.ai_notice}
                                                     proposalId={proposalId}
-                                                    onDone={load}
+                                                    onDone={() => load()}
                                                 />}
                                                 {g.items.map((item) => (
                                                     <EmailItem

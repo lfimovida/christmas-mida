@@ -384,6 +384,22 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email',
                 ],
             ],
+            // LF-1101 — «Outros documentos»: a gestora pede documentos
+            // opcionais (a migração 2026_10_31_100100 tem a mesma linha).
+            [
+                'key' => 'funding_additional_docs_request',
+                'name' => 'Pedido de Documentos Adicionais ao Cliente (Outros documentos)',
+                'description' => 'Email ao 1.º titular quando a gestora acrescenta ao processo pedidos de documentos opcionais («Outros documentos»), com a lista e o link da página de documentos. Um email por gravação.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
             [
                 'key' => 'funding_property_documents_reminder',
                 'name' => 'Lembrete de Documentos do Imóvel em Falta',
@@ -461,6 +477,23 @@ class EmailNotificationTypesSeeder extends Seeder
                     // LF-100188: o banco é o destinatário principal (fixo); isto
                     // define as cópias internas — por omissão, nenhuma.
                     'is_enabled' => true,
+                    'recipient_type' => 'emails',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            // LF-252 — aviso aos bancos quando o cliente retira o RGPD. DESLIGADO
+            // por omissão: o texto vai a terceiros e a L&F liga-o quando o
+            // aprovar. A mesma entrada vive na migração 2026_11_01_100000.
+            [
+                'key' => 'rgpd_withdrawal_bank_notice',
+                'name' => 'RGPD — Aviso aos Bancos de Retirada de Consentimento',
+                'description' => 'Quando um cliente retira o consentimento RGPD e os dados são apagados, avisa os bancos que receberam o dossier desse processo (RGPD art. 17.º, n.º 2, e art. 19.º) para pararem o tratamento e apagarem os dados, salvo obrigação legal. Os destinatários são os bancos a quem o processo foi enviado; aqui liga-se o envio e escolhe-se quem recebe cópia interna. Desligado por omissão.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false,
                     'recipient_type' => 'emails',
                     'recipient_roles' => null,
                     'recipient_emails' => [],
@@ -607,6 +640,36 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'form_email',
+                ],
+            ],
+            // LF-1112 — escritura agendada: contactos do gestor do banco ao
+            // cliente e ao consultor (também por migração, 2026_11_01_120000).
+            [
+                'key' => 'funding_deed_scheduled_client',
+                'name' => 'Escritura Agendada — contactos do gestor do banco (Cliente)',
+                'description' => 'Quando o processo passa a «Escrituras Agendada»: email ao cliente com o nome, telefone e email do gestor do banco escolhido. Sem gestor registado no processo, nada sai e a Gestora de Crédito é avisada.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false, // LF-1112: liga-se depois de a L&F aprovar o texto
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'funding_deed_scheduled_consultant',
+                'name' => 'Escritura Agendada — contactos do gestor do banco (Consultor)',
+                'description' => 'Quando o processo passa a «Escrituras Agendada»: o mesmo email com os contactos do gestor do banco, ao consultor do processo.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false, // LF-1112: liga-se depois de a L&F aprovar o texto
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
                 ],
             ],
             [
@@ -968,6 +1031,24 @@ class EmailNotificationTypesSeeder extends Seeder
 
             // System
             [
+                // LF-100154 — o destinatário é resolvido em código (sempre o
+                // próprio endereço a verificar, User::sendEmailVerificationNotification);
+                // a linha existe pelo interruptor. "roles" sem funções para não
+                // mandar uma cópia do link a mais ninguém.
+                'key' => 'email_verification',
+                'name' => 'Verificação do Endereço de Email',
+                'description' => 'Quando um utilizador altera o próprio email no perfil: envia-lhe o link para confirmar o endereço novo. Desligado, a alteração de email deixa de exigir verificação (para ninguém ficar sem acesso por um email que não chega).',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
                 'key' => 'new_user_registered',
                 'name' => 'Novo Utilizador Registado',
                 'description' => 'Quando um novo membro da equipa é registado',
@@ -1076,6 +1157,22 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => ['AcademyDirector'],
                     'recipient_emails' => [],
                     'user_related_field' => null,
+                ],
+            ],
+            [
+                // LF-1138 — a mesma entrada vive na migração
+                // 2026_11_01_120000_seed_microsite_recruitment_email; muda as duas.
+                'key' => 'microsite_recruitment_submitted',
+                'name' => 'Candidatura pelo Microsite do Diretor',
+                'description' => 'Aviso ao diretor quando alguém se candidata à sua equipa através do seu microsite («Junta-te à minha equipa»).',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'owner_id',
                 ],
             ],
             [

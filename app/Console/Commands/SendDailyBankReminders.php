@@ -36,6 +36,8 @@ use Illuminate\Support\Facades\Mail;
  *    enviado anteriormente" one minute apart, and the history showed two rows
  *    for one action of the GC (LF-1084).
  *  - weekdays only — banks don't read on weekends;
+ *  - every N working days, N picked per process (LF-1098; default 1 = every
+ *    working day) and counted from the last evaluated day;
  *  - NO attachment — the bank already has the documents;
  *  - sender/reply-to is the process's credit manager, so the bank's reply
  *    lands in her inbox and she can mark it (falls back to the global sender
@@ -66,6 +68,55 @@ class SendDailyBankReminders extends Command
 
     /** Every Nth silent day the GC is asked to check her inbox. */
     public const ALERT_DAY = 5;
+
+    /**
+     * LF-1098 (Francisco, 28/08): the frequencies the GC can pick, stored as an
+     * interval in WORKING days (`banks_reminder_interval_business_days`). 1 is
+     * what every process did before the selector existed, and stays the default.
+     */
+    public const REMINDER_INTERVALS = [
+        1 => 'Todos os dias úteis',
+        2 => 'De 2 em 2 dias úteis',
+        3 => '2× por semana',
+        5 => 'Semanal',
+    ];
+
+    /** The process's interval, read defensively: anything off the list is 1. */
+    public static function intervalFor(Proposal $proposal): int
+    {
+        $interval = (int) ($proposal->banks_reminder_interval_business_days ?? 1);
+
+        return array_key_exists($interval, self::REMINDER_INTERVALS) ? $interval : 1;
+    }
+
+    /**
+     * The first Lisbon day the interval allows another reminder on: the last
+     * evaluated day plus N working days. Null when the cadence has no anchor
+     * yet. Both handle() and nextReminderDateFor() read this, so the preview
+     * and the send cannot disagree (the card's acceptance criterion).
+     *
+     * With N = 1 it is "the next working day after the last one", which is
+     * exactly the old `last_sent_on < today` + weekday rule.
+     */
+    public static function earliestByInterval(Proposal $proposal): ?\Carbon\CarbonInterface
+    {
+        if (!$proposal->banks_daily_reminder_last_sent_on) {
+            return null;
+        }
+
+        $day = \Illuminate\Support\Carbon::parse(
+            $proposal->banks_daily_reminder_last_sent_on->toDateString(),
+            ProcessManagementController::OFFICE_TIMEZONE
+        )->startOfDay();
+
+        for ($i = self::intervalFor($proposal); $i > 0; $i--) {
+            do {
+                $day->addDay();
+            } while ($day->isWeekend());
+        }
+
+        return $day;
+    }
 
     /**
      * The date the next reminder would actually leave on, by the same rules
@@ -118,6 +169,13 @@ class SendDailyBankReminders extends Command
             $candidate->addDay();
         }
 
+        // LF-1098: the chosen frequency can only push the date further out
+        // (the result is already a working day).
+        $byInterval = self::earliestByInterval($proposal);
+        if ($byInterval && $byInterval->toDateString() > $candidate->toDateString()) {
+            $candidate = $byInterval;
+        }
+
         return $candidate;
     }
 
@@ -161,7 +219,14 @@ class SendDailyBankReminders extends Command
                     ->orWhere('banks_daily_reminder_last_sent_on', '<', $today);
             })
             ->get()
-            ->filter(fn ($p) => $p->banks_daily_reminder_time <= $nowHm);
+            ->filter(fn ($p) => $p->banks_daily_reminder_time <= $nowHm)
+            // LF-1098: "de N em N dias úteis" — the SQL above already keeps
+            // one evaluation per day; this holds back the days in between.
+            ->filter(function ($p) use ($today) {
+                $earliest = self::earliestByInterval($p);
+
+                return $earliest === null || $earliest->toDateString() <= $today;
+            });
 
         $postponed = [];
         foreach ($due as $proposal) {
@@ -302,6 +367,8 @@ class SendDailyBankReminders extends Command
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 continue;
             }
+            // LF-1100: the CC this process set for this bank goes along.
+            $cc = \App\Support\BankProcessCc::for($proposal->id, [$log->bank_name, $log->recipient_name], $email);
 
             try {
                 $messageId = BankEmailCorrelation::messageId($proposal);
@@ -328,8 +395,9 @@ class SendDailyBankReminders extends Command
 
                     return $mail;
                 };
-                $sendReminder = function (?array $from) use ($buildReminder, $messageId, $email) {
-                    Mail::to($email)->send($buildReminder($from, $messageId));
+                $sendReminder = function (?array $from) use ($buildReminder, $messageId, $email, $cc) {
+                    $pending = Mail::to($email);
+                    ($cc !== [] ? $pending->cc($cc) : $pending)->send($buildReminder($from, $messageId));
                 };
                 GcSenderFallback::send(
                     $senderEmail ? ['address' => $senderEmail, 'name' => $gc->name] : null,
@@ -349,6 +417,7 @@ class SendDailyBankReminders extends Command
                     'context'         => [
                         'bank_name' => $log->bank_name,
                         'daily_reminder' => true,
+                        'cc' => $cc,
                         // So the history line says what this reminder said,
                         // not merely that one went out (LF-1085).
                         'body_preview' => ProcessManagementController::emailBodyPreview(self::REMINDER_TEXT),
@@ -362,7 +431,8 @@ class SendDailyBankReminders extends Command
                     'bank_daily_reminder',
                     $email,
                     fn () => $buildReminder(null, null),
-                    ['bank' => $log->recipient_name]
+                    ['bank' => $log->recipient_name],
+                    $cc
                 );
             } catch (\Throwable $e) {
                 Log::error('Falha ao enviar lembrete diário ao banco', [
@@ -387,6 +457,7 @@ class SendDailyBankReminders extends Command
                     'context'         => [
                         'bank_name'      => $log->bank_name,
                         'daily_reminder' => true,
+                        'cc'             => $cc,
                         'failed'         => true,
                         'failure_reason' => $reason ?: \Illuminate\Support\Str::limit($e->getMessage(), 300),
                         'body_preview'   => ProcessManagementController::emailBodyPreview(self::REMINDER_TEXT),

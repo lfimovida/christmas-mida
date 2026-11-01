@@ -55,9 +55,15 @@ class RgpdConsentController extends Controller
         $wiped = $consent->isSigned() && !$consent->isRejected()
             && RgpdConsentWithdrawalService::isAnonymised($consent);
 
+        // LF-252: on a funded process the withdrawal is partial (marketing,
+        // WhatsApp and Mida stop; the data stays by law). Once recorded the
+        // page says so instead of offering it again.
+        $partialWithdrawnAt = $isBlockedByFunding ? RgpdConsentWithdrawalService::partialWithdrawnAt($consent) : null;
+
         $state = match (true) {
             RgpdConsentWithdrawalService::hasPendingErasure((int) $consent->proposal_id) => 'withdrawal_pending',
             $wiped                  => 'withdrawn',
+            $partialWithdrawnAt !== null => 'withdrawal_partial',
             $isBlockedByFunding     => 'withdrawal_blocked',
             $consent->isRejected()  => 'expired',
             $consent->isSigned()    => 'accepted',
@@ -82,6 +88,7 @@ class RgpdConsentController extends Controller
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
             'withdrawnAt' => $wiped ? RgpdConsentWithdrawalService::withdrawnAt($consent)?->toIso8601String() : null,
+            'partialWithdrawnAt' => $partialWithdrawnAt?->toIso8601String(),
             // True when the client actively pressed "Recusar" (ip captured).
             // False when the cron timeout set rejected_at automatically.
             'rejectedExplicit' => $consent->rejected_ip !== null,
@@ -454,8 +461,9 @@ class RgpdConsentController extends Controller
                         : back()->withErrors(['rgpd_withdraw' => 'O consentimento já foi retirado'.(($at = RgpdConsentWithdrawalService::withdrawnAt($consent)) ? ' em '.$at->format('d/m/Y') : '').' e os dados deste processo já foram apagados. Não é preciso fazer mais nada.']),
                 RgpdConsentWithdrawalService::RESULT_NIF_MISMATCH =>
                     back()->withErrors(['nif' => 'NIF não confere com o titular deste consentimento.']),
-                RgpdConsentWithdrawalService::RESULT_BLOCKED_FUNDING =>
-                    back()->withErrors(['rgpd_withdraw' => 'Este processo já foi escriturado. Por obrigações legais (anti-branqueamento 7 anos, contabilidade 10 anos) não é possível apagar os dados. Contacta o consultor para outras questões.']),
+                // LF-252: funded — data kept by law, consent-only processing stopped.
+                RgpdConsentWithdrawalService::RESULT_PARTIAL =>
+                    redirect()->route('public.rgpd.show', ['token' => $consent->token]),
             };
         }
 
