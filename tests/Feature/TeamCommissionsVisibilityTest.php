@@ -345,12 +345,14 @@ class TeamCommissionsVisibilityTest extends TestCase
     public function test_the_export_keeps_negative_nets_numeric_and_text_cells_guarded(): void
     {
         $owing = $this->person('Consultant', '=HYPERLINK("http://x")', $this->deA);
-        $this->commission($owing, 2026, 9, -50.00, 'pending-receipt');
+        $this->commission($owing, 2026, 9, -1234.50, 'pending-receipt');
 
         $csv = $this->actingAs($this->deA)->get(route('commissions.team.export'))->assertOk()->streamedContent();
 
-        $this->assertStringContainsString(';-50,00;', $csv);
-        $this->assertStringNotContainsString("'-50,00", $csv);
+        // Sem separador de milhares: «-1.234,50» levaria a plica do CsvValue.
+        $this->assertStringContainsString(';-1234,50;', $csv);
+        $this->assertStringNotContainsString("'-1", $csv);
+        $this->assertStringNotContainsString('-1.234', $csv);
         $this->assertStringContainsString("'=HYPERLINK", $csv);
     }
 
