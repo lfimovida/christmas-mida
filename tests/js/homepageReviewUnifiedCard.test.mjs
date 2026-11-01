@@ -147,3 +147,38 @@ for (const access of [{ reviewProposals: true, processes: false }, { reviewPropo
         assert.strictEqual(render(Tabs, access), '');
     });
 }
+
+// Revisão do #821 (LOW) — o separador «Crédito» não pode deitar fora o
+// estreitamento LF-1374 do URL atual (creditRoute), e não leva os filtros da
+// revisão de seguros, que não são chaves do quadro de crédito.
+test('ReviewTabs: «Crédito» leva o estreitamento LF-1374 do URL atual e nada mais', () => {
+    const realRoute = globalThis.route;
+    const realLocation = globalThis.window.location;
+    globalThis.route = (name, params = {}) => {
+        const qs = new URLSearchParams(params).toString();
+        return `/__route__/${name}${qs ? `?${qs}` : ''}`;
+    };
+    try {
+        globalThis.window.location = {
+            origin: 'http://localhost',
+            search: '?consultant_ids=4,7&scope=team&network_role=TeamDirector&user_id=9&status_id=2&search=abc',
+        };
+        const html = render(Tabs, { reviewProposals: true, processes: true });
+        const credit = html.match(/<a href="([^"]*)"[^>]*>Crédito<\/a>/);
+        assert.ok(credit, html);
+        const url = new URL(credit[1].replaceAll('&amp;', '&'), 'http://x');
+        assert.strictEqual(url.pathname, '/__route__/processes');
+        assert.deepStrictEqual(Object.fromEntries(url.searchParams),
+            { consultant_ids: '4,7', scope: 'team', network_role: 'TeamDirector' });
+        // O separador «Seguros» abre a revisão como o cartão abria.
+        assert.match(html, /<a href="\/__route__\/proposal\.review"[^>]*>Seguros<\/a>/);
+
+        // Sem estreitamento no URL: o mesmo destino do antigo cartão.
+        globalThis.window.location = { origin: 'http://localhost', search: '' };
+        assert.match(render(Tabs, { reviewProposals: true, processes: true }),
+            /<a href="\/__route__\/processes"[^>]*>Crédito<\/a>/);
+    } finally {
+        globalThis.route = realRoute;
+        globalThis.window.location = realLocation;
+    }
+});

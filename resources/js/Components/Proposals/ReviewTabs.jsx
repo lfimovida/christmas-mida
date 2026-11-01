@@ -1,4 +1,5 @@
 import { Link, usePage } from "@inertiajs/react";
+import { creditRoute } from "@/lib/creditListScope";
 
 // LF-1403 — «Rever» junta as duas listas de revisão: as propostas e apólices
 // de seguros (/proposta/revisao) e os processos de crédito (/processos). Cada
@@ -15,9 +16,18 @@ export function reviewTabsAccess(pageProps) {
     };
 }
 
+// O separador «Crédito» vai para onde o cartão «Processos de Crédito» levava
+// (o quadro, /processos) mas por `creditRoute`: o estreitamento LF-1374 que o
+// URL atual traga (consultant_id(s), team_roots, scope, network_role)
+// sobrevive ao clique, como em qualquer outra navegação do quadro. Os filtros
+// da revisão de seguros (user_id, status_id, datas, search) NÃO passam para o
+// crédito nem vice-versa: as duas listas não têm as mesmas chaves nem o mesmo
+// significado (user_id = criador da proposta; consultant_id = criador OU
+// responsável do processo), e traduzir uma na outra mostraria outro conjunto
+// com o mesmo nome. O separador «Seguros» abre a revisão como o cartão abria.
 const TABS = [
-    { key: "insurance", label: "Seguros", routeName: "proposal.review" },
-    { key: "credit", label: "Crédito", routeName: "processes" },
+    { key: "insurance", label: "Seguros", href: () => route("proposal.review") },
+    { key: "credit", label: "Crédito", href: () => creditRoute("processes") },
 ];
 
 export default function ReviewTabs({ current }) {
@@ -34,7 +44,7 @@ export default function ReviewTabs({ current }) {
                 return (
                     <Link
                         key={tab.key}
-                        href={route(tab.routeName)}
+                        href={tab.href()}
                         aria-current={active ? "page" : undefined}
                         className={`-mb-px pb-2 text-sm font-bold uppercase border-b-2 transition-colors ${
                             active
