@@ -870,6 +870,8 @@ class StaffController extends Controller
             'trainees' => $trainees,
             'trainers' => $trainers,
             'designers' => $designers,
+            // LF-1399 — o botão «Comissões da equipa» (a mesma regra do `role:` da rota).
+            'canSeeTeamCommissions' => \App\Support\HierarchyFinanceScope::allows($user),
             // LF-1394 — a alteração em massa (null = este papel não muda nada).
             'bulkChange' => $this->bulkChangeProps($user),
         ]);

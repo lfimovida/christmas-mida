@@ -37,6 +37,7 @@ export default function Display({
     trainees,
     trainers,
     designers,
+    canSeeTeamCommissions,
     bulkChange = null,
 }) {
     // Ensure all arrays are defined
@@ -240,6 +241,13 @@ export default function Display({
                         optionSelectCallback={handlePdeadsFilter}
                         selectedValue={pdeadsFilter}
                     />
+
+                    {/* LF-1399 — DE, DDJ e Coordenador Nacional: comissões e carteira da estrutura. */}
+                    {canSeeTeamCommissions === true && (
+                        <Button variant="secondary" className="uppercase" asChild>
+                            <Link href={route("commissions.team")}>Comissões da equipa</Link>
+                        </Button>
+                    )}
 
                     {bulkChange && (
                         <Button variant={selecting ? "secondary" : "dark"} className="uppercase" type="button"

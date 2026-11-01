@@ -23,6 +23,8 @@ class MidaNavigation
         // financial card's route below.
         'monthly_receipts' => ['comissoes', 'os recibos do mês'],
         'commissions' => ['comissoes', 'as comissões'],
+        // LF-1399 — DE, DDJ e Coordenador Nacional (HierarchyFinanceScope).
+        'team_commissions' => ['commissions.team', 'as comissões da equipa'],
         'processes' => ['processes', 'os processos de crédito'],
         // O simulador interno: a página «Simular» (/simular) oferece-o a todos
         // os perfis autenticados. A rota tem `verified`: desde a LF-100154 trava
@@ -88,6 +90,8 @@ class MidaNavigation
         // «Centro de Leads» é o nome que a plataforma dá ao ecrã na homepage.
         'leads' => '(?:centro de )?leads',
         'monthly_receipts' => 'recibos?(?: (?:do|deste) mes)?',
+        // Antes de «comissoes»: senão «as comissões da equipa» abria as próprias.
+        'team_commissions' => 'comissoes da (?:minha )?equipa',
         'commissions' => 'comissoes',
         'mida_meetings' => 'reunioes(?: da mida)?',
         'mida_finance' => '(?:painel )?financeiro(?: da mida)?',
@@ -479,6 +483,9 @@ class MidaNavigation
         // NationalCoordinator quando a rota o passou a aceitar (LF-1374).
         if ($destination === 'policies' && !ReviewProposalsAccess::allows($user)) {
             return $this->failure('Não tem acesso a esta página com o seu perfil.');
+        }
+        if ($destination === 'team_commissions' && !\App\Support\HierarchyFinanceScope::allows($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
         if ($destination === 'at_risk_policies' && !self::offersAtRisk($user)) {
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
