@@ -289,6 +289,10 @@ class CancellationDebtController extends Controller
             'total_receivable' => $totalReceivable,
             'commission_history' => $commissionHistory,
             'ledger' => $ledger,
+            // LF-1140 — the agent's receipts in «em processo de anulação» and
+            // «recibos anulados», with the Multibanco reference Real Vida
+            // issued, so finance can pass it on. CEO/FD-only route group.
+            'mb_receipts' => \App\Support\PolicyMbReceipts::forOwner($user->id),
         ]);
     }
 

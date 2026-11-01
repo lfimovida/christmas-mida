@@ -6,6 +6,7 @@ import { BiChevronDown } from "react-icons/bi";
 import InfoTip from "@/Components/InfoTip";
 import SearchableUserSelect from "@/Components/SearchableUserSelect";
 import { formatPhone } from "@/Components/Homepage/PopupClientDetails";
+import MbReference from "@/Components/MbReference";
 
 // "Recibos cobrados" (paid) leads: it is the healthy, already-collected figure
 // the client wants read first; the remaining cards keep their Real Vida
@@ -592,6 +593,13 @@ export default function AtRisk({
                                     <th scope="col" className="p-2 border text-right">Valor</th>
                                     {showOverdueColumns && <th scope="col" className="p-2 border text-right">Dias em atraso</th>}
                                     <th scope="col" className="p-2 border">Vencimento</th>
+                                    {/* LF-1140 — the reference the consultant passes to the
+                                        client. Not on «Recibos cobrados»: nothing left to pay. */}
+                                    {showOverdueColumns && (
+                                        <th scope="col" className="p-2 border" title="Entidade e referência Multibanco emitidas pela Real Vida para o recibo">
+                                            Referência MB
+                                        </th>
+                                    )}
                                     {showOverdueColumns && (
                                         <th scope="col" className="p-2 border" title="Estado do débito direto comunicado pela Real Vida">
                                             Posição SDD
@@ -683,6 +691,11 @@ export default function AtRisk({
                                             <td className="p-2 border text-right">{p.days_overdue > 0 ? p.days_overdue : "—"}</td>
                                         )}
                                         <td className="p-2 border">{fmtDate(p.due_date)}</td>
+                                        {showOverdueColumns && (
+                                            <td className="p-2 border">
+                                                {p.report === "paid" ? "—" : <MbReference entity={p.entity_mb} reference={p.reference_mb} />}
+                                            </td>
+                                        )}
                                         {showOverdueColumns && <td className="p-2 border">{p.posicao_sdd || "—"}</td>}
                                         {showOwner && <td className="p-2 border">{p.owner_name || "—"}</td>}
                                         {showOwner && <td className="p-2 border font-mono">{p.owner_phone || "—"}</td>}

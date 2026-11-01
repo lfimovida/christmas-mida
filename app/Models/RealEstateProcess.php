@@ -1241,6 +1241,12 @@ class RealEstateProcess extends Model
         return $this->hasMany(RealEstateFlyer::class)->orderByDesc('id');
     }
 
+    /** LF-100460 — as publicações para redes sociais (imagem + legenda). */
+    public function socialPosts(): HasMany
+    {
+        return $this->hasMany(RealEstateSocialPost::class)->orderByDesc('id');
+    }
+
     /**
      * Quando é que o processo entrou na etapa de anúncio, da última vez.
      *
