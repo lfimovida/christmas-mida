@@ -6021,13 +6021,15 @@ class ProcessManagementController extends Controller
                 'bank_manager_name'  => trim((string) $manager['gestor_nome']),
                 'bank_manager_phone' => trim((string) $manager['gestor_contacto']),
                 'bank_manager_email' => filter_var($manager['email'], FILTER_VALIDATE_EMAIL) ? trim((string) $manager['email']) : null,
-                // O rodapé «retirar o consentimento» dos emails ao cliente
-                // (emails.partials.rgpd-withdraw-footer) só aparece com isto.
-                'rgpd_withdraw_url'  => \App\Models\ProposalRgpdConsent::withdrawUrlForProposal($proposal),
             ];
 
             if ($clientOn && $firstHolder) {
-                $this->sendClientStageEmail($proposal, 'funding_deed_scheduled_client', $data, $firstHolder, $clientEmailTypes, $skippedClientTypes, $resend);
+                // O link de retirada RGPD é do CLIENTE (leva o token dele): só
+                // entra nos dados deste envio, nunca nos do consultor, cuja
+                // notificação fica guardada na base de dados (sininho).
+                $this->sendClientStageEmail($proposal, 'funding_deed_scheduled_client', $data + [
+                    'rgpd_withdraw_url' => \App\Models\ProposalRgpdConsent::withdrawUrlForProposal($proposal),
+                ], $firstHolder, $clientEmailTypes, $skippedClientTypes, $resend);
             }
             // Uma vez por entrada na etapa, como o email ao cliente: recuar e
             // voltar a «Escrituras Agendada» não repete o aviso ao consultor

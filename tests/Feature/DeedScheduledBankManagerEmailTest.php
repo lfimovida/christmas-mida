@@ -330,6 +330,45 @@ class DeedScheduledBankManagerEmailTest extends TestCase
         $this->clientGot(fn ($d) => !empty($d['rgpd_withdraw_url']));
     }
 
+    /**
+     * The withdrawal link carries the CLIENT's consent token. It goes in the
+     * client's send only: the consultant's notification is stored (bell row)
+     * and rendered for staff, and must not hold it.
+     */
+    public function test_the_consultant_never_gets_the_clients_withdrawal_token(): void
+    {
+        $proposal = $this->makeProposal();
+        $token = (string) ProposalRgpdConsent::where('proposal_id', $proposal->id)->value('token');
+        $this->assertNotSame('', $token);
+
+        // The stored bell row, from a real send.
+        $other = $this->makeProposal();
+        $otherToken = (string) ProposalRgpdConsent::where('proposal_id', $other->id)->value('token');
+        $this->move($other, 'Escrituras Agendada')->assertSuccessful();
+        $rows = DB::table('notifications')
+            ->where('notifiable_id', $this->consultant->id)
+            ->where('type', FundingDeedScheduledConsultantNotification::class)
+            ->pluck('data');
+        $this->assertNotEmpty($rows, 'the consultant bell row exists');
+        foreach ($rows as $data) {
+            $this->assertStringNotContainsString($otherToken, (string) $data);
+            $this->assertStringNotContainsString('rgpd_withdraw_url', (string) $data);
+        }
+
+        // Payload, as handed to the notification.
+        Notification::fake();
+        $this->move($proposal, 'Escrituras Agendada')->assertSuccessful();
+        $this->clientGot(fn ($d) => str_contains((string) ($d['rgpd_withdraw_url'] ?? ''), $token));
+        $sent = Notification::sent($this->consultant, FundingDeedScheduledConsultantNotification::class);
+        $this->assertCount(1, $sent);
+        $payload = $this->dataOf($sent->first());
+        $this->assertArrayNotHasKey('rgpd_withdraw_url', $payload);
+        $this->assertStringNotContainsString($token, json_encode($payload));
+        // The email the consultant reads.
+        $html = (string) $sent->first()->toMail($this->consultant)->render();
+        $this->assertStringNotContainsString($token, $html);
+    }
+
     public function test_the_withdraw_footer_renders_with_and_without_the_link(): void
     {
         $proposal = $this->makeProposal();
