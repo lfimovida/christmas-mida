@@ -2071,16 +2071,13 @@ class RgpdConsentWithdrawalService
 
     /**
      * LF-252 — RGPD art. 17.º, n.º 2, and art. 19.º: tell each bank that got
-     * the dossier to stop processing and erase. Only with the
-     * rgpd_withdrawal_bank_notice type switched on (off by default); each send
-     * lands in the process's email history, without the titular's name.
+     * the dossier to stop processing and erase. Only called with the
+     * rgpd_withdrawal_bank_notice type switched on (off by default — the
+     * caller's `banks_notified`, which also decides the client's wording); each
+     * send lands in the process's email history, without the titular's name.
      */
     private static function notifyBanks(Proposal $proposal, array $context): void
     {
-        if (! EmailNotificationService::isEnabled(self::BANK_NOTICE_KEY)) {
-            return;
-        }
-
         foreach ($context['bank_recipients'] ?? [] as $bank) {
             $data = [
                 'client_name' => $context['client_name'] ?? null,
