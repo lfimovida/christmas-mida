@@ -144,7 +144,60 @@ test('uma página que abre sem query (F5, Voltar, redirect de um POST) é substi
     navigate('/leads');
     get('/leads?status=2');
     navigate('/leads');
-    assert.deepEqual(m.router.visits, [{ url: '/leads?status=2', options: { replace: true, preserveScroll: true, preserveState: true } }]);
+    // preserveState: false (revisão do #827): com true a página ficava montada e
+    // as caixas dos filtros (Tickets, Consentimentos, Contratos, Atrasos: estado
+    // inicial lido dos props) mostravam «Todos» sobre a lista filtrada.
+    assert.deepEqual(m.router.visits, [{ url: '/leads?status=2', options: { replace: true, preserveScroll: true, preserveState: false } }]);
+});
+
+/** O fim de uma visita: o browser já está em `landed` (o URL que o servidor devolveu). */
+function finish(target, landed, completed = true) {
+    at(...splitUrl(landed));
+    m.emit('finish', { visit: { url: new URL(target, ORIGIN), method: 'get', completed } });
+}
+const splitUrl = (u) => { const x = new URL(u, ORIGIN); return [x.pathname, x.search]; };
+
+test('o servidor recusa o filtro guardado (redirect sem ele): esquece-se, não custa 2 pedidos para sempre', () => {
+    reset();
+    navigate('/tickets');
+    get('/tickets?estado=velho');
+    navigate('/outra');
+    assert.equal(get('/tickets'), '/tickets?estado=velho');
+    finish('/tickets?estado=velho', '/tickets'); // 422/redirect para a lista limpa
+    assert.equal(m.recalledQuery('/tickets', 7, win), '');
+    navigate('/tickets');
+    assert.equal(m.router.visits.length, 0, 'sem segundo pedido');
+});
+
+test('o restauro por replace que volta para trás (422) também esquece', () => {
+    reset();
+    navigate('/tickets');
+    get('/tickets?estado=velho');
+    navigate('/tickets');
+    assert.equal(m.router.visits.length, 1);
+    finish('/tickets?estado=velho', '/outra');
+    assert.equal(m.recalledQuery('/tickets', 7, win), '');
+});
+
+test('o servidor aceita o filtro (mesma query, outra ordem): fica guardado', () => {
+    reset();
+    navigate('/tickets');
+    get('/tickets?a=1&b=2');
+    navigate('/outra');
+    assert.equal(get('/tickets'), '/tickets?a=1&b=2');
+    finish('/tickets?a=1&b=2', '/tickets?b=2&a=1&page=1');
+    assert.equal(m.recalledQuery('/tickets', 7, win), 'a=1&b=2');
+});
+
+test('uma visita interrompida ou de outro URL não decide nada', () => {
+    reset();
+    navigate('/tickets');
+    get('/tickets?a=1');
+    navigate('/outra');
+    get('/tickets');
+    finish('/outra-coisa', '/outra-coisa');
+    finish('/tickets?a=1', '/outra', false);
+    assert.equal(m.recalledQuery('/tickets', 7, win), 'a=1');
 });
 
 test('outra pessoa no mesmo browser não herda os filtros', () => {
