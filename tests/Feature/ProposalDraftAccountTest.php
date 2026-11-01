@@ -306,5 +306,9 @@ class ProposalDraftAccountTest extends TestCase
             ->get(route('proposal.drafts'))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page->where('drafts.0.client', null));
+
+        $this->post(route('proposal.restore-draft', $draft->id))
+            ->assertRedirect(route('proposal.drafts'))
+            ->assertSessionHasErrors('error');
     }
 }

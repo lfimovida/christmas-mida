@@ -371,7 +371,12 @@ class ProposalEmissionController extends Controller
     public function restoreDraft(int $draft)
     {
         $saved = $this->findOwnDraft($draft);
-        $draftData = $saved->payload;
+        try {
+            $draftData = $saved->payload;
+        } catch (\Illuminate\Contracts\Encryption\DecryptException) {
+            // APP_KEY rodada sem APP_PREVIOUS_KEYS: o rascunho já não se lê.
+            $draftData = null;
+        }
 
         if (! is_array($draftData) || ! isset($draftData['steps']) || ! is_array($draftData['steps'])) {
             return redirect()->route('proposal.drafts')->withErrors(['error' => 'Dados do rascunho inválidos.']);
