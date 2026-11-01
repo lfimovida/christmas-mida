@@ -111,6 +111,9 @@ class RvsSnapshotSync
                         'label'    => $info['label'],
                         'receipts' => $result['receipts'],
                         'policies' => $result['policies'],
+                        // LF-1140 — receipt numbers whose MB reference was
+                        // malformed and therefore not stored.
+                        'mb_invalid' => $result['mb_invalid'] ?? [],
                     ];
                     // Distinct across reports: a policy present in several reports
                     // was counted once per report, inflating the totals.

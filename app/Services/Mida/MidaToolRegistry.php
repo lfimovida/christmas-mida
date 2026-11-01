@@ -3651,6 +3651,11 @@ class MidaToolRegistry
             'amount' => $row['amount'] ?? 0,
             'days_overdue' => $row['days_overdue'] ?? 0,
             'due_date' => $row['due_date'] ? (string) $row['due_date'] : null,
+            // LF-1140 — the same Multibanco reference the «Apólices em risco»
+            // table shows this viewer; null = «sem referência MB». Both or
+            // neither: half a pair cannot be paid.
+            'mb_entity' => ($row['entity_mb'] ?? null) && ($row['reference_mb'] ?? null) ? $row['entity_mb'] : null,
+            'mb_reference' => ($row['entity_mb'] ?? null) && ($row['reference_mb'] ?? null) ? $row['reference_mb'] : null,
         ];
 
         if ($showOwner) {
@@ -4328,7 +4333,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_at_risk_policies',
-                    'description' => 'Lista as apólices de uma das categorias da carteira Real Vida (em cobrança, atraso, anulação, cobrados, anulados), das mais críticas para as menos. No cartão "overdue" pode filtrar por prioridade (dias de atraso).',
+                    'description' => 'Lista as apólices de uma das categorias da carteira Real Vida (em cobrança, atraso, anulação, cobrados, anulados), das mais críticas para as menos. No cartão "overdue" pode filtrar por prioridade (dias de atraso). Cada apólice traz a referência Multibanco do recibo (mb_entity + mb_reference) quando a Real Vida a emitiu; null = sem referência MB (ex.: débito direto).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
