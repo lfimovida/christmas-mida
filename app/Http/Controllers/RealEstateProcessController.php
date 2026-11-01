@@ -1103,6 +1103,15 @@ class RealEstateProcessController extends Controller
             throw ValidationException::withMessages(['stage' => $reason]);
         }
 
+        // LF-1502 (revisão do #830): entrar no «Anúncio do Imóvel» publica uma
+        // casa nunca revista. Sem o Certificado Energético (ou a exceção da
+        // gestão) a etapa recusa-se com a frase, em vez de avançar com a casa
+        // fora do site sem ninguém saber porquê.
+        if (RealEstateProcess::stageAdvertises($new) && ! RealEstateProcess::stageAdvertises($old)
+            && $process->resolvedHouse()?->advertisingNeedsEnergyCertificate()) {
+            throw ValidationException::withMessages(['stage' => House::ENERGY_CERTIFICATE_STAGE_REFUSAL]);
+        }
+
         // LF-100242 — recuar a etapa à mão desliga o avanço automático DESTE
         // processo. Sem isto, o acontecimento que já aconteceu (por exemplo a
         // checklist completa) empurrava-o outra vez para a frente no instante
@@ -3025,6 +3034,11 @@ class RealEstateProcessController extends Controller
             throw ValidationException::withMessages([
                 'reason' => 'Só se volta a publicar um anúncio suspenso de um processo em «' . RealEstateProcess::ADVERTISING_STAGE . '».',
             ]);
+        }
+
+        // LF-1502: voltar ao site é passar a publicada — o mesmo certificado.
+        if (! $house->mayBePublished()) {
+            throw ValidationException::withMessages(['reason' => House::ENERGY_CERTIFICATE_STAGE_REFUSAL]);
         }
 
         DB::transaction(function () use ($process, $house) {

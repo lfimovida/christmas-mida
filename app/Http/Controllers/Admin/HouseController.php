@@ -34,9 +34,13 @@ class HouseController extends Controller
             $query->where('agent_id', $user->id);
         }
 
-        $houses = $query->orderBy('created_at', 'desc')
-            ->get()
-            ->map(function ($house) {
+        $houses = $query->orderBy('created_at', 'desc')->get();
+        // LF-1502 — o certificado de todas as casas no ar de uma vez (sem N+1).
+        $certified = array_flip(House::idsWithEnergyCertificate(
+            $houses->filter(fn ($h) => $h->is_active && ! $h->energyCertificateOverridden())->pluck('id')->map(fn ($id) => (int) $id)->all()
+        ));
+        $houses = $houses
+            ->map(function ($house) use ($certified) {
                 return [
                     'id' => $house->id,
                     'title' => $house->title,
@@ -57,7 +61,7 @@ class HouseController extends Controller
                     'status' => $house->status ?? 'approved', // Default to approved for existing houses
                     'has_pending_changes' => $house->hasPendingChanges(),
                     // LF-1502 — no ar sem certificado nem exceção (casas de antes da regra).
-                    'energy_certificate_missing' => $house->lacksEnergyCertificateWhilePublished(),
+                    'energy_certificate_missing' => $house->is_active && ! $house->energyCertificateOverridden() && ! isset($certified[(int) $house->id]),
                     'created_at' => $house->created_at->format('Y-m-d H:i:s'),
                 ];
             });
@@ -796,9 +800,11 @@ class HouseController extends Controller
 
         // LF-1502 — aprovar uma casa nova põe-na no ar; aprovar alterações
         // pendentes põe-na no ar se o agente pediu para a ativar.
-        $publishes = $house->hasPendingChanges()
-            ? ! $house->is_active && ! empty($house->pending_changes['is_active']['new'] ?? null)
-            : true;
+        // Uma casa de antes da regra que já está no ar (pendente + ativa) não
+        // «passa» a publicada: aprovar só limpa o pendente (revisão do #830).
+        $publishes = ! $house->is_active && ($house->hasPendingChanges()
+            ? ! empty($house->pending_changes['is_active']['new'] ?? null)
+            : true);
         if ($publishes && ! $house->mayBePublished()) {
             return redirect()->back()->with('error', House::ENERGY_CERTIFICATE_REFUSAL);
         }

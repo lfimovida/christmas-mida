@@ -108,21 +108,40 @@ class House extends Model
      */
     public function hasEnergyCertificate(): bool
     {
-        if ($this->energy_certificate_document_id
-            && Document::whereKey($this->energy_certificate_document_id)->where('house_id', $this->id)->exists()) {
-            return true;
+        return in_array((int) $this->id, self::idsWithEnergyCertificate([(int) $this->id]), true);
+    }
+
+    /**
+     * hasEnergyCertificate() para um conjunto de casas, em 3 consultas no total
+     * (a listagem da Gestão de Imóveis não é paginada: por casa eram 2-3).
+     *
+     * @param  list<int>  $houseIds
+     * @return list<int> as que têm certificado
+     */
+    public static function idsWithEnergyCertificate(array $houseIds): array
+    {
+        if ($houseIds === []) {
+            return [];
         }
 
+        // O documento marcado na ficha, e ainda desta casa.
+        $marked = Document::query()
+            ->join('houses', 'houses.energy_certificate_document_id', '=', 'documents.id')
+            ->whereColumn('documents.house_id', 'houses.id')
+            ->whereIn('houses.id', $houseIds)
+            ->pluck('houses.id');
+
+        // O slot «Certificado Energético» entregue num processo desta casa.
         $slotIds = PropertyRequiredDocument::query()->get(['id', 'title'])
             ->filter(fn ($d) => PropertyRequiredDocument::titleKey($d->title) === PropertyRequiredDocument::titleKey(self::ENERGY_CERTIFICATE_TITLE))
             ->pluck('id');
-        if ($slotIds->isEmpty()) {
-            return false;
-        }
+        $delivered = $slotIds->isEmpty() ? collect() : Document::query()
+            ->join('real_estate_processes', 'real_estate_processes.id', '=', 'documents.real_estate_process_id')
+            ->whereIn('documents.property_required_document_id', $slotIds)
+            ->whereIn('real_estate_processes.house_id', $houseIds)
+            ->pluck('real_estate_processes.house_id');
 
-        return Document::whereIn('property_required_document_id', $slotIds)
-            ->whereIn('real_estate_process_id', $this->realEstateProcesses()->select('id'))
-            ->exists();
+        return $marked->merge($delivered)->map(fn ($id) => (int) $id)->unique()->values()->all();
     }
 
     public function energyCertificateOverridden(): bool
@@ -134,6 +153,35 @@ class House extends Model
     public function mayBePublished(): bool
     {
         return $this->energyCertificateOverridden() || $this->hasEnergyCertificate();
+    }
+
+    /**
+     * Entrar no «Anúncio do Imóvel» publicaria esta casa (nunca revista) sem o
+     * certificado: o processo recusa a etapa com esta frase.
+     */
+    public function advertisingNeedsEnergyCertificate(): bool
+    {
+        return $this->status === 'pending' && ! $this->hasPendingChanges() && ! $this->mayBePublished();
+    }
+
+    public const ENERGY_CERTIFICATE_STAGE_REFUSAL = 'O imóvel não pode ir para o site sem o Certificado Energético. '
+        . 'Entregue-o na checklist de documentos do processo (ou carregue-o na ficha da casa) ou peça à gestão a exceção «Publicar sem Certificado Energético», e volte a mudar a etapa.';
+
+    /**
+     * Rede de segurança (revisão do #830): nenhuma escrita passa uma casa que
+     * já existe de fora do site para dentro dele sem o certificado ou a
+     * exceção, venha de onde vier. Os caminhos conhecidos (Gestão de Imóveis,
+     * etapa do processo, «Voltar a publicar») recusam antes, com a sua frase;
+     * isto só apanha o caminho que alguém se esqueça de guardar.
+     */
+    protected static function booted(): void
+    {
+        static::updating(function (House $house) {
+            if ($house->isDirty('is_active') && $house->is_active && ! $house->getOriginal('is_active')
+                && ! $house->mayBePublished()) {
+                throw new \DomainException(self::ENERGY_CERTIFICATE_REFUSAL);
+            }
+        });
     }
 
     /** As casas no ar de antes da regra: a gestão vê-as listadas. */
@@ -379,6 +427,11 @@ class House extends Model
     public function approveForAdvertising(): bool
     {
         if ($this->status !== 'pending' || $this->hasPendingChanges()) {
+            return false;
+        }
+        // LF-1502 (revisão do #830): sem certificado nem exceção não se publica.
+        // Quem chama decide o que diz (o processo recusa a etapa antes).
+        if (! $this->mayBePublished()) {
             return false;
         }
 

@@ -287,6 +287,46 @@ class HouseEnergyCertificateTest extends TestCase
                     && collect($houses)->firstWhere('id', $withCert->id)['energy_certificate_missing'] === false));
     }
 
+    /**
+     * Revisão do #830 (LOW): uma casa de antes da regra, pendente e já no ar,
+     * não «passa» a publicada ao aprovar — a gestão limpa o pendente sem CE.
+     */
+    public function test_approving_a_legacy_pending_house_that_is_already_live_clears_the_pending_state(): void
+    {
+        $house = $this->house(['status' => 'pending', 'is_active' => true]);
+
+        $this->actingAs($this->manager)->post(route('admin.houses.approve', $house->id))
+            ->assertSessionHas('success');
+        $house->refresh();
+        $this->assertSame('approved', $house->status);
+        $this->assertTrue((bool) $house->is_active);
+    }
+
+    /** Revisão do #830 (LOW): a listagem não paga 2-3 consultas por casa para o aviso do CE. */
+    public function test_the_index_does_not_query_per_house_for_the_certificate(): void
+    {
+        $count = function () {
+            \DB::flushQueryLog();
+            \DB::enableQueryLog();
+            $this->actingAs($this->manager)->get(route('admin.houses.index'))->assertOk();
+            $n = count(\DB::getQueryLog());
+            \DB::disableQueryLog();
+
+            return $n;
+        };
+
+        $this->house(['is_active' => true]);
+        $count(); // o primeiro pedido aquece caches (definições, papéis)
+        $one = $count();
+        foreach (range(1, 5) as $i) {
+            $h = $this->house(['is_active' => true, 'title' => "Casa {$i}"]);
+            if ($i % 2) {
+                $h->markEnergyCertificate($this->documentOf($h)->id);
+            }
+        }
+        $this->assertSame($one, $count());
+    }
+
     public function test_the_edit_page_shows_the_recorded_override(): void
     {
         $house = $this->house();
