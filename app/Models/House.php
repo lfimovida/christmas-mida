@@ -33,6 +33,7 @@ class House extends Model
         'bedrooms' => 'integer',
         'bathrooms' => 'integer',
         'pending_changes' => 'array',
+        'energy_certificate_override_at' => 'datetime',
     ];
     
     // Relationships
@@ -71,7 +72,101 @@ class House extends Model
     {
         return $this->hasMany(Document::class)->where('is_public', true)->orderBy('created_at', 'desc');
     }
-    
+
+    // ------------------------------------------------ Certificado Energético
+    //
+    // LF-1502 (André, 21/10): uma casa só passa a publicada (is_active) com o
+    // Certificado Energético, ou com uma exceção explícita da gestão, que fica
+    // registada (quem, quando). As colunas NÃO estão em $fillable de propósito:
+    // nem o pedido nem as alterações pendentes do agente as escrevem; só os
+    // métodos abaixo.
+    //
+    // A regra guarda as PASSAGENS a publicada (criar ativa, ativar, aprovar).
+    // Uma casa que já estava no ar sem certificado fica como está (decisão do
+    // card) e aparece listada à gestão (lacksEnergyCertificateWhilePublished).
+
+    public const ENERGY_CERTIFICATE_TITLE = 'Certificado Energético';
+
+    public const ENERGY_CERTIFICATE_REFUSAL = 'Esta casa não pode ser publicada sem o Certificado Energético. '
+        . 'Carregue-o na ficha da casa ou, se a gestão autorizar, marque a exceção «Publicar sem Certificado Energético».';
+
+    public function energyCertificateDocument()
+    {
+        return $this->belongsTo(Document::class, 'energy_certificate_document_id');
+    }
+
+    public function energyCertificateOverrideBy()
+    {
+        return $this->belongsTo(User::class, 'energy_certificate_override_by');
+    }
+
+    /**
+     * Tem certificado: o documento marcado na Gestão de Imóveis (e ainda desta
+     * casa), ou o «Certificado Energético» entregue num processo de
+     * Imobiliário desta casa (os documentos do processo ficam no processo,
+     * nunca com house_id — ver RealEstateProcessController).
+     */
+    public function hasEnergyCertificate(): bool
+    {
+        if ($this->energy_certificate_document_id
+            && Document::whereKey($this->energy_certificate_document_id)->where('house_id', $this->id)->exists()) {
+            return true;
+        }
+
+        $slotIds = PropertyRequiredDocument::query()->get(['id', 'title'])
+            ->filter(fn ($d) => PropertyRequiredDocument::titleKey($d->title) === PropertyRequiredDocument::titleKey(self::ENERGY_CERTIFICATE_TITLE))
+            ->pluck('id');
+        if ($slotIds->isEmpty()) {
+            return false;
+        }
+
+        return Document::whereIn('property_required_document_id', $slotIds)
+            ->whereIn('real_estate_process_id', $this->realEstateProcesses()->select('id'))
+            ->exists();
+    }
+
+    public function energyCertificateOverridden(): bool
+    {
+        return $this->energy_certificate_override_at !== null;
+    }
+
+    /** Pode passar a publicada? */
+    public function mayBePublished(): bool
+    {
+        return $this->energyCertificateOverridden() || $this->hasEnergyCertificate();
+    }
+
+    /** As casas no ar de antes da regra: a gestão vê-as listadas. */
+    public function lacksEnergyCertificateWhilePublished(): bool
+    {
+        return (bool) $this->is_active && ! $this->mayBePublished();
+    }
+
+    /** Regista a exceção da gestão (uma vez: a primeira autorização fica). */
+    public function recordEnergyCertificateOverride(User $by): void
+    {
+        if ($this->energyCertificateOverridden()) {
+            return;
+        }
+
+        $this->forceFill([
+            'energy_certificate_override_by' => $by->id,
+            'energy_certificate_override_at' => now(),
+        ])->save();
+    }
+
+    /** Marca um documento DESTA casa como o certificado; false se não for dela. */
+    public function markEnergyCertificate(int $documentId): bool
+    {
+        if (! Document::whereKey($documentId)->where('house_id', $this->id)->exists()) {
+            return false;
+        }
+
+        $this->forceFill(['energy_certificate_document_id' => $documentId])->save();
+
+        return true;
+    }
+
     // Accessors
     //
     // Os três seguem a MESMA regra, e seguem-na porque a tabela não lhes deixa

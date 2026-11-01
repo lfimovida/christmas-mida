@@ -13,6 +13,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 
 class HouseController extends Controller
@@ -55,6 +56,8 @@ class HouseController extends Controller
                     'agent_name' => $house->agent_name,
                     'status' => $house->status ?? 'approved', // Default to approved for existing houses
                     'has_pending_changes' => $house->hasPendingChanges(),
+                    // LF-1502 — no ar sem certificado nem exceção (casas de antes da regra).
+                    'energy_certificate_missing' => $house->lacksEnergyCertificateWhilePublished(),
                     'created_at' => $house->created_at->format('Y-m-d H:i:s'),
                 ];
             });
@@ -91,6 +94,8 @@ class HouseController extends Controller
 
         return Inertia::render('Admin/Houses/Create', [
             'agents' => $agents,
+            // LF-1502 — a exceção ao Certificado Energético é da gestão.
+            'canManageHouses' => \App\Policies\HousePolicy::isManager(Auth::user()),
         ]);
     }
 
@@ -135,6 +140,10 @@ class HouseController extends Controller
             'document_public' => 'nullable|array',
             'document_public.*' => 'boolean',
             'private_notes' => 'nullable|string',
+            // LF-1502 — publicar pede o Certificado Energético (ou a exceção).
+            'is_active' => 'boolean',
+            'energy_certificate_index' => 'nullable|integer|min:0',
+            'energy_certificate_override' => 'boolean',
         ]);
 
         $user = Auth::user();
@@ -142,6 +151,12 @@ class HouseController extends Controller
         $isRealEstateAgent = $userRole === 'RealEstateAgent';
 
         $houseData = $validated;
+        // LF-1502 — a casa nasce fora do ar e só passa a publicada depois de os
+        // documentos estarem gravados e o certificado (ou a exceção) visto.
+        // `is_active` ausente = publicar, como o default da coluna fazia.
+        $wantsActive = ! $isRealEstateAgent && $request->boolean('is_active', true);
+        unset($houseData['energy_certificate_index'], $houseData['energy_certificate_override']);
+        $houseData['is_active'] = false;
         unset($houseData['images']);
         unset($houseData['agent_photo']); // Handle separately
         unset($houseData['documents']);
@@ -175,6 +190,7 @@ class HouseController extends Controller
         }
 
         // Handle document uploads
+        $createdDocuments = [];
         if ($request->hasFile('documents')) {
             $documentNames = $request->input('document_names', []);
             $documentPublic = $request->input('document_public', []);
@@ -200,7 +216,7 @@ class HouseController extends Controller
                 // longer reachable by URL.
                 $path = DocumentStorageService::storePersonalFile($file, 'houses/' . $house->id . '/documents');
 
-                Document::create([
+                $createdDocuments[$index] = Document::create([
                     'name' => $documentNames[$index] ?? $file->getClientOriginalName(),
                     'path' => $path,
                     'size' => $fileSize,
@@ -211,6 +227,16 @@ class HouseController extends Controller
                     'created_by' => Auth::id(),
                 ]);
             }
+        }
+
+        $this->applyEnergyCertificateInput($request, $house, $createdDocuments);
+
+        if ($wantsActive) {
+            if (! $house->mayBePublished()) {
+                return redirect()->route('admin.houses.index')
+                    ->with('warning', 'Casa criada, mas fora do site público: falta o Certificado Energético (ou a exceção autorizada pela gestão).');
+            }
+            $house->update(['is_active' => true]);
         }
 
         return redirect()->route('admin.houses.index')->with('success', 'Casa criada com sucesso.');
@@ -279,6 +305,13 @@ class HouseController extends Controller
                 })->values(),
                 'status' => $house->status ?? 'approved',
                 'pending_changes' => $house->pending_changes ?? null,
+                // LF-1502 — o certificado e a exceção da gestão.
+                'energy_certificate_document_id' => $house->energy_certificate_document_id,
+                'has_energy_certificate' => $house->hasEnergyCertificate(),
+                'energy_certificate_override' => $house->energyCertificateOverridden() ? [
+                    'by' => $house->energyCertificateOverrideBy?->name,
+                    'at' => $house->energy_certificate_override_at?->toIso8601String(),
+                ] : null,
                 'private_notes' => $house->private_notes ?? '',
                 'rejection_reason' => $house->rejection_reason ?? null,
             ],
@@ -347,6 +380,11 @@ class HouseController extends Controller
             'document_updates.*.id' => 'required|integer|exists:documents,id',
             'document_updates.*.is_public' => 'boolean',
             'private_notes' => 'nullable|string',
+            // LF-1502 — o certificado (um documento novo pelo índice, ou um que
+            // a casa já tem) e a exceção da gestão.
+            'energy_certificate_index' => 'nullable|integer|min:0',
+            'energy_certificate_document_id' => 'nullable|integer',
+            'energy_certificate_override' => 'boolean',
         ]);
 
         $user = Auth::user();
@@ -373,7 +411,9 @@ class HouseController extends Controller
         }
         unset($houseData['images'], $houseData['deleted_images'], $houseData['agent_photo'], $houseData['image_orders'],
               $houseData['documents'], $houseData['document_names'], $houseData['document_public'],
-              $houseData['deleted_documents'], $houseData['document_updates']); // Handle separately
+              $houseData['deleted_documents'], $houseData['document_updates'],
+              $houseData['energy_certificate_index'], $houseData['energy_certificate_document_id'],
+              $houseData['energy_certificate_override']); // Handle separately
 
         // Handle documents FIRST (they should always be processed regardless of approval status)
         // Handle deleted documents
@@ -438,6 +478,7 @@ class HouseController extends Controller
         // Sort by index to maintain order
         ksort($documentFiles);
 
+        $createdDocuments = [];
         if (!empty($documentFiles)) {
             $documentNames = $request->input('document_names', []);
             $documentPublic = $request->input('document_public', []);
@@ -470,7 +511,7 @@ class HouseController extends Controller
                         $isPublic = ($publicValue === '1' || $publicValue === 1 || $publicValue === true || $publicValue === 'true');
                     }
 
-                    Document::create([
+                    $createdDocuments[$index] = Document::create([
                         'name' => $docName,
                         'path' => $path,
                         'size' => $fileSize,
@@ -491,6 +532,19 @@ class HouseController extends Controller
         // directamente». O mesmo com as casas anteriores à aprovação
         // (30/12/2025), que ficaram `pending` + activas. Directo só numa casa
         // que nunca foi revista e está fora do site (rascunho ou rejeitada).
+        // LF-1502 — depois dos documentos: o certificado pode ter chegado agora.
+        $this->applyEnergyCertificateInput($request, $house, $createdDocuments);
+        $energyCertificateBlocked = false;
+        if (! empty($houseData['is_active']) && ! $house->is_active && ! $house->mayBePublished()) {
+            // Grava o resto e deixa a casa fora do ar; o agente nunca chega
+            // aqui com is_active numa casa por aprovar (removido acima), e o
+            // pedido dele numa casa aprovada é verificado em approve().
+            if ($isManager) {
+                unset($houseData['is_active']);
+                $energyCertificateBlocked = true;
+            }
+        }
+
         $sentForApproval = false;
         $needsApproval = ! $isManager
             && ($house->status === 'approved' || $house->is_active || $house->hasPendingChanges());
@@ -592,6 +646,11 @@ class HouseController extends Controller
             return redirect()->route('admin.houses.index')->with('success', 'Alterações enviadas para aprovação.');
         }
 
+        if ($energyCertificateBlocked) {
+            return redirect()->route('admin.houses.index')
+                ->with('warning', 'Casa atualizada, mas não publicada: falta o Certificado Energético (ou a exceção autorizada pela gestão).');
+        }
+
         return redirect()->route('admin.houses.index')->with('success', 'Casa atualizada com sucesso.');
     }
 
@@ -632,6 +691,10 @@ class HouseController extends Controller
         $house = House::findOrFail($id);
         // LF-100348: o agente dono pode tirar do ar; pôr no ar é da gestão.
         Gate::authorize('toggleActive', $house);
+        // LF-1502 — pôr no ar pede o certificado ou a exceção; tirar do ar não.
+        if (! $house->is_active && ! $house->mayBePublished()) {
+            return redirect()->back()->with('error', House::ENERGY_CERTIFICATE_REFUSAL);
+        }
         $house->is_active = !$house->is_active;
         $house->save();
 
@@ -731,6 +794,15 @@ class HouseController extends Controller
         $house = House::findOrFail($id);
         Gate::authorize('approve', $house); // só a gestão (LF-100348: regra na HousePolicy)
 
+        // LF-1502 — aprovar uma casa nova põe-na no ar; aprovar alterações
+        // pendentes põe-na no ar se o agente pediu para a ativar.
+        $publishes = $house->hasPendingChanges()
+            ? ! $house->is_active && ! empty($house->pending_changes['is_active']['new'] ?? null)
+            : true;
+        if ($publishes && ! $house->mayBePublished()) {
+            return redirect()->back()->with('error', House::ENERGY_CERTIFICATE_REFUSAL);
+        }
+
         // If there are pending changes, apply them
         if ($house->hasPendingChanges()) {
             $pendingChanges = $house->pending_changes;
@@ -792,5 +864,34 @@ class HouseController extends Controller
         }
 
         return redirect()->back()->with('success', 'Casa rejeitada.');
+    }
+
+    /**
+     * LF-1502 — o certificado e a exceção que vêm do formulário (store/update).
+     *
+     * O certificado é um documento DESTA casa: um dos novos (pelo índice do
+     * upload) ou um que já existe. Qualquer pessoa que edita a casa o pode
+     * marcar (é só dizer qual dos documentos é); a exceção é só da gestão
+     * (HousePolicy::isManager — os que já aprovam e ativam casas) e fica com
+     * quem e quando.
+     *
+     * @param  array<int, Document>  $createdDocuments  índice do upload => documento criado
+     */
+    private function applyEnergyCertificateInput(Request $request, House $house, array $createdDocuments): void
+    {
+        $index = $request->input('energy_certificate_index');
+        if ($index !== null && $index !== '' && isset($createdDocuments[(int) $index])) {
+            $house->markEnergyCertificate($createdDocuments[(int) $index]->id);
+        } elseif ($request->filled('energy_certificate_document_id')) {
+            $house->markEnergyCertificate((int) $request->input('energy_certificate_document_id'));
+        }
+
+        $user = Auth::user();
+        if ($request->boolean('energy_certificate_override')
+            && \App\Policies\HousePolicy::isManager($user)
+            && ! $house->energyCertificateOverridden()) {
+            $house->recordEnergyCertificateOverride($user);
+            Log::info('House energy certificate override', ['house_id' => $house->id, 'by' => $user->id]);
+        }
     }
 }
