@@ -67,24 +67,24 @@ class CommissionsDashboardController extends Controller
         // mesma árvore que as carteiras, o Ranking e o rappel leem.
         $structure = ProductionStructure::forRequest();
         $self = (int) $user->id;
+        $excluded = array_merge(ProductionScope::excludedOwnerIds(), self::ancestorIds($structure, $self));
 
-        $ids = $structure->descendantIds($self);
         if (in_array(str_replace(' ', '', (string) $user->getRoleNames()->first()), self::NETWORK_ROLES, true)) {
-            // whereHas e não User::role(): este lança RoleDoesNotExist numa base
-            // onde um dos papéis ainda não foi criado.
+            // As MESMAS pessoas que a vista de comissões da hierarquia (#820,
+            // HierarchyFinanceScope::memberIds) e o painel de carteiras lhe
+            // mostram: a rede de produção (Consultor, DE, DDJ), sem o CEO, sem
+            // o próprio e sem superiores. whereHas e não User::role(): este
+            // lança RoleDoesNotExist numa base onde um dos papéis não existe.
             $network = User::whereHas('roles', fn ($q) => $q->whereIn('name', DashboardController::NETWORK_MARKER_ROLES))
                 ->pluck('id')->map(fn ($id) => (int) $id)->all();
-            $ids = array_merge($ids, $network);
+
+            return array_values(array_unique(array_diff($network, $excluded, [$self])));
         }
 
         // Nunca o CEO (ProductionScope, LF-100341) nem um superior: um ciclo
         // (dados à mão ou importados, LF-100119) pendura o superior debaixo do
         // observador e traria-o com os extratos dele.
-        $ids = array_diff(
-            array_map('intval', $ids),
-            ProductionScope::excludedOwnerIds(),
-            self::ancestorIds($structure, $self)
-        );
+        $ids = array_diff(array_map('intval', $structure->descendantIds($self)), $excluded);
         $ids[] = $self;
 
         return array_values(array_unique($ids));

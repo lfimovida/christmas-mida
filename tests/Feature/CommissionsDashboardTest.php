@@ -215,16 +215,26 @@ class CommissionsDashboardTest extends TestCase
     }
 
     /**
-     * Decisão (card LF-1492): o Coordenador Nacional vê a rede de produção
-     * inteira sem o CEO, como no painel de carteiras e na vista da hierarquia.
+     * Decisão (card LF-1492): o Coordenador Nacional vê as MESMAS pessoas que
+     * a vista de comissões da hierarquia (#820) e o painel de carteiras: a rede
+     * de produção (Consultor, DE, DDJ) sem o CEO — também quando o CEO produz
+     * com o papel de Consultor —, sem ele próprio e sem quem não é da rede,
+     * mesmo que esteja abaixo dele.
      */
     public function test_the_national_coordinator_sees_the_whole_network_but_not_the_ceo(): void
     {
         $nc = $this->user('NationalCoordinator');
         $this->statement($this->user('Consultant'), 2026, 9, true, 100);
         $this->statement($this->user('TeamDirector'), 2026, 9, true, 20);
-        $this->statement($this->user('CEO'), 2026, 9, true, 5000);
+        // O CEO que também é Consultor está na rede pelos papéis: só a
+        // exclusão do CEO (ProductionScope) o tira.
+        $ceo = $this->user('CEO');
+        $ceo->assignRole('Consultant');
+        $this->statement($ceo, 2026, 9, true, 5000);
         $this->statement($this->user('FinancialDirector'), 2026, 9, true, 7000);
+        // Abaixo dele mas fora da rede de produção: fica de fora, como no #820.
+        $this->statement($this->user('NorthCoordinator', $nc), 2026, 9, true, 800);
+        $this->statement($nc, 2026, 9, true, 3);
         GeneralSetting::publishCommissionMonth(2026, 9);
 
         $this->page($nc)->assertOk()->assertInertia(fn (AssertableInertia $p) => $p->where('totals.paid', 120));
