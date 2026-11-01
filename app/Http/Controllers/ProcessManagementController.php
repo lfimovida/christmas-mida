@@ -5950,6 +5950,129 @@ class ProcessManagementController extends Controller
         }
     }
 
+    /**
+     * LF-1112 (André, 21/10) — o processo entrou em «Escrituras Agendada»: o
+     * cliente e o consultor recebem os contactos do gestor do banco escolhido
+     * (nome, telefone, email), porque no dia da escritura tudo o que é do banco
+     * passa por ele e a GC deixa de ser a telefonista do meio.
+     *
+     *  - dois tipos, cada um com o seu interruptor em Definições de Email
+     *    (funding_deed_scheduled_client / _consultant); com os dois desligados
+     *    não acontece nada, nem o aviso;
+     *  - o gestor é o contacto que o PROCESSO resolve para o banco escolhido
+     *    (bankContactsResolvedFor: o do processo por cima do cadastro), o mesmo
+     *    que a caixa de envio aos bancos mostra;
+     *  - sem banco escolhido, ou sem nome do gestor, ou sem telefone nem email,
+     *    nada sai: fica uma linha no histórico e o aviso volta a quem mudou a
+     *    etapa (só a gestão de crédito chega a esta etapa — LF-100462);
+     *  - o email ao cliente segue as regras dos outros emails de etapa
+     *    (sendClientStageEmail): não se repete ao recuar e voltar a avançar, e
+     *    a retirada RGPD trava-o (BaseNotification). WhatsApp fica de fora
+     *    (LF-100045).
+     *
+     * @return string|null o aviso para quem mudou a etapa
+     */
+    private function sendDeedScheduledContacts(Proposal $proposal, ?string $oldStage, string $newStage, $firstHolder, array &$clientEmailTypes, array &$skippedClientTypes, bool $resend = false): ?string
+    {
+        if ($newStage !== 'Escrituras Agendada' || $oldStage === 'Escrituras Agendada') {
+            return null;
+        }
+
+        $clientOn = \App\Services\EmailNotificationService::isEnabled('funding_deed_scheduled_client');
+        $consultantOn = \App\Services\EmailNotificationService::isEnabled('funding_deed_scheduled_consultant');
+        if (!$clientOn && !$consultantOn) {
+            return null;
+        }
+
+        try {
+            $manager = $this->deedBankManager($proposal);
+            $missing = [];
+            if ($manager === null) {
+                $missing[] = $proposal->selected_bank_name
+                    ? 'o banco escolhido («' . $proposal->selected_bank_name . '») não está nos Bancos Mutuantes deste processo'
+                    : 'o processo não tem banco escolhido';
+            } else {
+                if (trim((string) $manager['gestor_nome']) === '') {
+                    $missing[] = 'o nome do gestor';
+                }
+                if (trim((string) $manager['gestor_contacto']) === '' && !filter_var($manager['email'], FILTER_VALIDATE_EMAIL)) {
+                    $missing[] = 'o telefone ou o email do gestor';
+                }
+            }
+
+            if ($missing !== []) {
+                $what = implode(' e ', $missing);
+                $this->writeStageHistory(
+                    $proposal,
+                    'Escritura agendada: os contactos do gestor do banco NÃO foram enviados ao cliente nem ao consultor — falta ' . $what . '.'
+                );
+
+                return 'Os contactos do gestor do banco NÃO foram enviados ao cliente nem ao consultor: falta '
+                    . $what . '. Preenche os Dados do Gestor Responsável (Bancos Mutuantes) e envia-os ao cliente à mão.';
+            }
+
+            $data = [
+                'proposal_id'        => $proposal->id,
+                'proposal_number'    => $proposal->number,
+                'old_stage'          => $oldStage,
+                'new_stage'          => $newStage,
+                'client_name'        => $firstHolder?->name,
+                'bank_name'          => $manager['bank_name'],
+                'bank_manager_name'  => trim((string) $manager['gestor_nome']),
+                'bank_manager_phone' => trim((string) $manager['gestor_contacto']),
+                'bank_manager_email' => filter_var($manager['email'], FILTER_VALIDATE_EMAIL) ? trim((string) $manager['email']) : null,
+            ];
+
+            if ($clientOn && $firstHolder) {
+                $this->sendClientStageEmail($proposal, 'funding_deed_scheduled_client', $data, $firstHolder, $clientEmailTypes, $skippedClientTypes, $resend);
+            }
+            if ($consultantOn) {
+                $this->sendInternalAfterResponse('funding_deed_scheduled_consultant', $proposal, fn () => \App\Services\EmailNotificationService::send(
+                    'funding_deed_scheduled_consultant',
+                    $data + ['proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}")],
+                    $proposal
+                ));
+            }
+        } catch (\Throwable $e) {
+            Log::warning('LF-1112: contactos do gestor do banco não enviados', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        return null;
+    }
+
+    /**
+     * LF-1112 — o contacto do gestor do banco escolhido, como este processo o
+     * resolve. Lido de bankContactsResolvedFor() (o mesmo que a caixa de envio
+     * aos bancos usa), de modo que quem mudar a precedência dos contactos
+     * (LF-1102) muda também isto. O nome do banco escolhido vem do Mapa de
+     * Simulações (texto da coluna), por isso compara-se com BankNameMatcher.
+     *
+     * @return array{bank_name: string, gestor_nome: ?string, email: ?string, gestor_contacto: ?string}|null
+     */
+    private function deedBankManager(Proposal $proposal): ?array
+    {
+        $chosen = trim((string) $proposal->selected_bank_name);
+        if ($chosen === '') {
+            return null;
+        }
+
+        $bank = $this->bankContactsResolvedFor($proposal)
+            ->first(fn ($bc) => \App\Support\BankNameMatcher::matches($bc->bank_name, $chosen));
+        if (!$bank) {
+            return null;
+        }
+
+        return [
+            'bank_name'       => (string) $bank->bank_name,
+            'gestor_nome'     => $bank->gestor_nome,
+            'email'           => $bank->email,
+            'gestor_contacto' => $bank->gestor_contacto,
+        ];
+    }
+
     public function updateStage(Request $request, $id)
     {
         $this->checkAccess();
@@ -6058,6 +6181,7 @@ class ProcessManagementController extends Controller
         // Send email notification
         $clientEmailTypes = [];
         $skippedClientTypes = [];
+        $deedWarning = null; // LF-1112
         try {
             $proposal->loadProposalDetails();
             $holders = $proposal->proposalDetails?->accountHolders;
@@ -6145,6 +6269,10 @@ class ProcessManagementController extends Controller
             // call, because this whole block is duplicated verbatim between
             // updateStage and updateStageFromDetail — adding six lines twice per
             // type would have doubled a duplication that already exists.
+            // LF-1112: «Escrituras Agendada» → contactos do gestor do banco ao
+            // cliente e ao consultor (ou o aviso à GC, sem gestor registado).
+            $deedWarning = $this->sendDeedScheduledContacts($proposal, $oldStage, $newStage, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
+
             $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage, $skippedClientTypes);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
@@ -6154,6 +6282,7 @@ class ProcessManagementController extends Controller
         // dispara (aprovado / escriturado / cancelado) não saiu, quem gravou
         // tem de o saber agora — não só no histórico.
         $clientEmailWarning = $this->stageClientEmailWarning($proposal, $clientEmailTypes);
+        $clientEmailWarning = implode(' ', array_filter([$clientEmailWarning, $deedWarning])) ?: null;
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
@@ -6283,6 +6412,7 @@ class ProcessManagementController extends Controller
         // Send email notification
         $clientEmailTypes = [];
         $skippedClientTypes = [];
+        $deedWarning = null; // LF-1112
         try {
             $proposal->loadProposalDetails();
             $holders = $proposal->proposalDetails?->accountHolders;
@@ -6370,6 +6500,10 @@ class ProcessManagementController extends Controller
             // call, because this whole block is duplicated verbatim between
             // updateStage and updateStageFromDetail — adding six lines twice per
             // type would have doubled a duplication that already exists.
+            // LF-1112: «Escrituras Agendada» → contactos do gestor do banco ao
+            // cliente e ao consultor (ou o aviso à GC, sem gestor registado).
+            $deedWarning = $this->sendDeedScheduledContacts($proposal, $oldStage, $newStage, $firstHolder, $clientEmailTypes, $skippedClientTypes, $request->boolean('resend_client_email'));
+
             $this->sendClientStageWhatsApp($proposal, $firstHolder, $oldStage, $newStage, $skippedClientTypes);
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
@@ -6380,6 +6514,7 @@ class ProcessManagementController extends Controller
         // tem de o saber agora — não só no histórico. 'warning' e não 'error':
         // a gravação aconteceu; foi a notificação que falhou.
         $clientEmailWarning = $this->stageClientEmailWarning($proposal, $clientEmailTypes);
+        $clientEmailWarning = implode(' ', array_filter([$clientEmailWarning, $deedWarning])) ?: null;
         if ($clientEmailWarning) {
             return redirect()->back()->with('warning', $clientEmailWarning);
         }
@@ -6499,6 +6634,7 @@ class ProcessManagementController extends Controller
             'funding_cancelled_client' => \App\Services\EmailNotificationService::send('funding_cancelled_client', $data, $proposal, $holder->email),
             'funding_approved_client'  => \App\Services\EmailNotificationService::send('funding_approved_client', $data, $proposal, $holder->email),
             'funding_deeded_client'    => \App\Services\EmailNotificationService::send('funding_deeded_client', $data, $proposal, $holder->email),
+            'funding_deed_scheduled_client' => \App\Services\EmailNotificationService::send('funding_deed_scheduled_client', $data, $proposal, $holder->email),
             default => throw new \InvalidArgumentException("Tipo de email ao cliente desconhecido: {$typeKey}"),
         };
         $clientEmailTypes[] = $typeKey;
@@ -6543,6 +6679,7 @@ class ProcessManagementController extends Controller
         return match ($typeKey) {
             'funding_approved_client' => 'Crédito Aprovado',
             'funding_deeded_client'   => 'Escriturado',
+            'funding_deed_scheduled_client' => 'Escrituras Agendada',
             'funding_cancelled_client' => match (true) {
                 str_contains(mb_strtolower((string) $row->subject), 'descontinuado') => 'Descontinuado',
                 str_contains(mb_strtolower((string) $row->subject), 'recusado')      => 'Recusado RGPD',

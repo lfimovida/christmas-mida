@@ -61,6 +61,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'funding_cancelled_client': 'Financiamento Terminado',
             'funding_deeded': 'Processo Escriturado',
             'funding_deeded_client': 'Financiamento Escriturado',
+            'funding_deed_scheduled_consultant': 'Escritura Agendada',
             'process_assigned': 'Processo Atribuído',
             'process_note_added': 'Nova Nota no Processo',
             'whatsapp_client_replied': 'Mensagem de WhatsApp',
