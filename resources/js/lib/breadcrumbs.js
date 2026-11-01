@@ -106,12 +106,30 @@ export function backFallback(crumbs) {
  * As páginas por onde se passou NESTE documento (Inertia). Só com uma página
  * anterior no mesmo documento o «Voltar» usa history.back(); sem ela sairia
  * da aplicação (separador novo) ou voltaria a uma entrada de antes do login
- * (o logout faz location.replace, lib/logout.js). Uma visita ao URL de
+ * (o logout faz location.replace, lib/logout.js); uma página de visitante
+ * ou de autenticação recomeça a contagem. Uma visita ao URL de
  * antepenúltimo lugar é lida como o Voltar/Retroceder do browser e desempilha.
  */
 let visited = [];
-export function recordVisit(url) {
-    const u = String(url ?? '');
+
+/**
+ * Página de visitante (sem `authUserId`) ou de autenticação (Auth/*: login,
+ * confirmar password, verificar email…): o «Voltar» nunca regressa a ela.
+ * Depois de entrar a partir de uma sessão expirada, voltar levava ao login.
+ */
+export function isGuestOrAuthPage(page) {
+    const id = page?.props?.authUserId;
+    return id === undefined || id === null || String(page?.component ?? '').startsWith('Auth/');
+}
+
+/** @param {{url: string, component?: string, props?: object}} page a página do evento `navigate` */
+export function recordVisit(page) {
+    if (!page || isGuestOrAuthPage(page)) {
+        // O histórico «da aplicação» recomeça na próxima página com sessão.
+        visited = [];
+        return;
+    }
+    const u = String(page.url ?? '');
     if (visited.length >= 2 && visited[visited.length - 2] === u) visited.pop();
     else if (visited.at(-1) !== u) visited.push(u);
 }

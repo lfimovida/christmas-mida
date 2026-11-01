@@ -106,7 +106,7 @@ const appName = import.meta.env.VITE_APP_NAME || 'Grupo L&F';
 router.on('navigate', (event) => {
     // LF-1413 — o «Voltar» dos breadcrumbs só usa history.back() quando há
     // uma página anterior neste documento (lib/breadcrumbs.js).
-    recordVisit(event.detail.page?.url);
+    recordVisit(event.detail.page);
     globalFlashToasts(event.detail.page).forEach((t) => handleToast(t));
 });
 

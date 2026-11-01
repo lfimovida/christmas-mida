@@ -169,15 +169,35 @@ test('pageTitleFrom tira o nome da aplicação', () => {
     assert.strictEqual(lib.pageTitleFrom('Outra'), 'Outra');
 });
 
+const visit = (url, authUserId = 7, component = 'Leads/Index') => lib.recordVisit({ url, component, props: { authUserId } });
+
 test('hasInAppHistory: só com uma página anterior neste documento; o Voltar desempilha', () => {
     lib.resetVisitsForTests();
-    lib.recordVisit('/a');
+    visit('/a');
     assert.strictEqual(lib.hasInAppHistory(), false, 'primeira página do separador');
-    lib.recordVisit('/a');
+    visit('/a');
     assert.strictEqual(lib.hasInAppHistory(), false, 'a mesma página (recarregar props) não conta');
-    lib.recordVisit('/b');
+    visit('/b');
     assert.strictEqual(lib.hasInAppHistory(), true);
-    lib.recordVisit('/a'); // Voltar do browser para /a
+    visit('/a'); // Voltar do browser para /a
+    assert.strictEqual(lib.hasInAppHistory(), false);
+});
+
+test('entrar a partir de uma sessão expirada: o «Voltar» não regressa ao login', () => {
+    lib.resetVisitsForTests();
+    visit('/leads');
+    visit('/iniciar-sessao', null, 'Auth/Login'); // a sessão expirou
+    visit('/leads/14'); // entrou, o servidor manda para a página pedida
+    assert.strictEqual(lib.hasInAppHistory(), false, 'sem página anterior com sessão: vai ao passo de cima');
+    visit('/leads');
+    assert.strictEqual(lib.hasInAppHistory(), true);
+});
+
+test('páginas de autenticação com sessão (Auth/*) também recomeçam o histórico', () => {
+    lib.resetVisitsForTests();
+    visit('/leads');
+    visit('/confirmar-password', 7, 'Auth/ConfirmPassword');
+    visit('/admin/definicoes');
     assert.strictEqual(lib.hasInAppHistory(), false);
 });
 
