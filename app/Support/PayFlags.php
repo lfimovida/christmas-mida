@@ -37,6 +37,9 @@ final class PayFlags
     public const SALARY = 'receives_salary';
     public const FLAGS = [self::COMMISSIONS, self::SALARY];
 
+    /** Os defaults das colunas (migração 2026_11_01_100000). */
+    private const DEFAULTS = [self::COMMISSIONS => true, self::SALARY => false];
+
     /** Quem liga e desliga: as mesmas pessoas que gerem os salários e a carteira. */
     public const EDITOR_ROLES = ['CEO', 'FinancialDirector'];
 
@@ -84,7 +87,14 @@ final class PayFlags
             return (bool) $firstLater->old_value;
         }
 
-        return (bool) $user->getAttribute($flag);
+        // Um modelo acabado de criar (User::create sem refresh) não traz os
+        // defaults da base: lê-se a coluna, nunca se assume «desligado».
+        $value = $user->getAttribute($flag);
+        if ($value === null && $user->exists) {
+            $value = User::whereKey($user->id)->value($flag);
+        }
+
+        return (bool) ($value ?? self::DEFAULTS[$flag]);
     }
 
     /**

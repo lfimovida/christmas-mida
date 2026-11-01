@@ -91,6 +91,15 @@ class PayFlagsTest extends TestCase
         $this->assertDatabaseCount('user_pay_flag_changes', 0);
     }
 
+    public function test_a_just_created_model_without_the_db_defaults_still_receives_commissions(): void
+    {
+        // User::factory()->create() não traz os defaults da base para o modelo.
+        $user = User::factory()->create();
+        $this->assertNull($user->getAttributes()['receives_commissions'] ?? null);
+        $this->assertTrue(PayFlags::receivesCommissions($user, 2026, 11));
+        $this->assertFalse(PayFlags::receivesSalary($user, 2026, 11));
+    }
+
     public function test_the_migration_backfills_receives_salary_from_is_interno(): void
     {
         $interno = $this->person('AdministrativeCoordinator', ['is_interno' => true]);
