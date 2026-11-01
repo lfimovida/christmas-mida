@@ -234,4 +234,28 @@ for (const recipients of [[], ['destinatario@example.test']]) {
     });
 }
 
+// ---------------------------------------------------------------- LF-100456
+
+test('sugestão da triagem: o email aberto diz de que processo parece, com confirmar e rejeitar', () => {
+    const out = html({ selected: detail({ suggestion: { proposal_id: 9, number: '5001', holder: 'Joana Martins', confidence: 82, reason: 'o nome do titular aparece no email' } }) });
+    assert.match(out, /data-testid="process-suggestion"/);
+    assert.match(out, /processo 5001<\/strong> — Joana Martins/);
+    assert.match(out, /o nome do titular aparece no email · 82%/);
+    assert.match(out, /data-testid="suggestion-confirm"/);
+    assert.match(out, /data-testid="suggestion-reject"/);
+    assert.match(out, /Sugestão automática/);
+    // «Ligar a um processo» continua lá: ela pode escolher outro.
+    assert.match(out, /data-testid="link-to-process"/);
+});
+
+test('sem sugestão, ou num email já ligado, não há caixa de sugestão', () => {
+    assert.doesNotMatch(html({ selected: detail() }), /process-suggestion/);
+    assert.doesNotMatch(html({ selected: detail({ suggestion: { proposal_id: 9, number: '5001', holder: null, confidence: 80, reason: 'x' }, process: { id: 9, number: '5001', url: '/p/9' }, linked: true, can_link: false }) }), /process-suggestion/);
+});
+
+test('a lista marca os emails com sugestão (e não os já ligados)', () => {
+    const out = html({ emails: emails([listItem({ suggested: true }), listItem({ id: 2, suggested: true, process: { id: 9, number: '5001', url: '/p/9' }, linked: true })]) });
+    assert.equal((out.match(/data-testid="suggested-badge"/g) || []).length, 1);
+});
+
 console.log(`\n${passed} testes passaram`);

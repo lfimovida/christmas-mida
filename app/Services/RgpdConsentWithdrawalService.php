@@ -7,6 +7,7 @@ use App\Models\Document;
 use App\Models\MarketingConsent;
 use App\Models\MidaConversation;
 use App\Models\MidaMessage;
+use App\Models\ProcessEmailSuggestion;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
@@ -1804,6 +1805,11 @@ class RgpdConsentWithdrawalService
             ]);
 
         DB::table('process_email_summaries')->where('proposal_id', $proposal->id)->delete();
+
+        // LF-100456 — a triagem dos emails perdidos não sugere mais este
+        // processo: a ligação «este email parece do titular X» sai, e o email
+        // fica marcado como já triado (none), para nunca voltar ao modelo.
+        ProcessEmailSuggestion::forgetProposal((int) $proposal->id);
     }
 
     /**

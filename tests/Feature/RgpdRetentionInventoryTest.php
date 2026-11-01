@@ -112,6 +112,9 @@ class RgpdRetentionInventoryTest extends TestCase
         // mistos; summaries independentes ficam intactos.
         'email_ai_summaries' => 'EmailAiSummary::purgeProposal',
         'email_ai_summary_sources' => 'EmailAiSummary::purgeProposal',
+        // LF-100456 — a triagem dos emails perdidos: na retirada
+        // (purgeProcessEmails) a sugestão perde o processo e fica `none`.
+        'process_email_suggestions' => 'ProcessEmailSuggestion::forgetProposal(',
     ];
 
     /**
@@ -328,6 +331,14 @@ class RgpdRetentionInventoryTest extends TestCase
         'email_ai_summaries.summary' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
         'email_ai_summary_sources.source_type' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
         'email_ai_summary_sources.version' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+
+        // LF-100456 — a triagem dos emails perdidos guarda só ids, números e
+        // códigos de listas fechadas (nunca assunto, remetente nem prompt).
+        'process_email_suggestions.status' => self::PURGED_TEXT.' (purgeProcessEmails: forgetProposal tira o processo): código fixo none/pending/confirmed/rejected/failed',
+        'process_email_suggestions.source' => self::PURGED_TEXT.' (purgeProcessEmails: forgetProposal tira o processo): código fixo rules/llm',
+        'process_email_suggestions.reason' => self::PURGED_TEXT.' (purgeProcessEmails: forgetProposal tira o processo): código de uma lista fechada (ProcessEmailSuggestion::REASONS), nunca texto do modelo',
+        'process_email_suggestions.prompt_version' => self::PURGED_TEXT.' (purgeProcessEmails: forgetProposal tira o processo): versão do prompt, sem pessoas',
+        'process_email_suggestions.model' => self::PURGED_TEXT.' (purgeProcessEmails: forgetProposal tira o processo): nome do deployment do modelo, sem pessoas',
 
         // --- colunas varchar/char (a rede passou a olhar para elas em 11/09) ---
         'account_holders.name' => 'expurgada (anonymiseAccountHolders)',
@@ -1075,6 +1086,8 @@ class RgpdRetentionInventoryTest extends TestCase
         "return \$query->whereNull('proposal_id')->whereNull('body_text')->whereNull('purged_at');" => 'app/Models/ProcessEmail.php',
         "->indexOnly()->where('sent_at','<',now()->subDays(\$days))" => 'app/Services/ProcessEmail/MailboxRetention.php',
         "->whereIn('data->data->email_id',\$gone)->delete();" => 'app/Services/ProcessEmail/MailboxRetention.php',
+        // LF-100456 — a triagem de um email do índice vai com ele.
+        "DB::table('process_email_suggestions')->whereIn('process_email_id',\$gone)->delete();" => 'app/Services/ProcessEmail/MailboxRetention.php',
         'if(!ProcessEmailAccess::eligible($user)){' => 'app/Services/ProcessEmail/MailboxRetention.php',
         "Schedule::command('process-email:sweep-mailboxes')->dailyAt(" => 'routes/console.php',
         'MailboxRetention::forgetMailbox((int)$user->id);' => 'app/Http/Controllers/ProcessEmailController.php',
