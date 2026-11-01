@@ -29,7 +29,7 @@ test('the matrix has the CC row and saves it on its own route', () => {
     const jsx = readFileSync(join(root, 'resources/js/Pages/ProcessManagement/Detail.jsx'), 'utf8');
     assert.match(jsx, /CC \(um ou mais emails\)/);
     assert.match(jsx, /route\('process\.update-bank-manager-cc'/);
-    assert.match(jsx, /bankCc=\{processBankCc\}/);
+    assert.match(jsx, /usePage\(\)\.props\.processBankCc/);
     // The prop must ride the partial reload, or a CC saved elsewhere goes stale.
     assert.match(jsx, /'processBankCc',/);
 });

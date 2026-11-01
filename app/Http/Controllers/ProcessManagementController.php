@@ -5614,13 +5614,6 @@ class ProcessManagementController extends Controller
                     'reminders_muted_at' => $r->reminders_muted_at?->format('d-m-Y H:i'),
                 ]]),
             'banksDailyReminderTime' => $proposal->banks_daily_reminder_time,
-            // LF-1100: emails em CC por banco, deste processo ({bank_name: [..]}).
-            'processBankCc' => (object) \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
-                ->whereNotNull('cc_emails')
-                ->get(['bank_name', 'cc_emails'])
-                ->filter(fn ($row) => is_array($row->cc_emails) && $row->cc_emails !== [])
-                ->mapWithKeys(fn ($row) => [$row->bank_name => array_values($row->cc_emails)])
-                ->all(),
             // Per-process opt-in for automatic mail towards the banks — OFF
             // unless the GC armed it (André, 23/08 — LF-355/LF-357).
             'banksAutoRemindersEnabled' => (bool) $proposal->banks_auto_reminders_enabled,
@@ -5662,6 +5655,13 @@ class ProcessManagementController extends Controller
             })(),
             // LF-100232 — each bank's DPA parts, shown under its DPA cell.
             'dpaCompositions' => (object) \App\Services\CreditSimulatorSettings::dpaCompositionsByBank(),
+            // LF-1100: emails em CC por banco, deste processo ({bank_name: [..]}).
+            'processBankCc' => (object) \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+                ->whereNotNull('cc_emails')
+                ->get(['bank_name', 'cc_emails'])
+                ->filter(fn ($row) => is_array($row->cc_emails) && $row->cc_emails !== [])
+                ->mapWithKeys(fn ($row) => [$row->bank_name => array_values($row->cc_emails)])
+                ->all(),
             'bankFines' => (function () use ($proposal) {
                 // LF-1467: nome de cada cenário extra do mapa, pela chave.
                 $extraScenarioNames = \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
