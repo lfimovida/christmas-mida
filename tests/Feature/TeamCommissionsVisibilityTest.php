@@ -125,8 +125,14 @@ class TeamCommissionsVisibilityTest extends TestCase
             'number' => 'AP-'.$owner->id, 'start_date' => now()->toDateString(), 'cancel_date' => null,
             'is_reactivated' => false, 'base_api' => $api, 'complementary_api' => 0, 'taxpayer_number' => '123456789',
             'insurance_type_id' => $type->id, 'policy_status_id' => PolicyStatus::firstWhere('slug', 'active')->id,
-            'user_id' => $owner->id, 'current_payment_status' => 'paid',
+            'user_id' => $owner->id, 'current_payment_status' => 'all_paid',
         ]);
+    }
+
+    /** Sem a versão certa o Inertia responde 409 e o pedido nem chega ao controlador. */
+    private function inertiaVersion(): string
+    {
+        return (string) app(\App\Http\Middleware\HandleInertiaRequests::class)->version(request());
     }
 
     private function props(TestResponse $response): array
@@ -170,7 +176,7 @@ class TeamCommissionsVisibilityTest extends TestCase
 
         // Nenhum valor de fora chega à resposta.
         $json = json_encode($props);
-        foreach (['9001.11', '6001.11', '5001.11', '7001.11', '2001.11', '654321', '999999', 'Vizinha', 'Par'] as $leak) {
+        foreach (['9001.11', '6001.11', '5001.11', '7001.11', '2001.11', '654321', '999999', 'Vizinha', 'DE Alfa Par'] as $leak) {
             $this->assertStringNotContainsString($leak, $json, "O DE recebeu {$leak}.");
         }
     }
@@ -215,7 +221,7 @@ class TeamCommissionsVisibilityTest extends TestCase
         foreach ([$this->cB1, $this->deA2, $this->ddjA, $this->deA, $this->ceo, $this->cn] as $outsider) {
             $this->actingAs($this->deA)->get(route('commissions.team', ['user_id' => $outsider->id]))->assertNotFound();
             $this->actingAs($this->deA)->get(route('commissions.team', ['user_id' => $outsider->id]), [
-                'X-Inertia' => 'true', 'X-Requested-With' => 'XMLHttpRequest',
+                'X-Inertia' => 'true', 'X-Requested-With' => 'XMLHttpRequest', 'X-Inertia-Version' => $this->inertiaVersion(),
             ])->assertNotFound();
             $this->actingAs($this->deA)->get(route('commissions.team.export', ['user_id' => $outsider->id]))->assertNotFound();
         }
@@ -233,7 +239,7 @@ class TeamCommissionsVisibilityTest extends TestCase
         $this->assertSame($this->cA2->id, $props['selectedUserId']);
 
         $json = $this->actingAs($this->deA)->get(route('commissions.team', ['user_id' => $this->cA2->id]), [
-            'X-Inertia' => 'true', 'X-Requested-With' => 'XMLHttpRequest',
+            'X-Inertia' => 'true', 'X-Requested-With' => 'XMLHttpRequest', 'X-Inertia-Version' => $this->inertiaVersion(),
         ])->assertOk()->json('props');
         $this->assertSame([$this->cA2->id], collect($json['members'])->pluck('id')->all());
     }

@@ -81,7 +81,30 @@ final class HierarchyFinanceScope
 
         $ids = array_values(array_unique(array_map('intval', $ids)));
 
-        return array_values(array_diff($ids, [(int) $viewer->id]));
+        // Nunca o próprio nem um superior: um ciclo na supervisor_id (dados à
+        // mão ou importados, LF-100119) pendura o superior debaixo do
+        // observador, e a subárvore traria-o com as comissões dele.
+        return array_values(array_diff($ids, [(int) $viewer->id], self::ancestorIds($viewer)));
+    }
+
+    /**
+     * A cadeia de superiores por users.supervisor_id, com guarda de ciclo.
+     *
+     * @return list<int>
+     */
+    private static function ancestorIds(User $viewer): array
+    {
+        $seen = [(int) $viewer->id => true];
+        $ancestors = [];
+        $next = $viewer->supervisor_id;
+
+        while ($next !== null && ! isset($seen[(int) $next])) {
+            $seen[(int) $next] = true;
+            $ancestors[] = (int) $next;
+            $next = User::whereKey($next)->value('supervisor_id');
+        }
+
+        return $ancestors;
     }
 
     public static function covers(?User $viewer, int $targetId): bool
