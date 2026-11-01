@@ -191,4 +191,76 @@ class RealEstateClientDocumentsTest extends TestCase
         $this->assertSame(0, $fresh->marketingDocuments()->count());
         $this->assertSame(1, $fresh->clientDocuments()->count());
     }
+
+    // ---- Revisão do #816 (HIGH-1): a regra do processo vence os atalhos da porta dos documentos ----
+
+    /** Um CC carregado pelo consultor, e um outsider de cada papel do imobiliário sem ligação ao processo. */
+    private function uploadedCc(): Document
+    {
+        $this->upload($this->consultant, ['kind' => 'identity', 'party' => 'comprador', 'file' => $this->pdf()])->assertSessionHasNoErrors();
+
+        return Document::where('real_estate_process_id', $this->process->id)->sole();
+    }
+
+    public function test_view_and_download_refuse_every_role_outside_the_process_even_admins_and_assignees(): void
+    {
+        $doc = $this->uploadedCc();
+
+        // Âncoras: quem vê o processo abre e descarrega (o consultor e a Direção, SEE_ALL).
+        foreach ([$this->consultant, $this->userWithRole('OperationsDirector')] as $insider) {
+            $this->actingAs($insider)->get(route('documents.view', ['id' => $doc->id]))->assertOk();
+            $this->actingAs($insider)->get(route('documents.download', ['id' => $doc->id]))->assertOk();
+        }
+
+        foreach (array_merge(RealEstateProcess::OWN_ONLY_ROLES, RealEstateProcess::STRUCTURE_ROLES) as $role) {
+            $outsider = $this->userWithRole($role);
+            $this->actingAs($outsider)->get(route('documents.view', ['id' => $doc->id]))->assertForbidden();
+            $this->actingAs($outsider)->get(route('documents.download', ['id' => $doc->id]))->assertForbidden();
+        }
+
+        // Nem uma atribuição (document_user) abre o CC a quem não vê o processo.
+        $assigned = $this->userWithRole('AdministrativeCoordinator');
+        $doc->assignedUsers()->attach($assigned->id);
+        $this->actingAs($assigned)->get(route('documents.view', ['id' => $doc->id]))->assertForbidden();
+        $this->actingAs($assigned)->get(route('documents.download', ['id' => $doc->id]))->assertForbidden();
+    }
+
+    public function test_the_admin_document_list_does_not_show_client_documents(): void
+    {
+        $doc = $this->uploadedCc();
+        $library = Document::create(['name' => 'manual-interno.pdf', 'path' => 'documents/manual.pdf', 'size' => 1, 'url' => '', 'is_public' => false]);
+        // Outro documento do processo (não de interveniente) continua a aparecer: a exclusão é por tipo.
+        $marketing = Document::create(['name' => 'flyer.pdf', 'path' => 'x/flyer.pdf', 'size' => 1, 'url' => '', 'is_public' => false,
+            'document_type' => RealEstateProcess::MARKETING_DOCUMENT_TYPE, 'real_estate_process_id' => $this->process->id]);
+
+        $this->actingAs($this->userWithRole('AdministrativeCoordinator'))->get(route('documents.manage'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $p) => $p
+                ->where('documents', fn ($docs) => collect($docs)->pluck('id')->contains($library->id)
+                    && collect($docs)->pluck('id')->contains($marketing->id)
+                    && ! collect($docs)->pluck('id')->contains($doc->id)
+                    && ! collect($docs)->pluck('name')->contains('cc-joana-martins.pdf')));
+    }
+
+    public function test_the_admin_routes_cannot_assign_replace_edit_or_delete_a_client_document(): void
+    {
+        $doc = $this->uploadedCc();
+        $admin = $this->userWithRole('AdministrativeCoordinator');
+        $reader = $this->userWithRole('Consultant');
+        $before = Storage::disk(DocumentStorageService::DISK)->get($doc->path);
+
+        $this->actingAs($admin)->post(route('documents.assign', ['id' => $doc->id]), ['user_ids' => [$reader->id]])->assertNotFound();
+        $this->assertSame(0, $doc->assignedUsers()->count());
+
+        $this->actingAs($admin)->patch(route('documents.update', ['id' => $doc->id]), ['file' => UploadedFile::fake()->createWithContent('novo.pdf', '%PDF-1.4 em claro')])
+            ->assertNotFound();
+        $fresh = $doc->fresh();
+        $this->assertSame($doc->path, $fresh->path);
+        $this->assertTrue((bool) $fresh->encrypted);
+        $this->assertSame($before, Storage::disk(DocumentStorageService::DISK)->get($doc->path), 'os bytes cifrados ficaram');
+
+        $this->actingAs($admin)->get(route('documents.edit', ['id' => $doc->id]))->assertNotFound();
+        $this->actingAs($admin)->delete(route('documents.destroy', ['id' => $doc->id]))->assertNotFound();
+        $this->assertDatabaseHas('documents', ['id' => $doc->id]);
+    }
 }
