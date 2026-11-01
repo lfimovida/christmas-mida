@@ -56,6 +56,7 @@ class EmailNotificationType extends Model
         'funding_cancelled_client',
         'funding_approved_client',
         'funding_deeded_client',
+        'funding_deed_scheduled_client', // LF-1112
         // Apólices — o cliente da apólice
         'policy_created_client',
         // Público — quem preencheu o formulário

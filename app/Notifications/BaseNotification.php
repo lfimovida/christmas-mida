@@ -49,6 +49,7 @@ abstract class BaseNotification extends Notification implements ShouldQueue
         'funding_approved_client',
         'funding_cancelled_client',
         'funding_deeded_client',
+        'funding_deed_scheduled_client', // LF-1112
     ];
 
     protected $data;

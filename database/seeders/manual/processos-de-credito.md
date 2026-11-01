@@ -221,6 +221,9 @@ Depois da escritura, a Direção Financeira regista o financiamento em `/finance
 | Situação | Para quem | Assunto |
 |---|---|---|
 | Qualquer gravação de etapa | Gestão de Crédito, quem criou e superior | *Estado do Financiamento: {nova etapa}* |
+| Escrituras Agendada (desligado por omissão — liga-se em Definições de Email) | Cliente | *Escritura agendada — os contactos do teu gestor no banco* (nome, telefone e email do gestor do banco escolhido) |
+| Escrituras Agendada | Consultor do processo | *Escritura agendada — contactos do gestor do banco — Processo {nº}* |
+| Escrituras Agendada sem gestor registado | Ninguém: quem mudou a etapa vê o aviso e fica uma linha no histórico | — preenche os Dados do Gestor Responsável (Bancos Mutuantes) |
 | Escriturado | Gestão de Crédito, quem criou e superior | *Processo de financiamento escriturado — {nº}* |
 | Escriturado | Cliente | *O teu financiamento foi escriturado* (agradecimento e pedido de avaliação) |
 | Cancelado / Descontinuado | Gestão de Crédito, quem criou e superior | *Processo de financiamento cancelado — {nº}* / *… descontinuado — {nº}* |

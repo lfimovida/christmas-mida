@@ -625,6 +625,36 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email',
                 ],
             ],
+            // LF-1112 — escritura agendada: contactos do gestor do banco ao
+            // cliente e ao consultor (também por migração, 2026_11_01_120000).
+            [
+                'key' => 'funding_deed_scheduled_client',
+                'name' => 'Escritura Agendada — contactos do gestor do banco (Cliente)',
+                'description' => 'Quando o processo passa a «Escrituras Agendada»: email ao cliente com o nome, telefone e email do gestor do banco escolhido. Sem gestor registado no processo, nada sai e a Gestora de Crédito é avisada.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false, // LF-1112: liga-se depois de a L&F aprovar o texto
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'funding_deed_scheduled_consultant',
+                'name' => 'Escritura Agendada — contactos do gestor do banco (Consultor)',
+                'description' => 'Quando o processo passa a «Escrituras Agendada»: o mesmo email com os contactos do gestor do banco, ao consultor do processo.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false, // LF-1112: liga-se depois de a L&F aprovar o texto
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
             [
                 'key' => 'funding_deeded_client',
                 'name' => 'Financiamento Escriturado (Cliente)',
