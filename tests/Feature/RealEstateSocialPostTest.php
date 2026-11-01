@@ -81,6 +81,23 @@ class RealEstateSocialPostTest extends TestCase
         $this->assertSame(RealEstateFlyer::snapshotOf($process->house), $post->source_snapshot);
     }
 
+    public function test_the_prefill_never_carries_the_street_or_the_door_number(): void
+    {
+        // No processo, houses.location é a «Morada» (rua e porta). A publicação
+        // é pública: leva só a localidade e o distrito.
+        $process = $this->openProcess();
+        $process->house->update(['location' => 'Rua das Flores 12, 3.º Esq.', 'city' => 'Vila Real', 'district' => 'Vila Real']);
+
+        $post = $this->createPost($process->fresh());
+
+        $this->assertSame('Vila Real', $post->fields['location_label']);
+        foreach (array_merge(array_values($post->fields), [$post->caption]) as $text) {
+            $this->assertStringNotContainsString('Rua das Flores', (string) $text);
+            $this->assertStringNotContainsString('12', (string) $text);
+        }
+        $this->assertStringContainsString('Vila Real', $post->caption);
+    }
+
     public function test_a_rent_post_says_arrenda_se_and_a_property_without_price_never_says_zero(): void
     {
         $process = $this->openProcess();
@@ -230,6 +247,14 @@ class RealEstateSocialPostTest extends TestCase
         $this->actingAs($other->assignee)
             ->delete(route('real-estate.process.delete-social-post', ['id' => $other->id, 'postId' => $post->id]))
             ->assertNotFound();
+        $this->actingAs($other->assignee)
+            ->patch(route('real-estate.process.update-social-post', ['id' => $other->id, 'postId' => $post->id]), ['format' => 'story', 'caption' => 'sequestrada'])
+            ->assertNotFound();
+        $post->refresh();
+        $this->assertSame('square', $post->format);
+        $this->assertNotSame('sequestrada', $post->caption);
+        $this->assertSame($process->assignee->id, $post->created_by);
+        $this->assertNull($post->updated_by);
         $this->assertDatabaseHas('real_estate_social_posts', ['id' => $post->id, 'caption' => $post->caption]);
 
         $this->actingAs($process->assignee)

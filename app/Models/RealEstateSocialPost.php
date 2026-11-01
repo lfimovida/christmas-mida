@@ -114,6 +114,7 @@ class RealEstateSocialPost extends Model
         foreach (self::FIELD_MAX as $key => $max) {
             $fields[$key] = mb_substr((string) ($flyer[$key] ?? ''), 0, $max);
         }
+        $fields['location_label'] = mb_substr(self::publicLocality($house), 0, self::FIELD_MAX['location_label']);
         $fields['cta'] = mb_substr('Marque a sua visita com a L&F Imovida.', 0, self::FIELD_MAX['cta']);
 
         return $fields;
@@ -134,7 +135,7 @@ class RealEstateSocialPost extends Model
         if (mb_strlen($body) > self::CAPTION_BODY_MAX) {
             $body = rtrim(mb_substr($body, 0, self::CAPTION_BODY_MAX - 1)) . '…';
         }
-        $location = trim(implode(', ', array_filter([$house?->location, $house?->city])));
+        $location = self::publicLocality($house);
         $facts = array_filter([
             ($price = RealEstateFlyer::formatPrice($house?->price)) ? ($isRent ? 'Renda: ' : 'Preço: ') . $price : null,
             $house?->property_type ?: null,
@@ -154,6 +155,25 @@ class RealEstateSocialPost extends Model
         ], fn ($b) => $b !== null && $b !== '');
 
         return mb_substr(implode("\n\n", $blocks), 0, self::CAPTION_MAX);
+    }
+
+    /**
+     * A localização que uma publicação pública pode levar: a localidade e o
+     * distrito, nunca `houses.location`. No processo imobiliário esse campo é
+     * a «Morada» (Create.jsx, Detail.jsx): rua e número de porta do
+     * proprietário, que não vão para as redes (LF-100460, revisão do #840).
+     */
+    public static function publicLocality(?House $house): string
+    {
+        $parts = [];
+        foreach ([$house?->city, $house?->district] as $part) {
+            $part = trim((string) $part);
+            if ($part !== '' && ! in_array(mb_strtolower($part), array_map('mb_strtolower', $parts), true)) {
+                $parts[] = $part;
+            }
+        }
+
+        return implode(', ', $parts);
     }
 
     /** @return string[] hashtags a partir dos dados (cidade, tipologia, negócio) */

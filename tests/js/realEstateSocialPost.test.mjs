@@ -44,7 +44,7 @@ function fakeCtx() {
 const FORMATS = { square: [1080, 1080], portrait: [1080, 1350], story: [1080, 1920], landscape: [1200, 630] };
 const fields = {
     kicker: 'Vende-se', headline: 'Moradia T4 com piscina e jardim, a dois passos do centro histórico e da estação',
-    price_label: '240.000 €', location_label: 'Rua Direita, Vila Real', cta: 'Marque a sua visita com a L&F Imovida.',
+    price_label: '240.000 €', location_label: 'Vila Real', cta: 'Marque a sua visita com a L&F Imovida.',
 };
 
 // ------------------------------------------------------------ 1. a imagem
