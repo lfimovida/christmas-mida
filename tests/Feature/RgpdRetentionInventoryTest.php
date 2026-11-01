@@ -422,6 +422,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposals.bank_selected_confirmed_ip' => 'expurgada (anonymiseProcessFreeText): o IP do titular ao escolher o banco',
         'proposals.number' => 'mantida: o número do processo',
         'proposals.stage' => 'mantida: a etapa (fica em Recusado RGPD)',
+        'proposals.client_notification_channel' => 'mantida: o canal escolhido pela GC (email / email_whatsapp, LF-1164), um valor fixo sem dados da pessoa',
         'proposals.docs_stage_before_invalidation' => 'mantida: nome da etapa memorizada ao invalidar um documento validado (LF-1097), sem dados da pessoa',
         'proposals.selected_bank_name' => 'mantida: que banco foi escolhido (o nome de uma oferta a mais fica reduzido ao banco — purgeFines, LF-100380)',
         'proposals.bank_choice_scenario_fingerprint' => 'expurgada (anonymiseProcessFreeText, LF-100522): num cenário sem tipo era o nome livre do separador, que pode ser o do cliente',
