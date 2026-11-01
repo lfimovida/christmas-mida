@@ -614,6 +614,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'post_training_question_sets'         => self::ACADEMIA,
         'post_training_questions'             => self::ACADEMIA,
         'bank_contacts'                       => 'horário do balcão do banco',
+        // LF-1102 — o contacto habitual de uma gestora para um banco: o gestor
+        // DO BANCO (profissional), por colaboradora; sem titular nem processo.
+        'user_bank_contacts'                  => 'contacto profissional do gestor do banco, por colaboradora; nenhum dado de titular',
         'commission_setting_audits'           => self::CONFIG,
         'commission_settings'                 => self::CONFIG,
         'credit_simulator_setting_audits'     => self::CONFIG,

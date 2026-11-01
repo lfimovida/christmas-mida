@@ -229,7 +229,7 @@ function MyBankContact({ bank }) {
                 </div>
             </div>
             <label className="flex items-center gap-2 text-sm font-bold text-neutral-900 mb-3">
-                <input type="checkbox" checked={data.ownHorario} onChange={(e) => setData("ownHorario", e.target.checked)} className="rounded border-neutral-300 text-accent focus:ring-accent" />
+                <input type="checkbox" checked={data.ownHorario} onChange={(e) => setData("ownHorario", e.target.checked)} className="h-4 w-4 rounded-none border-neutral-400 text-accent-ink focus:ring-accent" />
                 Horário de atendimento próprio
             </label>
             <div className="mb-6">
