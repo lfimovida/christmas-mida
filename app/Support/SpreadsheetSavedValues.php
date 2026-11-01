@@ -99,6 +99,86 @@ final class SpreadsheetSavedValues
         return $cached !== null && ! (is_string($cached) && str_starts_with($cached, '='));
     }
 
+    /** A range larger than this is not expanded (a whole-column SUM, say). */
+    private const MAX_INPUT_CELLS = 20000;
+
+    /**
+     * Refuse the <v>0</v> placeholder a book written without pre-calculation
+     * carries: a formula whose saved result is 0 while one of the same-sheet
+     * cells it reads is a non-zero number. Excel itself never saves that for
+     * the sums and totals these imports read, so it means "not calculated",
+     * not "zero".
+     *
+     * Only plain same-sheet references (B2, B2:B9, $B$2) are followed; a
+     * formula that legitimately nets to 0 over non-zero inputs (=B2-B2) would
+     * be refused too, which for an opening balance is the safe side.
+     *
+     * @throws UnsavedFormulaException naming the formula cell
+     */
+    public static function assertNoZeroPlaceholders(Worksheet $sheet): void
+    {
+        foreach ($sheet->getCoordinates() as $coordinate) {
+            $cell = $sheet->getCell($coordinate);
+            if (! $cell->isFormula() || ! self::hasSavedResult($cell)) {
+                continue;
+            }
+            $saved = $cell->getOldCalculatedValue();
+            if (! is_numeric($saved) || (float) $saved != 0.0) {
+                continue;
+            }
+
+            foreach (self::inputCells((string) $cell->getValue()) as $input) {
+                if ($input === $coordinate || ! $sheet->cellExists($input)) {
+                    continue;
+                }
+                $value = self::value($sheet->getCell($input), strict: true);
+                if (is_numeric($value) && (float) $value != 0.0) {
+                    throw UnsavedFormulaException::forCell(
+                        $sheet->getTitle(),
+                        $coordinate,
+                        "a fórmula tem 0 gravado mas lê {$input} = {$value} — o ficheiro foi gravado sem recalcular as fórmulas",
+                    );
+                }
+            }
+        }
+    }
+
+    /**
+     * Same-sheet cells a formula references, ranges expanded.
+     *
+     * @return string[]
+     */
+    private static function inputCells(string $formula): array
+    {
+        // Drop string literals so "A1" inside quotes is not read as a reference.
+        $formula = preg_replace('/"(?:[^"]|"")*"/', '""', $formula);
+
+        preg_match_all(
+            '/(?<![A-Za-z0-9_.!$:])\$?([A-Z]{1,3})\$?(\d+)(?::\$?([A-Z]{1,3})\$?(\d+))?(?![A-Za-z0-9_(!])/',
+            $formula,
+            $matches,
+            PREG_SET_ORDER,
+        );
+
+        $cells = [];
+        foreach ($matches as $m) {
+            $from = $m[1] . $m[2];
+            if (empty($m[3])) {
+                $cells[] = $from;
+                continue;
+            }
+            $to = $m[3] . $m[4];
+            $rows = abs((int) $m[4] - (int) $m[2]) + 1;
+            $cols = abs(Coordinate::columnIndexFromString($m[3]) - Coordinate::columnIndexFromString($m[1])) + 1;
+            if ($rows * $cols > self::MAX_INPUT_CELLS) {
+                continue;
+            }
+            array_push($cells, ...Coordinate::extractAllCellReferencesInRange("{$from}:{$to}"));
+        }
+
+        return array_values(array_unique($cells));
+    }
+
     /**
      * Every formula cell of the sheet must carry a saved result.
      *

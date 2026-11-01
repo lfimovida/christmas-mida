@@ -199,6 +199,59 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
         $this->assertSame(0, CancellationDebtBalance::where('user_id', $user->id)->count(), 'nada gravado');
     }
 
+    /**
+     * A book written without pre-calculation carries <v>0</v> as each
+     * formula's "result". Read as data, Total 30 → 0 and SUBTOTAL 40 → 0: the
+     * dívida would drop from 35 to 5 and the retention fund from 40 to 0,
+     * replacing the entries already there. A formula saved as 0 over non-zero
+     * inputs is refused, the whole file, before any write.
+     */
+    public function test_the_cancellation_debt_import_refuses_zero_placeholders_and_keeps_what_was_there(): void
+    {
+        // What a previous, good import left.
+        $this->assertSame([35.0, 40.0], $this->runDebtImport('plain'), 'pré-condição');
+        $user = $this->debtUser();
+        $before = CancellationDebtBalance::where('user_id', $user->id)->orderBy('id')->get(['id', 'amount', 'balance_after'])->toArray();
+
+        $this->artisan('import:cancellation-debt-excel', [
+            'atraso' => $this->atraso('placeholder'),
+            'saldos' => $this->saldos('plain'),
+            '--force' => true,
+        ])
+            ->expectsOutputToContain('Folha «Atraso 2026», célula D2')
+            ->assertFailed();
+
+        $this->artisan('import:cancellation-debt-excel', [
+            'atraso' => $this->atraso('plain'),
+            'saldos' => $this->saldos('placeholder'),
+            '--force' => true,
+        ])
+            ->expectsOutputToContain('célula B3')
+            ->assertFailed();
+
+        $this->assertSame($before, CancellationDebtBalance::where('user_id', $user->id)->orderBy('id')->get(['id', 'amount', 'balance_after'])->toArray(), 'a dívida ficou como estava');
+        $this->assertSame(40.0, (float) $user->fresh()->opening_retention_fund, 'o fundo de retenção ficou como estava');
+    }
+
+    public function test_a_formula_genuinely_worth_zero_is_still_accepted(): void
+    {
+        // =B2-B2 saved as 0 by Excel over a non-zero input would look the
+        // same — but a SUBTOTAL over zeros is a real 0 and must pass.
+        $path = $this->workbook(function ($sheet) {
+            $sheet->fromArray([['Mediadores:', 'Mediador Inventado 105', 'Totais:']], null, 'A1');
+            $sheet->fromArray([['Jan', 0, null]], null, 'A2');
+            $sheet->setCellValue('A3', 'Totais:');
+            $sheet->setCellValue('B3', '=SUBTOTAL(9,B2:B2)');
+        }, 'cached');
+        $this->debtUser();
+
+        $this->artisan('import:cancellation-debt-excel', [
+            'atraso' => $this->atraso('plain'),
+            'saldos' => $path,
+            '--force' => true,
+        ])->assertSuccessful();
+    }
+
     // ---- import:carteira ---------------------------------------------------
 
     private const CARTEIRA_SHEET = 'Carteira do Agente 900';

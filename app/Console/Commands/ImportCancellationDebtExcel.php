@@ -243,6 +243,10 @@ class ImportCancellationDebtExcel extends Command
     {
         $spreadsheet = IOFactory::load($path);
         $sheet = $spreadsheet->getActiveSheet();
+        // LF-1140: a Total/SUBTOTAL saved as 0 over non-zero inputs is the
+        // placeholder of a book written without recalculation — refuse it
+        // (the caller stores nothing) instead of wiping a balance to 0.
+        SpreadsheetSavedValues::assertNoZeroPlaceholders($sheet);
         // SUBTOTAL rows read as the number the workbook saved (LF-1140: the
         // formula is never run here); no currency formatting.
         $rows = SpreadsheetSavedValues::toArray($sheet, cellRef: true, strict: true);
@@ -307,6 +311,10 @@ class ImportCancellationDebtExcel extends Command
     {
         $spreadsheet = IOFactory::load($path);
         $sheet = $spreadsheet->getActiveSheet();
+        // LF-1140: a Total/SUBTOTAL saved as 0 over non-zero inputs is the
+        // placeholder of a book written without recalculation — refuse it
+        // (the caller stores nothing) instead of wiping a balance to 0.
+        SpreadsheetSavedValues::assertNoZeroPlaceholders($sheet);
         $rows = SpreadsheetSavedValues::toArray($sheet, cellRef: true, strict: true);
 
         // Find header row(s) by looking for "Dezembro" in column B
