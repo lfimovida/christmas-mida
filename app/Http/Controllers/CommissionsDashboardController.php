@@ -7,7 +7,8 @@ use App\Models\CommissionFunding;
 use App\Models\CommissionStatus;
 use App\Models\GeneralSetting;
 use App\Models\User;
-use App\Support\RegionalCoordinators;
+use App\Support\ProductionScope;
+use App\Support\ProductionStructure;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -26,17 +27,23 @@ use Inertia\Inertia;
  * é a linha do processo no extrato (`commission_fundings.commission`, bruto):
  * um processo está pago na parte em que o extrato que o leva está pago.
  *
- * QUEM VÊ: o CEO e a Direção Financeira, tudo; os coordenadores (Coordenador,
- * Nacional, Norte, Sul), só a sua estrutura (eles próprios e quem está abaixo,
- * RegionalCoordinators::teamViewScope) e só os meses publicados — o mesmo
- * filtro que as comissões da equipa já aplicam a quem não é CEO/DF. O consultor
- * não entra (o `role:` da rota).
+ * QUEM VÊ: o CEO e a Direção Financeira, tudo. Os coordenadores (Coordenador,
+ * Norte, Sul), a sua estrutura: eles próprios e quem está abaixo na
+ * ProductionStructure (a linha ativa de `supervisions` primeiro, senão
+ * `users.supervisor_id`) — a árvore das carteiras, do Ranking e do rappel.
+ * O Coordenador Nacional (primeiro papel), a rede de produção inteira sem o
+ * CEO, como no painel de carteiras e na vista de comissões da hierarquia
+ * (LF-1399). Quem não é CEO/DF vê só os meses publicados — o mesmo filtro que
+ * as comissões da equipa já aplicam. O consultor não entra (o `role:` da rota).
  */
 class CommissionsDashboardController extends Controller
 {
     public const ROLES = ['CEO', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'];
 
     public const GLOBAL_ROLES = ['CEO', 'FinancialDirector'];
+
+    /** Lê a rede de produção inteira (sem o CEO) quando é o PRIMEIRO papel — como walletScopeIds. */
+    public const NETWORK_ROLES = ['NationalCoordinator'];
 
     public static function canOpen(?User $user): bool
     {
@@ -54,10 +61,48 @@ class CommissionsDashboardController extends Controller
             return null;
         }
 
-        return array_values(array_unique(array_map(
-            'intval',
-            RegionalCoordinators::teamViewScope($user)->pluck('id')->push($user->id)->all()
-        )));
+        // Revisão do #831: a árvore só por `supervisor_id` (getAllSubordinates)
+        // deixava um consultor mudado de equipa por `supervisions` à vista do
+        // coordenador antigo e escondido do novo. A ProductionStructure é a
+        // mesma árvore que as carteiras, o Ranking e o rappel leem.
+        $structure = ProductionStructure::forRequest();
+        $self = (int) $user->id;
+
+        $ids = $structure->descendantIds($self);
+        if (in_array(str_replace(' ', '', (string) $user->getRoleNames()->first()), self::NETWORK_ROLES, true)) {
+            // whereHas e não User::role(): este lança RoleDoesNotExist numa base
+            // onde um dos papéis ainda não foi criado.
+            $network = User::whereHas('roles', fn ($q) => $q->whereIn('name', DashboardController::NETWORK_MARKER_ROLES))
+                ->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $ids = array_merge($ids, $network);
+        }
+
+        // Nunca o CEO (ProductionScope, LF-100341) nem um superior: um ciclo
+        // (dados à mão ou importados, LF-100119) pendura o superior debaixo do
+        // observador e traria-o com os extratos dele.
+        $ids = array_diff(
+            array_map('intval', $ids),
+            ProductionScope::excludedOwnerIds(),
+            self::ancestorIds($structure, $self)
+        );
+        $ids[] = $self;
+
+        return array_values(array_unique($ids));
+    }
+
+    /** A cadeia de superiores pelo pai efetivo, com guarda de ciclo. */
+    private static function ancestorIds(ProductionStructure $structure, int $viewerId): array
+    {
+        $seen = [$viewerId => true];
+        $ancestors = [];
+        $next = $structure->parentOf($viewerId);
+        while ($next !== null && ! isset($seen[$next])) {
+            $seen[$next] = true;
+            $ancestors[] = $next;
+            $next = $structure->parentOf($next);
+        }
+
+        return $ancestors;
     }
 
     public function index(Request $request)

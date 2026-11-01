@@ -7,6 +7,7 @@ use App\Models\CommissionAdjustment;
 use App\Models\CommissionFunding;
 use App\Models\CommissionStatus;
 use App\Models\GeneralSetting;
+use App\Models\Supervision;
 use App\Models\User;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -184,15 +185,49 @@ class CommissionsDashboardTest extends TestCase
             ->assertInertia(fn (AssertableInertia $p) => $p->has('months', 0)->has('processes', 0));
     }
 
-    public function test_regional_and_national_coordinators_enter_scoped(): void
+    public function test_regional_coordinators_enter_scoped(): void
     {
-        foreach (['NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'] as $role) {
+        foreach (['NorthCoordinator', 'SouthCoordinator'] as $role) {
             $boss = $this->user($role);
             $this->statement($this->user('Consultant'), 2026, 9, true, 999);
             GeneralSetting::publishCommissionMonth(2026, 9);
 
             $this->page($boss)->assertOk()->assertInertia(fn (AssertableInertia $p) => $p->where('totals.paid', 0));
         }
+    }
+
+    /**
+     * Revisão do #831: a estrutura é a ProductionStructure, com a linha ativa
+     * de `supervisions` antes do `supervisor_id`. Um consultor mudado de
+     * coordenador por `supervisions` aparece ao novo e desaparece do antigo.
+     */
+    public function test_the_structure_follows_the_active_supervision_before_the_supervisor_fk(): void
+    {
+        $old = $this->user('Coordinator');
+        $new = $this->user('Coordinator');
+        $moved = $this->user('Consultant', $old);
+        Supervision::create(['user_id' => $moved->id, 'supervisor_id' => $new->id, 'start_date' => '2025-01-01']);
+        $this->statement($moved, 2026, 9, true, 321);
+        GeneralSetting::publishCommissionMonth(2026, 9);
+
+        $this->page($new)->assertOk()->assertInertia(fn (AssertableInertia $p) => $p->where('totals.paid', 321));
+        $this->page($old)->assertOk()->assertInertia(fn (AssertableInertia $p) => $p->where('totals.paid', 0));
+    }
+
+    /**
+     * Decisão (card LF-1492): o Coordenador Nacional vê a rede de produção
+     * inteira sem o CEO, como no painel de carteiras e na vista da hierarquia.
+     */
+    public function test_the_national_coordinator_sees_the_whole_network_but_not_the_ceo(): void
+    {
+        $nc = $this->user('NationalCoordinator');
+        $this->statement($this->user('Consultant'), 2026, 9, true, 100);
+        $this->statement($this->user('TeamDirector'), 2026, 9, true, 20);
+        $this->statement($this->user('CEO'), 2026, 9, true, 5000);
+        $this->statement($this->user('FinancialDirector'), 2026, 9, true, 7000);
+        GeneralSetting::publishCommissionMonth(2026, 9);
+
+        $this->page($nc)->assertOk()->assertInertia(fn (AssertableInertia $p) => $p->where('totals.paid', 120));
     }
 
     public function test_role_and_person_filters_and_a_bogus_role_does_not_break_the_page(): void
