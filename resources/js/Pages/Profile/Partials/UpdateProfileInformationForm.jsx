@@ -141,6 +141,11 @@ export default function UpdateProfileInformation({ mustVerifyEmail, status, pend
                         Não foi possível enviar o email de confirmação, por isso o email da conta não foi alterado. Tente novamente mais tarde.
                     </div>
                 )}
+                {status === 'verification-link-throttled' && (
+                    <div className="mt-2 font-medium text-sm text-red-600">
+                        Já enviámos vários emails de confirmação na última hora. Aguarde um pouco antes de tentar de novo; nada foi alterado.
+                    </div>
+                )}
                 {status === 'email-changed' && (
                     <div className="mt-2 font-medium text-sm text-green-600">
                         Email confirmado: a conta passou a usar o endereço novo.

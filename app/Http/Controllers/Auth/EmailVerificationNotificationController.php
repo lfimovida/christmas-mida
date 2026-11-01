@@ -20,6 +20,10 @@ class EmailVerificationNotificationController extends Controller
 
         // LF-100154 — devolve false quando as Definições de Email o têm
         // desligado ou o envio falhou: o ecrã não pode dizer «enviado».
+        if ($request->user()->verificationEmailsExhausted()) {
+            return back()->with('status', 'verification-link-throttled');
+        }
+
         $sent = $request->user()->sendEmailVerificationNotification();
 
         return back()->with('status', $sent ? 'verification-link-sent' : 'verification-link-failed');

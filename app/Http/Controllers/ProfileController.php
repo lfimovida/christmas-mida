@@ -63,6 +63,12 @@ class ProfileController extends Controller
         // verificação não pode ser exigida).
         $user = $request->user();
         if ($user->isDirty('email') && \App\Notifications\EmailVerificationNotification::canSend()) {
+            // Limite por pessoa (User::VERIFICATION_EMAILS_PER_HOUR): nada
+            // muda, nem o resto do formulário, para o ecrã não mentir.
+            if ($user->verificationEmailsExhausted()) {
+                return Redirect::route('profile.edit')->with('status', 'verification-link-throttled');
+            }
+
             $newEmail = $user->email;
             $user->email = $user->getOriginal('email');
             $user->pending_email = $newEmail;
@@ -75,6 +81,12 @@ class ProfileController extends Controller
             }
 
             return Redirect::route('profile.edit')->with('status', 'pending-email-sent');
+        }
+
+        // Um email mudado directamente (tipo desligado) anula um pedido
+        // anterior: o link antigo não pode depois levar a conta para lá.
+        if ($user->isDirty('email')) {
+            $user->pending_email = null;
         }
 
         $user->save();

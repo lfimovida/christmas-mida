@@ -395,7 +395,7 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::get('/perfil', [ProfileController::class, 'edit'])->name('profile.edit');
-    Route::patch('/perfil', [ProfileController::class, 'update'])->name('profile.update');
+    Route::patch('/perfil', [ProfileController::class, 'update'])->middleware('throttle:profile-update')->name('profile.update');
     Route::delete('/perfil', [ProfileController::class, 'destroy'])->name('profile.destroy');
 
     // LF-1493 — cartão de visita: ver (o próprio e a gestão que abre a ficha) e

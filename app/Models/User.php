@@ -611,6 +611,12 @@ class User extends Authenticatable implements MustVerifyEmail
             return false;
         }
 
+        if ($this->verificationEmailsExhausted()) {
+            Log::notice('LF-100154: limite de emails de verificação por hora atingido; não enviado.', ['user_id' => $this->getKey()]);
+
+            return false;
+        }
+
         $address = $this->getEmailForVerification();
         $url = URL::temporarySignedRoute(
             'verification.verify',
@@ -620,8 +626,11 @@ class User extends Authenticatable implements MustVerifyEmail
 
         try {
             \Illuminate\Support\Facades\Notification::route('mail', $address)
+                // Sem o nome da conta: o endereço ainda não é de ninguém
+                // confirmado e o nome é texto que a própria pessoa escreve
+                // (até no mesmo pedido). Nada escrito pelo utilizador vai para
+                // um endereço por confirmar.
                 ->notifyNow(new EmailVerificationNotification([
-                    'user_name' => $this->name,
                     'verification_url' => $url,
                     'expires_minutes' => (int) config('auth.verification.expire', 60),
                 ]));
@@ -631,7 +640,29 @@ class User extends Authenticatable implements MustVerifyEmail
             return false;
         }
 
+        \Illuminate\Support\Facades\RateLimiter::hit(self::verificationRateKey($this->getKey()), 3600);
+
         return true;
+    }
+
+    /**
+     * LF-100154 — cada email de verificação vai para um endereço que ninguém
+     * confirmou, a partir do IP que todas as apps do servidor partilham: no
+     * máximo 3 por pessoa e por hora (perfil e reenvio contam juntos).
+     */
+    public const VERIFICATION_EMAILS_PER_HOUR = 3;
+
+    public static function verificationRateKey(int|string|null $userId): string
+    {
+        return 'email-verification-sent:' . $userId;
+    }
+
+    public function verificationEmailsExhausted(): bool
+    {
+        return \Illuminate\Support\Facades\RateLimiter::tooManyAttempts(
+            self::verificationRateKey($this->getKey()),
+            self::VERIFICATION_EMAILS_PER_HOUR
+        );
     }
 
     public function entryResponsible()

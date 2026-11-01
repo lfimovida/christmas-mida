@@ -21,7 +21,9 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
-                        <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['user_name']) ? ', ' . $data['user_name'] : '' }}!</p>
+                        {{-- Sem o nome da conta, de propósito: este endereço ainda não foi
+                             confirmado e nenhum texto escrito pelo utilizador lhe é enviado. --}}
+                        <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá!</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
                             Para confirmar que este endereço de email é seu, clique no botão abaixo.
                             Até lá, a sua conta continua a usar o endereço anterior.

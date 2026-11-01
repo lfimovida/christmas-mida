@@ -436,4 +436,75 @@ class EmailVerificationEnforcementTest extends TestCase
         $this->actingAs($director)->get(route('staff.edit', $stuck->id))
             ->assertInertia(fn ($page) => $page->where('emailVerification', null));
     }
+
+    // ── Revisão 2: o perfil não é um remetente de emails ───────────────
+
+    public function test_verification_emails_are_capped_per_user_per_hour(): void
+    {
+        $user = User::factory()->create(['email' => 'limite-lf100154@invalid.example', 'name' => 'Nome Guardado']);
+
+        foreach ([1, 2, 3] as $i) {
+            $this->changeOwnEmail($user->fresh(), "destino{$i}-lf100154@invalid.example")
+                ->assertSessionHas('status', 'pending-email-sent');
+        }
+
+        $this->actingAs($user->fresh())->patch(route('profile.update'), [
+            'name' => 'Outro Nome',
+            'email' => 'destino4-lf100154@invalid.example',
+        ])->assertSessionHas('status', 'verification-link-throttled');
+
+        // O reenvio conta no mesmo limite.
+        $this->actingAs($user->fresh())->post(route('verification.send'))
+            ->assertSessionHas('status', 'verification-link-throttled');
+
+        Notification::assertSentOnDemandTimes(EmailVerificationNotification::class, 3);
+        $user->refresh();
+        $this->assertSame('destino3-lf100154@invalid.example', $user->pending_email);
+        $this->assertSame('Nome Guardado', $user->name, 'o pedido recusado não grava nada');
+    }
+
+    public function test_profile_update_route_is_throttled(): void
+    {
+        $this->assertContains(
+            'throttle:profile-update',
+            \Illuminate\Support\Facades\Route::getRoutes()->getByName('profile.update')->gatherMiddleware()
+        );
+    }
+
+    public function test_the_verification_email_carries_no_text_written_by_the_user(): void
+    {
+        $user = User::factory()->create(['email' => 'phish-antes-lf100154@invalid.example', 'name' => 'Nome Guardado']);
+        $injected = 'A sua conta LF foi suspensa. Ligue 912345678';
+
+        $this->actingAs($user)->patch(route('profile.update'), [
+            'name' => $injected,
+            'email' => 'phish-depois-lf100154@invalid.example',
+        ])->assertSessionHas('status', 'pending-email-sent');
+
+        Notification::assertSentOnDemand(EmailVerificationNotification::class, function ($notification, $channels, $notifiable) use ($injected) {
+            $html = (string) $notification->toMail($notifiable)->render();
+
+            return str_contains($html, 'Confirmar email')
+                && ! str_contains($html, $injected)
+                && ! str_contains($html, 'Nome Guardado');
+        });
+    }
+
+    public function test_a_direct_change_with_the_key_off_cancels_an_older_pending_email(): void
+    {
+        $user = User::factory()->create(['email' => 'conta-low-lf100154@invalid.example']);
+        $user->forceFill(['pending_email' => 'antigo-pedido-lf100154@invalid.example'])->save();
+        $staleLink = URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), [
+            'id' => $user->id, 'hash' => sha1('antigo-pedido-lf100154@invalid.example'),
+        ]);
+
+        $this->turnGateOff();
+        $this->changeOwnEmail($user, 'directo-lf100154@invalid.example')->assertRedirect(route('profile.edit'));
+        $this->assertNull($user->fresh()->pending_email);
+
+        // O tipo volta a ser ligado e o link antigo é aberto: não leva a conta para lá.
+        $this->setting()->update(['is_enabled' => true]);
+        $this->actingAs($user->fresh())->get($staleLink)->assertForbidden();
+        $this->assertSame('directo-lf100154@invalid.example', $user->fresh()->email);
+    }
 }
