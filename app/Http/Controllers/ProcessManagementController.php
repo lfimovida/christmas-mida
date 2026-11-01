@@ -14502,8 +14502,10 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['extra_requests' => 'Escreve o título do documento a pedir.']);
         }
 
-        $result = DB::transaction(function () use ($proposal, $titles, $validated) {
-            $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+        // Debaixo do bloqueio do processo (a retirada do RGPD e a aprovação
+        // relidas aí); o email sai depois, fora da transação.
+        $result = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $titles) {
+            $locked = Proposal::whereKey($proposal->id)->first();
             if ($refusal = \App\Services\FundingExtraDocumentRequestService::manageRefusal($locked)) {
                 return ['error' => $refusal];
             }
@@ -14512,15 +14514,15 @@ class ProcessManagementController extends Controller
                 return ['error' => 'Um processo tem no máximo ' . \App\Services\FundingExtraDocumentRequestService::MAX_PER_PROCESS . ' pedidos de outros documentos.'];
             }
 
-            return ['proposal' => $locked];
+            return ['proposal' => $locked] + \App\Services\FundingExtraDocumentRequestService::create($locked, $titles, Auth::user(), false);
         });
         if (isset($result['error'])) {
             return back()->withErrors(['extra_requests' => $result['error']]);
         }
-
-        $outcome = \App\Services\FundingExtraDocumentRequestService::create(
-            $result['proposal'], $titles, Auth::user(), (bool) ($validated['notify'] ?? false)
-        );
+        $outcome = $result;
+        if ((bool) ($validated['notify'] ?? false)) {
+            $outcome['emailed'] = \App\Services\FundingExtraDocumentRequestService::notifyClient($result['proposal'], $result['created'], Auth::user());
+        }
 
         $count = $outcome['created']->count();
         $saved = $count === 1 ? 'Pedido guardado.' : "{$count} pedidos guardados.";
@@ -14552,13 +14554,19 @@ class ProcessManagementController extends Controller
         if ($title === '') {
             return back()->withErrors(['extra_requests' => 'Escreve o título do documento a pedir.']);
         }
-        if ($refusal = \App\Services\FundingExtraDocumentRequestService::manageRefusal($proposal)) {
-            return back()->withErrors(['extra_requests' => $refusal]);
-        }
+        $refusal = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $extra, $title) {
+            $locked = Proposal::whereKey($proposal->id)->first();
+            if ($refusal = \App\Services\FundingExtraDocumentRequestService::manageRefusal($locked)) {
+                return $refusal;
+            }
+            \App\Services\FundingExtraDocumentRequestService::rename($locked, $extra, $title, Auth::user());
 
-        \App\Services\FundingExtraDocumentRequestService::rename($proposal, $extra, $title, Auth::user());
+            return null;
+        });
 
-        return back()->with('success', 'Título alterado.');
+        return $refusal
+            ? back()->withErrors(['extra_requests' => $refusal])
+            : back()->with('success', 'Título alterado.');
     }
 
     /** LF-1101 — remover um pedido «Outros documentos» que ainda não tem ficheiros. */
@@ -14570,8 +14578,8 @@ class ProcessManagementController extends Controller
             abort(403, 'Apenas a gestão de crédito pode pedir documentos ao cliente.');
         }
 
-        $error = DB::transaction(function () use ($proposal, $requestId) {
-            $locked = Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+        $error = $this->writeUnlessRgpdWithdrawn($proposal, function () use ($proposal, $requestId) {
+            $locked = Proposal::whereKey($proposal->id)->first();
             $extra = FundingRequiredDocument::query()->extrasFor($locked->id)->lockForUpdate()->find($requestId);
             if (! $extra) {
                 return 'Pedido não encontrado.';
