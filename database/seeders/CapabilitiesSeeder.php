@@ -135,6 +135,8 @@ class CapabilitiesSeeder extends Seeder
         'propostas.rever' => ['CEO', 'Coordinator', 'NationalCoordinator', 'FinancialDirector', 'AdministrativeCoordinator', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'Consultant', 'Trainee'],
         'propostas.atribuir' => ['CreditManager', 'CEO', 'JuniorDistrictDirector', 'TeamDirector'],
         'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO'],
+        // LF-1132 — o `role:` das rotas whatsapp-unmatched.*
+        'whatsapp.por_associar' => ['CreditManager', 'CreditTeamManager', 'CEO'],
         // = ProcessEmailAccess::DEFAULT_ROLES (o teste confirma), dentro de
         // ProcessEmailAccess::ROLES, mais a flag process_email.enabled. LF-100454:
         // quem vê a caixa é a definição `process_email_access_roles`; run() grava-a

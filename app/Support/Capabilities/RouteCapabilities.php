@@ -114,6 +114,7 @@ final class RouteCapabilities
 
         // ------------------------------------------------- Crédito (processos)
         'bancos-mutuantes.*' => 'bancos.gerir',
+        'whatsapp-unmatched.*' => 'whatsapp.por_associar',
         'process.dev.simulate-reminder-day' => 'processos.debug_lembretes',
         'process.store' => 'processos.criar',
         'process.assignable-users' => 'processos.atribuir',

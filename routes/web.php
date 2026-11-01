@@ -1229,6 +1229,17 @@ Route::middleware('auth')->group(function () {
         Route::delete('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'destroy'])->name('bancos-mutuantes.destroy');
     });
 
+    // LF-1132 — mensagens WhatsApp por associar (whatsapp_unmatched_messages):
+    // gestão de crédito só. O contador do menu lê este `role:` (RouteRoleGate,
+    // via WhatsAppUnmatchedAccess); para onde se associa decide o controlador,
+    // pelo âmbito de processos de quem associa.
+    Route::group(['prefix' => 'whatsapp/por-associar', 'middleware' => ['role:CreditManager|CreditTeamManager|CEO']], function () {
+        Route::get('/', [\App\Http\Controllers\WhatsAppUnmatchedController::class, 'index'])->name('whatsapp-unmatched.index');
+        Route::get('/titulares', [\App\Http\Controllers\WhatsAppUnmatchedController::class, 'search'])->name('whatsapp-unmatched.search');
+        Route::post('/{id}/associar', [\App\Http\Controllers\WhatsAppUnmatchedController::class, 'associate'])->whereNumber('id')->name('whatsapp-unmatched.associate');
+        Route::delete('/{id}', [\App\Http\Controllers\WhatsAppUnmatchedController::class, 'destroy'])->whereNumber('id')->name('whatsapp-unmatched.destroy');
+    });
+
     Route::group(['prefix' => 'analise-performance'], function () {
         // Main unified route for all performance analysis - redirects based on user role
         Route::get('/', [PerformanceAnalysisController::class, 'index'])->name('performance.analysis');
