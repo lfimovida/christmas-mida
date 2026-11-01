@@ -179,7 +179,7 @@ class TeamCommissionsController extends Controller
                 'people' => count($members),
             ],
             'selectedUserId' => $selected,
-            'scopeLabel' => $viewer->hasAnyRole(HierarchyFinanceScope::NETWORK_ROLES)
+            'scopeLabel' => HierarchyFinanceScope::readsNetwork($viewer)
                 ? 'Toda a rede de produção (consultores, diretores de equipa e DDJ).'
                 : 'Toda a gente abaixo de si na estrutura, a qualquer nível.',
         ];

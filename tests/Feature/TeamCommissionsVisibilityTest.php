@@ -8,6 +8,7 @@ use App\Models\CommissionStatus;
 use App\Models\GeneralSetting;
 use App\Models\InsuranceType;
 use App\Models\Policy;
+use App\Models\Supervision;
 use App\Models\PolicyStatus;
 use App\Models\User;
 use App\Services\Mida\MidaNavigation;
@@ -298,6 +299,69 @@ class TeamCommissionsVisibilityTest extends TestCase
         $this->actingAs($this->cn)->get('/api/commissions/'.Commission::where('user_id', $this->ceo->id)->value('id').'/receipt/view')->assertForbidden();
     }
 
+    /**
+     * Revisão do #820 (MED): a árvore é a da ProductionStructure. C-A1 tem
+     * supervisor_id = DE-A, mas uma linha ativa de `supervisions` põe-no
+     * debaixo do DE-B — a regra das carteiras, do Ranking e do rappel. O
+     * dinheiro dele (e do C-A2, que vem com ele) passa para o DE-B e sai do
+     * DE-A, na página, na exportação e na Mida.
+     */
+    public function test_an_active_supervisions_row_beats_supervisor_id(): void
+    {
+        Supervision::create([
+            'user_id' => $this->cA1->id, 'supervisor_id' => $this->deB->id,
+            'start_date' => now()->subMonth()->toDateString(), 'end_date' => null,
+        ]);
+        HierarchyFinanceScope::flush();
+
+        $this->assertSame([], $this->memberIds($this->props($this->actingAs($this->deA)->get(route('commissions.team')))));
+        $this->actingAs($this->deA)->get(route('commissions.team', ['user_id' => $this->cA1->id]))->assertNotFound();
+        $csv = $this->actingAs($this->deA)->get(route('commissions.team.export'))->assertOk()->streamedContent();
+        $this->assertStringNotContainsString('Consultora Alfa Um', $csv);
+
+        $this->assertSame(
+            $this->ids($this->cB1, $this->cA1, $this->cA2),
+            $this->memberIds($this->props($this->actingAs($this->deB)->get(route('commissions.team'))))
+        );
+        $this->assertContains($this->cA1->id, $this->memberIds($this->props($this->actingAs($this->ddjB)->get(route('commissions.team')))));
+        $this->assertNotContains($this->cA1->id, $this->memberIds($this->props($this->actingAs($this->ddjA)->get(route('commissions.team')))));
+
+        HierarchyFinanceScope::flush();
+        $tools = app(MidaToolRegistry::class);
+        $this->assertFalse($tools->execute('list_commission_months', ['user_id' => $this->cA1->id], $this->deA)['ok']);
+        HierarchyFinanceScope::flush();
+        $this->assertTrue($tools->execute('list_commission_months', ['user_id' => $this->cA1->id], $this->deB)['ok']);
+
+        // Uma linha já terminada não conta: volta o supervisor_id.
+        Supervision::where('user_id', $this->cA1->id)->update(['end_date' => now()->subDay()->toDateString()]);
+        HierarchyFinanceScope::flush();
+        $this->assertTrue(HierarchyFinanceScope::covers($this->deA, $this->cA1->id));
+    }
+
+    /**
+     * Revisão do #820 (LOW): um líquido negativo sai como número (o Excel
+     * soma-o), e um nome que começa por «=» continua neutralizado.
+     */
+    public function test_the_export_keeps_negative_nets_numeric_and_text_cells_guarded(): void
+    {
+        $owing = $this->person('Consultant', '=HYPERLINK("http://x")', $this->deA);
+        $this->commission($owing, 2026, 9, -50.00, 'pending-receipt');
+
+        $csv = $this->actingAs($this->deA)->get(route('commissions.team.export'))->assertOk()->streamedContent();
+
+        $this->assertStringContainsString(';-50,00;', $csv);
+        $this->assertStringNotContainsString("'-50,00", $csv);
+        $this->assertStringContainsString("'=HYPERLINK", $csv);
+    }
+
+    /** O Coordenador Nacional lê a rede pela mesma regra das carteiras: o primeiro papel. */
+    public function test_the_network_rule_is_the_wallets_panel_rule(): void
+    {
+        $this->assertTrue(HierarchyFinanceScope::readsNetwork($this->cn));
+        $this->assertFalse(HierarchyFinanceScope::readsNetwork($this->deA));
+        $this->assertFalse(HierarchyFinanceScope::readsNetwork($this->ddjA));
+    }
+
     // ------------------------------------------------------- a regra única --
 
     public function test_the_scope_never_holds_the_viewer_peers_or_superiors(): void
@@ -312,6 +376,7 @@ class TeamCommissionsVisibilityTest extends TestCase
 
         // Um ciclo na supervisor_id não pendura nem traz o superior.
         $this->ddjA->forceFill(['supervisor_id' => $this->cA2->id])->save();
+        HierarchyFinanceScope::flush();
         $this->assertNotContains($this->ddjA->id, HierarchyFinanceScope::memberIds($this->deA->fresh()));
     }
 
