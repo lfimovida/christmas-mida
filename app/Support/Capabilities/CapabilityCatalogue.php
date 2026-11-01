@@ -65,6 +65,7 @@ final class CapabilityCatalogue
 
         // ---------------------------------------------- Comissões e financeira
         'comissoes.gerar' => 'Gerar comissões do mês e desbloquear carteiras',
+        'comissoes.painel' => 'Painel de comissões pagas e por pagar (global e por processo; coordenadores só a sua estrutura)',
         'comissoes.rever_publicar' => 'Rever, ajustar, excluir apólices e publicar as comissões do mês',
         'comissoes.pagar' => 'Marcar comissões como pagas e exportar recibos',
         'comissoes.em_atraso' => 'Relatório de comissões em atraso',

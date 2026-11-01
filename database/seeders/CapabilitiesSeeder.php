@@ -102,6 +102,8 @@ class CapabilitiesSeeder extends Seeder
 
         // role:CEO|FinancialDirector (comissões, salários, RVS, financeira)
         'comissoes.gerar' => self::FINANCE,
+        // LF-1492 — o `role:` da rota commissions.dashboard
+        'comissoes.painel' => ['CEO', 'FinancialDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'],
         'comissoes.rever_publicar' => self::FINANCE,
         'comissoes.pagar' => self::FINANCE,
         'comissoes.em_atraso' => self::FINANCE,
