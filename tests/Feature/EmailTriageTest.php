@@ -269,7 +269,8 @@ class EmailTriageTest extends TestCase
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
         $other = $this->staff('CreditTeamManager', 'outra@lfimovida.pt');
-        [, $theirHolder] = $this->creditProcess($other, '6001', 'Rui Costa', '123456789');
+        [$theirs, $theirHolder] = $this->creditProcess($other, '6001', 'Rui Costa', '123456789');
+        $this->bankSent($theirs, 'Banco Alfa', 'credito@alfa-banco.test');
         [$mine] = $this->creditProcess($gc, '5001', 'Joana Martins');
         $this->bankSent($mine, 'Banco Alfa', 'credito@alfa-banco.test');
         $this->connectMailbox($gc);
@@ -278,11 +279,14 @@ class EmailTriageTest extends TestCase
         $this->indexed($gc, 'joana.martins@cliente.test', 'Joana', '[LF-9999] Documentos');      // token que não casou
         $this->indexed($gc, 'geral@alfa-banco.test', 'Banco Alfa', 'Newsletter de novembro');    // só o banco: 30 < 50
         $this->indexed($gc, 'amigo@gmail.com', 'Amigo', 'Jantar sábado');
+        // O titular de OUTRA gestora nomeado, por um banco que as duas usaram:
+        // o nome dele nunca chega ao modelo (só o banco dela conta: 30 + 15 < 50).
+        $this->indexed($gc, 'analista@alfa-banco.test', 'Banco Alfa', 'Avaliação Rui Costa');
 
         $stats = $this->triage();
 
-        $this->assertSame(4, $stats['emails']);
-        $this->assertSame(4, $stats['none']);
+        $this->assertSame(5, $stats['emails']);
+        $this->assertSame(5, $stats['none']);
         $this->assertSame([], $this->model->calls);
         $this->assertSame(0, ProcessEmailSuggestion::where('status', 'pending')->count());
         $this->assertSame(0, ProcessEmailSuggestion::whereNotNull('proposal_id')->count());
