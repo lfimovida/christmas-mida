@@ -55,6 +55,12 @@ Route::get('/consultor/{slug}', [\App\Http\Controllers\MicrositeController::clas
 Route::post('/consultor/{slug}/contacto', [\App\Http\Controllers\MicrositeController::class, 'store'])
     ->middleware('throttle:microsite-contact')
     ->name('microsite.store');
+// LF-1138 — candidatura «Junta-te à minha equipa» no microsite de um diretor:
+// os mesmos limites do formulário público de recrutamento (por IP; o por email
+// vive no controller).
+Route::post('/consultor/{slug}/candidatura', [\App\Http\Controllers\MicrositeRecruitmentController::class, 'apply'])
+    ->middleware(['throttle:public-forms', 'throttle:recruitment-form'])
+    ->name('microsite.apply');
 
 Route::get('/imobiliario', [RealEstateController::class, 'index'])->name('real-estate');
 Route::get('/imobiliario/search', [RealEstateController::class, 'search'])->name('real-estate.search');
