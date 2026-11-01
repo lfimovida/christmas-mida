@@ -156,7 +156,7 @@ No **primeiro envio real**, o processo passa sozinho a **Simulação banco**. Ra
 
 No cartão **Comunicação com os Bancos**:
 
-- **Lembretes** — os lembretes diários aos bancos são **opcionais e por processo**. Nada sai sozinho enquanto não escolheres uma hora e ligares a cadência. A partir daí, sai um lembrete todos os dias úteis, só aos bancos que ainda não responderam.
+- **Lembretes** — os lembretes diários aos bancos são **opcionais e por processo**. Nada sai sozinho enquanto não escolheres uma hora e ligares a cadência. A partir daí, sai um lembrete com a frequência que escolheres ao lado da hora — todos os dias úteis (por omissão), de 2 em 2 dias úteis, 2× por semana (de 3 em 3 dias úteis) ou semanal —, só aos bancos que ainda não responderam. A caixa mostra a data do próximo.
 - **Marcar resposta** / **Todos os bancos responderam** — regista as respostas. Marcar o último banco desliga a automação, mas **não fecha o canal**: continuas a poder enviar.
 - **Personalizar Email** — escreve o texto do envio; separa claramente "enviar agora" de "agendar".
 - **Histórico de Emails com os Bancos** — mostra cada envio, para que banco e **que documentos** seguiram.

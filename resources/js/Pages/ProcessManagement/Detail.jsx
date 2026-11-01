@@ -7592,6 +7592,7 @@ const LIVE_SYNC_PROPS = [
     'bankEmailLogs',
     'bankResponses',
     'banksDailyReminderTime',
+    'banksReminderInterval',
     'banksRespondedAt',
     'banksRespondedByName',
     // Comunicação com os bancos (#189). Sem estes, o botão "Enviar para os
@@ -7765,7 +7766,7 @@ function useLiveProcessState({ processId, revision, paused }) {
     }, [processId]);
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {}, timelineEnabled = false }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksReminderInterval = 1, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {}, timelineEnabled = false }) {
     // LF-1494: «sócio-gerente» on a company process, «titular» otherwise.
     const holderNouns = useHolderNouns();
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
@@ -9704,6 +9705,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             bankEmailLogs={bankEmailLogs}
                                             bankResponses={bankResponses}
                                             banksDailyReminderTime={banksDailyReminderTime}
+                                            banksReminderInterval={banksReminderInterval}
                                             banksAutoRemindersEnabled={banksAutoRemindersEnabled}
                                             banksFirstSentAt={banksFirstSentAt}
                                             banksNextReminderOn={banksNextReminderOn}

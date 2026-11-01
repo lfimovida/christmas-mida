@@ -32,6 +32,7 @@ class Proposal extends Model
         'escriturado_at' => 'datetime',
         'banks_responded_at' => 'datetime',
         'banks_daily_reminder_last_sent_on' => 'date',
+        'banks_reminder_interval_business_days' => 'integer',
         'banks_auto_reminders_enabled' => 'boolean',
         'banks_first_sent_at' => 'datetime',
         'bank_choice_sent_at' => 'datetime',

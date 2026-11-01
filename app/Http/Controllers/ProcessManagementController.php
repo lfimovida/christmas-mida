@@ -3548,6 +3548,7 @@ class ProcessManagementController extends Controller
             (string) $proposal->banks_auto_reminders_enabled,
             (string) $proposal->banks_first_sent_at,
             (string) $proposal->banks_daily_reminder_time,
+            (string) $proposal->banks_reminder_interval_business_days,
             (string) $proposal->pending_side,
             $agg(Document::where('proposal_id', $proposal->id)),
             $agg($holders),
@@ -5612,6 +5613,8 @@ class ProcessManagementController extends Controller
                     'reminders_muted_at' => $r->reminders_muted_at?->format('d-m-Y H:i'),
                 ]]),
             'banksDailyReminderTime' => $proposal->banks_daily_reminder_time,
+            // LF-1098: de quantos em quantos dias úteis (1/2/3/5).
+            'banksReminderInterval' => \App\Console\Commands\SendDailyBankReminders::intervalFor($proposal),
             // Per-process opt-in for automatic mail towards the banks — OFF
             // unless the GC armed it (André, 23/08 — LF-355/LF-357).
             'banksAutoRemindersEnabled' => (bool) $proposal->banks_auto_reminders_enabled,
@@ -9460,8 +9463,13 @@ class ProcessManagementController extends Controller
 
         $data = $request->validate([
             'time' => ['nullable', 'regex:/^([01]\d|2[0-3]):[0-5]\d$/'],
+            // LF-1098: optional, so a caller that only changes the hour keeps
+            // the frequency the process already has.
+            'interval' => ['nullable', 'integer', \Illuminate\Validation\Rule::in(array_keys(\App\Console\Commands\SendDailyBankReminders::REMINDER_INTERVALS))],
         ], [
             'time.regex' => 'A hora do lembrete diário é inválida.',
+            'interval.in' => 'A frequência do lembrete é inválida.',
+            'interval.integer' => 'A frequência do lembrete é inválida.',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -9480,6 +9488,9 @@ class ProcessManagementController extends Controller
         // own (André, 23/08 — LF-355), so this endpoint is the only thing that
         // can turn the flag on.
         $proposal->banks_auto_reminders_enabled = $time !== null;
+        if ($time !== null && isset($data['interval'])) {
+            $proposal->banks_reminder_interval_business_days = (int) $data['interval'];
+        }
 
         // Arming the cadence must not fire it the same day — the toast promises
         // "a partir de amanhã" and that has to be true. Stamping only when the
@@ -9493,9 +9504,19 @@ class ProcessManagementController extends Controller
 
         $proposal->save();
 
-        return redirect()->back()->with('success', $time
-            ? 'Lembretes automáticos ligados — sai um por dia às ' . $time . ', a partir de amanhã.'
-            : 'Lembretes automáticos desligados.');
+        if ($time === null) {
+            return redirect()->back()->with('success', 'Lembretes automáticos desligados.');
+        }
+
+        // The toast names the frequency and the date the command will really
+        // use — "a partir de amanhã" is only true for every-working-day.
+        $frequency = \App\Console\Commands\SendDailyBankReminders::REMINDER_INTERVALS[
+            \App\Console\Commands\SendDailyBankReminders::intervalFor($proposal)
+        ];
+        $next = \App\Console\Commands\SendDailyBankReminders::nextReminderDateFor($proposal);
+
+        return redirect()->back()->with('success', 'Lembretes automáticos ligados — ' . mb_strtolower($frequency) . ' às ' . $time
+            . ($next ? ', o próximo a ' . $next->format('d-m-Y') : '') . '.');
     }
 
     /**
