@@ -64,7 +64,7 @@ class PayFlagsTest extends TestCase
         return $user->fresh();
     }
 
-    private function put(User $actor, User|int $target, array $payload)
+    private function putFlag(User $actor, User|int $target, array $payload)
     {
         $id = $target instanceof User ? $target->id : $target;
 
@@ -141,7 +141,8 @@ class PayFlagsTest extends TestCase
         $generator->generateCommission($other->fresh(), 10, 2026);
 
         // Sem apólices, uma geração que corre apaga a linha antiga e não cria outra.
-        $this->assertDatabaseHas('commissions', ['id' => $offRow->id], 'desligado: nada corre, a linha já gravada fica');
+        // Desligado: nada corre, a linha já gravada fica.
+        $this->assertDatabaseHas('commissions', ['id' => $offRow->id]);
         $this->assertDatabaseMissing('commissions', ['id' => $onRow->id]);
     }
 
@@ -210,9 +211,9 @@ class PayFlagsTest extends TestCase
 
     public function test_ceo_and_financial_director_change_a_flag_and_the_history_says_who_and_when(): void
     {
-        $this->put($this->fd, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-12'])
+        $this->putFlag($this->fd, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-12'])
             ->assertRedirect()->assertSessionHasNoErrors();
-        $this->put($this->ceo, $this->agent, ['flag' => 'receives_salary', 'value' => true, 'from' => '2026-11'])
+        $this->putFlag($this->ceo, $this->agent, ['flag' => 'receives_salary', 'value' => true, 'from' => '2026-11'])
             ->assertRedirect()->assertSessionHasNoErrors();
 
         $rows = UserPayFlagChange::where('user_id', $this->agent->id)->orderBy('id')->get();
@@ -242,8 +243,11 @@ class PayFlagsTest extends TestCase
     public function test_other_roles_cannot_change_flags(string $role): void
     {
         $actor = $this->person($role);
-        $this->put($actor, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-12'])
-            ->assertForbidden();
+        $response = $this->putFlag($actor, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-12']);
+        // Quem não chega a /equipa é mandado embora pelo staff.access (302);
+        // quem chega e não é CEO/DF leva 403 do controlador. Nunca grava.
+        $expected = in_array($role, ['SuperAdmin', 'Consultant', 'CreditTeamManager'], true) ? 302 : 403;
+        $response->assertStatus($expected);
         $this->assertDatabaseCount('user_pay_flag_changes', 0);
         $this->assertTrue($this->agent->fresh()->receives_commissions);
     }
@@ -251,17 +255,17 @@ class PayFlagsTest extends TestCase
     public function test_a_non_editor_learns_nothing_about_ids_and_an_editor_gets_404_for_a_missing_one(): void
     {
         $actor = $this->person('OperationsDirector');
-        $this->put($actor, 999999, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-12'])
+        $this->putFlag($actor, 999999, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-12'])
             ->assertForbidden();
-        $this->put($this->ceo, 999999, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-12'])
+        $this->putFlag($this->ceo, 999999, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-12'])
             ->assertNotFound();
     }
 
     public function test_nobody_changes_their_own_flags(): void
     {
-        $this->put($this->fd, $this->fd, ['flag' => 'receives_salary', 'value' => true, 'from' => '2026-12'])
+        $this->putFlag($this->fd, $this->fd, ['flag' => 'receives_salary', 'value' => true, 'from' => '2026-12'])
             ->assertForbidden();
-        $this->put($this->ceo, $this->ceo, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-12'])
+        $this->putFlag($this->ceo, $this->ceo, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-12'])
             ->assertForbidden();
         $this->assertDatabaseCount('user_pay_flag_changes', 0);
     }
@@ -269,23 +273,23 @@ class PayFlagsTest extends TestCase
     public function test_refusals_write_nothing(): void
     {
         // Mais antigo do que o mês passado.
-        $this->put($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-09'])
+        $this->putFlag($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-09'])
             ->assertSessionHasErrors('from');
         // Formato e interruptor desconhecido.
-        $this->put($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-12-01'])
+        $this->putFlag($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-12-01'])
             ->assertSessionHasErrors('from');
-        $this->put($this->ceo, $this->agent, ['flag' => 'is_interno', 'value' => false, 'from' => '2026-12'])
+        $this->putFlag($this->ceo, $this->agent, ['flag' => 'is_interno', 'value' => false, 'from' => '2026-12'])
             ->assertSessionHasErrors('flag');
         // Já é esse o valor.
-        $this->put($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => true, 'from' => '2026-12'])
+        $this->putFlag($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => true, 'from' => '2026-12'])
             ->assertSessionHasErrors('value');
         // Comissões de um mês já pago (outubro).
         $paid = $this->staleCommission($this->person('Consultant'), 2026, 10);
         $paid->update(['commission_status_id' => CommissionStatus::firstWhere('slug', 'paid')->id]);
-        $this->put($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-10'])
+        $this->putFlag($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-10'])
             ->assertSessionHasErrors('from');
         // …mas a partir de novembro pode.
-        $this->put($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-11'])
+        $this->putFlag($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2026-11'])
             ->assertSessionHasNoErrors();
 
         $this->assertDatabaseCount('user_pay_flag_changes', 1);
