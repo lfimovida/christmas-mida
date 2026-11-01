@@ -32,6 +32,7 @@ class MetaLeadAdsTest extends TestCase
     private const SECRET = 'test-app-secret';
     private const LEADGEN = '999000000000301';
     private const GRAPH = 'https://graph.example.test/v21.0/999000000000301*';
+    private const FORM_CONSENT_TEXT = 'Aceito receber ofertas da L&F por email (texto do formulário Meta).';
 
     protected function setUp(): void
     {
@@ -52,6 +53,7 @@ class MetaLeadAdsTest extends TestCase
             'services.meta_leads.form_interests' => '',
             'services.meta_leads.default_interest' => 'seguro',
             'services.meta_leads.marketing_consent_key' => 'marketing_lf',
+            'services.meta_leads.consent_texts' => json_encode(['444000000000201' => self::FORM_CONSENT_TEXT]),
         ]);
 
         Http::preventStrayRequests();
@@ -95,6 +97,28 @@ class MetaLeadAdsTest extends TestCase
 
         config(['services.meta_leads.verify_token' => null]);
         $this->get('/webhooks/meta-leads?hub.mode=subscribe&hub.verify_token=&hub.challenge=1')->assertForbidden();
+    }
+
+    /** Revisão #842 (LOW): um verify token vazio no ambiente nunca abre o aperto de mão. */
+    public function test_an_empty_configured_verify_token_never_matches(): void
+    {
+        config(['services.meta_leads.verify_token' => '']);
+
+        $this->get('/webhooks/meta-leads?hub.mode=subscribe&hub.verify_token=&hub.challenge=1')->assertForbidden();
+        $this->get('/webhooks/meta-leads?hub.mode=subscribe&hub.challenge=1')->assertForbidden();
+        $this->get('/webhooks/meta-leads?hub.mode=subscribe&hub.verify_token[]=&hub.challenge=1')->assertForbidden();
+    }
+
+    /** Revisão #842 (LOW): com a flag desligada o comando nem é agendado a correr. */
+    public function test_the_schedule_skips_the_command_with_the_flag_off(): void
+    {
+        $event = collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events())
+            ->first(fn ($e) => str_contains((string) $e->command, 'meta-leads:process'));
+        $this->assertNotNull($event);
+
+        $this->assertTrue($event->filtersPass($this->app));
+        config(['services.meta_leads.enabled' => false]);
+        $this->assertFalse($event->filtersPass($this->app));
     }
 
     public function test_with_the_flag_off_both_routes_are_a_404(): void
@@ -212,6 +236,12 @@ class MetaLeadAdsTest extends TestCase
         $consent = MarketingConsent::sole();
         $this->assertSame(MarketingConsent::SOURCE_META_LEAD_ADS, $consent->source);
         $this->assertTrue($consent->consented);
+        // Revisão #842 (MED-2): o que aconteceu de facto — o texto do
+        // formulário, a hora da Meta, sem IP/UA do nosso servidor.
+        $this->assertSame(self::FORM_CONSENT_TEXT, $consent->consent_text);
+        $this->assertSame('2026-11-01 09:40:00', $consent->consented_at->utc()->format('Y-m-d H:i:s'));
+        $this->assertNull($consent->ip_address);
+        $this->assertNull($consent->user_agent);
         $this->assertSame($lead->getMorphClass(), $consent->consentable_type);
         $this->assertSame($lead->id, (int) $consent->consentable_id);
 
@@ -265,6 +295,60 @@ class MetaLeadAdsTest extends TestCase
 
         $this->assertSame(1, Lead::count());
         $this->assertSame(0, MarketingConsent::count());
+    }
+
+    public function test_without_the_forms_checkbox_text_no_consent_is_recorded(): void
+    {
+        config(['services.meta_leads.consent_texts' => json_encode(['outro-formulario' => 'x'])]);
+        $this->fakeGraph();
+        $this->postWebhook($this->fixture('webhook-leadgen.json'));
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+
+        $this->assertSame(1, Lead::count());
+        $this->assertSame(0, MarketingConsent::count());
+    }
+
+    public function test_the_checkbox_text_sent_in_the_lead_wins(): void
+    {
+        config(['services.meta_leads.consent_texts' => '']);
+        $lead = json_decode($this->fixture('graph-lead.json'), true);
+        $lead['custom_disclaimer_responses'][0]['text'] = 'Frase vinda da Meta.';
+        $this->fakeGraph($lead);
+        $this->postWebhook($this->fixture('webhook-leadgen.json'));
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+
+        $this->assertSame('Frase vinda da Meta.', MarketingConsent::sole()->consent_text);
+    }
+
+    /** Revisão #842 (MED-1): uma falha da BD na captura não perde a lead. */
+    public function test_a_failed_capture_stays_pending_and_the_rerun_creates_the_lead(): void
+    {
+        $this->fakeGraph();
+        $this->postWebhook($this->fixture('webhook-leadgen.json'));
+
+        // A captura falha uma vez (LeadCaptureService engole o erro e devolve null).
+        $fail = true;
+        Lead::creating(function () use (&$fail) {
+            if ($fail) {
+                $fail = false;
+                throw new \RuntimeException('SQLSTATE[HY000]: deadlock simulado');
+            }
+        });
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+        $event = MetaLeadEvent::sole();
+        $this->assertSame(MetaLeadEvent::STATUS_PENDING, $event->status);
+        $this->assertSame('capture_failed', $event->last_error);
+        $this->assertSame(1, $event->attempts);
+        $this->assertSame(0, Lead::count());
+
+        $this->artisan('meta-leads:process')->assertSuccessful();
+        $event->refresh();
+        $this->assertSame(MetaLeadEvent::STATUS_PROCESSED, $event->status);
+        $this->assertSame(2, $event->attempts);
+        $this->assertSame(Lead::sole()->id, $event->lead_id);
     }
 
     public function test_an_unchecked_box_is_recorded_as_a_decline(): void

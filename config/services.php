@@ -490,6 +490,9 @@ return [
         // (custom_disclaimer_responses). Sem ela não se regista consentimento:
         // a pergunta não foi feita.
         'marketing_consent_key' => EnvDefault::get('META_LEADS_MARKETING_CONSENT_KEY'),
+        // A frase dessa caixa, por formulário (JSON {"formId": "texto"}), tal como
+        // a pessoa a viu na Meta. Sem a frase não se regista consentimento.
+        'consent_texts' => EnvDefault::get('META_LEADS_CONSENT_TEXTS', ''),
         // Linhas de meta_lead_events (só ids) tratadas há mais do que isto saem.
         'event_retention_days' => (int) EnvDefault::get('META_LEADS_EVENT_RETENTION_DAYS', 90),
     ],

@@ -186,17 +186,18 @@ class MetaLeadAdsService
 
         try {
             $graphLead = $this->client->fetch($event->leadgen_id);
-            $lead = $this->capture($event, $graphLead);
         } catch (MetaLeadFetchException $e) {
             return $this->fail($event, Str::limit($e->getMessage(), 120, ''));
         } catch (\Throwable $e) {
-            Log::warning('Meta lead ads: falha ao tratar a lead', ['event_id' => $event->id, 'error' => get_class($e)]);
+            Log::warning('Meta lead ads: falha ao ler a lead', ['event_id' => $event->id, 'error' => get_class($e)]);
 
             return $this->fail($event, 'exception');
         }
 
-        if ($lead === null) {
-            // Sem email nem telefone não há lead (LeadCaptureService), e repetir não muda isso.
+        $person = self::personFrom($graphLead);
+        if ($person['email'] === null && $person['phone'] === null) {
+            // Sem email nem telefone não há lead (LeadCaptureService), e repetir
+            // não muda isso: é o único caso final sem lead.
             $event->forceFill([
                 'status' => MetaLeadEvent::STATUS_IGNORED,
                 'last_error' => 'no_contact',
@@ -204,6 +205,20 @@ class MetaLeadAdsService
             ])->save();
 
             return MetaLeadEvent::STATUS_IGNORED;
+        }
+
+        try {
+            $lead = $this->capture($event, $graphLead, $person);
+        } catch (\Throwable $e) {
+            Log::warning('Meta lead ads: falha ao criar a lead', ['event_id' => $event->id, 'error' => get_class($e)]);
+            $lead = null;
+        }
+
+        if ($lead === null) {
+            // Revisão #842 (MED-1): com contacto, um null é uma falha da captura
+            // (o LeadCaptureService engole o erro da BD), não uma lead sem
+            // dados. Fica pendente e volta a ser tentada, até MAX_ATTEMPTS.
+            return $this->fail($event, 'capture_failed');
         }
 
         $event->forceFill([
@@ -236,9 +251,8 @@ class MetaLeadAdsService
     }
 
     /** A lead da Graph → Centro de Leads, consentimento e aviso. */
-    private function capture(MetaLeadEvent $event, array $graphLead): ?Lead
+    private function capture(MetaLeadEvent $event, array $graphLead, array $person): ?Lead
     {
-        $person = self::personFrom($graphLead);
         $formId = self::metaId($graphLead['form_id'] ?? null) ?? $event->form_id;
         $adId = self::metaId($graphLead['ad_id'] ?? null) ?? $event->ad_id;
 
@@ -267,15 +281,15 @@ class MetaLeadAdsService
         }
 
         $consent = self::marketingConsentFrom($graphLead);
-        if ($consent !== null) {
+        $consentText = $consent === null ? null : self::consentTextFor($graphLead, $formId);
+        if ($consent !== null && $consentText !== null) {
             // Depois da lead: perder a linha do consentimento não pode custar a lead.
-            MarketingConsent::record(
-                MarketingConsent::SOURCE_META_LEAD_ADS,
-                $person['email'],
-                $consent,
-                $lead,
-                $person['name'],
-            );
+            self::recordConsent($person, $consent, $consentText, $graphLead, $event, $lead);
+        } elseif ($consent !== null) {
+            // Revisão #842 (MED-2): sem a frase que a pessoa viu no formulário
+            // da Meta não há prova do que aceitou; não se regista nada.
+            Log::notice('Meta lead ads: caixa de marketing sem texto configurado para o formulário; consentimento não registado', ['form_id' => $formId]);
+            $consent = null;
         }
 
         try {
@@ -360,6 +374,69 @@ class MetaLeadAdsService
         }
 
         return null;
+    }
+
+    /**
+     * Revisão #842 (MED-2) — a frase da caixa de marketing tal como o
+     * formulário da Meta a mostrou: a que vier na própria resposta (se a Meta
+     * a mandar) ou a configurada para esse formulário
+     * (META_LEADS_CONSENT_TEXTS, JSON {"formId": "texto"}). Sem nenhuma, null:
+     * não se regista consentimento.
+     */
+    public static function consentTextFor(array $graphLead, ?string $formId): ?string
+    {
+        $key = (string) config('services.meta_leads.marketing_consent_key');
+        foreach ((array) ($graphLead['custom_disclaimer_responses'] ?? []) as $response) {
+            if (is_array($response) && ($response['checkbox_key'] ?? null) === $key
+                && is_string($response['text'] ?? null) && trim($response['text']) !== '') {
+                return Str::limit(trim($response['text']), 2000, '');
+            }
+        }
+
+        $texts = json_decode((string) config('services.meta_leads.consent_texts'), true);
+        $text = is_array($texts) && $formId !== null ? ($texts[$formId] ?? null) : null;
+
+        return is_string($text) && trim($text) !== '' ? Str::limit(trim($text), 2000, '') : null;
+    }
+
+    /**
+     * O registo do consentimento com o que de facto aconteceu: a fonte é o
+     * anúncio da Meta, a hora é a da lead na Meta (created_time), o texto é o
+     * do formulário, e IP/user agent ficam vazios — a pessoa respondeu na
+     * Meta, não connosco, e o pedido do servidor não é o dela. O duplo opt-in
+     * (confirmação por email) segue como nas outras fontes (MarketingConsent::booted).
+     */
+    private static function recordConsent(array $person, bool $consented, string $text, array $graphLead, MetaLeadEvent $event, Lead $lead): void
+    {
+        if ($person['email'] === null) {
+            return;
+        }
+
+        try {
+            $at = $event->meta_created_at;
+            if (is_string($graphLead['created_time'] ?? null)) {
+                try {
+                    $at = \Illuminate\Support\Carbon::parse($graphLead['created_time']);
+                } catch (\Throwable) {
+                    // fica a hora do aviso do webhook
+                }
+            }
+
+            MarketingConsent::create([
+                'email' => $person['email'],
+                'name' => $person['name'],
+                'source' => MarketingConsent::SOURCE_META_LEAD_ADS,
+                'consented' => $consented,
+                'consented_at' => $consented ? ($at ?? now()) : null,
+                'consent_text' => $text,
+                'ip_address' => null,
+                'user_agent' => null,
+                'consentable_type' => $lead->getMorphClass(),
+                'consentable_id' => $lead->getKey(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('Meta lead ads: falha ao registar o consentimento', ['lead_id' => $lead->id, 'error' => get_class($e)]);
+        }
     }
 
     /** «formId:financiamento,formId2:seguro»; o resto cai no interesse por omissão. */
