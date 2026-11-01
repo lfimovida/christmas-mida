@@ -214,8 +214,11 @@ class RealEstateClientDocumentsTest extends TestCase
 
         foreach (array_merge(RealEstateProcess::OWN_ONLY_ROLES, RealEstateProcess::STRUCTURE_ROLES) as $role) {
             $outsider = $this->userWithRole($role);
-            $this->actingAs($outsider)->get(route('documents.view', ['id' => $doc->id]))->assertForbidden();
-            $this->actingAs($outsider)->get(route('documents.download', ['id' => $doc->id]))->assertForbidden();
+            foreach (['documents.view', 'documents.download'] as $name) {
+                $response = $this->actingAs($outsider)->get(route($name, ['id' => $doc->id]));
+                // 403 da regra do processo; o Coordenador Nacional nem chega à porta (302, NationalCoordinatorBlockedRoutes).
+                $this->assertContains($response->status(), $role === 'NationalCoordinator' ? [302] : [403], "{$role} em {$name}");
+            }
         }
 
         // Nem uma atribuição (document_user) abre o CC a quem não vê o processo.
