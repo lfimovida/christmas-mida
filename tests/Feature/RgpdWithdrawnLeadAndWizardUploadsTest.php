@@ -403,10 +403,11 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
         $steps = $session['proposal']['steps'] ?? [];
         foreach ($session['proposal']['cc_documents'] ?? [] as $key => $doc) {
             $doc['temp_path'] = $own($doc['temp_path'], 'temp/identity-documents');
-            if (in_array($doc['titular_type'], ['policyholder', 'insured_person'], true)) {
-                $step = \App\Http\Controllers\CCDocumentController::insuranceTitularStep($doc['titular_type'], $doc['titular_index'], $steps);
+            // LF-100556: the funding holders record their person too.
+            $step = \App\Http\Controllers\CCDocumentController::titularStep($doc['titular_type'], $doc['titular_index'], $steps);
+            if ($step !== null) {
                 $doc['titular_step'] = $step;
-                $doc['titular_fingerprint'] = \App\Http\Controllers\CCDocumentController::insuranceTitularToken($step, $steps[$step] ?? null);
+                $doc['titular_fingerprint'] = \App\Http\Controllers\CCDocumentController::titularToken($step, $steps[$step] ?? null);
                 $doc['titular_name'] = $steps[$step]['name'] ?? null;
             }
             $session['proposal']['cc_documents'][$key] = $doc;
@@ -507,6 +508,12 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
         $this->mandatory('cc_upload_mandatory_funding');
         $trainee = $this->user('Trainee');
         $mockEntry = ['temp_path' => null, 'is_mock' => true] + $this->ccEntry('account_holder_0_cc_front', '');
+        // LF-100556: an upload records the holder it was for.
+        $mockEntry += [
+            'titular_step' => 'proposal.first-holder',
+            'titular_fingerprint' => \App\Http\Controllers\CCDocumentController::fundingTitularToken('proposal.first-holder', ['name' => 'Joana']),
+            'titular_name' => 'Joana',
+        ];
 
         // Since #747 restoreDraft drops every upload, so the simulated CC is the
         // one the trainee uploads again in mock mode, straight into the session.
