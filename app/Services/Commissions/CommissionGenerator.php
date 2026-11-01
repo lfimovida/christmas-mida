@@ -5,6 +5,7 @@ namespace App\Services\Commissions;
 use App\Models\CancellationDebtBalance;
 use App\Models\RoleHistory;
 use App\Models\User;
+use App\Support\PayFlags;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
@@ -50,6 +51,16 @@ class CommissionGenerator
 
     public function generateCommission(User $user, $month, $year)
     {
+        // LF-1393 — quem tem «recebe comissões» desligado nesse mês não tem
+        // comissão gerada. Guarda aqui para apanhar todas as entradas (página,
+        // geração por pessoa, commission:generate-from-files); quem chama
+        // filtra antes com PayFlags para contar à parte. Uma comissão já
+        // gravada para o mês fica como está: desligar não apaga nada.
+        if (! PayFlags::receivesCommissions($user, (int) $year, (int) $month)) {
+            Log::info("Skipping commission generation for user {$user->name} (#{$user->id}): «recebe comissões» desligado em {$month}/{$year} (LF-1393)");
+            return;
+        }
+
         $currentDate = Carbon::now();
 
         // Use historical role at the target date, falling back to current role

@@ -14,6 +14,8 @@ Route::middleware(['auth', 'staff.access'])->group(function () {
         Route::post('/{id}', [StaffController::class, 'update'])->name('staff.update');
         // LF-1411 — «já fez o curso PDEADS»
         Route::put('/{id}/curso-pdeads', [StaffController::class, 'updatePdeadsCourse'])->name('staff.pdeads-course.update');
+        // LF-1393 — «recebe comissões» / «recebe salário» (CEO + Direção Financeira)
+        Route::put('/{id}/interruptores-pagamento', [StaffController::class, 'updatePayFlag'])->name('staff.pay-flags.update');
         Route::post('/{id}/arquivar', [StaffController::class, 'archive'])->name('staff.archive');
         
         // Role history management

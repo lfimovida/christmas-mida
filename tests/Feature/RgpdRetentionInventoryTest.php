@@ -652,6 +652,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'performance_analyses'                => 'avaliação de desempenho de colaboradores',
         'role_history'                        => 'histórico de funções de colaboradores',
         'salary_payments'                     => 'pagamentos a colaboradores',
+        // LF-1393 — só o nome do interruptor (varchar), valores sim/não, mês e quem mudou.
+        'user_pay_flag_changes'               => 'histórico de «recebe comissões»/«recebe salário» de colaboradores (LF-1393)',
 
         // --- tabelas que entraram com a rede varchar/char (11/09) ---
         'academy_classes' => self::ACADEMIA,

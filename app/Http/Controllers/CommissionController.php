@@ -15,6 +15,7 @@ use App\Models\CommissionStatus;
 use App\Models\ImportConflict;
 use App\Services\Commissions\CommissionGenerator;
 use App\Support\CommissionMonthLock;
+use App\Support\PayFlags;
 use App\Exceptions\CommissionMonthPaidException;
 use App\Services\WalletUnlock\WalletUnlockVerifier;
 use App\Services\MockModeService;
@@ -327,6 +328,11 @@ class CommissionController extends Controller
             Log::info("Using CURRENT commission rates (ignoring historical audit trail)");
         }
 
+        // LF-1393 — quem tem «recebe comissões» desligado no mês fica de fora
+        // (o gerador também recusa). Diz-se quem, para a Financeira ver.
+        $flagOff = $users->reject(fn ($u) => PayFlags::receivesCommissions($u, (int) $year, (int) $month))->values();
+        $users = $users->diff($flagOff);
+
         $generatedCount = 0;
         $errors = [];
 
@@ -354,6 +360,10 @@ class CommissionController extends Controller
         \App\Models\CommissionSetting::$useCurrentRates = false;
 
         $message = "Comissões geradas com sucesso para {$generatedCount} utilizadores.";
+        if ($flagOff->isNotEmpty()) {
+            $message .= ' Sem comissões geradas («recebe comissões» desligado): '
+                . $flagOff->pluck('name')->implode(', ') . '.';
+        }
         if ($useCurrentRates) {
             $message .= " (Taxas atuais aplicadas, ignorando histórico.)";
         }
@@ -517,6 +527,12 @@ class CommissionController extends Controller
                 'error' => 'Invalid user provided',
             ], 500);
         }
+        // LF-1393 — com «recebe comissões» desligado nesse mês não se gera.
+        if (! PayFlags::receivesCommissions($user, (int) $request->input('year'), (int) $request->input('month'))) {
+            $message = "{$user->name} não recebe comissões em {$request->input('month')}/{$request->input('year')} («recebe comissões» desligado na ficha).";
+            return response()->json(['success' => false, 'error' => $message, 'message' => $message], 422);
+        }
+
         try {
             $this->commission_generator->generateCommission($user, $request->month, $request->year);
             return response()->json([

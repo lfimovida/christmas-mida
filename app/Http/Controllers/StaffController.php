@@ -25,6 +25,8 @@ use App\Services\UserPasswordService;
 use App\Models\RoleHistory;
 use App\Models\WalletThresholdHistory;
 use App\Support\VisualDesignerAccess;
+use App\Support\CommissionMonthLock;
+use App\Support\PayFlags;
 
 class StaffController extends Controller
 {
@@ -970,6 +972,11 @@ class StaffController extends Controller
             'register_date' => $request->register_date,
             'agent_code' => $request->agent_code,
             'is_interno' => $request->has('is_interno') ? (bool) $request->is_interno : false,
+            // LF-1393 — a pessoa criada como «Interno (pagamento de salário)»
+            // entra nos Pagamentos internos como hoje: o valor inicial de
+            // «recebe salário» é essa caixa. Depois muda só pelo interruptor da
+            // ficha (com histórico). «Recebe comissões» começa ligado (default).
+            'receives_salary' => $request->has('is_interno') ? (bool) $request->is_interno : false,
             // Defaults to true so insurance access is unchanged unless the admin
             // explicitly creates a credit-only user (e.g. under a Gestor de Crédito).
             'can_access_insurance' => $request->has('can_access_insurance') ? (bool) $request->can_access_insurance : true,
@@ -1207,6 +1214,9 @@ class StaffController extends Controller
             // rotas staff.role-history.* deixam (roleHistoryRefusal).
             'canManageRoleHistory' => $this->roleHistoryRefusal($user) === null,
             'pdeadsCourse' => $this->pdeadsCoursePayload($user),
+            // LF-1393 — «recebe comissões» / «recebe salário» com histórico.
+            // DE/DDJ limitados à equipa não veem a parte salarial.
+            'payFlags' => $restrictedToTeam ? null : PayFlags::payload($user, $authUser),
             'readOnly' => $readOnly,
             // LF-336: the confirmation popup only asks about this user's OWN supervisor,
             // so nothing on screen warns that saving is about to detach their whole team
@@ -1290,6 +1300,83 @@ class StaffController extends Controller
         ])->save();
 
         return redirect()->back()->with('success', 'Curso PDEADS atualizado com sucesso!');
+    }
+
+    /**
+     * LF-1393 — liga/desliga «recebe comissões» ou «recebe salário» a partir
+     * de um mês. Fica no histórico (user_pay_flag_changes): antes, depois, mês,
+     * quem e quando. Rota própria, como o curso PDEADS: a ficha completa
+     * continua só do CEO, e isto é do CEO e da Diretora Financeira
+     * (PayFlags::EDITOR_ROLES), as mesmas pessoas dos salários e da carteira.
+     *
+     * Recusas, todas antes de escrever:
+     *  - outro papel: 403;
+     *  - a própria pessoa: 403 (ninguém liga o seu próprio pagamento);
+     *  - mês anterior ao mês passado: só se mexe no mês que se está a fechar
+     *    e para a frente — os anteriores já foram gerados e pagos;
+     *  - comissões num mês já pago (CommissionMonthLock): o pagamento não
+     *    volta atrás, a ficha não pode dizer o contrário;
+     *  - o valor já é esse nesse mês: nada a registar.
+     */
+    public function updatePayFlag(Request $request, string $id)
+    {
+        $actor = Auth::user();
+        // Antes de procurar a pessoa: quem não pode, não fica a saber que ids existem.
+        if (!PayFlags::canEdit($actor)) {
+            abort(403, 'Apenas o CEO e a Direção Financeira podem alterar «recebe comissões» e «recebe salário».');
+        }
+        $target = User::findOrFail($id);
+        if ((int) $actor->id === (int) $target->id) {
+            abort(403, 'Não pode alterar os seus próprios interruptores de comissões e salário.');
+        }
+
+        $minFrom = Carbon::now()->startOfMonth()->subMonthNoOverflow();
+        $validated = $request->validate([
+            'flag' => ['required', Rule::in(PayFlags::FLAGS)],
+            'value' => ['required', 'boolean'],
+            'from' => ['required', 'date_format:Y-m'],
+        ], [
+            'from.required' => 'Indique o mês a partir do qual vale.',
+            'from.date_format' => 'Indique o mês no formato AAAA-MM.',
+        ]);
+
+        $from = Carbon::createFromFormat('Y-m-d', $validated['from'] . '-01')->startOfDay();
+        if ($from->lt($minFrom)) {
+            throw ValidationException::withMessages([
+                'from' => 'O mês não pode ser anterior a ' . $minFrom->format('m/Y') . '.',
+            ]);
+        }
+
+        $flag = $validated['flag'];
+        $value = (bool) $validated['value'];
+
+        if ($flag === PayFlags::COMMISSIONS) {
+            for ($m = $from->copy(); $m->lte(Carbon::now()->startOfMonth()); $m->addMonthNoOverflow()) {
+                if (CommissionMonthLock::isLocked($m->year, $m->month)) {
+                    throw ValidationException::withMessages([
+                        'from' => 'As comissões de ' . $m->format('m/Y') . ' já foram pagas: escolha um mês seguinte.',
+                    ]);
+                }
+            }
+        }
+
+        if (PayFlags::valueAt($target, $flag, $from) === $value) {
+            throw ValidationException::withMessages([
+                'value' => 'Já está ' . ($value ? 'ligado' : 'desligado') . ' em ' . $from->format('m/Y') . '.',
+            ]);
+        }
+
+        PayFlags::set($target, $flag, $value, $from, $actor);
+
+        Log::info('LF-1393 pay flag changed', [
+            'target_user' => $target->id,
+            'flag' => $flag,
+            'value' => $value,
+            'from' => $from->toDateString(),
+            'changed_by' => $actor->id,
+        ]);
+
+        return redirect()->back()->with('success', 'Interruptor atualizado com sucesso!');
     }
 
     /**
