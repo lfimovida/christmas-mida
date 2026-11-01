@@ -7,7 +7,7 @@ import BackButton from "@/Components/BackButton";
 import { useEffect, useMemo, useState } from "react";
 import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { saveDraftFromSession } from "@/Utils/draftStorage";
 import { queueVisit, isSkippedVisit, notifyDroppedAction, dismissDroppedAction } from "@/lib/emissionVisitQueue";
 
 export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false }) {
@@ -73,22 +73,13 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
 
     const handleSaveDraft = async (e) => {
         e.preventDefault();
-        if (!isLocalStorageAvailable()) {
-            handleToast({
-                message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
-                type: 'error',
-            });
-            return;
-        }
-        
         try {
             setIsSubmitting(true);
-            const proposalData = {
-                uploadedFiles: uploadedFiles
-            };
-            await saveDraftFromSession(proposalData, 'proposal.cc-upload');
+            // LF-324 — o rascunho vai para a conta sem os documentos: o CC
+            // volta a ser carregado quando o rascunho for retomado.
+            await saveDraftFromSession();
             handleToast({
-                message: 'Rascunho guardado localmente com sucesso!',
+                message: 'Rascunho guardado na sua conta.',
                 type: 'success',
             });
         } catch (error) {

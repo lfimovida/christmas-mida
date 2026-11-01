@@ -365,6 +365,9 @@ class User extends Authenticatable
             \Illuminate\Support\Facades\DB::table('mida_meetings')
                 ->where('requested_by', $user->getKey())
                 ->update(['requested_by' => null]);
+            // LF-324 — os rascunhos da emissão levam dados de clientes; o dev
+            // tem MyISAM, onde o cascadeOnDelete da FK não faz nada.
+            \App\Models\ProposalDraft::query()->where('user_id', $user->getKey())->delete();
         });
 
         // AGGRESSIVELY prevent password rehashing - this is critical
