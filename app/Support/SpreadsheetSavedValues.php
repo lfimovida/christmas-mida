@@ -17,10 +17,21 @@ use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
  * this install WEBSERVICE cannot fetch, because no HTTP client is configured,
  * but an uploaded file should not reach the engine at all.
  *
- * A formula cell reads as the result Excel saved with it (the cached value),
- * which is the same number Excel shows. A formula with no saved result (every
- * CSV one, or a file written without pre-calculation) reads as null. Cells
- * without formulas read exactly as before.
+ * A formula cell reads as the result the file saved with it (its cached
+ * value, which is what Excel shows). A formula with NO saved result (no <v>
+ * in the xlsx, every CSV "=..." cell) is not a number we know:
+ *  - lenient readers (the RVS snapshot and detector) get null, never 0, so
+ *    the cell is "unreadable", exactly like an empty one;
+ *  - strict readers (the money imports) get an UnsavedFormulaException that
+ *    names the sheet and the cell, so they can refuse the whole file instead
+ *    of storing a silent 0.
+ *
+ * Cells without formulas read exactly as before.
+ *
+ * Limit: a file written by a tool without pre-calculation may carry <v>0</v>
+ * as a placeholder; once loaded it is indistinguishable from a real saved 0.
+ * Callers for whom a 0 is implausible must check it themselves (the carteira
+ * import refuses a 0 annualised amount next to a positive charge).
  */
 final class SpreadsheetSavedValues
 {
@@ -29,8 +40,10 @@ final class SpreadsheetSavedValues
      * rows and columns, or (with $cellRef) row numbers and column letters.
      *
      * @return array<int|string,array<int|string,mixed>>
+     *
+     * @throws UnsavedFormulaException when $strict and a formula has no saved result
      */
-    public static function toArray(Worksheet $sheet, bool $cellRef = false): array
+    public static function toArray(Worksheet $sheet, bool $cellRef = false, bool $strict = false): array
     {
         $rows = $sheet->toArray(null, false, false, $cellRef);
 
@@ -43,24 +56,61 @@ final class SpreadsheetSavedValues
             $rowKey = $cellRef ? (int) $row : (int) $row - 1;
             $colKey = $cellRef ? $column : Coordinate::columnIndexFromString($column) - 1;
             if (array_key_exists($rowKey, $rows)) {
-                $rows[$rowKey][$colKey] = self::saved($cell);
+                $rows[$rowKey][$colKey] = self::value($cell, $strict);
             }
         }
 
         return $rows;
     }
 
-    /** One cell: its plain value, or for a formula the result the file saved. */
-    public static function value(Cell $cell): mixed
+    /**
+     * One cell: its plain value, or for a formula the result the file saved.
+     * A formula with no saved result is null (lenient) or an exception (strict).
+     *
+     * @throws UnsavedFormulaException
+     */
+    public static function value(Cell $cell, bool $strict = false): mixed
     {
-        return $cell->isFormula() ? self::saved($cell) : $cell->getValue();
+        if (! $cell->isFormula()) {
+            return $cell->getValue();
+        }
+
+        if (! self::hasSavedResult($cell)) {
+            if ($strict) {
+                throw UnsavedFormulaException::at($cell);
+            }
+
+            return null;
+        }
+
+        return $cell->getOldCalculatedValue();
     }
 
-    private static function saved(Cell $cell): mixed
+    /** False only for a formula whose file carries no result for it. */
+    public static function hasSavedResult(Cell $cell): bool
     {
+        if (! $cell->isFormula()) {
+            return true;
+        }
+
         $cached = $cell->getOldCalculatedValue();
 
         // Some readers leave the formula text where no result was saved.
-        return (is_string($cached) && str_starts_with($cached, '=')) ? null : $cached;
+        return $cached !== null && ! (is_string($cached) && str_starts_with($cached, '='));
+    }
+
+    /**
+     * Every formula cell of the sheet must carry a saved result.
+     *
+     * @throws UnsavedFormulaException naming the first one that does not
+     */
+    public static function assertAllSaved(Worksheet $sheet): void
+    {
+        foreach ($sheet->getCoordinates() as $coordinate) {
+            $cell = $sheet->getCell($coordinate);
+            if (! self::hasSavedResult($cell)) {
+                throw UnsavedFormulaException::at($cell);
+            }
+        }
     }
 }

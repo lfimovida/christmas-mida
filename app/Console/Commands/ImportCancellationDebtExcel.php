@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\CancellationDebtBalance;
 use App\Models\User;
 use App\Support\SpreadsheetSavedValues;
+use App\Support\UnsavedFormulaException;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -50,17 +51,28 @@ class ImportCancellationDebtExcel extends Command
             return Command::FAILURE;
         }
 
-        // --- DÍVIDA source: Comissões em atraso ---
-        $this->info("Parsing Atraso workbook (dívida): {$atrasoPath}");
-        $dividaByCode = $this->parseAtrasoWorkbook($atrasoPath);
-        $this->info("  Found " . count($dividaByCode) . " non-zero dívida entries.");
+        // Both workbooks are read in full before anything is written. A formula
+        // whose file carries no saved result (LF-1140: the engine is never run)
+        // stops the import here, naming the sheet and the cell, rather than
+        // turning a SUBTOTAL into a silent 0 in someone's opening balance.
+        try {
+            // --- DÍVIDA source: Comissões em atraso ---
+            $this->info("Parsing Atraso workbook (dívida): {$atrasoPath}");
+            $dividaByCode = $this->parseAtrasoWorkbook($atrasoPath);
+            $this->info("  Found " . count($dividaByCode) . " non-zero dívida entries.");
 
-        // --- RETENTION FUND source: Saldos dos Canselados ---
-        $retentionByCode = [];
-        if ($saldosPath) {
-            $this->info("Parsing Saldos workbook (retention fund): {$saldosPath}");
-            $retentionByCode = $this->parseSaldosWorkbook($saldosPath);
-            $this->info("  Found " . count($retentionByCode) . " non-zero retention fund entries.");
+            // --- RETENTION FUND source: Saldos dos Canselados ---
+            $retentionByCode = [];
+            if ($saldosPath) {
+                $this->info("Parsing Saldos workbook (retention fund): {$saldosPath}");
+                $retentionByCode = $this->parseSaldosWorkbook($saldosPath);
+                $this->info("  Found " . count($retentionByCode) . " non-zero retention fund entries.");
+            }
+        } catch (UnsavedFormulaException $e) {
+            $this->error($e->getMessage());
+            Log::warning('ImportCancellationDebtExcel refused: ' . $e->getMessage());
+
+            return Command::FAILURE;
         }
 
         // Normalize codes (strip leading zeros) so "022" and "22" collapse into the same bucket.
@@ -233,7 +245,7 @@ class ImportCancellationDebtExcel extends Command
         $sheet = $spreadsheet->getActiveSheet();
         // SUBTOTAL rows read as the number the workbook saved (LF-1140: the
         // formula is never run here); no currency formatting.
-        $rows = SpreadsheetSavedValues::toArray($sheet, cellRef: true);
+        $rows = SpreadsheetSavedValues::toArray($sheet, cellRef: true, strict: true);
 
         // Find the header row by locating "Mediadores:" in column A
         $headerRow = [];
@@ -295,7 +307,7 @@ class ImportCancellationDebtExcel extends Command
     {
         $spreadsheet = IOFactory::load($path);
         $sheet = $spreadsheet->getActiveSheet();
-        $rows = SpreadsheetSavedValues::toArray($sheet, cellRef: true);
+        $rows = SpreadsheetSavedValues::toArray($sheet, cellRef: true, strict: true);
 
         // Find header row(s) by looking for "Dezembro" in column B
         // and record the column indices of Total and 2025 relative to that header.

@@ -4,8 +4,11 @@ namespace Tests\Feature;
 
 use App\Console\Commands\ImportCarteira;
 use App\Models\CancellationDebtBalance;
+use App\Models\Policy;
+use App\Models\RvsSnapshotReceipt;
 use App\Models\User;
 use App\Services\Rvs\RvsFileDetector;
+use App\Services\Rvs\RvsSnapshotImporter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
@@ -15,17 +18,18 @@ use Tests\TestCase;
 /**
  * LF-1140 hardening: the readers of uploaded / operator-supplied workbooks
  * never run the formula engine. A formula cell reads as the result the file
- * saved (what Excel shows); a formula saved without a result reads as nothing.
- * Cells with no formula read exactly as before.
+ * saved (what Excel shows). Cells with no formula read exactly as before.
  *
- * Each case writes the SAME workbook three ways:
- *  - plain values (no formulas): today's result, unchanged;
- *  - formulas saved with their result (what Excel writes): same result;
- *  - formulas saved WITHOUT pre-calculation (PhpSpreadsheet then stores 0
- *    as the saved result): only the engine could produce the real number,
- *    so getting it would prove the formula was evaluated.
+ * Each case writes the SAME invented workbook in up to four ways:
+ *  - plain:       no formulas — today's result, unchanged;
+ *  - cached:      formulas saved with their result (what Excel writes);
+ *  - placeholder: written WITHOUT pre-calculation — PhpSpreadsheet stores
+ *                 <v>0</v> as each formula's "result";
+ *  - no-result:   the formula has no <v> at all (the file carries no value).
  *
- * Values are invented.
+ * The money imports (carteira, cancellation debt) must REFUSE a file whose
+ * numbers it does not carry, naming the sheet and cell, and store nothing.
+ * The RVS snapshot/detector must read such a cell as unreadable (null), never 0.
  */
 class SpreadsheetFormulasNotEvaluatedTest extends TestCase
 {
@@ -42,8 +46,11 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
         parent::tearDown();
     }
 
-    /** @param callable(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet):void $fill */
-    private function workbook(callable $fill, bool $precalc = true, ?string $sheetTitle = null): string
+    /**
+     * @param callable(\PhpOffice\PhpSpreadsheet\Worksheet\Worksheet):void $fill
+     * @param 'plain'|'cached'|'placeholder'|'no-result' $mode
+     */
+    private function workbook(callable $fill, string $mode, ?string $sheetTitle = null): string
     {
         $book = new Spreadsheet();
         $sheet = $book->getActiveSheet();
@@ -54,10 +61,26 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
 
         $path = tempnam(sys_get_temp_dir(), 'fx1140') . '.xlsx';
         $writer = new Xlsx($book);
-        $writer->setPreCalculateFormulas($precalc);
+        $writer->setPreCalculateFormulas($mode === 'plain' || $mode === 'cached');
         $writer->save($path);
 
+        if ($mode === 'no-result') {
+            // Drop the <v> PhpSpreadsheet writes after each formula.
+            $zip = new \ZipArchive();
+            $zip->open($path);
+            $xml = $zip->getFromName('xl/worksheets/sheet1.xml');
+            $stripped = preg_replace('#(</f>)<v>[^<]*</v>#', '$1', $xml, -1, $count);
+            $this->assertGreaterThan(0, $count, 'pré-condição: havia <v> para retirar');
+            $zip->addFromString('xl/worksheets/sheet1.xml', $stripped);
+            $zip->close();
+        }
+
         return $this->paths[] = $path;
+    }
+
+    private function formulas(string $mode): bool
+    {
+        return $mode !== 'plain';
     }
 
     // ---- RvsFileDetector::probe ------------------------------------------
@@ -68,8 +91,8 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
             $sheet->fromArray([['Tomador', 'Recibo', 'Situacao']], null, 'A1');
             $sheet->setCellValue('A2', 'Cliente Inventado');
             $sheet->setCellValue('B2', 'R1');
-            $sheet->setCellValue('C2', $mode === 'plain' ? 'anulado' : '="anu"&"lado"');
-        }, precalc: $mode !== 'no-cache');
+            $sheet->setCellValue('C2', $this->formulas($mode) ? '="anu"&"lado"' : 'anulado');
+        }, $mode);
     }
 
     public function test_the_rvs_detector_reads_saved_values_and_never_runs_a_formula(): void
@@ -78,7 +101,23 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
 
         $this->assertSame('cancelled-receipts', $detector->detect($this->rvsExport('plain'))['key'] ?? null, 'sem fórmulas: igual a hoje');
         $this->assertSame('cancelled-receipts', $detector->detect($this->rvsExport('cached'))['key'] ?? null, 'valor gravado pelo Excel');
-        $this->assertNull($detector->detect($this->rvsExport('no-cache')), 'a fórmula foi avaliada');
+        $this->assertNull($detector->detect($this->rvsExport('placeholder')), 'a fórmula foi avaliada');
+        $this->assertNull($detector->detect($this->rvsExport('no-result')), 'sem valor gravado: ilegível, não reconhecido');
+    }
+
+    // ---- RvsSnapshotImporter -------------------------------------------------
+
+    public function test_the_rvs_snapshot_reads_a_formula_with_no_saved_result_as_null_never_zero(): void
+    {
+        $path = $this->workbook(function ($sheet) {
+            $sheet->fromArray([['Modalidade', 'Apolice', 'Recibo', 'Premio Total', 'Situacao']], null, 'A1');
+            $sheet->fromArray([['7', '900001', 'R-FX', null, 'anulado']], null, 'A2');
+            $sheet->setCellValue('D2', '=10+32.1');
+        }, 'no-result');
+
+        app(RvsSnapshotImporter::class)->import($path, 'cancelled-receipts');
+
+        $this->assertNull(RvsSnapshotReceipt::where('receipt_number', 'R-FX')->value('premium_total'), 'ilegível = null, nunca 0');
     }
 
     // ---- import:cancellation-debt-excel -----------------------------------
@@ -87,10 +126,11 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
     private function atraso(string $mode): string
     {
         return $this->workbook(function ($sheet) use ($mode) {
+            $sheet->setTitle('Atraso 2026');
             $sheet->fromArray([['Mediador', 'Dezembro', 'Janeiro', 'Total', '2025']], null, 'A1');
             $sheet->fromArray([['Mediador Inventado-105', 10, 20, null, 5]], null, 'A2');
-            $sheet->setCellValue('D2', $mode === 'plain' ? 30 : '=B2+C2');
-        }, precalc: $mode !== 'no-cache');
+            $sheet->setCellValue('D2', $this->formulas($mode) ? '=B2+C2' : 30);
+        }, $mode);
     }
 
     /** Saldos: the "Totais:" row sums 40 (formula or plain). */
@@ -100,15 +140,20 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
             $sheet->fromArray([['Mediadores:', 'Mediador Inventado 105', 'Totais:']], null, 'A1');
             $sheet->fromArray([['Jan', 40, null]], null, 'A2');
             $sheet->setCellValue('A3', 'Totais:');
-            $sheet->setCellValue('B3', $mode === 'plain' ? 40 : '=SUBTOTAL(9,B2:B2)');
-        }, precalc: $mode !== 'no-cache');
+            $sheet->setCellValue('B3', $this->formulas($mode) ? '=SUBTOTAL(9,B2:B2)' : 40);
+        }, $mode);
+    }
+
+    private function debtUser(): User
+    {
+        return User::where('agent_code', '1105')->first()
+            ?? User::factory()->create(['agent_code' => '1105', 'email_verified_at' => now(), 'opening_retention_fund' => 0]);
     }
 
     /** @return array{0: ?float, 1: float} [imported dívida, opening retention] */
     private function runDebtImport(string $mode): array
     {
-        $user = User::where('agent_code', '1105')->first()
-            ?? User::factory()->create(['agent_code' => '1105', 'email_verified_at' => now()]);
+        $user = $this->debtUser();
 
         $this->artisan('import:cancellation-debt-excel', [
             'atraso' => $this->atraso($mode),
@@ -125,41 +170,64 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
     {
         $this->assertSame([35.0, 40.0], $this->runDebtImport('plain'), 'sem fórmulas: igual a hoje');
         $this->assertSame([35.0, 40.0], $this->runDebtImport('cached'), 'valores gravados pelo Excel');
+    }
 
-        // Without a saved result the Total and the SUBTOTAL read as nothing:
-        // only the 2025 column (a plain 5) is left, and no retention.
-        $this->assertSame([5.0, 0.0], $this->runDebtImport('no-cache'), 'a fórmula foi avaliada');
+    public function test_the_cancellation_debt_import_refuses_a_formula_with_no_saved_result_and_stores_nothing(): void
+    {
+        $user = $this->debtUser();
+
+        $this->artisan('import:cancellation-debt-excel', [
+            'atraso' => $this->atraso('no-result'),
+            'saldos' => $this->saldos('plain'),
+            '--force' => true,
+        ])
+            ->expectsOutputToContain('Folha «Atraso 2026», célula D2')
+            ->assertFailed();
+
+        $this->assertSame(0, CancellationDebtBalance::where('user_id', $user->id)->count(), 'nada gravado');
+        $this->assertSame(0.0, (float) $user->fresh()->opening_retention_fund, 'nada gravado (nem a retenção do outro livro)');
+
+        // The SUBTOTAL of the Saldos book, same rule.
+        $this->artisan('import:cancellation-debt-excel', [
+            'atraso' => $this->atraso('plain'),
+            'saldos' => $this->saldos('no-result'),
+            '--force' => true,
+        ])
+            ->expectsOutputToContain('célula B3')
+            ->assertFailed();
+
+        $this->assertSame(0, CancellationDebtBalance::where('user_id', $user->id)->count(), 'nada gravado');
     }
 
     // ---- import:carteira ---------------------------------------------------
 
+    private const CARTEIRA_SHEET = 'Carteira do Agente 900';
+
     /**
      * One agent sheet: portfolio total in C6, one policy row whose G column
-     * is the annualised amount (=F10*7 → 70; deliberately NOT the
-     * splitting's ×12, so the command's own fallback reads differently).
+     * is the annualised amount (=F10*7 → 70; deliberately NOT the splitting's
+     * ×12, so the command's own fallback would read differently).
      */
-    private function carteira(string $mode): \PhpOffice\PhpSpreadsheet\Worksheet\Worksheet
+    private function carteiraFile(string $mode): string
     {
-        $path = $this->workbook(function ($sheet) use ($mode) {
+        return $this->workbook(function ($sheet) use ($mode) {
             $sheet->setCellValue('A3', 'Nome');
             $sheet->setCellValue('C3', 'Agente Inventado');
             $sheet->setCellValue('A6', 'Carteira do Agente');
             $sheet->fromArray([['Apólice', 'Início', 'Tipo', 'NIF', 'Fracionamento', 'Cobrado', 'Anualizado', 'Estado', 'Anulação']], null, 'A9');
             $sheet->fromArray([['07/900001', null, 'VHB', '999999990', 'Mensal', 10, null, 'Ativa', null]], null, 'A10');
-            if ($mode === 'plain') {
-                $sheet->setCellValue('G10', 70);
-                $sheet->setCellValue('C6', 70);
-            } else {
+            if ($this->formulas($mode)) {
                 $sheet->setCellValue('G10', '=F10*7');
                 $sheet->setCellValue('C6', '=SUM(G10:G10)');
+            } else {
+                $sheet->setCellValue('G10', 70);
+                $sheet->setCellValue('C6', 70);
             }
-        }, precalc: $mode !== 'no-cache', sheetTitle: 'Carteira do Agente 900');
-
-        return IOFactory::load($path)->getActiveSheet();
+        }, $mode, self::CARTEIRA_SHEET);
     }
 
     /** @return array{0: float, 1: float} [portfolio total, annualised amount of the row] */
-    private function readCarteira(string $mode, string $splitting = 'Mensal'): array
+    private function readCarteira(string $mode): array
     {
         $command = app(ImportCarteira::class);
         $command->setLaravel($this->app);
@@ -168,7 +236,7 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
             new \Symfony\Component\Console\Output\NullOutput(),
         ));
 
-        $sheet = $this->carteira($mode);
+        $sheet = IOFactory::load($this->carteiraFile($mode))->getActiveSheet();
         $call = fn (string $method, ...$args) => (new \ReflectionMethod($command, $method))->invoke($command, ...$args);
 
         $metadata = $call('readMetadata', $sheet, 900);
@@ -182,11 +250,35 @@ class SpreadsheetFormulasNotEvaluatedTest extends TestCase
     {
         $this->assertSame([70.0, 70.0], $this->readCarteira('plain'), 'sem fórmulas: igual a hoje');
         $this->assertSame([70.0, 70.0], $this->readCarteira('cached'), 'valores gravados pelo Excel');
+    }
 
-        // Saved without pre-calculation, the file carries 0 as each formula's
-        // result: that 0 is what is read, never the engine's 70.
-        [$total, $annual] = $this->readCarteira('no-cache');
-        $this->assertSame(0.0, $total, 'a fórmula do total foi avaliada');
-        $this->assertSame(0.0, $annual, 'a fórmula da linha foi avaliada');
+    /** @dataProvider unreadableCarteiras */
+    public function test_the_carteira_import_refuses_a_file_whose_numbers_it_does_not_carry(string $mode, string $cell): void
+    {
+        // The command exit()s without these (loadCaches); they are seeded on DEV/prod.
+        foreach (['active' => 'Ativa', 'cancelled' => 'Anulada'] as $slug => $name) {
+            \App\Models\PolicyStatus::firstWhere('slug', $slug)
+                ?? \App\Models\PolicyStatus::forceCreate(['name' => $name, 'slug' => $slug]);
+        }
+
+        $policies = Policy::count();
+        $users = User::count();
+
+        $this->artisan('import:carteira', ['path' => $this->carteiraFile($mode), '--force' => true])
+            ->expectsOutputToContain('Folha «' . self::CARTEIRA_SHEET . '», célula ' . $cell)
+            ->assertFailed();
+
+        $this->assertSame($policies, Policy::count(), 'nenhuma apólice gravada');
+        $this->assertSame($users, User::count(), 'nenhum utilizador criado');
+    }
+
+    public static function unreadableCarteiras(): array
+    {
+        return [
+            // No <v>: the first formula in the sheet (C6, the portfolio total).
+            'formula with no saved result' => ['no-result', 'C6'],
+            // <v>0</v> placeholders: G10 = 0 while F10 charges 10.
+            'saved 0 in G with a charge in F' => ['placeholder', 'G10'],
+        ];
     }
 }
