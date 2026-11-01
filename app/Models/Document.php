@@ -103,6 +103,12 @@ class Document extends Model
         if (!$this->funding_required_document_id) {
             return null;
         }
+        // LF-1104: a passport / título de residência uploaded into the identity
+        // slot is named after its own type, not after the slot («Cartão de
+        // Cidadão»). Only that slot stores a type on an upload.
+        if ($this->identity_document_type && !\App\Support\HolderIdentity::isCc($this->identity_document_type)) {
+            return \App\Support\HolderIdentity::label($this->identity_document_type);
+        }
         // Lazy loading is disabled app-wide (strict mode), so only touch the
         // relation when it was eager-loaded; otherwise read the title with an
         // explicit query. Keeps this safe regardless of how the doc was fetched.

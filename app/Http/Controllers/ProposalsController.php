@@ -1925,6 +1925,10 @@ class ProposalsController extends Controller
             foreach ($proposal->proposalDetails->accountHolders as $holder) {
                 $holderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                     ->where('account_holder_id', $holder->id)
+                    // LF-1104: os uploads do cliente no pedido do CC (um passaporte
+                    // leva identity_document_type) não são a identificação da
+                    // criação, e podem estar ainda por submeter.
+                    ->whereNull('funding_required_document_id')
                     ->where(function($q) {
                         $q->where('document_type', 'cc')
                           ->orWhere(function($subQ) {

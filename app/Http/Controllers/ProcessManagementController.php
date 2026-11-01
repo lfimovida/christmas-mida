@@ -1091,7 +1091,7 @@ class ProcessManagementController extends Controller
             // aprova nem se avisa o cliente de que a documentação está validada.
             if (! $proposal->ccRequirementMet()) {
                 return back()->withErrors([
-                    'docs_validate' => 'Falta o Cartão de Cidadão (frente e verso) de pelo menos um titular — a documentação só pode ser aprovada quando estiver completo.',
+                    'docs_validate' => 'Falta o documento de identificação (Cartão de Cidadão: frente e verso) de pelo menos um titular — a documentação só pode ser aprovada quando estiver completo.',
                 ]);
             }
 
@@ -3925,6 +3925,9 @@ class ProcessManagementController extends Controller
                 ->where('is_sensitive', true)
                 ->get()
                 ->groupBy('account_holder_id');
+            // LF-1104: the identity document each holder was registered with.
+            $slotHolderTypes = ($proposal->proposalDetails?->accountHolders ?? collect())
+                ->mapWithKeys(fn ($h) => [$h->id => \App\Support\HolderIdentity::type($h->identity_document_type)]);
 
             // One lookup for every uploader the checklist may need (staff slot
             // uploads + identity documents) — feeds the "Carregado por X (cargo)"
@@ -3946,7 +3949,7 @@ class ProcessManagementController extends Controller
                 ->pluck('media_document_id')
                 ->flip();
 
-            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder, $proposal, $uploaderInfo, $whatsappDocIds) {
+            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder, $slotHolderTypes, $proposal, $uploaderInfo, $whatsappDocIds) {
                 $key = $req->id . ':' . ($holderId ?? 'null');
                 $files = [];
 
@@ -3966,13 +3969,16 @@ class ProcessManagementController extends Controller
                             // upload in the right place. Legacy: no type = CC.
                             'document_side' => $idDoc->document_side ?: $idDoc->cc_side,
                             'identity_document_type' => $idType,
-                            // A passport or título de residência is shown here so it
-                            // is not lost, but it does NOT satisfy the Cartão de
-                            // Cidadão the client is still asked for, and so it is not
-                            // part of the validation cycle either — the category
-                            // status below ignores it, and fundingValidationSummary
-                            // never picked it up.
-                            'identity_only' => $idType !== 'cc',
+                            // A document of another type than the holder's (a
+                            // passport of a holder registered with a CC) is shown
+                            // here so it is not lost, but it does NOT satisfy the
+                            // identity document the client is still asked for, and
+                            // so it is not part of the validation cycle either —
+                            // the category status below ignores it, and
+                            // fundingValidationSummary never picks it up. LF-1104:
+                            // the holder's own type (passport for a passport
+                            // holder) is the requirement and is validated.
+                            'identity_only' => $idType !== ($slotHolderTypes[$holderId] ?? 'cc'),
                             'uploaded_by'      => $uploaderInfo[$idDoc->created_by]['name'] ?? null,
                             'uploaded_by_role' => $uploaderInfo[$idDoc->created_by]['role'] ?? null,
                         ];
@@ -4096,11 +4102,18 @@ class ProcessManagementController extends Controller
                     $ccReqId = optional($requiredDocs->first(fn ($r) => $r->isCcSlot()))->id;
                     $holderCCs = Document::where('account_holder_id', $holder->id)
                         ->where(function($q) use ($ccReqId) {
+                            // LF-1104: um upload no pedido do CC (com tipo, se for
+                            // um passaporte) só entra pelo ramo de baixo, já
+                            // submetido — a equipa nunca vê o que o cliente ainda
+                            // não submeteu.
                             $q->where(function($id) {
-                                $id->where('document_type', 'cc')
-                                   ->orWhere(function($subQ) {
-                                       $subQ->whereNotNull('identity_document_type')
-                                            ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                                $id->whereNull('funding_required_document_id')
+                                   ->where(function ($t) {
+                                       $t->where('document_type', 'cc')
+                                         ->orWhere(function($subQ) {
+                                             $subQ->whereNotNull('identity_document_type')
+                                                  ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                                         });
                                    });
                             });
                             if ($ccReqId) {
@@ -4122,7 +4135,10 @@ class ProcessManagementController extends Controller
                                 'document_side' => $doc->document_side,
                                 'identity_document_type' => $doc->identity_document_type,
                                 'is_slot_upload' => $isSlotUpload,
-                                'label' => $isSlotUpload ? 'Cartão de Cidadão (enviado pelo cliente)' : $doc->identityLabel(),
+                                // LF-1104: o rótulo diz o tipo (um passaporte não é «Cartão de Cidadão»).
+                                'label' => $isSlotUpload
+                                    ? \App\Support\HolderIdentity::label($doc->identity_document_type) . ' (enviado pelo cliente)'
+                                    : $doc->identityLabel(),
                                 'purged' => $doc->purged_at !== null,
                             ];
                         });
