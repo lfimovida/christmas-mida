@@ -9415,8 +9415,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
                             {/* Titulares — cartões dos titulares, RGPD por titular e 2.º titular */}
                             <TabsContent value="titulares" forceMount className="mt-6 data-[state=inactive]:hidden">
-                                {/* LF-1164 — canal das notificações automáticas ao cliente */}
-                                {showHoldersSection && notificationChannel && (
+                                {showHoldersSection && (
+                                    // LF-1164 — canal das notificações automáticas
+                                    // ao cliente (sem estado, o cartão não desenha nada).
                                     <NotificationChannelCard
                                         proposalId={proposal?.id}
                                         state={notificationChannel}
