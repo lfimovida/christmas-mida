@@ -85,7 +85,7 @@ class MicrositeRecruitmentTest extends TestCase
 
     private function apply(User $agent, array $overrides = [])
     {
-        return $this->post(route('microsite.recruitment.store', $agent->microsite_slug), $this->payload($overrides));
+        return $this->post(route('microsite.apply', $agent->microsite_slug), $this->payload($overrides));
     }
 
     // ---- A secção na página -------------------------------------------------
@@ -142,7 +142,7 @@ class MicrositeRecruitmentTest extends TestCase
 
     public function test_unknown_or_inactive_slug_refuses_applications(): void
     {
-        $this->post(route('microsite.recruitment.store', 'ninguem'), $this->payload())->assertNotFound();
+        $this->post(route('microsite.apply', 'ninguem'), $this->payload())->assertNotFound();
 
         $director = $this->makeAgent('TeamDirector');
         $director->syncRoles(['Inactive']);

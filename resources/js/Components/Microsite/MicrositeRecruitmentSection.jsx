@@ -66,7 +66,7 @@ const MicrositeRecruitmentSection = forwardRef(function MicrositeRecruitmentSect
             form.setError("curriculo", fileError);
             return;
         }
-        form.post(route("microsite.recruitment.store", agent.slug), {
+        form.post(route("microsite.apply", agent.slug), {
             preserveScroll: true,
             forceFormData: true,
             onSuccess: () => {

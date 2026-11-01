@@ -60,7 +60,7 @@ Route::post('/consultor/{slug}/contacto', [\App\Http\Controllers\MicrositeContro
 // vive no controller).
 Route::post('/consultor/{slug}/candidatura', [\App\Http\Controllers\MicrositeRecruitmentController::class, 'apply'])
     ->middleware(['throttle:public-forms', 'throttle:recruitment-form'])
-    ->name('microsite.recruitment.store');
+    ->name('microsite.apply');
 
 Route::get('/imobiliario', [RealEstateController::class, 'index'])->name('real-estate');
 Route::get('/imobiliario/search', [RealEstateController::class, 'search'])->name('real-estate.search');
