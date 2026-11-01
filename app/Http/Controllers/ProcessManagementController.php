@@ -6021,12 +6021,26 @@ class ProcessManagementController extends Controller
                 'bank_manager_name'  => trim((string) $manager['gestor_nome']),
                 'bank_manager_phone' => trim((string) $manager['gestor_contacto']),
                 'bank_manager_email' => filter_var($manager['email'], FILTER_VALIDATE_EMAIL) ? trim((string) $manager['email']) : null,
+                // O rodapé «retirar o consentimento» dos emails ao cliente
+                // (emails.partials.rgpd-withdraw-footer) só aparece com isto.
+                'rgpd_withdraw_url'  => \App\Models\ProposalRgpdConsent::withdrawUrlForProposal($proposal),
             ];
 
             if ($clientOn && $firstHolder) {
                 $this->sendClientStageEmail($proposal, 'funding_deed_scheduled_client', $data, $firstHolder, $clientEmailTypes, $skippedClientTypes, $resend);
             }
-            if ($consultantOn) {
+            // Uma vez por entrada na etapa, como o email ao cliente: recuar e
+            // voltar a «Escrituras Agendada» não repete o aviso ao consultor
+            // (o registo de emails do processo é a memória).
+            $consultantSentAt = $consultantOn ? $this->stageEmailSentAt($proposal, 'funding_deed_scheduled_consultant', $newStage) : null;
+            if ($consultantSentAt) {
+                $this->writeStageHistory(
+                    $proposal,
+                    'Email ao consultor não reenviado (já enviado em ' . $consultantSentAt->format('d/m/Y H:i') . '): '
+                    . \App\Models\ProposalEmailLog::attemptedTypeName('funding_deed_scheduled_consultant') . '.'
+                );
+            }
+            if ($consultantOn && !$consultantSentAt) {
                 $this->sendInternalAfterResponse('funding_deed_scheduled_consultant', $proposal, fn () => \App\Services\EmailNotificationService::send(
                     'funding_deed_scheduled_consultant',
                     $data + ['proposal_detail_url' => url("/processos/detalhe/{$proposal->detailKey()}")],
@@ -6669,6 +6683,28 @@ class ProcessManagementController extends Controller
         return null;
     }
 
+    /**
+     * LF-1112: quando saiu um email deste tipo para esta etapa, a qualquer
+     * destinatário (o do consultor resolve-se nas Definições de Email, por isso
+     * não se compara o endereço).
+     */
+    private function stageEmailSentAt(Proposal $proposal, string $typeKey, string $stage): ?\Illuminate\Support\Carbon
+    {
+        $rows = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', $typeKey)
+            ->whereNotNull('sent_at')
+            ->orderBy('sent_at')
+            ->get(['sent_at', 'context', 'subject']);
+
+        foreach ($rows as $row) {
+            if ($this->clientStageEmailStage($typeKey, $row) === $stage) {
+                return \Illuminate\Support\Carbon::parse($row->sent_at);
+            }
+        }
+
+        return null;
+    }
+
     private function clientStageEmailStage(string $typeKey, \App\Models\ProposalEmailLog $row): ?string
     {
         $fromContext = is_array($row->context) ? ($row->context['new_stage'] ?? null) : null;
@@ -6680,6 +6716,7 @@ class ProcessManagementController extends Controller
             'funding_approved_client' => 'Crédito Aprovado',
             'funding_deeded_client'   => 'Escriturado',
             'funding_deed_scheduled_client' => 'Escrituras Agendada',
+            'funding_deed_scheduled_consultant' => 'Escrituras Agendada',
             'funding_cancelled_client' => match (true) {
                 str_contains(mb_strtolower((string) $row->subject), 'descontinuado') => 'Descontinuado',
                 str_contains(mb_strtolower((string) $row->subject), 'recusado')      => 'Recusado RGPD',

@@ -51,4 +51,6 @@
     </tr>
 
     @include('emails.partials.contact-pills')
+
+    @include('emails.partials.rgpd-withdraw-footer')
 @endsection

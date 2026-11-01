@@ -302,6 +302,55 @@ class DeedScheduledBankManagerEmailTest extends TestCase
         Notification::assertNotSentTo(Notification::route('mail', self::CLIENT_EMAIL), FundingDeedScheduledClientNotification::class);
     }
 
+    public function test_going_back_and_forward_does_not_email_the_consultant_twice(): void
+    {
+        $proposal = $this->makeProposal();
+        $this->move($proposal, 'Escrituras Agendada')->assertSuccessful();
+        $this->assertSame(1, DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'funding_deed_scheduled_consultant')->count(), 'o envio ao consultor fica no registo');
+
+        $this->move($proposal, 'Crédito Aprovado')->assertSuccessful();
+        Notification::fake();
+        $this->move($proposal->fresh(), 'Escrituras Agendada')->assertSuccessful();
+
+        Notification::assertNotSentTo($this->consultant, FundingDeedScheduledConsultantNotification::class);
+        $this->assertTrue(
+            DB::table('proposal_status_histories')->where('proposal_id', $proposal->id)
+                ->where('description', 'like', 'Email ao consultor não reenviado%')->exists()
+        );
+    }
+
+    public function test_the_client_email_carries_the_rgpd_withdraw_link(): void
+    {
+        Notification::fake();
+        $proposal = $this->makeProposal();
+
+        $this->move($proposal, 'Escrituras Agendada')->assertSuccessful();
+
+        $this->clientGot(fn ($d) => !empty($d['rgpd_withdraw_url']));
+    }
+
+    public function test_the_withdraw_footer_renders_with_and_without_the_link(): void
+    {
+        $proposal = $this->makeProposal();
+        $base = [
+            'client_name'        => 'Cliente Escritura',
+            'bank_name'          => 'BPI',
+            'bank_manager_name'  => 'Rita Gestora',
+            'bank_manager_phone' => '210000111',
+        ];
+        $render = fn (array $data) => (string) (new FundingDeedScheduledClientNotification($data, $proposal))
+            ->toMail(Notification::route('mail', self::CLIENT_EMAIL))->render();
+
+        $with = $render($base + ['rgpd_withdraw_url' => 'https://lf.example.invalid/rgpd/abc']);
+        $this->assertStringContainsString('retirar o teu consentimento RGPD', $with);
+        $this->assertStringContainsString('https://lf.example.invalid/rgpd/abc', $with);
+
+        $without = $render($base);
+        $this->assertStringContainsString('Rita Gestora', $without);
+        $this->assertStringNotContainsString('retirar o teu consentimento RGPD', $without);
+    }
+
     public function test_the_client_email_renders_the_contacts(): void
     {
         $proposal = $this->makeProposal();
