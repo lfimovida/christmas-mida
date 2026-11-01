@@ -410,6 +410,8 @@ class AppServiceProvider extends ServiceProvider
         foreach ([
             'microsite-contact' => 10,
             'rgpd-whatsapp-consent' => 10,
+            // LF-252 — retirada do RGPD com confirmação por NIF.
+            'rgpd-withdrawal' => 10,
             'mida-assets-upload' => 10,
             'process-whatsapp-save-document' => 30,
             'process-notes' => 20,

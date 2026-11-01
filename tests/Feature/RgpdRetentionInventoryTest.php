@@ -188,7 +188,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposal_bank_managers' => 'contacto profissional do gestor DO BANCO, não do titular',
         'proposal_bank_responses' => 'só banco + datas de resposta; nenhum dado da pessoa',
         // --- retenção legal que se sobrepõe ao Art. 17 ---
-        'fundings' => 'crédito concretizado: withdraw() devolve BLOCKED_FUNDING e não expurga nada (AML 7a / fiscal 10a)',
+        'fundings' => 'crédito concretizado: withdraw() faz a retirada PARCIAL (LF-252: marketing, WhatsApp e Mida param) e não expurga nada (AML 7a / fiscal 10a)',
+        // LF-252 — o registo das retiradas que não apagam o processo.
+        'rgpd_withdrawal_requests' => 'registo das retiradas parciais (crédito escriturado) e do imobiliário: só ids, o tipo, a lista do que parou e datas; nenhum dado da pessoa. É a prova do pedido e o que mantém a Mida/WhatsApp/marketing parados',
         'commission_policies' => 'base de comissões sobre apólices concretizadas — retenção fiscal',
         'commission_receipts' => 'recibo de comissão do consultor (documento interno/fiscal)',
         'rvs_snapshot_receipts' => 'importação de recibos da RVS (apólices concretizadas) — retenção fiscal',

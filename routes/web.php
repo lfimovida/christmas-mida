@@ -287,7 +287,10 @@ Route::group(['prefix' => 'publico'], function () {
     // RGPD consent (token-based, no auth)
     Route::get('/rgpd/{token}', [\App\Http\Controllers\RgpdConsentController::class, 'show'])->name('public.rgpd.show');
     Route::post('/rgpd/{token}/aceitar', [\App\Http\Controllers\RgpdConsentController::class, 'accept'])->name('public.rgpd.accept');
-    Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])->name('public.rgpd.reject');
+    // LF-252: NIF-checked withdrawal, same limiter as the real-estate one.
+    Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])
+        ->middleware('throttle:rgpd-withdrawal')
+        ->name('public.rgpd.reject');
     // Change just the WhatsApp permission, after signing (LF-152). Art. 7(3):
     // withdrawing has to be as easy as giving, and the only withdrawal this page
     // offered cancelled the financing process along with it.
@@ -300,6 +303,10 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/rgpd-imobiliario/{token}', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'show'])->name('public.real-estate-rgpd.show');
     Route::post('/rgpd-imobiliario/{token}/aceitar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'accept'])->name('public.real-estate-rgpd.accept');
     Route::post('/rgpd-imobiliario/{token}/recusar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'reject'])->name('public.real-estate-rgpd.reject');
+    // LF-252: retirar DEPOIS de assinar (confirma com o NIF; idempotente).
+    Route::post('/rgpd-imobiliario/{token}/retirar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'withdraw'])
+        ->middleware('throttle:rgpd-withdrawal')
+        ->name('public.real-estate-rgpd.withdraw');
 
     // O proprietário revê as condições e envia-nos o contrato de angariação
     // assinado (LF-1166 / decisão do Ricardo 22/09). Mesma mecânica do RGPD

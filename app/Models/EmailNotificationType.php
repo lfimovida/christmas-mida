@@ -105,6 +105,8 @@ class EmailNotificationType extends Model
         'trainee_set_password'   => 'O próprio formando criado',
         'documents_sent_to_bank' => 'Os bancos escolhidos em cada processo',
         'bank_daily_reminder'    => 'Os bancos que ainda não responderam',
+        // LF-252: os bancos a quem o dossier do processo retirado foi enviado.
+        'rgpd_withdrawal_bank_notice' => 'Os bancos que receberam o dossier do processo',
         'client_report_sent'     => 'O cliente (1.º titular do processo)',
     ];
 

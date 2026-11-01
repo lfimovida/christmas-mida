@@ -39,7 +39,22 @@ class RgpdConsentWithdrawalService
 
     public const RESULT_PENDING_ERASURE = 'pending_erasure';
 
-    public const RESULT_BLOCKED_FUNDING = 'blocked_funding';
+    /**
+     * LF-252 — the process was funded: legal retention keeps the data, but the
+     * processing that rested on consent alone stopped and the request is on
+     * record (rgpd_withdrawal_requests). Idempotent: a repeat returns this too.
+     */
+    public const RESULT_PARTIAL = 'partial_withdrawal';
+
+    public const PARTIAL_KIND_CREDIT = 'credit_partial';
+
+    public const PARTIAL_KIND_REAL_ESTATE = 'real_estate';
+
+    /** What a partial withdrawal stops, as written on its record. */
+    public const PARTIAL_STOPPED = ['marketing', 'whatsapp', 'mida'];
+
+    /** Email type of the notice to the banks that received the dossier. */
+    public const BANK_NOTICE_KEY = 'rgpd_withdrawal_bank_notice';
 
     public const RESULT_NIF_MISMATCH = 'nif_mismatch';
 
@@ -82,16 +97,20 @@ class RgpdConsentWithdrawalService
         }
 
         $proposal = $consent->proposal;
-        if ($proposal && $proposal->funding()->exists()) {
-            // Legal retention (AML 7y, fiscal 10y) wins over RGPD Art. 17.
-            return self::RESULT_BLOCKED_FUNDING;
-        }
 
         // Normalise NIFs to digits only — defends against accidental spaces.
+        // LF-252: checked BEFORE the funding branch, which now acts too.
         $expected = preg_replace('/\D/', '', (string) $consent->client_nif);
         $supplied = preg_replace('/\D/', '', $confirmedNif);
-        if ($expected === '' || $supplied !== $expected) {
+        if ($expected === '' || ! hash_equals($expected, $supplied)) {
             return self::RESULT_NIF_MISMATCH;
+        }
+
+        if ($proposal && $proposal->funding()->exists()) {
+            // Legal retention (AML 7y, fiscal 10y) wins over RGPD Art. 17, so
+            // nothing is erased. What rested on consent alone still stops
+            // (LF-252, André 26/10): marketing, WhatsApp and the Mida.
+            return self::withdrawPartially($consent, $proposal);
         }
 
         // Snapshot identity + bank-simulations flag BEFORE the transaction so
@@ -100,6 +119,10 @@ class RgpdConsentWithdrawalService
         $context = [
             'client_name' => $consent->client_name,
             'client_email' => $consent->client_email,
+            // LF-252: the bank notice names the titular the way the bank knows
+            // him; the tx anonymises both, so they are captured here.
+            'client_nif' => $consent->client_nif,
+            'bank_recipients' => $proposal ? self::bankRecipients($proposal) : [],
             'sent_at' => optional($consent->sent_at)->format('Y-m-d H:i'),
             // Os bancos têm dados do cliente se houve mapa de simulações OU se o
             // dossier lhes foi enviado (o envio não cria mapa).
@@ -178,10 +201,15 @@ class RgpdConsentWithdrawalService
                 }
 
                 // Best-effort post-transaction notifications.
+                $context['banks_notified'] = $proposal !== null && $context['bank_recipients'] !== []
+                    && EmailNotificationService::isEnabled(self::BANK_NOTICE_KEY);
                 self::notifyClient($consent, $proposal, $context);
                 self::notifyStaff($consent, $proposal, $context);
                 if ($proposal) {
                     RgpdCancellationNotifier::notify($proposal, $context['co_holders'] ?? [], $context['old_stage'] ?? null);
+                    if ($context['banks_notified']) {
+                        self::notifyBanks($proposal, $context);
+                    }
                 }
 
                 // Mail delivery can write the original recipient back after anonymisation.
@@ -1868,6 +1896,7 @@ class RgpdConsentWithdrawalService
                     'proposal_number' => $proposal?->number,
                     'reason' => 'client_withdrew_post_acceptance',
                     'had_bank_simulations' => (bool) ($context['had_bank_simulations'] ?? false),
+                    'banks_notified' => (bool) ($context['banks_notified'] ?? false),
                 ],
                 $proposal,
                 $clientEmail
@@ -1895,6 +1924,7 @@ class RgpdConsentWithdrawalService
                     'rejected_at' => optional($consent->fresh()->rejected_at)->format('Y-m-d H:i'),
                     'reason' => 'client_withdrew_post_acceptance',
                     'had_bank_simulations' => (bool) ($context['had_bank_simulations'] ?? false),
+                    'banks_notified' => (bool) ($context['banks_notified'] ?? false),
                 ],
                 $proposal
             );
@@ -1903,6 +1933,191 @@ class RgpdConsentWithdrawalService
                 'consent_id' => $consent->id,
                 'error_class' => $e::class,
             ]);
+        }
+    }
+
+    /**
+     * LF-252 — withdrawal on a FUNDED process. Legal retention (AML 7 years,
+     * fiscal 10 years) keeps the data, so nothing is erased and the stage does
+     * not move. What rested on the titular's consent alone stops here and now
+     * (RGPD art. 7.º, n.º 3 — from the withdrawal on, never retroactively):
+     *
+     *  - marketing: his marketing opt-ins are withdrawn (not deleted: the
+     *    declines and withdrawals are the suppression list);
+     *  - WhatsApp: his opt-in is switched off, and staff cannot switch it back
+     *    on (AccountHolder::recordWhatsAppOptIn);
+     *  - Mida: the process leaves the Mida (MidaFragmentStore::withdrawnProcessIds
+     *    reads the record written here).
+     *
+     * The record in `rgpd_withdrawal_requests` is the proof of the request and
+     * what keeps it in force; one row per consent makes it idempotent — a
+     * second click neither writes a second request nor warns the team again.
+     */
+    public static function withdrawPartially(ProposalRgpdConsent $consent, Proposal $proposal): string
+    {
+        $created = DB::transaction(function () use ($consent, $proposal): bool {
+            Proposal::whereKey($proposal->id)->lockForUpdate()->first();
+
+            $inserted = DB::table('rgpd_withdrawal_requests')->insertOrIgnore([
+                'kind' => self::PARTIAL_KIND_CREDIT,
+                'consent_id' => $consent->id,
+                'proposal_id' => $proposal->id,
+                'real_estate_process_id' => null,
+                'stopped' => json_encode(self::PARTIAL_STOPPED, JSON_THROW_ON_ERROR),
+                'requested_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]) > 0;
+            if (! $inserted) {
+                return false;
+            }
+
+            $holder = $consent->account_holder_id ? AccountHolder::find($consent->account_holder_id) : null;
+            collect([$consent->client_email, $holder?->email])
+                ->map(fn ($e) => mb_strtolower(trim((string) $e)))
+                ->filter()->unique()
+                ->each(fn ($e) => MarketingConsent::withdrawAll($e));
+
+            if ($holder && $holder->whatsapp_opt_in) {
+                // Clears the evidence too: a date left on a withdrawn opt-in
+                // reads as a permission that still stands.
+                $holder->recordWhatsAppOptIn(false, AccountHolder::WHATSAPP_SOURCE_RGPD_PAGE, '');
+                $holder->save();
+            }
+
+            ProposalStatusHistory::create([
+                'proposal_id' => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id' => $consent->consultant_id,
+                'description' => 'Um titular retirou o consentimento RGPD na página pública. O crédito está escriturado: '
+                    .'os dados mantêm-se por obrigação legal (anti-branqueamento 7 anos, fiscal 10 anos), '
+                    .'mas o marketing, o WhatsApp e a Mida pararam para este processo.',
+            ]);
+
+            return true;
+        }, 3);
+
+        if ($created) {
+            try {
+                EmailNotificationService::send('rgpd_consent_expired', [
+                    // Same rule as the full withdrawal (LF-100375): ids only.
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'rejected_at' => now()->format('Y-m-d H:i'),
+                    'reason' => 'client_withdrew_partial',
+                ], $proposal);
+            } catch (Throwable $e) {
+                Log::warning('Failed to notify staff after partial RGPD withdrawal', [
+                    'consent_id' => $consent->id,
+                    'error_class' => $e::class,
+                ]);
+            }
+        }
+
+        return self::RESULT_PARTIAL;
+    }
+
+    /** When this consent's partial withdrawal was recorded, or null. */
+    public static function partialWithdrawnAt(ProposalRgpdConsent $consent): ?\Illuminate\Support\Carbon
+    {
+        $at = DB::table('rgpd_withdrawal_requests')
+            ->where('kind', self::PARTIAL_KIND_CREDIT)
+            ->where('consent_id', $consent->id)
+            ->value('requested_at');
+
+        return $at ? \Illuminate\Support\Carbon::parse($at) : null;
+    }
+
+    /**
+     * Processes a titular partially withdrew from (LF-252). The Mida treats
+     * them as withdrawn.
+     *
+     * @param  int[]  $ids  restrict to these ids; empty = all
+     * @return int[]
+     */
+    public static function partiallyWithdrawnProposalIds(array $ids = []): array
+    {
+        $query = DB::table('rgpd_withdrawal_requests')
+            ->where('kind', self::PARTIAL_KIND_CREDIT)
+            ->whereNotNull('proposal_id');
+        if ($ids !== []) {
+            $query->whereIn('proposal_id', array_map('intval', $ids));
+        }
+
+        return $query->distinct()->pluck('proposal_id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    /** True when this account holder partially withdrew his consent (LF-252). */
+    public static function holderPartiallyWithdrew(int $accountHolderId): bool
+    {
+        return DB::table('rgpd_withdrawal_requests as r')
+            ->join('proposal_rgpd_consents as c', 'c.id', '=', 'r.consent_id')
+            ->where('r.kind', self::PARTIAL_KIND_CREDIT)
+            ->where('c.account_holder_id', $accountHolderId)
+            ->exists();
+    }
+
+    /**
+     * The banks that received this process's dossier (LF-252): the addresses
+     * the documents_sent_to_bank rows were sent to. Read before the purge; the
+     * bank's address is not the titular's and survives it anyway.
+     *
+     * @return array<int, array{email: string, bank_name: ?string}>
+     */
+    public static function bankRecipients(Proposal $proposal): array
+    {
+        return DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')
+            ->get(['recipient_email', 'recipient_name', 'context'])
+            ->reject(fn ($row) => (bool) ((json_decode((string) $row->context, true) ?: [])['failed'] ?? false))
+            ->map(fn ($row) => [
+                'email' => mb_strtolower(trim((string) $row->recipient_email)),
+                'bank_name' => $row->recipient_name,
+            ])
+            ->filter(fn ($row) => filter_var($row['email'], FILTER_VALIDATE_EMAIL) !== false)
+            ->unique('email')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * LF-252 — RGPD art. 17.º, n.º 2, and art. 19.º: tell each bank that got
+     * the dossier to stop processing and erase. Only called with the
+     * rgpd_withdrawal_bank_notice type switched on (off by default — the
+     * caller's `banks_notified`, which also decides the client's wording); each
+     * send lands in the process's email history, without the titular's name.
+     */
+    private static function notifyBanks(Proposal $proposal, array $context): void
+    {
+        foreach ($context['bank_recipients'] ?? [] as $bank) {
+            $data = [
+                'client_name' => $context['client_name'] ?? null,
+                'client_nif' => $context['client_nif'] ?? null,
+                'proposal_id' => $proposal->id,
+                'proposal_number' => $proposal->number,
+                'bank_name' => $bank['bank_name'] ?? null,
+                'withdrawn_at' => now()->format('d-m-Y'),
+            ];
+            try {
+                \Illuminate\Support\Facades\Notification::route('mail', $bank['email'])
+                    ->notify(new \App\Notifications\RgpdWithdrawalBankNoticeNotification($data, $proposal));
+                \App\Http\Controllers\ProcessManagementController::logBankEmail($proposal, [
+                    'recipient_email' => $bank['email'],
+                    'recipient_name' => $bank['bank_name'] ?? null,
+                    'subject' => self::PURGED_PLACEHOLDER,
+                    'context' => ['bank_name' => $bank['bank_name'] ?? null],
+                ], null, self::BANK_NOTICE_KEY);
+                foreach (EmailNotificationService::copyRecipients(self::BANK_NOTICE_KEY, $proposal, [$bank['email']]) as $copy) {
+                    \Illuminate\Support\Facades\Notification::route('mail', $copy['email'])
+                        ->notify(new \App\Notifications\RgpdWithdrawalBankNoticeNotification($data, $proposal));
+                }
+            } catch (Throwable $e) {
+                Log::warning('Failed to send the RGPD withdrawal notice to a bank', [
+                    'proposal_id' => $proposal->id,
+                    'error_class' => $e::class,
+                ]);
+            }
         }
     }
 }

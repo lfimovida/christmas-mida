@@ -11510,6 +11510,8 @@ class ProcessManagementController extends Controller
                         // Seguro de Vida quando ela segue mesmo anexada.
                         withInsurancePdf: $withInsurancePdf,
                         clientSender: $forClient ? ($sender ?? $clientSender) : null,
+                        // LF-252: só o cliente leva o link de retirada do RGPD.
+                        rgpdWithdrawUrl: $forClient ? \App\Models\ProposalRgpdConsent::withdrawUrlForHolder($proposal, $firstHolder->id) : null,
                     )),
                     ['proposal_id' => $proposal->id, 'email' => 'client_report_sent'],
                 );
