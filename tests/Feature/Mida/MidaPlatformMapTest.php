@@ -207,22 +207,21 @@ class MidaPlatformMapTest extends TestCase
         $result = $navigation->resolve(['destination' => 'credit_simulator'], $user);
         $this->assertSame('/simulador-credito', $result['navigation']['url'] ?? null);
 
-        // Revisão C do #474: 402 de 407 contas em dev não têm email confirmado e
-        // a rota abre-lhes na mesma (User não implementa MustVerifyEmail). A
-        // Mida não pode recusar o que a plataforma deixa abrir.
+        // LF-100154 — a rota passou a mandar para /verificar-email quem não tem
+        // o email confirmado (antes: 402 de 407 contas em dev, todas marcadas
+        // como verificadas pela migração). A Mida acompanha a plataforma.
         $unverified = MidaEvalGrader::fakeUser('Consultant');
         $unverified->forceFill(['email_verified_at' => null]);
-        $this->assertSame('/simulador-credito',
-            $navigation->resolve(['destination' => 'credit_simulator'], $unverified)['navigation']['url'] ?? null);
+        $this->assertFalse($navigation->resolve(['destination' => 'credit_simulator'], $unverified)['ok']);
     }
 
     /**
-     * A premissa das duas decisões acima, medida na rota e não lida no código:
-     * uma conta sem email confirmado abre /leads e /simulador-credito. Se um
-     * dia o User passar a implementar MustVerifyEmail, este teste fica vermelho
-     * e a Mida tem de voltar a exigir o email nesses dois destinos.
+     * A premissa da decisão acima, medida na rota e não lida no código: desde a
+     * LF-100154 uma conta sem email confirmado é mandada para /verificar-email
+     * em /leads e /simulador-credito, e a Mida recusa os dois destinos; com o
+     * email confirmado, rota e Mida abrem.
      */
-    public function test_the_verified_middleware_does_not_stop_an_unconfirmed_account(): void
+    public function test_the_verified_middleware_stops_an_unconfirmed_account_and_mida_follows(): void
     {
         // O LeadController consulta outros papéis pelo nome: têm de existir.
         foreach ([...MidaEvalGrader::ALL_ROLES, 'CreditTeamManager'] as $role) {
@@ -232,8 +231,16 @@ class MidaPlatformMapTest extends TestCase
         $user->assignRole('Consultant');
         $this->assertFalse($user->hasVerifiedEmail());
 
+        $navigation = app(MidaNavigation::class);
+        foreach (['credit-simulator.internal' => 'credit_simulator', 'leads.index' => 'leads'] as $route => $destination) {
+            $this->actingAs($user)->get(route($route))->assertRedirect(route('verification.notice'));
+            $this->assertFalse($navigation->resolve(['destination' => $destination], $user)['ok'], $destination);
+        }
+
+        $user->forceFill(['email_verified_at' => now()])->save();
         $this->actingAs($user)->get(route('credit-simulator.internal'))->assertOk();
         $this->actingAs($user)->get(route('leads.index'))->assertOk();
+        $this->assertTrue($navigation->resolve(['destination' => 'leads'], $user)['ok']);
     }
 
     /**

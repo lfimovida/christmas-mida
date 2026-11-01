@@ -1190,6 +1190,7 @@ class StaffController extends Controller
             // rotas staff.role-history.* deixam (roleHistoryRefusal).
             'canManageRoleHistory' => $this->roleHistoryRefusal($user) === null,
             'pdeadsCourse' => $this->pdeadsCoursePayload($user),
+            'emailVerification' => $this->emailVerificationPayload($user, $hasFullEdit),
             'readOnly' => $readOnly,
             // LF-336: the confirmation popup only asks about this user's OWN supervisor,
             // so nothing on screen warns that saving is about to detach their whole team
@@ -1273,6 +1274,47 @@ class StaffController extends Controller
         ])->save();
 
         return redirect()->back()->with('success', 'Curso PDEADS atualizado com sucesso!');
+    }
+
+    /**
+     * LF-100154 — o estado da verificação do email na ficha. Só para quem tem
+     * edição total (CEO/SuperAdmin): é também quem pode marcar.
+     */
+    private function emailVerificationPayload(User $user, bool $hasFullEdit): ?array
+    {
+        if (!$hasFullEdit) {
+            return null;
+        }
+
+        return [
+            'verified_at' => $user->email_verified_at?->format('d/m/Y H:i'),
+            'pending_email' => $user->pending_email,
+        ];
+    }
+
+    /**
+     * LF-100154 — marca o email da conta como verificado e descarta um email
+     * novo por confirmar. O caminho de volta de quem ficou por verificar
+     * (link que não chega, endereço mal escrito). Só CEO e SuperAdmin.
+     */
+    public function markEmailVerified(string $id)
+    {
+        if (!Auth::user()?->hasAnyRole(['CEO', 'SuperAdmin'])) {
+            abort(403, 'Só o CEO ou o SuperAdmin podem marcar um email como verificado.');
+        }
+
+        $user = User::findOrFail($id);
+        $user->forceFill([
+            'email_verified_at' => $user->email_verified_at ?? now(),
+            'pending_email' => null,
+        ])->save();
+
+        Log::info('LF-100154: email marcado como verificado por um administrador.', [
+            'user_id' => $user->id,
+            'by_user_id' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success', 'Email marcado como verificado.');
     }
 
     /**

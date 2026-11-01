@@ -62,7 +62,8 @@ class MidaEvalGrader
             }
         };
 
-        $user->forceFill(['id' => 1, 'name' => $name, 'email' => 'eval@lfseguros.test', 'can_access_insurance' => true]);
+        // LF-100154 — como qualquer conta real depois da migração: email verificado.
+        $user->forceFill(['id' => 1, 'name' => $name, 'email' => 'eval@lfseguros.test', 'can_access_insurance' => true, 'email_verified_at' => now()]);
         $user->fakeRole = $role;
 
         return $user;

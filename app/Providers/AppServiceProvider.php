@@ -425,6 +425,9 @@ class AppServiceProvider extends ServiceProvider
             'academy-video-progress' => 40,
             'email-verification-verify' => 6,
             'email-verification-send' => 6,
+            // LF-100154 — guardar o perfil (pode mandar um link ao email novo;
+            // o limite por pessoa de emails de verificação está no User).
+            'profile-update' => 10,
             // LF-100512 — enviar a Mida a uma reunião e os botões do painel.
             'mida-meetings-store' => 10,
             'mida-meetings-action' => 30,
