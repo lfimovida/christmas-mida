@@ -99,6 +99,8 @@ class StaffController extends Controller
         'taxpayer_number' => null,
         'agent_code' => null,
         'is_interno' => false,
+        // LF-1393 — sem salário pela plataforma, como o is_interno acima.
+        'receives_salary' => false,
         'supervisor_id' => null,
         'default_credit_manager_id' => null,
     ];
@@ -1189,7 +1191,8 @@ class StaffController extends Controller
         if ($restrictedToTeam) {
             $possibleSupervisors = collect();
             $possibleResponsiblePersons = collect();
-            $user->makeHidden(['iban']);
+            // LF-1393 — nem os interruptores de pagamento (payFlags vai a null).
+            $user->makeHidden(['iban', 'receives_salary', 'receives_commissions']);
         }
 
         return Inertia::render("Staff/Edit", [
@@ -1360,7 +1363,9 @@ class StaffController extends Controller
             }
         }
 
-        if (PayFlags::valueAt($target, $flag, $from) === $value) {
+        // Nada a registar só se já é esse o valor E não há nada agendado
+        // depois que esta alteração viesse sobrepor (LOW-4 do #822).
+        if (!PayFlags::wouldChange($target, $flag, $from, $value)) {
             throw ValidationException::withMessages([
                 'value' => 'Já está ' . ($value ? 'ligado' : 'desligado') . ' em ' . $from->format('m/Y') . '.',
             ]);

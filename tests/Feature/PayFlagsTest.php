@@ -155,17 +155,19 @@ class PayFlagsTest extends TestCase
         $this->assertDatabaseMissing('commissions', ['id' => $onRow->id]);
     }
 
-    public function test_single_user_generation_refuses_when_commissions_off(): void
+    public function test_single_user_generation_with_commissions_off_says_so_and_keeps_a_payable_row(): void
     {
         PayFlags::set($this->agent, PayFlags::COMMISSIONS, false, Carbon::create(2026, 10, 1), $this->ceo);
         $row = $this->staleCommission($this->agent, 2026, 10);
 
+        // Revisão #822, MED-1: gera (a dívida de cancelados conta), sem pagamento.
         $this->actingAs($this->fd)
             ->postJson(route('generate-commission'), ['month' => 10, 'year' => 2026, 'user_id' => $this->agent->id])
-            ->assertStatus(422)
-            ->assertJsonPath('success', false);
+            ->assertOk()
+            ->assertJsonPath('payout_off', true);
 
-        $this->assertDatabaseHas('commissions', ['id' => $row->id]);
+        // Pergunta 1 do cartão (MED-2): uma linha a pagar já gravada fica.
+        $this->assertDatabaseHas('commissions', ['id' => $row->id, 'net_amount' => 321.87]);
 
         // O mês anterior à mudança ainda gera.
         $this->staleCommission($this->agent, 2026, 9);
@@ -326,6 +328,61 @@ class PayFlagsTest extends TestCase
         $de = $this->person('TeamDirector');
         $this->agent->forceFill(['supervisor_id' => $de->id])->save();
         $this->actingAs($de)->get(route('staff.edit', $this->agent->id))
-            ->assertInertia(fn (Assert $page) => $page->where('payFlags', null));
+            ->assertInertia(function (Assert $page) {
+                $page->where('payFlags', null);
+                // Revisão #822, LOW-1: nem pelo modelo inteiro em `user`.
+                $user = $page->toArray()['props']['user'];
+                $this->assertArrayNotHasKey('receives_salary', $user);
+                $this->assertArrayNotHasKey('receives_commissions', $user);
+                $this->assertArrayHasKey('name', $user);
+            });
+
+        // Âncora: quem vê a parte salarial continua a receber o campo.
+        $this->actingAs($this->fd)->get(route('staff.edit', $this->agent->id))
+            ->assertInertia(fn (Assert $page) => $page->has('user.receives_salary'));
+    }
+
+    // ---- revisão #822: agendadas -------------------------------------------
+
+    public function test_a_scheduled_change_does_not_move_the_column_or_the_menu_early(): void
+    {
+        $interno = $this->person('AdministrativeCoordinator', ['is_interno' => true, 'receives_salary' => true]);
+        PayFlags::set($interno, PayFlags::SALARY, false, Carbon::create(2026, 12, 1), $this->ceo);
+
+        $this->assertTrue($interno->fresh()->receives_salary, 'agendada para dezembro: a coluna não muda em novembro');
+        $this->assertTrue(PayFlags::receivesSalary($interno->fresh(), 2026, 11));
+        $this->assertFalse(PayFlags::receivesSalary($interno->fresh(), 2026, 12));
+
+        // O menu («Os meus recibos») lê o valor do mês pelo histórico.
+        $other = $this->person('AdministrativeCoordinator', ['receives_salary' => false]);
+        PayFlags::set($other, PayFlags::SALARY, true, Carbon::create(2026, 11, 1), $this->ceo);
+        $this->assertTrue($other->fresh()->receives_salary, 'a que já vale escreve a coluna');
+
+        Carbon::setTestNow(Carbon::create(2026, 12, 2, 10));
+        $this->actingAs($interno->fresh())->get(route('payments.my-receipts'))
+            ->assertInertia(fn (Assert $page) => $page->where('auth.user.receives_salary', false));
+    }
+
+    public function test_a_newer_change_supersedes_a_later_scheduled_one(): void
+    {
+        // Desligado a partir de janeiro (agendado)…
+        $this->putFlag($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => false, 'from' => '2027-01'])
+            ->assertSessionHasNoErrors();
+        // …e depois «ligado a partir de dezembro»: já está ligado em dezembro,
+        // mas sobrepõe-se ao agendado e tem de ser aceite.
+        $this->putFlag($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => true, 'from' => '2026-12'])
+            ->assertSessionHasNoErrors();
+
+        $agent = $this->agent->fresh();
+        $this->assertTrue(PayFlags::receivesCommissions($agent, 2026, 12));
+        $this->assertTrue(PayFlags::receivesCommissions($agent, 2027, 1), 'a mais recente vale de dezembro para a frente');
+        $this->assertTrue(PayFlags::receivesCommissions($agent, 2027, 6));
+
+        $this->actingAs($this->fd)->get(route('staff.edit', $this->agent->id))
+            ->assertInertia(fn (Assert $page) => $page->where('payFlags.flags.receives_commissions.scheduled', null));
+
+        // Sem nada agendado depois, repetir o valor continua recusado.
+        $this->putFlag($this->ceo, $this->agent, ['flag' => 'receives_commissions', 'value' => true, 'from' => '2026-12'])
+            ->assertSessionHasErrors('value');
     }
 }

@@ -215,11 +215,11 @@ class GenerateCommissionsFromFiles extends Command
             $this->info("No RVS files → generating for all {$users->count()} eligible users");
         }
 
-        // LF-1393 — «recebe comissões» desligado no mês: fica de fora.
+        // LF-1393 — «recebe comissões» desligado no mês: sem pagamento, só a
+        // dívida de cancelados (o gerador trata disso).
         $flagOff = $users->reject(fn ($u) => PayFlags::receivesCommissions($u, (int) $year, (int) $month))->values();
         if ($flagOff->isNotEmpty()) {
-            $this->warn('Sem comissões («recebe comissões» desligado): ' . $flagOff->pluck('name')->implode(', '));
-            $users = $users->diff($flagOff);
+            $this->warn('Sem pagamento («recebe comissões» desligado; só a dívida de cancelados): ' . $flagOff->pluck('name')->implode(', '));
         }
 
         $generatedCount = 0;

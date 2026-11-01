@@ -3,6 +3,7 @@
 namespace App\Services\Commissions;
 
 use App\Models\CancellationDebtBalance;
+use App\Models\Commission;
 use App\Models\RoleHistory;
 use App\Models\User;
 use App\Support\PayFlags;
@@ -51,14 +52,26 @@ class CommissionGenerator
 
     public function generateCommission(User $user, $month, $year)
     {
-        // LF-1393 — quem tem «recebe comissões» desligado nesse mês não tem
-        // comissão gerada. Guarda aqui para apanhar todas as entradas (página,
-        // geração por pessoa, commission:generate-from-files); quem chama
-        // filtra antes com PayFlags para contar à parte. Uma comissão já
-        // gravada para o mês fica como está: desligar não apaga nada.
-        if (! PayFlags::receivesCommissions($user, (int) $year, (int) $month)) {
-            Log::info("Skipping commission generation for user {$user->name} (#{$user->id}): «recebe comissões» desligado em {$month}/{$year} (LF-1393)");
-            return;
+        // LF-1393 — «recebe comissões» desligado nesse mês: a pessoa não
+        // recebe nada, mas as devoluções de apólices canceladas desse mês
+        // continuam a ir para a dívida de cancelados (decisão por confirmar
+        // pelo André: manter a dívida, zerar só o pagamento). O cálculo corre
+        // e o resumo vai marcado `payout_off`; o CommissionToDBConverter zera
+        // o líquido e põe a dívida = devoluções do mês.
+        //
+        // Uma linha já gravada com dinheiro a pagar nesse mês (gerada quando
+        // estava ligado) fica como está — pergunta 1 do cartão: desligar não
+        // apaga o que já foi gerado. Só se regenera o que não paga nada.
+        $payoutOff = ! PayFlags::receivesCommissions($user, (int) $year, (int) $month);
+        if ($payoutOff) {
+            $payable = Commission::where('user_id', $user->id)
+                ->where('year', $year)->where('month', $month)
+                ->where(fn ($q) => $q->where('net_amount', '>', 0)->orWhere('cancellation_debt_deducted', '>', 0))
+                ->exists();
+            if ($payable) {
+                Log::info("Skipping commission generation for user {$user->name} (#{$user->id}): «recebe comissões» desligado em {$month}/{$year} e já há uma comissão a pagar gravada (LF-1393, pergunta 1)");
+                return;
+            }
         }
 
         $currentDate = Carbon::now();
@@ -86,6 +99,17 @@ class CommissionGenerator
         Log::info("Compute comission for " . $monthYearName);
         // Calculate commission
         $commissionSummary = $commissionCalculator->calculate($user, $currentDate);
+
+        if ($payoutOff) {
+            $commissionSummary->payout_off = true;
+            $commissionSummary->net_amount = 0.0;
+            $commissionSummary->cancellation_debt_deducted = 0.0;
+            $commissionSummary->cancellation_debt_created = round(max(0.0, $commissionSummary->commission_refund_total), 2);
+            Log::info("«Recebe comissões» desligado para {$user->name} em {$monthYearName}: sem pagamento, dívida de cancelados {$commissionSummary->cancellation_debt_created}€ (LF-1393)");
+            CommissionToDBConverter::saveToDatabase($commissionSummary, $user->id);
+
+            return;
+        }
 
         // If net_amount is negative, the difference represents a cancellation debt
         if ($commissionSummary->net_amount < 0) {

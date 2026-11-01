@@ -18,15 +18,19 @@ use InvalidArgumentException;
  * mensais, por isso não há meio-mês a decidir.
  *
  * O valor num mês:
- *  1. a última alteração com effective_from <= esse mês (a mais recente
- *     gravada, se houver duas para o mesmo mês) dá o seu new_value;
+ *  1. entre as alterações com effective_from <= esse mês, a GRAVADA MAIS
+ *     RECENTEMENTE (maior id) dá o seu new_value. Uma alteração nova vale do
+ *     seu mês para a frente e sobrepõe-se a uma agendada antes para um mês
+ *     posterior (revisão do #822, LOW-4);
  *  2. sem nenhuma até lá, mas com alterações depois, vale o old_value da
  *     primeira dessas (o que estava antes de alguém mexer);
  *  3. sem histórico nenhum, a coluna em `users` (o valor inicial da
  *     migração, ou o que a ficha gravou ao criar a pessoa).
  *
- * A coluna em `users` fica sempre com o new_value da última alteração
- * gravada; só é lida no caso 3.
+ * A coluna em `users` só é escrita por uma alteração que já vale (mês
+ * corrente ou passado); uma agendada não a mexe antes do tempo (LOW-3). Quem
+ * precisa do valor de hoje lê valueAt, nunca a coluna (o menu «Os meus
+ * recibos» recebe-o pelo HandleInertiaRequests).
  *
  * Quem lê: CommissionGenerator (e quem chama a geração), os Pagamentos
  * internos (PaymentsController::internal, SalaryPaymentController::store).
@@ -71,7 +75,6 @@ final class PayFlags
         $last = UserPayFlagChange::where('user_id', $user->id)
             ->where('flag', $flag)
             ->where('effective_from', '<=', $month)
-            ->orderByDesc('effective_from')
             ->orderByDesc('id')
             ->first();
         if ($last) {
@@ -119,7 +122,9 @@ final class PayFlags
                 'changed_by_user_id' => $actor->id,
             ]);
 
-            $locked->forceFill([$flag => $value])->save();
+            if ($from->lte(Carbon::now()->startOfMonth())) {
+                $locked->forceFill([$flag => $value])->save();
+            }
 
             return $change;
         });
@@ -134,18 +139,10 @@ final class PayFlags
         $now = Carbon::now()->startOfMonth();
         $flags = [];
         foreach (self::FLAGS as $flag) {
-            $scheduled = UserPayFlagChange::where('user_id', $user->id)
-                ->where('flag', $flag)
-                ->where('effective_from', '>', $now->toDateString())
-                ->orderByDesc('effective_from')
-                ->orderByDesc('id')
-                ->first();
+            $current = self::valueAt($user, $flag, $now);
             $flags[$flag] = [
-                'current' => self::valueAt($user, $flag, $now),
-                'scheduled' => $scheduled ? [
-                    'value' => (bool) $scheduled->new_value,
-                    'from' => $scheduled->effective_from->format('Y-m'),
-                ] : null,
+                'current' => $current,
+                'scheduled' => self::nextChange($user, $flag, $now, $current),
             ];
         }
 
@@ -173,6 +170,52 @@ final class PayFlags
             // O mês mais antigo que se pode escolher (ver StaffController::updatePayFlag).
             'min_from' => $now->copy()->subMonthNoOverflow()->format('Y-m'),
         ];
+    }
+
+    /**
+     * A primeira mudança de valor depois deste mês, já com as sobreposições
+     * (uma agendada que outra mais recente anulou não aparece).
+     */
+    private static function nextChange(User $user, string $flag, Carbon $now, bool $current): ?array
+    {
+        $months = UserPayFlagChange::where('user_id', $user->id)
+            ->where('flag', $flag)
+            ->where('effective_from', '>', $now->toDateString())
+            ->orderBy('effective_from')
+            ->pluck('effective_from')
+            ->unique(fn ($d) => $d->toDateString());
+        foreach ($months as $from) {
+            $value = self::valueAt($user, $flag, $from);
+            if ($value !== $current) {
+                return ['value' => $value, 'from' => $from->format('Y-m')];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Gravar $value a partir de $from muda alguma coisa? Não, só se o valor
+     * já é esse em $from E em cada mês com uma alteração posterior (que esta,
+     * por ser mais recente, viria sobrepor).
+     */
+    public static function wouldChange(User $user, string $flag, Carbon $from, bool $value): bool
+    {
+        $from = $from->copy()->startOfMonth();
+        if (self::valueAt($user, $flag, $from) !== $value) {
+            return true;
+        }
+        $later = UserPayFlagChange::where('user_id', $user->id)
+            ->where('flag', $flag)
+            ->where('effective_from', '>', $from->toDateString())
+            ->pluck('effective_from');
+        foreach ($later as $month) {
+            if (self::valueAt($user, $flag, $month) !== $value) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function assertFlag(string $flag): void

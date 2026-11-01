@@ -353,6 +353,43 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
         $this->assertEqualsWithDelta(51.33, (float) $october->commission_refund_total, 0.01);
     }
 
+    /**
+     * LF-1393 (revisão #822, MED-1) — «recebe comissões» desligado num mês
+     * com devoluções: não paga nada, mas a devolução vai para a dívida de
+     * cancelados. Antes o gerador saltava a pessoa e a devolução perdia-se.
+     */
+    public function test_commissions_off_still_records_the_cancellation_debt_and_pays_nothing(): void
+    {
+        $policy = $this->companyPolicies[0];
+        $this->generate($this->coordA, 9);
+
+        PolicyPayment::create([
+            'policy_id' => $policy->id, 'receipt_number' => 'R-X-1', 'payment_status' => 'paid',
+            'premium_total' => 100.0, 'premium_commercial' => 100.0,
+            'period_from' => '2026-09-03', 'period_to' => '2026-10-02', 'payment_date' => '2026-09-03',
+        ]);
+        PolicyPayment::create([
+            'policy_id' => $policy->id, 'receipt_number' => 'R-C-1', 'payment_status' => 'cancelled',
+            'premium_total' => 100.0, 'premium_commercial' => 100.0,
+            'period_from' => '2026-10-15', 'period_to' => '2026-10-15', 'due_date' => '2026-10-15',
+        ]);
+        $policy->update(['cancel_date' => '2026-10-15', 'cancellation_cycle_month' => 10, 'cancellation_cycle_year' => 2026]);
+
+        \App\Support\PayFlags::set($this->coordA, \App\Support\PayFlags::COMMISSIONS, false, \Carbon\Carbon::create(2026, 10, 1), $this->makeUser('CEO'));
+
+        $october = $this->generate($this->coordA->fresh(), 10);
+
+        $this->assertNotNull($october, 'o mês desligado tem de ficar registado (a dívida)');
+        $this->assertSame(0.0, (float) $october->net_amount);
+        $this->assertSame(0.0, (float) $october->cancellation_debt_deducted);
+        $this->assertEqualsWithDelta(51.33, (float) $october->cancellation_debt_created, 0.01);
+        $this->assertEqualsWithDelta(51.33, \App\Models\CancellationDebtBalance::latestBalanceFor($this->coordA->id), 0.01);
+
+        // Regenerar o mês desligado não duplica a dívida.
+        $this->generate($this->coordA->fresh(), 10);
+        $this->assertEqualsWithDelta(51.33, \App\Models\CancellationDebtBalance::latestBalanceFor($this->coordA->id), 0.01);
+    }
+
     // ------------------------------------- LF-1475: os CN não ganham uns sobre os outros
 
     private function roleHistory(User $user, string $role, string $start, ?string $end = null): void

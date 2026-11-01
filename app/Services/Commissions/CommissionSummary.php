@@ -6,6 +6,12 @@ use Illuminate\Support\Collection;
 
 class CommissionSummary
 {
+    /**
+     * LF-1393 — «recebe comissões» desligado no mês: o conversor grava sem
+     * pagamento (líquido 0) e com a dívida = devoluções do mês.
+     */
+    public bool $payout_off = false;
+
     public function __construct(
         public int $month,
         public int $year,

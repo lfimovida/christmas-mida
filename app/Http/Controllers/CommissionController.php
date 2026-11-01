@@ -328,10 +328,10 @@ class CommissionController extends Controller
             Log::info("Using CURRENT commission rates (ignoring historical audit trail)");
         }
 
-        // LF-1393 — quem tem «recebe comissões» desligado no mês fica de fora
-        // (o gerador também recusa). Diz-se quem, para a Financeira ver.
+        // LF-1393 — quem tem «recebe comissões» desligado no mês continua a
+        // passar pelo gerador (a dívida de cancelados é registada), mas sem
+        // pagamento. Diz-se quem, para a Financeira ver.
         $flagOff = $users->reject(fn ($u) => PayFlags::receivesCommissions($u, (int) $year, (int) $month))->values();
-        $users = $users->diff($flagOff);
 
         $generatedCount = 0;
         $errors = [];
@@ -361,7 +361,7 @@ class CommissionController extends Controller
 
         $message = "Comissões geradas com sucesso para {$generatedCount} utilizadores.";
         if ($flagOff->isNotEmpty()) {
-            $message .= ' Sem comissões geradas («recebe comissões» desligado): '
+            $message .= ' Sem pagamento («recebe comissões» desligado; só a dívida de cancelados): '
                 . $flagOff->pluck('name')->implode(', ') . '.';
         }
         if ($useCurrentRates) {
@@ -527,17 +527,18 @@ class CommissionController extends Controller
                 'error' => 'Invalid user provided',
             ], 500);
         }
-        // LF-1393 — com «recebe comissões» desligado nesse mês não se gera.
-        if (! PayFlags::receivesCommissions($user, (int) $request->input('year'), (int) $request->input('month'))) {
-            $message = "{$user->name} não recebe comissões em {$request->input('month')}/{$request->input('year')} («recebe comissões» desligado na ficha).";
-            return response()->json(['success' => false, 'error' => $message, 'message' => $message], 422);
-        }
+        // LF-1393 — com «recebe comissões» desligado nesse mês gera-se sem
+        // pagamento (só a dívida de cancelados), e diz-se.
+        $payoutOff = ! PayFlags::receivesCommissions($user, (int) $request->input('year'), (int) $request->input('month'));
 
         try {
             $this->commission_generator->generateCommission($user, $request->month, $request->year);
             return response()->json([
                 'success' => true,
-                'message' => "Comissão gerada com sucesso para {$user->name}",
+                'payout_off' => $payoutOff,
+                'message' => $payoutOff
+                    ? "{$user->name} não recebe comissões em {$request->input('month')}/{$request->input('year')} («recebe comissões» desligado na ficha): sem pagamento, só a dívida de cancelados."
+                    : "Comissão gerada com sucesso para {$user->name}",
             ]);
         } catch (CommissionMonthPaidException $e) {
             // O mês fechou entre a guarda de cima e a gravação.
