@@ -1190,6 +1190,10 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/flyers', [\App\Http\Controllers\RealEstateProcessController::class, 'storeFlyer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('store-flyer');
         Route::patch('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateFlyer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('flyerId')->name('update-flyer');
         Route::delete('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteFlyer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('flyerId')->name('delete-flyer');
+        // LF-100460 — publicações para redes sociais (imagem no tamanho da rede + legenda).
+        Route::post('/{id}/publicacoes', [\App\Http\Controllers\RealEstateProcessController::class, 'storeSocialPost'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('store-social-post');
+        Route::patch('/{id}/publicacoes/{postId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateSocialPost'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('postId')->name('update-social-post');
+        Route::delete('/{id}/publicacoes/{postId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteSocialPost'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('postId')->name('delete-social-post');
         Route::get('/{id}/flyers/{flyerId}/imprimir', [\App\Http\Controllers\RealEstateProcessController::class, 'printFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('print-flyer');
 
         // ------------------------------------------- propostas (LF-100244)

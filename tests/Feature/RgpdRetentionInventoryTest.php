@@ -720,6 +720,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_offer_links' => self::IMOBILIARIO.' — link público de propostas (token)',
         'real_estate_offers' => self::IMOBILIARIO.' — propostas de compra (dados do comprador); a retirada de consentimento no crédito não as alcança',
         'real_estate_flyers' => self::IMOBILIARIO,
+        // LF-100460 — publicações para redes sociais: o mesmo criativo dos flyers (imóvel + contacto do consultor).
+        'real_estate_social_posts' => self::IMOBILIARIO,
         'real_estate_listing_contract_requests' => self::IMOBILIARIO,
         'real_estate_process_notes' => self::IMOBILIARIO,
         'real_estate_process_stage_histories' => self::IMOBILIARIO,
