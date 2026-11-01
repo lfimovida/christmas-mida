@@ -142,6 +142,29 @@ class EmailTriage
             return;
         }
 
+        // A regra do OCR (André 28/10): IA só depois de o consentimento RGPD
+        // estar assinado. Um candidato sem consentimento assinado não vai ao
+        // modelo; se foi um NOME que o fez candidato (o remetente ou o assunto
+        // nomeiam um titular dele), nem o remetente vai, e o email fica só com
+        // as regras de cima.
+        $consented = [];
+        foreach ($scored['candidates'] as $candidate) {
+            if (self::consentAllowsAi((int) $candidate['proposal_id'])) {
+                $consented[] = $candidate;
+            } elseif (array_intersect($candidate['signals'], ['sender_is_holder', 'holder_named']) !== []) {
+                $this->store($email, $base + ['status' => ProcessEmailSuggestion::STATUS_NONE, 'source' => ProcessEmailSuggestion::SOURCE_RULES]);
+                $stats['none']++;
+
+                return;
+            }
+        }
+        if ($consented === []) {
+            $this->store($email, $base + ['status' => ProcessEmailSuggestion::STATUS_NONE, 'source' => ProcessEmailSuggestion::SOURCE_RULES]);
+            $stats['none']++;
+
+            return;
+        }
+
         $stats['llm_calls']++;
         try {
             $answer = $this->suggester->choose([
@@ -149,7 +172,7 @@ class EmailTriage
                 'from_name' => $email->from_name !== null ? mb_substr($email->from_name, 0, 120) : null,
                 'from_domain' => ProcessEmailMatcher::domainOf($email->from_email),
                 'has_attachments' => (bool) $email->has_attachments,
-            ], $this->describe($scored['candidates']));
+            ], $this->describe($consented));
         } catch (EmailTriageFailure $e) {
             if ($e->category === 'provider_error') {
                 $stats['llm_calls']--;
@@ -192,12 +215,23 @@ class EmailTriage
         $this->suggest($owner, $email, $answer['proposal_id'], $llm + ['reason' => $answer['reason']], $stats);
     }
 
+    /**
+     * O processo pode ir ao modelo: o consentimento RGPD está aceite por todos
+     * os titulares (Proposal::rgpdFullyAccepted, o mesmo critério do envio de
+     * documentos). Processos antigos sem consentimento ficam só com as regras.
+     */
+    private static function consentAllowsAi(int $proposalId): bool
+    {
+        return (bool) Proposal::find($proposalId)?->rgpdFullyAccepted();
+    }
+
     /** Guarda a sugestão, relendo tudo depois da chamada lenta. */
     private function suggest(User $owner, ProcessEmail $email, int $proposalId, array $row, array &$stats): void
     {
         $fresh = ProcessEmail::whereKey($email->id)->indexOnly()->first();
         $proposal = EmailTriageScorer::candidateScope(User::find($owner->id) ?? $owner)->whereKey($proposalId)->first();
-        if (! $fresh || ! $proposal) {
+        $consentLapsed = $proposal && ($row['source'] ?? null) === ProcessEmailSuggestion::SOURCE_LLM && ! self::consentAllowsAi((int) $proposal->id);
+        if (! $fresh || ! $proposal || $consentLapsed) {
             // Ligado entretanto, apagado, ou o processo deixou de ser dela / foi retirado.
             $this->store($email, ['status' => ProcessEmailSuggestion::STATUS_NONE] + array_diff_key($row, ['reason' => 1]));
             $stats['none']++;

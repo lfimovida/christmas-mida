@@ -49,4 +49,25 @@ class ProcessEmailSuggestion extends Model
     {
         return self::REASONS[$reason] ?? self::REASONS['other'];
     }
+
+    /**
+     * Retirada RGPD do processo (RgpdConsentWithdrawalService::purgeProcessEmails):
+     * a ligação «este email parece deste processo» sai, mas a linha do email
+     * FICA, como `none` e sem processo. Apagá-la devolvia o email à triagem na
+     * corrida seguinte, e o from_name do ex-titular, que continua no índice da
+     * caixa, podia chegar ao modelo depois da retirada. As linhas de emails que
+     * já não existem (os do processo, apagados antes) são apagadas.
+     */
+    public static function forgetProposal(int $proposalId): void
+    {
+        $rows = static::query()->where('proposal_id', $proposalId);
+        (clone $rows)->whereNotIn('process_email_id', ProcessEmail::query()->select('id'))->delete();
+        (clone $rows)->update([
+            'proposal_id' => null,
+            'status'      => self::STATUS_NONE,
+            'reason'      => null,
+            'confidence'  => null,
+            'updated_at'  => now(),
+        ]);
+    }
 }

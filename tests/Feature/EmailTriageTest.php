@@ -54,6 +54,9 @@ class EmailTriageTest extends TestCase
 
             public bool $fail = false;
 
+            /** Corre a meio da chamada (o que muda enquanto o modelo pensa). */
+            public ?\Closure $during = null;
+
             public function name(): string
             {
                 return 'fake';
@@ -62,6 +65,9 @@ class EmailTriageTest extends TestCase
             public function chat(array $messages, array $tools = []): array
             {
                 $this->calls[] = $messages;
+                if ($this->during) {
+                    ($this->during)();
+                }
                 if ($this->fail) {
                     throw new \RuntimeException('down');
                 }
@@ -70,6 +76,19 @@ class EmailTriageTest extends TestCase
             }
         };
         $this->app->instance(MidaProvider::class, $this->model);
+    }
+
+    /**
+     * Um processo com o consentimento RGPD do titular assinado E ligado ao
+     * titular (account_holder_id), que é o que Proposal::rgpdFullyAccepted pede
+     * para a triagem poder mandar os nomes ao modelo.
+     */
+    private function signedProcess($gc, string $number, string $holderName = 'Joana Martins', string $nif = '245678913'): array
+    {
+        [$proposal, $holder, $consent] = $this->creditProcess($gc, $number, $holderName, $nif);
+        $consent->forceFill(['account_holder_id' => $holder->id])->save();
+
+        return [$proposal->fresh(), $holder, $consent->fresh()];
     }
 
     private function triage(): array
@@ -119,7 +138,7 @@ class EmailTriageTest extends TestCase
     {
         config(['process_email.triage.enabled' => false]);
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
-        [, $holder] = $this->creditProcess($gc, '5001');
+        [, $holder] = $this->signedProcess($gc, '5001');
         $this->connectMailbox($gc);
         $this->indexed($gc, $holder->email, 'Joana Martins', 'Documentos');
 
@@ -134,8 +153,8 @@ class EmailTriageTest extends TestCase
     public function test_the_sender_being_the_holder_suggests_without_the_model_and_she_confirms(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
-        [$proposal, $holder] = $this->creditProcess($gc, '5001');
-        $this->creditProcess($gc, '5002', 'Rui Costa', '123456789');
+        [$proposal, $holder] = $this->signedProcess($gc, '5001');
+        $this->signedProcess($gc, '5002', 'Rui Costa', '123456789');
         $this->connectMailbox($gc);
         $email = $this->indexed($gc, $holder->email, 'Joana Martins', 'Segue o que pediu');
 
@@ -177,8 +196,8 @@ class EmailTriageTest extends TestCase
     public function test_the_model_chooses_among_her_candidates_with_the_minimum_data_and_she_rejects(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
-        [$a] = $this->creditProcess($gc, '5001', 'Joana Martins', '245678913');
-        [$b] = $this->creditProcess($gc, '5002', 'Rui Costa', '123456789');
+        [$a] = $this->signedProcess($gc, '5001', 'Joana Martins', '245678913');
+        [$b] = $this->signedProcess($gc, '5002', 'Rui Costa', '123456789');
         $this->bankSent($a, 'Banco Alfa', 'credito@alfa-banco.test');
         $this->bankSent($b, 'Banco Alfa', 'credito@alfa-banco.test');
         $this->connectMailbox($gc);
@@ -229,7 +248,7 @@ class EmailTriageTest extends TestCase
     public function test_an_answer_outside_the_contract_suggests_nothing_and_is_not_retried(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
-        [$a] = $this->creditProcess($gc, '5001', 'Joana Martins');
+        [$a] = $this->signedProcess($gc, '5001', 'Joana Martins');
         $this->bankSent($a, 'Banco Alfa', 'credito@alfa-banco.test');
         $this->connectMailbox($gc);
         $this->indexed($gc, 'x@alfa-banco.test', 'Banco Alfa', 'Pedido de documentos Joana Martins');
@@ -251,7 +270,7 @@ class EmailTriageTest extends TestCase
     public function test_a_model_outage_stores_nothing_so_the_next_run_retries(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
-        [$a] = $this->creditProcess($gc, '5001', 'Joana Martins');
+        [$a] = $this->signedProcess($gc, '5001', 'Joana Martins');
         $this->bankSent($a, 'Banco Alfa', 'credito@alfa-banco.test');
         $this->connectMailbox($gc);
         $this->indexed($gc, 'x@alfa-banco.test', 'Banco Alfa', 'Joana Martins - FINE');
@@ -269,9 +288,9 @@ class EmailTriageTest extends TestCase
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
         $other = $this->staff('CreditTeamManager', 'outra@lfimovida.pt');
-        [$theirs, $theirHolder] = $this->creditProcess($other, '6001', 'Rui Costa', '123456789');
+        [$theirs, $theirHolder] = $this->signedProcess($other, '6001', 'Rui Costa', '123456789');
         $this->bankSent($theirs, 'Banco Alfa', 'credito@alfa-banco.test');
-        [$mine] = $this->creditProcess($gc, '5001', 'Joana Martins');
+        [$mine] = $this->signedProcess($gc, '5001', 'Joana Martins');
         $this->bankSent($mine, 'Banco Alfa', 'credito@alfa-banco.test');
         $this->connectMailbox($gc);
 
@@ -296,7 +315,7 @@ class EmailTriageTest extends TestCase
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
         $ceo = $this->staff('CEO', 'ceo@lfimovida.pt');
-        [$proposal, $holder] = $this->creditProcess($gc, '5001');
+        [$proposal, $holder] = $this->signedProcess($gc, '5001');
         $this->connectMailbox($gc);
         $this->connectMailbox($ceo);
         $email = $this->indexed($gc, $holder->email, 'Joana Martins', 'Olá');
@@ -313,7 +332,7 @@ class EmailTriageTest extends TestCase
     public function test_consent_withdrawal_clears_the_suggestion_and_the_mailbox_retention_deletes_it(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
-        [$proposal, $holder, $consent] = $this->creditProcess($gc, '5001');
+        [$proposal, $holder, $consent] = $this->signedProcess($gc, '5001');
         $this->connectMailbox($gc);
         $email = $this->indexed($gc, $holder->email, 'Joana Martins', 'Olá');
         $this->triage();
@@ -321,19 +340,175 @@ class EmailTriageTest extends TestCase
 
         RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
 
-        $this->assertSame(0, ProcessEmailSuggestion::count(), 'a ligação email ↔ titular retirado sai');
+        // A ligação email ↔ titular retirado sai, mas o email fica marcado como
+        // triado: nunca volta à triagem (o from_name dele continua no índice).
+        $s = ProcessEmailSuggestion::sole();
+        $this->assertSame('none', $s->status);
+        $this->assertNull($s->proposal_id);
+        $this->assertNull($s->reason);
+        $this->assertSame($email->id, (int) $s->process_email_id);
         $this->actingAs($gc)->postJson(route('process-email.suggestion.confirm', ['emailId' => $email->id]))->assertStatus(422);
         $this->assertNull($email->fresh()->proposal_id);
-        // Se voltar à triagem, o processo retirado já não é candidato (e os dados do titular foram anonimizados).
-        $this->triage();
-        $this->assertSame('none', ProcessEmailSuggestion::sole()->status);
-        $this->assertNull(ProcessEmailSuggestion::sole()->proposal_id);
+
+        // Mesmo que outro processo dela passasse a nomear o remetente, o email não volta ao modelo.
+        [$other] = $this->signedProcess($gc, '5002', 'Rui Costa', '123456789');
+        $this->bankSent($other, 'Banco Alfa', 'credito@alfa-banco.test');
+        $this->model->answer = '{"ref":"C1","confidence":90,"reason":"holder_named"}';
+        $this->assertSame(0, $this->triage()['emails']);
+        $this->assertSame(1, ProcessEmailSuggestion::count());
         $this->assertSame([], $this->model->calls);
 
         // Desligar a caixa apaga o índice e a triagem dele.
         MailboxRetention::forgetMailbox($gc->id);
         $this->assertSame(0, ProcessEmail::count());
         $this->assertSame(0, ProcessEmailSuggestion::count());
+    }
+
+    public function test_a_process_she_no_longer_manages_drops_her_suggestion_from_every_screen(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        $other = $this->staff('CreditTeamManager', 'outra@lfimovida.pt');
+        [$proposal, $holder] = $this->signedProcess($gc, '5001');
+        $this->connectMailbox($gc);
+        $email = $this->indexed($gc, $holder->email, 'Joana Martins', 'Segue o que pediu');
+        $this->triage();
+        $this->assertSame('pending', ProcessEmailSuggestion::sole()->status);
+
+        // O processo passa para outra gestora: a sugestão guardada continua «pending».
+        $proposal->forceFill(['creator_id' => $other->id, 'credit_manager_id' => $other->id, 'assigned_id' => $other->id])->save();
+
+        $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $email->id]))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('emails.data.0.suggested', false)
+                ->where('selected.suggestion', null));
+        $this->actingAs($gc)->postJson(route('process-email.suggestion.confirm', ['emailId' => $email->id]))->assertStatus(422);
+        $this->assertNull($email->fresh()->proposal_id);
+        $this->assertSame('pending', ProcessEmailSuggestion::sole()->status);
+        // A nova gestora também não a vê: é da caixa da outra.
+        $this->assertSame([], $this->actingAs($other)->getJson(route('process.timeline', ['processId' => $proposal->id]))->json('candidates'));
+    }
+
+    public function test_a_process_that_reached_recusado_rgpd_shows_no_suggestion_and_cannot_be_confirmed(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal, $holder] = $this->signedProcess($gc, '5001');
+        $this->connectMailbox($gc);
+        $email = $this->indexed($gc, $holder->email, 'Joana Martins', 'Segue o que pediu');
+        $this->triage();
+        $this->assertSame([$email->id], array_column($this->actingAs($gc)->getJson(route('process.timeline', ['processId' => $proposal->id]))->json('candidates'), 'id'));
+
+        // Recusado sem passar pela retirada (a linha fica «pending» na base).
+        $proposal->forceFill(['stage' => 'Recusado RGPD'])->save();
+
+        $tl = $this->actingAs($gc)->getJson(route('process.timeline', ['processId' => $proposal->id]))->assertOk();
+        $this->assertSame([], $tl->json('candidates'));
+        $this->actingAs($gc)->get(route('process-email.inbox', ['email' => $email->id]))
+            ->assertInertia(fn (Assert $page) => $page->where('selected.suggestion', null));
+        $this->actingAs($gc)->postJson(route('process-email.suggestion.confirm', ['emailId' => $email->id]))->assertStatus(422);
+        $this->assertNull($email->fresh()->proposal_id);
+    }
+
+    public function test_a_recusado_process_is_never_a_candidate(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal, $holder] = $this->signedProcess($gc, '5001');
+        $proposal->forceFill(['stage' => 'Recusado RGPD'])->save();
+        $this->connectMailbox($gc);
+        $this->indexed($gc, $holder->email, 'Joana Martins', 'Segue o que pediu');
+
+        $this->triage();
+
+        $this->assertSame('none', ProcessEmailSuggestion::sole()->status);
+        $this->assertNull(ProcessEmailSuggestion::sole()->proposal_id);
+        $this->assertSame([], $this->model->calls);
+    }
+
+    public function test_what_changes_while_the_model_thinks_is_checked_before_the_suggestion_is_stored(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$a] = $this->signedProcess($gc, '5001', 'Joana Martins', '245678913');
+        [$b] = $this->signedProcess($gc, '5002', 'Rui Costa', '123456789');
+        $this->bankSent($a, 'Banco Alfa', 'credito@alfa-banco.test');
+        $this->bankSent($b, 'Banco Alfa', 'credito@alfa-banco.test');
+        $this->connectMailbox($gc);
+        $this->indexed($gc, 'analista@alfa-banco.test', 'Analista Alfa', 'Avaliação do imóvel - Rui Costa');
+        $this->model->answer = json_encode(['ref' => 'C1', 'confidence' => 82, 'reason' => 'holder_named']);
+        $this->model->during = fn () => $b->forceFill(['stage' => 'Recusado RGPD'])->save();
+
+        $stats = $this->triage();
+
+        $this->assertSame(1, $stats['llm_calls']);
+        $this->assertSame(0, $stats['suggested']);
+        $s = ProcessEmailSuggestion::sole();
+        $this->assertSame('none', $s->status);
+        $this->assertNull($s->proposal_id);
+        $this->assertNull($s->reason);
+    }
+
+    private function unsign($consent): void
+    {
+        $consent->forceFill(['signed_at' => null])->save();
+    }
+
+    public function test_a_holder_without_signed_consent_never_reaches_the_model(): void
+    {
+        // A regra do OCR (André 28/10): IA só com o consentimento assinado.
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$a] = $this->signedProcess($gc, '5001', 'Joana Martins', '245678913');
+        [$b, , $consentB] = $this->signedProcess($gc, '5002', 'Rui Costa', '123456789');
+        $this->unsign($consentB);
+        $this->bankSent($a, 'Banco Alfa', 'credito@alfa-banco.test');
+        $this->bankSent($b, 'Banco Alfa', 'credito@alfa-banco.test');
+        $this->connectMailbox($gc);
+        // O nome de um titular sem consentimento no assunto: nem o email vai ao modelo.
+        $this->indexed($gc, 'analista@alfa-banco.test', 'Analista Alfa', 'Avaliação do imóvel - Rui Costa');
+        $this->model->answer = json_encode(['ref' => 'C1', 'confidence' => 82, 'reason' => 'holder_named']);
+
+        $this->triage();
+
+        $this->assertSame([], $this->model->calls);
+        $s = ProcessEmailSuggestion::sole();
+        $this->assertSame('none', $s->status);
+        $this->assertSame('rules', $s->source);
+        $this->assertNull($s->proposal_id);
+    }
+
+    public function test_without_signed_consent_the_rules_still_suggest_and_the_model_sees_only_consented_candidates(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$a, $holderA, $consentA] = $this->signedProcess($gc, '5001', 'Joana Martins', '245678913');
+        [$b, , $consentB] = $this->signedProcess($gc, '5002', 'Rui Costa', '123456789');
+        $this->unsign($consentA);
+        $this->bankSent($a, 'Banco Alfa', 'credito@alfa-banco.test');
+        $this->bankSent($b, 'Banco Alfa', 'credito@alfa-banco.test');
+        $this->connectMailbox($gc);
+
+        // 1. O remetente é o titular (regra local, nada sai): continua a sugerir.
+        $mine = $this->indexed($gc, $holderA->email, 'Joana Martins', 'Segue o que pediu');
+        // 2. O banco dos dois, o titular COM consentimento nomeado: o modelo só vê esse.
+        $this->indexed($gc, 'analista@alfa-banco.test', 'Analista Alfa', 'Avaliação do imóvel - Rui Costa');
+        $this->model->answer = json_encode(['ref' => 'C1', 'confidence' => 82, 'reason' => 'holder_named']);
+
+        $this->triage();
+
+        $rules = ProcessEmailSuggestion::where('process_email_id', $mine->id)->sole();
+        $this->assertSame('pending', $rules->status);
+        $this->assertSame('rules', $rules->source);
+        $this->assertSame($a->id, (int) $rules->proposal_id);
+
+        $this->assertCount(1, $this->model->calls);
+        $sent = $this->model->calls[0][1]['content'];
+        $payload = json_decode($sent, true);
+        $this->assertSame(['C1'], array_column($payload['candidates'], 'ref'));
+        $this->assertSame(['Rui Costa'], $payload['candidates'][0]['holders']);
+        $this->assertStringNotContainsString('Joana', $sent);
+        $this->assertSame($b->id, (int) ProcessEmailSuggestion::where('source', 'llm')->sole()->proposal_id);
+
+        // O consentimento caiu enquanto o modelo pensava: a resposta não é guardada como sugestão.
+        DB::table('process_email_suggestions')->where('source', 'llm')->delete();
+        $this->model->during = fn () => $this->unsign($consentB);
+        $this->triage();
+        $this->assertSame('none', ProcessEmailSuggestion::where('source', 'llm')->sole()->status);
     }
 
     public function test_the_triage_is_scheduled_only_when_on_and_the_report_counts_usage(): void
