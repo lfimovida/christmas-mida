@@ -293,6 +293,12 @@ class ProcessEmailMatcher
         return count($matches) === 1 ? $matches[0] : null;
     }
 
+    /** Webmail público (ou o nosso domínio): não identifica um banco. */
+    public static function isPublicDomain(string $domain): bool
+    {
+        return in_array(mb_strtolower($domain), self::PUBLIC_DOMAINS, true);
+    }
+
     public static function domainOf(?string $email): ?string
     {
         $email = mb_strtolower(trim((string) $email));

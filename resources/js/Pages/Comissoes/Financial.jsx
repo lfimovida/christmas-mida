@@ -1,11 +1,19 @@
 import ComissoesLayout from "@/Layouts/ComissoesLayout";
+import { Link } from "@inertiajs/react";
 import FinancialCommissionList from "@/Components/Comissoes/FinancialCommissionList";
 
-export default function ComissoesFinancial({ auth, commissions, users, filters }) {
+export default function ComissoesFinancial({ auth, commissions, users, filters, canOpenCommissionsDashboard = false }) {
     const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
     
     return (
         <ComissoesLayout auth={auth} news={true}>
+            {canOpenCommissionsDashboard && (
+                <div className="mb-4">
+                    <Link href={route("commissions.dashboard")} className="text-primary underline font-semibold">
+                        Painel de comissões: pagas e por pagar
+                    </Link>
+                </div>
+            )}
             {/* Mock Mode Banner */}
             {isMockMode && (
                 <div className="mb-6 bg-warning-light border-2 border-warning rounded-2xl p-4">

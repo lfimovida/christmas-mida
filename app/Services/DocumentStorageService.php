@@ -585,7 +585,10 @@ class DocumentStorageService
                             ->orWhere('identity_document_type', 'cc');
                     });
                 } else {
-                    $q->where('identity_document_type', $documentType);
+                    // LF-1104: um passaporte carregado pelo cliente no pedido do CC
+                    // não é o documento da criação.
+                    $q->where('identity_document_type', $documentType)
+                      ->whereNull('funding_required_document_id');
                 }
             })
             ->where(function($q) use ($side) {

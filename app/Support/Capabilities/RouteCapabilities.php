@@ -99,7 +99,9 @@ final class RouteCapabilities
         'commissions.generate' => 'comissoes.gerar',
         'commissions.generate-post' => 'comissoes.gerar',
         'commissions.overdue' => 'comissoes.em_atraso',
+        'commissions.dashboard' => 'comissoes.painel',
         'commissions.test' => 'comissoes.diagnostico',
+        'commissions.team*' => 'comissoes.ver_equipa',
         'uri:api/commissions/*' => 'comissoes.pagar',
         'uri:web-api/commission*' => 'comissoes.rever_publicar',
         'uri:api/salaries*' => 'salarios.gerir',
@@ -111,6 +113,7 @@ final class RouteCapabilities
         'payments.consultant' => 'pagamentos.consultores',
         'consultant-contracts.*' => 'contratos_consultores.gerir',
         'organograma.update-supervisor' => 'organograma.mudar_supervisor',
+        'organograma.bulk-update-supervisor' => 'organograma.mudar_supervisor',
 
         // ------------------------------------------------- Crédito (processos)
         'bancos-mutuantes.store' => 'bancos.gerir_empresa',

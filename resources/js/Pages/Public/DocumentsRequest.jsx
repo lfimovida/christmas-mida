@@ -8,6 +8,7 @@ import Modal from "@/Components/Modal";
 import { Button } from "@/Components/ui/button";
 import { maybeCompressImage } from "@/lib/compressImage";
 import { financingTypeLabel } from "@/lib/financingTypes";
+import { identityAllCc, identitySlotTargets, uploadsForTarget } from "@/lib/identitySlot";
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024; // 16MB — matches server max:16384 and PHP upload_max_filesize
 const SIZE_ERROR_MESSAGE = "O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.";
@@ -795,20 +796,19 @@ export default function DocumentsRequest({
                                                                         {slot.holder_label}{slot.holder_name ? ` — ${slot.holder_name}` : ''}
                                                                     </p>
                                                                 )}
-                                                                {['front', 'back'].map((side) => (
+                                                                {/* LF-1104: frente e verso só para o CC; um passaporte é um alvo único. */}
+                                                                {identitySlotTargets(slot).map(({ side, label, singleFile }) => (
                                                                     <DocumentUploadSlot
-                                                                        key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
+                                                                        key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side || 'single'}`}
                                                                         token={token}
                                                                         requiredDocId={req.id}
                                                                         holderId={slot.holder_id}
                                                                         holderLabel={null}
                                                                         holderName={null}
                                                                         ccSide={side}
-                                                                        sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
-                                                                        singleFile={true}
-                                                                        uploaded={(slot.uploaded || []).filter((u) =>
-                                                                            side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
-                                                                        )}
+                                                                        sideLabel={label}
+                                                                        singleFile={singleFile}
+                                                                        uploaded={uploadsForTarget(slot.uploaded, side)}
                                                                         onFile={null}
                                                                         disabled={!inEditMode}
                                                                         showRejections={inEditMode && rejectionPending}
@@ -818,20 +818,18 @@ export default function DocumentsRequest({
                                                         ) : (
                                                             // Titular único: frente e verso lado a lado,
                                                             // como sempre — não há segunda coluna a ganhar.
-                                                            ['front', 'back'].map((side) => (
+                                                            identitySlotTargets(slot).map(({ side, label, singleFile }) => (
                                                                 <DocumentUploadSlot
-                                                                    key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
+                                                                    key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side || 'single'}`}
                                                                     token={token}
                                                                     requiredDocId={req.id}
                                                                     holderId={slot.holder_id}
                                                                     holderLabel={slot.holder_label}
                                                                     holderName={slot.holder_name}
                                                                     ccSide={side}
-                                                                    sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
-                                                                    singleFile={true}
-                                                                    uploaded={(slot.uploaded || []).filter((u) =>
-                                                                        side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
-                                                                    )}
+                                                                    sideLabel={label}
+                                                                    singleFile={singleFile}
+                                                                    uploaded={uploadsForTarget(slot.uploaded, side)}
                                                                     onFile={null}
                                                                     disabled={!inEditMode}
                                                                     showRejections={inEditMode && rejectionPending}
@@ -879,7 +877,12 @@ export default function DocumentsRequest({
                             )}
                             {ccMissing && (
                                 <p className="text-sm text-red-600 max-w-md text-center font-semibold">
-                                    Tens de carregar a <strong>Frente</strong> e o <strong>Verso do Cartão de Cidadão</strong>{hasSecondHolder ? ` de cada ${holderNouns.one}` : ''} para poderes submeter.
+                                    {identityAllCc(requiredDocuments) ? (
+                                        <>Tens de carregar a <strong>Frente</strong> e o <strong>Verso do Cartão de Cidadão</strong>{hasSecondHolder ? ` de cada ${holderNouns.one}` : ''} para poderes submeter.</>
+                                    ) : (
+                                        // LF-1104: há titulares com passaporte / título de residência.
+                                        <>Tens de carregar o <strong>documento de identificação</strong>{hasSecondHolder ? ` de cada ${holderNouns.one}` : ''} (do Cartão de Cidadão, a frente e o verso) para poderes submeter.</>
+                                    )}
                                 </p>
                             )}
                             {!ccMissing && !canSubmit && filledSlots === 0 && (

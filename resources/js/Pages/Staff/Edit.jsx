@@ -136,6 +136,45 @@ const PdeadsCourseSection = ({ userId, course }) => {
     );
 };
 
+// LF-100154 — estado da verificação do email; o CEO/SuperAdmin marca-o à mão.
+const EmailVerificationSection = ({ userId, verification }) => {
+    const [saving, setSaving] = useState(false);
+
+    const markVerified = () => {
+        setSaving(true);
+        router.post(route('staff.email-verified', { id: userId }), {}, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'Email marcado como verificado.', type: 'success' }),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    const needsAction = !verification.verified_at || verification.pending_email;
+
+    return (
+        <div className="mt-10 bg-white rounded-2xl p-10 flex flex-col gap-y-5">
+            <span className="text-primary text-lg font-black">Verificação do email</span>
+            <p className="text-sm text-neutral-700">
+                {verification.verified_at
+                    ? `Email verificado em ${verification.verified_at}.`
+                    : 'Email por verificar: as páginas protegidas pedem a verificação a esta pessoa.'}
+            </p>
+            {verification.pending_email && (
+                <p className="text-sm text-neutral-700">
+                    Email novo à espera de confirmação: <strong>{verification.pending_email}</strong>. Marcar como verificado descarta-o e mantém o email atual.
+                </p>
+            )}
+            {needsAction && (
+                <div>
+                    <PrimaryButton type="button" onClick={markVerified} disabled={saving}>
+                        {saving ? 'A guardar...' : 'Marcar email como verificado'}
+                    </PrimaryButton>
+                </div>
+            )}
+        </div>
+    );
+};
+
 const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, canEditAgentCode, readOnly, canViewProfessional = true, showInlineSubmit = false, processing = false, isDesigner = false }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
@@ -857,7 +896,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
     );
 };
 
-export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, canManageRoleHistory = true, readOnly = false, teamSize = 0, demotingRoleIds = [], pdeadsCourse = null }) {
+export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, canManageRoleHistory = true, readOnly = false, teamSize = 0, demotingRoleIds = [], pdeadsCourse = null, emailVerification = null }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -1222,6 +1261,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
 
             {/* LF-1411 — fora do <form> da ficha (um <form> dentro de outro não é HTML válido): o Enter na data grava o curso, não a ficha. */}
             {pdeadsCourse && <PdeadsCourseSection userId={user.id} course={pdeadsCourse} />}
+            {emailVerification && <EmailVerificationSection userId={user.id} verification={emailVerification} />}
         </GenericResponsibilityLayout>
     );
 }
