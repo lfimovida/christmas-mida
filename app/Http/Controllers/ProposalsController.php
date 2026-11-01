@@ -2774,6 +2774,11 @@ class ProposalsController extends Controller
         }
 
         return Inertia::render('Proposal/ReviewPolicy', [
+            // LF-1140 — the receipts Real Vida still has open on this policy,
+            // each with its Multibanco reference (null = «sem referência MB»).
+            // Behind the same guards as the page itself: whoever may open the
+            // policy sees its receipts; nobody else reaches this line.
+            'mbReceipts' => \App\Support\PolicyMbReceipts::for($policy->id),
             'policy' => $policyPayload,
             'userRole' => $user_role,
             'isCoordinator' => $isCoordinator,
