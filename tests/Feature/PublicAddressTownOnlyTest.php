@@ -234,4 +234,37 @@ class PublicAddressTownOnlyTest extends TestCase
         $this->assertSame('Moradia', $withStreet->fresh()->fields['headline'], 'os outros campos ficam');
         $this->assertSame('Centro de Vila Real', $handWritten->fresh()->fields['location_label'], 'sem a rua, fica como o consultor escreveu');
     }
+
+    /** O código postal escrito à mão, de qualquer maneira, também fica nos 4 algarismos. */
+    public function test_a_postal_code_typed_any_way_is_cut_to_four_digits(): void
+    {
+        foreach (['5000123', '5000 123', "5000\u{2013}123", '5000 - 123'] as $typed) {
+            $this->process->house->update(['location_description' => 'Código-postal: '.$typed]);
+            $this->assertSame('Código-postal: 5000', $this->process->house->fresh()->publicLocationDescription(), $typed);
+        }
+        // Um telemóvel (9 algarismos) não é um código postal.
+        $this->process->house->update(['location_description' => 'Ligue 912345678']);
+        $this->assertSame('Ligue 912345678', $this->process->house->fresh()->publicLocationDescription());
+    }
+
+    /** Correr o comando como root não pode deixar a fotografia ilegível para o Apache. */
+    public function test_stripping_keeps_the_file_owner_group_and_mode(): void
+    {
+        if (! extension_loaded('imagick') || ! function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+            $this->markTestSkipped('Só como root com Imagick se prova que o dono é reposto.');
+        }
+        $path = $this->jpegWithGps();
+        chown($path, 65534);
+        chgrp($path, 65534);
+        chmod($path, 0640);
+
+        $this->assertTrue(\App\Support\ImageMetadataStripper::strip($path));
+
+        clearstatcache();
+        $this->assertSame(65534, fileowner($path));
+        $this->assertSame(65534, filegroup($path));
+        $this->assertSame(0640, fileperms($path) & 0777);
+        $this->assertFalse($this->hasGps($path));
+        @unlink($path);
+    }
 }

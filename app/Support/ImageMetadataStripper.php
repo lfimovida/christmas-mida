@@ -68,7 +68,12 @@ final class ImageMetadataStripper
         if (@file_put_contents($tmp, $bytes) === false) {
             return false;
         }
+        // O ficheiro novo nasce do utilizador que corre isto (root num
+        // `docker exec`): repõe-se o dono, o grupo e as permissões do original,
+        // senão o Apache (www-data) deixa de conseguir ler a fotografia.
         $mode = @fileperms($path);
+        $owner = @fileowner($path);
+        $group = @filegroup($path);
         if (! @rename($tmp, $path)) {
             @unlink($tmp);
 
@@ -76,6 +81,12 @@ final class ImageMetadataStripper
         }
         if ($mode !== false) {
             @chmod($path, $mode & 0777);
+        }
+        if ($owner !== false && $owner !== @fileowner($path)) {
+            @chown($path, $owner);
+        }
+        if ($group !== false && $group !== @filegroup($path)) {
+            @chgrp($path, $group);
         }
 
         return true;

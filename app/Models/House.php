@@ -465,6 +465,7 @@ class House extends Model
     /**
      * O texto da localização que o site mostra, com o código postal só nos 4
      * primeiros algarismos: o processo grava «Código-postal: NNNN-NNN» aqui
+     * (escrito à mão: com hífen, travessão, espaço ou nada entre os dois blocos)
      * (RealEstateProcessController), e o CP7 completo aponta para uma rua.
      */
     public function publicLocationDescription(): ?string
@@ -474,6 +475,6 @@ class House extends Model
             return $text;
         }
 
-        return preg_replace('/(?<!\d)(\d{4})\s*-\s*\d{3}(?!\d)/u', '$1', (string) $text);
+        return preg_replace('/(?<!\d)(\d{4})\s*[-\x{2010}-\x{2015}\x{2212}]?\s*\d{3}(?!\d)/u', '$1', (string) $text);
     }
 }
