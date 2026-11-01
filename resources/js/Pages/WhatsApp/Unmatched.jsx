@@ -71,7 +71,7 @@ function AssociatePanel({ message, onClose }) {
                     value={q}
                     onChange={(e) => setQ(e.target.value)}
                     placeholder="N.º do processo, nome ou telefone do titular"
-                    className="flex-1 rounded-md border border-neutral-300 px-3 py-2 text-sm"
+                    className="flex-1 rounded-lg border border-neutral-300 px-3 py-2 text-sm"
                 />
                 <Button type="submit" size="sm" disabled={searching || q.trim().length < 2}>
                     {searching ? "A procurar…" : "Procurar"}
