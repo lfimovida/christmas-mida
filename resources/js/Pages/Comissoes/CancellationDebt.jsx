@@ -7,6 +7,7 @@ import { formatarCurrency } from '@/lib/format-currency';
 import { ArrowLeft, TrendingDown, AlertCircle, Pencil, Wallet } from 'lucide-react';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import MbReceiptsTable from "@/Components/MbReceiptsTable";
 
 const MONTH_NAMES = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -44,6 +45,7 @@ export default function CancellationDebt({
     total_receivable = 0,
     commission_history = [],
     ledger,
+    mb_receipts = [],
 }) {
     const [amount, setAmount] = useState('');
     const [description, setDescription] = useState('');
@@ -368,6 +370,21 @@ export default function CancellationDebt({
                                 )}
                             </div>
                         </form>
+                    </CardContent>
+                </Card>
+
+                {/* LF-1140 — the agent's receipts in cancellation, with the
+                    Multibanco reference Real Vida issued for each. */}
+                <Card className="border-0 shadow-sm rounded-2xl">
+                    <CardHeader>
+                        <CardTitle>Recibos em anulação e anulados — referências Multibanco</CardTitle>
+                    </CardHeader>
+                    <CardContent>
+                        <MbReceiptsTable
+                            rows={mb_receipts}
+                            showPolicy
+                            emptyText="Sem recibos em processo de anulação nem anulados na última sincronização da Real Vida."
+                        />
                     </CardContent>
                 </Card>
 

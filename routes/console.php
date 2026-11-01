@@ -129,6 +129,18 @@ Schedule::command('process-email:sweep-mailboxes')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-100456 — emails perdidos: os emails da caixa sem processo que parecem de
+// um processo da dona ficam como sugestão (ela confirma ou rejeita). Só com
+// PROCESS_EMAIL_TRIAGE=true (o comando também recusa sem ele); no máximo
+// process_email.triage.max_per_run emails por corrida.
+Schedule::command('process-email:triage')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->when(fn () => \App\Services\ProcessEmail\EmailTriage::enabled());
+
 // LF-1469 — SÓ DEV (PROCESS_EMAIL_DEV_AUTOLINK=true): a caixa de testes ligada
 // a quem passar a ter cargo de gestão de crédito. O comando recusa em produção;
 // o `when` nem o deixa correr com o interruptor desligado.
@@ -355,6 +367,14 @@ Schedule::command('meta-leads:process --limit=25')
     ->when(fn () => (bool) config('services.meta_leads.enabled'))
     ->onOneServer()
     ->withoutOverlapping(10);
+
+// LF-324 — rascunhos da emissão guardados na conta (proposal_drafts): 30 dias
+// desde a última gravação, depois apagados (decisão do André, 26/10).
+Schedule::command('proposals:purge-expired-drafts')
+    ->dailyAt('06:50')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
 
 // LF-1404 — retenção do histórico do simulador de crédito interno
 // (internal_credit_simulations). Desligado enquanto

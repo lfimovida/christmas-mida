@@ -14,6 +14,17 @@ class VerifyEmailController extends Controller
      */
     public function __invoke(EmailVerificationRequest $request): RedirectResponse
     {
+        // LF-100154 — o link de um email novo pedido no perfil (o
+        // EmailVerificationRequest já comparou o hash com esse endereço).
+        if ($request->user()->pending_email) {
+            if (! $request->user()->confirmPendingEmail()) {
+                return redirect()->route('profile.edit')->with('status', 'pending-email-taken');
+            }
+            event(new Verified($request->user()));
+
+            return redirect()->route('profile.edit')->with('status', 'email-changed');
+        }
+
         if ($request->user()->hasVerifiedEmail()) {
             return redirect()->intended(route('homepage', absolute: false).'?verified=1');
         }

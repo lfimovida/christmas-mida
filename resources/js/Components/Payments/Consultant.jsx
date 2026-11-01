@@ -3,10 +3,12 @@ import SearchInput from "./SearchInput";
 import ConsultantCommissionList from "./ConsultantCommissionList";
 import { X } from "lucide-react";
 import UserAvatar from "../UserAvatar";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
 
 export default function PaymentsConsultant({ resultados = { groups: {} } }) {
     const [selectedGroup, setSelectedGroup] = useState('internos');
-    const [searchQuery, setSearchQuery] = useState('');
+    // LF-279 — a pesquisa mantém-se até o browser fechar.
+    const [searchQuery, setSearchQuery] = useSessionFilter('search', '');
     const [selectedUser, setSelectedUser] = useState(null);
 
     // Set default selected group based on available groups

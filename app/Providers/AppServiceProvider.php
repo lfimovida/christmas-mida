@@ -410,6 +410,8 @@ class AppServiceProvider extends ServiceProvider
         foreach ([
             'microsite-contact' => 10,
             'rgpd-whatsapp-consent' => 10,
+            // LF-252 — retirada do RGPD com confirmação por NIF.
+            'rgpd-withdrawal' => 10,
             'mida-assets-upload' => 10,
             'process-whatsapp-save-document' => 30,
             'process-notes' => 20,
@@ -429,6 +431,9 @@ class AppServiceProvider extends ServiceProvider
             'academy-video-progress' => 40,
             'email-verification-verify' => 6,
             'email-verification-send' => 6,
+            // LF-100154 — guardar o perfil (pode mandar um link ao email novo;
+            // o limite por pessoa de emails de verificação está no User).
+            'profile-update' => 10,
             // LF-100512 — enviar a Mida a uma reunião e os botões do painel.
             'mida-meetings-store' => 10,
             'mida-meetings-action' => 30,
@@ -438,6 +443,9 @@ class AppServiceProvider extends ServiceProvider
             // da Mida num ticket: os 6/minuto que tinham como `throttle:6,1`.
             'citizen-card-extract' => 6,
             'tickets-mida-suggest' => 6,
+            // LF-324 — gravar e importar os rascunhos da emissão na conta.
+            'proposal-drafts-store' => 30,
+            'proposal-drafts-import' => 60,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));

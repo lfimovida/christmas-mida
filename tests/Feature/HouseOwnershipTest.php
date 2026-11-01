@@ -85,6 +85,12 @@ class HouseOwnershipTest extends TestCase
         ], $overrides);
     }
 
+    /** LF-1502 — publicar pede o Certificado Energético. */
+    private function certify(House $house): void
+    {
+        $house->markEnergyCertificate($this->documentOf($house)->id);
+    }
+
     private function documentOf(House $house): Document
     {
         return Document::create([
@@ -190,7 +196,9 @@ class HouseOwnershipTest extends TestCase
         $pending = $this->houseOf($this->agentA);
         $pendingToo = $this->houseOf($this->agentA, ['title' => 'Outra pendente']);
 
-        // Controlo: a gestão activa a mesma casa pendente.
+        // Controlo: a gestão activa a mesma casa pendente (com o Certificado
+        // Energético, LF-1502).
+        $this->certify($pendingToo);
         $this->actingAs($this->manager)->patch(route('admin.houses.toggle-active', $pendingToo->id))->assertRedirect();
         $this->assertTrue($pendingToo->fresh()->is_active);
 
@@ -239,6 +247,7 @@ class HouseOwnershipTest extends TestCase
         $this->actingAs($this->agentA)->patch(route('admin.houses.toggle-active', $house->id))->assertForbidden();
         $this->assertFalse($house->fresh()->is_active);
 
+        $this->certify($house); // LF-1502
         $this->actingAs($this->manager)->patch(route('admin.houses.toggle-active', $house->id))->assertRedirect();
         $this->assertTrue($house->fresh()->is_active);
     }
@@ -272,6 +281,7 @@ class HouseOwnershipTest extends TestCase
         $this->actingAs($this->agentA)->post(route('admin.houses.reject', $house->id))->assertForbidden();
         $this->assertSame('pending', $house->fresh()->status);
 
+        $this->certify($house); // LF-1502
         $this->actingAs($this->manager)->post(route('admin.houses.approve', $house->id))->assertRedirect();
         $this->assertSame('approved', $house->fresh()->status);
         $this->assertTrue($house->fresh()->is_active);
