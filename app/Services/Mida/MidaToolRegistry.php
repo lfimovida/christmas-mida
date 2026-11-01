@@ -32,6 +32,7 @@ use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
 use App\Services\SimulationMapService;
 use App\Support\BankNameMatcher;
+use App\Support\HierarchyFinanceScope;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
 use App\Support\RouteRoleGate;
@@ -1701,7 +1702,11 @@ class MidaToolRegistry
     /** The months the caller may see, newest first, with the net actually paid. */
     private function listCommissionMonths(array $args, User $user): array
     {
-        [$target, $error] = $this->resolveCommissionTarget($args, $user);
+        // LF-1399 — a única ferramenta de comissões aberta à estrutura: é o que
+        // a página «Comissões da equipa» mostra (líquido e estado por mês
+        // publicado). O detalhe por apólice, o resumo e a dívida ficam no
+        // próprio e no CEO/DF, como os ecrãs.
+        [$target, $error] = $this->resolveCommissionTarget($args, $user, true);
         if ($error !== null) {
             return $this->fail($error);
         }
@@ -3562,12 +3567,24 @@ class MidaToolRegistry
      *
      * @return array{0: ?User, 1: ?string} [target, error]
      */
-    private function resolveCommissionTarget(array $args, User $user): array
+    private function resolveCommissionTarget(array $args, User $user, bool $hierarchy = false): array
     {
         $requested = (int) ($args['user_id'] ?? 0);
 
         if ($requested <= 0 || $requested === $user->id) {
             return [$user, null];
+        }
+
+        // LF-1399 — a chefia (DE, DDJ, Coordenador Nacional) lê quem está na
+        // sua estrutura, a mesma regra da página (HierarchyFinanceScope). Fora
+        // dela a resposta é a mesma de quem não existe.
+        if ($hierarchy && ! in_array($user->getRoleNames()->first(), self::COMMISSION_PRIVILEGED_ROLES, true)
+            && HierarchyFinanceScope::allows($user)) {
+            if (! HierarchyFinanceScope::covers($user, $requested)) {
+                return [null, 'Só posso consultar as comissões de quem está na sua estrutura.'];
+            }
+
+            return [User::find($requested), null];
         }
 
         if (! in_array($user->getRoleNames()->first(), self::COMMISSION_PRIVILEGED_ROLES, true)) {
@@ -4265,7 +4282,7 @@ class MidaToolRegistry
                         'type' => 'object',
                         'properties' => [
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de meses (1-24, por omissão 12).'],
-                            'user_id' => ['type' => 'integer', 'description' => 'Apenas CEO/Diretor Financeiro.'],
+                            'user_id' => ['type' => 'integer', 'description' => 'Outra pessoa: CEO/Diretor Financeiro (qualquer); DE, DDJ e Coordenador Nacional (só quem está na sua estrutura).'],
                         ],
                     ],
                 ],

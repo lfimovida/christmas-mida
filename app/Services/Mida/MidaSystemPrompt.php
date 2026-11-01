@@ -239,6 +239,10 @@ class MidaSystemPrompt
                 ? 'Comissões → /comissoes/financeira (comissões da rede por mês).'
                 : 'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área.';
         }
+        // LF-1399 — a mesma regra do `role:` da rota (HierarchyFinanceScope).
+        if (\App\Support\HierarchyFinanceScope::allows($user)) {
+            $lines[] = 'Comissões da equipa → /comissoes/equipa (líquido por mês publicado, estado do pagamento e valor em carteira de cada pessoa da estrutura, com totais; exportação CSV na mesma página).';
+        }
         $lines[] = 'Painel → /painel'.($dashboard('dashboard.wallets') ? '; carteiras → /painel/carteiras' : '').' (valor da carteira e desbloqueio).';
         $lines[] = 'Seguros → '.$join(['/simular' => true, '/simulacoes' => $insurance]).' (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais).';
         if (ReviewProposalsAccess::allows($user)) {

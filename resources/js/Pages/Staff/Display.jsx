@@ -34,6 +34,7 @@ export default function Display({
     trainees,
     trainers,
     designers,
+    canSeeTeamCommissions,
 }) {
     // Ensure all arrays are defined
     const safeArray = (arr) => arr || [];
@@ -206,6 +207,13 @@ export default function Display({
                         ]}
                         optionSelectCallback={handlePdeadsFilter}
                     />
+
+                    {/* LF-1399 — DE, DDJ e Coordenador Nacional: comissões e carteira da estrutura. */}
+                    {canSeeTeamCommissions === true && (
+                        <Button variant="secondary" className="uppercase" asChild>
+                            <Link href={route("commissions.team")}>Comissões da equipa</Link>
+                        </Button>
+                    )}
 
                     {/* LF-100308 — só a quem a rota /equipa/criar deixa passar. */}
                     {canRegisterStaff && (

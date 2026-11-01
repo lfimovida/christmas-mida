@@ -70,6 +70,7 @@ final class CapabilityCatalogue
         'comissoes.em_atraso' => 'Relatório de comissões em atraso',
         'comissoes.diagnostico' => 'Página de diagnóstico do cálculo de comissões',
         'comissoes.ver_financeiro' => 'Vista financeira das comissões (todas as pessoas)',
+        'comissoes.ver_equipa' => 'Comissões, pagamentos e carteira da própria estrutura (LF-1399)',
         'comissoes.ver_proprias' => 'Cartão «As minhas comissões» na página inicial',
         'salarios.gerir' => 'Salários: lançar, pagar e anexar recibos',
         'divida_cancelados.gerir' => 'Dívida de apólices canceladas: importar, saldos e recuperação',

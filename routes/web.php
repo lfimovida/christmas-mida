@@ -1246,6 +1246,13 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/comissoes', ComissoesController::class)->name('comissoes');
     Route::get('/comissoes/ultima', [ComissoesController::class, 'last'])->name('comissoes.last');
+    // LF-1399 — as comissões, os pagamentos e a carteira da estrutura de quem
+    // chefia (DE, DDJ, Coordenador Nacional). O `role:` é
+    // HierarchyFinanceScope::ROLES; o âmbito por pessoa vive no controlador.
+    Route::middleware(['role:'.implode('|', \App\Support\HierarchyFinanceScope::ROLES)])->group(function () {
+        Route::get('/comissoes/equipa', [\App\Http\Controllers\TeamCommissionsController::class, 'index'])->name('commissions.team');
+        Route::get('/comissoes/equipa/exportar', [\App\Http\Controllers\TeamCommissionsController::class, 'export'])->name('commissions.team.export');
+    });
     Route::get('/comissoes/financeira', [ComissoesController::class, 'financial'])->name('commissions.financial');
     Route::get('/comissoes/comissoes-test', [ComissoesController::class, 'ceoDebug'])->middleware(['role:CEO|FinancialDirector'])->name('commissions.test');
     Route::get('/comissoes/em-atraso', [ComissoesController::class, 'overdueReport'])->middleware(['role:CEO|FinancialDirector'])->name('commissions.overdue');

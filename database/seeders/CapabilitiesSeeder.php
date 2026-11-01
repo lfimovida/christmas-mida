@@ -108,6 +108,8 @@ class CapabilitiesSeeder extends Seeder
         'comissoes.diagnostico' => self::FINANCE,
         // ComissoesController::FINANCIAL_ROLES
         'comissoes.ver_financeiro' => self::FINANCE,
+        // HierarchyFinanceScope::ROLES (LF-1399)
+        'comissoes.ver_equipa' => ['TeamDirector', 'JuniorDistrictDirector', 'NationalCoordinator'],
         // HomepageNavigationAccess::PERSONAL_COMMISSIONS_ROLES (LF-1472: as chefias comerciais também)
         'comissoes.ver_proprias' => ['Consultant', 'Coordinator', 'CreditTeamManager', 'JuniorDistrictDirector', 'NationalCoordinator', 'OperationsDirector', 'TeamDirector', 'Trainee'],
         'salarios.gerir' => self::FINANCE,
