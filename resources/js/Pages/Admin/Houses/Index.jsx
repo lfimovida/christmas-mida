@@ -9,9 +9,11 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
 import { roomCountLabel } from "@/lib/propertyDisplay";
 import { Button } from "@/Components/ui/button";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
 
 export default function HousesIndex({ auth, houses: initialHouses, agents, canManageHouses }) {
-    const [activeTab, setActiveTab] = useState("ativas"); // "ativas", "inativas", or "pendentes"
+    // LF-279 — o separador e os filtros mantêm-se até o browser fechar.
+    const [activeTab, setActiveTab] = useSessionFilter("tab", "ativas"); // "ativas", "inativas", or "pendentes"
     const [showRejectModal, setShowRejectModal] = useState(false);
     const [rejectingHouseId, setRejectingHouseId] = useState(null);
 
@@ -29,10 +31,10 @@ export default function HousesIndex({ auth, houses: initialHouses, agents, canMa
         return roleName === 'RealEstateAgent';
     });
 
-    const [searchTerm, setSearchTerm] = useState("");
-    const [filterListingType, setFilterListingType] = useState("");
-    const [filterCity, setFilterCity] = useState("");
-    const [filterPropertyType, setFilterPropertyType] = useState("");
+    const [searchTerm, setSearchTerm] = useSessionFilter("search", "");
+    const [filterListingType, setFilterListingType] = useSessionFilter("listingType", "");
+    const [filterCity, setFilterCity] = useSessionFilter("city", "");
+    const [filterPropertyType, setFilterPropertyType] = useSessionFilter("propertyType", "");
     const formatDate = (dateString) => {
         if (!dateString) return "N/A";
         try {
