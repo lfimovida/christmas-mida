@@ -2,11 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Models\HouseImage;
 use App\Models\RealEstateFlyer;
 use App\Models\RealEstateOfferLink;
 use App\Models\RealEstateProcess;
 use App\Models\RealEstateSetting;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Storage;
 use Tests\Concerns\MakesRealEstateProcesses;
 use Tests\TestCase;
@@ -116,5 +119,119 @@ class PublicAddressTownOnlyTest extends TestCase
     public function test_the_process_still_keeps_the_full_address(): void
     {
         $this->assertStringContainsString(self::STREET, (string) $this->process->house->fresh()->location);
+    }
+
+    // ------------------------------------------------ revisão do #843
+
+    /** A «Freguesia / Zona» é texto livre (bairro, urbanização): não sai. */
+    public function test_the_parish_or_zone_free_text_does_not_reach_the_public_site(): void
+    {
+        $this->process->house->update(['district' => 'Urbanização Quinta Secreta']);
+
+        $props = $this->get('/imobiliario/'.$this->process->house->id)->assertOk()->viewData('page')['props'];
+        $encoded = json_encode([$props['property']['location'], RealEstateFlyer::defaultFields($this->process->fresh(), $this->process->house->fresh())['location_label']], JSON_UNESCAPED_UNICODE);
+
+        $this->assertStringNotContainsString('Quinta Secreta', $encoded);
+        $this->assertSame('Vila Real', $props['property']['location']);
+    }
+
+    /** O processo grava «Código-postal: NNNN-NNN»; o site mostra só os 4 primeiros. */
+    public function test_the_public_detail_shows_only_the_first_four_digits_of_the_postal_code(): void
+    {
+        $this->process->house->update(['location_description' => 'Código-postal: 5000-123']);
+
+        $property = $this->get('/imobiliario/'.$this->process->house->id)->assertOk()->viewData('page')['props']['property'];
+
+        $this->assertStringNotContainsString('5000-123', json_encode($property));
+        $this->assertSame('Código-postal: 5000', $property['location_description']);
+        $this->assertSame('Código-postal: 5000-123', $this->process->house->fresh()->location_description, 'o processo guarda o CP7');
+    }
+
+    /** Uma JPEG com a secção EXIF de GPS que um telemóvel escreve. */
+    private function jpegWithGps(): string
+    {
+        $img = imagecreatetruecolor(40, 30);
+        imagefill($img, 0, 0, imagecolorallocate($img, 200, 120, 40));
+        ob_start();
+        imagejpeg($img);
+        $jpeg = ob_get_clean();
+
+        // TIFF little-endian: IFD0 com o apontador GPSInfo; IFD GPS com a versão e «N».
+        $tiff = "II\x2A\x00".pack('V', 8)
+            .pack('v', 1).pack('vvV', 0x8825, 4, 1).pack('V', 26).pack('V', 0)
+            .pack('v', 2)
+            .pack('vvV', 0x0000, 1, 4)."\x02\x02\x00\x00"
+            .pack('vvV', 0x0001, 2, 2)."N\x00\x00\x00"
+            .pack('V', 0);
+        $app1 = "Exif\x00\x00".$tiff;
+        $segment = "\xFF\xE1".pack('n', strlen($app1) + 2).$app1;
+
+        $path = sys_get_temp_dir().'/lf-gps-'.uniqid().'.jpg';
+        file_put_contents($path, substr($jpeg, 0, 2).$segment.substr($jpeg, 2));
+
+        return $path;
+    }
+
+    private function hasGps(string $path): bool
+    {
+        $exif = @exif_read_data($path, 'GPS', true);
+
+        return is_array($exif) && ! empty($exif['GPS']);
+    }
+
+    public function test_an_uploaded_photo_loses_its_gps_before_anyone_can_download_it(): void
+    {
+        if (! extension_loaded('imagick')) {
+            $this->markTestSkipped('Imagick não está instalado.');
+        }
+        $source = $this->jpegWithGps();
+        $this->assertTrue($this->hasGps($source), 'controlo: o ficheiro de teste traz GPS');
+
+        $image = HouseImage::storeFor($this->process->house, new UploadedFile($source, 'casa.jpg', 'image/jpeg', null, true), 0);
+
+        $this->assertFalse($this->hasGps($image->absolutePath()), 'a fotografia guardada ainda traz GPS');
+        $this->assertNotFalse(@getimagesize($image->absolutePath()), 'a fotografia continua a ser uma imagem');
+        @unlink($source);
+    }
+
+    public function test_the_backfill_strips_photos_stored_before_the_fix(): void
+    {
+        if (! extension_loaded('imagick')) {
+            $this->markTestSkipped('Imagick não está instalado.');
+        }
+        $source = $this->jpegWithGps();
+        $path = 'houses/'.$this->process->house->id.'/antiga.jpg';
+        Storage::disk(HouseImage::DISK)->put($path, file_get_contents($source));
+        $old = HouseImage::create(['house_id' => $this->process->house->id, 'stored_path' => $path, 'disk' => HouseImage::DISK, 'order' => 5]);
+        $this->assertTrue($this->hasGps($old->absolutePath()), 'controlo: a fotografia antiga traz GPS');
+
+        Artisan::call('house-images:strip-metadata', ['--dry-run' => true]);
+        $this->assertTrue($this->hasGps($old->absolutePath()), '--dry-run não reescreve');
+
+        Artisan::call('house-images:strip-metadata');
+        $this->assertFalse($this->hasGps($old->absolutePath()));
+        @unlink($source);
+    }
+
+    public function test_saved_flyers_with_the_street_are_rewritten_to_the_town(): void
+    {
+        $withStreet = RealEstateFlyer::create([
+            'real_estate_process_id' => $this->process->id,
+            'template' => 'classico',
+            'source_snapshot' => [],
+            'fields' => ['location_label' => 'Rua das Flores 12, Parada de Cunhos, Vila Real', 'headline' => 'Moradia'],
+        ]);
+        $handWritten = RealEstateFlyer::create([
+            'real_estate_process_id' => $this->process->id,
+            'template' => 'classico',
+            'source_snapshot' => [],
+            'fields' => ['location_label' => 'Centro de Vila Real', 'headline' => 'Moradia'],
+        ]);
+
+        (require base_path('database/migrations/2026_11_01_200000_flyers_location_label_town_only.php'))->up();
+
+        $this->assertSame('Vila Real', $withStreet->fresh()->fields['location_label']);
+        $this->assertSame('Moradia', $withStreet->fresh()->fields['headline'], 'os outros campos ficam');
+        $this->assertSame('Centro de Vila Real', $handWritten->fresh()->fields['location_label'], 'sem a rua, fica como o consultor escreveu');
     }
 }

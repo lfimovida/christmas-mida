@@ -450,21 +450,30 @@ class House extends Model
     }
 
     /**
-     * A localização que pode sair para fora (site público, flyer, redes): a
-     * localidade e o distrito, nunca `location`. No processo imobiliário esse
-     * campo é a «Morada» (RealEstateProcesses/Create.jsx, Detail.jsx): rua e
-     * número de porta do proprietário.
+     * A localização que pode sair para fora (site público, flyer, redes): só a
+     * localidade (`city`). Nunca `location`, que no processo imobiliário é a
+     * «Morada» (RealEstateProcesses/Create.jsx, Detail.jsx): rua e número de
+     * porta do proprietário. Nem `district`: no mesmo formulário é a
+     * «Freguesia / Zona», texto livre que pode nomear um bairro ou uma
+     * urbanização (decisão do André, 01/11: só a localidade).
      */
     public function publicLocality(): string
     {
-        $parts = [];
-        foreach ([$this->city, $this->district] as $part) {
-            $part = trim((string) $part);
-            if ($part !== '' && ! in_array(mb_strtolower($part), array_map('mb_strtolower', $parts), true)) {
-                $parts[] = $part;
-            }
+        return trim((string) $this->city);
+    }
+
+    /**
+     * O texto da localização que o site mostra, com o código postal só nos 4
+     * primeiros algarismos: o processo grava «Código-postal: NNNN-NNN» aqui
+     * (RealEstateProcessController), e o CP7 completo aponta para uma rua.
+     */
+    public function publicLocationDescription(): ?string
+    {
+        $text = $this->location_description;
+        if ($text === null || trim((string) $text) === '') {
+            return $text;
         }
 
-        return implode(', ', $parts);
+        return preg_replace('/(?<!\d)(\d{4})\s*-\s*\d{3}(?!\d)/u', '$1', (string) $text);
     }
 }

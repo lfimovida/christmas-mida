@@ -308,7 +308,8 @@ class RealEstateController extends Controller
                 'year_built' => $house->year_built,
                 'energy_rating' => $house->energy_rating,
                 'description' => $house->description,
-                'location_description' => $house->location_description,
+                // CP7 só com os 4 primeiros algarismos: o completo aponta para uma rua.
+                'location_description' => $house->publicLocationDescription(),
                 // Sem coordenadas: um ponto exato no mapa é a morada. O mapa
                 // procura a localidade (PropertyMap geocodifica `location`).
                 'agent_id' => $house->agent_id,

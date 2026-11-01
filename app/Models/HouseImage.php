@@ -102,6 +102,10 @@ class HouseImage extends Model
 
         @chmod(Storage::disk(self::DISK)->path($path), 0600);
 
+        // A fotografia é servida a qualquer visitante do site: o EXIF de um
+        // telemóvel traz a posição GPS da casa, que é a morada.
+        \App\Support\ImageMetadataStripper::strip(Storage::disk(self::DISK)->path($path));
+
         return self::create([
             'house_id' => $house->id,
             'image_path' => null,
