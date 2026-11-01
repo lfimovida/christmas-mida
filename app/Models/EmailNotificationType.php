@@ -47,6 +47,8 @@ class EmailNotificationType extends Model
         'funding_documents_reminder',
         'funding_property_documents_request',
         'funding_property_documents_reminder',
+        // LF-1101 — documentos adicionais (opcionais) pedidos pela gestora
+        'funding_additional_docs_request',
         'funding_documents_expired',
         'funding_documents_rejected',
         'funding_document_removed_client',

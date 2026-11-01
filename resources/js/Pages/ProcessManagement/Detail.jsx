@@ -23,6 +23,7 @@ import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory"
 import { loadCollapsed, saveCollapsed, unseenInbound } from "@/lib/whatsappPanel";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
+import ExtraDocumentRequestsCard from "@/Components/ProcessManagement/ExtraDocumentRequestsCard";
 import ResendDocsRequestModal from "@/Components/ProcessManagement/ResendDocsRequestModal";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import PropertyDocsCard from "@/Components/ProcessManagement/PropertyDocsCard";
@@ -9657,6 +9658,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             canSendToBanks={!!effectivePermissions.canSendToBanks && canSendDocumentsToBanks}
                                             hasBankSendDraft={!!bankSendDraft}
                                         />
+                                        {/* LF-1101 — pedidos «Outros documentos» (opcionais, título da gestora). */}
+                                        {docsRequest?.extra_requests && (
+                                            <div id="extra-doc-requests-section" className="mt-6">
+                                                <ExtraDocumentRequestsCard proposalId={proposal?.id} requests={docsRequest.extra_requests} />
+                                            </div>
+                                        )}
                                     </section>
                                 )}
 

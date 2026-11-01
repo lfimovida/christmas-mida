@@ -1215,6 +1215,7 @@ class FundingDocumentRequestService
         $foreignSlotIds = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
             ->outsidePropertySlots()
+            ->outsideExtraSlots() // LF-1101: os pedidos do processo não são de tipo nenhum
             ->whereNotIn('funding_required_document_id', $currentIds)
             ->pluck('funding_required_document_id')
             ->unique()
@@ -1235,7 +1236,8 @@ class FundingDocumentRequestService
      * exclusive to the other type is deleted ($deleteExclusive, the type-change
      * flow) or kept as an ad-hoc attachment with no slot (the LF-100475 repair:
      * nobody chose to discard those files there). Property documents (LF-1460)
-     * never depend on the type and are never touched. Ad-hoc attachments
+     * and the process's «Outros documentos» requests (LF-1101) never depend on
+     * the type and are never touched. Ad-hoc attachments
      * (no slot) are always kept.
      *
      * Only database writes happen here, so the caller can run it inside its
@@ -1253,6 +1255,7 @@ class FundingDocumentRequestService
         $slotDocs = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
             ->outsidePropertySlots()
+            ->outsideExtraSlots() // LF-1101: nem se re-ligam nem se apagam
             ->whereNotIn('funding_required_document_id', $newRows->pluck('id')->all())
             ->get();
 

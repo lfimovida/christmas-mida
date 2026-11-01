@@ -384,6 +384,22 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email',
                 ],
             ],
+            // LF-1101 — «Outros documentos»: a gestora pede documentos
+            // opcionais (a migração 2026_10_31_100100 tem a mesma linha).
+            [
+                'key' => 'funding_additional_docs_request',
+                'name' => 'Pedido de Documentos Adicionais ao Cliente (Outros documentos)',
+                'description' => 'Email ao 1.º titular quando a gestora acrescenta ao processo pedidos de documentos opcionais («Outros documentos»), com a lista e o link da página de documentos. Um email por gravação.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
             [
                 'key' => 'funding_property_documents_reminder',
                 'name' => 'Lembrete de Documentos do Imóvel em Falta',
