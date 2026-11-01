@@ -135,6 +135,14 @@ class EmailNotificationService
                 return false;
             }
 
+            // LF-252: every email to the client of a credit or real-estate
+            // process carries his withdrawal link. Added here, for the client's
+            // own copy only, so a sender that forgot it is still covered and
+            // staff copies never get the client's link.
+            $clientWithdrawUrl = $dynamicAddress !== null && empty($data['rgpd_withdraw_url'])
+                ? self::clientWithdrawUrl($typeKey, $relatedModel)
+                : null;
+
             // Send notifications
             $delivered = 0;
             $failed = 0;
@@ -151,14 +159,18 @@ class EmailNotificationService
                     && mb_strtolower(trim($address)) === $dynamicAddress;
                 $dynamicAddressed = $dynamicAddressed || $isDynamic;
 
+                $payload = ($isDynamic && $clientWithdrawUrl !== null)
+                    ? $data + ['rgpd_withdraw_url' => $clientWithdrawUrl]
+                    : $data;
+
                 try {
                     if ($recipient instanceof User) {
                         // Send to User model (supports both email and in-app)
-                        $recipient->notify(new $notificationClass($data, $relatedModel));
+                        $recipient->notify(new $notificationClass($payload, $relatedModel));
                     } elseif (is_string($recipient) && filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
                         // Send to email address directly (email only)
                         Notification::route('mail', $recipient)
-                            ->notify(new $notificationClass($data, $relatedModel));
+                            ->notify(new $notificationClass($payload, $relatedModel));
                     } else {
                         // Não é um destinatário endereçável — não conta como entregue.
                         $failed++;
@@ -528,6 +540,30 @@ class EmailNotificationService
             Log::warning("Could not resolve copy recipients of '{$typeKey}': " . $e->getMessage());
 
             return [];
+        }
+    }
+
+    /**
+     * LF-252 — the withdrawal link for a client-facing email of a credit or
+     * real-estate process; null for any other type or model. The confirmation
+     * of a refusal/withdrawal (rgpd_consent_rejected) does not get one.
+     */
+    private static function clientWithdrawUrl(string $typeKey, ?Model $relatedModel): ?string
+    {
+        if (! EmailNotificationType::isClientFacingKey($typeKey) || $typeKey === 'rgpd_consent_rejected') {
+            return null;
+        }
+
+        try {
+            return match (true) {
+                $relatedModel instanceof \App\Models\Proposal => \App\Models\ProposalRgpdConsent::withdrawUrlForProposal($relatedModel),
+                $relatedModel instanceof \App\Models\RealEstateProcess => \App\Models\RealEstateRgpdConsent::withdrawUrlForProcess($relatedModel),
+                default => null,
+            };
+        } catch (\Throwable $e) {
+            Log::warning("Could not resolve the RGPD withdrawal link of '{$typeKey}': " . $e::class);
+
+            return null;
         }
     }
 

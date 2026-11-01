@@ -92,6 +92,28 @@ class ProposalRgpdConsent extends Model
             : null;
     }
 
+    /**
+     * LF-252 — the withdrawal link of ONE titular, for an email addressed to
+     * him alone: his own consent, so the NIF he is asked for is his. Falls
+     * back to the process's link when he has no consent row.
+     */
+    public static function withdrawUrlForHolder(?\App\Models\Proposal $proposal, ?int $accountHolderId): ?string
+    {
+        if (! $proposal) {
+            return null;
+        }
+
+        $consent = $accountHolderId ? self::where('proposal_id', $proposal->id)
+            ->where('account_holder_id', $accountHolderId)
+            ->whereNull('superseded_at')
+            ->latest('id')
+            ->first() : null;
+
+        return $consent
+            ? route('public.rgpd.show', ['token' => $consent->token])
+            : self::withdrawUrlForProposal($proposal);
+    }
+
     public function proposal()
     {
         return $this->belongsTo(Proposal::class);

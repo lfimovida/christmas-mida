@@ -57,4 +57,6 @@
             <p style="margin: 0; color: #E2A90C; font-size: 11px; line-height: 1.5;">| Este email foi gerado <strong>automaticamente</strong>. |</p>
         </td>
     </tr>
+    {{-- LF-252: a retirada do consentimento em todos os emails ao cliente. --}}
+    @include('emails.partials.rgpd-withdraw-footer')
 @endsection
