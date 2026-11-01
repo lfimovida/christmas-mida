@@ -20,6 +20,7 @@ import { invalidResponseAction } from '@/lib/inertiaFeedback';
 import { installDraftSessionSync } from '@/Utils/draftStorage';
 import { guardBackForwardLoad, installHistoryGuard, readInitialPage } from '@/lib/historyGuard';
 import AppErrorBoundaryFallback from '@/Components/AppErrorBoundaryFallback';
+import { recordVisit } from '@/lib/breadcrumbs';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
@@ -103,6 +104,9 @@ const appName = import.meta.env.VITE_APP_NAME || 'Grupo L&F';
 // via). `navigate` dispara também no carregamento inicial. Regras e dedupe em
 // lib/flashToast.globalFlashToasts.
 router.on('navigate', (event) => {
+    // LF-1413 — o «Voltar» dos breadcrumbs só usa history.back() quando há
+    // uma página anterior neste documento (lib/breadcrumbs.js).
+    recordVisit(event.detail.page?.url);
     globalFlashToasts(event.detail.page).forEach((t) => handleToast(t));
 });
 
