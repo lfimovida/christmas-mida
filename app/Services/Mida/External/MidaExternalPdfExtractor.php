@@ -2,11 +2,14 @@
 
 namespace App\Services\Mida\External;
 
+use App\Services\Fine\FineOcr;
 use Illuminate\Support\Facades\Process;
 use RuntimeException;
 
 class MidaExternalPdfExtractor
 {
+    public function __construct(private readonly FineOcr $ocr = new FineOcr) {}
+
     /** @return array{text: string, page_count: int} */
     public function extract(string $pdfPath): array
     {
@@ -15,15 +18,36 @@ class MidaExternalPdfExtractor
         }
 
         $binary = trim((string) config('services.mida.external.pdftotext_bin', 'pdftotext')) ?: 'pdftotext';
+        $pages = $this->pages($binary, $pdfPath);
+
+        // LF-1519 — um PDF digitalizado (ex.: Circular Informativa n.º 02/IMPIC/2020,
+        // impressa para PDF como imagens) não tem camada de texto: pdftotext devolve
+        // só quebras de página e o sync falhava todas as semanas. Passa pelo mesmo
+        // OCR local da FINE (pdftoppm + tesseract) e o texto segue o caminho normal.
+        if ($pages === []) {
+            $ocrPages = null;
+            $this->ocr->searchableText($pdfPath, function (string $ocrPdf) use ($binary, &$ocrPages) {
+                $ocrPages = $this->pages($binary, $ocrPdf);
+
+                return implode("\f", $ocrPages);
+            });
+            $pages = $ocrPages ?? [];
+        }
+
+        return ['text' => $this->normalizePages($pages), 'page_count' => max(1, count($pages))];
+    }
+
+    /** @return list<string> páginas com texto */
+    private function pages(string $binary, string $pdfPath): array
+    {
         $result = Process::timeout(180)->run([$binary, '-layout', '-enc', 'UTF-8', $pdfPath, '-']);
         if (! $result->successful()) {
             throw new RuntimeException('pdftotext falhou no documento oficial: '.trim($result->errorOutput()));
         }
 
         $pages = preg_split('/\f/u', str_replace("\r\n", "\n", $result->output())) ?: [];
-        $pages = array_values(array_filter($pages, fn (string $page) => trim($page) !== ''));
 
-        return ['text' => $this->normalizePages($pages), 'page_count' => max(1, count($pages))];
+        return array_values(array_filter($pages, fn (string $page) => trim($page) !== ''));
     }
 
     /** @param list<string> $pages */
