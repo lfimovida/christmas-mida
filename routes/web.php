@@ -1299,6 +1299,11 @@ Route::middleware('auth')->group(function () {
     Route::get('/comissoes/financeira', [ComissoesController::class, 'financial'])->name('commissions.financial');
     Route::get('/comissoes/comissoes-test', [ComissoesController::class, 'ceoDebug'])->middleware(['role:CEO|FinancialDirector'])->name('commissions.test');
     Route::get('/comissoes/em-atraso', [ComissoesController::class, 'overdueReport'])->middleware(['role:CEO|FinancialDirector'])->name('commissions.overdue');
+    // LF-1492 — painel de comissões pagas / por pagar (global e por processo).
+    // CEO e DF veem tudo; os coordenadores só a sua estrutura (no controlador).
+    Route::get('/comissoes/painel', [\App\Http\Controllers\CommissionsDashboardController::class, 'index'])
+        ->middleware(['role:CEO|FinancialDirector|Coordinator|NationalCoordinator|NorthCoordinator|SouthCoordinator'])
+        ->name('commissions.dashboard');
 
     // Cancellation debt management (CEO and FinancialDirector only)
     Route::middleware(['role:CEO|FinancialDirector'])->prefix('comissoes/divida-cancelados')->group(function () {
