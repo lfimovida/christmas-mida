@@ -1485,7 +1485,9 @@ Route::middleware('auth')->group(function () {
     // LF-100391 — caixa de tickets. Qualquer utilizador abre um ticket e vê os
     // seus; SuperAdmin e CEO veem e gerem todos. O ticket de outra pessoa dá
     // 404 (SupportTicketController::findVisible).
-    Route::middleware('verified')->group(function () {
+    // LF-100154 — sem `verified`, de propósito: quem ficou com o email por
+    // verificar tem de conseguir pedir ajuda.
+    Route::group([], function () {
         Route::get('/tickets', [\App\Http\Controllers\SupportTicketController::class, 'index'])->name('tickets.index');
         Route::post('/tickets', [\App\Http\Controllers\SupportTicketController::class, 'store'])
             ->middleware('throttle:tickets-store')

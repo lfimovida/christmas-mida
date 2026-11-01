@@ -21,6 +21,8 @@ class ProfileController extends Controller
         return Inertia::render('Profile/Edit', [
             'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
             'status' => session('status'),
+            // LF-100154 — o endereço novo à espera do link (fora do auth.user).
+            'pendingEmail' => $request->user()->pending_email,
             // LF-100331 — o link do microsite vem do helper (hasLiveMicrosite),
             // não do slug cru: um slug antigo de quem saiu da venda abria 404.
             'micrositeUrl' => $request->user()->micrositeUrl(),
@@ -52,26 +54,30 @@ class ProfileController extends Controller
         
         $request->user()->fill($validated);
 
-        // LF-100154 — com o User a implementar MustVerifyEmail, pôr isto a null
-        // fecha as rotas `verified` até o link ser clicado. Só se faz quando o
-        // email de verificação pode mesmo sair (Definições de Email): com o tipo
-        // desligado o link nunca chegava e a pessoa ficava trancada fora da
-        // própria conta por ter corrigido o email.
-        $mustReverify = $request->user()->isDirty('email')
-            && \App\Notifications\EmailVerificationNotification::canSend();
+        // LF-100154 — o endereço novo fica em `pending_email` até o link ser
+        // clicado; a conta continua no antigo, verificado. Um envio que falha
+        // nunca tranca ninguém, e o endereço novo não recebe nada além do link
+        // antes de confirmado. Com o tipo `email_verification` desligado nas
+        // Definições de Email não há link que possa chegar: o email muda logo,
+        // como antes desta correcção (enquanto não pode ser enviada, a
+        // verificação não pode ser exigida).
+        $user = $request->user();
+        if ($user->isDirty('email') && \App\Notifications\EmailVerificationNotification::canSend()) {
+            $newEmail = $user->email;
+            $user->email = $user->getOriginal('email');
+            $user->pending_email = $newEmail;
+            $user->save();
 
-        if ($mustReverify) {
-            $request->user()->email_verified_at = null;
+            if (! $user->sendEmailVerificationNotification()) {
+                $user->forceFill(['pending_email' => null])->save();
+
+                return Redirect::route('profile.edit')->with('status', 'verification-link-failed');
+            }
+
+            return Redirect::route('profile.edit')->with('status', 'pending-email-sent');
         }
 
-        $request->user()->save();
-
-        if ($mustReverify) {
-            $sent = $request->user()->sendEmailVerificationNotification();
-
-            return Redirect::route('verification.notice')
-                ->with('status', $sent ? 'verification-link-sent' : 'verification-link-failed');
-        }
+        $user->save();
 
         return Redirect::route('profile.edit');
     }

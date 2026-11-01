@@ -4,7 +4,7 @@ namespace App\Notifications;
 
 /**
  * LF-100154 — o link de verificação do endereço de email de uma conta (hoje:
- * quem muda o próprio email em /perfil). Substitui o VerifyEmail do Laravel
+ * o endereço novo de quem o muda em /perfil, enviado a esse endereço). Substitui o VerifyEmail do Laravel
  * para obedecer ao interruptor das Definições de Email; o envio e a escolha
  * do destinatário estão em User::sendEmailVerificationNotification().
  */
@@ -15,16 +15,14 @@ class EmailVerificationNotification extends BaseNotification
     /**
      * O interruptor das Definições de Email: tipo activo, linha ligada e o
      * canal «Email» ligado (este tipo não tem outro canal — com o email
-     * desligado não há nada que enviar).
+     * desligado não há nada que enviar). Uma só consulta: o User::hasVerifiedEmail
+     * pergunta-o em cada pedido de quem tem a verificação por fazer.
      */
     public static function canSend(): bool
     {
-        if (! \App\Services\EmailNotificationService::isEnabled(self::TYPE)) {
-            return false;
-        }
-
         return \App\Models\EmailNotificationSetting::query()
-            ->whereHas('notificationType', fn ($q) => $q->where('key', self::TYPE))
+            ->whereHas('notificationType', fn ($q) => $q->where('key', self::TYPE)->where('is_active', true))
+            ->where('is_enabled', true)
             ->where(fn ($q) => $q->whereNull('mail_enabled')->orWhere('mail_enabled', true))
             ->exists();
     }

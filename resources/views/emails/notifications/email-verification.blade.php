@@ -1,11 +1,11 @@
 @extends('emails.layouts.gold-email')
 
 @section('title', 'Confirme o seu endereço de email')
-@section('preheader', 'Falta só um passo para voltar a usar a plataforma.')
+@section('preheader', 'Falta só um passo para mudar o email da sua conta.')
 
 @section('content')
-    {{-- LF-100154 — enviado a quem altera o próprio email no perfil. Até clicar,
-         as páginas protegidas pedem a verificação. --}}
+    {{-- LF-100154 — enviado para o endereço NOVO de quem o altera no perfil. Até
+         clicar, a conta continua no endereço anterior. --}}
 
     {{-- ============ TÍTULO ============ --}}
     <tr>
@@ -24,7 +24,7 @@
                         <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['user_name']) ? ', ' . $data['user_name'] : '' }}!</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
                             Para confirmar que este endereço de email é seu, clique no botão abaixo.
-                            Até lá, algumas páginas da plataforma ficam indisponíveis para a sua conta.
+                            Até lá, a sua conta continua a usar o endereço anterior.
                         </p>
                     </td>
                 </tr>

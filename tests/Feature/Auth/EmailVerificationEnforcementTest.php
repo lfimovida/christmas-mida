@@ -15,6 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\URL;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -29,7 +30,10 @@ use Tests\TestCase;
  *    verificadas;
  *  - o email de verificação obedece ao interruptor das Definições de Email e
  *    nunca sai pelo VerifyEmail do Laravel;
- *  - mudar o próprio email só exige verificação quando o email pode sair.
+ *  - mudar o próprio email guarda o endereço novo em pending_email até ao
+ *    clique: a conta nunca fica trancada, nem quando o SMTP falha;
+ *  - enquanto o email não pode sair, a verificação não é exigida; o CEO ou o
+ *    SuperAdmin marcam-na à mão; /tickets fica aberto para pedir ajuda.
  */
 class EmailVerificationEnforcementTest extends TestCase
 {
@@ -190,15 +194,21 @@ class EmailVerificationEnforcementTest extends TestCase
 
     // ── O email passa pelas Definições de Email ────────────────────────
 
+    private function assertLinkSentTo(string $address): void
+    {
+        Notification::assertSentOnDemand(
+            EmailVerificationNotification::class,
+            fn ($notification, $channels, $notifiable) => ($notifiable->routes['mail'] ?? null) === $address && $channels === ['mail']
+        );
+    }
+
     public function test_verification_email_is_sent_through_the_settings_gate_when_on(): void
     {
         $user = User::factory()->unverified()->create();
 
         $this->assertTrue($user->sendEmailVerificationNotification());
 
-        Notification::assertSentTo($user, EmailVerificationNotification::class, function ($notification, $channels) {
-            return $channels === ['mail'];
-        });
+        $this->assertLinkSentTo($user->email);
         Notification::assertNotSentTo($user, VerifyEmail::class);
     }
 
@@ -209,8 +219,7 @@ class EmailVerificationEnforcementTest extends TestCase
 
         $this->assertFalse($user->sendEmailVerificationNotification());
 
-        $this->actingAs($user)->post(route('verification.send'))
-            ->assertSessionHas('status', 'verification-link-failed');
+        $this->actingAs($user)->post(route('verification.send'))->assertRedirect();
 
         // Nem pelo evento Registered (o listener do Laravel chama o mesmo método).
         event(new Registered($user));
@@ -234,40 +243,121 @@ class EmailVerificationEnforcementTest extends TestCase
         $this->actingAs($user)->post(route('verification.send'))
             ->assertSessionHas('status', 'verification-link-sent');
 
-        Notification::assertSentTo($user, EmailVerificationNotification::class);
+        $this->assertLinkSentTo($user->email);
     }
 
-    // ── Mudar o próprio email ──────────────────────────────────────────
+    // ── Mudar o próprio email (pending_email) ──────────────────────────
 
-    public function test_changing_own_email_requires_verification_and_sends_the_link(): void
+    private function changeOwnEmail(User $user, string $email)
+    {
+        return $this->actingAs($user)->patch(route('profile.update'), [
+            'name' => $user->name,
+            'email' => $email,
+        ]);
+    }
+
+    public function test_changing_own_email_keeps_the_account_verified_until_the_link_is_clicked(): void
     {
         $user = User::factory()->create(['email' => 'antes-lf100154@invalid.example']);
 
-        $this->actingAs($user)->patch(route('profile.update'), [
-            'name' => $user->name,
-            'email' => 'depois-lf100154@invalid.example',
-        ])->assertRedirect(route('verification.notice'));
+        $this->changeOwnEmail($user, 'depois-lf100154@invalid.example')
+            ->assertRedirect(route('profile.edit'))
+            ->assertSessionHas('status', 'pending-email-sent');
+
+        $user->refresh();
+        // A conta continua no endereço antigo, verificado, e não é travada.
+        $this->assertSame('antes-lf100154@invalid.example', $user->email);
+        $this->assertSame('depois-lf100154@invalid.example', $user->pending_email);
+        $this->assertNotNull($user->email_verified_at);
+        $this->actingAs($user)->get(route('homepage'))->assertOk();
+
+        // O endereço novo só recebe o link.
+        $this->assertLinkSentTo('depois-lf100154@invalid.example');
+        Notification::assertSentOnDemandTimes(EmailVerificationNotification::class, 1);
+
+        // Clicar no link troca o email.
+        $url = URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), [
+            'id' => $user->id, 'hash' => sha1('depois-lf100154@invalid.example'),
+        ]);
+        $this->actingAs($user)->get($url)
+            ->assertRedirect(route('profile.edit'))
+            ->assertSessionHas('status', 'email-changed');
 
         $user->refresh();
         $this->assertSame('depois-lf100154@invalid.example', $user->email);
-        $this->assertFalse($user->hasVerifiedEmail());
-        Notification::assertSentTo($user, EmailVerificationNotification::class);
-
-        $this->actingAs($user)->get(route('homepage'))
-            ->assertRedirect(route('verification.notice'));
+        $this->assertNull($user->pending_email);
+        $this->assertTrue($user->hasVerifiedEmail());
     }
 
-    public function test_changing_own_email_with_the_gate_off_keeps_the_account_verified(): void
+    public function test_a_link_for_another_address_does_not_confirm_the_pending_email(): void
+    {
+        $user = User::factory()->create(['email' => 'conta-lf100154@invalid.example']);
+        $user->forceFill(['pending_email' => 'segundo-lf100154@invalid.example'])->save();
+
+        // Link de um pedido anterior (outro endereço): o hash não bate.
+        $url = URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), [
+            'id' => $user->id, 'hash' => sha1('primeiro-lf100154@invalid.example'),
+        ]);
+        $this->actingAs($user)->get($url)->assertForbidden();
+
+        $this->assertSame('conta-lf100154@invalid.example', $user->fresh()->email);
+    }
+
+    public function test_a_pending_email_taken_meanwhile_is_dropped_and_the_account_is_unchanged(): void
+    {
+        $user = User::factory()->create(['email' => 'minha-lf100154@invalid.example']);
+        $user->forceFill(['pending_email' => 'disputado-lf100154@invalid.example'])->save();
+        User::factory()->create(['email' => 'disputado-lf100154@invalid.example']);
+
+        $url = URL::temporarySignedRoute('verification.verify', now()->addMinutes(60), [
+            'id' => $user->id, 'hash' => sha1('disputado-lf100154@invalid.example'),
+        ]);
+        $this->actingAs($user)->get($url)->assertSessionHas('status', 'pending-email-taken');
+
+        $user->refresh();
+        $this->assertSame('minha-lf100154@invalid.example', $user->email);
+        $this->assertNull($user->pending_email);
+        $this->assertTrue($user->hasVerifiedEmail());
+    }
+
+    /** MED-1 da revisão: o SMTP falha — a pessoa não pode ficar trancada. */
+    public function test_a_failed_send_on_email_change_never_locks_the_user_out(): void
+    {
+        $this->app->instance(\Illuminate\Contracts\Notifications\Dispatcher::class, new class implements \Illuminate\Contracts\Notifications\Dispatcher {
+            public function send($notifiables, $notification)
+            {
+                throw new \RuntimeException('SMTP em baixo');
+            }
+
+            public function sendNow($notifiables, $notification, ?array $channels = null)
+            {
+                throw new \RuntimeException('SMTP em baixo');
+            }
+        });
+        $user = User::factory()->create(['email' => 'smtp-antes-lf100154@invalid.example']);
+
+        $this->changeOwnEmail($user, 'smtp-depois-lf100154@invalid.example')
+            ->assertSessionHas('status', 'verification-link-failed');
+
+        $user->refresh();
+        $this->assertNotNull($user->email_verified_at, 'um envio falhado não pode tirar a verificação');
+        $this->assertSame('smtp-antes-lf100154@invalid.example', $user->email);
+        $this->assertNull($user->pending_email);
+        $this->actingAs($user)->get(route('homepage'))->assertOk();
+    }
+
+    public function test_changing_own_email_with_the_gate_off_changes_it_directly_and_keeps_the_account_verified(): void
     {
         $this->turnGateOff();
         $user = User::factory()->create(['email' => 'antes2-lf100154@invalid.example']);
 
-        $this->actingAs($user)->patch(route('profile.update'), [
-            'name' => $user->name,
-            'email' => 'depois2-lf100154@invalid.example',
-        ])->assertRedirect(route('profile.edit'));
+        $this->changeOwnEmail($user, 'depois2-lf100154@invalid.example')
+            ->assertRedirect(route('profile.edit'));
 
-        $this->assertTrue($user->fresh()->hasVerifiedEmail());
+        $user->refresh();
+        $this->assertSame('depois2-lf100154@invalid.example', $user->email);
+        $this->assertNotNull($user->email_verified_at);
+        $this->assertNull($user->pending_email);
         Notification::assertNothingSent();
     }
 
@@ -282,5 +372,68 @@ class EmailVerificationEnforcementTest extends TestCase
 
         $this->assertTrue($user->fresh()->hasVerifiedEmail());
         Notification::assertNothingSent();
+    }
+
+    // ── MED-2 da revisão: há sempre caminho de volta ───────────────────
+
+    public function test_turning_the_key_off_releases_a_stranded_user(): void
+    {
+        $user = User::factory()->unverified()->create();
+        $this->actingAs($user)->get(route('homepage'))->assertRedirect(route('verification.notice'));
+
+        // Enquanto o email de verificação não pode sair, não pode ser exigido.
+        $this->turnGateOff();
+
+        $this->actingAs($user)->get(route('homepage'))->assertOk();
+        $this->actingAs($user)->get(route('verification.notice'))->assertRedirect();
+    }
+
+    public function test_tickets_stay_open_to_an_unverified_user(): void
+    {
+        $user = User::factory()->unverified()->create();
+
+        $this->actingAs($user)->get(route('tickets.index'))->assertOk();
+    }
+
+    public function test_ceo_marks_a_user_email_as_verified_from_the_staff_page(): void
+    {
+        foreach (array_keys(StaffController::ROLE_RANKS) as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        $ceo = User::factory()->create();
+        $ceo->assignRole('CEO');
+        $stuck = User::factory()->unverified()->create();
+        $stuck->forceFill(['pending_email' => 'por-confirmar-lf100154@invalid.example'])->save();
+        $stuck->assignRole('Consultant');
+
+        $this->actingAs($ceo)->get(route('staff.edit', $stuck->id))
+            ->assertInertia(fn ($page) => $page
+                ->where('emailVerification.verified_at', null)
+                ->where('emailVerification.pending_email', 'por-confirmar-lf100154@invalid.example'));
+
+        $this->actingAs($ceo)->post(route('staff.email-verified', $stuck->id))->assertRedirect();
+
+        $stuck->refresh();
+        $this->assertNotNull($stuck->email_verified_at);
+        $this->assertNull($stuck->pending_email);
+        $this->actingAs($stuck)->get(route('homepage'))->assertOk();
+    }
+
+    public function test_only_ceo_or_superadmin_can_mark_an_email_verified(): void
+    {
+        foreach (array_keys(StaffController::ROLE_RANKS) as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        $director = User::factory()->create();
+        $director->assignRole('OperationsDirector');
+        $stuck = User::factory()->unverified()->create();
+        $stuck->assignRole('Consultant');
+
+        $this->actingAs($director)->post(route('staff.email-verified', $stuck->id))->assertForbidden();
+        $this->assertNull($stuck->fresh()->email_verified_at);
+
+        // E a ficha não lhe leva o estado (nem o endereço por confirmar).
+        $this->actingAs($director)->get(route('staff.edit', $stuck->id))
+            ->assertInertia(fn ($page) => $page->where('emailVerification', null));
     }
 }

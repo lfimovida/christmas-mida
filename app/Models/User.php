@@ -322,6 +322,9 @@ class User extends Authenticatable implements MustVerifyEmail
         // LF-1493 — caminho do cartão de visita no disco privado; o ficheiro
         // sai só pela rota autenticada (BusinessCardController), nunca por URL.
         'business_card_path',
+        // LF-100154 — o endereço novo por confirmar; só sai pelos props
+        // explícitos do perfil e da ficha (CEO/SuperAdmin).
+        'pending_email',
     ];
 
     /**
@@ -533,13 +536,72 @@ class User extends Authenticatable implements MustVerifyEmail
     }
 
     /**
+     * LF-100154 — a regra: enquanto o email de verificação não pode sair
+     * (tipo `email_verification` desligado nas Definições de Email, ou o canal
+     * email desligado), a verificação não pode ser exigida. Sem isto, quem
+     * ficasse por verificar não tinha caminho de volta.
+     *
+     * A consulta só corre para quem tem a coluna a null (quase ninguém).
+     */
+    public function hasVerifiedEmail()
+    {
+        if (! is_null($this->email_verified_at)) {
+            return true;
+        }
+
+        return ! EmailVerificationNotification::canSend();
+    }
+
+    /**
+     * LF-100154 — o endereço que o link verifica: o novo por confirmar, quando
+     * há, senão o da conta. O EmailVerificationRequest compara o hash do link
+     * com isto, por isso um link de um pedido anterior deixa de valer.
+     */
+    public function getEmailForVerification()
+    {
+        return $this->pending_email ?: $this->email;
+    }
+
+    /**
+     * LF-100154 — passa o endereço por confirmar a endereço da conta, já
+     * verificado. Falso (e nada muda) quando entretanto outra conta ficou com
+     * esse endereço.
+     */
+    public function confirmPendingEmail(): bool
+    {
+        $pending = $this->pending_email;
+        if (! $pending) {
+            return false;
+        }
+
+        $taken = static::query()
+            ->where('email', $pending)
+            ->whereKeyNot($this->getKey())
+            ->exists();
+        if ($taken) {
+            $this->forceFill(['pending_email' => null])->save();
+
+            return false;
+        }
+
+        return $this->forceFill([
+            'email' => $pending,
+            'pending_email' => null,
+            'email_verified_at' => $this->freshTimestamp(),
+        ])->save();
+    }
+
+    /**
      * LF-100154 — o email de verificação passa pelo interruptor das Definições
      * de Email (tipo `email_verification`), nunca pelo VerifyEmail do Laravel.
-     * O destinatário é resolvido aqui e é sempre o próprio endereço a verificar:
+     * Vai para o endereço a verificar (getEmailForVerification) e só para ele:
      * a linha da configuração existe para o ligar/desligar, não para escolher
-     * a quem vai (um link de verificação não tem outro destinatário legítimo).
+     * a quem vai.
      *
-     * @return bool true só quando a notificação foi entregue ao canal de email.
+     * Envio imediato (notifyNow), não em fila: o resultado tem de dizer se o
+     * relay aceitou, porque é dele que depende o ecrã dizer «enviado».
+     *
+     * @return bool true só quando o relay aceitou o email.
      */
     public function sendEmailVerificationNotification()
     {
@@ -549,18 +611,20 @@ class User extends Authenticatable implements MustVerifyEmail
             return false;
         }
 
+        $address = $this->getEmailForVerification();
         $url = URL::temporarySignedRoute(
             'verification.verify',
             now()->addMinutes((int) config('auth.verification.expire', 60)),
-            ['id' => $this->getKey(), 'hash' => sha1($this->getEmailForVerification())]
+            ['id' => $this->getKey(), 'hash' => sha1($address)]
         );
 
         try {
-            $this->notify(new EmailVerificationNotification([
-                'user_name' => $this->name,
-                'verification_url' => $url,
-                'expires_minutes' => (int) config('auth.verification.expire', 60),
-            ]));
+            \Illuminate\Support\Facades\Notification::route('mail', $address)
+                ->notifyNow(new EmailVerificationNotification([
+                    'user_name' => $this->name,
+                    'verification_url' => $url,
+                    'expires_minutes' => (int) config('auth.verification.expire', 60),
+                ]));
         } catch (\Throwable $e) {
             Log::warning('LF-100154: falhou o envio do email de verificação.', ['user_id' => $this->getKey(), 'error' => $e->getMessage()]);
 

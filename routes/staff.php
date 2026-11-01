@@ -15,6 +15,9 @@ Route::middleware(['auth', 'staff.access'])->group(function () {
         // LF-1411 — «já fez o curso PDEADS»
         Route::put('/{id}/curso-pdeads', [StaffController::class, 'updatePdeadsCourse'])->name('staff.pdeads-course.update');
         Route::post('/{id}/arquivar', [StaffController::class, 'archive'])->name('staff.archive');
+        // LF-100154 — o CEO/SuperAdmin marca o email de alguém como verificado
+        // (o caminho de volta de quem ficou por verificar).
+        Route::post('/{id}/email-verificado', [StaffController::class, 'markEmailVerified'])->name('staff.email-verified');
         
         // Role history management
         Route::post('/{id}/historico-cargos', [StaffController::class, 'storeRoleHistory'])->name('staff.role-history.store');

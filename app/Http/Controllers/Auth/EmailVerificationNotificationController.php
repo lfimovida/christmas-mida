@@ -13,7 +13,8 @@ class EmailVerificationNotificationController extends Controller
      */
     public function store(Request $request): RedirectResponse
     {
-        if ($request->user()->hasVerifiedEmail()) {
+        // LF-100154 — com um email novo à espera, o reenvio é para esse.
+        if (! $request->user()->pending_email && $request->user()->hasVerifiedEmail()) {
             return redirect()->intended(route('homepage', absolute: false));
         }
 

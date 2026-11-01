@@ -16,11 +16,12 @@ export default function VerifyEmail({ status }) {
         <GuestLayout>
             <Head title="Verificação de Email" />
 
-            {/* LF-100154 — hoje só chega aqui quem alterou o próprio email no perfil. */}
+            {/* LF-100154 — só chega aqui uma conta criada por verificar (nenhum fluxo de hoje o faz). Pedir ajuda: /tickets não exige verificação. */}
             <div className="mb-4 text-sm text-neutral-700">
                 Antes de continuar, confirme o seu endereço de email clicando no link que lhe enviámos.
                 Se não recebeu o email, podemos enviar outro. Se o endereço estiver errado, pode corrigi-lo
-                no <Link href={route('profile.edit')} className="underline hover:text-neutral-900">perfil</Link>.
+                no <Link href={route('profile.edit')} className="underline hover:text-neutral-900">perfil</Link>, ou
+                pedir ajuda num <Link href={route('tickets.index')} className="underline hover:text-neutral-900">ticket</Link>.
             </div>
 
             {status === 'verification-link-sent' && (
