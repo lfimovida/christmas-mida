@@ -1595,6 +1595,10 @@ Route::middleware('auth')->group(function () {
     Route::patch('/organograma/{user}/supervisor', [\App\Http\Controllers\OrganogramaController::class, 'updateSupervisor'])
         ->middleware('role:CEO|OperationsDirector|NationalCoordinator|AdministrativeCoordinator|FinancialDirector')
         ->name('organograma.update-supervisor');
+    // LF-1394 — várias pessoas para o mesmo supervisor; as mesmas regras, pessoa a pessoa.
+    Route::patch('/organograma/supervisor-em-massa', [\App\Http\Controllers\OrganogramaController::class, 'bulkUpdateSupervisor'])
+        ->middleware('role:CEO|OperationsDirector|NationalCoordinator|AdministrativeCoordinator|FinancialDirector')
+        ->name('organograma.bulk-update-supervisor');
 
     // Ajustes de comissões, exclusão/reposição de apólices e publicação do mês.
     // LF-100159 — cada um destes métodos abre com o MESMO `hasAnyRole(['CEO',

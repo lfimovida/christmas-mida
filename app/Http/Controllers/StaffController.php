@@ -24,6 +24,7 @@ use App\Services\ProcessAssignmentService;
 use App\Services\UserPasswordService;
 use App\Models\RoleHistory;
 use App\Models\WalletThresholdHistory;
+use App\Support\SupervisionHistory;
 use App\Support\VisualDesignerAccess;
 
 class StaffController extends Controller
@@ -255,16 +256,22 @@ class StaffController extends Controller
      * desenhar o campo (edit → canEditRole), para gravar (update) e para o
      * histórico de cargos (assertCanManageRoleFor).
      */
-    private function nationalCoordinatorCanChangeRoleOf(User $target): bool
+    private function nationalCoordinatorCanChangeRoleOf(User $target, ?array $networkIds = null): bool
     {
         $authUser = Auth::user();
+
+        // LF-1394 — a alteração em massa calcula a rede uma vez e passa-a aqui
+        // ($networkIds); a ficha calcula-a na hora. A regra é a mesma.
+        $inNetwork = $networkIds !== null
+            ? in_array((int) $target->id, $networkIds, true)
+            : $authUser->getAllSubordinates()->contains('id', $target->id);
 
         // Um utilizador arquivado (Inactive) só volta pelo CEO (archive()).
         // Nível pelo cargo mais alto de cada um (highestRank).
         return (int) $target->id !== (int) $authUser->id
             && !$target->hasRole('Inactive')
             && self::highestRank($target) > self::highestRank($authUser)
-            && $authUser->getAllSubordinates()->contains('id', $target->id);
+            && $inNetwork;
     }
 
     /**
@@ -326,17 +333,23 @@ class StaffController extends Controller
             'changed_by_user_id' => Auth::id(),
         ]);
 
-        try {
-            \App\Services\EmailNotificationService::send('user_role_changed', [
-                'user_id' => $user->id,
-                'user_name' => $user->name,
-                'user_email' => $user->email,
-                'old_role' => $oldRoleName,
-                'new_role' => $newRoleName,
-            ], $user);
-        } catch (\Exception $e) {
-            Log::warning('Failed to send user role changed notification: ' . $e->getMessage());
-        }
+        // LF-1394 — depois do commit: numa alteração em massa (uma transação)
+        // ninguém recebe o email de uma mudança que foi desfeita. Fora de uma
+        // transação (a ficha, o arquivo) corre logo, como antes.
+        $payload = [
+            'user_id' => $user->id,
+            'user_name' => $user->name,
+            'user_email' => $user->email,
+            'old_role' => $oldRoleName,
+            'new_role' => $newRoleName,
+        ];
+        DB::afterCommit(function () use ($payload, $user) {
+            try {
+                \App\Services\EmailNotificationService::send('user_role_changed', $payload, $user);
+            } catch (\Exception $e) {
+                Log::warning('Failed to send user role changed notification: ' . $e->getMessage());
+            }
+        });
     }
 
     /**
@@ -570,44 +583,12 @@ class StaffController extends Controller
 
     /**
      * Close the open supervision period and open a new one — but only when the
-     * supervisor actually changes.
-     *
-     * The staff form always posts the current supervisor, so an unrelated save
-     * (toggling "Acesso a seguros", fixing an IBAN) used to end the open period
-     * and immediately open an identical one. That left the supervision history
-     * full of same-day "Anterior" rows that record no real change and explain
-     * nothing to whoever reads them afterwards.
+     * supervisor actually changes. LF-1394: the rule lives in SupervisionHistory,
+     * shared with the organograma and the bulk changes.
      */
     private function recordSupervisionChange(User $user, $supervisorId): void
     {
-        $existingSupervision = Supervision::where('user_id', $user->id)
-            ->whereNull('end_date')
-            ->first();
-
-        // LF-1397 — supervisor retirado: users.supervisor_id já ficou a NULL, por
-        // isso o período aberto fecha também. Deixá-lo aberto mostrava o
-        // histórico com «atual» ao lado de «Sem Supervisor(a)». NULL → NULL não
-        // mexe na tabela.
-        if (!$supervisorId) {
-            $existingSupervision?->update(['end_date' => Carbon::now()]);
-            return;
-        }
-
-        // Same supervisor as the open period → nothing changed, leave it alone.
-        if ($existingSupervision && (int) $existingSupervision->supervisor_id === (int) $supervisorId) {
-            return;
-        }
-
-        if ($existingSupervision) {
-            $existingSupervision->update(['end_date' => Carbon::now()]);
-        }
-
-        Supervision::create([
-            'user_id' => $user->id,
-            'supervisor_id' => $supervisorId,
-            'start_date' => Carbon::now(),
-            'end_date' => null,
-        ]);
+        SupervisionHistory::record($user, $supervisorId);
     }
 
     private function getAllowedSupervisors()
@@ -889,6 +870,8 @@ class StaffController extends Controller
             'trainees' => $trainees,
             'trainers' => $trainers,
             'designers' => $designers,
+            // LF-1394 — a alteração em massa (null = este papel não muda nada).
+            'bulkChange' => $this->bulkChangeProps($user),
         ]);
         //
     }
@@ -1669,6 +1652,295 @@ class StaffController extends Controller
         $this->applyRoleChange($user, $role_name);
 
         return redirect()->back()->with('success', 'Utilizador atualizado com sucesso!');
+    }
+
+    /** LF-1394 — o máximo de pessoas numa alteração em massa. */
+    public const BULK_MAX = 500;
+
+    /** LF-1394 — a mesma frase para um id que não existe e um id fora do alcance (sem IDOR). */
+    private const BULK_OUT_OF_REACH = 'Pessoa não encontrada ou fora do seu alcance.';
+
+    /**
+     * LF-1394 — quem muda o CARGO em massa: exatamente quem o muda na ficha
+     * (update()), pela mesma ordem dos ramos: CEO/SuperAdmin; DE/DDJ na sua
+     * equipa; Coordenadora Administrativa abaixo do seu nível; Coordenador
+     * Nacional na sua rede. Diretor de Operações e Direção Financeira não mudam
+     * cargos na ficha, e em massa também não.
+     */
+    private function canBulkChangeRole(User $authUser): bool
+    {
+        return $authUser->hasAnyRole(['CEO', 'SuperAdmin'])
+            || $this->isTeamRestricted($authUser)
+            || $authUser->hasRole('AdministrativeCoordinator')
+            || $this->isNationalCoordinatorRestricted($authUser);
+    }
+
+    /**
+     * LF-1394 — o SUPERIOR na ficha só o CEO/SuperAdmin o muda (o popup de
+     * confirmação e a ficha completa); em massa é igual.
+     */
+    private function canBulkChangeSupervisor(User $authUser): bool
+    {
+        return $authUser->hasAnyRole(['CEO', 'SuperAdmin']);
+    }
+
+    /**
+     * Porque é que o utilizador autenticado NÃO pode mudar o cargo de $target,
+     * ou null. Os mesmos ramos de update(); $reach é a equipa/rede calculada
+     * uma vez para o lote inteiro.
+     */
+    private function bulkRoleRefusal(User $authUser, User $target, array $reach): ?string
+    {
+        if ($authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
+            return null;
+        }
+        if ($this->isTeamRestricted($authUser)) {
+            return in_array((int) $target->id, $reach, true) ? null : self::BULK_OUT_OF_REACH;
+        }
+        if ($authUser->hasRole('AdministrativeCoordinator')) {
+            return $this->targetIsBelowCurrentUserRank($target)
+                ? null
+                : 'Não tem permissão para mudar o cargo desta pessoa.';
+        }
+        if ($this->isNationalCoordinatorRestricted($authUser)) {
+            return $this->nationalCoordinatorCanChangeRoleOf($target, $reach)
+                ? null
+                : 'Só pode alterar cargos de pessoas da sua rede.';
+        }
+
+        return 'Não tem permissão para alterar cargos.';
+    }
+
+    /**
+     * LF-1394 — o que a página dos Registos Internos precisa para a alteração
+     * em massa: o que este papel pode mudar, os cargos que pode atribuir e os
+     * superiores possíveis. null quando não pode mudar nada.
+     */
+    private function bulkChangeProps(User $authUser): ?array
+    {
+        if (!\App\Http\Middleware\StaffManagementAccess::canOpenRecords($authUser)) {
+            return null;
+        }
+
+        $canRole = $this->canBulkChangeRole($authUser);
+        $canSupervisor = $this->canBulkChangeSupervisor($authUser);
+        if (!$canRole && !$canSupervisor) {
+            return null;
+        }
+
+        return [
+            'canRole' => $canRole,
+            'canSupervisor' => $canSupervisor,
+            'roles' => $canRole
+                ? $this->getAllowedRolesToRegister()->map(fn (Role $r) => [
+                    'id' => $r->id,
+                    'name' => $r->name,
+                    'display_name' => $r->display_name ?? $r->name,
+                ])->values()
+                : [],
+            'supervisors' => $canSupervisor
+                ? $this->getAllowedSupervisors()->unique('id')->map(fn (User $u) => [
+                    'id' => $u->id,
+                    'name' => $u->name,
+                    'role' => $u->role,
+                ])->sortBy('name')->values()
+                : [],
+        ];
+    }
+
+    /**
+     * LF-1394 — alteração em massa do cargo e/ou do superior (Registos Internos).
+     *
+     * Produz o mesmo que N alterações na ficha, pessoa a pessoa: o cargo passa
+     * por applyRoleChange (histórico de cargos, Formando, LF-336 desfaz a
+     * equipa numa despromoção, email pelo EmailNotificationSetting) e o
+     * superior por SupervisionHistory (linha em `supervisions` + supervisor_id).
+     *
+     * Tudo ou nada. Primeiro valida o lote inteiro sem escrever nada (o DEV
+     * tem tabelas MyISAM, onde a transação não desfaz); só depois escreve,
+     * dentro de uma transação. Com `dry_run` devolve o relatório sem escrever —
+     * é o que o ecrã mostra para confirmar.
+     *
+     * Responde JSON: { message, rows: [{id, name, ok, error, changes, warnings}],
+     * errors? }. 422 quando alguma linha (ou o pedido) falha; nada foi gravado.
+     */
+    public function bulkUpdate(Request $request)
+    {
+        $authUser = Auth::user();
+
+        $request->validate([
+            'user_ids' => ['required', 'array', 'min:1', 'max:' . self::BULK_MAX],
+            'user_ids.*' => ['required', 'integer', 'distinct'],
+            'role' => ['nullable', 'integer'],
+            'change_supervisor' => ['sometimes', 'boolean'],
+            'supervisor' => ['nullable', 'integer'],
+            'dry_run' => ['sometimes', 'boolean'],
+        ]);
+
+        $roleId = $request->filled('role') ? (int) $request->role : null;
+        $changeSupervisor = $request->boolean('change_supervisor');
+        $newSupervisorId = $changeSupervisor && $request->filled('supervisor') ? (int) $request->supervisor : null;
+        $ids = array_map('intval', $request->input('user_ids'));
+
+        if ($roleId === null && !$changeSupervisor) {
+            throw ValidationException::withMessages(['role' => 'Escolha o cargo novo e/ou o supervisor novo.']);
+        }
+        if ($roleId !== null && !$this->canBulkChangeRole($authUser)) {
+            abort(403, 'Não tem permissão para alterar cargos.');
+        }
+        if ($changeSupervisor && !$this->canBulkChangeSupervisor($authUser)) {
+            abort(403, 'Só o CEO muda o supervisor nos Registos Internos.');
+        }
+
+        // O cargo novo: só um que este papel pode atribuir (nunca acima do seu).
+        $newRole = null;
+        if ($roleId !== null) {
+            $newRole = $this->getAllowedRolesToRegister()->firstWhere('id', $roleId);
+            if (!$newRole) {
+                throw ValidationException::withMessages(['role' => 'Não pode atribuir este cargo.']);
+            }
+        }
+
+        // O superior novo: um dos que a ficha oferece, fora do próprio lote.
+        $newSupervisor = null;
+        if ($newSupervisorId !== null) {
+            $newSupervisor = $this->getAllowedSupervisors()->firstWhere('id', $newSupervisorId);
+            if (!$newSupervisor) {
+                throw ValidationException::withMessages(['supervisor' => 'Este supervisor não pode ser escolhido.']);
+            }
+            if (in_array($newSupervisorId, $ids, true)) {
+                throw ValidationException::withMessages(['supervisor' => 'O supervisor novo não pode estar entre as pessoas selecionadas.']);
+            }
+        }
+
+        // A equipa (DE/DDJ) ou a rede (Coordenador Nacional), uma vez para o lote.
+        $reach = [];
+        if ($roleId !== null && $this->isTeamRestricted($authUser)) {
+            $reach = $authUser->getTeamMembers()->pluck('id')->map(fn ($id) => (int) $id)->all();
+        } elseif ($roleId !== null && $this->isNationalCoordinatorRestricted($authUser)) {
+            $reach = $authUser->getAllSubordinates()->pluck('id')->map(fn ($id) => (int) $id)->all();
+        }
+
+        $users = User::with('roles', 'supervisor')->whereIn('id', $ids)->get()->keyBy('id');
+        $hidesNames = $this->isTeamRestricted($authUser);
+
+        $rows = [];
+        foreach ($ids as $id) {
+            $user = $users->get($id);
+            $row = ['id' => $id, 'name' => null, 'ok' => true, 'error' => null, 'changes' => [], 'warnings' => []];
+
+            if (!$user || ($hidesNames && !in_array($id, $reach, true))) {
+                $rows[] = ['ok' => false, 'error' => self::BULK_OUT_OF_REACH] + $row;
+                continue;
+            }
+            $row['name'] = $user->name;
+
+            if ($id === (int) $authUser->id) {
+                $rows[] = ['ok' => false, 'error' => 'Não pode alterar-se a si próprio(a) numa alteração em massa.'] + $row;
+                continue;
+            }
+
+            $oldRoleName = $user->getRoleNames()->first();
+            if ($newRole && $oldRoleName !== $newRole->name) {
+                $refusal = $this->bulkRoleRefusal($authUser, $user, $reach);
+                if ($refusal === null) {
+                    try {
+                        $this->assertNoActivePoliciesForDesigner($user, $newRole->name);
+                    } catch (ValidationException $e) {
+                        $refusal = collect($e->errors())->flatten()->first();
+                    }
+                }
+                if ($refusal !== null) {
+                    $rows[] = ['ok' => false, 'error' => $refusal] + $row;
+                    continue;
+                }
+
+                $oldDisplay = $user->roles->first()?->display_name ?? $oldRoleName ?? '—';
+                $row['changes'][] = sprintf('Cargo: %s → %s', $oldDisplay, $newRole->display_name ?? $newRole->name);
+
+                // LF-336 — a despromoção desfaz a equipa (os que vão para outro
+                // superior neste mesmo lote não ficam sem ninguém).
+                if (in_array($newRole->id, $this->demotingRoleIdsFor($user), true)) {
+                    $team = User::where('supervisor_id', $user->id)
+                        ->when($changeSupervisor, fn ($q) => $q->whereNotIn('id', $ids))
+                        ->count();
+                    if ($team > 0) {
+                        $row['warnings'][] = $team === 1
+                            ? 'A despromoção desfaz a equipa: 1 pessoa deixa de ter supervisor.'
+                            : sprintf('A despromoção desfaz a equipa: %d pessoas deixam de ter supervisor.', $team);
+                    }
+                }
+            }
+
+            if ($changeSupervisor && (int) $user->supervisor_id !== (int) $newSupervisorId) {
+                // Nunca um ciclo: o superior novo não pode estar abaixo da pessoa.
+                if ($newSupervisorId !== null && in_array($newSupervisorId, SupervisionHistory::descendantIds($user->id), true)) {
+                    $rows[] = ['ok' => false, 'error' => 'Não é possível: o supervisor novo está abaixo desta pessoa (criaria um ciclo).', 'changes' => []] + $row;
+                    continue;
+                }
+                $row['changes'][] = sprintf(
+                    'Supervisor: %s → %s',
+                    $user->supervisor?->name ?? 'Sem supervisor',
+                    $newSupervisor?->name ?? 'Sem supervisor'
+                );
+            }
+
+            if ($row['changes'] === []) {
+                $row['warnings'][] = 'Sem alterações: já tem este cargo e este supervisor.';
+            }
+
+            $rows[] = $row;
+        }
+
+        $failed = collect($rows)->where('ok', false)->count();
+        if ($failed > 0) {
+            return response()->json([
+                'message' => $failed === 1
+                    ? '1 pessoa não pode ser alterada. Nada foi gravado.'
+                    : sprintf('%d pessoas não podem ser alteradas. Nada foi gravado.', $failed),
+                'rows' => $rows,
+            ], 422);
+        }
+
+        $toChange = collect($rows)->filter(fn ($r) => $r['changes'] !== [])->pluck('id')->all();
+
+        if ($request->boolean('dry_run')) {
+            return response()->json([
+                'message' => sprintf('%d de %d pessoas vão ser alteradas.', count($toChange), count($rows)),
+                'rows' => $rows,
+            ]);
+        }
+
+        DB::transaction(function () use ($toChange, $newRole, $changeSupervisor, $newSupervisorId) {
+            foreach ($toChange as $id) {
+                // Sempre da base de dados: uma despromoção anterior no lote
+                // (LF-336) pode já ter mexido no supervisor_id desta pessoa.
+                $user = User::findOrFail($id);
+
+                if ($newRole) {
+                    $this->applyRoleChange($user, $newRole->name);
+                }
+
+                if ($changeSupervisor) {
+                    SupervisionHistory::assign($user->fresh(), $newSupervisorId);
+                }
+            }
+        });
+
+        Log::info('LF-1394: alteração em massa', [
+            'by' => $authUser->id,
+            'user_ids' => $toChange,
+            'role' => $newRole?->name,
+            'supervisor_changed' => $changeSupervisor,
+            'supervisor_id' => $newSupervisorId,
+        ]);
+
+        return response()->json([
+            'message' => count($toChange) === 1
+                ? '1 pessoa alterada com sucesso.'
+                : sprintf('%d pessoas alteradas com sucesso.', count($toChange)),
+            'rows' => $rows,
+        ]);
     }
 
     /**
