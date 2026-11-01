@@ -405,6 +405,10 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
         $september = $this->generate($this->coordA->fresh(), 9);
         $this->assertNotNull($september);
         $this->assertSame(0.0, (float) $september->net_amount);
+        // Revisão #822, MED-C: sem pagamento, nada retido para o fundo.
+        $this->assertSame(0.0, (float) $september->retention_fund);
+        $this->assertGreaterThan(0, (float) $september->gross_commission, 'âncora: havia bruto que daria fundo');
+        $this->assertTrue((bool) $september->payout_off);
         $this->assertGreaterThan(0, CommissionPolicy::where('commission_id', $september->id)->where('policy_number', $policy->number)->where('status', 'A')->count(), 'âncora: a linha original existe');
 
         PolicyPayment::create([
@@ -436,6 +440,47 @@ class NationalCoordinatorNetworkCommissionTest extends TestCase
         $this->generate($this->coordB, 9);
         $this->generate($this->coordB, 10);
         $this->assertSame(1, CommissionPolicy::where('user_id', $this->coordB->id)->where('policy_number', $policy->number)->where('status', 'C')->count());
+    }
+
+    /**
+     * LF-1393 (revisão #822, MED-B) — decide o que foi pago, não o interruptor
+     * de hoje. Setembro gerado LIGADO (171 a pagar); depois desligado a partir
+     * de setembro (a linha a pagar fica, pergunta 1) e religado em outubro. A
+     * anulação de outubro devolve os 51,33 como se nunca tivesse sido desligado.
+     */
+    public function test_a_month_generated_with_payout_and_switched_off_later_still_claws_back(): void
+    {
+        $policy = $this->companyPolicies[0];
+        $ceo = $this->makeUser('CEO');
+
+        $september = $this->generate($this->coordA, 9);
+        $this->assertGreaterThan(0, (float) $september->net_amount, 'âncora: setembro foi a pagar');
+
+        \App\Support\PayFlags::set($this->coordA->fresh(), \App\Support\PayFlags::COMMISSIONS, false, \Carbon\Carbon::create(2026, 9, 1), $ceo);
+        \App\Support\PayFlags::set($this->coordA->fresh(), \App\Support\PayFlags::COMMISSIONS, true, \Carbon\Carbon::create(2026, 10, 1), $ceo);
+        $this->assertFalse(\App\Support\PayFlags::receivesCommissions($this->coordA->fresh(), 2026, 9), 'âncora: o histórico diz desligado em setembro');
+        // Regenerar setembro desligado não mexe na linha a pagar (pergunta 1).
+        $this->generate($this->coordA->fresh(), 9);
+        $this->assertDatabaseHas('commissions', ['id' => $september->id, 'payout_off' => false]);
+
+        PolicyPayment::create([
+            'policy_id' => $policy->id, 'receipt_number' => 'R-X-1', 'payment_status' => 'paid',
+            'premium_total' => 100.0, 'premium_commercial' => 100.0,
+            'period_from' => '2026-09-03', 'period_to' => '2026-10-02', 'payment_date' => '2026-09-03',
+        ]);
+        PolicyPayment::create([
+            'policy_id' => $policy->id, 'receipt_number' => 'R-C-1', 'payment_status' => 'cancelled',
+            'premium_total' => 100.0, 'premium_commercial' => 100.0,
+            'period_from' => '2026-10-15', 'period_to' => '2026-10-15', 'due_date' => '2026-10-15',
+        ]);
+        $policy->update(['cancel_date' => '2026-10-15', 'cancellation_cycle_month' => 10, 'cancellation_cycle_year' => 2026]);
+
+        $october = $this->generate($this->coordA->fresh(), 10);
+
+        $this->assertNotNull($october);
+        $this->assertEqualsWithDelta(51.33, (float) $october->commission_refund_total, 0.01);
+        $this->assertSame(1, CommissionPolicy::where('user_id', $this->coordA->id)->where('policy_number', $policy->number)->where('status', 'C')->count());
+        $this->assertEqualsWithDelta(51.33, \App\Models\CancellationDebtBalance::latestBalanceFor($this->coordA->id), 0.01);
     }
 
     // ------------------------------------- LF-1475: os CN não ganham uns sobre os outros

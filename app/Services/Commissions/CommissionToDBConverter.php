@@ -224,6 +224,7 @@ class CommissionToDBConverter
             // devoluções que ficaram (já sem as excluídas pela DF).
             if ($commissionSummary->payout_off) {
                 $commissionSummary->net_amount = 0.0;
+                $commissionSummary->retention_fund = 0.0;
                 $commissionSummary->cancellation_debt_deducted = 0.0;
                 $commissionSummary->cancellation_debt_created = round(max(0.0, $commissionSummary->commission_refund_total), 2);
             }
@@ -262,6 +263,8 @@ class CommissionToDBConverter
                 'total_charged' => $commissionSummary->total_charged,
                 'cancellation_debt_created' => $commissionSummary->cancellation_debt_created,
                 'cancellation_debt_deducted' => $commissionSummary->cancellation_debt_deducted,
+                // LF-1393 — gravada sem pagamento («recebe comissões» desligado).
+                'payout_off' => $commissionSummary->payout_off,
             ]);
 
             // Create ledger entry if new cancellation debt was generated this month

@@ -5,7 +5,6 @@ namespace App\Services\Commissions;
 use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
 use App\Models\CommissionPolicy;
-use App\Models\UserPayFlagChange;
 use Illuminate\Support\Facades\DB;
 use App\Models\RoleHistory;
 use App\Models\User;
@@ -103,21 +102,33 @@ class CommissionGenerator
         // Calculate commission
         $commissionSummary = $commissionCalculator->calculate($user, $currentDate);
 
-        // LF-1393 (revisão #822, MED-A) — só se devolve o que foi pago. Uma
-        // devolução cuja linha original (A) só existe em meses com «recebe
-        // comissões» desligado (líquido 0, nada pago) sai do resumo: nem
-        // desconta deste mês, nem vira dívida de cancelados.
+        // LF-1393 (revisão #822, MED-A/MED-B) — só se devolve o que foi pago.
+        // Uma devolução cuja linha original (A) só existe em comissões gravadas
+        // SEM pagamento (commissions.payout_off, marcado na geração) sai do
+        // resumo: nem desconta deste mês, nem vira dívida de cancelados. Decide
+        // a linha gravada, nunca o interruptor de hoje: um mês gerado ligado e
+        // desligado depois foi pago e continua a devolver.
         $unpaid = $this->dropRefundsOfUnpaidLines($commissionSummary, $user, (int) $month, (int) $year);
         if ($unpaid > 0) {
             $commissionSummary->commission_refund_total = round(max(0.0, $commissionSummary->commission_refund_total - $unpaid), 2);
-            $commissionSummary->gross_commission = round($commissionSummary->gross_commission + $unpaid, 2);
-            $commissionSummary->net_amount = round($commissionSummary->net_amount + $unpaid, 2);
+            $newGross = round($commissionSummary->gross_commission + $unpaid, 2);
+            $commissionSummary->gross_commission = $newGross;
+            // O fundo de retenção acompanha o bruto reposto (a mesma regra do
+            // CommissionToDBConverter para as exclusões da DF).
+            $retention = BaseCommissionCalculator::computeRetentionFund(
+                max(0.0, $newGross), $user->id, (int) $month, (int) $year,
+                GenericCommissionMethods::getDateForLastDayOfMonth((int) $month, (int) $year)
+            );
+            $commissionSummary->retention_fund = round($retention, 2);
+            $commissionSummary->net_amount = $newGross > 0 ? round($newGross - $retention, 2) : $newGross;
             Log::info("Devoluções de linhas nunca pagas (meses com «recebe comissões» desligado) retiradas para {$user->name} em {$month}/{$year}: {$unpaid}€ (LF-1393)");
         }
 
         if ($payoutOff) {
             $commissionSummary->payout_off = true;
             $commissionSummary->net_amount = 0.0;
+            // MED-C: nada foi retido de um pagamento que não houve.
+            $commissionSummary->retention_fund = 0.0;
             $commissionSummary->cancellation_debt_deducted = 0.0;
             $commissionSummary->cancellation_debt_created = round(max(0.0, $commissionSummary->commission_refund_total), 2);
             Log::info("«Recebe comissões» desligado para {$user->name} em {$monthYearName}: sem pagamento, dívida de cancelados {$commissionSummary->cancellation_debt_created}€ (LF-1393)");
@@ -152,21 +163,16 @@ class CommissionGenerator
     /**
      * As devoluções (linhas C) deste resumo cuja linha original ativa (A),
      * deste utilizador e desta apólice (número atual ou anterior), só existe
-     * em meses anteriores em que ele tinha «recebe comissões» desligado. Sem
+     * em comissões anteriores gravadas sem pagamento (payout_off). Sem
      * nenhuma linha original não se mexe (regra de sempre: a apólice pode ser
      * de antes da plataforma). Devolve o total retirado.
      */
     private function dropRefundsOfUnpaidLines(CommissionSummary $summary, User $user, int $month, int $year): float
     {
-        // Sem nenhuma alteração ao interruptor, todos os meses foram pagos.
-        if (! UserPayFlagChange::where('user_id', $user->id)->where('flag', PayFlags::COMMISSIONS)->exists()) {
+        // Sem nenhuma comissão gravada sem pagamento, tudo o que foi gerado foi pago.
+        if (! Commission::where('user_id', $user->id)->where('payout_off', true)->exists()) {
             return 0.0;
         }
-
-        $offMonth = [];
-        $isOff = function (int $y, int $m) use (&$offMonth, $user): bool {
-            return $offMonth["{$y}-{$m}"] ??= ! PayFlags::receivesCommissions($user, $y, $m);
-        };
 
         $families = ['P' => ['P', 'WP'], 'WP' => ['P', 'WP'], 'T' => ['T', 'WT'], 'WT' => ['T', 'WT']];
         $details = [
@@ -178,7 +184,7 @@ class CommissionGenerator
 
         $removed = 0.0;
         foreach ($details as $type => $detail) {
-            $removed += $detail->dropCancelledPolicies(function ($line) use ($user, $month, $year, $type, $families, $isOff) {
+            $removed += $detail->dropCancelledPolicies(function ($line) use ($user, $month, $year, $type, $families) {
                 $policy = $line['policy'] ?? null;
                 if (! $policy || (float) ($line['total_commission'] ?? 0) <= 0) {
                     return false;
@@ -194,13 +200,13 @@ class CommissionGenerator
                     ->whereIn('type', $families[$type])
                     ->whereHas('commission', fn ($q) => $q->where(fn ($w) => $w->where('year', '<', $year)
                         ->orWhere(fn ($w2) => $w2->where('year', $year)->where('month', '<', $month))))
-                    ->with('commission:id,year,month')
+                    ->with('commission:id,year,month,payout_off')
                     ->get();
                 if ($originals->isEmpty()) {
                     return false;
                 }
 
-                return $originals->every(fn ($row) => $isOff((int) $row->commission->year, (int) $row->commission->month));
+                return $originals->every(fn ($row) => (bool) $row->commission->payout_off);
             });
         }
 
