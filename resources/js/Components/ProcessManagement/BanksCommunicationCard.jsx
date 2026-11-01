@@ -711,6 +711,8 @@ export default function BanksCommunicationCard({
                                 })()}
                                 <p className="text-xs text-neutral-600 truncate">
                                     {log.recipient_email}
+                                    {/* LF-1100: quem seguiu em CC. */}
+                                    {log.cc?.length ? ` · CC: ${log.cc.join(', ')}` : ''}
                                     {log.has_documents && !docsGroups(log).length ? ' · documentos em anexo' : ''}
                                     {log.attachment_names?.length ? ` · ${log.attachment_names.join(', ')}` : ''}
                                 </p>
