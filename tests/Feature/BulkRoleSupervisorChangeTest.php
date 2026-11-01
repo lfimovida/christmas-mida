@@ -175,6 +175,38 @@ class BulkRoleSupervisorChangeTest extends TestCase
         Log::shouldHaveReceived('warning')->with($notice)->twice();
     }
 
+    /**
+     * Uma falha a meio da escrita (o que a validação prévia não previu) desfaz
+     * o lote e ninguém recebe o email de uma mudança desfeita.
+     */
+    public function test_a_failure_mid_write_rolls_back_and_sends_no_email(): void
+    {
+        $ceo = $this->user('CEO');
+        $a = $this->user('Consultant', $ceo);
+        $b = $this->user('Consultant', $ceo);
+
+        RoleHistory::creating(function (RoleHistory $row) use ($b) {
+            if ((int) $row->user_id === (int) $b->id) {
+                throw new \RuntimeException('falha simulada');
+            }
+        });
+
+        $notice = "Email notification type 'user_role_changed' not found or inactive";
+        Log::spy();
+
+        $this->withoutExceptionHandling();
+        try {
+            $this->bulk($ceo, ['user_ids' => [$a->id, $b->id], 'role' => $this->roleId('TeamDirector')]);
+            $this->fail('A falha simulada devia ter subido.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('falha simulada', $e->getMessage());
+        }
+
+        Log::shouldNotHaveReceived('warning', [$notice]);
+        $this->assertSame(['Consultant'], $a->fresh()->getRoleNames()->all());
+        $this->assertSame(0, RoleHistory::count());
+    }
+
     public function test_dry_run_reports_without_writing(): void
     {
         $ceo = $this->user('CEO');
