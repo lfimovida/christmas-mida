@@ -7,6 +7,7 @@ import SimpleDropdown from "@/Components/SimpleDropdown";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import { Link } from "@inertiajs/react";
 import { format, startOfMonth, endOfMonth } from "date-fns";
+import ReviewTabs from "@/Components/Proposals/ReviewTabs";
 
 /**
  * "Pendentes" is a group of six statuses rather than one of them, so the
@@ -531,6 +532,8 @@ export default function ReviewProposals({
                         </p>
                     </div>
                 )}
+                {/* LF-1403 — «Rever»: Seguros | Crédito, só para quem entra nas duas. */}
+                <ReviewTabs current="insurance" />
                 <section className="mb-6">
                     <div className="w-full">
                         {/* Left-aligned title */}

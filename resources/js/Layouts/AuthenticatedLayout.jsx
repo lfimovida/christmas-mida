@@ -8,6 +8,7 @@ import { BookOpen, LifeBuoy, Mail } from "lucide-react";
 import NewsContainer from "@/Components/NewsContainer";
 import SeoHead from "@/Components/SeoHead";
 import NewTicketModal from "@/Components/Tickets/NewTicketModal";
+import Breadcrumbs from "@/Components/Breadcrumbs";
 import { useEffect, useState } from "react";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
@@ -180,7 +181,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     <Dropdown.Link href={route("profile.edit")}>
                                         Perfil
                                     </Dropdown.Link>
-                                    {user?.is_interno && !restrictedToVisualAssets && (
+                                    {(user?.is_interno || user?.receives_salary) && !restrictedToVisualAssets && (
                                         <Dropdown.Link href={route("payments.my-receipts")}>
                                             Os meus recibos
                                         </Dropdown.Link>
@@ -281,7 +282,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 <Dropdown.Link href={route("profile.edit")}>
                                     Perfil
                                 </Dropdown.Link>
-                                {user?.is_interno && !restrictedToVisualAssets && (
+                                {(user?.is_interno || user?.receives_salary) && !restrictedToVisualAssets && (
                                     <Dropdown.Link href={route("payments.my-receipts")}>
                                         Os meus recibos
                                     </Dropdown.Link>
@@ -305,6 +306,9 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                     </div>
                 )}
             </header>
+
+            {/* LF-1413 — breadcrumbs com «Voltar» em todas as páginas exceto a inicial. */}
+            {!isHomepage && <Breadcrumbs />}
 
             <main className="overflow-x-clip">{children}</main>
 

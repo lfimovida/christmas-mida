@@ -14,6 +14,7 @@ use App\Models\RealEstateCampaign;
 use App\Models\RealEstateCpcv;
 use App\Models\RealEstateCpcvSignatureRequest;
 use App\Models\RealEstateFlyer;
+use App\Models\RealEstateSocialPost;
 use App\Models\RealEstateListingContractRequest;
 use App\Models\RealEstateOffer;
 use App\Models\RealEstateOfferChoiceRequest;
@@ -42,6 +43,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -160,11 +162,15 @@ class RealEstateProcessController extends Controller
             // LF-100242 — documentos do imóvel, marketing e o interruptor do
             // avanço automático seguem a mesma permissão de edição do processo.
             'canManagePropertyDocuments' => $edit,
+            // LF-1482 — os documentos dos intervenientes (CC, Ficha BCFT).
+            'canManageClientDocuments' => $edit,
             'canManageMarketing' => $edit,
             // LF-100243 — campanhas e flyers seguem a mesma permissão do
             // marketing: quem trabalha o imóvel anuncia-o.
             'canManageCampaigns' => $edit,
             'canManageFlyers' => $edit,
+            // LF-100460 — as publicações para redes sociais, como os flyers.
+            'canManageSocialPosts' => $edit,
             'canManageAutoAdvance' => $edit,
             // LF-100244 — propostas, CPCV e crédito seguem a mesma permissão
             // de edição: quem trabalha o processo fecha o negócio.
@@ -240,6 +246,12 @@ class RealEstateProcessController extends Controller
             'flyerTextFields' => RealEstateFlyer::TEXT_FIELDS,
             'flyerFieldMax' => RealEstateFlyer::FIELD_MAX,
             'flyerMaxSpecs' => RealEstateFlyer::MAX_SPECS,
+            // LF-100460 — publicações para redes sociais.
+            'socialPostFormats' => RealEstateSocialPost::FORMATS,
+            'socialPostFormatLabels' => RealEstateSocialPost::FORMAT_LABELS,
+            'socialPostTextFields' => RealEstateSocialPost::TEXT_FIELDS,
+            'socialPostFieldMax' => RealEstateSocialPost::FIELD_MAX,
+            'socialPostCaptionMax' => RealEstateSocialPost::CAPTION_MAX,
             // LF-100244 — o vocabulário das propostas, do CPCV e das duas vias
             // da análise de crédito vive no servidor, como o resto.
             'offerStatusLabels' => RealEstateOffer::STATUS_LABELS,
@@ -848,6 +860,8 @@ class RealEstateProcessController extends Controller
                 'house.images', 'creator.supervisor', 'assignee.supervisor', 'supervisor',
                 'listingContractDocument.creator', 'listingContractDraftDocument', 'listingContractRegistrar',
                 'marketingTextAuthor', 'marketingDocuments.creator',
+                // LF-1482 — documentos dos intervenientes.
+                'clientDocuments.creator',
                 // LF-100243 — anúncio, campanhas (com as leads do Centro de
                 // Leads) e flyers.
                 // `campaigns.leads` de propósito NÃO vai aqui: as leads são
@@ -855,6 +869,7 @@ class RealEstateProcessController extends Controller
                 // do campaignsPayload. Carregá-las aqui sem escopo e filtrar
                 // depois era a maneira de a regra se perder numa refactorização.
                 'campaigns.creator', 'flyers.heroImage', 'flyers.creator', 'flyers.editor',
+                'socialPosts.heroImage', 'socialPosts.creator', 'socialPosts.editor',
                 // LF-100244 — propostas, CPCV e a ligação ao crédito.
                 'offers.registrar', 'offerLinks.creator',
                 'cpcv.signedDocument', 'cpcv.signedRegistrar', 'cpcv.author',
@@ -973,6 +988,8 @@ class RealEstateProcessController extends Controller
                 // M2 — o aviso «lista inicial, a confirmar» cala-se assim que a
                 // L&F editar a lista.
                 'property_documents_initial_list' => \App\Models\PropertyChecklistConfirmation::shouldWarnInitialList(),
+                // LF-1482 — documentos dos intervenientes e o checklist da etapa Novo.
+                'client_documents' => $this->clientDocumentsPayload($process),
                 'marketing' => $this->marketingPayload($process),
                 // LF-100243 — o anúncio no site público, as campanhas em
                 // registo manual e os flyers.
@@ -988,6 +1005,9 @@ class RealEstateProcessController extends Controller
                 'cpcv' => $this->cpcvPayload($process),
                 'credit' => $this->creditPayload($process),
                 'flyers_locked_reason' => $this->gateLockedReason($process, 'Os flyers deste imóvel só abrem'),
+                // LF-100460 — publicações para redes sociais (imagem + legenda).
+                'social_posts' => $this->socialPostsPayload($process),
+                'social_posts_locked_reason' => $this->gateLockedReason($process, 'As publicações deste imóvel só abrem'),
                 'auto_advance' => [
                     'enabled' => (bool) $process->auto_advance_enabled,
                     'stop_stage' => RealEstateStageAutoAdvance::STOP_STAGE,
@@ -1101,6 +1121,15 @@ class RealEstateProcessController extends Controller
 
         if (RealEstateProcess::stageRequiresGate($new) && ($reason = $process->gateBlockReason())) {
             throw ValidationException::withMessages(['stage' => $reason]);
+        }
+
+        // LF-1502 (revisão do #830): entrar no «Anúncio do Imóvel» publica uma
+        // casa nunca revista. Sem o Certificado Energético (ou a exceção da
+        // gestão) a etapa recusa-se com a frase, em vez de avançar com a casa
+        // fora do site sem ninguém saber porquê.
+        if (RealEstateProcess::stageAdvertises($new) && ! RealEstateProcess::stageAdvertises($old)
+            && $process->resolvedHouse()?->advertisingNeedsEnergyCertificate()) {
+            throw ValidationException::withMessages(['stage' => House::ENERGY_CERTIFICATE_STAGE_REFUSAL]);
         }
 
         // LF-100242 — recuar a etapa à mão desliga o avanço automático DESTE
@@ -2358,6 +2387,147 @@ class RealEstateProcessController extends Controller
         return response()->json(['success' => true, 'draft' => $draft]);
     }
 
+    // ============================== documentos dos intervenientes (LF-1482)
+    //
+    // Incremento 1 da LF-1471: a secção «Documentos» do processo — documento
+    // de identificação e Ficha BCFT (Lei 83/2017, modelo do IMPIC) por
+    // interveniente, e «Outro». Carregar, ver, remover (com nota no processo).
+    // SEM bloqueio de avanço neste incremento (decisão da reunião): o
+    // checklist só mostra o que falta. Quem mexe é quem edita o processo
+    // (canEdit); quem vê o processo abre o ficheiro (DocumentsController, o
+    // ramo real_estate_process_id). Os ficheiros vão cifrados.
+
+    private function clientDocumentsPayload(RealEstateProcess $process): array
+    {
+        $documents = $process->clientDocuments->sortBy('id')->values();
+        $has = fn (string $kind) => $documents->contains(
+            fn (Document $d) => $d->document_type === RealEstateProcess::CLIENT_DOCUMENT_TYPES[$kind]
+        );
+
+        return [
+            'items' => $documents->map(function (Document $d) {
+                $kind = RealEstateProcess::clientDocumentKind($d->document_type);
+
+                return [
+                    'id' => $d->id,
+                    'kind' => $kind,
+                    'kind_label' => RealEstateProcess::CLIENT_DOCUMENT_KIND_LABELS[$kind] ?? null,
+                    'party' => $d->category,
+                    'party_label' => RealEstateProcess::CLIENT_DOCUMENT_PARTIES[$d->category] ?? null,
+                    'name' => $d->name,
+                    'url' => route('documents.view', ['id' => $d->id]),
+                    'uploaded_by' => $d->creator?->name,
+                    'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
+                ];
+            })->all(),
+            // Sem bloqueio: o checklist só informa (decisão da reunião, LF-1482).
+            'checklist' => [
+                ['key' => 'identity', 'label' => 'CC carregado', 'done' => $has('identity')],
+                ['key' => 'bcft', 'label' => 'Ficha BCFT carregada', 'done' => $has('bcft')],
+            ],
+            'kinds' => collect(RealEstateProcess::CLIENT_DOCUMENT_KIND_LABELS)
+                ->map(fn ($label, $key) => [
+                    'value' => $key,
+                    'label' => $label,
+                    'needs_party' => in_array($key, RealEstateProcess::CLIENT_DOCUMENT_KINDS_WITH_PARTY, true),
+                ])->values()->all(),
+            'parties' => collect(RealEstateProcess::CLIENT_DOCUMENT_PARTIES)
+                ->map(fn ($label, $key) => ['value' => $key, 'label' => $label])->values()->all(),
+            'template_url' => asset(RealEstateProcess::BCFT_TEMPLATE_PATH),
+        ];
+    }
+
+    public function uploadClientDocument(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'client_documents')) {
+            abort(403, 'Não tens permissão para carregar documentos neste processo.');
+        }
+
+        $kinds = array_keys(RealEstateProcess::CLIENT_DOCUMENT_TYPES);
+        $validated = $request->validate([
+            'kind' => ['required', 'string', Rule::in($kinds)],
+            'party' => [
+                Rule::requiredIf(fn () => in_array($request->input('kind'), RealEstateProcess::CLIENT_DOCUMENT_KINDS_WITH_PARTY, true)),
+                'nullable', 'string', Rule::in(array_keys(RealEstateProcess::CLIENT_DOCUMENT_PARTIES)),
+            ],
+            'file' => 'required|file|mimes:' . self::PROPERTY_DOCUMENT_MIMES . '|max:' . self::CONTRACT_MAX_KB,
+        ], [
+            'kind.required' => 'Escolhe o tipo de documento.',
+            'kind.in' => 'Escolhe o tipo de documento.',
+            'party.required' => 'Escolhe de que interveniente é o documento.',
+            'party.in' => 'Escolhe de que interveniente é o documento.',
+            'file.required' => 'Escolhe o ficheiro do documento.',
+            'file.mimes' => 'O documento tem de ser um PDF ou uma imagem (JPG/PNG).',
+            'file.max' => 'O ficheiro não pode exceder 16MB.',
+        ]);
+
+        $file = $request->file('file');
+        // Escrito antes da gravação (o disco não faz rollback) e apagado se
+        // ela falhar — o mesmo padrão dos documentos do imóvel.
+        $path = DocumentStorageService::storeEncryptedPersonalFile($file, 'real-estate-processes/' . $process->id . '/documentos-clientes');
+
+        try {
+            // Só real_estate_process_id, NUNCA house_id (ver uploadPropertyDocument).
+            Document::create([
+                'name' => $file->getClientOriginalName(),
+                'path' => $path,
+                'size' => $file->getSize(),
+                'url' => '',
+                'is_public' => false,
+                'is_sensitive' => true,
+                'encrypted' => true,
+                'document_type' => RealEstateProcess::CLIENT_DOCUMENT_TYPES[$validated['kind']],
+                'category' => $validated['party'] ?? null,
+                'real_estate_process_id' => $process->id,
+                'created_by' => Auth::id(),
+            ]);
+        } catch (\Throwable $e) {
+            DocumentStorageService::deleteFile($path);
+            throw $e;
+        }
+
+        return redirect()->back()->with('success', 'Documento carregado.');
+    }
+
+    /**
+     * Remove um documento de um interveniente e deixa o registo numa nota do
+     * processo: que documento, de que interveniente, quem — nunca o nome do
+     * ficheiro (pode trazer o nome do cliente) nem o do cliente.
+     */
+    public function deleteClientDocument(Request $request, $id, $documentId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'client_documents')) {
+            abort(403, 'Não tens permissão para remover documentos neste processo.');
+        }
+
+        $document = $process->clientDocuments()->whereKey($documentId)->firstOrFail();
+        $kind = RealEstateProcess::clientDocumentKind($document->document_type);
+        $label = RealEstateProcess::CLIENT_DOCUMENT_KIND_LABELS[$kind] ?? 'Documento';
+        $party = RealEstateProcess::CLIENT_DOCUMENT_PARTIES[$document->category] ?? null;
+
+        // Disks never throw on a failed delete: the return value says it.
+        if (! DocumentStorageService::deleteDocument($document)) {
+            Log::warning('Documento de interveniente não apagado', [
+                'process_id' => $process->id,
+                'document_id' => $document->id,
+            ]);
+
+            return redirect()->back()->with('error', 'Não foi possível remover o documento. Tenta novamente.');
+        }
+
+        RealEstateProcessNote::create([
+            'real_estate_process_id' => $process->id,
+            'user_id' => Auth::id(),
+            'note' => 'Documento removido: ' . $label . ($party ? ' (' . $party . ')' : '') . '.',
+        ]);
+
+        return redirect()->back()->with('success', 'Documento removido.');
+    }
+
     /** Material de marketing do imóvel (flyer, planta comercial, vídeo, …). */
     public function uploadMarketingMaterial(Request $request, $id)
     {
@@ -3027,6 +3197,11 @@ class RealEstateProcessController extends Controller
             ]);
         }
 
+        // LF-1502: voltar ao site é passar a publicada — o mesmo certificado.
+        if (! $house->mayBePublished()) {
+            throw ValidationException::withMessages(['reason' => House::ENERGY_CERTIFICATE_STAGE_REFUSAL]);
+        }
+
         DB::transaction(function () use ($process, $house) {
             // A never-reviewed house is approved on the way, like entering the
             // stage does; otherwise only the switch goes back on.
@@ -3455,6 +3630,139 @@ class RealEstateProcessController extends Controller
         $process->flyers()->whereKey($flyerId)->firstOrFail()->delete();
 
         return redirect()->back()->with('success', 'Flyer removido.');
+    }
+
+    // ============================== publicações para redes sociais (LF-100460)
+
+    private function socialPostsPayload(RealEstateProcess $process): array
+    {
+        $house = $process->resolvedHouse();
+        $missing = $process->propertyMissing();
+
+        return $process->socialPosts->map(function (RealEstateSocialPost $p) use ($house, $missing) {
+            $hero = $p->heroImage;
+            [$width, $height] = RealEstateSocialPost::FORMATS[$p->format] ?? RealEstateSocialPost::FORMATS['square'];
+
+            return [
+                'id' => $p->id,
+                'format' => $p->format,
+                'format_label' => RealEstateSocialPost::FORMAT_LABELS[$p->format] ?? $p->format,
+                'width' => $width,
+                'height' => $height,
+                'fields' => $p->fields,
+                'caption' => (string) $p->caption,
+                'hero_house_image_id' => $hero?->id,
+                'hero_src' => $hero?->url,
+                // A mesma frase dos flyers: diz o que se sabe.
+                'hero_status' => $hero
+                    ? 'ok'
+                    : (($house && $house->images->isNotEmpty()) ? 'none_chosen' : 'no_photos'),
+                'changes' => $p->changesSinceSnapshot($house),
+                'property_missing' => $missing,
+                'created_by' => $p->creator?->name,
+                'updated_by' => $p->editor?->name,
+                'updated_at_formatted' => $p->updated_at?->format('d-m-Y H:i'),
+            ];
+        })->values()->all();
+    }
+
+    public function storeSocialPost(Request $request, $id)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para criar publicações neste processo.');
+        }
+        $this->assertMarketingUnlocked($process);
+
+        $validated = $request->validate([
+            'format' => 'required|in:' . implode(',', array_keys(RealEstateSocialPost::FORMATS)),
+        ], ['format.in' => 'Formato de publicação desconhecido.']);
+
+        $house = $process->resolvedHouse();
+        if (! $house) {
+            throw ValidationException::withMessages([
+                'format' => 'O processo não tem imóvel associado, por isso não há dados para preencher a publicação.',
+            ]);
+        }
+
+        $process->socialPosts()->create([
+            'format' => $validated['format'],
+            'fields' => RealEstateSocialPost::defaultFields($process, $house),
+            'caption' => RealEstateSocialPost::defaultCaption($process, $house),
+            'source_snapshot' => RealEstateFlyer::snapshotOf($house),
+            'hero_house_image_id' => $house->images->first()?->id,
+            'created_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success',
+            'Publicação «' . RealEstateSocialPost::FORMAT_LABELS[$validated['format']] . '» criada com os dados do imóvel. Edita a imagem e a legenda à vontade.');
+    }
+
+    public function updateSocialPost(Request $request, $id, $postId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para editar publicações neste processo.');
+        }
+        $this->assertMarketingUnlocked($process);
+
+        $post = $process->socialPosts()->whereKey($postId)->firstOrFail();
+        $house = $process->resolvedHouse();
+
+        $rules = [
+            'format' => 'required|in:' . implode(',', array_keys(RealEstateSocialPost::FORMATS)),
+            'hero_house_image_id' => 'nullable|integer',
+            'caption' => 'nullable|string|max:' . RealEstateSocialPost::CAPTION_MAX,
+        ];
+        foreach (RealEstateSocialPost::FIELD_MAX as $field => $max) {
+            $rules[$field] = 'nullable|string|max:' . $max;
+        }
+        $validated = $request->validate($rules, [
+            'format.in' => 'Formato de publicação desconhecido.',
+            'caption.max' => 'A legenda passa dos ' . RealEstateSocialPost::CAPTION_MAX . ' caracteres que o Instagram aceita.',
+        ]);
+
+        $heroId = $validated['hero_house_image_id'] ?? null;
+        if ($heroId !== null) {
+            // A fotografia tem de ser DESTE imóvel (a mesma regra dos flyers).
+            $belongs = $house && $house->images->contains(fn ($i) => (int) $i->id === (int) $heroId);
+            if (! $belongs) {
+                throw ValidationException::withMessages([
+                    'hero_house_image_id' => 'Essa fotografia não é deste imóvel.',
+                ]);
+            }
+        }
+
+        $fields = [];
+        foreach (array_keys(RealEstateSocialPost::FIELD_MAX) as $field) {
+            $fields[$field] = (string) ($validated[$field] ?? '');
+        }
+
+        $post->update([
+            'format' => $validated['format'],
+            'fields' => $fields,
+            'caption' => (string) ($validated['caption'] ?? ''),
+            'source_snapshot' => RealEstateFlyer::snapshotOf($house),
+            'hero_house_image_id' => $heroId,
+            'updated_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success', 'Publicação guardada.');
+    }
+
+    public function deleteSocialPost(Request $request, $id, $postId)
+    {
+        $this->checkAccess();
+        $process = $this->findVisible($id);
+        if (! $this->canEdit($process, 'marketing')) {
+            abort(403, 'Não tens permissão para apagar publicações neste processo.');
+        }
+
+        $process->socialPosts()->whereKey($postId)->firstOrFail()->delete();
+
+        return redirect()->back()->with('success', 'Publicação removida.');
     }
 
     /**

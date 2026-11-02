@@ -1,0 +1,31 @@
+<?php
+
+namespace App\Notifications;
+
+/**
+ * LF-252 — aviso a um banco que recebeu o dossier de um processo cujo cliente
+ * retirou o consentimento RGPD (art. 17.º, n.º 2, e art. 19.º). Enviado por
+ * RgpdConsentWithdrawalService::notifyBanks(), um email por banco, só com o
+ * tipo `rgpd_withdrawal_bank_notice` ligado nas Definições de Email.
+ */
+class RgpdWithdrawalBankNoticeNotification extends BaseNotification
+{
+    protected function getSubject(): string
+    {
+        $who = trim((string) ($this->data['client_name'] ?? ''));
+
+        return 'Retirada de consentimento RGPD'
+            .($who !== '' ? ' — '.$who : '')
+            .(! empty($this->data['proposal_number']) ? ' (processo '.$this->data['proposal_number'].')' : '');
+    }
+
+    protected function getView(): string
+    {
+        return 'emails.notifications.rgpd-withdrawal-bank-notice';
+    }
+
+    protected function getTypeKey(): string
+    {
+        return 'rgpd_withdrawal_bank_notice';
+    }
+}

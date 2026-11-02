@@ -9,9 +9,11 @@ import TextAreaInput from "@/Components/TextAreaInput";
 import SelectInput from "@/Components/SelectInput";
 import { roomCountLabel } from "@/lib/propertyDisplay";
 import { Button } from "@/Components/ui/button";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
 
 export default function HousesIndex({ auth, houses: initialHouses, agents, canManageHouses }) {
-    const [activeTab, setActiveTab] = useState("ativas"); // "ativas", "inativas", or "pendentes"
+    // LF-279 — o separador e os filtros mantêm-se até o browser fechar.
+    const [activeTab, setActiveTab] = useSessionFilter("tab", "ativas"); // "ativas", "inativas", or "pendentes"
     const [showRejectModal, setShowRejectModal] = useState(false);
     const [rejectingHouseId, setRejectingHouseId] = useState(null);
 
@@ -22,6 +24,7 @@ export default function HousesIndex({ auth, houses: initialHouses, agents, canMa
     // LF-100576: who manages houses (sees «Pendentes», approves and rejects)
     // comes from the server's HousePolicy, not from role lists kept here.
     const isManager = canManageHouses === true;
+    const missingCertificateCount = initialHouses.filter((h) => h.energy_certificate_missing).length;
 
     // Check if user is RealEstateAgent
     const isRealEstateAgent = auth.user?.roles?.some(role => {
@@ -29,10 +32,10 @@ export default function HousesIndex({ auth, houses: initialHouses, agents, canMa
         return roleName === 'RealEstateAgent';
     });
 
-    const [searchTerm, setSearchTerm] = useState("");
-    const [filterListingType, setFilterListingType] = useState("");
-    const [filterCity, setFilterCity] = useState("");
-    const [filterPropertyType, setFilterPropertyType] = useState("");
+    const [searchTerm, setSearchTerm] = useSessionFilter("search", "");
+    const [filterListingType, setFilterListingType] = useSessionFilter("listingType", "");
+    const [filterCity, setFilterCity] = useSessionFilter("city", "");
+    const [filterPropertyType, setFilterPropertyType] = useSessionFilter("propertyType", "");
     const formatDate = (dateString) => {
         if (!dateString) return "N/A";
         try {
@@ -168,6 +171,16 @@ export default function HousesIndex({ auth, houses: initialHouses, agents, canMa
                             <PrimaryButton href={route("admin.houses.create")}>Criar Nova Casa</PrimaryButton>
                         </div>
 
+                        {/* LF-1502 — as casas já no ar sem certificado ficam como estão, listadas à gestão. */}
+                        {isManager && missingCertificateCount > 0 && (
+                            <p className="mb-6 rounded-lg bg-yellow-100 text-yellow-800 px-4 py-3 text-sm">
+                                {missingCertificateCount === 1
+                                    ? "1 casa está no site público sem Certificado Energético."
+                                    : `${missingCertificateCount} casas estão no site público sem Certificado Energético.`}
+                                {" "}Estão marcadas na lista; carregue o certificado na ficha ou registe a exceção da gestão.
+                            </p>
+                        )}
+
                         {/* Tabs */}
                         <div className="mb-6 flex gap-2 border-b border-neutral-100">
                             <button
@@ -288,6 +301,11 @@ export default function HousesIndex({ auth, houses: initialHouses, agents, canMa
                                                             {house.is_highlighted && (
                                                                 <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-accent text-accent-foreground">
                                                                     {house.highlight_message || "Destaque"}
+                                                                </span>
+                                                            )}
+                                                            {isManager && house.energy_certificate_missing && (
+                                                                <span className="px-2 py-1 rounded-lg text-xs font-semibold bg-yellow-100 text-yellow-800" title="Publicada antes da regra do Certificado Energético (LF-1502): carregue-o na ficha da casa ou registe a exceção.">
+                                                                    No ar sem Certificado Energético
                                                                 </span>
                                                             )}
                                                             {house.status && (

@@ -136,7 +136,30 @@ class DocumentsController extends Controller
                 && IdentityDocumentAccess::allows($user, $this->documentProposal($document));
         }
 
+        // LF-1482 (revisão do #816): o CC e a Ficha BCFT dos intervenientes de
+        // um processo de imobiliário seguem a regra do PROCESSO, e só ela, como
+        // o CC do crédito acima. Os atalhos de baixo ($isAdmin, assignedUsers,
+        // is_public) davam-nos ao Coordenador Administrativo que não vê o
+        // processo (OWN_ONLY_ROLES no imobiliário).
+        if ($this->isRealEstateClientDocument($document)) {
+            return $user !== null && $this->userSeesRealEstateProcess($user, (int) $document->real_estate_process_id);
+        }
+
         return $this->canAccessDocumentByItsOwnRules($document, $user);
+    }
+
+    /** Um documento de um interveniente de um processo de imobiliário (LF-1482). */
+    private function isRealEstateClientDocument(Document $document): bool
+    {
+        return $document->real_estate_process_id !== null
+            && \App\Models\RealEstateProcess::clientDocumentKind($document->document_type) !== null;
+    }
+
+    /** O mesmo âmbito das listas e do detalhe dos processos de imobiliário. */
+    private function userSeesRealEstateProcess(\App\Models\User $user, int $processId): bool
+    {
+        return $user->hasAnyRole(\App\Models\RealEstateProcess::allowedRoles())
+            && \App\Models\RealEstateProcess::query()->visibleTo($user)->whereKey($processId)->exists();
     }
 
     /**
@@ -432,6 +455,13 @@ class DocumentsController extends Controller
                     ->orWhereNotNull('account_holder_id')
                     ->orWhereNotNull('policyholder_id')
                     ->orWhereNotNull('insured_person_id')));
+
+        // LF-1482: os documentos dos intervenientes do imobiliário (CC, Ficha
+        // BCFT) também não — vivem no processo, com a regra dele. O whereNull
+        // pela mesma razão de cima: document_type NULL não pode esconder a linha.
+        $query->where(fn ($q) => $q->whereNull('real_estate_process_id')
+            ->orWhereNull('document_type')
+            ->orWhereNotIn('document_type', array_values(\App\Models\RealEstateProcess::CLIENT_DOCUMENT_TYPES)));
 
         // Filter by user if requested
         if ($request->has('user_id') && $request->user_id) {
@@ -752,6 +782,14 @@ class DocumentsController extends Controller
         }
 
         if ($this->isClientIdentityDocument($document)) {
+            abort(404);
+        }
+
+        // LF-1482: nem o CC / a Ficha BCFT de um interveniente do imobiliário.
+        // Atribuí-lo abria-o pela rota genérica (assignedUsers), e trocar-lhe o
+        // ficheiro escrevia bytes em claro numa linha encrypted=1. Remove-se no
+        // processo, que deixa a nota.
+        if ($this->isRealEstateClientDocument($document)) {
             abort(404);
         }
 

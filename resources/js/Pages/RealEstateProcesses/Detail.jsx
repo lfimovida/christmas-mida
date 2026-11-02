@@ -10,10 +10,12 @@ import SideMenu from "@/Components/RealEstateProcesses/SideMenu";
 import PriorityIcon from "@/Components/RealEstateProcesses/PriorityIcon";
 import RgpdProofModal from "@/Components/RealEstateProcesses/RgpdProofModal";
 import PropertyDocumentsCard from "@/Components/RealEstateProcesses/PropertyDocumentsCard";
+import ClientDocumentsCard from "@/Components/RealEstateProcesses/ClientDocumentsCard";
 import MarketingCard from "@/Components/RealEstateProcesses/MarketingCard";
 import AdvertisingCard from "@/Components/RealEstateProcesses/AdvertisingCard";
 import CampaignsCard from "@/Components/RealEstateProcesses/CampaignsCard";
 import FlyersCard from "@/Components/RealEstateProcesses/FlyersCard";
+import SocialPostsCard from "@/Components/RealEstateProcesses/SocialPostsCard";
 import OffersCard from "@/Components/RealEstateProcesses/OffersCard";
 import CpcvCard from "@/Components/RealEstateProcesses/CpcvCard";
 import CreditAnalysisCard from "@/Components/RealEstateProcesses/CreditAnalysisCard";
@@ -940,6 +942,8 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <AutoAdvanceBand process={process} canManage={permissions.canManageAutoAdvance} />
 
                         <OwnerCard process={process} permissions={permissions} constants={constants} />
+                        {/* LF-1482 — documentos dos intervenientes (CC, Ficha BCFT). */}
+                        <ClientDocumentsCard process={process} canManage={permissions.canManageClientDocuments} />
                         <HouseCard process={process} permissions={permissions} />
                         <PropertyDocumentsCard process={process} canManage={permissions.canManagePropertyDocuments} stages={constants.stages} />
                         <MarketingCard process={process} canManage={permissions.canManageMarketing} stages={constants.stages} />
@@ -947,6 +951,8 @@ export default function Detail({ auth, process, permissions = {}, sideMenu = {},
                         <AdvertisingCard process={process} constants={constants} canManage={permissions.canManageMarketing} />
                         <CampaignsCard process={process} constants={constants} canManage={permissions.canManageCampaigns} />
                         <FlyersCard process={process} constants={constants} canManage={permissions.canManageFlyers} />
+                        {/* LF-100460 — publicações para redes sociais (imagem no tamanho da rede + legenda). */}
+                        <SocialPostsCard process={process} constants={constants} canManage={permissions.canManageSocialPosts} />
                         {/* LF-100244 — propostas, CPCV e a ligação à análise de crédito. */}
                         <OffersCard process={process} constants={constants} canManage={permissions.canManageOffers} />
                         <CpcvCard process={process} constants={constants} canManage={permissions.canManageCpcv} />

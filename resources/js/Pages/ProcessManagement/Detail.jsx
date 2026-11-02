@@ -13,6 +13,7 @@ import { Button } from "@/Components/ui/button";
 // LF-100369 F6 — separadores do detalhe (lógica pura, testada em tests/js).
 import { availableDetailTabs, tabFromSearch, tabFromHash, effectiveTab, tabForSection, urlWithTab, DETAIL_TABS } from "@/lib/processDetailTabs";
 import { replaceUrlKeepingInertia } from "@/lib/inertiaUrl";
+import { normaliseCcInput } from "@/lib/bankCc";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/Components/ui/tabs";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
@@ -22,6 +23,7 @@ import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory"
 import { loadCollapsed, saveCollapsed, unseenInbound } from "@/lib/whatsappPanel";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
+import ExtraDocumentRequestsCard from "@/Components/ProcessManagement/ExtraDocumentRequestsCard";
 import ResendDocsRequestModal from "@/Components/ProcessManagement/ResendDocsRequestModal";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import PropertyDocsCard from "@/Components/ProcessManagement/PropertyDocsCard";
@@ -6646,8 +6648,9 @@ const bankShort = (name) => FINE_BANK_SHORT[bankNorm(name)] || (name || "").toUp
 const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER", "NOVOBANCO"];
 
 // Marca uma célula cujo valor foi definido NESTE processo (override) em vez de
-// vir do cadastro global do banco. Com permissão de edição é um botão que repõe
-// o valor global; sem ela, é só a etiqueta.
+// vir da camada de baixo (padrão da gestora ou predefinição da empresa). Com
+// permissão de edição é um botão que repõe o contacto INTEIRO da camada de baixo
+// (LF-1102: o contacto vale por inteiro); sem ela, é só a etiqueta.
 function GestorOverrideMark({ onReset = null }) {
     const label = "definido neste processo";
     if (!onReset) {
@@ -6657,13 +6660,20 @@ function GestorOverrideMark({ onReset = null }) {
         <button
             type="button"
             onClick={onReset}
-            title="Repor o valor do cadastro global do banco"
+            title="Repor o contacto habitual deste banco (padrão da gestora ou predefinição da empresa)"
             className="mt-1 w-full text-xs text-accent-ink hover:text-accent-ink text-center truncate"
         >
             {label} ✕
         </button>
     );
 }
+
+// LF-1102 — origem do contacto resolvido (BankManagerPrecedence::SOURCE_*).
+const BANK_CONTACT_SOURCE_LABEL = {
+    process: 'definido neste processo',
+    gc: 'padrão da gestora',
+    company: 'predefinição da empresa',
+};
 
 function GestorPill({ value, placeholder, overridden = false }) {
     return (
@@ -6676,11 +6686,11 @@ function GestorPill({ value, placeholder, overridden = false }) {
     );
 }
 
-// Campo editável do Gestor Responsável (Nome / Email / Contacto). Grava um
-// override POR PROCESSO (proposal_bank_managers) ao sair do campo (blur) — não
-// toca no cadastro global do banco. O override MANDA sobre o cadastro global
-// (ver mergeBankManager() no ProcessManagementController); apagar o campo limpa
-// o override e a célula volta ao valor global. Só editável pela gestão de
+// Campo editável do Gestor Responsável (Nome / Email / Contacto). Grava POR
+// PROCESSO (proposal_bank_managers) ao sair do campo (blur) — não toca no padrão
+// da gestora nem nas predefinições da empresa. O contacto do processo manda por
+// inteiro (LF-1102, BankManagerPrecedence); apagar um campo devolve-lhe o valor
+// da camada de baixo e o ✕ repõe o contacto todo. Só editável pela gestão de
 // crédito; caso contrário mostra o valor em leitura.
 function GestorCell({ proposalId, bank, field, placeholder, type = "text", canManage }) {
     const [val, setVal] = useState(bank[field] || "");
@@ -6698,13 +6708,23 @@ function GestorCell({ proposalId, bank, field, placeholder, type = "text", canMa
         router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, [field]: next || null }, {
             preserveScroll: true,
             preserveState: true,
-            onSuccess: () => handleToast({ message: next ? 'Gestor atualizado.' : 'Reposto o valor global.', type: 'success' }),
+            onSuccess: () => handleToast({ message: next ? 'Gestor atualizado.' : 'Reposto o valor habitual.', type: 'success' }),
             onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
             onFinish: () => setSaving(false),
         });
     };
 
-    const reset = () => { setVal(""); persist(""); };
+    // LF-1102: repõe o contacto inteiro deste banco (os três campos).
+    const reset = () => {
+        setSaving(true);
+        router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, reset: true }, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => handleToast({ message: 'Reposto o contacto habitual deste banco.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Não foi possível repor', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+            onFinish: () => setSaving(false),
+        });
+    };
 
     return (
         <div>
@@ -6722,8 +6742,51 @@ function GestorCell({ proposalId, bank, field, placeholder, type = "text", canMa
     );
 }
 
+// LF-1100 — emails em CC deste banco NESTE processo (um ou mais, separados por
+// vírgula). Seguem em todos os envios do processo para o banco: documentos,
+// envios agendados e lembretes automáticos. Grava ao sair do campo; vazio limpa.
+// Não há CC no cadastro do banco, por isso não há valor global a repor.
+function BankCcCell({ proposalId, bankName, emails = [], canManage }) {
+    const joined = (emails || []).join(", ");
+    const [val, setVal] = useState(joined);
+    const [saving, setSaving] = useState(false);
+    useEffect(() => { setVal(joined); }, [joined]);
+
+    if (!canManage) return <GestorPill value={joined} placeholder="Sem CC" />;
+
+    const persist = (next) => {
+        if (normaliseCcInput(next) === normaliseCcInput(joined)) return; // sem alteração
+        setSaving(true);
+        router.patch(route('process.update-bank-manager-cc', { id: proposalId }), { bank_name: bankName, cc: next || null }, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => handleToast({ message: next ? 'CC do banco atualizado.' : 'CC do banco limpo.', type: 'success' }),
+            onError: (e) => {
+                setVal(joined);
+                handleToast({ message: 'Não foi possível guardar o CC', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' });
+            },
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    return (
+        <input
+            type="text"
+            value={val}
+            onChange={(e) => setVal(e.target.value)}
+            onBlur={() => persist(val.trim())}
+            placeholder="email1, email2"
+            aria-label={`Emails em CC — ${bankName}`}
+            disabled={saving}
+            className={`w-full rounded-lg px-3 py-2 text-center text-sm text-neutral-800 border-0 focus:ring-2 focus:ring-accent placeholder-accent/60 disabled:opacity-60 ${joined ? "bg-accent/10 ring-1 ring-accent/30" : "bg-neutral-100"}`}
+        />
+    );
+}
+
 function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false, onAnalyzeFine = null, fineAnalyzing = false, getInsurancePdfBlob = null, fineError = null, onRetryFine = null, onDismissFineError = null, flushMapSave = null, orphanedBankNames = [], getSendFineWarnings = null }) {
     const [showReport, setShowReport] = useState(false);
+    // LF-1100 — CC por banco deste processo, lido da página (prop processBankCc).
+    const bankCc = usePage().props.processBankCc || {};
     // LF-100233 — colunas sem FINE válida à espera de confirmação no «Enviar»
     // (null = diálogo fechado).
     const [sendFineWarnings, setSendFineWarnings] = useState(null);
@@ -7118,7 +7181,11 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                         <tr>
                             <th className="text-left align-bottom font-bold text-neutral-900 pb-3 pr-4 w-44">Dados do Gestor Responsável</th>
                             {ordered.map((b) => (
-                                <th key={b.id} className="text-center font-bold text-neutral-900 pb-3 px-2 min-w-[110px]">{bankShort(b.bank_name)}</th>
+                                <th key={b.id} className="text-center font-bold text-neutral-900 pb-3 px-2 min-w-[110px]">
+                                    {bankShort(b.bank_name)}
+                                    {/* LF-1102 — de que camada vem o contacto. */}
+                                    <span className="block text-xs font-normal text-neutral-600">{BANK_CONTACT_SOURCE_LABEL[b.source] || ''}</span>
+                                </th>
                             ))}
                         </tr>
                     </thead>
@@ -7135,10 +7202,14 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             <td className="text-sm text-neutral-700 py-2 pr-4 whitespace-nowrap">Contacto Telefónico</td>
                             {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="gestor_contacto" placeholder="Contacto" canManage={canManage} /></td>))}
                         </tr>
+                        <tr>
+                            <td className="text-sm text-neutral-700 py-2 pr-4 whitespace-nowrap">CC (um ou mais emails)</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><BankCcCell proposalId={proposalId} bankName={b.bank_name} emails={bankCc?.[b.bank_name] || []} canManage={canManage} /></td>))}
+                        </tr>
                     </tbody>
                 </table>
                 <p className="mt-2 text-xs text-neutral-600">
-                    Preenchido a partir do cadastro global do banco. O que escreveres aqui vale só neste processo.
+                    Preenchido a partir do padrão da gestora do processo ou, sem ele, das predefinições da empresa (Bancos Mutuantes). O que escreveres aqui vale só neste processo.
                 </p>
             </div>
 
@@ -7592,6 +7663,7 @@ const LIVE_SYNC_PROPS = [
     'bankEmailLogs',
     'bankResponses',
     'banksDailyReminderTime',
+    'banksReminderInterval',
     'banksRespondedAt',
     'banksRespondedByName',
     // Comunicação com os bancos (#189). Sem estes, o botão "Enviar para os
@@ -7612,6 +7684,8 @@ const LIVE_SYNC_PROPS = [
     'bankFines',
     'clientReport',
     'processBankManagers',
+    // LF-1100: CC por banco deste processo.
+    'processBankCc',
     // LF-100449: o contacto RESOLVIDO que o cartão «Comunicação com os Bancos»,
     // o modal de envio e o mapa leem. Sem ele no fio, uma correção feita noutra
     // sessão (matriz do Mapa) nunca chegava a este cartão: o envio seguinte
@@ -7765,7 +7839,7 @@ function useLiveProcessState({ processId, revision, paused }) {
     }, [processId]);
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {}, timelineEnabled = false }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksReminderInterval = 1, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {}, timelineEnabled = false }) {
     // LF-1494: «sócio-gerente» on a company process, «titular» otherwise.
     const holderNouns = useHolderNouns();
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
@@ -9606,6 +9680,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             canSendToBanks={!!effectivePermissions.canSendToBanks && canSendDocumentsToBanks}
                                             hasBankSendDraft={!!bankSendDraft}
                                         />
+                                        {/* LF-1101 — pedidos «Outros documentos» (opcionais, título da gestora). */}
+                                        {docsRequest?.extra_requests && (
+                                            <div id="extra-doc-requests-section" className="mt-6">
+                                                <ExtraDocumentRequestsCard proposalId={proposal?.id} requests={docsRequest.extra_requests} />
+                                            </div>
+                                        )}
                                     </section>
                                 )}
 
@@ -9704,6 +9784,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             bankEmailLogs={bankEmailLogs}
                                             bankResponses={bankResponses}
                                             banksDailyReminderTime={banksDailyReminderTime}
+                                            banksReminderInterval={banksReminderInterval}
                                             banksAutoRemindersEnabled={banksAutoRemindersEnabled}
                                             banksFirstSentAt={banksFirstSentAt}
                                             banksNextReminderOn={banksNextReminderOn}

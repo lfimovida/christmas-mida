@@ -84,6 +84,8 @@ return Application::configure(basePath: dirname(__DIR__))
             // WhatsApp delivery-status webhook (Meta signs its POSTs; the
             // controller verifies X-Hub-Signature-256) — LF-152.
             'webhooks/whatsapp',
+            // LF-100054 — lead ads da Meta: assinado pela Meta (X-Hub-Signature-256).
+            'webhooks/meta-leads',
         ]);
 
         $middleware->web(append: [

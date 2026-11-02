@@ -81,6 +81,22 @@ class Document extends Model
                 ->select('id')));
     }
 
+    /**
+     * LF-1101 — tira os ficheiros dos pedidos «Outros documentos» de uma
+     * leitura que compara os slots com a lista do TIPO do processo (o aviso de
+     * reparação, a re-ligação de uma mudança de tipo). Esses pedidos são do
+     * processo, não do tipo: um tipo novo não os torna «de outra lista», e
+     * uma mudança de tipo não os desliga nem os apaga. Continuam no ciclo da
+     * análise (submeter, validar), por isso só estas leituras os excluem.
+     */
+    public function scopeOutsideExtraSlots($query)
+    {
+        return $query->where(fn ($q) => $q->whereNull('funding_required_document_id')
+            ->orWhereNotIn('funding_required_document_id', FundingRequiredDocument::query()
+                ->where('kind', FundingRequiredDocument::KIND_EXTRA)
+                ->select('id')));
+    }
+
     public function fundingRequiredDocument()
     {
         return $this->belongsTo(FundingRequiredDocument::class);
@@ -102,6 +118,12 @@ class Document extends Model
     {
         if (!$this->funding_required_document_id) {
             return null;
+        }
+        // LF-1104: a passport / título de residência uploaded into the identity
+        // slot is named after its own type, not after the slot («Cartão de
+        // Cidadão»). Only that slot stores a type on an upload.
+        if ($this->identity_document_type && !\App\Support\HolderIdentity::isCc($this->identity_document_type)) {
+            return \App\Support\HolderIdentity::label($this->identity_document_type);
         }
         // Lazy loading is disabled app-wide (strict mode), so only touch the
         // relation when it was eager-loaded; otherwise read the title with an
