@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\SalaryPayment;
 use App\Models\User;
 use App\Services\DocumentStorageService;
+use App\Support\PayFlags;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -125,6 +126,16 @@ class SalaryPaymentController extends Controller
             'amount.numeric' => 'Valor deve ser um número',
             'amount.min' => 'Valor deve ser maior que zero',
         ]);
+
+        // LF-1393 — só se lança salário a quem tem «recebe salário» ligado
+        // nesse mês. Os lançamentos que já existem não mudam.
+        $target = User::findOrFail($validated['user_id']);
+        if (!PayFlags::receivesSalary($target, (int) $validated['year'], (int) $validated['month'])) {
+            return response()->json([
+                'success' => false,
+                'message' => "{$target->name} não recebe salário em {$validated['month']}/{$validated['year']} («recebe salário» desligado na ficha).",
+            ], 422);
+        }
 
         try {
             DB::beginTransaction();

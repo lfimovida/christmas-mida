@@ -84,7 +84,7 @@ export default function RealEstateOffer({ state, justSent, token, property }) {
                     <>
                         <h1 className="text-2xl font-black text-black sm:text-4xl">Faz a tua proposta</h1>
                         <p className="mt-5 leading-relaxed text-neutral-700">
-                            Estás a fazer uma proposta de compra{property?.label ? <> para <span className="font-bold text-black">{property.label}{property.city ? `, ${property.city}` : ""}</span></> : ""}. Preenche os teus dados e o valor que queres propor — o consultor responsável analisa-a e entra em contacto contigo.
+                            Estás a fazer uma proposta de compra{property?.city ? <> para um imóvel em <span className="font-bold text-black">{property.city}</span></> : ""}. Preenche os teus dados e o valor que queres propor — o consultor responsável analisa-a e entra em contacto contigo.
                         </p>
 
                         {property && (

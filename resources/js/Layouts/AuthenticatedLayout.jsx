@@ -8,12 +8,13 @@ import { BookOpen, LifeBuoy, Mail } from "lucide-react";
 import NewsContainer from "@/Components/NewsContainer";
 import SeoHead from "@/Components/SeoHead";
 import NewTicketModal from "@/Components/Tickets/NewTicketModal";
+import Breadcrumbs from "@/Components/Breadcrumbs";
 import { useEffect, useState } from "react";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
     // LF-1437 — o 3D Designer é recusado nas notícias e nas notificações
     // (VisualDesignerAccess): o cabeçalho não lhe oferece essas entradas.
-    const { props: { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0 }, component } = usePage();
+    const { props: { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0, whatsappUnmatchedCount = null }, component } = usePage();
     // LF-100372 — o envelope só aparece a quem a rota da caixa deixa entrar.
     const showProcessEmail = !!routeAccess?.processEmail;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
@@ -45,6 +46,14 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
     const emailLabel = emailUnread > 0
         ? `Email dos processos (${emailUnread} por ler)`
         : "Email dos processos";
+    // LF-1132 — «WhatsApp por associar»: null = sem acesso (não se desenha);
+    // um número = mensagens à espera. Com mensagens, o menu da conta leva o
+    // ponto e diz quantas são, para a página não depender de alguém se lembrar.
+    const showWhatsAppUnmatched = whatsappUnmatchedCount !== null && whatsappUnmatchedCount !== undefined;
+    const whatsappPending = showWhatsAppUnmatched ? Number(whatsappUnmatchedCount) || 0 : 0;
+    const accountMenuLabel = whatsappPending > 0
+        ? `Menu da conta (${whatsappPending} ${whatsappPending === 1 ? "mensagem WhatsApp por associar" : "mensagens WhatsApp por associar"})`
+        : "Menu da conta";
     const bellLabel = unreadCount > 0
         ? `Notificações (${unreadCount} por ler)`
         : "Notificações";
@@ -144,8 +153,13 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             </Link>
                             )}
                             <Dropdown>
-                                <Dropdown.Trigger label="Menu da conta">
+                                <Dropdown.Trigger label={accountMenuLabel} className="relative">
                                     <AiOutlineMenu className="w-6 h-6 text-white cursor-pointer" />
+                                    {whatsappPending > 0 && (
+                                        <span aria-hidden="true" data-testid="whatsapp-unmatched-badge" className="absolute top-1 right-1 bg-accent text-accent-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                            {whatsappPending}
+                                        </span>
+                                    )}
                                 </Dropdown.Trigger>
 
                                 <Dropdown.Content>
@@ -159,10 +173,15 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                             </Dropdown.Link>
                                         </>
                                     )}
+                                    {showWhatsAppUnmatched && (
+                                        <Dropdown.Link href={route("whatsapp-unmatched.index")}>
+                                            WhatsApp por associar {whatsappPending > 0 && `(${whatsappPending})`}
+                                        </Dropdown.Link>
+                                    )}
                                     <Dropdown.Link href={route("profile.edit")}>
                                         Perfil
                                     </Dropdown.Link>
-                                    {user?.is_interno && !restrictedToVisualAssets && (
+                                    {(user?.is_interno || user?.receives_salary) && !restrictedToVisualAssets && (
                                         <Dropdown.Link href={route("payments.my-receipts")}>
                                             Os meus recibos
                                         </Dropdown.Link>
@@ -235,8 +254,13 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         </Link>
                         )}
                         <Dropdown>
-                            <Dropdown.Trigger label="Menu da conta">
+                            <Dropdown.Trigger label={accountMenuLabel} className="relative">
                                 <AiOutlineMenu className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white cursor-pointer" />
+                                {whatsappPending > 0 && (
+                                    <span aria-hidden="true" data-testid="whatsapp-unmatched-badge" className="absolute top-0 right-0 bg-accent text-accent-foreground text-xs font-bold rounded-full min-w-5 h-5 px-1 flex items-center justify-center">
+                                        {whatsappPending}
+                                    </span>
+                                )}
                             </Dropdown.Trigger>
 
                             <Dropdown.Content>
@@ -250,10 +274,15 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                         </Dropdown.Link>
                                     </>
                                 )}
+                                {showWhatsAppUnmatched && (
+                                    <Dropdown.Link href={route("whatsapp-unmatched.index")}>
+                                        WhatsApp por associar {whatsappPending > 0 && `(${whatsappPending})`}
+                                    </Dropdown.Link>
+                                )}
                                 <Dropdown.Link href={route("profile.edit")}>
                                     Perfil
                                 </Dropdown.Link>
-                                {user?.is_interno && !restrictedToVisualAssets && (
+                                {(user?.is_interno || user?.receives_salary) && !restrictedToVisualAssets && (
                                     <Dropdown.Link href={route("payments.my-receipts")}>
                                         Os meus recibos
                                     </Dropdown.Link>
@@ -277,6 +306,9 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                     </div>
                 )}
             </header>
+
+            {/* LF-1413 — breadcrumbs com «Voltar» em todas as páginas exceto a inicial. */}
+            {!isHomepage && <Breadcrumbs />}
 
             <main className="overflow-x-clip">{children}</main>
 

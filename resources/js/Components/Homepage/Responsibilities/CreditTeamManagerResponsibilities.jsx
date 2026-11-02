@@ -3,7 +3,6 @@ import ResponsibilityContainer from "../ResponsibilityContainer";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
-import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import SimulateCard from "../ResponsibilityCards/Simulate";
 import SimulationsCard from "../ResponsibilityCards/Simulations";
@@ -34,12 +33,13 @@ export default function CreditTeamManagerResponsibilities() {
     return (
         <ResponsibilityContainer isOpen>
             {<DashboardCard invertColors />}
-            <ProcessManagementCard invertColors />
             <BancosMutuantesCard invertColors />
             <SimulateCard invertColors />
             <SimulationsCard invertColors />
             <SimulationHistoryCard invertColors />
-            <ReviewProposalsCard invertColors />
+            {/* LF-1403 — um só «Rever» (seguros + crédito); a quem só entra em
+                /processos continua a mostrar «Processos de Crédito». */}
+            <ReviewProposalsCard invertColors withCredit />
             <EmitProposalsCard invertColors />
             {isCreditOnly && <EmitFundingCard invertColors />}
             <CreditCard invertColors />

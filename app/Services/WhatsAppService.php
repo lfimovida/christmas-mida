@@ -230,7 +230,7 @@ class WhatsAppService
      *
      * @return array{whatsapp: bool, reason: string|null}
      */
-    public static function deliveryPreviewFor(string $typeKey, ?\App\Models\AccountHolder $holder): array
+    public static function deliveryPreviewFor(string $typeKey, ?\App\Models\AccountHolder $holder, ?Proposal $proposal = null): array
     {
         if (! $holder
             || ! self::enabled()
@@ -239,6 +239,13 @@ class WhatsAppService
             || ! self::templateName($typeKey)
         ) {
             return ['whatsapp' => false, 'reason' => null];
+        }
+
+        // LF-1164 — a GC escolheu «Email» para as notificações automáticas
+        // deste processo: é uma causa que ela pode mudar, por isso tem nome.
+        $proposal ??= \App\Support\ProcessNotificationChannels::proposalOf($holder);
+        if (! \App\Support\ProcessNotificationChannels::allowsWhatsApp($proposal)) {
+            return ['whatsapp' => false, 'reason' => 'process_email_only'];
         }
 
         if (! $holder->whatsapp_opt_in) {
@@ -414,6 +421,18 @@ class WhatsAppService
         string $bodySnapshot
     ): ?WhatsAppMessage {
         if (! $holder) {
+            return null;
+        }
+
+        // LF-1164 — «canais do processo»: com «Email» escolhido para este
+        // processo nenhuma notificação automática sai por WhatsApp, haja ou não
+        // consentimento. Antes de tudo o resto, para nem sequer deixar rasto de
+        // tentativa. Só pode tirar o WhatsApp: as guardas de sempre seguem abaixo.
+        if (! \App\Support\ProcessNotificationChannels::allowsWhatsApp($proposal)) {
+            Log::debug("WhatsApp '{$typeKey}' not sent — the process chose email only", [
+                'proposal_id' => $proposal?->id,
+            ]);
+
             return null;
         }
 

@@ -205,6 +205,8 @@ class ComissoesController extends Controller
             'monthlySummaries' => $monthlySummaries,
             'debtBalance' => round((float) $debtBalance, 2),
             'retentionFundTotal' => round((float) $retentionFundTotal, 2),
+            // LF-1492 — a ligação ao painel de comissões, a quem a rota deixa entrar.
+            'canOpenCommissionsDashboard' => CommissionsDashboardController::canOpen($user),
         ]);
     }
 
@@ -436,6 +438,7 @@ class ComissoesController extends Controller
                 'search' => $search,
                 'sort' => $sort,
             ],
+            'canOpenCommissionsDashboard' => CommissionsDashboardController::canOpen($user),
         ]);
     }
 

@@ -49,7 +49,9 @@ class MidaHistoryBatchTest extends TestCase
         // 19 before B4. Inside a caller's transaction (RefreshDatabase opens
         // one) the private section adds two statements per batch, never per
         // row: save-and-switch-off snapshot isolation, and restore it.
-        $this->assertLessThan(22, $batchedQueries);
+        // LF-252 adds one more per batch (the partial-withdrawal lookup in
+        // withdrawnProcessIds): 22 with 1 process and with 22, so still flat.
+        $this->assertLessThan(23, $batchedQueries);
         $this->assertGreaterThan($batchedQueries * 4, $unbatchedQueries);
 
         config(['services.mida.enabled' => true]);

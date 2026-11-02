@@ -103,7 +103,7 @@ class CCDocumentController extends Controller
             if ($stale = $this->staleTitularResponse($request, $validated, $proposal)) {
                 return $stale;
             }
-            $titularStep = self::insuranceTitularStep($validated['titular_type'], (int) $validated['titular_index'], $proposal['steps'] ?? []);
+            $titularStep = self::titularStep($validated['titular_type'], (int) $validated['titular_index'], $proposal['steps'] ?? []);
 
             $file = $request->file('file');
             $user = Auth::user();
@@ -148,10 +148,13 @@ class CCDocumentController extends Controller
             // LF-100554 — insurance slots move when «o tomador é a primeira
             // pessoa segura» changes: remember who the file was uploaded for,
             // so reconcileInsuranceSessionDocuments() can follow that person.
+            // LF-100556 — the funding holders too, so a holder replaced by
+            // someone else in the same step does not inherit the file
+            // (reconcileFundingSessionDocuments()).
             if ($titularStep !== null) {
                 $proposal['cc_documents'][$key] += [
                     'titular_step' => $titularStep,
-                    'titular_fingerprint' => self::insuranceTitularToken($titularStep, $titularData),
+                    'titular_fingerprint' => self::titularToken($titularStep, $titularData),
                     'titular_name' => $titularData['name'] ?? null,
                 ];
             }
@@ -658,17 +661,18 @@ class CCDocumentController extends Controller
     /**
      * The 409 for an insurance upload/delete whose titular_token is not the
      * person now in that slot (a page left open while the people changed), or
-     * null when the request may go on. Funding slots carry no token.
+     * null when the request may go on. Funding holder slots carry one too
+     * since LF-100556.
      */
     private function staleTitularResponse(Request $request, array $validated, array $proposal, string $action = 'upload')
     {
         $steps = $proposal['steps'] ?? [];
-        $titularStep = self::insuranceTitularStep($validated['titular_type'], (int) $validated['titular_index'], $steps);
+        $titularStep = self::titularStep($validated['titular_type'], (int) $validated['titular_index'], $steps);
         if ($titularStep === null) {
             return null;
         }
 
-        $expected = self::insuranceTitularToken($titularStep, $steps[$titularStep] ?? null);
+        $expected = self::titularToken($titularStep, $steps[$titularStep] ?? null);
         if (hash_equals($expected, (string) ($validated['titular_token'] ?? ''))) {
             return null;
         }
@@ -702,6 +706,57 @@ class CCDocumentController extends Controller
         }
 
         return null;
+    }
+
+    /**
+     * The wizard step holding the person behind a CC upload slot, in either
+     * wizard: the funding holders (account_holder 0/1) or the insurance
+     * people (insuranceTitularStep()). Null when that step is not filled.
+     */
+    public static function titularStep(string $titularType, int $index, array $steps): ?string
+    {
+        if ($titularType === 'account_holder') {
+            $step = self::fundingTitularStep($index);
+            return $step !== null && isset($steps[$step]) ? $step : null;
+        }
+
+        return self::insuranceTitularStep($titularType, $index, $steps);
+    }
+
+    /** The funding wizard step of holder $index (0 = first, 1 = second). */
+    public static function fundingTitularStep(int $index): ?string
+    {
+        return match ($index) {
+            0 => 'proposal.first-holder',
+            1 => 'proposal.second-holder',
+            default => null,
+        };
+    }
+
+    /** titularToken() for the step's own wizard. */
+    public static function titularToken(string $step, ?array $stepData): string
+    {
+        return in_array($step, ['proposal.first-holder', 'proposal.second-holder'], true)
+            ? self::fundingTitularToken($step, $stepData)
+            : self::insuranceTitularToken($step, $stepData);
+    }
+
+    /**
+     * LF-100556 — the funding counterpart of insuranceTitularToken(). The
+     * holder form asks for no document number or NIF, so the person is who
+     * the form names: name (case and spacing ignored), birth date and email.
+     * The phone is left out on purpose: correcting it is not a new person.
+     */
+    public static function fundingTitularToken(string $step, ?array $stepData): string
+    {
+        $name = preg_replace('/\s+/u', ' ', trim((string) ($stepData['name'] ?? '')));
+
+        return hash_hmac('sha256', json_encode([
+            $step,
+            mb_strtolower((string) $name),
+            (string) ($stepData['birth_date'] ?? ''),
+            mb_strtolower(trim((string) ($stepData['email'] ?? ''))),
+        ]), (string) config('app.key'));
     }
 
     /**
@@ -838,11 +893,17 @@ class CCDocumentController extends Controller
 
     /**
      * LF-100554 — the funding wizard's counterpart of
-     * reconcileInsuranceSessionDocuments(), for what the funding wizard can
-     * check: an account_holder entry whose file this session did not upload
-     * (foreign or forged path, old layout, no file outside mock mode) is
-     * dropped, so the page shows it as missing and the mandatory check counts
-     * it as missing. Nothing is deleted: the file is not ours.
+     * reconcileInsuranceSessionDocuments(): an account_holder entry whose file
+     * this session did not upload (foreign or forged path, old layout, no file
+     * outside mock mode) is dropped, so the page shows it as missing and the
+     * mandatory check counts it as missing. Nothing is deleted then: the file
+     * is not ours.
+     *
+     * LF-100556 — and an entry uploaded for someone else than the holder the
+     * step names now (the holder was replaced after the upload, the second
+     * holder was removed, or the entry predates the fingerprint) is dropped
+     * the same way, its temp copy deleted, and the name it was uploaded for
+     * returned so the page and the submit say whose file went.
      *
      * @return array{0: array, 1: list<string>}
      */
@@ -856,13 +917,26 @@ class CCDocumentController extends Controller
                 $kept[$key] = $entry;
                 continue;
             }
-            if (is_array($entry) && self::sessionFileIsOurs($entry, 'funding-reconcile')) {
+            $index = is_array($entry) ? (int) ($entry['titular_index'] ?? 0) : 0;
+            $step = self::fundingTitularStep($index);
+            $fileIsOurs = is_array($entry) && self::sessionFileIsOurs($entry, 'funding-reconcile');
+            $samePerson = $fileIsOurs
+                && $step !== null
+                && isset($steps[$step])
+                && ($entry['titular_step'] ?? null) === $step
+                && hash_equals((string) ($entry['titular_fingerprint'] ?? ''), self::fundingTitularToken($step, $steps[$step]));
+            if ($samePerson) {
                 $kept[$key] = $entry;
                 continue;
             }
-            $index = is_array($entry) ? (int) ($entry['titular_index'] ?? 0) : 0;
-            $step = $index === 0 ? 'proposal.first-holder' : 'proposal.second-holder';
-            $name = $steps[$step]['name'] ?? null;
+            if ($fileIsOurs && !empty($entry['temp_path'])) {
+                self::deleteOwnedTemp($entry['temp_path'], 'funding-reconcile');
+            }
+            // The person the file was uploaded for, when the entry says so;
+            // else whoever the step names now.
+            $name = is_array($entry) && is_string($entry['titular_name'] ?? null) && $entry['titular_name'] !== ''
+                ? $entry['titular_name']
+                : ($step !== null ? ($steps[$step]['name'] ?? null) : null);
             $name = is_string($name) && $name !== '' ? $name : 'Titular ' . ($index + 1);
             if (!in_array($name, $discarded, true)) {
                 $discarded[] = $name;

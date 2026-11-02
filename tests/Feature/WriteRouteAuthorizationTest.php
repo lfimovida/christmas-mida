@@ -96,6 +96,7 @@ class WriteRouteAuthorizationTest extends TestCase
         // propósito: um passo novo do assistente tem de ser acrescentado aqui
         // por decisão de alguém, não herdado por um wildcard.
         'POST proposta/sector-de-negocio-post' => 'Passo do assistente; escreve no rascunho da própria sessão.',
+        'POST proposta/rascunhos' => 'LF-324: grava a sessão do assistente do próprio na sua conta (user_id = o autenticado); não há id de alvo, continuar um rascunho só atualiza um que é dele.',
         'POST proposta/upload-cc' => 'CC carregado para o rascunho em sessão (disco privado), ainda sem proposta.',
         'DELETE proposta/delete-cc' => 'Remove o CC do rascunho em sessão, ainda sem proposta.',
         'POST proposta/cc-primeiro/ler' => 'LF-1556: o CC do passo da pessoa no rascunho em sessão, ainda sem proposta; a leitura vai só na resposta.',

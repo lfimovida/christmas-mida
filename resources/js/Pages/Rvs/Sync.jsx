@@ -211,6 +211,14 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
                                         <li key={r.label}>
                                             {r.label}: {plural(r.receipts, "recibo", "recibos")} em{" "}
                                             {plural(r.policies, "apólice", "apólices")}
+                                            {/* LF-1140 — not stored, so those receipts show
+                                                «sem referência MB»; named so they can be checked. */}
+                                            {r.mb_invalid?.length > 0 && (
+                                                <span className="block ml-5 text-amber-700">
+                                                    Referência Multibanco com formato inválido (não guardada) em{" "}
+                                                    {plural(r.mb_invalid.length, "recibo", "recibos")}: {r.mb_invalid.join(", ")}
+                                                </span>
+                                            )}
                                         </li>
                                     ))}
                                 </ul>

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AcademyCandidate;
 use App\Models\Document;
 use App\Models\MarketingConsent;
+use App\Models\User;
 use App\Services\DocumentStorageService;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
@@ -89,10 +90,48 @@ class RecrutamentoController extends Controller
         return 'recruitment-form-email:' . sha1(Str::lower(trim($email)));
     }
 
+    /**
+     * LF-1138 — campo-armadilha dos formulários de candidatura (o mesmo nome e
+     * a mesma regra do simulador público: invisível e fora do tab order, só um
+     * robô lhe toca). A resposta é a de uma candidatura boa e nada é gravado.
+     */
+    public const HONEYPOT_FIELD = 'website';
+
     public function store(Request $request)
     {
-        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
-        $validated = $request->validate([
+        return $this->receiveApplication(
+            $request,
+            null,
+            fn () => redirect()->route('recrutamento')
+                ->with('success', 'A sua candidatura foi enviada com sucesso! Entraremos em contacto em breve.')
+        );
+    }
+
+    private static function honeypotTripped(Request $request): bool
+    {
+        $value = $request->input(self::HONEYPOT_FIELD);
+
+        return is_array($value) || (is_string($value) && trim($value) !== '');
+    }
+
+    /**
+     * A candidatura pública, de onde quer que venha: /recrutamento (sem dono,
+     * vai para a Academia) ou o microsite de um diretor (LF-1138: o candidato
+     * fica no funil em nome desse diretor e ele é avisado).
+     *
+     * @param  \Closure(): \Symfony\Component\HttpFoundation\Response  $success
+     * @param  array<string, mixed>  $extraRules  regras a mais do formulário que chama
+     */
+    protected function receiveApplication(Request $request, ?User $owner, \Closure $success, array $extraRules = [], array $extraMessages = [])
+    {
+        if (self::honeypotTripped($request)) {
+            Log::notice('Recruitment form refused: honeypot filled');
+
+            return $success();
+        }
+
+        $request->merge(['email' => is_string($request->email) ? Str::lower($request->email) : '']);
+        $validated = $request->validate(array_merge([
             'nomeCompleto' => 'required|string|min:2|max:255',
             'email' => 'required|string|email:rfc,dns|max:255',
             'contacto' => [
@@ -138,7 +177,7 @@ class RecrutamentoController extends Controller
             // Optional by design: marketing consent must never gate an
             // application.
             'marketing_consent' => 'sometimes|boolean',
-        ], [
+        ], $extraRules), array_merge([
             'nomeCompleto.required' => 'O nome completo é obrigatório.',
             'nomeCompleto.min' => 'O nome completo deve ter pelo menos 2 caracteres.',
             'nomeCompleto.max' => 'O nome completo não pode exceder 255 caracteres.',
@@ -155,7 +194,11 @@ class RecrutamentoController extends Controller
             'curriculo.uploaded' => 'O currículo não foi carregado corretamente. Verifique que não excede ' . intdiv(self::CV_MAX_KB, 1024) . ' MB e tente novamente.',
             'curriculo.max' => 'O currículo não pode exceder ' . intdiv(self::CV_MAX_KB, 1024) . ' MB.',
             'curriculo.extensions' => 'O currículo tem de ser um ficheiro PDF, DOC ou DOCX.',
-        ]);
+        ], $extraMessages));
+
+        // Só os campos do candidato seguem daqui (log, linha, email): o resto
+        // das regras a mais (o consentimento RGPD do microsite) é só portão.
+        $validated = array_intersect_key($validated, array_flip(['nomeCompleto', 'email', 'contacto', 'localidade', 'curriculo', 'marketing_consent']));
 
         // The file never goes into the log line or the notification payload:
         // only the fact that it arrived does.
@@ -194,7 +237,7 @@ class RecrutamentoController extends Controller
                 // The candidate row and its CV land together or not at all: a
                 // candidate without the CV they sent, or a CV file without a row
                 // pointing at it (nobody could read it, nothing would ever purge it).
-                $candidate = DB::transaction(function () use ($validated, $cv, &$cvPath) {
+                $candidate = DB::transaction(function () use ($validated, $cv, $owner, &$cvPath) {
                     $candidate = AcademyCandidate::create([
                         'nome_completo' => $validated['nomeCompleto'],
                         'email' => $validated['email'],
@@ -202,7 +245,14 @@ class RecrutamentoController extends Controller
                         'localidade' => $validated['localidade'],
                         'cargo_pretendido' => 'Consultor', // Only accepting Consultant applications for now
                         'status' => 'pending',
-                    ]);
+                    ] + ($owner ? [
+                        // LF-1138 — a candidatura do microsite é do diretor dono
+                        // da página: dono e referenciador, como quando ele próprio
+                        // cria o candidato (AcademyCandidatesController::store).
+                        'owner_id' => $owner->id,
+                        'referrer_id' => $owner->id,
+                        'recruitment_stage' => 'novo',
+                    ] : []));
 
                     // Same storage as the candidate's other documents (LF-100089 /
                     // LF-100129): private disk, encrypted at rest, 0600, random
@@ -271,6 +321,27 @@ class RecrutamentoController extends Controller
                 Log::warning('Failed to send recruitment staff email: ' . $e->getMessage());
             }
 
+            // LF-1138 — o diretor dono do microsite é avisado (user_related →
+            // owner_id, em Definições de Email). Quem já recebeu o aviso da
+            // Academia acima não recebe um segundo.
+            if ($owner) {
+                try {
+                    EmailNotificationService::send(
+                        'microsite_recruitment_submitted',
+                        $dataWithTimestamp + [
+                            'director_name' => $owner->name,
+                            'candidate_url' => route('academy.candidates.show', $candidate->id),
+                        ],
+                        $candidate,
+                        null,
+                        null,
+                        EmailNotificationService::recipientKeys('recruitment_form_submitted', $candidate)
+                    );
+                } catch (\Exception $e) {
+                    Log::warning('Failed to send microsite recruitment email: ' . $e->getMessage());
+                }
+            }
+
             // Send confirmation email to the candidate (using dynamic email)
             try {
                 EmailNotificationService::send(
@@ -284,7 +355,7 @@ class RecrutamentoController extends Controller
                 Log::warning('Failed to send candidate confirmation email: ' . $e->getMessage());
             }
 
-            return redirect()->route('recrutamento')->with('success', 'A sua candidatura foi enviada com sucesso! Entraremos em contacto em breve.');
+            return $success();
         } catch (\Exception $e) {
             Log::error('Error creating academy candidate: ' . $e->getMessage(), [
                 'exception' => $e->getTraceAsString()

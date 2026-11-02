@@ -189,6 +189,11 @@ class AppServiceProvider extends ServiceProvider
         // em vez de bloquear; ver App\Support\QueueWorkerGuard.
         QueueWorkerGuard::check();
 
+        // LF-100486 — o provider de utilizadores sobe o custo do bcrypt no
+        // login por UPDATE direto, sem alargar a guarda das passwords
+        // (config/auth.php, driver `eloquent-rehash`).
+        \Illuminate\Support\Facades\Auth::provider('eloquent-rehash', fn ($app, array $config) => new \App\Auth\RehashingUserProvider($app['hash'], $config['model']));
+
         // LF-1135 — a simétrica: com os valores por omissão do tracking agora
         // vazios, produção SEM as variáveis definidas fica sem tags nenhumas,
         // em silêncio. Mesmo desenho (log `error` → Sentry, nunca uma exceção).
@@ -422,6 +427,8 @@ class AppServiceProvider extends ServiceProvider
         foreach ([
             'microsite-contact' => 10,
             'rgpd-whatsapp-consent' => 10,
+            // LF-252 — retirada do RGPD com confirmação por NIF.
+            'rgpd-withdrawal' => 10,
             'mida-assets-upload' => 10,
             'process-whatsapp-save-document' => 30,
             'process-notes' => 20,
@@ -432,11 +439,18 @@ class AppServiceProvider extends ServiceProvider
             'process-email-summarize' => 10,
             'whatsapp-webhook-verify' => 30,
             'whatsapp-webhook-handle' => 300,
+            // LF-100054 — webhook dos lead ads da Meta: o mesmo raciocínio do
+            // WhatsApp (a Meta reenvia um 429, nada se perde).
+            'meta-leads-webhook-verify' => 30,
+            'meta-leads-webhook-handle' => 300,
             'tickets-store' => 10,
             'tickets-comment' => 30,
             'academy-video-progress' => 40,
             'email-verification-verify' => 6,
             'email-verification-send' => 6,
+            // LF-100154 — guardar o perfil (pode mandar um link ao email novo;
+            // o limite por pessoa de emails de verificação está no User).
+            'profile-update' => 10,
             // LF-100512 — enviar a Mida a uma reunião e os botões do painel.
             'mida-meetings-store' => 10,
             'mida-meetings-action' => 30,
@@ -448,6 +462,9 @@ class AppServiceProvider extends ServiceProvider
             'tickets-mida-suggest' => 6,
             // LF-1556 — ler o CC no primeiro passo da emissão (os 20/minuto do throttle:20,1).
             'emission-cc-first-read' => 20,
+            // LF-324 — gravar e importar os rascunhos da emissão na conta.
+            'proposal-drafts-store' => 30,
+            'proposal-drafts-import' => 60,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));

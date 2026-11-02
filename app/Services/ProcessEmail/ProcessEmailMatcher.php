@@ -264,14 +264,21 @@ class ProcessEmailMatcher
         }
 
         $matches = [];
+        $layers = null;
         foreach ($contacted as $bankName => $rows) {
             $domains = $rows->pluck('recipient_email')->map(fn ($e) => self::domainOf($e))->filter()->all();
             $bankId = $identity->idFor((string) $bankName);
-            $registered = self::domainOf($bankId !== null
-                ? BankContact::whereKey($bankId)->value('email')
-                : BankContact::where('bank_name', $bankName)->value('email'));
-            if ($registered) {
-                $domains[] = $registered;
+            $bank = $bankId !== null
+                ? BankContact::find($bankId)
+                : BankContact::where('bank_name', $bankName)->first();
+            // LF-1102: the contact this process resolves (process > assigned
+            // GC's default > company) and the company default, which is where
+            // the bank's own replies have always matched.
+            $layers ??= \App\Support\BankContactLayers::forProposal($proposal);
+            foreach ([$bank?->email, $bank ? $layers->resolve($bank)['email'] : null] as $known) {
+                if ($registered = self::domainOf($known)) {
+                    $domains[] = $registered;
+                }
             }
             if (in_array($domain, $domains, true)) {
                 $matches[] = (string) $bankName;
@@ -284,6 +291,12 @@ class ProcessEmailMatcher
 
         // Dois bancos com o mesmo domínio (grupos bancários): não se adivinha.
         return count($matches) === 1 ? $matches[0] : null;
+    }
+
+    /** Webmail público (ou o nosso domínio): não identifica um banco. */
+    public static function isPublicDomain(string $domain): bool
+    {
+        return in_array(mb_strtolower($domain), self::PUBLIC_DOMAINS, true);
     }
 
     public static function domainOf(?string $email): ?string
