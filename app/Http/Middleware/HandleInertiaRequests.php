@@ -57,6 +57,9 @@ class HandleInertiaRequests extends Middleware
                     // Modify only the roles and permissions
                     'roles' => $user->roles->pluck('name')->toArray(),
                     'permissions' => $user->getAllPermissions()->pluck('name')->toArray(),
+                    // LF-1393 — o valor deste mês (com o histórico), não a
+                    // coluna: uma mudança agendada não mexe no menu antes do tempo.
+                    'receives_salary' => \App\Support\PayFlags::receivesSalary($user, (int) now()->year, (int) now()->month),
                 ] : null,
             ],
             // LF-100272 — o que a página inicial pode oferecer, decidido pela
@@ -131,6 +134,11 @@ class HandleInertiaRequests extends Middleware
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca
             // aparecer a quem a rota recusa. Fora de `auth` porque há páginas
             // que substituem esse prop.
+            // LF-1132 — o contador «WhatsApp por associar» do menu da conta:
+            // null para quem não tem a página (a entrada não se desenha), o
+            // número de mensagens à espera para a gestão de crédito. É o sinal
+            // de que existem — sem ele a página nascia esquecida.
+            'whatsappUnmatchedCount' => \App\Support\WhatsAppUnmatchedAccess::pendingCount($user),
             'canRegisterStaff' => StaffManagementAccess::canRegister($user),
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
             // LF-1437 — o 3D Designer só chega às rotas de VisualDesignerAccess;

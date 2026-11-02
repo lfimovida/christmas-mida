@@ -38,6 +38,7 @@ class MidaProviderConsumersTest extends TestCase
         EmailAiSummarizer::class => 'services.mida.email_summary_provider',
         ProcessEmailSummarizer::class => 'services.mida.email_summary_provider',
         MidaTicketSuggestionService::class => 'services.mida.ticket_drafts_provider',
+        \App\Services\ProcessEmail\EmailTriageSuggester::class => null,
         RealEstateCpcvClauseWriter::class => null,
         RealEstateListingTextWriter::class => null,
         FineExtractionService::class => null,

@@ -260,10 +260,12 @@ class CapabilityParityTest extends TestCase
     }
 
     /**
-     * mida.usar e roles.visibility_scope são cópias de duas definições que
-     * continuam editáveis em Definições Gerais (mida_visible_roles,
-     * visibility_scope_by_role). Até a fase 2 substituir as definições, a
-     * fonte de verdade é a página e ninguém pode ler as cópias.
+     * mida.usar, email_processos.usar, mida.reunioes e roles.visibility_scope
+     * são cópias de definições que continuam editáveis em Definições Gerais
+     * (mida_visible_roles, process_email_access_roles,
+     * mida_meetings_access_roles, visibility_scope_by_role). Até a fase 2
+     * substituir as definições, a fonte de verdade é a página e ninguém pode
+     * ler as cópias.
      */
     public function test_nothing_reads_the_setting_backed_copies_before_phase_2(): void
     {

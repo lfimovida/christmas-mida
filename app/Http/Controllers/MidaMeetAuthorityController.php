@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\MidaMeeting;
+use App\Http\Controllers\Concerns\MidaMeetSignedCallback;
 use App\Services\MidaMeet\MeetingAuthority;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -24,36 +24,18 @@ use Illuminate\Support\Facades\Log;
  */
 class MidaMeetAuthorityController extends Controller
 {
+    use MidaMeetSignedCallback;
+
     public const SIGNATURE_HEADER = 'X-Mida-Meet-Signature';
 
     public function verify(Request $request, string $uuid): Response
     {
-        $key = (string) config('services.mida_meet.worker_token', '');
-        $raw = $request->getContent();
-        if ($key === '') {
-            return $this->plain(['error' => 'not_configured'], 503);
+        $verified = $this->signedWorkerRequest($request, $uuid);
+        if ($verified instanceof Response) {
+            return $verified;
         }
-        if (strlen($raw) > 16 * 1024) {
-            return $this->plain(['error' => 'payload_too_large'], 413);
-        }
-        $signature = (string) $request->header(self::SIGNATURE_HEADER, '');
-        if (! preg_match('/^[a-f0-9]{64}$/', $signature) || ! hash_equals(hash_hmac('sha256', $raw, $key), $signature)) {
-            return $this->plain(['error' => 'unauthorized'], 401);
-        }
+        ['key' => $key, 'data' => $data, 'nonce' => $nonce, 'meeting' => $meeting] = $verified;
 
-        $data = json_decode($raw, true);
-        $nonce = is_array($data) ? ($data['nonce'] ?? null) : null;
-        if (! is_string($nonce) || ! preg_match('/^[A-Za-z0-9_-]{16,128}$/', $nonce)) {
-            return $this->plain(['error' => 'invalid'], 422);
-        }
-
-        $meeting = MidaMeeting::where('uuid', $uuid)->first();
-        if (! $meeting) {
-            return $this->signed($key, $nonce, ['verified' => false, 'reason' => 'meeting_gone'], 410);
-        }
-        if (! $meeting->callbackTokenMatches($request->bearerToken())) {
-            return $this->plain(['error' => 'unauthorized'], 401);
-        }
         if (! is_string($data['uuid'] ?? null) || strtolower($data['uuid']) !== strtolower($meeting->uuid)
             || ! in_array($data['operation'] ?? null, MeetingAuthority::OPERATIONS, true)
             || (($data['bot_id'] ?? null) !== null && (! is_string($data['bot_id']) || strlen($data['bot_id']) > 120))) {
@@ -73,20 +55,5 @@ class MidaMeetAuthorityController extends Controller
         }
 
         return $this->signed($key, $nonce, [...$result['proof'], 'nonce' => $nonce], 200);
-    }
-
-    private function signed(string $key, string $nonce, array $payload, int $status): Response
-    {
-        $body = json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-
-        return response($body, $status, [
-            'Content-Type' => 'application/json',
-            self::SIGNATURE_HEADER => hash_hmac('sha256', $nonce.'.'.$body, $key),
-        ]);
-    }
-
-    private function plain(array $payload, int $status): Response
-    {
-        return response(json_encode($payload), $status, ['Content-Type' => 'application/json']);
     }
 }

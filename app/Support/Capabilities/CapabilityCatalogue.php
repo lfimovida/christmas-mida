@@ -65,11 +65,13 @@ final class CapabilityCatalogue
 
         // ---------------------------------------------- Comissões e financeira
         'comissoes.gerar' => 'Gerar comissões do mês e desbloquear carteiras',
+        'comissoes.painel' => 'Painel de comissões pagas e por pagar (global e por processo; coordenadores só a sua estrutura)',
         'comissoes.rever_publicar' => 'Rever, ajustar, excluir apólices e publicar as comissões do mês',
         'comissoes.pagar' => 'Marcar comissões como pagas e exportar recibos',
         'comissoes.em_atraso' => 'Relatório de comissões em atraso',
         'comissoes.diagnostico' => 'Página de diagnóstico do cálculo de comissões',
         'comissoes.ver_financeiro' => 'Vista financeira das comissões (todas as pessoas)',
+        'comissoes.ver_equipa' => 'Comissões, pagamentos e carteira da própria estrutura (LF-1399)',
         'comissoes.ver_proprias' => 'Cartão «As minhas comissões» na página inicial',
         'salarios.gerir' => 'Salários: lançar, pagar e anexar recibos',
         'divida_cancelados.gerir' => 'Dívida de apólices canceladas: importar, saldos e recuperação',
@@ -92,6 +94,8 @@ final class CapabilityCatalogue
         'propostas.rever' => 'Rever propostas de seguro',
         'propostas.atribuir' => 'Atribuir uma proposta a outra pessoa',
         'bancos.gerir' => 'Bancos mutuantes e os seus gestores',
+        'bancos.gerir_empresa' => 'Predefinições da empresa dos bancos mutuantes (criar, editar e remover bancos)',
+        'whatsapp.por_associar' => 'Ver, associar a um processo ou descartar as mensagens WhatsApp por associar',
         'email_processos.usar' => 'Caixa de email dos processos (o envelope do topo)',
         'email_processos.ver_todos' => 'Emails de todos os processos, não só os próprios',
         'documentos_identificacao.ver_todos' => 'Ver documentos de identificação em qualquer setor',

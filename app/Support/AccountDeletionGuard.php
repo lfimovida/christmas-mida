@@ -101,6 +101,9 @@ final class AccountDeletionGuard
         'performance_analyses.user_id' => 'auto-avaliação mensal da própria pessoa',
         'policy_risk_alerts.user_id' => 'avisos de risco mostrados à pessoa (pop-up)',
         'post_training_form_submissions.user_id' => 'respostas da própria pessoa ao pós-formação (e as notas sobre elas)',
+        // LF-324: rascunhos da emissão guardados na conta (só o dono os vê;
+        // expiram em 30 dias e vão com a conta).
+        'proposal_drafts.user_id' => 'rascunhos de emissão da própria pessoa (expiram em 30 dias)',
         'role_history.user_id' => 'histórico de cargos da própria pessoa (sem comissões, não é usado)',
         'supervisions.user_id' => 'quem supervisionava a própria pessoa (sem comissões, não é usado)',
         'vouchers.user_id' => 'vales entregues à própria pessoa',

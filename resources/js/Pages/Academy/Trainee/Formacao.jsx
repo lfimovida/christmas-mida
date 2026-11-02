@@ -251,7 +251,7 @@ function Stars({ value, onChange }) {
     );
 }
 
-export default function Formacao({ auth, formacao, modules = [], current = null, qa = [], note = null, feedback = null }) {
+export default function Formacao({ auth, formacao, modules = [], current = null, qa = [], note = null, feedback = null, midaAcademy = false }) {
     // Seções do XD: as secções dos módulos da formação, achatadas por ordem
     // (módulo → secção). Um módulo sem secções declaradas aparece como uma
     // única seção com o nome do módulo.
@@ -684,7 +684,7 @@ export default function Formacao({ auth, formacao, modules = [], current = null,
                                         })}
                                     </div>
                                 ) : (
-                                    <MidaInlinePanel context={midaContext} />
+                                    <MidaInlinePanel context={midaContext} academyOpen={midaAcademy} />
                                 )}
                             </div>
                         </div>

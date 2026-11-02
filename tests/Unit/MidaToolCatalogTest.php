@@ -171,24 +171,28 @@ class MidaToolCatalogTest extends TestCase
         }
     }
 
-    public function test_document_review_adds_only_process_lookup_for_the_case_manager(): void
+    public function test_the_case_manager_reads_and_annotates_processes_like_the_route_but_does_not_edit(): void
     {
+        // LF-100350 (rewrites the LF-100316 test, which pinned the old Mida
+        // list ON PURPOSE): /processos shows her the stages of her assigned
+        // cases and canEditProposal lets her add notes to them, so the Mida
+        // offers the pipeline and the note too. Moving stage, priority or
+        // assignment stays outside PROCESS_EDIT_ROLES, as on the platform.
         $user = $this->fakeUser('CreditTeamManager');
         $names = $this->toolNames('CreditTeamManager');
-        foreach (['list_processes', 'get_process', 'get_process_documents_status'] as $tool) {
+        foreach (['list_processes', 'get_process', 'get_process_documents_status',
+            'get_process_pipeline_counts', 'add_process_note'] as $tool) {
             $this->assertContains($tool, $names);
         }
-        foreach (['get_process_pipeline_counts', 'add_process_note', 'update_process_priority',
-            'update_process_stage', 'assign_process', 'get_fine_summary',
+        foreach (['update_process_priority', 'update_process_stage', 'assign_process', 'get_fine_summary',
             'update_process_funding_details', 'update_process_pending_side',
             'add_process_account_holder', 'update_process_credit_manager'] as $tool) {
             $this->assertNotContains($tool, $names);
             $this->assertFalse($this->registry()->execute($tool, [], $user)['ok'], $tool);
         }
         $write = $this->registry()->availableWriteTools($user);
-        $this->assertNotContains('add_process_note', $write);
+        $this->assertContains('add_process_note', $write);
         $this->assertNotContains('get_process_documents_status', $write);
-        // Creating a process was already available before LF-100316.
         $this->assertContains('create_credit_process', $write);
     }
 

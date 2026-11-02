@@ -152,18 +152,40 @@ final class MidaFinancialAlertDeliveryTest extends TestCase
         }
     }
 
+    /**
+     * LF-100548: para sobreviver a uma ligação nova a tentativa tem de ficar
+     * mesmo gravada, fora da transacção do RefreshDatabase. Antes fazia-se
+     * DB::commit() a meio, o que gravava também tudo o que o setUp() tinha
+     * criado — os quatro cargos, CEO antes de Consultant — e, como o teste
+     * reabria uma transacção no fim, o Laravel não dava pela base suja nem
+     * corria o migrate:fresh. Os testes seguintes herdavam os cargos com ids
+     * por ordem errada (NationalCoordinatorRoleChangeTest, «o Consultor vem
+     * primeiro»). Agora desfaz-se primeiro o que o setUp() criou (este teste
+     * não precisa dos cargos: sem papéis configurados não há destinatários,
+     * e isso fica afirmado), grava-se só o alerta e a tentativa, e o finally
+     * apaga-os mesmo que uma asserção falhe.
+     */
     public function test_attempts_survive_a_new_database_connection_without_duplicates(): void
     {
-        $this->alert($hash = str_repeat('4', 64));
-        $event = ['event_hash' => $hash, 'request_id' => 'restart'];
-        (new EmailSettingsFinancialAlertDelivery)->deliver($event);
-        DB::commit();
-        DB::disconnect();
-        (new EmailSettingsFinancialAlertDelivery)->deliver($event);
-        $this->assertSame(1, DB::table('mida_finance_alert_attempts')->count());
-        DB::table('mida_finance_alert_attempts')->delete();
-        DB::table('mida_finance_alerts')->delete();
-        DB::beginTransaction();
+        DB::rollBack();
+        $this->assertSame(0, DB::transactionLevel());
+        try {
+            $this->alert($hash = str_repeat('4', 64));
+            $event = ['event_hash' => $hash, 'request_id' => 'restart'];
+            (new EmailSettingsFinancialAlertDelivery)->deliver($event);
+            $first = DB::table('mida_finance_alert_attempts')->value('id');
+            DB::disconnect();
+            (new EmailSettingsFinancialAlertDelivery)->deliver($event);
+            $this->assertSame(1, DB::table('mida_finance_alert_attempts')->count());
+            // A que ficou é a primeira: sem isto, uma tentativa perdida na
+            // ligação velha e refeita na nova também daria uma só linha.
+            $this->assertSame($first, DB::table('mida_finance_alert_attempts')->value('id'));
+            $this->assertSame('no_recipients', DB::table('mida_finance_alert_attempts')->value('status'));
+        } finally {
+            DB::table('mida_finance_alert_attempts')->delete();
+            DB::table('mida_finance_alerts')->delete();
+            DB::beginTransaction();
+        }
     }
 
     public function test_bulk_updates_with_financial_type_fail_atomically_but_other_types_can_be_saved(): void

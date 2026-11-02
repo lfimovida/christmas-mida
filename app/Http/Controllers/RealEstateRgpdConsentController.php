@@ -7,7 +7,9 @@ use App\Models\RealEstateProcessStageHistory;
 use App\Services\RealEstateStageAutoAdvance;
 use App\Models\RealEstateListingContractRequest;
 use App\Models\RealEstateRgpdConsent;
+use App\Models\MarketingConsent;
 use App\Services\EmailNotificationService;
+use App\Services\RgpdConsentWithdrawalService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -31,8 +33,13 @@ class RealEstateRgpdConsentController extends Controller
 
         // Um pedido substituído (o email do proprietário foi corrigido) está na
         // caixa de correio errada: nem formulário nem dados — lê-se como expirado.
+        // LF-252: a withdrawal after signing is recorded, not a refusal: the
+        // page confirms it instead of offering it again.
+        $withdrawnAt = $consent->isSigned() ? self::withdrawnAt($consent) : null;
+
         $state = match (true) {
             $consent->isRejected(), $consent->superseded_at !== null => 'expired',
+            $withdrawnAt !== null => 'withdrawn',
             $consent->isSigned() => 'accepted',
             default => 'pending',
         };
@@ -55,6 +62,7 @@ class RealEstateRgpdConsentController extends Controller
             'clientData' => $clientData,
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
+            'withdrawnAt' => $withdrawnAt?->toIso8601String(),
             'rejectedExplicit' => $consent->rejected_ip !== null,
             'marketingConsent' => $consent->marketing_consent,
         ]);
@@ -208,7 +216,89 @@ class RealEstateRgpdConsentController extends Controller
         return redirect()->route('public.real-estate-rgpd.show', ['token' => $consent->token]);
     }
 
-    private function notifyConsultant(?RealEstateProcess $process, RealEstateRgpdConsent $consent, bool $rejected): void
+    /**
+     * LF-252 — the owner withdraws AFTER signing. What to erase in a
+     * real-estate process (listing contract, CPCV, the published listing) has
+     * no rule yet (LF-100135), so this does not erase: it stops what rested on
+     * consent alone — marketing — records the request in
+     * rgpd_withdrawal_requests (the proof, and one row per consent: a repeat is
+     * a no-op) and tells the consultant, who handles the erasure.
+     *
+     * The NIF the owner signed with confirms it is him, the same check as the
+     * credit page. A wrong NIF and an unknown token answer the way they always
+     * did (an error on the field / 404), so the page reveals nothing new.
+     */
+    public function withdraw(Request $request, string $token)
+    {
+        $consent = RealEstateRgpdConsent::with('process')->where('token', $token)->firstOrFail();
+        abort_unless($consent->isSigned() && ! $consent->isRejected() && $consent->superseded_at === null, 404);
+
+        $validated = $request->validate([
+            'nif' => ['required', 'string'],
+        ], [
+            'nif.required' => 'Indica o teu NIF para confirmares a retirada.',
+        ]);
+
+        $expected = preg_replace('/\D/', '', (string) $consent->client_nif);
+        $supplied = preg_replace('/\D/', '', (string) $validated['nif']);
+        if ($expected === '' || ! hash_equals($expected, $supplied)) {
+            return back()->withErrors(['nif' => 'NIF não confere com o titular deste consentimento.']);
+        }
+
+        $created = DB::transaction(function () use ($consent): bool {
+            $process = $consent->process;
+            $inserted = DB::table('rgpd_withdrawal_requests')->insertOrIgnore([
+                'kind' => RgpdConsentWithdrawalService::PARTIAL_KIND_REAL_ESTATE,
+                'consent_id' => $consent->id,
+                'proposal_id' => null,
+                'real_estate_process_id' => $process?->id,
+                'stopped' => json_encode(['marketing'], JSON_THROW_ON_ERROR),
+                'requested_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]) > 0;
+            if (! $inserted) {
+                return false;
+            }
+
+            collect([$consent->client_email, $process?->owner_email])
+                ->map(fn ($e) => mb_strtolower(trim((string) $e)))
+                ->filter()->unique()
+                ->each(fn ($e) => MarketingConsent::withdrawAll($e));
+
+            if ($process) {
+                RealEstateProcessStageHistory::create([
+                    'real_estate_process_id' => $process->id,
+                    'user_id' => null,
+                    'from_stage' => $process->stage,
+                    'to_stage' => $process->stage,
+                    'description' => 'O proprietário retirou o consentimento RGPD na página pública. O marketing parou; '
+                        .'a eliminação dos restantes dados é feita pela equipa (os que o contrato ou a lei não obriguem a guardar).',
+                ]);
+            }
+
+            return true;
+        });
+
+        if ($created) {
+            $this->notifyConsultant($consent->process?->fresh(['house']), $consent->fresh(), false, true);
+        }
+
+        return redirect()->route('public.real-estate-rgpd.show', ['token' => $consent->token]);
+    }
+
+    /** When the owner withdrew this consent after signing (LF-252), or null. */
+    public static function withdrawnAt(RealEstateRgpdConsent $consent): ?\Illuminate\Support\Carbon
+    {
+        $at = DB::table('rgpd_withdrawal_requests')
+            ->where('kind', RgpdConsentWithdrawalService::PARTIAL_KIND_REAL_ESTATE)
+            ->where('consent_id', $consent->id)
+            ->value('requested_at');
+
+        return $at ? \Illuminate\Support\Carbon::parse($at) : null;
+    }
+
+    private function notifyConsultant(?RealEstateProcess $process, RealEstateRgpdConsent $consent, bool $rejected, bool $withdrawn = false): void
     {
         if (! $process) {
             return;
@@ -219,8 +309,11 @@ class RealEstateRgpdConsentController extends Controller
                 'client_name' => $consent->client_name,
                 'process_number' => $process->number,
                 'property_label' => $process->house?->location,
-                'signed_at_formatted' => ($rejected ? $consent->rejected_at : $consent->signed_at)?->format('d-m-Y H:i'),
+                'signed_at_formatted' => $withdrawn
+                    ? now()->format('d-m-Y H:i')
+                    : ($rejected ? $consent->rejected_at : $consent->signed_at)?->format('d-m-Y H:i'),
                 'rejected' => $rejected,
+                'withdrawn' => $withdrawn,
                 'detail_url' => route('real-estate.process.detail', ['id' => $process->id]),
             ], $process);
         } catch (\Throwable $e) {
