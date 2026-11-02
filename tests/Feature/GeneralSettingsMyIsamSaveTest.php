@@ -69,7 +69,7 @@ class GeneralSettingsMyIsamSaveTest extends TestCase
             'life_quote_itp60' => true,
             'life_quote_doencas_graves' => true,
             'life_quote_update_capital' => true,
-            'mida_speech_voice' => 'harper_flash',
+            'mida_speech_voice' => 'fernanda_warm',
             'mida_speech_style' => '',
             'mida_speech_rate' => '+10%',
             // The real form always sends the list; leaving it out means "nobody sees Mida".
@@ -109,7 +109,7 @@ class GeneralSettingsMyIsamSaveTest extends TestCase
             ->put(route('admin.general-settings.update'), $this->payload())
             ->assertRedirect()
             ->assertSessionHasNoErrors();
-        $this->assertSame('harper_flash', GeneralSetting::getValue('mida_speech_voice'));
+        $this->assertSame('fernanda_warm', GeneralSetting::getValue('mida_speech_voice'));
         $this->assertSame('+10%', GeneralSetting::getValue('mida_speech_rate'));
         $this->assertSame($euribor, GeneralSetting::getValue('vh_default_euribor'));
 
