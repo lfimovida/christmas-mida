@@ -122,6 +122,9 @@ class EmailSettingsController extends Controller
             // entry the page shows the stored field as "no field chosen" and an
             // edit silently drops the recipient (same trap as LF-148).
             'requested_by' => 'Quem pediu (vídeo da Mida / Mida à reunião)',
+            // LF-1138: o diretor dono do candidato (AcademyCandidate) — a
+            // candidatura feita no microsite dele.
+            'owner_id' => 'Diretor Dono do Candidato',
             'form_email' => 'Email do Formulário (dinâmico)', // Only shown for recruitment_candidate_confirmation in frontend
         ];
 

@@ -48,6 +48,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'real_estate_campaign_lead': 'Nova Lead de Campanha',
             'contact_form_submitted': 'Formulário de Contacto',
             'recruitment_form_submitted': 'Formulário de Recrutamento',
+            'microsite_recruitment_submitted': 'Candidatura pelo Microsite',
             'recruitment_candidate_confirmation': 'Candidatura Recebida',
             'new_funding_proposal': 'Nova Proposta de Financiamento',
             'new_credit_simulation_lead': 'Nova Lead do Simulador de Crédito',
@@ -61,6 +62,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'funding_cancelled_client': 'Financiamento Terminado',
             'funding_deeded': 'Processo Escriturado',
             'funding_deeded_client': 'Financiamento Escriturado',
+            'funding_deed_scheduled_consultant': 'Escritura Agendada',
             'process_assigned': 'Processo Atribuído',
             'process_note_added': 'Nova Nota no Processo',
             'whatsapp_client_replied': 'Mensagem de WhatsApp',
@@ -134,6 +136,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return `Cliente quer ser contactado - Simulação ${data.simulation_type || ''}`;
             case 'recruitment_form_submitted':
                 return `Nova candidatura recebida${data.nomeCompleto ? ` de ${data.nomeCompleto}` : ''}`;
+            case 'microsite_recruitment_submitted':
+                return `Nova candidatura pelo seu microsite${data.nomeCompleto ? ` de ${data.nomeCompleto}` : ''}`;
             case 'new_funding_proposal':
                 return `Nova proposta de financiamento${data.client_name ? ` para ${data.client_name}` : ''}`;
             case 'new_credit_simulation_lead':
@@ -470,7 +474,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 break;
             }
 
-            case 'recruitment_form_submitted': {
+            case 'recruitment_form_submitted':
+            case 'microsite_recruitment_submitted': {
                 const candidateId = data.candidate_id || notification.data?.related_model_id;
                 if (candidateId) {
                     router.visit(route('academy.candidates.show', { id: candidateId }));

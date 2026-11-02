@@ -18,6 +18,8 @@ class Commission extends Model
         'total_api' => 'float',
         'gross_commission' => 'float',
         'retention_fund' => 'float',
+        // LF-1393 — gravada sem pagamento («recebe comissões» desligado).
+        'payout_off' => 'boolean',
         'net_amount' => 'float',
         'commission_refund_total' => 'float',
         'total_charged' => 'float',

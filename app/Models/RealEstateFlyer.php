@@ -187,12 +187,24 @@ class RealEstateFlyer extends Model
         // perguntar antes se há imóvel (`property_missing` no payload) — é a
         // mesma família de defeitos ao contrário, uma afirmação concreta sobre
         // um estado que não existe.
+        return self::changesBetween($this->source_snapshot ?: [], $house);
+    }
+
+    /**
+     * A comparação em si, para quem guarda a mesma fotografia dos dados (as
+     * publicações para redes sociais, LF-100460): uma função só, como o
+     * snapshotOf().
+     *
+     * @param  array<string, string|null>  $then
+     * @return array<int, array{field: string, label: string, before: ?string, after: ?string}>
+     */
+    public static function changesBetween(array $then, ?House $house): array
+    {
         if (! $house) {
             return [];
         }
 
         $now = self::snapshotOf($house);
-        $then = $this->source_snapshot ?: [];
         $changes = [];
 
         foreach ($now as $key => $value) {
@@ -224,7 +236,9 @@ class RealEstateFlyer extends Model
             'kicker' => $isRent ? 'Arrenda-se' : 'Vende-se',
             'headline' => $house?->title ?: ($house?->property_type ?: 'Imóvel'),
             'price_label' => self::formatPrice($house?->price) ?? 'Sob consulta',
-            'location_label' => trim(implode(', ', array_filter([$house?->location, $house?->city]))) ?: '',
+            // Só a localidade (e o distrito), nunca a rua: `houses.location` é a
+            // «Morada» do proprietário e o flyer é impresso e distribuído.
+            'location_label' => $house?->publicLocality() ?? '',
             'body' => self::bodyFrom($process, $house),
             'cta' => 'Marca a tua visita com a L&F Imovida.',
             'contact_name' => $consultant?->name ?? '',

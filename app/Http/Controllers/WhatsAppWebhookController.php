@@ -473,7 +473,7 @@ class WhatsAppWebhookController extends Controller
      * that fails for good ends on the same advice
      * (WhatsAppMediaService::failedNotice).
      */
-    private static function mediaPlaceholder(?string $type): string
+    public static function mediaPlaceholder(?string $type): string
     {
         $what = WhatsAppMediaService::kindLabel($type);
 

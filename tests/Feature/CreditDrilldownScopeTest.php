@@ -528,6 +528,63 @@ class CreditDrilldownScopeTest extends TestCase
     }
 
     /**
+     * As chaves que um corpo de método PHP lê do `$request`, em qualquer das
+     * formas em que as pode ler (LF-100292): aspas simples OU duplas, os
+     * acessores `input`/`filled`/`query`/`get`/`string`/`integer`/`boolean`/
+     * `float`/`date`/`has`, e o acesso por propriedade (`$request->consultant_id`).
+     *
+     * A regex original só via aspas simples e três acessores: uma chave lida de
+     * outra maneira era invisível ao teste, e uma chave invisível passa sem que
+     * ninguém a acrescente do lado do cliente.
+     *
+     * @return list<string>
+     */
+    private function requestKeysRead(string $body): array
+    {
+        $accessors = 'input|filled|query|get|string|integer|boolean|float|date|has';
+
+        preg_match_all(
+            "/\\\$request->(?:(?:{$accessors})\\((['\"])([^'\"]+)\\1|([a-z_][a-z0-9_]*)\\b(?!\\())/i",
+            $body,
+            $matches,
+            PREG_SET_ORDER
+        );
+
+        return array_values(array_unique(array_map(
+            fn (array $m) => ($m[2] ?? '') !== '' ? $m[2] : $m[3],
+            $matches
+        )));
+    }
+
+    /**
+     * A rede do teste de chaves tem de ver TODAS as formas de leitura; senão a
+     * igualdade de listas abaixo mede só o que está perto da forma antiga.
+     */
+    public function test_the_request_key_extraction_sees_every_way_of_reading_a_key(): void
+    {
+        $body = <<<'PHP'
+            $a = $request->input('single_quoted');
+            $b = $request->filled("double_quoted");
+            $c = $request->query('from_query');
+            $d = $request->get("via_get");
+            $e = $request->string('via_string');
+            $f = $request->boolean("via_boolean");
+            $g = $request->consultant_group;
+            $h = $request->user();
+            $i = $request->route('not_a_query_key_but_a_known_accessor_miss');
+        PHP;
+
+        $keys = $this->requestKeysRead($body);
+        sort($keys);
+
+        $this->assertSame(
+            ['consultant_group', 'double_quoted', 'from_query', 'single_quoted', 'via_boolean', 'via_get', 'via_string'],
+            $keys,
+            'uma leitura nova com aspas duplas, get/string ou por propriedade tem de aparecer'
+        );
+    }
+
+    /**
      * As chaves que estreitam do lado do servidor e as que o cliente transporta
      * e limpa são a MESMA lista.
      *
@@ -571,8 +628,7 @@ class CreditDrilldownScopeTest extends TestCase
             $next = strpos($php, "\n    private function ", $start + 1);
             $body = substr($php, $start, $next === false ? null : $next - $start);
 
-            preg_match_all("/\\\$request->(?:input|filled|query)\\('([^']+)'\\)/", $body, $keys);
-            $read = array_merge($read, $keys[1]);
+            $read = array_merge($read, $this->requestKeysRead($body));
         }
 
         $read = array_values(array_unique($read));
@@ -637,9 +693,20 @@ class CreditDrilldownScopeTest extends TestCase
      */
     public function test_a_malformed_network_marker_is_inert_and_not_a_500(): void
     {
+        // Um consultor E um não-consultor na subárvore (LF-100292): com só o
+        // consultor, honrar o marcador ou ignorá-lo dava 1 nos dois casos e a
+        // metade «inerte» não discriminava nada.
         $this->creditProcess($this->person('Consultor do Coordenador', 'Consultant', $this->nc));
+        $this->creditProcess($this->person('Diretora do Coordenador', 'TeamDirector', $this->nc));
 
         $plain = $this->boardTotal($this->props($this->nc, 'processes'));
+
+        // O fixture tem de poder distinguir: o marcador VÁLIDO estreita.
+        $this->assertSame(2, $plain);
+        $this->assertSame(1, $this->boardTotal($this->props($this->nc, 'processes', [
+            'scope' => 'network',
+            'network_role' => 'Consultant',
+        ])), 'sem isto, «inerte» seria indistinguível de «honrado»');
 
         foreach ([
             ['scope' => 'network', 'network_role' => ['Consultant']],
