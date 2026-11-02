@@ -23,6 +23,14 @@ const SOURCE_LABELS = {
     credit_process: "Processo de crédito",
 };
 
+// Os filtros aplicados que a exportação leva (sem chaves vazias no URL).
+export function exportParams(filters) {
+    const params = {};
+    if (filters?.search) params.search = filters.search;
+    if (filters?.status) params.status = filters.status;
+    return params;
+}
+
 function StatusBadge({ status }) {
     const meta = STATUS_META[status] || {
         label: status,
@@ -37,7 +45,7 @@ function StatusBadge({ status }) {
     );
 }
 
-export default function MarketingConsents({ auth, consents, filters, stats, confirmationEmailEnabled = true }) {
+export default function MarketingConsents({ auth, consents, filters, stats, confirmationEmailEnabled = true, can = {} }) {
     const items = consents.data ?? [];
     const [search, setSearch] = useState(filters?.search ?? "");
     const [status, setStatus] = useState(filters?.status ?? "");
@@ -139,6 +147,12 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                             >
                                 Filtrar
                             </Button>
+                            {/* LF-1141: leva os filtros APLICADOS (os do URL), não o que está escrito e ainda não foi filtrado. */}
+                            {can.export && (
+                                <Button variant="secondary" asChild>
+                                    <a href={route("admin.marketing-consents.export", exportParams(filters))}>Exportar CSV</a>
+                                </Button>
+                            )}
                         </form>
 
                         <div className="bg-white rounded-lg shadow-sm overflow-hidden">

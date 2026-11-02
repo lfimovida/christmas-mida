@@ -1198,6 +1198,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/documentos-imovel/concluir', [\App\Http\Controllers\RealEstateProcessController::class, 'finalizePropertyDocuments'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('finalize-property-documents');
         Route::post('/{id}/documentos-imovel/{documentId}/invalidar', [\App\Http\Controllers\RealEstateProcessController::class, 'invalidatePropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('invalidate-property-document');
         Route::delete('/{id}/documentos-imovel/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deletePropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('delete-property-document');
+        // LF-1482 — documentos dos intervenientes (CC, Ficha BCFT do IMPIC, outro).
+        Route::post('/{id}/documentos-clientes', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadClientDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-client-document');
+        Route::delete('/{id}/documentos-clientes/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteClientDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('delete-client-document');
         Route::post('/{id}/marketing/fotografias', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadHouseImages'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-house-images');
         Route::delete('/{id}/marketing/fotografias/{imageId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteHouseImage'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('imageId')->name('delete-house-image');
         Route::post('/{id}/marketing/texto', [\App\Http\Controllers\RealEstateProcessController::class, 'saveMarketingText'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('save-marketing-text');
@@ -1263,13 +1266,22 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/credito/aprovado', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadCreditApproval'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-credit-approval');
     });
 
-    // Gestão dos Bancos Mutuantes — credit management only (GC / SGC / CEO).
-    Route::group(['prefix' => 'bancos-mutuantes', 'middleware' => ['role:CreditManager|CreditTeamManager|CEO']], function () {
+    // Gestão dos Bancos Mutuantes — credit management (GC / SGC / CEO) and the
+    // Administrativo, who maintains the company defaults (LF-1102).
+    Route::group(['prefix' => 'bancos-mutuantes', 'middleware' => ['role:CreditManager|CreditTeamManager|CEO|AdministrativeCoordinator']], function () {
         Route::get('/', [\App\Http\Controllers\BancoMutuanteController::class, 'index'])->name('bancos-mutuantes.index');
-        Route::post('/', [\App\Http\Controllers\BancoMutuanteController::class, 'store'])->name('bancos-mutuantes.store');
-        Route::patch('/{banco}/gestor', [\App\Http\Controllers\BancoMutuanteController::class, 'updateGestor'])->name('bancos-mutuantes.update-gestor');
-        Route::patch('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'update'])->name('bancos-mutuantes.update');
-        Route::delete('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'destroy'])->name('bancos-mutuantes.destroy');
+        // O contacto habitual da própria gestora (camada do meio). Sem id de
+        // utilizador na rota: o dono é sempre quem está autenticada.
+        Route::patch('/{banco}/o-meu-contacto', [\App\Http\Controllers\BancoMutuanteController::class, 'updateMine'])->name('bancos-mutuantes.update-mine');
+        // As predefinições da empresa: a Gestora de Crédito já não as edita
+        // (LF-1102). = BancoMutuanteController::COMPANY_EDITOR_ROLES. A antiga
+        // `PATCH /{banco}/gestor` (sem leitor no ecrã) escrevia aqui a partir de
+        // qualquer gestora e saiu.
+        Route::middleware('role:CEO|AdministrativeCoordinator|CreditManager')->group(function () {
+            Route::post('/', [\App\Http\Controllers\BancoMutuanteController::class, 'store'])->name('bancos-mutuantes.store');
+            Route::patch('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'update'])->name('bancos-mutuantes.update');
+            Route::delete('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'destroy'])->name('bancos-mutuantes.destroy');
+        });
     });
 
     Route::group(['prefix' => 'analise-performance'], function () {
@@ -1499,6 +1511,15 @@ Route::get('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookControlle
 Route::post('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'handle'])
     ->middleware('throttle:whatsapp-webhook-handle');
 
+// LF-100054 — Leads Fase 3: lead ads da Meta (Facebook/Instagram). Público como
+// o do WhatsApp: a Meta assina cada POST (X-Hub-Signature-256, verificado) e o
+// GET é o aperto de mão do verify token. 404 enquanto META_LEADS_ENABLED estiver
+// desligado. CSRF excecionado em bootstrap/app.php.
+Route::get('/webhooks/meta-leads', [\App\Http\Controllers\MetaLeadWebhookController::class, 'verify'])
+    ->middleware('throttle:meta-leads-webhook-verify');
+Route::post('/webhooks/meta-leads', [\App\Http\Controllers\MetaLeadWebhookController::class, 'handle'])
+    ->middleware('throttle:meta-leads-webhook-handle');
+
 Route::middleware('auth')->group(function () {
 
     // Email settings routes (CEO only)
@@ -1517,6 +1538,8 @@ Route::middleware('auth')->group(function () {
     // access gate as email settings.
     Route::group(['prefix' => 'admin/consentimentos-marketing', 'middleware' => [\App\Http\Middleware\EmailSettingsAccess::class]], function () {
         Route::get('/', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'index'])->name('admin.marketing-consents.index');
+        // LF-1141: o CSV do registo (CEO / SuperAdmin; o controlador volta a verificar).
+        Route::get('/exportar', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'export'])->name('admin.marketing-consents.export');
         Route::post('/{id}/retirar', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'withdraw'])->name('admin.marketing-consents.withdraw');
     });
 

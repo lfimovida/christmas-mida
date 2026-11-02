@@ -163,7 +163,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     <Dropdown.Link href={route("profile.edit")}>
                                         Perfil
                                     </Dropdown.Link>
-                                    {user?.is_interno && !restrictedToVisualAssets && (
+                                    {(user?.is_interno || user?.receives_salary) && !restrictedToVisualAssets && (
                                         <Dropdown.Link href={route("payments.my-receipts")}>
                                             Os meus recibos
                                         </Dropdown.Link>
@@ -254,7 +254,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 <Dropdown.Link href={route("profile.edit")}>
                                     Perfil
                                 </Dropdown.Link>
-                                {user?.is_interno && !restrictedToVisualAssets && (
+                                {(user?.is_interno || user?.receives_salary) && !restrictedToVisualAssets && (
                                     <Dropdown.Link href={route("payments.my-receipts")}>
                                         Os meus recibos
                                     </Dropdown.Link>

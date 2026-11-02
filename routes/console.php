@@ -359,6 +359,15 @@ Schedule::command('proposals:purge-abandoned-uploads')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-100054 — lead ads da Meta: lê na Graph API as leads que o webhook registou
+// e põe-nas no Centro de Leads; apaga as linhas (só ids) tratadas há mais de
+// 90 dias. Com META_LEADS_ENABLED desligado nem chega a correr.
+Schedule::command('meta-leads:process --limit=25')
+    ->everyMinute()
+    ->when(fn () => (bool) config('services.meta_leads.enabled'))
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
 // LF-324 — rascunhos da emissão guardados na conta (proposal_drafts): 30 dias
 // desde a última gravação, depois apagados (decisão do André, 26/10).
 Schedule::command('proposals:purge-expired-drafts')

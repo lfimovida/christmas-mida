@@ -8,6 +8,7 @@ use App\Mail\BankRemindersEscalationMail;
 use App\Mail\ProcessDocumentsToBanksMail;
 use App\Models\BankContact;
 use App\Models\ProposalBankManager;
+use App\Support\BankContactLayers;
 use App\Models\Proposal;
 use App\Models\ProposalBankResponse;
 use App\Support\BankIdentity;
@@ -353,16 +354,20 @@ class SendDailyBankReminders extends Command
         // the holders' name and NIF, and a Message-ID of our own (LF-100095).
         $subject = BankEmailCorrelation::subject($proposal, 'Lembrete — pedido de simulação');
 
+        $layers = BankContactLayers::forProposal($proposal);
+
         $sent = 0;
         foreach ($outstanding as $log) {
-            // This process's own contact for the bank first (LF-100449: the GC's
-            // correction lives in proposal_bank_managers), then the shared
-            // registry; fall back to the address the documents were sent to.
-            $email = ProposalBankManager::where('proposal_id', $proposal->id)
+            // The contact this process resolves for the bank (LF-1102: this
+            // process's own > the assigned GC's default > the company default);
+            // a bank no longer in the registry falls back to the process row by
+            // name, then to the address the documents were sent to.
+            $bank = ($log->bank_id ? BankContact::find($log->bank_id) : null)
+                ?: BankContact::where('bank_name', $log->bank_name)->first();
+            $email = ($bank ? $layers->resolve($bank)['email'] : null)
+                ?: ProposalBankManager::where('proposal_id', $proposal->id)
                     ->whereIn('bank_name', array_unique([$log->bank_name, $log->recipient_name]))
                     ->orderByRaw('bank_name = ? desc', [$log->bank_name])->value('email')
-                ?: ($log->bank_id ? BankContact::whereKey($log->bank_id)->value('email') : null)
-                ?: BankContact::where('bank_name', $log->bank_name)->value('email')
                 ?: $log->recipient_email;
             if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 continue;
