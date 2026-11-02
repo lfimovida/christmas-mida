@@ -154,6 +154,42 @@ class ProcessTimelineTest extends TestCase
         $this->assertNull($response->json('email'));
     }
 
+    /**
+     * LF-100578: o resumo do dia da MIDA vai no contexto do email da timeline
+     * (só para quem vê o email do processo), com o aviso e o «desatualizado».
+     */
+    public function test_the_day_summaries_ride_with_the_email_context_only(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '7002');
+        $made = $this->populate($proposal, $gc);
+        \App\Models\ProcessEmailSummary::create(['proposal_id' => $proposal->id, 'day' => '2026-09-20',
+            'summary' => 'O BPI enviou a simulação.', 'generated_by' => $gc->id,
+            'email_count' => 2, 'last_email_id' => $made['mailOut']->id]);
+        $consultant = $this->staff('Consultant', 'co@lfimovida.pt');
+        $proposal->forceFill(['creator_id' => $consultant->id])->save();
+
+        $response = $this->tl($gc, $proposal)->assertOk();
+        $this->assertSame('O BPI enviou a simulação.', $response->json('email.summaries.2026-09-20.text'));
+        $this->assertFalse($response->json('email.summaries.2026-09-20.stale'));
+        $this->assertTrue($response->json('email.summaries.2026-09-20.requires_review'));
+        $this->assertSame(\App\Http\Controllers\ProcessEmailController::AI_NOTICE, $response->json('email.ai_notice'));
+
+        // Um email novo nesse dia deixa-o desatualizado, como no fio antigo.
+        ProcessEmail::create([
+            'proposal_id' => $proposal->id, 'user_id' => $gc->id, 'direction' => 'in', 'message_id' => 'c@x.test',
+            'message_id_hash' => ProcessEmail::hashMessageId('c@x.test'), 'from_email' => 'gestor@bpi.test',
+            'to' => [['email' => $gc->email, 'name' => null]], 'subject' => 'Mais um', 'body_text' => 'Mais um',
+            'matched_by' => 'token', 'sent_at' => Carbon::parse('2026-09-20 18:00:00'),
+        ]);
+        $this->assertTrue($this->tl($gc, $proposal)->json('email.summaries.2026-09-20.stale'));
+
+        // Sem acesso ao email do processo: nem contexto, nem resumos.
+        $other = $this->tl($consultant, $proposal)->assertOk();
+        $this->assertNull($other->json('email'));
+        $this->assertStringNotContainsString('O BPI enviou a simulação.', $other->getContent());
+    }
+
     public function test_a_gestora_only_gets_the_timeline_of_her_own_processes(): void
     {
         $gc = $this->staff('CreditTeamManager', 'gc@lfimovida.pt');

@@ -1906,6 +1906,10 @@ class ProposalsController extends Controller
             foreach ($proposal->proposalDetails->accountHolders as $holder) {
                 $holderCCs = \App\Models\Document::where('proposal_id', $proposal->id)
                     ->where('account_holder_id', $holder->id)
+                    // LF-1104: os uploads do cliente no pedido do CC (um passaporte
+                    // leva identity_document_type) não são a identificação da
+                    // criação, e podem estar ainda por submeter.
+                    ->whereNull('funding_required_document_id')
                     ->where(function($q) {
                         $q->where('document_type', 'cc')
                           ->orWhere(function($subQ) {
@@ -2751,6 +2755,11 @@ class ProposalsController extends Controller
         }
 
         return Inertia::render('Proposal/ReviewPolicy', [
+            // LF-1140 — the receipts Real Vida still has open on this policy,
+            // each with its Multibanco reference (null = «sem referência MB»).
+            // Behind the same guards as the page itself: whoever may open the
+            // policy sees its receipts; nobody else reaches this line.
+            'mbReceipts' => \App\Support\PolicyMbReceipts::for($policy->id),
             'policy' => $policyPayload,
             'userRole' => $user_role,
             'isCoordinator' => $isCoordinator,

@@ -83,6 +83,13 @@ class MicrositeController extends Controller
             'simulatorUrls' => collect(self::PRODUCT_SIMULATORS)
                 ->map(fn ($routeName) => route($routeName, ['consultor' => $agent->microsite_slug]))
                 ->all(),
+            // LF-1138 — «Junta-te à minha equipa», só no microsite de quem
+            // recruta (User::micrositeRecruits); null para os outros.
+            'recruitment' => $agent->micrositeRecruits()
+                ? RecrutamentoController::pageProps() + [
+                    'success' => session(MicrositeRecruitmentController::SUCCESS_SESSION_KEY),
+                ]
+                : null,
         ]);
     }
 

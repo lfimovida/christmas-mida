@@ -469,6 +469,38 @@ return [
         'allowed_hosts' => ['lfimovida.pt', 'www.lfimovida.pt'],
     ],
 
+    // LF-100054 — Leads Fase 3: lead ads da Meta (Facebook/Instagram).
+    // DESLIGADO de origem e INERTE sem credenciais: com META_LEADS_ENABLED
+    // falso o webhook (/webhooks/meta-leads) responde 404 e o
+    // meta-leads:process não chama a Meta. A app Meta (verificação de negócio,
+    // acesso à página) é da L&F e ainda não existe; os segredos vivem só no
+    // ambiente (Coolify), nunca no repositório.
+    'meta_leads' => [
+        'enabled' => filter_var(EnvDefault::get('META_LEADS_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        // Segredo da app Meta: assina cada POST do webhook (X-Hub-Signature-256).
+        'app_secret' => EnvDefault::get('META_LEADS_APP_SECRET'),
+        // O token que a Meta devolve no aperto de mão do webhook (GET).
+        'verify_token' => EnvDefault::get('META_LEADS_VERIFY_TOKEN'),
+        // Token de página com leads_retrieval, para ler cada lead na Graph API.
+        'page_access_token' => EnvDefault::get('META_LEADS_PAGE_ACCESS_TOKEN'),
+        'api_version' => EnvDefault::get('META_LEADS_API_VERSION', 'v21.0'),
+        'graph_url' => EnvDefault::get('META_LEADS_GRAPH_URL', 'https://graph.facebook.com'),
+        // Lista (vírgulas) das páginas da L&F; vazia = qualquer página da app.
+        'page_ids' => EnvDefault::get('META_LEADS_PAGE_IDS', ''),
+        // Interesse da lead por formulário: «formId:financiamento,formId2:seguro».
+        'form_interests' => EnvDefault::get('META_LEADS_FORM_INTERESTS', ''),
+        'default_interest' => EnvDefault::get('META_LEADS_DEFAULT_INTEREST', 'seguro'),
+        // A `key` da caixa de consentimento de marketing no formulário da Meta
+        // (custom_disclaimer_responses). Sem ela não se regista consentimento:
+        // a pergunta não foi feita.
+        'marketing_consent_key' => EnvDefault::get('META_LEADS_MARKETING_CONSENT_KEY'),
+        // A frase dessa caixa, por formulário (JSON {"formId": "texto"}), tal como
+        // a pessoa a viu na Meta. Sem a frase não se regista consentimento.
+        'consent_texts' => EnvDefault::get('META_LEADS_CONSENT_TEXTS', ''),
+        // Linhas de meta_lead_events (só ids) tratadas há mais do que isto saem.
+        'event_retention_days' => (int) EnvDefault::get('META_LEADS_EVENT_RETENTION_DAYS', 90),
+    ],
+
     // WhatsApp Business Platform — Meta Cloud API (graph.facebook.com).
     // Outbound transactional channel (LF-152 Phase 1). INERT without
     // credentials: the WhatsAppService sends NOTHING unless the credentials are

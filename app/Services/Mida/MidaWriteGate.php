@@ -285,6 +285,21 @@ final class MidaWriteGate
         });
     }
 
+    /**
+     * LF-100582: cancel one pending action of this user's conversation (a
+     * meeting's spoken «não», or its confirmation window passing).
+     */
+    public function supersede(int $actionId, User $user, int $conversationId): void
+    {
+        if (! $this->available()) {
+            return;
+        }
+        $this->underConversationLocks($conversationId, (int) $user->id, [$actionId], fn () => DB::table('mida_write_actions')
+            ->where('id', $actionId)->where('user_id', (int) $user->id)->where('conversation_id', $conversationId)
+            ->whereNull('consumed_at')->whereNull('superseded_at')
+            ->update(['superseded_at' => now(), 'updated_at' => now()]));
+    }
+
     /** The server's own line for previews that a non-confirmation cancelled (beginTurn). */
     public static function cancelledNotice(array $references): ?string
     {

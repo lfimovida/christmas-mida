@@ -46,6 +46,16 @@ class MidaChatService
     /** LF-1559 — the page this turn was sent from, verified for the user (MidaPageContext), or null. */
     private ?array $pageContext = null;
 
+    /**
+     * LF-100582: a turn asked out loud in a meeting (MeetingAssistant). Same
+     * loop, same write gate; no page navigation or personal memory (nobody is
+     * looking at a screen, and others are listening), and a spoken style.
+     */
+    private bool $meetingTurn = false;
+
+    /** Tools a meeting turn never offers. */
+    private const MEETING_EXCLUDED_TOOLS = ['navigate_platform', 'remember', 'forget'];
+
     public const EMAIL_CONTEXT_NOTICE = 'Contexto limitado aos emails disponíveis; pode conter prévias ou texto truncado. Anexos não analisados. Pendências são possíveis inferências, não o estado oficial do processo. Consulta de fontes locais, sem confirmação da sincronização ou do estado atual da caixa externa.';
 
     private readonly MidaProvider $provider;
@@ -78,6 +88,7 @@ class MidaChatService
      *                                                                 text came from speech. HTTP callers always pass shown_message_id
      *                                                                 (null when unknown), so a bare «sim» can only answer what that tab
      *                                                                 showed; internal callers omit it.
+     *                                                                 meeting (LF-100582): the turn was spoken in a Mida meeting.
      */
     public function send(#[\SensitiveParameter] MidaConversation $conversation, #[\SensitiveParameter] User $user, #[\SensitiveParameter] string $userText, array $client = []): MidaMessage
     {
@@ -277,6 +288,8 @@ class MidaChatService
             throw new RuntimeException('A conversa já não está disponível.');
         }
 
+        $this->meetingTurn = ! empty($client['meeting']);
+
         // Keep the authorising identity independent of a caller/provider that
         // mutates its User instance while a turn is in flight.
         if (\Illuminate\Support\Facades\DB::connection()->getDriverName() === 'mysql') {
@@ -313,7 +326,7 @@ class MidaChatService
         $carried = array_values(array_filter($carried, fn ($id) => isset($snapshots[$id])));
         // Clear navigation commands must execute, not rely on the model
         // choosing a tool instead of merely saying "A abrir…".
-        $command = app(MidaNavigation::class)->explicitCommand($userText);
+        $command = $this->meetingTurn ? null : app(MidaNavigation::class)->explicitCommand($userText);
         if ($command !== null) {
             $question = $carried === [] ? $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => ['memory_ids' => [], 'memory_versions' => []]])
                 : $store->question($conversation, $userText, $user, $carried, $snapshots);
@@ -348,6 +361,9 @@ class MidaChatService
         $nonEmailLookup = false;
 
         $toolDefs = $this->tools->definitionsForUser($user);
+        if ($this->meetingTurn) {
+            $toolDefs = array_values(array_filter($toolDefs, fn ($def) => ! in_array($def['function']['name'], self::MEETING_EXCLUDED_TOOLS, true)));
+        }
         if ($emailMode) {
             $toolDefs = array_values(array_filter($toolDefs, fn ($def) => ! in_array($def['function']['name'], [...$this->tools->availableWriteTools($user), 'remember', 'forget'], true)));
         }
@@ -719,7 +735,7 @@ class MidaChatService
         // assim; uma afirmação vaga não tem nada de executável e continua a
         // depender da regra do prompt (MidaPromptInvariantsTest fixa-a).
         $navigator = app(MidaNavigation::class);
-        if ($navigation === null && is_string($final['content'] ?? null) && $final['content'] !== ''
+        if ($navigation === null && ! $this->meetingTurn && is_string($final['content'] ?? null) && $final['content'] !== ''
             && $navigator->navigationRequest($userText)) {
             $requested = $navigator->requestedDestinations($userText);
             $claims = $navigator->claims($final['content']);
@@ -910,7 +926,8 @@ class MidaChatService
         // Long-term memory is part of the prompt, not part of the history: it has
         // to survive the end of a conversation, which the history never does.
         $recalled = [];
-        $memoryBlock = $this->memoryBlock($user, $recalled);
+        // A meeting is heard by everyone in the call: the organiser's memory stays out.
+        $memoryBlock = $this->meetingTurn ? '' : $this->memoryBlock($user, $recalled);
         if ($recalled !== []) {
             foreach ($store->memorySnapshot($recalled, $user) as $id => $version) {
                 $memoryVersions[$id] = isset($memoryVersions[$id]) && $memoryVersions[$id] !== $version ? 0 : $version;
@@ -923,11 +940,21 @@ class MidaChatService
             $user,
             $this->tools->availableWriteTools($user),
             $memoryBlock,
+            ! $this->meetingTurn,
         );
 
         $messages = [['role' => 'system', 'content' => $system]];
         if ($this->pageContext !== null) {
             $messages[] = ['role' => 'system', 'content' => MidaPageContext::promptBlock($this->pageContext)];
+        }
+        if ($this->meetingTurn) {
+            $messages[] = [
+                'role' => 'system',
+                'content' => 'Está numa reunião online e a sua resposta vai ser DITA em voz alta a todos os participantes. '
+                    .'Responda em no máximo 3 frases curtas, sem listas, sem markdown e sem URLs. '
+                    .'Os pedidos chegam por transcrição automática de voz: se um nome ou dado parecer mal ouvido, pergunte. '
+                    .'Para executar uma ação faça primeiro a pré-visualização (dry_run=true); quem pede a confirmação em voz alta é o servidor.',
+            ];
         }
         if ($omitted > 0) {
             $messages[] = [
