@@ -410,8 +410,8 @@ class MidaPlatformActionsTest extends TestCase
     /**
      * F4 — os coordenadores regionais abrem em /processos os processos da sua
      * estrutura (ProcessManagementAccess, LF-100326): o open_page leva-os lá.
-     * A Mida não lê esses processos para eles (get_process), por isso a
-     * navegação não traz o número nem liga a conversa.
+     * Desde o LF-100350 (main) a Mida também lê esses processos para eles, por
+     * isso a navegação traz o número e liga a conversa ao processo (RGPD).
      */
     public function test_open_page_follows_the_platform_process_detail_for_regional_coordinators(): void
     {
@@ -430,8 +430,8 @@ class MidaPlatformActionsTest extends TestCase
             $opened = $registry->execute('open_page', ['record_type' => 'process', 'record_id' => $own->id], $regional);
             $this->assertTrue($opened['ok'], $role.': '.$opened['content']);
             $this->assertSame('/processos/por-id/'.$own->id, $opened['navigation']['url']);
-            $this->assertSame('o processo (id '.$own->id.')', $opened['navigation']['label']);
-            $this->assertSame([], MidaToolRegistry::proposalsTouched('open_page', ['record_type' => 'process', 'record_id' => $own->id], $opened));
+            $this->assertSame('o processo «LFS.10.92'.$i.'»', $opened['navigation']['label']);
+            $this->assertSame([$own->id], MidaToolRegistry::proposalsTouched('open_page', ['record_type' => 'process', 'record_id' => $own->id], $opened));
 
             $refused = $registry->execute('open_page', ['record_type' => 'process', 'record_id' => $foreign->id], $regional);
             $this->assertFalse($refused['ok'], $role);
@@ -452,5 +452,74 @@ class MidaPlatformActionsTest extends TestCase
             $this->assertFalse($registry->execute('get_house', ['house_id' => $bad], $agent)['ok'], 'get_house aceitou '.json_encode($bad));
             $this->assertFalse($registry->execute('open_page', ['record_type' => 'house', 'record_id' => $bad], $agent)['ok'], 'open_page aceitou '.json_encode($bad));
         }
+    }
+
+    // ------------------------------------------- re-revisão #794 (Francisco)
+
+    /** Nothing of the conversation that names $reference survives: raw rows, fragments, and what a reload reads. */
+    private function assertNothingLeftNaming(int $conversationId, string $reference, string $question): void
+    {
+        $raw = DB::table('mida_messages')->where('conversation_id', $conversationId)->pluck('content')->implode("\n");
+        $this->assertStringNotContainsString($reference, $raw, 'raw message storage keeps the process reference');
+        $fragments = DB::table('mida_message_fragments')->whereIn('message_id', DB::table('mida_messages')->where('conversation_id', $conversationId)->select('id'))->pluck('content')->implode("\n");
+        $this->assertStringNotContainsString($reference, $fragments, 'a fragment keeps the process reference');
+        $read = \App\Models\MidaMessage::where('conversation_id', $conversationId)->orderBy('id')->get()->map(fn ($m) => (string) $m->content)->implode("\n");
+        $this->assertStringNotContainsString($reference, $read, 'a reload still shows the process reference');
+        $this->assertStringNotContainsString($question, $read, 'a reload still shows the question asked about the process');
+    }
+
+    /**
+     * R1 — the verified process on the page is a dependency of the turn even
+     * when no tool runs: a purely numeric reference is never found by the
+     * withdrawal's text discovery, so only the link can reach it.
+     */
+    public function test_a_page_process_answered_without_tools_is_linked_and_erased_on_withdrawal(): void
+    {
+        $ceo = $this->staff('CEO', 'r1-numeric@synthetic.test');
+        [$process, , $consent] = $this->creditProcess($ceo, '77123456');
+        $provider = (new MidaFakeProvider)->willAnswer('O processo 77123456 está na etapa Simulação banco.');
+        $question = 'Em que etapa está este?';
+
+        $answer = $this->chat($ceo, $provider, $question, ['path' => '/processos/detalhe/77123456', 'record' => ['type' => 'process', 'id' => $process->id]]);
+
+        $this->assertStringContainsString('77123456', $answer->fresh()->content);
+        $messages = DB::table('mida_messages')->where('conversation_id', $answer->conversation_id)->orderBy('id')->pluck('id')->map(fn ($id) => (int) $id)->all();
+        $linked = DB::table('mida_message_proposals')->where('proposal_id', $process->id)->pluck('mida_message_id')->map(fn ($id) => (int) $id)->sort()->values()->all();
+        $this->assertSame($messages, $linked, 'the question and the answer are linked to the page process');
+
+        $result = \App\Services\RgpdConsentWithdrawalService::withdraw($consent, '245678913', \Illuminate\Http\Request::create('/', 'POST'));
+
+        $this->assertSame(\App\Services\RgpdConsentWithdrawalService::RESULT_OK, $result);
+        $this->assertNothingLeftNaming($answer->conversation_id, '77123456', $question);
+    }
+
+    /**
+     * R2 — a withdrawal that lands between the question and the open_page
+     * confirmation (here: while the answer row is being created) leaves no
+     * unlinked answer naming the process.
+     */
+    public function test_a_withdrawal_between_question_and_open_page_answer_persists_nothing_of_the_process(): void
+    {
+        $ceo = $this->staff('CEO', 'r2-race@synthetic.test');
+        [$process, , $consent] = $this->creditProcess($ceo, 'LFS.10.931');
+        $provider = (new MidaFakeProvider)
+            ->willCallTool('open_page', ['record_type' => 'process', 'record_id' => $process->id]);
+        $results = [];
+        \App\Models\MidaMessage::creating(function (\App\Models\MidaMessage $message) use ($consent, &$results): void {
+            if ($message->role === 'assistant' && $results === []) {
+                $results[] = \App\Services\RgpdConsentWithdrawalService::withdraw($consent, '245678913', \Illuminate\Http\Request::create('/', 'POST'));
+            }
+        });
+        $question = 'Abre-me o processo da Joana Martins';
+
+        try {
+            $answer = $this->chat($ceo, $provider, $question, ['path' => '/painel']);
+            $conversationId = (int) $answer->conversation_id;
+        } catch (\RuntimeException) {
+            $conversationId = (int) MidaConversation::where('user_id', $ceo->id)->value('id');
+        }
+
+        $this->assertSame([\App\Services\RgpdConsentWithdrawalService::RESULT_OK], $results, 'the withdrawal ran in the window');
+        $this->assertNothingLeftNaming($conversationId, 'LFS.10.931', $question);
     }
 }

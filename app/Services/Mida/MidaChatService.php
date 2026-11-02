@@ -320,10 +320,28 @@ class MidaChatService
                 $carried = [$lastEmailProcess];
             }
         }
+        // #794 re-review R1 — the verified process on the page enters the prompt
+        // («o processo de crédito «LFS…»»), so it is a dependency of this turn
+        // like a carried process: the question and the answer are linked to it
+        // and bound to its lifecycle version, whether or not a tool runs. Text
+        // discovery is not enough (a purely numeric reference is never searched).
+        // It does not import that process's earlier history into the prompt:
+        // only $historyCarried does, as before.
+        $historyCarried = $carried;
+        $pageProcess = ($this->pageContext['record']['type'] ?? null) === 'process' ? (int) $this->pageContext['record']['id'] : null;
+        if ($pageProcess !== null && ! in_array($pageProcess, $carried, true)) {
+            $carried[] = $pageProcess;
+        }
         $snapshots = $carried === [] ? [] : $store->snapshot($carried, $user);
         // A process this user can no longer read, or one that was withdrawn,
         // is never carried: its earlier messages stay out of the prompt.
         $carried = array_values(array_filter($carried, fn ($id) => isset($snapshots[$id])));
+        $historyCarried = array_values(array_intersect($historyCarried, $carried));
+        if ($pageProcess !== null && ! in_array($pageProcess, $carried, true)) {
+            // Withdrawn or no longer readable between the check and the snapshot: no page record.
+            $this->pageContext['record'] = null;
+            $client['page_record'] = null;
+        }
         // Clear navigation commands must execute, not rely on the model
         // choosing a tool instead of merely saying "A abrir…".
         $command = $this->meetingTurn ? null : app(MidaNavigation::class)->explicitCommand($userText);
@@ -354,7 +372,7 @@ class MidaChatService
 
         $memoryVersions = [];
         $toolEvidence = [];
-        $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions, $carried, $emailMode, $toolEvidence);
+        $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions, $historyCarried, $emailMode, $toolEvidence);
         $sources = [];
         $memoryNotices = [];
         $emailFailed = false;
@@ -484,12 +502,12 @@ class MidaChatService
                 }
                 $nonEmailLookup = $nonEmailLookup || $tc['name'] !== 'get_process_email_context';
                 $memoryContextChanged = false;
-                $runTool = function () use ($tc, $args, $user, $conversation, $userText, $carried, &$messages, &$memoryVersions, &$memoryContextChanged, &$toolEvidence) {
+                $runTool = function () use ($tc, $args, $user, $conversation, $userText, $historyCarried, &$messages, &$memoryVersions, &$memoryContextChanged, &$toolEvidence) {
                     $result = $this->tools->executeForChat($tc['name'], is_array($args) ? $args : [], $user);
                     $result = MidaProvenance::constrainResult($tc['name'], $result);
                     if ($result['ok'] && in_array($tc['name'], ['remember', 'forget'], true)) {
                         // The old prompt is no longer a valid source after our own mutation.
-                        $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions, $carried, false, $toolEvidence);
+                        $messages = $this->promptMessages($conversation, $user, $userText, $memoryVersions, $historyCarried, false, $toolEvidence);
                         $memoryContextChanged = true;
                     }
 
@@ -595,7 +613,14 @@ class MidaChatService
                             }
                             $bufferedDeltas = [];
                         }
-                        $emit('delta', ['text' => $final['content']]);
+                        // #794 re-review R2 — a confirmation that names a process is
+                        // emitted under that process's lifecycle fence, like any delta.
+                        $navVersions = [];
+                        foreach (array_unique(array_merge($carried, array_keys($processIds))) as $id) {
+                            $navVersions[$id] = $snapshots[$id] ?? 0;
+                        }
+                        $navText = $final['content'];
+                        $store->emitValidated($conversation, $user, $navVersions, $memoryVersions, fn () => $emit('delta', ['text' => $navText]));
                         $navigationWasEmitted = true;
                     }
                     // One navigation per turn; no extra model round-trip or subsequent action.
@@ -620,7 +645,7 @@ class MidaChatService
             }
             // Counts and list rows already have server-owned presentation.
             // They require no per-process model generation or discarded final.
-            if ($sources !== [] && $carried === [] && collect($sources)->every(fn ($source) => $source['deterministic'] ?? false)) {
+            if ($sources !== [] && $historyCarried === [] && collect($sources)->every(fn ($source) => $source['deterministic'] ?? false)) {
                 $final = ['content' => ''];
                 break;
             }
@@ -792,24 +817,27 @@ class MidaChatService
         if ($memoryVersions !== [] && $dependencies === []) {
             $assistant = $store->legacyTurn($conversation, $user, $userText, $content, $totalTokens, $memoryVersions, $toolEvidence,
                 ['untrusted_content' => $toolMetadata['untrusted_content']]);
+        } elseif ($dependencies !== []) {
+            // Only server-owned navigation confirmations reach this path with process
+            // dependencies, and they name the process («A abrir o processo «LFS…»»).
+            // #794 re-review R2 — never a plain row with links copied from the
+            // question afterwards (a withdrawal in between purges the question and
+            // its links, and the answer stayed unlinked). The answer is written as a
+            // fragment bound to the snapshot versions, through the store's process
+            // locks and withdrawal epoch: if the process was withdrawn meanwhile,
+            // nothing of it is persisted. Its links come from its own sources.
+            $question = $store->question($conversation, $userText, $user, $dependencies, $snapshots, $memoryVersions, toolEvidence: $toolEvidence);
+            $assistant = $conversation->messages()->create([
+                'role' => 'assistant', 'content' => null, 'content_format' => 'fragments', 'tokens_used' => $totalTokens, 'tool_calls' => $toolMetadata,
+            ]);
+            $store->write($assistant, [['proposal_ids' => $dependencies, 'memory_versions' => $memoryVersions, 'tool_evidence' => $toolEvidence, 'content' => $content]], $user, $snapshots);
+            $assistant = $assistant->fresh();
         } else {
-            $question = $dependencies === []
-                ? $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []]])
-                : $store->question($conversation, $userText, $user, $dependencies, $snapshots, $memoryVersions, toolEvidence: $toolEvidence);
+            $question = $conversation->messages()->create(['role' => 'user', 'content' => $userText, 'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []]]);
             $assistant = $conversation->messages()->create([
                 'role' => 'assistant', 'content' => $content, 'tokens_used' => $totalTokens,
                 'tool_calls' => $toolMetadata + ['memory_ids' => [], 'memory_versions' => []],
             ]);
-        }
-
-        // Only server-owned navigation confirmations reach this path with process dependencies.
-        // LF-1559 (revisão #794) — that confirmation names the process («A abrir o
-        // processo «LFS…»»): it is linked to the same processes as its question,
-        // so an RGPD erasure or withdrawal of the process reaches it too.
-        if ($navigation !== null && $dependencies !== [] && isset($question)) {
-            foreach (\Illuminate\Support\Facades\DB::table('mida_message_proposals')->where('mida_message_id', $question->id)->pluck('proposal_id') as $linkedId) {
-                \Illuminate\Support\Facades\DB::table('mida_message_proposals')->insertOrIgnore(['mida_message_id' => $assistant->id, 'proposal_id' => (int) $linkedId]);
-            }
         }
 
         $this->maybeAutoTitle($conversation, $dependencies === [] && $memoryVersions === [] ? $userText : 'Consulta de processos');
