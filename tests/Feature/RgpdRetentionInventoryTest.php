@@ -624,6 +624,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'mida_visual_releases' => self::MIDA_VISUAL,
         'mida_visual_activation_events' => self::MIDA_VISUAL,
         'academy_module_evaluations' => self::ACADEMIA,
+        // LF-100445 — guiões dos vídeos de formação pedidos à Mida (conteúdo
+        // da formação; quem pediu é um id de colaborador, não um titular).
+        'academy_video_generations' => self::ACADEMIA,
         'academy_modules' => self::ACADEMIA,
         'academy_quiz_attempt_answers' => self::ACADEMIA,
         'academy_quiz_draft_question_options' => self::ACADEMIA,

@@ -396,6 +396,16 @@ Schedule::command('mida-meetings:purge')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-100445 — vídeos de formação gerados pela Mida: volta a entregar ao worker
+// os pedidos em espera e fecha os perdidos. Sem worker configurado só fecha.
+// NOTE (prod): como o academy:auto-send-tests, onde o schedule:run não dispara
+// esta entrada tem de ser espelhada num cron direto do artisan.
+Schedule::command('academy:video-generations-sync')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground();
+
 // Reuniões da Mida (LF-100512): o worker responde 202 enquanto a Recall cria o
 // bot (até ~5 min) — a plataforma volta a pedir com o mesmo uuid a cada minuto;
 // e, terminadas, copia gravação/transcrição e liberta o worker (a cada 15 min,

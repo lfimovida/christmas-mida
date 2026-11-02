@@ -395,6 +395,13 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(600)->by('mida-meet-ip:'.$request->ip()),
         ]);
 
+        // LF-100445 — o worker dos vídeos de formação devolve um resultado por
+        // vídeo (poucos por minuto). Mesmo desenho do de cima: por token e por IP.
+        RateLimiter::for('academy-video-callback', fn (Request $request) => [
+            Limit::perMinute(60)->by('academy-video-token:'.hash('sha256', (string) $request->bearerToken())),
+            Limit::perMinute(300)->by('academy-video-ip:'.$request->ip()),
+        ]);
+
         // M-5 — o simulador interno também cota o seguro (SOAP de 12 s por
         // cenário). Aqui há utilizador autenticado, portanto o balde é mesmo
         // por pessoa.
