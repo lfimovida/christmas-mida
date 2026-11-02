@@ -122,18 +122,24 @@ class ProcessEmailController extends Controller
             ]);
         }
 
-        // Set when the guard did not try this password AND the server itself
-        // refused this account's last tests: when the next test is allowed.
+        // Set when the guard did not try this password BECAUSE the server
+        // itself refused enough of this account's tests to fill its cap: when
+        // the next test is allowed. Null in every other case (the pool or the
+        // host filled by others, or IMAP accepted this password just now).
         $refusedUntil = null;
         try {
             // LF-100521: a password not stored yet counts under a version of
             // its own: the old password's refusal never blocks the new one.
             \App\Support\MailLoginGuard::withNewCredentials($email, function () use ($connector, $smtp, $email, $data, &$refusedUntil): void {
+                $imapAccepted = false;
                 try {
                     $connector->open($email, $data['password'])->logout();
+                    $imapAccepted = true;
                     $smtp->verify($email, $data['password']);
                 } catch (MailboxException $e) {
-                    if ($e->kind === MailboxException::THROTTLED) {
+                    // Review of #847: with IMAP accepting this very password,
+                    // an SMTP throttle is never «the server refused it».
+                    if ($e->kind === MailboxException::THROTTLED && ! $imapAccepted) {
                         // Read here: the link version only exists inside withNewCredentials().
                         $refusedUntil = self::refusedTestsUntil($email);
                     }
@@ -147,11 +153,11 @@ class ProcessEmailController extends Controller
             throw ValidationException::withMessages([
                 'password' => match (true) {
                     $e->isAuth() => 'O servidor de email recusou a palavra-passe de ' . $email . '.',
-                    // 02/11: her own wrong passwords filled her account's cap. Say
+                    // 02/11: her own refused tests filled her account's cap. Say
                     // first that the SERVER refused them (she used to read only the
                     // throttle text and think the server was blocking her), then when.
-                    $e->kind === MailboxException::THROTTLED && $refusedUntil instanceof \Carbon\CarbonInterface => 'O servidor de email recusou a palavra-passe. Por segurança, a próxima tentativa só é possível às '
-                        . $refusedUntil->copy()->timezone(config('app.timezone') ?: 'Europe/Lisbon')->format('H:i') . '.',
+                    $e->kind === MailboxException::THROTTLED && $refusedUntil instanceof \Carbon\CarbonInterface => 'As últimas tentativas foram recusadas pelo servidor de email. Por segurança, a próxima tentativa só é possível às '
+                        . self::attemptTimeLabel($refusedUntil) . '.',
                     // LF-100521: the guard did not even try (the managers' limit, or the host's).
                     $e->kind === MailboxException::THROTTLED => 'A palavra-passe não foi testada: ' . preg_replace('/^SMTP: /', '', $e->getMessage()),
                     default => 'Não foi possível ligar ao servidor de email (' . config('process_email.imap.host') . '). Tenta de novo dentro de instantes.',
@@ -631,16 +637,17 @@ class ProcessEmailController extends Controller
     }
 
     /**
-     * «Ligar caixa» was not tried: when the server itself refused this
-     * account's tests in the window (IMAP or SMTP host, current version),
-     * the time the next test is allowed; null when nothing of hers was
-     * refused (the pool or the host is full because of others).
+     * «Ligar caixa» was not tried: when the server itself refused enough of
+     * this account's tests to fill its own cap (maxPerAccount(), IMAP or SMTP
+     * host, current version), the time the next test is allowed; null
+     * otherwise (one typo and a pool or host filled by others is not «her
+     * password was refused»: this one was never sent).
      */
     private static function refusedTestsUntil(string $email): ?\Carbon\CarbonInterface
     {
         $until = null;
         foreach (array_unique([(string) config('process_email.imap.host'), (string) config('process_email.smtp.host')]) as $host) {
-            if (\App\Support\MailLoginGuard::refusalsWithin($host, $email) === 0) {
+            if (\App\Support\MailLoginGuard::refusalsWithin($host, $email) < \App\Support\MailLoginGuard::maxPerAccount()) {
                 continue;
             }
             $at = \App\Support\MailLoginGuard::nextAttemptAt($host, $email, \App\Support\MailLoginGuard::POOL_MAILBOXES);
@@ -650,6 +657,15 @@ class ProcessEmailController extends Controller
         }
 
         return $until;
+    }
+
+    /** «HH:MM» today, «d/m HH:MM» on another day (Lisbon unless APP_TIMEZONE says otherwise). */
+    private static function attemptTimeLabel(\Carbon\CarbonInterface $at): string
+    {
+        $tz = config('app.timezone') ?: 'Europe/Lisbon';
+        $local = $at->copy()->timezone($tz);
+
+        return $local->isSameDay(now()->timezone($tz)) ? $local->format('H:i') : $local->format('d/m H:i');
     }
 
     private static function errorLabel(string $code): string

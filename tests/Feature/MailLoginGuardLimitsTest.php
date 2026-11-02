@@ -128,6 +128,10 @@ class MailLoginGuardLimitsTest extends TestCase
             'mailboxes' => ['max_failures_mailboxes', '2', 2],
             'window' => ['window_seconds', '900', 900],
             'a cap of 0 is 1, never "block everything"' => ['max_failures_mailboxes', '0', 1],
+            'per account is at most 20' => ['max_failures_per_account', '1000', MailLoginGuard::CEILING_PER_ACCOUNT],
+            'the platform pool is at most 50' => ['max_failures_platform', '1000', MailLoginGuard::CEILING_PER_POOL],
+            'the mailboxes pool is at most 50' => ['max_failures_mailboxes', '99999', MailLoginGuard::CEILING_PER_POOL],
+            'the window is at most a day' => ['window_seconds', '31536000', MailLoginGuard::CEILING_WINDOW_SECONDS],
             'a window below the in-flight time is raised' => ['window_seconds', '30', 300],
         ];
     }
@@ -220,10 +224,12 @@ class MailLoginGuardLimitsTest extends TestCase
         $this->assertSame(UserMailbox::STATUS_ACTIVE, UserMailbox::where('user_id', $gc->id)->sole()->status);
     }
 
-    /** Her own refusals filled her cap: the form says the SERVER refused the password first, then when. */
+    private const REFUSED = 'As últimas tentativas foram recusadas pelo servidor de email. Por segurança, a próxima tentativa só é possível às ';
+
+    /** Her own refusals filled her account's cap: the form says the SERVER refused them first, then when. */
     public function test_when_her_refusals_fill_the_cap_the_form_says_the_server_refused_first(): void
     {
-        $this->freezeTime();
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-02 10:00:00', 'Europe/Lisbon'));
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         $this->imap->account($gc->email, 'certa');
 
@@ -233,11 +239,30 @@ class MailLoginGuardLimitsTest extends TestCase
         }
         $this->assertSame(MailLoginGuard::maxPerAccount(), $this->imap->opens);
 
-        $until = now()->addSeconds(MailLoginGuard::windowSeconds())->timezone('Europe/Lisbon')->format('H:i');
+        $until = now()->addSeconds(MailLoginGuard::windowSeconds())->timezone('Europe/Lisbon');
+        $this->assertTrue($until->isSameDay(now()->timezone('Europe/Lisbon')), 'fixture: the next attempt is today');
         $this->travel(61)->seconds(); // past the route's own limit (throttle:process-email-connect, 5 a minute)
         $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'certa'])
-            ->assertSessionHasErrors(['password' => 'O servidor de email recusou a palavra-passe. Por segurança, a próxima tentativa só é possível às ' . $until . '.']);
+            ->assertSessionHasErrors(['password' => self::REFUSED . $until->format('H:i') . '.']);
         $this->assertSame(MailLoginGuard::maxPerAccount(), $this->imap->opens, 'not tried');
+    }
+
+    /** Review of #847, LOW-3: a next attempt on another day carries the date. */
+    public function test_a_next_attempt_on_another_day_shows_the_date(): void
+    {
+        config(['mail_login_guard.window_seconds' => MailLoginGuard::CEILING_WINDOW_SECONDS]);
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-02 22:30:00', 'Europe/Lisbon'));
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->imap->account($gc->email, 'certa');
+        for ($i = 0; $i < MailLoginGuard::maxPerAccount(); $i++) {
+            $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'errada']);
+        }
+        $until = now()->addSeconds(MailLoginGuard::windowSeconds())->timezone('Europe/Lisbon');
+
+        $this->travel(61)->seconds();
+        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'certa'])
+            ->assertSessionHasErrors(['password' => self::REFUSED . $until->format('d/m H:i') . '.']);
+        $this->assertSame('03/11 22:30', $until->format('d/m H:i'));
     }
 
     /** Nothing of hers was refused (the other managers filled the pool): no claim that the server refused HER. */
@@ -251,7 +276,71 @@ class MailLoginGuardLimitsTest extends TestCase
         $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'certa'])->assertSessionHasErrors('password');
         $message = (string) session('errors')->first('password');
         $this->assertStringStartsWith('A palavra-passe não foi testada: ' . MailLoginGuard::REASON, $message);
-        $this->assertStringNotContainsString('recusou', $message);
+        $this->assertStringNotContainsString('recusad', $message);
         $this->assertSame(0, $this->imap->opens);
+    }
+
+    /** Review of #847, MED-1: one typo, then the others fill the pool: her right password was never sent. */
+    public function test_one_typo_then_a_pool_filled_by_others_keeps_the_old_text(): void
+    {
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->imap->account($gc->email, 'certa');
+        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'errada'])
+            ->assertSessionHasErrors(['password' => 'O servidor de email recusou a palavra-passe de gc.teste@lfimovida.pt.']);
+        for ($i = 1; $i < MailLoginGuard::maxPerPool(MailLoginGuard::POOL_MAILBOXES); $i++) {
+            MailLoginGuard::recordFailure(self::HOST, 'imap', [], "outra{$i}@example.invalid");
+        }
+        $this->assertLessThan(MailLoginGuard::maxPerAccount(), 1, 'fixture: one typo does not fill her own cap');
+
+        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'certa'])->assertSessionHasErrors('password');
+        $message = (string) session('errors')->first('password');
+        $this->assertStringStartsWith('A palavra-passe não foi testada: ' . MailLoginGuard::REASON, $message);
+        $this->assertStringNotContainsString('recusad', $message);
+        $this->assertSame(1, $this->imap->opens, 'the right password was not sent');
+    }
+
+    /**
+     * Review of #847, MED-1: IMAP accepts the password, the SMTP check is
+     * throttled. Even with her account full on the SMTP host (its own host
+     * here), the password she just typed was accepted: not the refusal text.
+     */
+    public function test_imap_accepted_and_smtp_throttled_is_not_the_refusal_text(): void
+    {
+        $smtpHost = 'smtp.example.invalid';
+        config(['process_email.smtp.host' => $smtpHost]);
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->imap->account($gc->email, 'certa');
+        MailLoginGuard::withNewCredentials($gc->email, function () use ($smtpHost, $gc): void {
+            for ($i = 0; $i < MailLoginGuard::maxPerAccount(); $i++) {
+                MailLoginGuard::recordFailure($smtpHost, 'smtp:mailbox', [], $gc->email);
+            }
+        });
+        $this->app->instance(SmtpMailerFactory::class, new class extends FakeSmtpMailerFactory {
+            public function verify(string $email, string $password): void
+            {
+                throw new \App\Services\ProcessEmail\MailboxException(\App\Services\ProcessEmail\MailboxException::THROTTLED, 'SMTP: ' . MailLoginGuard::REASON);
+            }
+        });
+
+        $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'certa'])->assertSessionHasErrors('password');
+        $message = (string) session('errors')->first('password');
+        $this->assertSame(1, $this->imap->opens, 'IMAP accepted it');
+        $this->assertSame('A palavra-passe não foi testada: ' . MailLoginGuard::REASON, $message);
+    }
+
+    /** Review of #847, LOW-2: the accessors clamp a runtime config too, not only the env. */
+    public function test_the_guard_clamps_a_config_above_the_ceilings(): void
+    {
+        config([
+            'mail_login_guard.max_failures_per_account' => 10_000,
+            'mail_login_guard.max_failures_platform' => 10_000,
+            'mail_login_guard.max_failures_mailboxes' => 10_000,
+            'mail_login_guard.window_seconds' => 10_000_000,
+        ]);
+        $this->assertSame(20, MailLoginGuard::maxPerAccount());
+        $this->assertSame(50, MailLoginGuard::maxPerPool(MailLoginGuard::POOL_PLATFORM));
+        $this->assertSame(50, MailLoginGuard::maxPerPool(MailLoginGuard::POOL_MAILBOXES));
+        $this->assertSame(100, MailLoginGuard::maxPerHost());
+        $this->assertSame(86400, MailLoginGuard::windowSeconds());
     }
 }

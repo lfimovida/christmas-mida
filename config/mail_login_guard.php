@@ -1,6 +1,7 @@
 <?php
 
 use App\Support\EnvDefault;
+use App\Support\MailLoginGuard;
 
 /*
 |--------------------------------------------------------------------------
@@ -19,7 +20,9 @@ use App\Support\EnvDefault;
 | (o banimento do IP partilhado era ao 5.º falhado numa hora).
 |
 | O total por servidor NÃO se configura: é sempre a soma dos dois pools.
-| Cada valor vale pelo menos 1 (um teto de 0 bloquearia tudo).
+| Cada valor vale pelo menos 1 (um teto de 0 bloquearia tudo) e tem um
+| máximo (20 por conta, 50 por pool, janela de 1 dia: MailLoginGuard::
+| CEILING_*), para que o env não desligue o guarda na prática.
 |
 | `EnvDefault` e não o default do env(): a Coolify passa uma variável não
 | definida como "" (ver EnvDefault).
@@ -29,14 +32,14 @@ use App\Support\EnvDefault;
 return [
     // Por conta (servidor + utilizador; para uma gestora, por versão da
     // palavra-passe guardada). SMTP e IMAP partilham-na.
-    'max_failures_per_account' => max(1, (int) EnvDefault::get('MAIL_LOGIN_MAX_FAILURES_PER_ACCOUNT', 5)),
+    'max_failures_per_account' => min(MailLoginGuard::CEILING_PER_ACCOUNT, max(1, (int) EnvDefault::get('MAIL_LOGIN_MAX_FAILURES_PER_ACCOUNT', 5))),
 
     // Por pool: a plataforma (MAIL_HOST / MAIL_USERNAME) e as caixas das
     // gestoras (todas juntas), para que um lado não gaste o orçamento do outro.
-    'max_failures_platform' => max(1, (int) EnvDefault::get('MAIL_LOGIN_MAX_FAILURES_PLATFORM', 3)),
-    'max_failures_mailboxes' => max(1, (int) EnvDefault::get('MAIL_LOGIN_MAX_FAILURES_MAILBOXES', 10)),
+    'max_failures_platform' => min(MailLoginGuard::CEILING_PER_POOL, max(1, (int) EnvDefault::get('MAIL_LOGIN_MAX_FAILURES_PLATFORM', 3))),
+    'max_failures_mailboxes' => min(MailLoginGuard::CEILING_PER_POOL, max(1, (int) EnvDefault::get('MAIL_LOGIN_MAX_FAILURES_MAILBOXES', 10))),
 
     // A janela deslizante, em segundos (mínimo 300: um login em curso conta
-    // até 120 s, MailLoginGuard::IN_FLIGHT_SECONDS).
-    'window_seconds' => max(300, (int) EnvDefault::get('MAIL_LOGIN_WINDOW_SECONDS', 3600)),
+    // até 120 s, MailLoginGuard::IN_FLIGHT_SECONDS; máximo 1 dia).
+    'window_seconds' => min(MailLoginGuard::CEILING_WINDOW_SECONDS, max(300, (int) EnvDefault::get('MAIL_LOGIN_WINDOW_SECONDS', 3600))),
 ];

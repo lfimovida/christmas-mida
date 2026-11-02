@@ -75,7 +75,8 @@ class MailLoginGuardCredentialVersionTest extends TestCase
      */
     public function test_retyping_a_wrong_password_in_ligar_caixa_costs_one_slot_not_two(): void
     {
-        $this->freezeTime(); // the message carries the HH:MM of the next attempt
+        // The message carries the HH:MM of the next attempt (the date too on another day).
+        $this->travelTo(\Illuminate\Support\Carbon::parse('2026-11-02 10:00:00', 'Europe/Lisbon'));
         $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
         $other = $this->staff('CreditManager', 'gc.outra@lfimovida.pt');
         $this->imap->account($gc->email, 'certa');
@@ -90,7 +91,7 @@ class MailLoginGuardCredentialVersionTest extends TestCase
         // SERVER refused her password first (02/11), then when she may retry.
         $until = now()->addSeconds(MailLoginGuard::windowSeconds())->timezone('Europe/Lisbon')->format('H:i');
         $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'errada'])
-            ->assertSessionHasErrors(['password' => 'O servidor de email recusou a palavra-passe. Por segurança, a próxima tentativa só é possível às ' . $until . '.']);
+            ->assertSessionHasErrors(['password' => 'As últimas tentativas foram recusadas pelo servidor de email. Por segurança, a próxima tentativa só é possível às ' . $until . '.']);
         $this->assertSame(1, $this->imap->opens, 'twice the same wrong password = 1 refusal');
         $this->assertCount(1, MailLoginGuard::failuresWithin(self::HOST, null, 'mailboxes'));
 

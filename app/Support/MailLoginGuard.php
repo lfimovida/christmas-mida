@@ -92,6 +92,13 @@ final class MailLoginGuard
     /** @var list<string> */
     public const POOLS = [self::POOL_PLATFORM, self::POOL_MAILBOXES];
 
+    /** Upper bounds on the configured caps, so no env value switches the guard off in practice. */
+    public const CEILING_PER_ACCOUNT = 20;
+
+    public const CEILING_PER_POOL = 50;
+
+    public const CEILING_WINDOW_SECONDS = 86400;
+
     /** How long (wall clock) a login waits for the logins in flight before giving up. */
     public const WAIT_SECONDS = 10;
 
@@ -136,15 +143,15 @@ final class MailLoginGuard
     /** Failed logins per account (and, for a manager, per version of her credentials) in the window. */
     public static function maxPerAccount(): int
     {
-        return max(1, (int) config('mail_login_guard.max_failures_per_account', 5));
+        return min(self::CEILING_PER_ACCOUNT, max(1, (int) config('mail_login_guard.max_failures_per_account', 5)));
     }
 
     /** Failed logins per pool on one host in the window. */
     public static function maxPerPool(string $pool): int
     {
-        return max(1, (int) ($pool === self::POOL_PLATFORM
+        return min(self::CEILING_PER_POOL, max(1, (int) ($pool === self::POOL_PLATFORM
             ? config('mail_login_guard.max_failures_platform', 3)
-            : config('mail_login_guard.max_failures_mailboxes', 10)));
+            : config('mail_login_guard.max_failures_mailboxes', 10))));
     }
 
     /** What this app can cost the host in the window: always the sum of the pools, never configured. */
@@ -156,7 +163,7 @@ final class MailLoginGuard
     /** The rolling window, in seconds. */
     public static function windowSeconds(): int
     {
-        return max(1, (int) config('mail_login_guard.window_seconds', 3600));
+        return min(self::CEILING_WINDOW_SECONDS, max(1, (int) config('mail_login_guard.window_seconds', 3600)));
     }
 
     /** The pool a login path belongs to: the managers' SMTP and IMAP, or the platform. */
