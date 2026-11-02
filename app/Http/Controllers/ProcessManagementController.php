@@ -295,6 +295,9 @@ class ProcessManagementController extends Controller
         $identity = \App\Support\BankIdentity::forProposal($proposal->id);
         $names = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')->get()
+            // LF-1570: base collection — an empty Eloquent one would merge() the
+            // plain bank names below through getKey() and throw.
+            ->toBase()
             ->map(fn ($l) => $identity->currentName($l->recipient_name, $l->bank_contact_id))
             ->merge(\App\Models\ProposalBankManager::where('proposal_id', $proposal->id)->pluck('bank_name'))
             ->merge(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)->pluck('bank_name')
