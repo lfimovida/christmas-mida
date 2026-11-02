@@ -158,22 +158,13 @@ class RealEstateSocialPost extends Model
     }
 
     /**
-     * A localização que uma publicação pública pode levar: a localidade e o
-     * distrito, nunca `houses.location`. No processo imobiliário esse campo é
-     * a «Morada» (Create.jsx, Detail.jsx): rua e número de porta do
-     * proprietário, que não vão para as redes (LF-100460, revisão do #840).
+     * A localização que uma publicação pública pode levar: a mesma regra do
+     * site e do flyer, House::publicLocality() (só a localidade; nunca a
+     * «Morada» `houses.location`, LF-100460, revisão do #840).
      */
     public static function publicLocality(?House $house): string
     {
-        $parts = [];
-        foreach ([$house?->city, $house?->district] as $part) {
-            $part = trim((string) $part);
-            if ($part !== '' && ! in_array(mb_strtolower($part), array_map('mb_strtolower', $parts), true)) {
-                $parts[] = $part;
-            }
-        }
-
-        return implode(', ', $parts);
+        return $house?->publicLocality() ?? '';
     }
 
     /** @return string[] hashtags a partir dos dados (cidade, tipologia, negócio) */
