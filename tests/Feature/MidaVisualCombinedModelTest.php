@@ -104,6 +104,40 @@ class MidaVisualCombinedModelTest extends TestCase
             .pack('V', strlen($bin))."BIN\0".$bin;
     }
 
+    /** The same GLB with its meshes (and the node's reference to one) removed. */
+    private static function withoutMeshes(string $glb): string
+    {
+        $jsonLength = unpack('V', substr($glb, 12, 4))[1];
+        $json = json_decode(substr($glb, 20, $jsonLength), true);
+        $bin = substr($glb, 20 + $jsonLength);
+        $json['meshes'] = [];
+        unset($json['nodes'][0]['mesh'], $json['animations']);
+        $text = json_encode($json, JSON_THROW_ON_ERROR);
+        $text .= str_repeat(' ', (4 - strlen($text) % 4) % 4);
+
+        return 'glTF'.pack('V2', 2, 20 + strlen($text) + strlen($bin)).pack('V', strlen($text)).'JSON'.$text.$bin;
+    }
+
+    /** A static model (no clips, no skin, no mouth morph), like the artist's first deliveries: accepted with warnings. */
+    public function test_a_static_combined_model_is_accepted_with_its_warnings_shown(): void
+    {
+        $manager = $this->manager();
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Estático', 'model_glb' => $this->upload(self::syntheticGlb([], 'smile')),
+        ])->assertSessionHasNoErrors()->assertRedirect();
+        $release = DB::table('mida_visual_releases')->sole();
+        $expected = [MidaGlb::WARNING_NO_ANIMATIONS, MidaGlb::WARNING_NO_SKIN, MidaGlb::WARNING_NO_MOUTH];
+        $this->assertSame($expected, json_decode($release->bust, true)['warnings']);
+        $this->assertSame($expected, MidaVisualAssets::warnings($release));
+
+        $this->actingAs($manager)->get(route('admin.mida-assets.index'))->assertInertia(fn (Assert $page) => $page
+            ->where('releases.0.warnings', $expected));
+        $this->actingAs($manager)->get(route('admin.mida-assets.preview', $release->id))->assertInertia(fn (Assert $page) => $page
+            ->where('warnings', $expected));
+        $this->actingAs($manager)->post(route('admin.mida-assets.activate', $release->id), ['expected_revision' => 0])->assertSessionHasNoErrors();
+        $this->assertSame($release->id, (int) DB::table('mida_visual_active')->where('id', 1)->value('release_id'));
+    }
+
     private function upload(string $bytes, string $name = 'mida-completa.glb'): UploadedFile
     {
         $path = tempnam(sys_get_temp_dir(), 'mida-glb-');
@@ -127,11 +161,18 @@ class MidaVisualCombinedModelTest extends TestCase
     public function test_the_synthetic_fixture_is_a_valid_combined_model_and_the_contract_holds(): void
     {
         $path = $this->upload(self::syntheticGlb())->getRealPath();
-        MidaGlb::validate($path, 'model');
-        MidaGlb::validate($path, 'full');
-
-        $this->expectException(\InvalidArgumentException::class);
-        MidaGlb::validate($this->upload(self::syntheticGlb(['idle', 'speaking']))->getRealPath(), 'model');
+        // The synthetic model animates a morph, not a skeleton: only the skin is missing.
+        $this->assertSame([MidaGlb::WARNING_NO_SKIN], MidaGlb::validate($path, 'model'));
+        $this->assertSame([MidaGlb::WARNING_NO_SKIN], MidaGlb::validate($path, 'full'));
+        $this->assertSame(
+            ['Faltam as animações stand, talk: nesses estados a Mida usa outra animação.', MidaGlb::WARNING_NO_SKIN],
+            MidaGlb::validate($this->upload(self::syntheticGlb(['idle', 'speaking']))->getRealPath(), 'model'),
+        );
+        $this->assertSame(
+            [MidaGlb::WARNING_NO_ANIMATIONS, MidaGlb::WARNING_NO_SKIN, MidaGlb::WARNING_NO_MOUTH],
+            MidaGlb::validate($this->upload(self::syntheticGlb([], 'smile'))->getRealPath(), 'model'),
+            'a static mesh like the artist\'s first deliveries',
+        );
     }
 
     public function test_a_release_with_one_combined_glb_serves_bust_and_full_from_one_stored_file(): void
@@ -187,11 +228,16 @@ class MidaVisualCombinedModelTest extends TestCase
             'note' => 'Misturado', 'model_glb' => $this->upload(self::syntheticGlb()),
             'full_glb' => new UploadedFile(public_path('mida/avatar/mida-full.glb'), 'mida-full.glb', 'model/gltf-binary', null, true),
         ])->assertSessionHasErrors('model_glb');
+        // Truly broken files are still refused.
         $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
-            'note' => 'Sem animações do corpo', 'model_glb' => $this->upload(self::syntheticGlb(['idle', 'speaking'])),
+            'note' => 'Não é GLB', 'model_glb' => $this->upload('not a GLB at all, just text'),
+        ])->assertSessionHasErrors('model_glb');
+        $truncated = substr(self::syntheticGlb(), 0, -8);
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Cortado', 'model_glb' => $this->upload($truncated),
         ])->assertSessionHasErrors('model_glb');
         $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
-            'note' => 'Sem boca', 'model_glb' => $this->upload(self::syntheticGlb(morph: 'smile')),
+            'note' => 'Sem mesh', 'model_glb' => $this->upload(self::withoutMeshes(self::syntheticGlb())),
         ])->assertSessionHasErrors('model_glb');
         $this->assertSame(0, DB::table('mida_visual_releases')->count());
         $this->assertSame([], Storage::disk('private')->files('mida-visual'));

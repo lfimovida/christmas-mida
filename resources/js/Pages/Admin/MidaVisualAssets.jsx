@@ -115,7 +115,7 @@ export default function MidaVisualAssets({ auth, releases = [], releasesPaginati
                             <option value="single">Um só GLB com a personagem completa</option>
                         </select>
                     </label>
-                    <p className="text-xs text-neutral-700">Cada GLB pode ter até 32 MB. Com um só GLB, o busto enquadra a cabeça do modelo completo; o GLB tem de trazer as animações «stand» e «talk» e um morph target da boca.</p>
+                    <p className="text-xs text-neutral-700">Cada GLB pode ter até 32 MB. Com um só GLB, o busto enquadra a cabeça do modelo completo; para a Mida completa o GLB traz as animações «stand» e «talk», um esqueleto e um morph target da boca. Sem eles o GLB é aceite, com avisos (a Mida fica parada ou sem lip-sync).</p>
                     {data.model_mode === "single" && <div className="grid gap-4 sm:grid-cols-2">
                         <label className="min-w-0 text-sm text-neutral-800">Novo GLB
                             <input type="file" accept=".glb,model/gltf-binary" onChange={(e) => setData("model_glb", e.target.files?.[0] ?? null)} className="mt-1 block w-full min-w-0 text-sm" />
@@ -218,6 +218,10 @@ export default function MidaVisualAssets({ auth, releases = [], releasesPaginati
                         <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-600">Nota</h4>
                         <p className="mt-1 whitespace-pre-wrap break-words text-sm text-neutral-900">{release.note}</p>
                     </div>
+                    {release.warnings?.length > 0 && <div role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                        <p className="font-semibold">Modelo incompleto: a Mida funciona, mas não a 100%</p>
+                        <ul className="mt-1 list-disc pl-5">{release.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+                    </div>}
                     <div className="border-t border-neutral-50 pt-3">
                         <h4 className="text-xs font-semibold uppercase tracking-wide text-neutral-600">Assets</h4>
                         <dl className="mt-2 grid gap-2 sm:grid-cols-2">

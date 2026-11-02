@@ -84,4 +84,15 @@ test('one combined GLB drives both views: body clips everywhere, the bust frames
     const html = plain(renderPage(Manage, { auth, releases: [release], activeReleaseId: null }));
     assert.match(html, /Modelo único · busto e corpo inteiro/);
     assert.match(html, /até 32 MB/);
+    assert.doesNotMatch(html, /Modelo incompleto/, 'no warnings, no box');
+
+    // A static model (02/11): accepted, and the backoffice says what is missing.
+    const warnings = ['Sem animações: a Mida fica parada.', 'Sem morph de boca: sem lip-sync.'];
+    const listed = plain(renderPage(Manage, { auth, releases: [{ ...release, warnings }], activeReleaseId: null }));
+    assert.match(listed, /Modelo incompleto: a Mida funciona, mas não a 100%/);
+    assert.match(listed, /Sem animações: a Mida fica parada\./);
+    assert.match(listed, /Sem morph de boca: sem lip-sync\./);
+    const Preview = await loadPage('Admin/MidaVisualAssetPreview.jsx');
+    const preview = plain(renderPage(Preview, { auth, release, warnings, assetUrls: { bust: '/b.glb', full: '/f.glb', combined: true, environment: null, scene: release.scene } }));
+    assert.match(preview, /Sem animações: a Mida fica parada\./);
 });

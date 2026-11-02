@@ -61,6 +61,29 @@ class MidaVisualAssets
             && ($bust['path'] ?? null) === ($full['path'] ?? false);
     }
 
+    /**
+     * What the release's model lacks for the full Mida (MidaGlb::validate's
+     * warnings, saved on each asset at upload): one list for a combined
+     * model, prefixed by slot for a two-file release. Releases made before
+     * 02/11 carry none (they passed the strict contract).
+     *
+     * @return list<string>
+     */
+    public static function warnings(object $release): array
+    {
+        if (self::combined($release)) {
+            return array_values(self::asset($release, 'bust')['warnings'] ?? []);
+        }
+        $warnings = [];
+        foreach (['bust' => 'Busto', 'full' => 'Corpo inteiro'] as $slot => $label) {
+            foreach (self::asset($release, $slot)['warnings'] ?? [] as $warning) {
+                $warnings[] = "{$label}: {$warning}";
+            }
+        }
+
+        return $warnings;
+    }
+
     public static function environment(object $release): ?array
     {
         return $release->environment ? json_decode($release->environment, true, flags: JSON_THROW_ON_ERROR) : null;

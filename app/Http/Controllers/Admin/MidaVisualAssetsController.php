@@ -49,6 +49,7 @@ class MidaVisualAssetsController extends Controller
                 'bust' => Arr::except(MidaVisualAssets::asset($release, 'bust'), 'path'),
                 'full' => Arr::except(MidaVisualAssets::asset($release, 'full'), 'path'),
                 'combined' => MidaVisualAssets::combined($release),
+                'warnings' => MidaVisualAssets::warnings($release),
                 'environment' => ($environment = MidaVisualAssets::environment($release)) ? Arr::except($environment, 'path') : null,
                 'scene' => MidaVisualAssets::sceneConfig($release),
             ]);
@@ -160,7 +161,8 @@ class MidaVisualAssetsController extends Controller
                     throw ValidationException::withMessages(['model_glb' => 'É necessário um ficheiro .glb.']);
                 }
                 try {
-                    MidaGlb::validate($modelFile->getRealPath(), 'model');
+                    // A static model is accepted; what it lacks travels with the asset.
+                    $warnings = MidaGlb::validate($modelFile->getRealPath(), 'model');
                 } catch (\InvalidArgumentException $e) {
                     throw ValidationException::withMessages(['model_glb' => $e->getMessage()]);
                 }
@@ -170,6 +172,7 @@ class MidaVisualAssetsController extends Controller
                     'size' => $modelFile->getSize(),
                     'hash' => hash_file('sha256', $modelFile->getRealPath()),
                     'combined' => true,
+                    'warnings' => $warnings,
                 ];
             } else {
                 $release = DB::table('mida_visual_releases')->whereNull('deleted_at')->find($modelSource);
@@ -195,7 +198,7 @@ class MidaVisualAssetsController extends Controller
                     throw ValidationException::withMessages(["{$slot}_glb" => 'É necessário um ficheiro .glb.']);
                 }
                 try {
-                    MidaGlb::validate($file->getRealPath(), $slot);
+                    $warnings = MidaGlb::validate($file->getRealPath(), $slot);
                 } catch (\InvalidArgumentException $e) {
                     throw ValidationException::withMessages(["{$slot}_glb" => $e->getMessage()]);
                 }
@@ -204,6 +207,7 @@ class MidaVisualAssetsController extends Controller
                     'mime' => $file->getMimeType(),
                     'size' => $file->getSize(),
                     'hash' => hash_file('sha256', $file->getRealPath()),
+                    'warnings' => $warnings,
                 ];
             } else {
                 $release = DB::table('mida_visual_releases')->whereNull('deleted_at')->find($source);
@@ -347,6 +351,7 @@ class MidaVisualAssetsController extends Controller
             ],
             'assetUrls' => MidaVisualAssets::urls($record, true),
             'activeReleaseId' => DB::table('mida_visual_active')->where('id', 1)->value('release_id'),
+            'warnings' => MidaVisualAssets::warnings($record),
         ]);
     }
 
