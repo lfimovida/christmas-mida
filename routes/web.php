@@ -1508,6 +1508,15 @@ Route::get('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookControlle
 Route::post('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'handle'])
     ->middleware('throttle:whatsapp-webhook-handle');
 
+// LF-100054 — Leads Fase 3: lead ads da Meta (Facebook/Instagram). Público como
+// o do WhatsApp: a Meta assina cada POST (X-Hub-Signature-256, verificado) e o
+// GET é o aperto de mão do verify token. 404 enquanto META_LEADS_ENABLED estiver
+// desligado. CSRF excecionado em bootstrap/app.php.
+Route::get('/webhooks/meta-leads', [\App\Http\Controllers\MetaLeadWebhookController::class, 'verify'])
+    ->middleware('throttle:meta-leads-webhook-verify');
+Route::post('/webhooks/meta-leads', [\App\Http\Controllers\MetaLeadWebhookController::class, 'handle'])
+    ->middleware('throttle:meta-leads-webhook-handle');
+
 Route::middleware('auth')->group(function () {
 
     // Email settings routes (CEO only)

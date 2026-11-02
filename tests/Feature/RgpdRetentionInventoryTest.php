@@ -602,6 +602,10 @@ class RgpdRetentionInventoryTest extends TestCase
         // nenhum endereço em claro. Não há titular de crédito; saem por tempo.
         'mail_guard_state' => self::MAIL_GUARD,
         'mail_guard_locks' => self::MAIL_GUARD,
+        // LF-100054 — caixa de entrada do webhook dos lead ads da Meta: só ids
+        // da Meta (leadgen/página/formulário/anúncio), estado e um código de erro
+        // técnico; os dados da pessoa vão da Graph API diretamente para `leads`.
+        'meta_lead_events' => 'avisos do webhook da Meta (LF-100054): só ids da Meta, estado e código técnico, nunca nome/email/telefone; apagados 90 dias depois de tratados pelo meta-leads:process',
         // LF-324 — rascunhos da emissão na conta de quem os gravou. Ainda não
         // há processo (nem proposal_id): a retirada de consentimento de um
         // processo não os alcança; têm retenção própria (::PROPOSAL_DRAFTS_RETENTION).

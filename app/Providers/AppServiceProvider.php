@@ -422,6 +422,10 @@ class AppServiceProvider extends ServiceProvider
             'process-email-summarize' => 10,
             'whatsapp-webhook-verify' => 30,
             'whatsapp-webhook-handle' => 300,
+            // LF-100054 — webhook dos lead ads da Meta: o mesmo raciocínio do
+            // WhatsApp (a Meta reenvia um 429, nada se perde).
+            'meta-leads-webhook-verify' => 30,
+            'meta-leads-webhook-handle' => 300,
             'tickets-store' => 10,
             'tickets-comment' => 30,
             'academy-video-progress' => 40,
