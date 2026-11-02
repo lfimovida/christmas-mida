@@ -21,6 +21,7 @@ use Tests\TestCase;
  */
 class MailLoginGuardPollerWaitTest extends TestCase
 {
+    use \Tests\Concerns\PinsStrictMailLoginLimits;
     use MakesProcessEmailFixtures;
     use RefreshDatabase;
 

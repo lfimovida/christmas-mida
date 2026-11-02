@@ -35,6 +35,7 @@ use Tests\TestCase;
  */
 class MailLoginBanBrakesTest extends TestCase
 {
+    use \Tests\Concerns\PinsStrictMailLoginLimits;
     use MakesProcessEmailFixtures;
     use RefreshDatabase;
 

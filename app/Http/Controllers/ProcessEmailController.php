@@ -122,12 +122,24 @@ class ProcessEmailController extends Controller
             ]);
         }
 
+        // Set when the guard did not try this password AND the server itself
+        // refused this account's last tests: when the next test is allowed.
+        $refusedUntil = null;
         try {
             // LF-100521: a password not stored yet counts under a version of
             // its own: the old password's refusal never blocks the new one.
-            \App\Support\MailLoginGuard::withNewCredentials($email, function () use ($connector, $smtp, $email, $data): void {
-                $connector->open($email, $data['password'])->logout();
-                $smtp->verify($email, $data['password']);
+            \App\Support\MailLoginGuard::withNewCredentials($email, function () use ($connector, $smtp, $email, $data, &$refusedUntil): void {
+                try {
+                    $connector->open($email, $data['password'])->logout();
+                    $smtp->verify($email, $data['password']);
+                } catch (MailboxException $e) {
+                    if ($e->kind === MailboxException::THROTTLED) {
+                        // Read here: the link version only exists inside withNewCredentials().
+                        $refusedUntil = self::refusedTestsUntil($email);
+                    }
+
+                    throw $e;
+                }
             });
         } catch (MailboxException $e) {
             Log::info('Ligação de caixa de email recusada no teste', ['user_id' => $user->id, 'kind' => $e->kind]);
@@ -135,7 +147,12 @@ class ProcessEmailController extends Controller
             throw ValidationException::withMessages([
                 'password' => match (true) {
                     $e->isAuth() => 'O servidor de email recusou a palavra-passe de ' . $email . '.',
-                    // LF-100521: the guard did not even try (1 refused test an hour, or the managers' limit).
+                    // 02/11: her own wrong passwords filled her account's cap. Say
+                    // first that the SERVER refused them (she used to read only the
+                    // throttle text and think the server was blocking her), then when.
+                    $e->kind === MailboxException::THROTTLED && $refusedUntil instanceof \Carbon\CarbonInterface => 'O servidor de email recusou a palavra-passe. Por segurança, a próxima tentativa só é possível às '
+                        . $refusedUntil->copy()->timezone(config('app.timezone') ?: 'Europe/Lisbon')->format('H:i') . '.',
+                    // LF-100521: the guard did not even try (the managers' limit, or the host's).
                     $e->kind === MailboxException::THROTTLED => 'A palavra-passe não foi testada: ' . preg_replace('/^SMTP: /', '', $e->getMessage()),
                     default => 'Não foi possível ligar ao servidor de email (' . config('process_email.imap.host') . '). Tenta de novo dentro de instantes.',
                 },
@@ -611,6 +628,28 @@ class ProcessEmailController extends Controller
             'last_error'      => $mailbox && $mailbox->last_error_code ? self::errorLabel($mailbox->last_error_code) : null,
             'imap_host'       => config('process_email.imap.host'),
         ];
+    }
+
+    /**
+     * «Ligar caixa» was not tried: when the server itself refused this
+     * account's tests in the window (IMAP or SMTP host, current version),
+     * the time the next test is allowed; null when nothing of hers was
+     * refused (the pool or the host is full because of others).
+     */
+    private static function refusedTestsUntil(string $email): ?\Carbon\CarbonInterface
+    {
+        $until = null;
+        foreach (array_unique([(string) config('process_email.imap.host'), (string) config('process_email.smtp.host')]) as $host) {
+            if (\App\Support\MailLoginGuard::refusalsWithin($host, $email) === 0) {
+                continue;
+            }
+            $at = \App\Support\MailLoginGuard::nextAttemptAt($host, $email, \App\Support\MailLoginGuard::POOL_MAILBOXES);
+            if ($at !== null && ($until === null || $at->greaterThan($until))) {
+                $until = $at;
+            }
+        }
+
+        return $until;
     }
 
     private static function errorLabel(string $code): string

@@ -20,6 +20,7 @@ use Tests\TestCase;
  */
 class MailGuardStoreTest extends TestCase
 {
+    use \Tests\Concerns\PinsStrictMailLoginLimits;
     use RefreshDatabase;
 
     private const HOST = 'mail.example.invalid';

@@ -29,6 +29,7 @@ use Tests\TestCase;
  */
 class MailLoginGuardTest extends TestCase
 {
+    use \Tests\Concerns\PinsStrictMailLoginLimits;
     private const HOST = 'mail.example.invalid';
     private const PLATFORM_ACCOUNT = 'testes@example.invalid';
 

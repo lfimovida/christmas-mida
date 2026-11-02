@@ -32,6 +32,7 @@ use Tests\TestCase;
  */
 class MailLoginGuardPerAccountTest extends TestCase
 {
+    use \Tests\Concerns\PinsStrictMailLoginLimits;
     private const HOST = 'mail.example.invalid';
     private const PLATFORM = 'noreply@example.invalid';
 
@@ -355,7 +356,7 @@ class MailLoginGuardPerAccountTest extends TestCase
         $this->assertFalse(MailLoginGuard::lastDenialWasBusy(), 'full, not busy');
 
         // When the first dead login leaves the hour, one slot opens again.
-        $this->travel(MailLoginGuard::WINDOW_SECONDS - 3 * (MailLoginGuard::IN_FLIGHT_SECONDS + 1) + 5)->seconds();
+        $this->travel(MailLoginGuard::windowSeconds() - 3 * (MailLoginGuard::IN_FLIGHT_SECONDS + 1) + 5)->seconds();
         Sleep::fake();
         $this->assertNotNull(MailLoginGuard::reserve(self::HOST, 'smtp:default', self::PLATFORM));
     }
@@ -380,7 +381,7 @@ class MailLoginGuardPerAccountTest extends TestCase
         }
 
         // One hour after the reservations, but 12 s before the hour of the refusals ends.
-        $this->travel(MailLoginGuard::WINDOW_SECONDS - 12 + 1)->seconds();
+        $this->travel(MailLoginGuard::windowSeconds() - 12 + 1)->seconds();
         foreach ([['smtp:default', self::PLATFORM], ['imap', 'c@example.invalid']] as [$path, $user]) {
             Sleep::fake();
             $this->assertNull(MailLoginGuard::reserve(self::HOST, $path, $user), "{$path}: the server still counts the 3 refusals");
