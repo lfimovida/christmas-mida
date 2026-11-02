@@ -8933,7 +8933,7 @@ class ProcessManagementController extends Controller
         $failureReasons = [];
         foreach ($recipients as $r) {
             // LF-1100: the CC this process set for this bank (none = TO only).
-            $cc = \App\Support\BankProcessCc::for($proposal->id, [$r['bank_name'] ?? null], $r['email'] ?? null);
+            $cc = \App\Support\BankProcessCc::for($proposal->id, [$r['bank_name'] ?? null], $r['email'] ?? null, isset($r['bank_contact_id']) ? (int) $r['bank_contact_id'] : null);
             try {
                 // Minted here, before the send, so it is known whatever the
                 // transport does with it — this is the id a bank's reply quotes
@@ -9506,7 +9506,9 @@ class ProcessManagementController extends Controller
                 // by validate() and forgotten, so a scheduled custom email went out
                 // hours later under the generic subject she had replaced.
                 'subject' => $data['subject'] ?? null,
-                'recipients' => $data['recipients'],
+                // LF-1100: the bank's id travels with its name, so a rename
+                // between scheduling and sending does not lose its CC.
+                'recipients' => $this->withBankContactIds($proposal, $data['recipients']),
                 'document_ids' => $data['document_ids'] ?? [],
                 // Parked on the private disk now so they are still there when the
                 // scheduled hour arrives (LF-356).
@@ -10363,6 +10365,24 @@ class ProcessManagementController extends Controller
 
             return $bc;
         })->values();
+    }
+
+    /**
+     * LF-1100: each scheduled recipient carries its bank's registry id next to
+     * the name, so a rename before the scheduled hour still finds the bank.
+     *
+     * @param  array<int, array<string, mixed>>  $recipients
+     * @return array<int, array<string, mixed>>
+     */
+    private function withBankContactIds(Proposal $proposal, array $recipients): array
+    {
+        $identity = \App\Support\BankIdentity::forProposal($proposal->id);
+
+        return array_map(function ($r) use ($identity) {
+            $r['bank_contact_id'] = $identity->idFor($r['bank_name'] ?? null);
+
+            return $r;
+        }, $recipients);
     }
 
     /**
