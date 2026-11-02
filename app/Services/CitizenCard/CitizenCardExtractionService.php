@@ -74,6 +74,33 @@ class CitizenCardExtractionService
         }
     }
 
+    /**
+     * LF-1556 — the same checks and clean-up as extract(), for the shared
+     * reader (CitizenCardReader) on the emission path: the file must be the
+     * JPEG/PNG/PDF it says it is, images are decoded and re-encoded as PNG
+     * (no EXIF, GPS or appended bytes) and a PDF becomes its 1–2 pages.
+     * Throws on anything else; nothing is written outside the FINE temp
+     * namespace, which is removed before returning.
+     *
+     * @return list<array{0: string, 1: string}> [mime, bytes] per image
+     */
+    public function readableImages(#[\SensitiveParameter] string $bytes, string $mime): array
+    {
+        if ($bytes === '' || strlen($bytes) > 16 * 1024 * 1024) {
+            throw new RuntimeException('O documento não pode ser processado.');
+        }
+        $detected = (new \finfo(FILEINFO_MIME_TYPE))->buffer($bytes);
+        if ($detected !== $mime || ! in_array($mime, ['image/jpeg', 'image/png', 'application/pdf'], true)) {
+            throw new RuntimeException('O documento não pode ser processado.');
+        }
+        $parts = $mime === 'application/pdf' ? $this->pdfImages($bytes) : [$this->image($bytes, $mime)];
+
+        return array_map(
+            fn (array $part) => ['image/png', base64_decode(substr($part['image_url']['url'], strlen('data:image/png;base64,')))],
+            $parts,
+        );
+    }
+
     private function image(#[\SensitiveParameter] string $bytes, string $mime): array
     {
         $size = @getimagesizefromstring($bytes);

@@ -865,7 +865,7 @@ class CCDocumentController extends Controller
     }
 
     /** This session's temp folder under $dir, creating its owner id once. */
-    private static function sessionTempDir(string $dir): string
+    public static function sessionTempDir(string $dir): string
     {
         $owner = session()->get(self::TEMP_OWNER_SESSION_KEY);
         if (!is_string($owner) || !preg_match('/^[A-Za-z0-9]{40}$/', $owner)) {
@@ -1012,21 +1012,7 @@ class CCDocumentController extends Controller
         }
 
         $steps = $proposal['steps'] ?? [];
-
-        // Current slot of every step that hands in a document.
-        $slotByStep = [];
-        $policyholderStep = self::insuranceTitularStep('policyholder', 0, $steps);
-        $policyholderIsCompany = $policyholderStep === 'proposal.policyholder'
-            && ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
-        if ($policyholderStep !== null && !$policyholderIsCompany) {
-            $slotByStep[$policyholderStep] = ['policyholder', 0];
-        }
-        for ($index = 0; $index <= count($steps); $index++) {
-            $step = self::insuranceTitularStep('insured_person', $index, $steps);
-            if ($step !== null && !isset($slotByStep[$step])) {
-                $slotByStep[$step] = ['insured_person', $index];
-            }
-        }
+        $slotByStep = self::insuranceSlotByStep($steps);
 
         $kept = [];
         $discarded = [];
@@ -1071,6 +1057,32 @@ class CCDocumentController extends Controller
         $proposal['cc_documents'] = $kept;
 
         return [$proposal, $discarded];
+    }
+
+    /**
+     * The current CC upload slot ([titular_type, titular_index]) of every
+     * insurance step that hands in an identity document — the numbering of
+     * insuranceTitularStep(). A company policyholder hands in none.
+     *
+     * @return array<string, array{0: string, 1: int}>
+     */
+    public static function insuranceSlotByStep(array $steps): array
+    {
+        $slotByStep = [];
+        $policyholderStep = self::insuranceTitularStep('policyholder', 0, $steps);
+        $policyholderIsCompany = $policyholderStep === 'proposal.policyholder'
+            && ($steps['proposal.policyholder']['entity_type'] ?? null) === 'company';
+        if ($policyholderStep !== null && !$policyholderIsCompany) {
+            $slotByStep[$policyholderStep] = ['policyholder', 0];
+        }
+        for ($index = 0; $index <= count($steps); $index++) {
+            $step = self::insuranceTitularStep('insured_person', $index, $steps);
+            if ($step !== null && !isset($slotByStep[$step])) {
+                $slotByStep[$step] = ['insured_person', $index];
+            }
+        }
+
+        return $slotByStep;
     }
 
     /**

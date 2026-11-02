@@ -604,6 +604,10 @@ return [
         'enabled' => EnvDefault::get('CC_EXTRACTION_ENABLED', false),
         'legal_approved' => EnvDefault::get('CC_EXTRACTION_LEGAL_APPROVED', false),
         'provider_approved' => EnvDefault::get('CC_EXTRACTION_PROVIDER_APPROVED', false),
+        // LF-1556 — o CC como primeiro passo da emissão de propostas (lê mais
+        // campos do que a #691 e antes de haver consentimento RGPD assinado:
+        // o consultor confirma que o titular autorizou). Só com os três acima.
+        'emission_enabled' => EnvDefault::get('CC_EXTRACTION_EMISSION_ENABLED', false),
     ],
 
     // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the
