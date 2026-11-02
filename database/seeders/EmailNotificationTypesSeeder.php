@@ -1154,7 +1154,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'category' => 'system',
                 'is_active' => true,
                 'default_setting' => [
-                    'is_enabled' => true,
+                    'is_enabled' => false, // LF-100597 — nasce desligado (flag do vídeo)
                     'recipient_type' => 'user_related',
                     'recipient_roles' => null,
                     'recipient_emails' => [],

@@ -36,6 +36,9 @@ class AcademyVideoGenerationTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['features.academy_video_generation' => true]); // LF-100597
+        // A migração cria o aviso desligado (LF-100597): estes testes querem-no ligado.
+        \App\Models\EmailNotificationSetting::whereIn('email_notification_type_id', \App\Models\EmailNotificationType::where('key', 'academy_video_ready')->pluck('id'))->update(['is_enabled' => true]);
 
         foreach (['AcademyDirector', 'Coordinator', 'CEO'] as $role) {
             Role::findOrCreate($role, 'web');

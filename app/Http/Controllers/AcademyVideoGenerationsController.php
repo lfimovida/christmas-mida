@@ -6,6 +6,7 @@ use App\Models\AcademyModule;
 use App\Models\AcademyVideoGeneration;
 use App\Services\Academy\VideoGeneration\VideoGenerationService;
 use App\Services\Academy\VideoGeneration\VideoWorkerClient;
+use App\Support\Features;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
@@ -18,6 +19,8 @@ class AcademyVideoGenerationsController extends Controller
 {
     public function store(Request $request, VideoGenerationService $service, $moduleId)
     {
+        abort_unless(Features::academyVideoGeneration(), 404);
+
         $module = AcademyModule::findOrFail($moduleId);
 
         $validated = $request->validate([
@@ -38,6 +41,8 @@ class AcademyVideoGenerationsController extends Controller
     /** Volta a pedir uma versão que falhou (o mesmo guião, a mesma versão). */
     public function retry($moduleId, $generationId)
     {
+        abort_unless(Features::academyVideoGeneration(), 404);
+
         $generation = AcademyVideoGeneration::where('module_id', $moduleId)->findOrFail($generationId);
         if ($generation->status !== AcademyVideoGeneration::FAILED) {
             return back()->with('error', 'Só se pode repetir um vídeo cuja geração falhou.');

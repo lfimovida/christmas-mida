@@ -27,7 +27,9 @@ return new class extends Migration
         EmailNotificationSetting::firstOrCreate(
             ['email_notification_type_id' => $type->id],
             [
-                'is_enabled' => true,
+                // LF-100597 — nasce desligado: liga-se na página de Email Settings
+                // quando ACADEMY_VIDEO_GENERATION_ENABLED for ligado.
+                'is_enabled' => false,
                 'recipient_type' => 'user_related',
                 'recipient_roles' => null,
                 'recipient_emails' => [],
