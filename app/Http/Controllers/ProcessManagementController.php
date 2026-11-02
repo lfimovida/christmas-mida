@@ -10240,11 +10240,17 @@ class ProcessManagementController extends Controller
      */
     private function canChooseNotificationChannel(Proposal $proposal): bool
     {
+        return $this->holdsNotificationChannelRole()
+            && $this->canEditProposal($proposal, 'account_holder');
+    }
+
+    /** O cargo que canChooseNotificationChannel exige, sem o âmbito do processo. */
+    private function holdsNotificationChannelRole(): bool
+    {
         $user = Auth::user();
 
         return $user
-            && $user->hasAnyRole(['CreditTeamManager', 'CreditManager', 'CEO', 'SuperAdmin'])
-            && $this->canEditProposal($proposal, 'account_holder');
+            && $user->hasAnyRole(['CreditTeamManager', 'CreditManager', 'CEO', 'SuperAdmin']);
     }
 
     /**
@@ -10260,7 +10266,11 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
-        if (! $this->canChooseNotificationChannel($proposal)) {
+        // = canChooseNotificationChannel(), escrito por extenso para que a
+        // guarda declarada na rota (authz:canEditProposal) seja chamada aqui
+        // (WriteRouteAuthorizationTest).
+        if (! $this->holdsNotificationChannelRole()
+            || ! $this->canEditProposal($proposal, 'account_holder')) {
             abort(403, 'Não tens permissão para mudar o canal das notificações deste processo.');
         }
 
