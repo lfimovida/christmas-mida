@@ -8,6 +8,7 @@ use App\Models\ProposalRgpdConsent;
 use App\Services\EmailNotificationService;
 use App\Services\WhatsAppService;
 use App\Support\FinancingType;
+use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -77,7 +78,12 @@ class SendCreditProcessReminders extends Command
         $sent = 0;
         foreach ($consents as $consent) {
             try {
-                $day = (int) $consent->sent_at->copy()->startOfDay()->diffInDays(today());
+                // LF-100359: both ends of the count are calendar days in the
+                // client's timezone, never the app's (tests and some hosts run
+                // in UTC, where 00:00-01:00 Lisbon time counts a day too many).
+                $tz  = Proposal::DOCS_WINDOW_TIMEZONE;
+                $day = (int) $consent->sent_at->copy()->setTimezone($tz)->startOfDay()
+                    ->diffInDays(Carbon::now($tz)->startOfDay());
                 if (!in_array($day, self::RGPD_REMINDER_DAYS, true)) {
                     continue;
                 }

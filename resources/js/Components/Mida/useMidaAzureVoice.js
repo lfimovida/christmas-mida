@@ -79,10 +79,22 @@ const loadSdk = () => {
  * coisas coincidirem: vai a FORMA da avaria (fase, razão, estado do elemento) e
  * mais nada. É a mesma regra do MidaErrorReporter no servidor.
  *
+ * ── Uma avaria prolongada tem de parecer uma avaria — LF-100283 ──────────────
+ * A mensagem é a FORMA da falha, por isso duas locuções perdidas pelo mesmo
+ * motivo são o mesmo evento para o `Dedupe` do Sentry (mesma mensagem, mesma
+ * impressão digital, sem stack) e o segundo era DESCARTADO: dez locuções
+ * engolidas por um token morto chegavam ao GlitchTip como um soluço. Cada
+ * locução perdida leva agora o seu número na sessão — na mensagem (o que o
+ * Dedupe compara) e nos extras — e uma impressão digital fixa por fase, para o
+ * GlitchTip as juntar num só problema cuja contagem diz quantas foram. O número
+ * é um inteiro: nada da conversa entra.
+ *
  * @param {"breadcrumb"|"event"} kind  uma locução perdida dá UM evento; a falha
  *   que ainda vai ser repetida fica em migalha, para não encher o GlitchTip com
  *   duas entradas por cada frase de uma resposta em streaming.
  */
+let speechFailureEvents = 0;
+
 export const reportSpeechFailure = (stage, detail = null, kind = "event") => {
     const extras = detail && typeof detail === "object" ? detail : { detail: String(detail ?? "") };
     // eslint-disable-next-line no-console
@@ -97,12 +109,15 @@ export const reportSpeechFailure = (stage, detail = null, kind = "event") => {
             });
             return;
         }
+        speechFailureEvents += 1;
+        const nth = speechFailureEvents;
         Sentry.withScope((scope) => {
             scope.clearBreadcrumbs();
             scope.setLevel("warning");
             scope.setTags({ "mida.kind": "speech", "mida.speech_stage": stage });
-            scope.setExtras(extras);
-            Sentry.captureMessage(`Mida speech failed: ${stage}`);
+            scope.setFingerprint(["mida-speech-failed", stage]);
+            scope.setExtras({ ...extras, speech_failures_in_session: nth });
+            Sentry.captureMessage(`Mida speech failed: ${stage} (#${nth} nesta sessão)`);
         });
     } catch {
         /* um GlitchTip em baixo nunca pode ser mais uma razão para a Mida falhar */

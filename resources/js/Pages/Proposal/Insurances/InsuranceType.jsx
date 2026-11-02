@@ -8,7 +8,7 @@ import CheckboxInput from "@/Components/CheckboxInput";
 import BackButton from "@/Components/BackButton";
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
 import { handleToast } from "@/Components/toast";
-import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
+import { saveDraftFromSession } from "@/Utils/draftStorage";
 
 export default function InsuranceType({
     auth,
@@ -70,18 +70,10 @@ export default function InsuranceType({
                         type="button" 
                         onClick={async (e) => {
                             e.preventDefault();
-                            if (!isLocalStorageAvailable()) {
-                                handleToast({
-                                    message: 'O armazenamento local não está disponível. Não é possível guardar rascunhos.',
-                                    type: 'error',
-                                });
-                                return;
-                            }
-                            
                             try {
                                 await saveDraftFromSession(data, 'proposal.insurance-type');
                                 handleToast({
-                                    message: 'Rascunho guardado localmente com sucesso!',
+                                    message: 'Rascunho guardado na sua conta.',
                                     type: 'success',
                                 });
                             } catch (error) {

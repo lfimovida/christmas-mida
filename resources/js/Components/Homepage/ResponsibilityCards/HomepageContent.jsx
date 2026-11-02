@@ -5,7 +5,7 @@ export default function HomepageContentCard({ ...props }) {
     return (
         <ResponsibilityCard
             Icon={FaEdit}
-            title="Conteúdo da Homepage"
+            title="Conteúdo da página inicial"
             onClick={route("admin.homepage-content.index")}
             {...props}
         />

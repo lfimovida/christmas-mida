@@ -159,6 +159,46 @@ class MidaAccess
         return self::allowsUser($user) || self::godMode($request);
     }
 
+    // ---------------------------------------------------------------- ACADEMY --
+
+    /**
+     * LF-1511 — o formando fala com a Mida durante a formação (módulos e
+     * vídeos), no separador «Mida» da Área do Formando, mesmo que o papel
+     * Trainee não esteja em «Quem vê a Mida».
+     *
+     * É uma porta para UM ecrã, não para a plataforma: o widget flutuante, o
+     * resumo do dia, o avatar e a voz continuam a seguir forUser() e as listas
+     * de capacidades. Abre a quem a plataforma oferece esse ecrã — o papel
+     * Trainee (role:Trainee em routes/academy.php) com ficha de formando (sem
+     * ela o controlador responde «Não é formando») — e o que a Mida lhe mostra
+     * já segue o papel (MidaToolRegistry: sem processos, comissões só se a
+     * plataforma lhas oferece).
+     *
+     * Não ressuscita o que está desligado: MIDA_ENABLED desligado ou uma lista
+     * gravada VAZIA (a Mida desligada para a empresa) fecham-na também aqui.
+     */
+    public const ACADEMY_ROLES = ['Trainee'];
+
+    public static function academyForUser(?User $user): bool
+    {
+        if (! $user || ! self::configured() || self::visibleRoles() === []) {
+            return false;
+        }
+
+        return $user->hasAnyRole(self::ACADEMY_ROLES)
+            && \App\Models\AcademyTrainee::where('user_id', $user->id)->exists();
+    }
+
+    /**
+     * A porta da API da conversa (web-api/mida/conversations*): quem vê a
+     * Mida (forUser) OU o formando na Academia (academyForUser) — o painel do
+     * ecrã da formação fala pela mesma API que o widget.
+     */
+    public static function chatForUser(?User $user, ?Request $request = null): bool
+    {
+        return self::forUser($user, $request) || self::academyForUser($user);
+    }
+
     // ------------------------------------------------------------ CAPABILITIES --
 
     /**
