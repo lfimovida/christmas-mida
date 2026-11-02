@@ -36,6 +36,8 @@ class MarketingConsent extends Model
     public const SOURCE_RECRUITMENT = 'recruitment';
     public const SOURCE_FINANCING = 'financing';
     public const SOURCE_SIMULATOR = 'simulator';
+    /** LF-100054 — the marketing checkbox of a Meta lead ad form (custom_disclaimer_responses). */
+    public const SOURCE_META_LEAD_ADS = 'meta_lead_ads';
 
     /**
      * The optional marketing box on the credit process's RGPD signing page

@@ -515,6 +515,9 @@ class FundingProposalEmissionController extends Controller
                 ]);
             }
 
+            // LF-324 — the draft this session continued is now a proposal.
+            \App\Models\ProposalDraft::forgetSessionDraft(Auth::id(), session()->get('proposal', []));
+
             // Clear session after successful submission
             session()->forget('proposal');
 
@@ -687,7 +690,16 @@ class FundingProposalEmissionController extends Controller
             ];
         }
 
+        // LF-100556 — the upload posts this back; a page left open while the
+        // holder was replaced in another tab is refused instead of misfiling.
+        foreach ($titulars as &$titular) {
+            $titularStep = CCDocumentController::fundingTitularStep($titular['index']);
+            $titular['token'] = CCDocumentController::fundingTitularToken($titularStep, $steps[$titularStep]);
+        }
+        unset($titular);
+
         // LF-100554 — never show as uploaded a file this session did not upload.
+        // LF-100556 — nor one uploaded for a holder the step no longer names.
         [$proposal, $discardedIdentityDocuments] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
         session()->put('proposal', $proposal);
         // LF-100376 (depois da reconciliação acima): só o que a emissão vai

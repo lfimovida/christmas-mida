@@ -310,4 +310,53 @@ class HomepagePopupClientContactTest extends TestCase
         $this->assertSame('Ana Silva', ClientContactResolver::fullerName(null, '  Ana   Silva '));
         $this->assertNull(ClientContactResolver::fullerName(null, '', '   '));
     }
+
+    /** @return array<string, ?string> number => occasion, for the popup on $date */
+    private function birthdayPopupOn(string $date): array
+    {
+        return collect($this->homepageProps($date)['birthdaysToday'])->pluck('occasion', 'number')->all();
+    }
+
+    private function seedBirthday(string $number, string $nif, string $birthDate): void
+    {
+        $proposalId = $this->seedPolicyholder('Cliente ' . $number, $nif, '91' . substr($nif, 0, 7), $birthDate);
+        $this->seedPolicy($number, $nif, 'CLIENTE ' . $number, $proposalId);
+    }
+
+    /** LF-1410 — dia normal: só os de hoje, não os dos próximos dias (a lista é que tem 15 dias). */
+    public function test_the_birthday_popup_on_a_normal_day_only_has_todays_birthdays(): void
+    {
+        $this->seedBirthday('POL-QUARTA', '300000001', '1980-03-11'); // quarta 2026-03-11
+        $this->seedBirthday('POL-QUINTA', '300000002', '1980-03-12'); // amanhã
+        $this->seedBirthday('POL-DEZ-DIAS', '300000003', '1980-03-21');
+
+        $this->assertSame(['POL-QUARTA' => null], $this->birthdayPopupOn('2026-03-11'));
+    }
+
+    /** LF-1410 — à sexta, os de sábado e domingo vêm antecipados; segunda não. */
+    public function test_the_birthday_popup_on_friday_includes_saturday_and_sunday(): void
+    {
+        $this->seedBirthday('POL-SEXTA', '300000011', '1980-03-13');
+        $this->seedBirthday('POL-SABADO', '300000012', '1980-03-14');
+        $this->seedBirthday('POL-DOMINGO', '300000013', '1980-03-15');
+        $this->seedBirthday('POL-SEGUNDA', '300000014', '1980-03-16');
+
+        $popup = $this->birthdayPopupOn('2026-03-13');
+
+        $this->assertSame(
+            ['POL-DOMINGO', 'POL-SABADO', 'POL-SEXTA'],
+            collect($popup)->keys()->sort()->values()->all()
+        );
+        $this->assertNull($popup['POL-SEXTA']);
+        $this->assertSame('sábado', $popup['POL-SABADO']);
+        $this->assertSame('domingo', $popup['POL-DOMINGO']);
+    }
+
+    /** LF-1410 — no próprio sábado o aniversário desse dia continua a aparecer. */
+    public function test_the_birthday_popup_on_the_weekend_day_itself_still_shows_it(): void
+    {
+        $this->seedBirthday('POL-SABADO2', '300000021', '1980-03-14');
+
+        $this->assertSame(['POL-SABADO2' => null], $this->birthdayPopupOn('2026-03-14'));
+    }
 }

@@ -117,6 +117,9 @@ class EmailSettingsController extends Controller
             // LF-100512: a ata da reunião vai a quem enviou a Mida (MidaMeeting).
             // Sem a entrada, editar o tipo no backoffice deixava cair o destinatário.
             'requested_by' => 'Quem enviou a Mida à reunião',
+            // LF-1138: o diretor dono do candidato (AcademyCandidate) — a
+            // candidatura feita no microsite dele.
+            'owner_id' => 'Diretor Dono do Candidato',
             'form_email' => 'Email do Formulário (dinâmico)', // Only shown for recruitment_candidate_confirmation in frontend
         ];
 

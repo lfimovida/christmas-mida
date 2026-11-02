@@ -167,7 +167,7 @@ class HomepageContentController extends Controller
             GeneralSetting::setValue('homepage_news_image', $imagePath);
         }
 
-        return redirect()->back()->with('success', 'Conteúdo da homepage atualizado com sucesso.');
+        return redirect()->back()->with('success', 'Conteúdo da página inicial atualizado com sucesso.');
     }
 
     /**
