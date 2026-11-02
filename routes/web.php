@@ -1263,13 +1263,22 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/credito/aprovado', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadCreditApproval'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-credit-approval');
     });
 
-    // Gestão dos Bancos Mutuantes — credit management only (GC / SGC / CEO).
-    Route::group(['prefix' => 'bancos-mutuantes', 'middleware' => ['role:CreditManager|CreditTeamManager|CEO']], function () {
+    // Gestão dos Bancos Mutuantes — credit management (GC / SGC / CEO) and the
+    // Administrativo, who maintains the company defaults (LF-1102).
+    Route::group(['prefix' => 'bancos-mutuantes', 'middleware' => ['role:CreditManager|CreditTeamManager|CEO|AdministrativeCoordinator']], function () {
         Route::get('/', [\App\Http\Controllers\BancoMutuanteController::class, 'index'])->name('bancos-mutuantes.index');
-        Route::post('/', [\App\Http\Controllers\BancoMutuanteController::class, 'store'])->name('bancos-mutuantes.store');
-        Route::patch('/{banco}/gestor', [\App\Http\Controllers\BancoMutuanteController::class, 'updateGestor'])->name('bancos-mutuantes.update-gestor');
-        Route::patch('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'update'])->name('bancos-mutuantes.update');
-        Route::delete('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'destroy'])->name('bancos-mutuantes.destroy');
+        // O contacto habitual da própria gestora (camada do meio). Sem id de
+        // utilizador na rota: o dono é sempre quem está autenticada.
+        Route::patch('/{banco}/o-meu-contacto', [\App\Http\Controllers\BancoMutuanteController::class, 'updateMine'])->name('bancos-mutuantes.update-mine');
+        // As predefinições da empresa: a Gestora de Crédito já não as edita
+        // (LF-1102). = BancoMutuanteController::COMPANY_EDITOR_ROLES. A antiga
+        // `PATCH /{banco}/gestor` (sem leitor no ecrã) escrevia aqui a partir de
+        // qualquer gestora e saiu.
+        Route::middleware('role:CEO|AdministrativeCoordinator|CreditManager')->group(function () {
+            Route::post('/', [\App\Http\Controllers\BancoMutuanteController::class, 'store'])->name('bancos-mutuantes.store');
+            Route::patch('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'update'])->name('bancos-mutuantes.update');
+            Route::delete('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'destroy'])->name('bancos-mutuantes.destroy');
+        });
     });
 
     Route::group(['prefix' => 'analise-performance'], function () {

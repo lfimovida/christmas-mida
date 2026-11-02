@@ -6648,8 +6648,9 @@ const bankShort = (name) => FINE_BANK_SHORT[bankNorm(name)] || (name || "").toUp
 const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER", "NOVOBANCO"];
 
 // Marca uma célula cujo valor foi definido NESTE processo (override) em vez de
-// vir do cadastro global do banco. Com permissão de edição é um botão que repõe
-// o valor global; sem ela, é só a etiqueta.
+// vir da camada de baixo (padrão da gestora ou predefinição da empresa). Com
+// permissão de edição é um botão que repõe o contacto INTEIRO da camada de baixo
+// (LF-1102: o contacto vale por inteiro); sem ela, é só a etiqueta.
 function GestorOverrideMark({ onReset = null }) {
     const label = "definido neste processo";
     if (!onReset) {
@@ -6659,13 +6660,20 @@ function GestorOverrideMark({ onReset = null }) {
         <button
             type="button"
             onClick={onReset}
-            title="Repor o valor do cadastro global do banco"
+            title="Repor o contacto habitual deste banco (padrão da gestora ou predefinição da empresa)"
             className="mt-1 w-full text-xs text-accent-ink hover:text-accent-ink text-center truncate"
         >
             {label} ✕
         </button>
     );
 }
+
+// LF-1102 — origem do contacto resolvido (BankManagerPrecedence::SOURCE_*).
+const BANK_CONTACT_SOURCE_LABEL = {
+    process: 'definido neste processo',
+    gc: 'padrão da gestora',
+    company: 'predefinição da empresa',
+};
 
 function GestorPill({ value, placeholder, overridden = false }) {
     return (
@@ -6678,11 +6686,11 @@ function GestorPill({ value, placeholder, overridden = false }) {
     );
 }
 
-// Campo editável do Gestor Responsável (Nome / Email / Contacto). Grava um
-// override POR PROCESSO (proposal_bank_managers) ao sair do campo (blur) — não
-// toca no cadastro global do banco. O override MANDA sobre o cadastro global
-// (ver mergeBankManager() no ProcessManagementController); apagar o campo limpa
-// o override e a célula volta ao valor global. Só editável pela gestão de
+// Campo editável do Gestor Responsável (Nome / Email / Contacto). Grava POR
+// PROCESSO (proposal_bank_managers) ao sair do campo (blur) — não toca no padrão
+// da gestora nem nas predefinições da empresa. O contacto do processo manda por
+// inteiro (LF-1102, BankManagerPrecedence); apagar um campo devolve-lhe o valor
+// da camada de baixo e o ✕ repõe o contacto todo. Só editável pela gestão de
 // crédito; caso contrário mostra o valor em leitura.
 function GestorCell({ proposalId, bank, field, placeholder, type = "text", canManage }) {
     const [val, setVal] = useState(bank[field] || "");
@@ -6700,13 +6708,23 @@ function GestorCell({ proposalId, bank, field, placeholder, type = "text", canMa
         router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, [field]: next || null }, {
             preserveScroll: true,
             preserveState: true,
-            onSuccess: () => handleToast({ message: next ? 'Gestor atualizado.' : 'Reposto o valor global.', type: 'success' }),
+            onSuccess: () => handleToast({ message: next ? 'Gestor atualizado.' : 'Reposto o valor habitual.', type: 'success' }),
             onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
             onFinish: () => setSaving(false),
         });
     };
 
-    const reset = () => { setVal(""); persist(""); };
+    // LF-1102: repõe o contacto inteiro deste banco (os três campos).
+    const reset = () => {
+        setSaving(true);
+        router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, reset: true }, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => handleToast({ message: 'Reposto o contacto habitual deste banco.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Não foi possível repor', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+            onFinish: () => setSaving(false),
+        });
+    };
 
     return (
         <div>
@@ -7163,7 +7181,11 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                         <tr>
                             <th className="text-left align-bottom font-bold text-neutral-900 pb-3 pr-4 w-44">Dados do Gestor Responsável</th>
                             {ordered.map((b) => (
-                                <th key={b.id} className="text-center font-bold text-neutral-900 pb-3 px-2 min-w-[110px]">{bankShort(b.bank_name)}</th>
+                                <th key={b.id} className="text-center font-bold text-neutral-900 pb-3 px-2 min-w-[110px]">
+                                    {bankShort(b.bank_name)}
+                                    {/* LF-1102 — de que camada vem o contacto. */}
+                                    <span className="block text-xs font-normal text-neutral-600">{BANK_CONTACT_SOURCE_LABEL[b.source] || ''}</span>
+                                </th>
                             ))}
                         </tr>
                     </thead>
@@ -7187,7 +7209,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                     </tbody>
                 </table>
                 <p className="mt-2 text-xs text-neutral-600">
-                    Preenchido a partir do cadastro global do banco. O que escreveres aqui vale só neste processo.
+                    Preenchido a partir do padrão da gestora do processo ou, sem ele, das predefinições da empresa (Bancos Mutuantes). O que escreveres aqui vale só neste processo.
                 </p>
             </div>
 
