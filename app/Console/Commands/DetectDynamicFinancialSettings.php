@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Services\DynamicSettings\BpstatProvider;
 use App\Services\DynamicSettings\DreProvider;
 use App\Services\DynamicSettings\DynamicSettingService;
+use App\Support\Features;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 
@@ -16,6 +17,11 @@ class DetectDynamicFinancialSettings extends Command
 
     public function handle(BpstatProvider $bpstat, DreProvider $dre, DynamicSettingService $service): int
     {
+        if (! Features::dynamicFinancialSettings()) {
+            $this->info('Variáveis financeiras dinâmicas desligadas (DYNAMIC_FINANCIAL_SETTINGS_ENABLED). Nada a fazer.');
+
+            return self::SUCCESS;
+        }
         $failed = false;
         $processed = 0;
         $created = 0;

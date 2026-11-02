@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\DynamicSettingChangeProposal;
 use App\Services\DynamicSettings\DynamicSettingService;
+use App\Support\Features;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -15,6 +16,7 @@ class DynamicSettingsController extends Controller
 
     public function index(Request $request)
     {
+        abort_unless(Features::dynamicFinancialSettings(), 404);
         abort_unless($this->service->canView(Auth::user()), 403);
 
         $proposals = DynamicSettingChangeProposal::with(['observation', 'decider'])
@@ -60,6 +62,7 @@ class DynamicSettingsController extends Controller
 
     public function decide(Request $request, int $proposal)
     {
+        abort_unless(Features::dynamicFinancialSettings(), 404);
         abort_unless($this->service->canDecide(Auth::user()), 403);
         $data = $request->validate([
             'action' => ['required', 'in:approve,reject,review'],

@@ -29,7 +29,7 @@ const bitrateWarning = (bytes, seconds) => {
         + 'Recomenda-se exportar em H.264 (MP4) a 1080p com 3–4 Mbit/s antes de carregar.';
 };
 
-export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge = false, videoGenerations = [], videoGeneratorConfigured = false, scriptMaxChars = 30000 }) {
+export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge = false, videoGenerationEnabled = false, videoGenerations = [], videoGeneratorConfigured = false, scriptMaxChars = 30000 }) {
     // Secções (LF-271): cada uma tem uma `key` estável usada pelos vídeos para
     // se lhe referirem antes de existir no servidor. Existentes: `s-<id>`.
     const initialSections = (module.sections || [])
@@ -479,13 +479,15 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                         </form>
                     </div>
 
-                    <MidaVideoGenerator
-                        module={module}
-                        sections={initialSections}
-                        generations={videoGenerations}
-                        configured={videoGeneratorConfigured}
-                        scriptMaxChars={scriptMaxChars}
-                    />
+                    {videoGenerationEnabled && (
+                        <MidaVideoGenerator
+                            module={module}
+                            sections={initialSections}
+                            generations={videoGenerations}
+                            configured={videoGeneratorConfigured}
+                            scriptMaxChars={scriptMaxChars}
+                        />
+                    )}
                 </div>
             </div>
         </AuthenticatedLayout>
