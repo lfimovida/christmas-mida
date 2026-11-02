@@ -8985,7 +8985,7 @@ class ProcessManagementController extends Controller
                 self::logBankEmail($proposal, [
                     'recipient_email' => $r['email'],
                     'recipient_name'  => $r['bank_name'],
-                    'bank_contact_id' => $bankIdentity->idFor($r['bank_name']),
+                    'bank_contact_id' => $r['bank_contact_id'] ?? $bankIdentity->idFor($r['bank_name']),
                     'subject'         => $subject,
                     'context'         => [
                         'bank_name' => $r['bank_name'],
@@ -9052,7 +9052,7 @@ class ProcessManagementController extends Controller
                 self::logBankEmail($proposal, [
                     'recipient_email' => $r['email'],
                     'recipient_name'  => $r['bank_name'],
-                    'bank_contact_id' => $bankIdentity->idFor($r['bank_name']),
+                    'bank_contact_id' => $r['bank_contact_id'] ?? $bankIdentity->idFor($r['bank_name']),
                     'subject'         => $subject,
                     'context'         => [
                         'bank_name'      => $r['bank_name'],

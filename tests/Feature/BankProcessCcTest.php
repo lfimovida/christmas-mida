@@ -356,6 +356,43 @@ class BankProcessCcTest extends TestCase
         Mail::assertSent(ProcessDocumentsToBanksMail::class, fn ($mail) => $mail->hasTo('gestor@bpi-teste.pt')
             && $mail->hasCc('colega@bpi-teste.pt'));
         $this->assertSame(['colega@bpi-teste.pt'], $this->lastBankLogContext($proposal)['cc']);
+
+        // O histórico tem de guardar a identificação fixa do banco.
+        $log = ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertNotNull($log->bank_contact_id);
+        $this->assertSame((int) $bank->id, (int) $log->bank_contact_id);
+
+        // Preparar o processo para receber um lembrete no próximo dia útil.
+        $proposal->forceFill([
+            'stage' => 'Simulação banco',
+            'banks_auto_reminders_enabled' => true,
+            'banks_daily_reminder_time' => '09:00',
+            'banks_first_sent_at' => $log->sent_at,
+            'banks_daily_reminder_last_sent_on' => null,
+            'banks_reminder_interval_business_days' => 1,
+        ])->save();
+
+        Carbon::setTestNow(now()->addWeekday()->setTime(10, 0));
+
+        // Limpar os emails simulados para verificar apenas o lembrete.
+        Mail::fake();
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertSent(
+            ProcessDocumentsToBanksMail::class,
+            fn ($mail) => $mail->isReminder
+                && $mail->hasTo('gestor@bpi-teste.pt')
+                && $mail->hasCc('colega@bpi-teste.pt')
+        );
+
+        $this->assertSame(
+            ['colega@bpi-teste.pt'],
+            $this->lastBankLogContext($proposal)['cc']
+        );
     }
 
     public function test_a_send_scheduled_before_this_fix_is_backfilled_with_the_bank_id(): void
@@ -392,4 +429,5 @@ class BankProcessCcTest extends TestCase
         // Without the id the old name finds nothing: this is what the id fixes.
         $this->assertSame([], BankProcessCc::for($proposal->id, ['BPI'], 'gestor@bpi-teste.pt'));
     }
+    
 }
