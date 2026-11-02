@@ -285,8 +285,12 @@ const MidaModel = forwardRef(function MidaModel({ state = "idle", reducedMotion 
             rotation={[0, THREE.MathUtils.degToRad(sceneConfig?.avatar_rotation_y ?? 0), 0]}
             scale={sceneConfig?.model_scale ?? 1}
         >
-            <group position={bustOffset}>
-                <group ref={group} dispose={null}>
+            {/* The animated group is the OUTER one, so its tilt/bob pivots at the bust camera
+                origin (the head of a combined model, as with the two-file bust). With the offset
+                outside it, the "thinking" tilt pivoted at her feet and swung the head ~17 cm
+                toward the camera (Francisco's review of #852, 02/11). */}
+            <group ref={group} dispose={null}>
+                <group position={bustOffset}>
                     <primitive object={scene} />
                 </group>
             </group>

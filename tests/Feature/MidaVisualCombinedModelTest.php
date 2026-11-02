@@ -276,6 +276,35 @@ class MidaVisualCombinedModelTest extends TestCase
         $this->assertSame([$combined, $reuse->id], collect($options)->where('combined', true)->pluck('id')->sort()->values()->all());
     }
 
+    /**
+     * Review of #852: a single-model file is the whole body with its origin at her
+     * feet. As a plain bust it would lose the head offset and frame her legs, so the
+     * server refuses it and nothing is stored.
+     */
+    public function test_a_combined_release_is_refused_as_the_bust_of_a_two_file_release(): void
+    {
+        $manager = $this->manager();
+        $split = $this->twoFileRelease($manager);
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Modelo único', 'model_glb' => $this->upload(self::syntheticGlb()),
+        ])->assertSessionHasNoErrors();
+        $combined = (int) DB::table('mida_visual_releases')->max('id');
+        $before = DB::table('mida_visual_releases')->count();
+
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Corpo inteiro como busto', 'bust_source_release_id' => $combined,
+            'full_source_release_id' => $split,
+        ])->assertSessionHasErrors(['bust_source_release_id' => 'Essa release tem um modelo único: use-a como modelo único, não como busto.']);
+        $this->assertSame($before, DB::table('mida_visual_releases')->count());
+
+        // A new bust file next to the combined release's body is still fine.
+        $this->actingAs($manager)->post(route('admin.mida-assets.store'), [
+            'note' => 'Busto novo', 'bust_glb' => new UploadedFile(public_path('mida/avatar/mida.glb'), 'mida.glb', 'model/gltf-binary', null, true),
+            'full_source_release_id' => $combined,
+        ])->assertSessionHasNoErrors();
+        $this->assertSame($before + 1, DB::table('mida_visual_releases')->count());
+    }
+
     public function test_the_size_limit_is_32_mb_and_a_6_mb_model_goes_through(): void
     {
         $manager = $this->manager();

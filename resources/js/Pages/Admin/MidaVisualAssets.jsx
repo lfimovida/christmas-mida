@@ -140,7 +140,8 @@ export default function MidaVisualAssets({ auth, releases = [], releasesPaginati
                         <label className="min-w-0 text-sm text-neutral-800">Ou reutilizar da release
                             <select value={data[`${slot}_source_release_id`]} onChange={(e) => setData(`${slot}_source_release_id`, e.target.value)} className="mt-1 block w-full rounded-lg border-neutral-200 text-sm">
                                 <option value="">Selecionar release</option>
-                                {sourceOptions.map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.note}</option>)}
+                                {/* A single-model file is the whole body: never offered as a plain bust (the server refuses it too). */}
+                                {sourceOptions.filter((release) => slot !== "bust" || !release.combined).map((release) => <option key={release.id} value={release.id}>#{release.id} — {release.note}</option>)}
                             </select>
                             {errors[`${slot}_source_release_id`] && <span className="text-red-600 text-xs">{errors[`${slot}_source_release_id`]}</span>}
                         </label>

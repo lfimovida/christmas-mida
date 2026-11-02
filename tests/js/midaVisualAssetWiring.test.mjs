@@ -69,8 +69,12 @@ test('one combined GLB drives both views: body clips everywhere, the bust frames
     assert.match(model, /const combined = !!assetUrls\?\.combined;/);
     assert.match(model, /CLIP_FOR_STATE\[combined \? "full" : variant\]/, 'a combined model plays stand/talk in the bust view too');
     assert.match(model, /combined && variant !== "full" \? combinedBustOffset\(scene\)/, 'only the bust view of a combined model is offset');
-    assert.match(model, /<group position=\{bustOffset\}>\s*<group ref=\{group\}/, 'the offset wraps the animated group');
+    // The animated group wraps the offset (review of #852): the tilt pivots at the head, not the feet.
+    assert.match(model, /<group ref=\{group\} dispose=\{null\}>\s*<group position=\{bustOffset\}>\s*<primitive object=\{scene\} \/>/, 'the animated group wraps the offset');
+    assert.doesNotMatch(model, /<group position=\{bustOffset\}>\s*<group ref=\{group\}/, 'the offset must not wrap the animated group');
     assert.match(model, /obj\.morphTargetDictionary && obj\.morphTargetInfluences/, 'lip-sync still finds the morphs of any mesh');
+    // A single-model release is never offered as a plain bust (the server refuses it too).
+    assert.match(source('Pages/Admin/MidaVisualAssets.jsx'), /sourceOptions\.filter\(\(release\) => slot !== "bust" \|\| !release\.combined\)/);
 
     const auth = { user: { name: 'Visual Artist' } };
     const Manage = await loadPage('Admin/MidaVisualAssets.jsx');

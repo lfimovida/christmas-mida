@@ -214,8 +214,14 @@ class MidaVisualAssetsController extends Controller
                 if (! $release) {
                     throw ValidationException::withMessages(["{$slot}_source_release_id" => 'A release de origem já não está disponível.']);
                 }
-                // Reusing one slot of a single-model release takes that file as a
-                // plain bust or body: the release being built is not single-model.
+                // A single-model release's file is the whole body with its origin at
+                // her feet: as a plain bust it would lose the head offset and frame
+                // her legs (review of #852). Reuse it as a single model instead.
+                if ($slot === 'bust' && MidaVisualAssets::combined($release)) {
+                    throw ValidationException::withMessages(['bust_source_release_id' => 'Essa release tem um modelo único: use-a como modelo único, não como busto.']);
+                }
+                // Its body slot can still be reused as a plain body: the release
+                // being built is not single-model.
                 $assets[$slot] = Arr::except(MidaVisualAssets::asset($release, $slot), 'combined');
                 if (! MidaVisualAssets::assetPresent($assets[$slot])) {
                     throw ValidationException::withMessages(["{$slot}_source_release_id" => 'O ficheiro da release de origem está indisponível ou foi alterado.']);
