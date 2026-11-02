@@ -13,10 +13,8 @@ use Tests\TestCase;
  * O ecrã de verificação de email vive em /verificar-email (routes/auth.php:
  * verification.notice). O scaffold batia em /verify-email — 404.
  *
- * NOTA (a confirmar com a L&F, ver LF-100136): App\Models\User NÃO implementa
- * MustVerifyEmail (o import está comentado), por isso o middleware 'verified'
- * é hoje um no-op em toda a aplicação. As rotas e os controladores existem e
- * funcionam; o que não existe é a imposição. Isto não é alterado aqui.
+ * Desde a LF-100154 o User implementa MustVerifyEmail e o middleware
+ * 'verified' bloqueia; a imposição mede-se em EmailVerificationEnforcementTest.
  */
 class EmailVerificationTest extends TestCase
 {

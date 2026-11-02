@@ -55,7 +55,8 @@ class RealEstateOfferController extends Controller
             'justSent' => (bool) $request->session()->get('offer_sent'),
             'token' => $link->token,
             'property' => $closed || ! $house ? null : [
-                'label' => $house->location,
+                // O link circula com o anúncio: só a localidade, nunca a rua
+                // (`houses.location` é a «Morada» do proprietário).
                 'city' => $house->city,
                 'property_type' => $house->property_type,
                 'bedrooms' => $house->bedrooms,
