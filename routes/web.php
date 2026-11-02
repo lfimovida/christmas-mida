@@ -1526,6 +1526,8 @@ Route::middleware('auth')->group(function () {
     // access gate as email settings.
     Route::group(['prefix' => 'admin/consentimentos-marketing', 'middleware' => [\App\Http\Middleware\EmailSettingsAccess::class]], function () {
         Route::get('/', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'index'])->name('admin.marketing-consents.index');
+        // LF-1141: o CSV do registo (CEO / SuperAdmin; o controlador volta a verificar).
+        Route::get('/exportar', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'export'])->name('admin.marketing-consents.export');
         Route::post('/{id}/retirar', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'withdraw'])->name('admin.marketing-consents.withdraw');
     });
 
