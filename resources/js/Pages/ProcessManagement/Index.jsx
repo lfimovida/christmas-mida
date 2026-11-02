@@ -2,6 +2,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters";
+import ReviewTabs from "@/Components/Proposals/ReviewTabs";
 // LF-1374 — cada navegação interna leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
 import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
@@ -252,6 +253,9 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                     </div>
                 )}
                 
+                {/* LF-1403 — «Rever»: Seguros | Crédito, só para quem entra nas duas. */}
+                <ReviewTabs current="credit" />
+
                 {/* Header Section */}
                 <section className="flex justify-between items-center">
                     <h1 data-tour="processes-title" className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">

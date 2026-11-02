@@ -21,4 +21,10 @@ final class Features
     {
         return (bool) config('features.experimental', false);
     }
+
+    /** LF-1554 — visitas virtuais 360° dos imóveis (REAL_ESTATE_VIRTUAL_TOURS_ENABLED). */
+    public static function virtualTours(): bool
+    {
+        return (bool) config('features.virtual_tours', false);
+    }
 }

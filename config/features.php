@@ -28,4 +28,16 @@ return [
         FILTER_VALIDATE_BOOLEAN
     ),
 
+    /*
+    | LF-1554 — visitas virtuais 360° dos imóveis («Visitas virtuais» no
+    | cartão de Marketing do processo e o visualizador na página pública).
+    | Desligado por omissão; liga-se com REAL_ESTATE_VIRTUAL_TOURS_ENABLED=true.
+    | Desligado, o cartão não mostra a secção, a página pública não mostra
+    | visitas e as rotas respondem 404. Lê-se App\Support\Features::virtualTours().
+    */
+    'virtual_tours' => filter_var(
+        EnvDefault::get('REAL_ESTATE_VIRTUAL_TOURS_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
 ];

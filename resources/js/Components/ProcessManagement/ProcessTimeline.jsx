@@ -24,7 +24,7 @@ import {
 import { handleToast } from "@/Components/toast";
 import { useCollapseMemory } from "@/lib/collapseMemory";
 import WhatsAppMedia from "@/Components/ProcessManagement/WhatsAppMedia";
-import { AttachmentChip, Composer, EmailBody, SaveDocumentModal } from "@/Components/ProcessManagement/ProcessEmailCard";
+import { AttachmentChip, Composer, DaySummary, EmailBody, SaveDocumentModal } from "@/Components/ProcessManagement/ProcessEmailCard";
 import AiSummary from "@/Components/ProcessEmail/AiSummary";
 import { ClientEmailLinks, ComposeModal, ReplyDocument, useClientEmailState } from "@/Components/ProcessManagement/ClientEmailPanel";
 import { dayLabel } from "@/lib/processEmail";
@@ -136,7 +136,8 @@ function WhatsAppRun({ items, userId, highlight, renderEntry }) {
 export function Entry({ item, highlighted = false, expanded, onToggle, proposalId, canReply, onReply, canReplyClient = false, onReplyClient = null, clientActions = null, onSaveAttachment, saveCategoryOptions, holderOptions, footer = null, aiEnabled = false }) {
     const { source, meta } = item;
     const longer = (item.body || "").length > (item.preview || "").length + 1 || source === "email";
-    const showToggle = longer && !(source === "email" && (meta.purged || meta.truncated));
+    // LF-100456: uma sugestão da triagem não tem texto na plataforma (só o índice).
+    const showToggle = longer && !meta.candidate && !(source === "email" && (meta.purged || meta.truncated));
     const src = SOURCES[source] || SOURCES.platform;
     const audience = source === "note" ? noteAudience(meta.assigned_to, item.author.role) : null;
     const via = source === "note" ? channelsLabel(meta.delivery_channels) : null;
@@ -561,6 +562,29 @@ export default function ProcessTimeline({
     };
     reloadRef.current = reload;
 
+    // LF-100456 — «É deste processo» / «Não é» numa sugestão da triagem. Ligar
+    // lê o email do servidor agora (como «Ligar a um processo» na página Email);
+    // a primeira página volta a ser pedida, com os candidatos.
+    const [deciding, setDeciding] = useState(null);
+    const decideCandidate = async (item, confirm) => {
+        if (confirm && !window.confirm("Ligar este email a este processo? Passa a aparecer no processo, para quem o gere.")) return;
+        setDeciding(item.key);
+        try {
+            const { data: r } = await axios.post(confirm ? item.meta.confirm_url : item.meta.reject_url, {}, { headers: { Accept: "application/json" } });
+            handleToast({ message: r?.message || (confirm ? "Email ligado ao processo." : "Sugestão rejeitada."), type: "success" });
+            const id = requestRef.current;
+            const d = await fetchPage();
+            if (id === requestRef.current) setData((p) => ({ ...p, items: mergeFresh(p.items, d.items, !!d.next_cursor), counts: d.counts, ...pickFirst(d) }));
+            if (confirm) onDocumentsChanged?.();
+        } catch (e) {
+            handleToast({ message: errorText(e, "Não foi possível tratar a sugestão."), type: "error" });
+        } finally {
+            setDeciding(null);
+        }
+    };
+    const confirmCandidate = onConfirmCandidate || ((item) => decideCandidate(item, true));
+    const rejectCandidate = onRejectCandidate || ((item) => decideCandidate(item, false));
+
     const chips = visibleChips(data.chips, data.sources, data.counts);
     const total = Object.values(data.counts).reduce((a, b) => a + b, 0);
     const groups = groupBlocksByDay(groupRuns(data.items));
@@ -712,6 +736,20 @@ export default function ProcessTimeline({
                             {groups.map((g) => (
                                 <section key={g.day} aria-label={dayLabel(g.day)} className="mb-2">
                                     <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-neutral-400">{dayLabel(g.day)}</p>
+                                    {/* LF-100578: o resumo do dia da MIDA, como no antigo «Email do processo»:
+                                        só nos dias com emails da caixa à vista e para quem vê o email do processo. */}
+                                    {emailCtx && dayHasMailboxEmail(g) && (
+                                        <div className="mb-2">
+                                            <DaySummary
+                                                day={g.day}
+                                                summary={emailCtx.summaries?.[g.day]}
+                                                aiEnabled={!!emailCtx.ai_enabled && !data.withdrawn}
+                                                aiNotice={emailCtx.ai_notice}
+                                                proposalId={proposalId}
+                                                onDone={(s) => s?.day && setData((p) => (p.email ? { ...p, email: { ...p.email, summaries: { ...(p.email.summaries || {}), [s.day]: s } } } : p))}
+                                            />
+                                        </div>
+                                    )}
                                     <ol>
                                         {g.blocks.map((block) => {
                                             const renderEntry = (item) => (
@@ -753,8 +791,8 @@ export default function ProcessTimeline({
 
                     {/* Ponto de extensão da LF-100456: os emails que a triagem acha que
                         são deste processo, à espera de confirmação. O servidor devolve
-                        `candidates` (hoje sempre vazio); cada um tem o formato de um
-                        item da timeline e é confirmado/rejeitado pelos handlers. */}
+                        `candidates` (só os da caixa de quem está a ver); cada um tem o
+                        formato de um item da timeline e é confirmado/rejeitado aqui. */}
                     {emailCtx && (
                     <details className="mt-5 rounded-2xl border border-dashed border-neutral-300 bg-neutral-50 px-4 py-3" data-testid="timeline-candidates">
                         <summary className="cursor-pointer text-sm font-bold text-neutral-700">
@@ -775,12 +813,13 @@ export default function ProcessTimeline({
                                         onSaveAttachment={() => {}}
                                         saveCategoryOptions={saveCategoryOptions}
                                         holderOptions={holderOptions}
-                                        footer={(onConfirmCandidate || onRejectCandidate) && (
-                                            <div className="mt-2 flex gap-2">
-                                                {onConfirmCandidate && <button type="button" onClick={() => onConfirmCandidate(item)} className="rounded-full bg-primary px-3 py-1 text-xs font-bold text-white">É deste processo</button>}
-                                                {onRejectCandidate && <button type="button" onClick={() => onRejectCandidate(item)} className="rounded-full border border-neutral-300 px-3 py-1 text-xs font-bold text-neutral-600">Não é</button>}
+                                        footer={
+                                            <div className="mt-2 flex flex-wrap items-center gap-2">
+                                                <button type="button" onClick={() => confirmCandidate(item)} disabled={deciding === item.key} className="rounded-full bg-primary px-3 py-1 text-xs font-bold text-white disabled:opacity-60" data-testid="candidate-confirm">É deste processo</button>
+                                                <button type="button" onClick={() => rejectCandidate(item)} disabled={deciding === item.key} className="rounded-full border border-neutral-300 px-3 py-1 text-xs font-bold text-neutral-600 disabled:opacity-60" data-testid="candidate-reject">Não é</button>
+                                                {item.meta?.open_url && <a href={item.meta.open_url} className="text-xs font-semibold text-primary hover:underline">Ler na caixa de email</a>}
                                             </div>
-                                        )}
+                                        }
                                     />
                                 ))}
                             </ol>
@@ -817,6 +856,12 @@ export default function ProcessTimeline({
             )}
         </div>
     );
+}
+
+// Um dia com pelo menos um email da caixa (fonte «email», não apagado): o resumo
+// do dia é sobre esses (ProcessEmailSummarizer); notas e WhatsApp não contam.
+export function dayHasMailboxEmail(group) {
+    return (group?.blocks || []).some((b) => b.kind !== "run" && b.item?.source === "email" && !b.item?.meta?.purged);
 }
 
 // O que só a primeira página traz (fontes, pessoas, contexto do email, candidatos).

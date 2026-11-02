@@ -126,6 +126,11 @@ final class MeetingAuthority
         if (in_array($operation, ['capture', 'lease'], true) && $recorded === null) {
             return $deny('bot_not_recorded');
         }
+        // The worker starts capture by itself once Mida is in the call (30/10), so the
+        // check the «Pedir verificação» button made (WorkerClient) is made here too.
+        if ($operation === 'capture' && ! MeetingInformation::ready($meeting)) {
+            return $deny('information_not_ready');
+        }
 
         $expires = $now->copy()->addSeconds(self::TTL_SECONDS)->min($at->copy()->addHours(self::SESSION_HOURS));
         $evidence = self::evidenceHash($meeting);

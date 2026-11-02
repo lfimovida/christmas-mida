@@ -12,7 +12,6 @@ import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart"
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
 import ProductionCard from "../ResponsibilityCards/Production";
-import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import RealEstateProcessesCard from "../ResponsibilityCards/RealEstateProcesses";
 import CreditCard from "../ResponsibilityCards/Credit";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
@@ -34,8 +33,9 @@ export default function TeamDirectorResponsibilities({ user }) {
             <LeadCenterCard invertColors />
             <SimulationHistoryCard invertColors />
             <EmitProposalsCard invertColors />
-            <ReviewProposalsCard invertColors />
-            <ProcessManagementCard invertColors />
+            {/* LF-1403 — um só «Rever» (seguros + crédito); a quem só entra em
+                /processos continua a mostrar «Processos de Crédito». */}
+            <ReviewProposalsCard invertColors withCredit />
             <RealEstateProcessesCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}

@@ -105,6 +105,13 @@ class Lead extends Model
     public const CHANNEL_SITE_INSURANCE_SIMULATOR = 'site_simulador_seguro';
 
     /**
+     * LF-100054 — `capture_channel` for leads that came from a Meta lead ad
+     * (Facebook/Instagram), through the webhook + meta-leads:process. Source
+     * stays centro_lf (a paid-campaign lead is a Lead Centre lead).
+     */
+    public const CHANNEL_META_LEAD_ADS = 'meta_lead_ads';
+
+    /**
      * Pool lifecycle for Centro de Leads da L&F:
      *   - none        → not a pool lead (pessoal / microsite owned directly)
      *   - pool        → sitting in the central pool, awaiting distribution

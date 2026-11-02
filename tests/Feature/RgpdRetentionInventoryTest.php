@@ -70,6 +70,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'bank_fines' => 'BankFine::where',
         'bank_send_drafts' => 'BankSendDraft::where',
         'documents' => 'Document::where',
+        // LF-1101: os pedidos «Outros documentos» de um processo (proposal_id).
+        'funding_required_documents' => "FundingRequiredDocument::where('proposal_id', \$proposal->id)",
         'fine_extractions' => 'FineExtraction::where',
         'funding_proposals' => "DB::table('funding_proposals')",
         'funding_simulation_maps' => "DB::table('funding_simulation_maps')->where('proposal_id', \$proposal->id)->delete();",
@@ -110,6 +112,9 @@ class RgpdRetentionInventoryTest extends TestCase
         // mistos; summaries independentes ficam intactos.
         'email_ai_summaries' => 'EmailAiSummary::purgeProposal',
         'email_ai_summary_sources' => 'EmailAiSummary::purgeProposal',
+        // LF-100456 — a triagem dos emails perdidos: na retirada
+        // (purgeProcessEmails) a sugestão perde o processo e fica `none`.
+        'process_email_suggestions' => 'ProcessEmailSuggestion::forgetProposal(',
     ];
 
     /**
@@ -183,7 +188,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposal_bank_managers' => 'contacto profissional do gestor DO BANCO, não do titular',
         'proposal_bank_responses' => 'só banco + datas de resposta; nenhum dado da pessoa',
         // --- retenção legal que se sobrepõe ao Art. 17 ---
-        'fundings' => 'crédito concretizado: withdraw() devolve BLOCKED_FUNDING e não expurga nada (AML 7a / fiscal 10a)',
+        'fundings' => 'crédito concretizado: withdraw() faz a retirada PARCIAL (LF-252: marketing, WhatsApp e Mida param) e não expurga nada (AML 7a / fiscal 10a)',
+        // LF-252 — o registo das retiradas que não apagam o processo.
+        'rgpd_withdrawal_requests' => 'registo das retiradas parciais (crédito escriturado) e do imobiliário: só ids, o tipo, a lista do que parou e datas; nenhum dado da pessoa. É a prova do pedido e o que mantém a Mida/WhatsApp/marketing parados',
         'commission_policies' => 'base de comissões sobre apólices concretizadas — retenção fiscal',
         'commission_receipts' => 'recibo de comissão do consultor (documento interno/fiscal)',
         'rvs_snapshot_receipts' => 'importação de recibos da RVS (apólices concretizadas) — retenção fiscal',
@@ -254,6 +261,12 @@ class RgpdRetentionInventoryTest extends TestCase
         'bank_send_drafts.note' => 'linha apagada (deleteBankSendDrafts)',
         'bank_send_drafts.recipients' => 'linha apagada (deleteBankSendDrafts)',
         'documents.review_note' => self::PURGED_TEXT.' (purgeDocuments)',
+        // LF-1101 — a lista de documentos pedidos: as linhas dos tipos são
+        // referência; as de um processo têm o título escrito pela gestora.
+        'funding_required_documents.title' => self::PURGED_TEXT.' (purgeDocuments) nas linhas de um processo (pedidos «Outros documentos»); nas da lista dos tipos é texto de referência',
+        'funding_required_documents.subtitle' => self::PURGED_TEXT.' (purgeDocuments) nas linhas de um processo; nas da lista dos tipos é texto de referência',
+        'funding_required_documents.financing_type' => 'mantida: o tipo de financiamento (ou o marcador #processo), sem dados do titular',
+        'funding_required_documents.kind' => 'mantida: discriminador técnico (cc, imovel, extra), sem dados do titular',
         'fine_extractions.confidence' => self::PURGED_TEXT.' (purgeFines)',
         'fine_extractions.error_message' => self::PURGED_TEXT.' (purgeFines)',
         'fine_extractions.extracted' => self::PURGED_TEXT.' (purgeFines)',
@@ -320,6 +333,14 @@ class RgpdRetentionInventoryTest extends TestCase
         'email_ai_summaries.summary' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
         'email_ai_summary_sources.source_type' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
         'email_ai_summary_sources.version' => self::PURGED_TEXT.' (EmailAiSummary::purgeProposal/forgetUser)',
+
+        // LF-100456 — a triagem dos emails perdidos guarda só ids, números e
+        // códigos de listas fechadas (nunca assunto, remetente nem prompt).
+        'process_email_suggestions.status' => self::PURGED_TEXT.' (purgeProcessEmails: forgetProposal tira o processo): código fixo none/pending/confirmed/rejected/failed',
+        'process_email_suggestions.source' => self::PURGED_TEXT.' (purgeProcessEmails: forgetProposal tira o processo): código fixo rules/llm',
+        'process_email_suggestions.reason' => self::PURGED_TEXT.' (purgeProcessEmails: forgetProposal tira o processo): código de uma lista fechada (ProcessEmailSuggestion::REASONS), nunca texto do modelo',
+        'process_email_suggestions.prompt_version' => self::PURGED_TEXT.' (purgeProcessEmails: forgetProposal tira o processo): versão do prompt, sem pessoas',
+        'process_email_suggestions.model' => self::PURGED_TEXT.' (purgeProcessEmails: forgetProposal tira o processo): nome do deployment do modelo, sem pessoas',
 
         // --- colunas varchar/char (a rede passou a olhar para elas em 11/09) ---
         'account_holders.name' => 'expurgada (anonymiseAccountHolders)',
@@ -422,6 +443,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'proposals.bank_selected_confirmed_ip' => 'expurgada (anonymiseProcessFreeText): o IP do titular ao escolher o banco',
         'proposals.number' => 'mantida: o número do processo',
         'proposals.stage' => 'mantida: a etapa (fica em Recusado RGPD)',
+        'proposals.client_notification_channel' => 'mantida: o canal escolhido pela GC (email / email_whatsapp, LF-1164), um valor fixo sem dados da pessoa',
         'proposals.docs_stage_before_invalidation' => 'mantida: nome da etapa memorizada ao invalidar um documento validado (LF-1097), sem dados da pessoa',
         'proposals.selected_bank_name' => 'mantida: que banco foi escolhido (o nome de uma oferta a mais fica reduzido ao banco — purgeFines, LF-100380)',
         'proposals.bank_choice_scenario_fingerprint' => 'expurgada (anonymiseProcessFreeText, LF-100522): num cenário sem tipo era o nome livre do separador, que pode ser o do cliente',
@@ -581,6 +603,14 @@ class RgpdRetentionInventoryTest extends TestCase
         // nenhum endereço em claro. Não há titular de crédito; saem por tempo.
         'mail_guard_state' => self::MAIL_GUARD,
         'mail_guard_locks' => self::MAIL_GUARD,
+        // LF-100054 — caixa de entrada do webhook dos lead ads da Meta: só ids
+        // da Meta (leadgen/página/formulário/anúncio), estado e um código de erro
+        // técnico; os dados da pessoa vão da Graph API diretamente para `leads`.
+        'meta_lead_events' => 'avisos do webhook da Meta (LF-100054): só ids da Meta, estado e código técnico, nunca nome/email/telefone; apagados 90 dias depois de tratados pelo meta-leads:process',
+        // LF-324 — rascunhos da emissão na conta de quem os gravou. Ainda não
+        // há processo (nem proposal_id): a retirada de consentimento de um
+        // processo não os alcança; têm retenção própria (::PROPOSAL_DRAFTS_RETENTION).
+        'proposal_drafts' => 'rascunho do assistente de emissão (LF-324): payload cifrado (APP_KEY) com dados de clientes ainda sem processo, nunca ficheiros; só o dono o vê; apagado 30 dias após a última gravação pelo proposals:purge-expired-drafts diário, ao emitir a proposta e com a conta',
         // LF-100571 — o último número de processo usado por âmbito (credit, …),
         // para não reutilizar o número de um processo apagado. Só contadores.
         'process_number_sequences' => 'contador de numeração por âmbito; sem dados de titulares',
@@ -614,6 +644,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'post_training_question_sets'         => self::ACADEMIA,
         'post_training_questions'             => self::ACADEMIA,
         'bank_contacts'                       => 'horário do balcão do banco',
+        // LF-1102 — o contacto habitual de uma gestora para um banco: o gestor
+        // DO BANCO (profissional), por colaboradora; sem titular nem processo.
+        'user_bank_contacts'                  => 'contacto profissional do gestor do banco, por colaboradora; nenhum dado de titular',
         'commission_setting_audits'           => self::CONFIG,
         'commission_settings'                 => self::CONFIG,
         'credit_simulator_setting_audits'     => self::CONFIG,
@@ -638,6 +671,11 @@ class RgpdRetentionInventoryTest extends TestCase
         'policy_status_histories'             => self::SEGUROS,
         'rvs_syncs'                           => self::SEGUROS . ' — execuções da sincronização RVS',
         'houses'                              => 'imóveis do site imobiliário',
+        // LF-1554 — visitas virtuais 360°: nome da visita/divisão, tipo, link
+        // Kuula/Matterport/CloudPano e caminhos das imagens re-codificadas (sem
+        // EXIF). Imagens do imóvel, como `house_images`, não de um titular.
+        'house_virtual_tours'                 => 'visitas virtuais de imóveis (nome, tipo, link externo, capa) — LF-1554',
+        'house_virtual_tour_scenes'           => 'divisões das visitas virtuais de imóveis (nome, caminhos das imagens 360°) — LF-1554',
         'manual_article_chunks'               => self::SITE,
         'manual_article_tombstones'           => self::SITE . ' — slugs do manual apagados no admin (LF-100441)',
         'manual_articles'                     => self::SITE,
@@ -647,6 +685,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'performance_analyses'                => 'avaliação de desempenho de colaboradores',
         'role_history'                        => 'histórico de funções de colaboradores',
         'salary_payments'                     => 'pagamentos a colaboradores',
+        // LF-1393 — só o nome do interruptor (varchar), valores sim/não, mês e quem mudou.
+        'user_pay_flag_changes'               => 'histórico de «recebe comissões»/«recebe salário» de colaboradores (LF-1393)',
 
         // --- tabelas que entraram com a rede varchar/char (11/09) ---
         'academy_classes' => self::ACADEMIA,
@@ -668,7 +708,6 @@ class RgpdRetentionInventoryTest extends TestCase
         // LF-1553 — a chave da visita guiada (da config) e visto/saltado; sem titular.
         'guided_tour_progress' => 'progresso do colaborador nas visitas guiadas (chave da config e estado)',
         'full_life_proposals' => self::SEGUROS,
-        'funding_required_documents' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'genders' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'home_life_insurance_types' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'insurance_coverages' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
@@ -717,6 +756,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'real_estate_offer_links' => self::IMOBILIARIO.' — link público de propostas (token)',
         'real_estate_offers' => self::IMOBILIARIO.' — propostas de compra (dados do comprador); a retirada de consentimento no crédito não as alcança',
         'real_estate_flyers' => self::IMOBILIARIO,
+        // LF-100460 — publicações para redes sociais: o mesmo criativo dos flyers (imóvel + contacto do consultor).
+        'real_estate_social_posts' => self::IMOBILIARIO,
         'real_estate_listing_contract_requests' => self::IMOBILIARIO,
         'real_estate_process_notes' => self::IMOBILIARIO,
         'real_estate_process_stage_histories' => self::IMOBILIARIO,
@@ -1065,6 +1106,8 @@ class RgpdRetentionInventoryTest extends TestCase
         "return \$query->whereNull('proposal_id')->whereNull('body_text')->whereNull('purged_at');" => 'app/Models/ProcessEmail.php',
         "->indexOnly()->where('sent_at','<',now()->subDays(\$days))" => 'app/Services/ProcessEmail/MailboxRetention.php',
         "->whereIn('data->data->email_id',\$gone)->delete();" => 'app/Services/ProcessEmail/MailboxRetention.php',
+        // LF-100456 — a triagem de um email do índice vai com ele.
+        "DB::table('process_email_suggestions')->whereIn('process_email_id',\$gone)->delete();" => 'app/Services/ProcessEmail/MailboxRetention.php',
         'if(!ProcessEmailAccess::eligible($user)){' => 'app/Services/ProcessEmail/MailboxRetention.php',
         "Schedule::command('process-email:sweep-mailboxes')->dailyAt(" => 'routes/console.php',
         'MailboxRetention::forgetMailbox((int)$user->id);' => 'app/Http/Controllers/ProcessEmailController.php',
@@ -1099,6 +1142,35 @@ class RgpdRetentionInventoryTest extends TestCase
         '$endedBefore($finished(),$transcriptCutoff)' => 'app/Console/Commands/PurgeMidaMeetings.php',
         "\$counts['events']+=\$events->delete();" => 'app/Console/Commands/PurgeMidaMeetings.php',
     ];
+
+    /**
+     * LF-324 — a retenção dos rascunhos da emissão, passo a passo. Marcador =>
+     * ficheiro. Os comportamentos estão provados em ProposalDraftAccountTest;
+     * isto garante que nenhum passo desaparece em silêncio.
+     */
+    private const PROPOSAL_DRAFTS_RETENTION = [
+        "Schedule::command('proposals:purge-expired-drafts')->dailyAt(" => 'routes/console.php',
+        '$expired->delete();' => 'app/Console/Commands/PurgeExpiredProposalDrafts.php',
+        "'payload' => 'encrypted:array'," => 'app/Models/ProposalDraft.php',
+        "'expires_at' => now()->addDays(self::RETENTION_DAYS)," => 'app/Models/ProposalDraft.php',
+        "FILE_KEYS = ['cc_documents', 'important_document'," => 'app/Models/ProposalDraft.php',
+        "ProposalDraft::query()->where('user_id', \$user->getKey())->delete();" => 'app/Models/User.php',
+        '\\App\\Models\\ProposalDraft::forgetSessionDraft(' => 'app/Http/Controllers/FundingProposalEmissionController.php',
+        "ProposalDraft::forgetSessionDraft(Auth::id(), session()->get('proposal', []));" => 'app/Http/Controllers/InsuranceProposalEmissionController.php',
+    ];
+
+    public function test_proposal_drafts_have_their_own_retention_and_it_is_scheduled(): void
+    {
+        foreach (self::PROPOSAL_DRAFTS_RETENTION as $marker => $file) {
+            $flat = preg_replace('/\s+/', '', file_get_contents(base_path($file)));
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                $flat,
+                "A retenção dos rascunhos da emissão (LF-324) perdeu um passo em {$file}: {$marker}",
+            );
+        }
+        $this->assertSame(30, \App\Models\ProposalDraft::RETENTION_DAYS, 'decisão do André (26/10): 30 dias');
+    }
 
     public function test_mida_meetings_have_their_own_retention_and_it_is_scheduled(): void
     {

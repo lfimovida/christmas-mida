@@ -6,6 +6,7 @@ use App\Services\Mida\MidaDreFeedClient;
 use App\Services\Mida\MidaDreRelevancePolicy;
 use App\Services\Mida\External\MidaOfficialHttpClient;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Tests\TestCase;
 
@@ -75,6 +76,76 @@ class MidaDreFeedClientTest extends TestCase
         $this->assertSame(['I', 'II'], array_values(array_unique(array_column($items, 'series'))));
         $this->assertContains('Autoridade de Supervisão de Seguros e Fundos de Pensões', array_column($items, 'origin_institution'));
         $this->assertContains('Banco de Portugal', array_column($items, 'origin_institution'));
+    }
+
+    private function fakeTwoFeeds(array $responses): void
+    {
+        config(['services.mida.dre.feeds' => [
+            ['key' => 'series_i', 'url' => 'https://files.diariodarepublica.pt/rss/serie1.xml', 'series' => 'I', 'part' => null],
+            ['key' => 'series_ii_e', 'url' => 'https://files.diariodarepublica.pt/rss/serie2&parte=e.xml', 'series' => 'II', 'part' => 'E'],
+        ]]);
+        Http::fake($responses);
+    }
+
+    /** LF-100426 (3): one series down must not drop the one that answered. */
+    public function test_a_feed_that_fails_does_not_drop_the_other_series(): void
+    {
+        Log::spy();
+        $this->fakeTwoFeeds([
+            'https://files.diariodarepublica.pt/rss/serie1.xml' => Http::response('', 500),
+            'https://files.diariodarepublica.pt/rss/serie2&parte=e.xml' => Http::response(file_get_contents(base_path('tests/Fixtures/dre/serie2-parte-e.xml'))),
+        ]);
+
+        $items = $this->client->fetch(10);
+
+        $this->assertCount(2, $items);
+        $this->assertSame(['II'], array_values(array_unique(array_column($items, 'series'))));
+        Log::shouldHaveReceived('error')->once()
+            ->withArgs(fn ($message, $context) => ($context['feed'] ?? null) === 'series_i');
+    }
+
+    public function test_a_feed_that_answers_garbage_is_isolated_like_one_that_is_down(): void
+    {
+        Log::spy();
+        $this->fakeTwoFeeds([
+            'https://files.diariodarepublica.pt/rss/serie1.xml' => Http::response(file_get_contents(base_path('tests/Fixtures/dre/serie1.xml'))),
+            'https://files.diariodarepublica.pt/rss/serie2&parte=e.xml' => Http::response('<rss><channel><item>'),
+        ]);
+
+        $items = $this->client->fetch(10);
+
+        $this->assertNotEmpty($items);
+        $this->assertSame(['I'], array_values(array_unique(array_column($items, 'series'))));
+        Log::shouldHaveReceived('error')->once();
+    }
+
+    public function test_when_every_feed_fails_the_failure_still_surfaces(): void
+    {
+        Log::spy();
+        $this->fakeTwoFeeds([
+            'https://files.diariodarepublica.pt/rss/serie1.xml' => Http::response('', 500),
+            'https://files.diariodarepublica.pt/rss/serie2&parte=e.xml' => Http::response('', 503),
+        ]);
+
+        $this->expectException(RuntimeException::class);
+        $this->client->fetch(10);
+    }
+
+    /** LF-100426 (4): the cap used to drop relevant acts without a trace. */
+    public function test_acts_dropped_by_the_limit_are_logged_and_a_fitting_run_is_quiet(): void
+    {
+        Log::spy();
+        $this->fakeTwoFeeds([
+            'https://files.diariodarepublica.pt/rss/serie1.xml' => Http::response(file_get_contents(base_path('tests/Fixtures/dre/serie1.xml'))),
+            'https://files.diariodarepublica.pt/rss/serie2&parte=e.xml' => Http::response(file_get_contents(base_path('tests/Fixtures/dre/serie2-parte-e.xml'))),
+        ]);
+
+        $this->assertCount(4, $this->client->fetch(10));
+        Log::shouldNotHaveReceived('warning');
+
+        $this->assertCount(3, $this->client->fetch(3));
+        Log::shouldHaveReceived('warning')->once()
+            ->withArgs(fn ($message, $context) => $context === ['relevant' => 4, 'limit' => 3, 'dropped' => 1]);
     }
 
     /**

@@ -124,10 +124,16 @@ class VisualDesignerAccessTest extends TestCase
         $this->assertSame([], $notRefused);
         // LF-100512: os callbacks do worker das reuniões vivem fora dos grupos
         // (routes/mida_meet_callbacks.php): sem sessão nem utilizador, com o
-        // token da reunião — não há designer que os possa chamar.
+        // token da reunião (a /authority verifica a autoridade do organizador) — não há designer que os possa chamar.
+        // LF-100582: o /assistant é outro callback do worker, do mesmo ficheiro.
+        // Também não tem sessão: exige o callback_token da reunião, a assinatura
+        // HMAC do MIDA_MEET_WORKER_TOKEN, um nonce de uso único e a autoridade
+        // atual do organizador. A sessão de uma designer não lhe dá acesso.
         sort($outsideGroups);
         $this->assertSame([
-            'api/mida-meet/{uuid}/events', 'api/mida-meet/{uuid}/minutes', 'api/mida-meet/{uuid}/state', 'up',
+            'api/mida-meet/{uuid}/assistant',
+            'api/mida-meet/{uuid}/authority', 'api/mida-meet/{uuid}/events', 'api/mida-meet/{uuid}/minutes',
+            'api/mida-meet/{uuid}/state', 'up',
         ], $outsideGroups);
 
         $allowed = array_values(array_unique($allowed));
