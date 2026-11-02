@@ -192,6 +192,7 @@ class DeedScheduledBankManagerEmailTest extends TestCase
             'proposal_id'     => $proposal->id,
             'bank_name'       => 'BPI',
             'gestor_nome'     => 'Balcão Tomar — Nuno',
+            'email'           => 'nuno@bpi-tomar.example.invalid',
             'gestor_contacto' => '249000000',
         ]);
 
@@ -199,8 +200,35 @@ class DeedScheduledBankManagerEmailTest extends TestCase
 
         $this->clientGot(fn ($d) => $d['bank_manager_name'] === 'Balcão Tomar — Nuno'
             && $d['bank_manager_phone'] === '249000000'
-            // field-by-field fallback: the email still comes from the registry
-            && $d['bank_manager_email'] === 'rita@bpi.example.invalid');
+            && $d['bank_manager_email'] === 'nuno@bpi-tomar.example.invalid');
+    }
+
+    /**
+     * LF-1102 (#818): the process's contact wins as a WHOLE, never field by
+     * field — a process contact without an email must not borrow the
+     * registry's email (it would pair Nuno's name with Rita's address).
+     */
+    public function test_a_process_contact_without_email_does_not_borrow_the_registrys_email(): void
+    {
+        Notification::fake();
+        $proposal = $this->makeProposal();
+        ProposalBankManager::create([
+            'proposal_id'     => $proposal->id,
+            'bank_name'       => 'BPI',
+            'gestor_nome'     => 'Balcão Tomar — Nuno',
+            'gestor_contacto' => '249000000',
+        ]);
+
+        $this->move($proposal, 'Escrituras Agendada')->assertSuccessful();
+
+        $this->clientGot(fn ($d) => $d['bank_manager_name'] === 'Balcão Tomar — Nuno'
+            && $d['bank_manager_phone'] === '249000000'
+            && $d['bank_manager_email'] === null);
+        Notification::assertNotSentTo(
+            Notification::route('mail', self::CLIENT_EMAIL),
+            FundingDeedScheduledClientNotification::class,
+            fn ($notification) => $this->dataOf($notification)['bank_manager_email'] === 'rita@bpi.example.invalid'
+        );
     }
 
     public function test_without_a_manager_nothing_is_sent_and_the_gc_is_warned(): void
