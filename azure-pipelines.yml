@@ -38,7 +38,7 @@ parameters:
 
 variables:
   imageRepo: 'lf-seguros-web'
-  coolifyUrl: 'http://100.64.0.14:8000'
+  coolifyUrl: 'http://coolify.outsmart.is:8000'
 
 stages:
   - stage: Build_Dev
