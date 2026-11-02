@@ -4,7 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\House;
 use App\Models\HouseImage;
-use App\Models\RealEstateProcess;
+use App\Support\HouseMediaAccess;
 use Illuminate\Support\Facades\Auth;
 
 /**
@@ -25,16 +25,6 @@ use Illuminate\Support\Facades\Auth;
  */
 class HouseImageController extends Controller
 {
-    /**
-     * Papéis que gerem o parque de imóveis todo (HousingManagementAccess menos
-     * o RealEstateAgent, que nessa área só trata dos imóveis dele — aqui chega
-     * pelo `agent_id` ou pelo processo, como qualquer consultor).
-     */
-    private const HOUSING_ROLES = [
-        'RealEstateManager', 'CEO', 'SuperAdmin',
-        'AdministrativeCoordinator', 'MarketingDirector', 'OperationsDirector',
-    ];
-
     public function show($id)
     {
         $image = HouseImage::with('house')->find($id);
@@ -78,33 +68,12 @@ class HouseImageController extends Controller
 
     /**
      * Anunciado → toda a gente. Não anunciado → só quem gere imóveis ou tem o
-     * processo.
+     * processo. A regra vive em HouseMediaAccess desde a LF-1554 (as visitas
+     * virtuais perguntam o mesmo).
      */
     private function mayView(House $house): bool
     {
-        if ($house->isPubliclyAdvertised()) {
-            return true;
-        }
-
-        $user = Auth::user();
-
-        if (! $user) {
-            return false;
-        }
-
-        if ($user->hasAnyRole(self::HOUSING_ROLES)) {
-            return true;
-        }
-
-        // O agente a quem o imóvel está atribuído na Gestão de Imóveis.
-        if ((int) $house->agent_id === (int) $user->id) {
-            return true;
-        }
-
-        return RealEstateProcess::query()
-            ->visibleTo($user)
-            ->where('house_id', $house->id)
-            ->exists();
+        return HouseMediaAccess::mayView($house, Auth::user());
     }
 
     /** Tipo por extensão — o ficheiro foi validado por `mimes` ao entrar. */

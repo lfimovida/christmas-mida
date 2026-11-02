@@ -25,6 +25,8 @@ export const config = {
     webhookSecret: env('WEBHOOK_SECRET'),
     allowUnsignedRecall: flag('MIDA_MEET_ALLOW_UNSIGNED_RECALL'),
     botName: env('BOT_NAME', 'Mida (LF)'),
+    // Start capture by itself once in the call (the platform still decides); '0' restores the button-only flow.
+    autoCapture: env('MIDA_MEET_AUTO_CAPTURE', '1').trim() !== '0',
     recall: {
         base: env('RECALL_BASE', 'https://eu-central-1.recall.ai/api/v1').replace(/\/$/, ''),
         key: env('RECALL_API_KEY'),

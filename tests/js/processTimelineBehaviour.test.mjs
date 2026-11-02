@@ -111,6 +111,8 @@ globalThis.__tl = {
                 { key: 'platform', label: 'Automáticos', sources: ['platform'] },
             ],
             people: [], email: null, candidates: [], withdrawn: false,
+            // LF-100456: um teste pode pôr o contexto do email e candidatos.
+            ...(globalThis.__tl.extra || {}),
         };
     },
 };
@@ -130,9 +132,10 @@ const dialog = (tree) => findAll(tree, (n) => n.type === 'dialog')[0] ?? null;
 const subjectInput = (tree) => findAll(dialog(tree), (n) => n.type === 'input' && n.props.type === 'text')[0];
 const flush = () => act(async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); });
 
-async function mount() {
+async function mount(extra = null) {
     memory.clear();
     globalThis.__tl.calls = [];
+    globalThis.__tl.extra = extra;
     const tree = render(React.createElement(ProcessTimeline, {
         proposalId: 7, userId: 1, canAddNote: true, canEmailClient: true,
         whatsappMeta: { reply_state: 'ok' }, renderNoteComposer: () => null,
@@ -217,4 +220,52 @@ test('o modal mostra os bancos do processo e envia ao banco escolhido (só banco
     assert.ok(post, 'enviou');
     assert.deepEqual(post.body.getAll('banks[]'), ['7']);
     assert.deepEqual(post.body.getAll('to[]'), []);
+});
+
+// LF-100456 — «Emails que podem ser deste processo»: a sugestão da triagem é
+// confirmada ou rejeitada AQUI (antes os handlers eram props que ninguém
+// passava). Confirmar pergunta primeiro e faz POST ao URL de confirmar; «Não é»
+// faz POST ao de rejeitar; nos dois a timeline volta a ser pedida.
+const CANDIDATE = {
+    key: 'candidate:41', id: 41, source: 'email', direction: 'in',
+    at: '2026-10-31T09:30:00+00:00', at_formatted: '31-10-2026 09:30', day: '2026-10-31',
+    author: { name: 'Joana Martins <joana@cliente.test>', role: 'Externo', kind: 'client' }, title: 'Segue o IRS',
+    preview: 'Sugestão da triagem: o remetente é o titular (80%).', body: '', recipients: [], attachments: [], status: null,
+    channel: { kind: 'mailbox', label: 'Na tua caixa de email · ainda não está no processo' },
+    meta: { candidate: true, can_reply: false, purged: false, truncated: false, badges: ['Sugestão'], open_url: '/caixa?email=41',
+        confirm_url: '/email/41/sugestao/confirmar', reject_url: '/email/41/sugestao/rejeitar' },
+};
+const EMAIL_CTX = { mailbox: { connected: true, email: 'gc@lfimovida.pt' }, send: { allowed: false, reason: null }, holders: [], document_categories: [] };
+
+for (const [label, url, asks] of [['É deste processo', CANDIDATE.meta.confirm_url, true], ['Não é', CANDIDATE.meta.reject_url, false]]) {
+    test(`a sugestão da triagem: «${label}» faz POST e volta a pedir a timeline`, async () => {
+        let asked = 0;
+        globalThis.confirm = () => { asked++; return true; };
+        const tree = await mount({ email: EMAIL_CTX, candidates: [CANDIDATE] });
+        const section = findAll(tree, (n) => n.props?.['data-testid'] === 'timeline-candidates')[0];
+        assert.ok(section, 'a secção dos candidatos');
+        assert.match(textOf(section), /Emails que podem ser deste processo ?\(1\)/);
+        assert.match(textOf(section), /Segue o IRS/);
+        assert.equal(findAll(section, (n) => n.type === 'button' && textOf(n) === 'Ver tudo').length, 0, 'sem texto na plataforma: sem «Ver tudo»');
+        const b = findAll(section, (n) => n.type === 'button' && textOf(n) === label)[0];
+        assert.ok(b, label);
+        globalThis.__tl.calls = [];
+
+        await act(async () => { await b.props.onClick(); });
+        await flush();
+
+        assert.equal(asked, asks ? 1 : 0, asks ? 'confirmar pergunta antes' : 'rejeitar não pergunta');
+        assert.deepEqual(globalThis.__tl.calls.filter((c) => c.body !== undefined).map((c) => c.url), [url]);
+        assert.ok(globalThis.__tl.calls.some((c) => c.url.includes('process.timeline') && c.body === undefined), 'pediu de novo a timeline');
+    });
+}
+
+test('a sugestão da triagem: sem confirmar na pergunta, não liga nada', async () => {
+    globalThis.confirm = () => false;
+    const tree = await mount({ email: EMAIL_CTX, candidates: [CANDIDATE] });
+    const b = button(tree, 'É deste processo');
+    globalThis.__tl.calls = [];
+    await act(async () => { await b.props.onClick(); });
+    await flush();
+    assert.deepEqual(globalThis.__tl.calls, []);
 });

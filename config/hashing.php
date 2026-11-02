@@ -25,15 +25,16 @@ return [
     ],
 
     /*
-    | LF-100334 (decisão do André, 24/09/2026): o login NÃO reescreve a
-    | password. O Laravel, por omissão, refaz o hash no login quando o custo
-    | do bcrypt configurado difere do guardado; aqui essa escrita colidia com a
-    | guarda App\Casts\PasswordCast (que existe por causa de um bug antigo em
-    | que passwords eram reescritas) e cada login registava «PasswordCast:
-    | Blocked attempt to replace hash with different hash». Desligado de
-    | propósito: o login não escreve nada e a guarda fica como está. Os hashes
-    | só mudam quando o utilizador repõe ou altera a password.
+    | LF-100334 (24/09/2026) desligou isto: o rehash do Laravel grava com
+    | forceFill()->save() e a guarda App\Casts\PasswordCast recusava-o em cada
+    | login («Blocked attempt to replace hash with different hash»).
+    |
+    | LF-100486 (25/10/2026) volta a ligá-lo com o provider próprio
+    | App\Auth\RehashingUserProvider (config/auth.php): depois de a password
+    | bater, um hash bcrypt de custo abaixo de `bcrypt.rounds` é reescrito por
+    | UPDATE direto, fora do cast e dos eventos do modelo. A guarda fica como
+    | está; nenhum outro caminho passa a poder escrever a password.
     */
-    'rehash_on_login' => false,
+    'rehash_on_login' => true,
 
 ];

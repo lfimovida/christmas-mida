@@ -137,8 +137,10 @@ final class MailboxRetention
         EmailAiSummary::purgeIndexSources($gone);
         ProcessEmail::whereIn('id', $gone)->delete();
 
-        // As entradas do sino que apontam para elas (remetente e assunto).
+        // As entradas do sino que apontam para elas (remetente e assunto),
+        // e a triagem desses emails (LF-100456).
         if ($gone !== []) {
+            DB::table('process_email_suggestions')->whereIn('process_email_id', $gone)->delete();
             DatabaseNotification::query()
                 ->where('type', MailboxNewEmailNotification::class)
                 ->whereIn('data->data->email_id', $gone)

@@ -233,6 +233,7 @@ function EmailList({ emails, filters, selectedId, summaryVisit = null }) {
                             <p className={`truncate text-sm ${e.unread ? "font-bold text-gray-900" : "text-gray-800"}`}>{e.subject || "(sem assunto)"}</p>
                             <div className="flex flex-wrap items-center gap-1.5">
                                 {e.process && <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-bold text-primary">Processo {e.process.number}</span>}
+                                {!e.process && e.suggested && <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-900" data-testid="suggested-badge">Sugestão de processo</span>}
                                 {e.has_attachments && <span className="text-[11px] text-gray-500" aria-label="tem anexos">📎{e.attachments_count > 0 ? ` ${e.attachments_count}` : ""}</span>}
                                 {e.snippet && <span className="truncate text-xs text-gray-500">{e.snippet}</span>}
                             </div>
@@ -315,6 +316,38 @@ function LinkToProcess({ email }) {
     );
 }
 
+// LF-100456 — a triagem acha que este email é de um processo dela. Só uma
+// sugestão: ela confirma (o email é ligado, como em «Ligar a um processo») ou
+// rejeita. Nunca liga sozinho.
+export function SuggestedProcess({ email }) {
+    const s = email.suggestion;
+    const [busy, setBusy] = useState(false);
+    if (!s) return null;
+    const post = (name, confirmText) => {
+        if (confirmText && !window.confirm(confirmText)) return;
+        setBusy(true);
+        router.post(route(name, { emailId: email.id }), {}, {
+            preserveScroll: true,
+            onSuccess: (page) => toastFlash(page, name.endsWith("confirm") ? "Email ligado ao processo." : "Sugestão rejeitada."),
+            onError: (errors) => handleToast({ message: errors.suggestion || errors.proposal_id || "Não foi possível tratar a sugestão.", type: "error" }),
+            onFinish: () => setBusy(false),
+        });
+    };
+    return (
+        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" data-testid="process-suggestion">
+            <p>
+                Parece do <strong>processo {s.number}</strong>{s.holder ? ` — ${s.holder}` : ""}
+                <span className="text-xs text-amber-800"> ({s.reason}{s.confidence != null ? ` · ${s.confidence}%` : ""})</span>
+            </p>
+            <p className="text-[11px] text-amber-800">Sugestão automática: confirma só se for mesmo deste processo.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+                <button type="button" disabled={busy} onClick={() => post("process-email.suggestion.confirm", `Ligar este email ao processo ${s.number}? Passa a aparecer no processo, para quem o gere.`)} className="rounded-full bg-primary px-3 py-1 text-xs font-bold text-white disabled:opacity-60" data-testid="suggestion-confirm">É deste processo</button>
+                <button type="button" disabled={busy} onClick={() => post("process-email.suggestion.reject", null)} className="rounded-full border border-amber-300 px-3 py-1 text-xs font-bold text-amber-900 disabled:opacity-60" data-testid="suggestion-reject">Não é</button>
+            </div>
+        </div>
+    );
+}
+
 function UnlinkFromProcess({ email }) {
     const unlink = () => {
         if (!window.confirm("Desligar este email do processo? O texto e os anexos guardados no processo são apagados da plataforma; o email continua no teu servidor de email.")) return;
@@ -370,6 +403,7 @@ function EmailDetail({ email, send: pageSend, onCompose, backHref }) {
                 )}
             </div>
 
+            {!email.process && email.can_link && <SuggestedProcess email={email} />}
             {email.can_unlink && <UnlinkFromProcess email={email} />}
             {email.live && !email.live_error && <p className="mt-2 text-[11px] text-gray-400">Lido agora do teu servidor de email (não fica guardado na plataforma).</p>}
             {email.live_error && <p className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-800" role="alert" data-testid="live-error">{email.live_error}</p>}
