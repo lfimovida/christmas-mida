@@ -132,6 +132,11 @@ class HandleInertiaRequests extends Middleware
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca
             // aparecer a quem a rota recusa. Fora de `auth` porque há páginas
             // que substituem esse prop.
+            // LF-1132 — o contador «WhatsApp por associar» do menu da conta:
+            // null para quem não tem a página (a entrada não se desenha), o
+            // número de mensagens à espera para a gestão de crédito. É o sinal
+            // de que existem — sem ele a página nascia esquecida.
+            'whatsappUnmatchedCount' => \App\Support\WhatsAppUnmatchedAccess::pendingCount($user),
             'canRegisterStaff' => StaffManagementAccess::canRegister($user),
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
             // LF-1437 — o 3D Designer só chega às rotas de VisualDesignerAccess;

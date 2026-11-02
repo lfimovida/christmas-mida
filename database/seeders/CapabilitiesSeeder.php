@@ -143,6 +143,8 @@ class CapabilitiesSeeder extends Seeder
         'bancos.gerir' => ['CreditManager', 'CreditTeamManager', 'CEO', 'AdministrativeCoordinator'],
         // = BancoMutuanteController::COMPANY_EDITOR_ROLES
         'bancos.gerir_empresa' => ['CEO', 'AdministrativeCoordinator', 'CreditManager'],
+        // LF-1132 — o `role:` das rotas whatsapp-unmatched.*
+        'whatsapp.por_associar' => ['CreditManager', 'CEO'],
         // = ProcessEmailAccess::DEFAULT_ROLES (o teste confirma), dentro de
         // ProcessEmailAccess::ROLES, mais a flag process_email.enabled. LF-100454:
         // quem vê a caixa é a definição `process_email_access_roles`; run() grava-a

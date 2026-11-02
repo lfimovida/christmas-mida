@@ -120,6 +120,7 @@ final class RouteCapabilities
         'bancos-mutuantes.update' => 'bancos.gerir_empresa',
         'bancos-mutuantes.destroy' => 'bancos.gerir_empresa',
         'bancos-mutuantes.*' => 'bancos.gerir',
+        'whatsapp-unmatched.*' => 'whatsapp.por_associar',
         'process.dev.simulate-reminder-day' => 'processos.debug_lembretes',
         'process.store' => 'processos.criar',
         'process.assignable-users' => 'processos.atribuir',

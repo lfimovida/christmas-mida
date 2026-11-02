@@ -95,6 +95,7 @@ final class CapabilityCatalogue
         'propostas.atribuir' => 'Atribuir uma proposta a outra pessoa',
         'bancos.gerir' => 'Bancos mutuantes e os seus gestores',
         'bancos.gerir_empresa' => 'Predefinições da empresa dos bancos mutuantes (criar, editar e remover bancos)',
+        'whatsapp.por_associar' => 'Ver, associar a um processo ou descartar as mensagens WhatsApp por associar',
         'email_processos.usar' => 'Caixa de email dos processos (o envelope do topo)',
         'email_processos.ver_todos' => 'Emails de todos os processos, não só os próprios',
         'documentos_identificacao.ver_todos' => 'Ver documentos de identificação em qualquer setor',
