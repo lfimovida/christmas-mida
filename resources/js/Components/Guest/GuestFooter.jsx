@@ -7,6 +7,7 @@ import { FaFacebook } from "react-icons/fa";
 import { FaWhatsapp } from "react-icons/fa";
 import { FaInstagram } from "react-icons/fa";
 import { FaLinkedinIn } from "react-icons/fa";
+import { PRR_LOGOS } from "@/lib/prrPublicity";
 
 // The "credit" variant is used on financing-specific public pages (e.g., the
 // docs upload page). It surfaces the credit-intermediation entity / contacts
@@ -92,6 +93,27 @@ export default function GuestFooter({ variant = "default" }) {
                             <span>{phone}</span>
                         </a>
                     </div>
+                </div>
+
+                {/* LF-1572 — publicitação do PRR em todas as páginas públicas: a
+                    barra oficial na variante branca (o rodapé é escuro), sem
+                    distorcer (só a altura é fixada) e com altura mínima legível. */}
+                <div className="pt-4 border-t border-white/10">
+                    <Link
+                        href={route("cofinanced-projects")}
+                        data-testid="prr-footer-link"
+                        className="block w-fit max-w-full hover:opacity-90 transition-opacity"
+                        aria-label="Projetos cofinanciados — PRR, República Portuguesa, União Europeia NextGenerationEU"
+                    >
+                        <img
+                            src={PRR_LOGOS.white}
+                            alt={PRR_LOGOS.alt}
+                            width={2000}
+                            height={289}
+                            loading="lazy"
+                            className="h-16 sm:h-20 w-auto max-w-full object-contain"
+                        />
+                    </Link>
                 </div>
 
                 {/* Social + links — linha única, bem junta */}
