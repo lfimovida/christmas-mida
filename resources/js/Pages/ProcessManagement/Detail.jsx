@@ -36,6 +36,7 @@ import MessageTextarea, { MessagePreview } from "@/Components/ProcessManagement/
 import FileInput from "@/Components/FileInput";
 import WhatsAppMedia, { whatsappAttachmentProblem, whatsappSaveCategoryOptions, WHATSAPP_ATTACHMENT_ACCEPT } from "@/Components/ProcessManagement/WhatsAppMedia";
 import AssignmentCard from "@/Components/AssignmentCard";
+import NotificationChannelCard from "@/Components/ProcessManagement/NotificationChannelCard";
 import { financingTypesFor, financingTypeLabel, isCompanyFinancingType } from "@/lib/financingTypes";
 import { holdersIntegrityBanner, holderDocsStatusLine, docsBannerAction, DOCS_LINE_PENDING } from "@/lib/processHolderIntegrity";
 import axios from "axios";
@@ -1834,6 +1835,9 @@ function deliveryNote(delivery, forRgpd = false) {
                 : 'Vai só por email — o cliente não autorizou o WhatsApp ao assinar o RGPD';
         case 'no_usable_phone':
             return 'Vai só por email — o número não é utilizável pelo WhatsApp';
+        // LF-1164 — a GC escolheu «Email» no canal das notificações do processo.
+        case 'process_email_only':
+            return 'Vai só por email — o canal das notificações deste processo é «Email»';
         default:
             return 'Vai só por email';
     }
@@ -7839,7 +7843,7 @@ function useLiveProcessState({ processId, revision, paused }) {
     }, [processId]);
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksReminderInterval = 1, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {}, timelineEnabled = false }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksReminderInterval = 1, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, docsRefreshDue = false, docsRefreshDueAt = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, lifeQuoteCoverages = "", stagePendingSideMap = {}, stateRevision = null, dpaCompositions = {}, timelineEnabled = false, notificationChannel = null }) {
     // LF-1494: «sócio-gerente» on a company process, «titular» otherwise.
     const holderNouns = useHolderNouns();
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
@@ -9485,6 +9489,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
                             {/* Titulares — cartões dos titulares, RGPD por titular e 2.º titular */}
                             <TabsContent value="titulares" forceMount className="mt-6 data-[state=inactive]:hidden">
+                                {showHoldersSection && (
+                                    // LF-1164 — canal das notificações automáticas
+                                    // ao cliente (sem estado, o cartão não desenha nada).
+                                    <NotificationChannelCard
+                                        proposalId={proposal?.id}
+                                        state={notificationChannel}
+                                    />
+                                )}
                                 {/* Holders Section - Hide for Coordinator */}
                                 {showHoldersSection && (
                                     <section className="mb-6 sm:mb-8">
