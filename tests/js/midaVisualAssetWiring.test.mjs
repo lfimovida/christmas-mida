@@ -63,3 +63,25 @@ test('release management and preview show the selected environment', async () =>
     assert.match(plain(html), /escritório 3D da release/);
     assert.match(plain(html), /Luz 1\.2× · Escala MIDA 0\.9×/);
 });
+
+test('one combined GLB drives both views: body clips everywhere, the bust frames the head', async () => {
+    const model = source('Components/Mida/Avatar/MidaModel.jsx');
+    assert.match(model, /const combined = !!assetUrls\?\.combined;/);
+    assert.match(model, /CLIP_FOR_STATE\[combined \? "full" : variant\]/, 'a combined model plays stand/talk in the bust view too');
+    assert.match(model, /combined && variant !== "full" \? combinedBustOffset\(scene\)/, 'only the bust view of a combined model is offset');
+    assert.match(model, /<group position=\{bustOffset\}>\s*<group ref=\{group\}/, 'the offset wraps the animated group');
+    assert.match(model, /obj\.morphTargetDictionary && obj\.morphTargetInfluences/, 'lip-sync still finds the morphs of any mesh');
+
+    const auth = { user: { name: 'Visual Artist' } };
+    const Manage = await loadPage('Admin/MidaVisualAssets.jsx');
+    const release = {
+        id: 9, note: 'Indy v02', created_at: '2026-11-02T10:00:00Z', creator_name: 'Visual Artist', combined: true,
+        bust: { original_name: 'MIDA_COMPLETA.glb' }, full: { original_name: 'MIDA_COMPLETA.glb' }, environment: null,
+        scene: { camera_distance: 3.9, camera_x: 0, camera_target_y: 0.86, light_intensity: 1, model_scale: 1,
+            avatar_x: 0, avatar_y: 0, avatar_z: 0, avatar_rotation_y: 0,
+            environment_x: 0, environment_y: 0, environment_z: 0, environment_rotation_y: 0, environment_scale: 1 },
+    };
+    const html = plain(renderPage(Manage, { auth, releases: [release], activeReleaseId: null }));
+    assert.match(html, /Modelo único · busto e corpo inteiro/);
+    assert.match(html, /até 32 MB/);
+});

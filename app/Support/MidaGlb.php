@@ -9,6 +9,12 @@ class MidaGlb
     /** Teto do chunk JSON (os GLB atuais da Mida têm 146 KB e 279 KB). */
     public const MAX_JSON_BYTES = 4 * 1024 * 1024;
 
+    /**
+     * $slot: 'bust' (head clips idle/speaking), 'full' (body clips stand/talk)
+     * or 'model', one combined GLB with the whole character that serves both
+     * views: the viewer plays the body clips in both (CLIP_FOR_STATE.full), so
+     * it needs stand/talk; the mouth morph is required as for the others.
+     */
     public static function validate(string $path, string $slot): void
     {
         $json = self::validateStructure($path);
@@ -17,7 +23,7 @@ class MidaGlb
         }
 
         $clips = array_filter(array_column($json['animations'], 'name'), 'is_string');
-        $required = $slot === 'bust' ? ['idle', 'speaking'] : ['stand', 'talk'];
+        $required = $slot === 'bust' ? ['idle', 'speaking'] : ['stand', 'talk']; // 'full' and 'model'
         if (array_diff($required, $clips)) {
             throw new InvalidArgumentException('O GLB não contém as animações essenciais da MIDA: '.implode(', ', $required).'.');
         }
