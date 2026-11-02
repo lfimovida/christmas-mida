@@ -3578,6 +3578,9 @@ class ProcessManagementController extends Controller
             // de propósito, e barato (a tabela tem meia dúzia de linhas).
             $agg(\App\Models\ProposalBankManager::where('proposal_id', $proposal->id)),
             $agg(\App\Models\BankContact::query()),
+            // LF-1102: o padrão da gestora atribuída também entra no contacto
+            // resolvido; editá-lo na página Bancos Mutuantes muda este processo.
+            $agg(\App\Models\UserBankContact::where('user_id', (int) $proposal->credit_manager_id)),
             $sideMenuCounts,
         ]));
     }
@@ -5688,11 +5691,12 @@ class ProcessManagementController extends Controller
             // que este processo nunca pode alcançar (LF-267). Ler outra vez de
             // BankContact aqui era o que fazia esta matriz mostrar todos os
             // bancos enquanto a caixa de envio já só mostrava um.
+            // LF-1102: três camadas (processo > padrão da gestora atribuída >
+            // empresa), contacto inteiro — BankContactLayers/BankManagerPrecedence.
             'processBankManagers' => (function () use ($proposal) {
-                $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
-                    ->get()->keyBy('bank_name');
-                return $this->bankContactsFor($proposal, ['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
-                    ->map(fn ($bc) => \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null))
+                $layers = \App\Support\BankContactLayers::forProposal($proposal);
+                return $this->bankContactsFor($proposal, ['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto', 'horario'])
+                    ->map(fn ($bc) => $layers->resolve($bc))
                     ->values();
             })(),
             // LF-100232 — each bank's DPA parts, shown under its DPA cell.
@@ -8374,8 +8378,10 @@ class ProcessManagementController extends Controller
     /**
      * Guardar os "Dados do Gestor Responsável" de um banco NESTE processo
      * (secção por baixo do mapa de simulações). É por processo — não toca no
-     * cadastro global do banco (bank_contacts). Um campo por chamada (onBlur).
-     * Gravar vazio limpa o override e devolve a célula ao cadastro global.
+     * cadastro global do banco (bank_contacts) nem no padrão da gestora
+     * (user_bank_contacts). Um campo por chamada (onBlur); `reset` repõe o
+     * contacto inteiro da camada de baixo. Gravar vazio devolve a esse campo o
+     * valor da camada de baixo.
      */
     public function updateBankManager(Request $request, $id)
     {
@@ -8390,6 +8396,7 @@ class ProcessManagementController extends Controller
             'gestor_nome' => ['sometimes', 'nullable', 'string', 'max:255'],
             'email' => ['sometimes', 'nullable', 'email', 'max:255'],
             'gestor_contacto' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'reset' => ['sometimes', 'boolean'],
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -8400,12 +8407,31 @@ class ProcessManagementController extends Controller
             abort(403, $refusal, self::REFUSAL_REASON_HEADER);
         }
 
-        $fields = array_intersect_key($data, array_flip(\App\Support\BankManagerPrecedence::FIELDS));
+        // LF-1102: a camada do processo guarda o contacto INTEIRO. A primeira
+        // edição parte do que o processo mostrava (padrão da gestora ou empresa);
+        // limpar um campo devolve-lhe o valor da camada de baixo; `reset` repõe o
+        // contacto todo. Nunca toca no padrão da gestora nem na empresa.
+        $layers = \App\Support\BankContactLayers::forProposal($proposal);
+        $bank = \App\Models\BankContact::where('bank_name', $data['bank_name'])->first();
+        $own = $layers->processRow($data['bank_name']);
+        $base = $layers->base($bank);
 
-        \App\Models\ProposalBankManager::updateOrCreate(
-            ['proposal_id' => $proposal->id, 'bank_name' => $data['bank_name']],
-            $fields
-        );
+        if ($request->boolean('reset')) {
+            $next = $base;
+        } else {
+            $next = \App\Support\BankManagerPrecedence::hasContact($own)
+                ? \App\Support\BankManagerPrecedence::contactOf($own)
+                : $base;
+            foreach (\App\Support\BankManagerPrecedence::FIELDS as $field) {
+                if (!array_key_exists($field, $data)) {
+                    continue;
+                }
+                $value = trim((string) ($data[$field] ?? ''));
+                $next[$field] = $value !== '' ? $value : $base[$field];
+            }
+        }
+
+        $this->writeProcessContact($proposal, $data['bank_name'], $next, $base);
 
         return redirect()->back()->with('success', 'Gestor do processo atualizado.');
     }
@@ -10306,15 +10332,15 @@ class ProcessManagementController extends Controller
      */
     private function bankContactsResolvedFor(Proposal $proposal)
     {
-        $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
-            ->get()->keyBy('bank_name');
+        $layers = \App\Support\BankContactLayers::forProposal($proposal);
 
-        return $this->bankContactsFor($proposal)->map(function ($bc) use ($pm) {
-            $merged = \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null);
-            foreach (\App\Support\BankManagerPrecedence::FIELDS as $field) {
-                $bc->setAttribute($field, $merged[$field]);
+        return $this->bankContactsFor($proposal)->map(function ($bc) use ($layers) {
+            $resolved = $layers->resolve($bc);
+            foreach ([...\App\Support\BankManagerPrecedence::FIELDS, 'horario'] as $field) {
+                $bc->setAttribute($field, $resolved[$field]);
             }
-            $bc->setAttribute('overrides', $merged['overrides']);
+            $bc->setAttribute('overrides', $resolved['overrides']);
+            $bc->setAttribute('contact_source', $resolved['source']);
 
             return $bc;
         })->values();
@@ -10322,45 +10348,74 @@ class ProcessManagementController extends Controller
 
     /**
      * Guarda o que a GC pôs na grelha de envio na camada DESTE processo
-     * (proposal_bank_managers). Nunca escreve em bank_contacts (LF-100449): uma
-     * correção feita num processo mudava o contacto em todos os outros, e os
-     * lembretes diários usam esse registo. Só grava os campos que diferem do que
-     * o processo já resolve, para um envio sem alterações não congelar no
-     * processo valores que o cadastro partilhado ainda pode corrigir.
+     * (proposal_bank_managers). Nunca escreve em bank_contacts (LF-100449) nem
+     * no padrão da gestora (LF-1102): uma correção feita num processo fica nesse
+     * processo. Só grava quando algum campo difere do que o processo já resolve,
+     * para um envio sem alterações não congelar no processo valores que as
+     * camadas de baixo ainda podem corrigir. Grava o contacto INTEIRO (o que foi
+     * enviado, e o que já se resolvia nos campos que vieram vazios): a camada do
+     * processo ganha sempre por inteiro.
      *
      * @param  array<int, array<string, mixed>>  $recipients
      */
     private function rememberRecipientsForProcess(Proposal $proposal, array $recipients): void
     {
+        $layers = \App\Support\BankContactLayers::forProposal($proposal);
+
         foreach ($recipients as $r) {
             $bankName = $r['bank_name'] ?? null;
             if (!is_string($bankName) || $bankName === '') {
                 continue;
             }
 
-            $shared = \App\Models\BankContact::where('bank_name', $bankName)->first();
-            $own = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
-                ->where('bank_name', $bankName)->first();
+            $bank = \App\Models\BankContact::where('bank_name', $bankName)->first();
+            $own = $layers->processRow($bankName);
+            $base = $layers->base($bank);
+            $current = \App\Support\BankManagerPrecedence::hasContact($own)
+                ? \App\Support\BankManagerPrecedence::contactOf($own)
+                : $base;
 
-            $changed = [];
+            $next = $current;
             foreach (\App\Support\BankManagerPrecedence::FIELDS as $field) {
                 $sent = $r[$field] ?? null;
-                if ($sent === null || $sent === '') {
-                    continue;
-                }
-                $current = ($own->{$field} ?? null) ?: ($shared->{$field} ?? null);
-                if ($sent !== $current) {
-                    $changed[$field] = $sent;
+                if (is_string($sent) && $sent !== '') {
+                    $next[$field] = $sent;
                 }
             }
 
-            if ($changed !== []) {
-                \App\Models\ProposalBankManager::updateOrCreate(
-                    ['proposal_id' => $proposal->id, 'bank_name' => $bankName],
-                    $changed
-                );
+            if ($next === $current) {
+                continue;
             }
+
+            $this->writeProcessContact($proposal, $bankName, $next, $base);
         }
+    }
+
+    /**
+     * Grava o contacto inteiro de um banco na camada do processo. Igual à camada
+     * de baixo = sem contacto próprio (campos a null): o processo volta a seguir
+     * o padrão da gestora / a empresa. A linha fica (como até aqui ao limpar),
+     * porque também diz que este processo lidou com o banco (processBankRecipients).
+     *
+     * @param  array<string, string>  $contact
+     * @param  array<string, string>  $base
+     */
+    private function writeProcessContact(Proposal $proposal, string $bankName, array $contact, array $base): void
+    {
+        $values = $contact === $base
+            ? array_fill_keys(\App\Support\BankManagerPrecedence::FIELDS, null)
+            : array_map(fn ($v) => $v === '' ? null : $v, $contact);
+
+        $existing = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+            ->where('bank_name', $bankName)->first();
+        if ($existing === null && $contact === $base) {
+            return;
+        }
+
+        \App\Models\ProposalBankManager::updateOrCreate(
+            ['proposal_id' => $proposal->id, 'bank_name' => $bankName],
+            $values
+        );
     }
 
     /**

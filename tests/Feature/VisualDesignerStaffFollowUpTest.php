@@ -142,6 +142,8 @@ class VisualDesignerStaffFollowUpTest extends TestCase
         $this->assertNull($full->taxpayer_number);
         $this->assertNull($full->agent_code);
         $this->assertFalse((bool) $full->is_interno);
+        // LF-1393 (revisão #822, LOW-2) — nem «recebe salário» pelo is_interno do pedido.
+        $this->assertFalse((bool) $full->fresh()->receives_salary);
         $this->assertNull($full->supervisor_id);
         $this->assertNull($full->default_credit_manager_id);
         $this->assertFalse(Supervision::where('user_id', $full->id)->exists(), 'fora da estrutura comercial: sem registo interno de supervisão');

@@ -57,6 +57,9 @@ class HandleInertiaRequests extends Middleware
                     // Modify only the roles and permissions
                     'roles' => $user->roles->pluck('name')->toArray(),
                     'permissions' => $user->getAllPermissions()->pluck('name')->toArray(),
+                    // LF-1393 — o valor deste mês (com o histórico), não a
+                    // coluna: uma mudança agendada não mexe no menu antes do tempo.
+                    'receives_salary' => \App\Support\PayFlags::receivesSalary($user, (int) now()->year, (int) now()->month),
                 ] : null,
             ],
             // LF-100272 — o que a página inicial pode oferecer, decidido pela

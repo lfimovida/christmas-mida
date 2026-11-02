@@ -352,6 +352,9 @@ class User extends Authenticatable implements MustVerifyEmail
             'password' => PasswordCast::class,
             'is_interno' => 'boolean',
             'can_access_insurance' => 'boolean',
+            // LF-1393 — valor sem histórico; o que vale num mês é PayFlags::valueAt.
+            'receives_commissions' => 'boolean',
+            'receives_salary' => 'boolean',
             'pdeads_eligible_at' => 'datetime',
             // LF-1411 — «já fez o curso PDEADS» (marcado à mão; ver a migração).
             'pdeads_course_done' => 'boolean',

@@ -603,6 +603,10 @@ class RgpdRetentionInventoryTest extends TestCase
         // nenhum endereço em claro. Não há titular de crédito; saem por tempo.
         'mail_guard_state' => self::MAIL_GUARD,
         'mail_guard_locks' => self::MAIL_GUARD,
+        // LF-100054 — caixa de entrada do webhook dos lead ads da Meta: só ids
+        // da Meta (leadgen/página/formulário/anúncio), estado e um código de erro
+        // técnico; os dados da pessoa vão da Graph API diretamente para `leads`.
+        'meta_lead_events' => 'avisos do webhook da Meta (LF-100054): só ids da Meta, estado e código técnico, nunca nome/email/telefone; apagados 90 dias depois de tratados pelo meta-leads:process',
         // LF-324 — rascunhos da emissão na conta de quem os gravou. Ainda não
         // há processo (nem proposal_id): a retirada de consentimento de um
         // processo não os alcança; têm retenção própria (::PROPOSAL_DRAFTS_RETENTION).
@@ -640,6 +644,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'post_training_question_sets'         => self::ACADEMIA,
         'post_training_questions'             => self::ACADEMIA,
         'bank_contacts'                       => 'horário do balcão do banco',
+        // LF-1102 — o contacto habitual de uma gestora para um banco: o gestor
+        // DO BANCO (profissional), por colaboradora; sem titular nem processo.
+        'user_bank_contacts'                  => 'contacto profissional do gestor do banco, por colaboradora; nenhum dado de titular',
         'commission_setting_audits'           => self::CONFIG,
         'commission_settings'                 => self::CONFIG,
         'credit_simulator_setting_audits'     => self::CONFIG,
@@ -678,6 +685,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'performance_analyses'                => 'avaliação de desempenho de colaboradores',
         'role_history'                        => 'histórico de funções de colaboradores',
         'salary_payments'                     => 'pagamentos a colaboradores',
+        // LF-1393 — só o nome do interruptor (varchar), valores sim/não, mês e quem mudou.
+        'user_pay_flag_changes'               => 'histórico de «recebe comissões»/«recebe salário» de colaboradores (LF-1393)',
 
         // --- tabelas que entraram com a rede varchar/char (11/09) ---
         'academy_classes' => self::ACADEMIA,
