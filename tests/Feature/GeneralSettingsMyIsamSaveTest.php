@@ -117,7 +117,7 @@ class GeneralSettingsMyIsamSaveTest extends TestCase
         Http::fake(['*/sts/v1.0/issueToken' => Http::response('token-de-teste')]);
         $this->actingAs($user)->postJson('/web-api/mida/speech/token')
             ->assertOk()
-            ->assertJsonPath('voice', 'pt-PT-Harper:MAI-Voice-2.1-Flash')
+            ->assertJsonPath('voice', 'pt-PT-FernandaNeural')
             ->assertJsonPath('rate', '+10%');
     }
 }
