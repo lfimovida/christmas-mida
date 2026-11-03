@@ -341,7 +341,7 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
 
         // A rota exige uma sessão de assistente aberta (EnsureProposalSessionExists).
         $this->withSession(['proposal' => ['steps' => []]]);
-        $this->actingAs($consultant)->post(route('proposal.restore-draft'), ['draft_data' => [
+        $this->actingAs($consultant)->restoreViaAccount([
             'steps' => [
                 'proposal.business-sector' => ['business_sector' => 2],
                 'proposal.first-holder' => ['name' => 'Joana'],
@@ -356,7 +356,7 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
                 'account_holder_1_cc_back' => ['temp_path' => null, 'is_mock' => true] + $this->ccEntry('account_holder_1_cc_back', ''),
             ],
             'important_document' => ['temp_path' => 'temp/important-documents/swept.pdf', 'original_name' => 'doc.pdf', 'size' => 10, 'mime_type' => 'application/pdf'],
-        ]])->assertRedirect();
+        ])->assertRedirect();
 
         // Since the LF-100554 hotfix (#747) a restored draft brings no upload
         // back at all, not even the one whose file still exists.
@@ -372,13 +372,21 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
 
         // A rota exige uma sessão de assistente aberta (EnsureProposalSessionExists).
         $this->withSession(['proposal' => ['steps' => []]]);
-        $this->actingAs($consultant)->post(route('proposal.restore-draft'), ['draft_data' => [
+        $this->actingAs($consultant)->restoreViaAccount([
             'steps' => ['proposal.business-sector' => ['business_sector' => 2]],
             'important_document' => ['temp_path' => 'temp/important-documents/kept.pdf', 'original_name' => 'doc.pdf', 'size' => 10, 'mime_type' => 'application/pdf'],
-        ]])->assertRedirect();
+        ])->assertRedirect();
 
         // #747: the path came from the browser, so it never reaches the session.
         $this->assertArrayNotHasKey('important_document', session('proposal'));
+    }
+
+    /** LF-324: the local draft is imported into the account, then restored by id. */
+    private function restoreViaAccount(array $draft): \Illuminate\Testing\TestResponse
+    {
+        $id = $this->postJson(route('proposal.drafts.import'), ['draft_data' => $draft])->assertOk()->json('id');
+
+        return $this->post(route('proposal.restore-draft', $id));
     }
 
     private function mandatory(string $key): void
@@ -403,10 +411,11 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
         $steps = $session['proposal']['steps'] ?? [];
         foreach ($session['proposal']['cc_documents'] ?? [] as $key => $doc) {
             $doc['temp_path'] = $own($doc['temp_path'], 'temp/identity-documents');
-            if (in_array($doc['titular_type'], ['policyholder', 'insured_person'], true)) {
-                $step = \App\Http\Controllers\CCDocumentController::insuranceTitularStep($doc['titular_type'], $doc['titular_index'], $steps);
+            // LF-100556: the funding holders record their person too.
+            $step = \App\Http\Controllers\CCDocumentController::titularStep($doc['titular_type'], $doc['titular_index'], $steps);
+            if ($step !== null) {
                 $doc['titular_step'] = $step;
-                $doc['titular_fingerprint'] = \App\Http\Controllers\CCDocumentController::insuranceTitularToken($step, $steps[$step] ?? null);
+                $doc['titular_fingerprint'] = \App\Http\Controllers\CCDocumentController::titularToken($step, $steps[$step] ?? null);
                 $doc['titular_name'] = $steps[$step]['name'] ?? null;
             }
             $session['proposal']['cc_documents'][$key] = $doc;
@@ -507,6 +516,12 @@ class RgpdWithdrawnLeadAndWizardUploadsTest extends TestCase
         $this->mandatory('cc_upload_mandatory_funding');
         $trainee = $this->user('Trainee');
         $mockEntry = ['temp_path' => null, 'is_mock' => true] + $this->ccEntry('account_holder_0_cc_front', '');
+        // LF-100556: an upload records the holder it was for.
+        $mockEntry += [
+            'titular_step' => 'proposal.first-holder',
+            'titular_fingerprint' => \App\Http\Controllers\CCDocumentController::fundingTitularToken('proposal.first-holder', ['name' => 'Joana']),
+            'titular_name' => 'Joana',
+        ];
 
         // Since #747 restoreDraft drops every upload, so the simulated CC is the
         // one the trainee uploads again in mock mode, straight into the session.

@@ -24,6 +24,8 @@ use App\Enums\IdentityDocumentTypeEnum;
 use App\Services\DocumentStorageService;
 use App\Services\EmailNotificationService;
 use App\Services\MockModeService;
+use App\Support\EmissionCitizenCard;
+
 
 
 
@@ -87,6 +89,11 @@ class FundingProposalEmissionController extends Controller
     {
         $proposal = session()->get('proposal');
 
+        // LF-1556 — o CC carregado no passo do 2.º titular que deixou de existir.
+        if (isset($proposal['cc_first']['proposal.second-holder'])) {
+            session()->put('proposal', $proposal = EmissionCitizenCard::discard($proposal, 'proposal.second-holder'));
+        }
+
         if (isset($proposal['steps']['proposal.second-holder'])) {
             // Remove the specific step
             unset($proposal['steps']['proposal.second-holder']);
@@ -96,6 +103,15 @@ class FundingProposalEmissionController extends Controller
         }
     }
 
+
+    /** LF-1556 — ver PersonRequest::after(): uma leitura do CC não segue sem o consultor a ver. */
+    private function requireCitizenCardReview(Request $request): void
+    {
+        $step = session()->get('proposal')['current_route'] ?? null;
+        if (EmissionCitizenCard::needsReview(is_string($step) ? $step : null) && ! $request->boolean('cc_read_reviewed')) {
+            throw \Illuminate\Validation\ValidationException::withMessages(['cc_read_reviewed' => EmissionCitizenCard::REVIEW_MESSAGE]);
+        }
+    }
 
     public function firstHolder(): Response
     {
@@ -109,7 +125,7 @@ class FundingProposalEmissionController extends Controller
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
-        return Inertia::render('Proposal/Funding/FirstHolder', ['stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
+        return Inertia::render('Proposal/Funding/FirstHolder', ['stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route'], 'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal)]);
     }
 
     public function firstHolderPost(Request $request)
@@ -136,8 +152,11 @@ class FundingProposalEmissionController extends Controller
             'add_next_holder.boolean' => 'O valor para adicionar outro titular é inválido.',
         ]);
 
+        $this->requireCitizenCardReview($request);
+
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
         session()->put('proposal', $proposal);
 
         if ($request->input('add_next_holder')) {
@@ -154,7 +173,7 @@ class FundingProposalEmissionController extends Controller
         $proposal['previous_route'] = 'proposal.first-holder';
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
-        return Inertia::render('Proposal/Funding/SecondHolder', ['stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route']]);
+        return Inertia::render('Proposal/Funding/SecondHolder', ['stepData' => $this->getStepStoredData(), 'previousRoute' => $proposal['previous_route'], 'ccFirst' => EmissionCitizenCard::props(Route::currentRouteName(), $proposal)]);
     }
 
     public function secondHolderPost(Request $request)
@@ -189,8 +208,11 @@ class FundingProposalEmissionController extends Controller
             'phone_number.regex' => 'O número de telefone deve ter entre 7 e 20 caracteres e conter apenas números, espaços, hífens e o símbolo +.',
         ]);
 
+        $this->requireCitizenCardReview($request);
+
         $proposal = session()->get('proposal');
         $proposal['steps'][$proposal['current_route']] = $validated;
+        $proposal = EmissionCitizenCard::bindToStep($proposal, $proposal['current_route']);
 
         // Convert POST route to GET route for back button (if applicable)
         $currentRoute = $proposal['current_route'];
@@ -515,6 +537,9 @@ class FundingProposalEmissionController extends Controller
                 ]);
             }
 
+            // LF-324 — the draft this session continued is now a proposal.
+            \App\Models\ProposalDraft::forgetSessionDraft(Auth::id(), session()->get('proposal', []));
+
             // Clear session after successful submission
             session()->forget('proposal');
 
@@ -687,7 +712,16 @@ class FundingProposalEmissionController extends Controller
             ];
         }
 
+        // LF-100556 — the upload posts this back; a page left open while the
+        // holder was replaced in another tab is refused instead of misfiling.
+        foreach ($titulars as &$titular) {
+            $titularStep = CCDocumentController::fundingTitularStep($titular['index']);
+            $titular['token'] = CCDocumentController::fundingTitularToken($titularStep, $steps[$titularStep]);
+        }
+        unset($titular);
+
         // LF-100554 — never show as uploaded a file this session did not upload.
+        // LF-100556 — nor one uploaded for a holder the step no longer names.
         [$proposal, $discardedIdentityDocuments] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
         session()->put('proposal', $proposal);
         // LF-100376 (depois da reconciliação acima): só o que a emissão vai

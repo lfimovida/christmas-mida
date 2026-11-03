@@ -239,10 +239,19 @@ class MidaSystemPrompt
                 ? 'Comissões → /comissoes/financeira (comissões da rede por mês).'
                 : 'Comissões → /comissoes (resumos mensais, recibos, detalhe por apólice); dívida de cancelados e fundo de retenção na mesma área.';
         }
+        // LF-1399 — a mesma regra do `role:` da rota (HierarchyFinanceScope).
+        if (\App\Support\HierarchyFinanceScope::allows($user)) {
+            $lines[] = 'Comissões da equipa → /comissoes/equipa (líquido por mês publicado, estado do pagamento e valor em carteira de cada pessoa da estrutura, com totais; exportação CSV na mesma página).';
+        }
         $lines[] = 'Painel → /painel'.($dashboard('dashboard.wallets') ? '; carteiras → /painel/carteiras' : '').' (valor da carteira e desbloqueio).';
         $lines[] = 'Seguros → '.$join(['/simular' => true, '/simulacoes' => $insurance]).' (simuladores Vida Pleno, Vida Habitação, Saúde, Acidentes Pessoais).';
         if (ReviewProposalsAccess::allows($user)) {
-            $lines[] = 'Rever propostas e apólices → /proposta/revisao (também /apolices).';
+            // LF-1403 — quem entra nas duas listas tem um só cartão «Rever» na
+            // página inicial, com os separadores Seguros e Crédito (ReviewTabs);
+            // a mesma condição que o cartão e os separadores leem de routeAccess.
+            $lines[] = ProcessManagementAccess::allows($user)
+                ? 'Rever (cartão «Rever» na página inicial) → /proposta/revisao (separador Seguros: propostas e apólices; também /apolices) e /processos (separador Crédito: processos de crédito).'
+                : 'Rever propostas e apólices → /proposta/revisao (também /apolices).';
         }
         if (MidaNavigation::offersAtRisk($user)) {
             $lines[] = 'Carteira Real Vida / cobranças → /lembretes/apolices-em-risco (apólices em cobrança, com atraso e em processo de anulação).';
@@ -274,9 +283,20 @@ class MidaSystemPrompt
             $lines[] = 'Documentos → /documentos. Calendário → /calendario.';
         }
         $lines[] = 'Notificações → /notificacoes.';
+        // LF-1488 — «O Meu Contrato» (LF-1161): a mesma regra do cartão e da página
+        // (ConsultantContractAccess), por pessoa e não por cargo. A página inicial
+        // do formando não desenha o cartão (Homepage/Trainee.jsx, showMyContract=false):
+        // a Mida não manda procurar aí o que não está.
+        if ($homepageRole !== 'Trainee' && \App\Support\ConsultantContractAccess::allows($user)) {
+            $lines[] = 'O Meu Contrato → /academia/contrato (cartão «O Meu Contrato» na página inicial: o contrato assinado e o registo de que a cópia do BI/CC foi eliminada, só em leitura).';
+        }
         // LF-100512 — só a quem a definição «Quem abre as reuniões da Mida» dá o painel.
         if (\App\Support\MidaMeetingAccess::allows($user)) {
             $lines[] = 'Reuniões da Mida → /mida/reunioes (enviar a Mida a uma reunião Zoom, Meet ou Teams; estado, ata e gravação).';
+        }
+        // LF-1132 — a mesma lista de papéis da rota (WhatsAppUnmatchedAccess).
+        if (\App\Support\WhatsAppUnmatchedAccess::allowsByRoleNames($user)) {
+            $lines[] = 'WhatsApp por associar → /whatsapp/por-associar (menu da conta: mensagens de números sem titular; associar a um titular ou descartar).';
         }
         if ($dashboard('dashboard.payments')) {
             $lines[] = 'Pagamentos → /painel/pagamentos.';

@@ -60,6 +60,7 @@ class LeadConsentController extends Controller
         MarketingConsent::SOURCE_RECRUITMENT => 'Recrutamento',
         MarketingConsent::SOURCE_FINANCING => 'Financiamento',
         MarketingConsent::SOURCE_SIMULATOR => 'Simulador',
+        MarketingConsent::SOURCE_META_LEAD_ADS => 'Anúncio Meta',
         MarketingConsent::SOURCE_CREDIT_PROCESS => 'Processo de crédito',
     ];
 

@@ -339,12 +339,24 @@ class OrganogramaReadAccessTest extends TestCase
         ];
     }
 
+    /** Na escrita o Nacional reestrutura só a sua rede (LF-1506), por isso a âncora é outra. */
+    public static function operationsDirectorSecondRolesForMove(): array
+    {
+        return [
+            'DO + Super Gestor de Crédito' => ['CreditManager', false],
+            // Âncora: lê com a rede inteira e não tem limite de rede, alarga.
+            'DO + Coordenador Administrativo' => ['AdministrativeCoordinator', true],
+            // LF-1506: o limite de rede do Nacional vale também com um segundo papel.
+            'DO + Coordenador Nacional' => ['NationalCoordinator', false],
+        ];
+    }
+
     /**
      * LF-100195 (revisão) — a mesma regra na escrita: o controlo de âmbito do
      * updateSupervisor só deixa um segundo papel alargar se ele ler o
      * organograma.
      *
-     * @dataProvider operationsDirectorSecondRoles
+     * @dataProvider operationsDirectorSecondRolesForMove
      */
     public function test_update_supervisor_scope_is_widened_only_by_a_role_that_reads(string $second, bool $moves): void
     {

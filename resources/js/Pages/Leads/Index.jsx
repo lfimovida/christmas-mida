@@ -1,5 +1,5 @@
 import { Head, Link, router, useForm, usePage } from "@inertiajs/react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
@@ -12,6 +12,7 @@ import { LEAD_STATUS_TONE, statusBadgeBordered, statusTopBorder } from "@/lib/st
 import { Button } from "@/Components/ui/button";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import { takePrefill } from "@/Components/Mida/prefill.js";
 
 const STATUS_COLORS = Object.fromEntries(
     Object.keys(LEAD_STATUS_TONE).map((k) => [k, statusBadgeBordered(LEAD_STATUS_TONE, k)]),
@@ -85,6 +86,20 @@ export default function Index({
         rating: 0,
         notes: "",
     });
+
+    // LF-1559 — a Mida preparou esta lead (open_page): o formulário abre-se
+    // preenchido para a pessoa rever e gravar ela própria. Uma escolha que este
+    // ecrã não oferece fica com o valor de origem.
+    useEffect(() => {
+        const values = takePrefill("lead_create", ["name", "phone", "email", "interest", "source", "notes"]);
+        if (!values) return;
+        const offered = (options, value) => (options || []).some((o) => String(o?.value ?? o?.id ?? o) === value);
+        if (values.source && !offered(sources, values.source)) delete values.source;
+        if (values.interest && !offered(interests, values.interest)) delete values.interest;
+        setData((current) => ({ ...current, ...values }));
+        setShowCreate(true);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
 
     const applyFilter = (patch) => {
         // `filters` traz o filtro de campanha já resolvido (campaign_id +

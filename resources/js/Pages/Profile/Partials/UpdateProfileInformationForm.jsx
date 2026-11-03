@@ -6,7 +6,7 @@ import { Link, useForm, usePage } from '@inertiajs/react';
 import { Transition } from '@headlessui/react';
 import { handleToast } from '@/Components/toast';
 
-export default function UpdateProfileInformation({ mustVerifyEmail, status, className = '' }) {
+export default function UpdateProfileInformation({ mustVerifyEmail, status, pendingEmail = null, className = '' }) {
     const user = usePage().props.auth.user;
 
     const { data, setData, patch, errors, processing, recentlySuccessful } = useForm({
@@ -107,25 +107,53 @@ export default function UpdateProfileInformation({ mustVerifyEmail, status, clas
                     <InputError className="mt-2" message={errors.agent_code} />
                 </div>
 
-                {mustVerifyEmail && user.email_verified_at === null && (
+                {/* LF-100154 — o email novo só substitui o atual depois de confirmado pelo link. */}
+                {mustVerifyEmail && (pendingEmail || user.email_verified_at === null) && (
                     <div>
                         <p className="text-sm mt-2 text-neutral-900">
-                            Your email address is unverified.
+                            {pendingEmail
+                                ? <>Enviámos um link para <strong>{pendingEmail}</strong>. O email da conta só muda depois de o confirmar; até lá continua a ser o atual.{" "}</>
+                                : <>O seu endereço de email ainda não foi verificado.{" "}</>}
                             <Link
                                 href={route('verification.send')}
                                 method="post"
                                 as="button"
                                 className="underline text-sm text-neutral-700 hover:text-neutral-900 rounded-lg focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500"
                             >
-                                Click here to re-send the verification email.
+                                Clique aqui para reenviar o email de verificação.
                             </Link>
                         </p>
+                    </div>
+                )}
 
-                        {status === 'verification-link-sent' && (
-                            <div className="mt-2 font-medium text-sm text-green-600">
-                                A new verification link has been sent to your email address.
-                            </div>
-                        )}
+                {status === 'verification-link-sent' && (
+                    <div className="mt-2 font-medium text-sm text-green-600">
+                        Enviámos um novo link de verificação.
+                    </div>
+                )}
+                {status === 'pending-email-sent' && (
+                    <div className="mt-2 font-medium text-sm text-green-600">
+                        Enviámos um link de confirmação para o email novo. O email da conta muda quando clicar nele.
+                    </div>
+                )}
+                {status === 'verification-link-failed' && (
+                    <div className="mt-2 font-medium text-sm text-red-600">
+                        Não foi possível enviar o email de confirmação, por isso o email da conta não foi alterado. Tente novamente mais tarde.
+                    </div>
+                )}
+                {status === 'verification-link-throttled' && (
+                    <div className="mt-2 font-medium text-sm text-red-600">
+                        Já enviámos vários emails de confirmação na última hora. Aguarde um pouco antes de tentar de novo; nada foi alterado.
+                    </div>
+                )}
+                {status === 'email-changed' && (
+                    <div className="mt-2 font-medium text-sm text-green-600">
+                        Email confirmado: a conta passou a usar o endereço novo.
+                    </div>
+                )}
+                {status === 'pending-email-taken' && (
+                    <div className="mt-2 font-medium text-sm text-red-600">
+                        Esse endereço passou entretanto a pertencer a outra conta; o email da conta não foi alterado.
                     </div>
                 )}
 

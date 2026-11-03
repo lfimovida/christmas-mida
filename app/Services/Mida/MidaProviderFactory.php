@@ -64,11 +64,15 @@ final class MidaProviderFactory
         \App\Services\ProcessEmail\EmailAiSummarizer::class => 'email_summary',
         \App\Services\ProcessEmail\ProcessEmailSummarizer::class => 'email_summary',
         \App\Services\Tickets\MidaTicketSuggestionService::class => 'ticket_drafts',
+        // LF-100456 — the lost-email triage: subject + sender name/domain and the
+        // candidates' holder names. Azure, like the rest; moving it is a decision.
+        \App\Services\ProcessEmail\EmailTriageSuggester::class => self::AZURE_ONLY,
         \App\Services\RealEstateCpcvClauseWriter::class => self::AZURE_ONLY,
         \App\Services\RealEstateListingTextWriter::class => self::AZURE_ONLY,
         \App\Services\Fine\FineExtractionService::class => self::AZURE_ONLY,
         \App\Services\Fine\FineReportWriter::class => self::AZURE_ONLY,
         \App\Services\CitizenCard\CitizenCardExtractionService::class => self::AZURE_ONLY,
+        \App\Services\CitizenCard\CitizenCardReader::class => self::AZURE_ONLY,
         \App\Services\Mida\MidaEmbedder::class => self::AZURE_ONLY,
         \App\Console\Commands\MidaEvalCommand::class => self::AZURE_ONLY,
     ];

@@ -336,7 +336,7 @@ test("uma locução perdida dá UM evento, e a falha repetível fica em migalha"
 });
 
 test("a falha chega ao GlitchTip — e nunca leva o texto da locução", () => {
-    assert.match(hook, /Sentry\.captureMessage\(`Mida speech failed: \$\{stage\}`\)/);
+    assert.match(hook, /Sentry\.captureMessage\(`Mida speech failed: \$\{stage\} \(#\$\{nth\} nesta sessão\)`\)/);
     assert.match(hook, /console\.warn\("\[Mida\] falha de síntese de voz:"/);
 
     // A função de report só recebe `stage` e `detail`; o texto falado nunca lá

@@ -5,7 +5,7 @@ import MidaAvatar from "@/Components/Mida/Avatar/MidaAvatar";
 
 const states = ["idle", "listening", "thinking", "speaking", "greet"];
 
-export default function MidaVisualAssetPreview({ auth, release, assetUrls, activeReleaseId = null }) {
+export default function MidaVisualAssetPreview({ auth, release, assetUrls, activeReleaseId = null, warnings = [] }) {
     const [state, setState] = useState("idle");
     const active = release.id === activeReleaseId;
 
@@ -18,6 +18,10 @@ export default function MidaVisualAssetPreview({ auth, release, assetUrls, activ
                 <p className={active ? "text-green-700 font-semibold" : "text-amber-800 font-semibold"}>{active ? "Release ativa" : "RELEASE EM TESTE — NÃO ATIVA"}</p>
                 <p className="text-sm text-neutral-700">{release.note}</p>
             </header>
+            {warnings.length > 0 && <div role="note" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                <p className="font-semibold">Modelo incompleto: a Mida funciona, mas não a 100%</p>
+                <ul className="mt-1 list-disc pl-5">{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+            </div>}
             <div className="flex flex-wrap gap-2" aria-label="Estado da animação">
                 {states.map((item) => <button key={item} type="button" onClick={() => setState(item)} aria-pressed={state === item} className={`rounded-lg px-3 py-1 text-sm border ${state === item ? "bg-primary text-white" : "bg-white"}`}>{item}</button>)}
             </div>

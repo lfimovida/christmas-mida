@@ -32,6 +32,7 @@ use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
 use App\Services\SimulationMapService;
 use App\Support\BankNameMatcher;
+use App\Support\HierarchyFinanceScope;
 use App\Support\ProcessManagementAccess;
 use App\Support\ReviewProposalsAccess;
 use App\Support\RouteRoleGate;
@@ -149,6 +150,8 @@ class MidaToolRegistry
     private const TOOL_LABELS = [
         'get_process_email_context' => 'A consultar as comunicações do processo…',
         'navigate_platform' => 'A preparar a navegação…',
+        'open_page' => 'A preparar a página…',
+        'get_house' => 'A consultar a casa…',
         'get_current_user' => 'A confirmar quem és…',
         'list_processes' => 'A consultar os processos de crédito…',
         'get_process' => 'A abrir o processo…',
@@ -210,15 +213,10 @@ class MidaToolRegistry
         return self::TOOL_LABELS[$tool] ?? 'A consultar os dados…';
     }
 
-    /** Roles allowed to view credit processes (mirrors ProcessManagementController::checkAccess). */
-    private const PROCESS_VIEW_ROLES = [
-        'CreditManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector',
-        'Coordinator', 'NationalCoordinator', 'AdministrativeCoordinator',
-        'OperationsDirector', 'FinancialDirector',
-    ];
-
-    /** LF-100316: the case manager needs lookup for documentary review, not pipeline or notes. */
-    private const PROCESS_LOOKUP_ROLES = [...self::PROCESS_VIEW_ROLES, 'CreditTeamManager'];
+    // LF-100350 — quem vê processos pela Mida (listar, ver, pipeline, notas,
+    // FINE…) é ProcessManagementAccess::midaRoles(): a lista da rota
+    // /processos, não uma cópia. A cópia antiga («mirrors checkAccess») tinha
+    // esquecido a Gestora de Equipa de Crédito e os regionais.
 
     /** Roles that can move a process stage / priority / assignment. */
     private const PROCESS_EDIT_ROLES = [
@@ -229,7 +227,7 @@ class MidaToolRegistry
     /**
      * Roles that may CREATE a credit process. Mirrors the $canCreateProcesso
      * list inside ProcessManagementController::store() — deliberately narrower
-     * than PROCESS_VIEW_ROLES (a Consultant creates processes through the
+     * than ProcessManagementAccess::midaRoles() (a Consultant creates processes through the
      * emission wizard, which is session-driven and not drivable from a tool).
      */
     private const PROCESS_CREATE_ROLES = [
@@ -382,6 +380,14 @@ class MidaToolRegistry
             return array_values(array_unique(array_filter(array_map('intval', $result['process_links']))));
         }
 
+        if ($tool === 'open_page') {
+            // LF-1559 — só o processo que a Mida também lê para esta pessoa vem
+            // no resultado (MidaNavigation::openPage); é por ele que o turno se liga.
+            $id = (int) ($decoded['process_id'] ?? 0);
+
+            return $id > 0 ? [$id] : [];
+        }
+
         if ($argument = self::PROCESS_ARGUMENT[$tool] ?? null) {
             // O processo que a ferramenta RESOLVEU manda sobre o argumento: um
             // pedido por número («5011») não traz o id interno no argumento.
@@ -502,6 +508,10 @@ class MidaToolRegistry
             in_array($name, ['list_notifications', 'mark_notification_read'], true) => ! VisualDesignerAccess::restricts($user),
             // These are general sources or the caller's own assistant/profile.
             // MidaController enforces MidaAccess; no private business page is needed.
+            // LF-1559 — atrás da flag; cada destino de open_page verifica o
+            // seu próprio acesso (MidaNavigation::openPage), get_house a casa.
+            $name === 'open_page' => MidaPageContext::enabled(),
+            $name === 'get_house' => MidaPageContext::enabled() && \App\Support\HousingManagementAccess::allows($user),
             in_array($name, ['navigate_platform', 'get_current_user', 'remember', 'forget', 'search_user_manual',
                 'search_product_docs', 'search_internal_docs', 'search_dre', 'search_asf', 'search_bdp', 'search_impic'], true) => true,
             // LF-1163: the public credit simulator's own IMT + Selo formula (open to
@@ -571,6 +581,10 @@ class MidaToolRegistry
 
     public function executeForChat(string $name, #[\SensitiveParameter] array $args, User $user): array
     {
+        // LF-1559 — «aqui» / «este processo»: sem id, a ferramenta recebe o
+        // registo aberto, que o MidaChatService já verificou para esta pessoa.
+        // Antes de tudo, para a pré-visualização e a confirmação verem os mesmos argumentos.
+        $args = $this->effectiveArgs($name, $args);
         $store = app(MidaFragmentStore::class);
         // Lead mutations can also read a converted process. Capture that origin
         // before the tool runs, exactly as for direct process arguments.
@@ -985,6 +999,8 @@ class MidaToolRegistry
 
             $result = match ($name) {
                 'navigate_platform' => app(MidaNavigation::class)->resolve($args, $user),
+                'open_page' => app(MidaNavigation::class)->openPage($args, $user, $this),
+                'get_house' => $this->getHouse($args, $user),
                 'get_current_user' => $this->getCurrentUser($user),
                 'list_processes' => $this->listProcesses($args, $user),
                 'get_process' => $this->getProcess($args, $user),
@@ -1701,7 +1717,11 @@ class MidaToolRegistry
     /** The months the caller may see, newest first, with the net actually paid. */
     private function listCommissionMonths(array $args, User $user): array
     {
-        [$target, $error] = $this->resolveCommissionTarget($args, $user);
+        // LF-1399 — a única ferramenta de comissões aberta à estrutura: é o que
+        // a página «Comissões da equipa» mostra (líquido e estado por mês
+        // publicado). O detalhe por apólice, o resumo e a dívida ficam no
+        // próprio e no CEO/DF, como os ecrãs.
+        [$target, $error] = $this->resolveCommissionTarget($args, $user, true);
         if ($error !== null) {
             return $this->fail($error);
         }
@@ -2477,6 +2497,38 @@ class MidaToolRegistry
     }
 
     // ---------------------------------------------------------------- WRITE --
+
+    /**
+     * LF-1559 — uma casa da Gestão de Imóveis, com a regra da página de edição
+     * (readableHouse). Só o que o formulário mostra sobre o anúncio; as notas
+     * privadas e os contactos ficam de fora.
+     */
+    private function getHouse(array $args, User $user): array
+    {
+        $house = $this->readableHouse($user, self::positiveId($args['house_id'] ?? null) ?? 0);
+        if ($house === null) {
+            return $this->fail('Casa não encontrada ou sem acesso.');
+        }
+        $pending = is_array($house->pending_changes) ? $house->pending_changes : [];
+
+        return $this->ok([
+            'id' => $house->id,
+            'title' => $house->title,
+            'status' => $house->status ?? 'approved',
+            'is_active' => (bool) $house->is_active,
+            'pending_change_fields' => array_values(array_map('strval', array_keys($pending))),
+            'listing_type' => $house->listing_type,
+            'property_type' => $house->property_type,
+            'price' => $house->price !== null ? (float) $house->price : null,
+            'bedrooms' => $house->bedrooms,
+            'area' => $house->area !== null ? (float) $house->area : null,
+            'city' => $house->city,
+            'district' => $house->district,
+            'images' => $house->images()->count(),
+            'documents' => $house->documents()->count(),
+            'updated_at' => optional($house->updated_at)->toDateTimeString(),
+        ]);
+    }
 
     private function addLeadNote(array $args, User $user): array
     {
@@ -3475,6 +3527,74 @@ class MidaToolRegistry
             && app(MidaFragmentStore::class)->withdrawnProcessIds([$processId]) === [];
     }
 
+    /**
+     * LF-1559 (revisão #794) — um id de registo vindo do modelo: um inteiro
+     * positivo ou uma string só de dígitos. `[42]`, `true`, `"42abc"` e `42.9`
+     * passavam por (int) ou FILTER_VALIDATE_INT e abriam o registo 1 ou 42.
+     */
+    public static function positiveId(mixed $value): ?int
+    {
+        if (is_string($value) && preg_match('/^[0-9]{1,18}$/D', $value) === 1) {
+            $value = (int) $value;
+        }
+
+        return is_int($value) && $value > 0 ? $value : null;
+    }
+
+    /**
+     * LF-1559 (revisão #794) — o processo que open_page pode abrir: a regra do
+     * detalhe da plataforma (/processos/por-id, ProcessManagementAccess), e não
+     * a capacidade get_process — um Coordenador Norte/Sul abre lá os processos
+     * da sua estrutura, mesmo sem a Mida os ler por ele. Tal como no resto da
+     * Mida, um processo retirado (RGPD) ou «Recusado RGPD» não se abre por aqui.
+     */
+    public function canOpenProcess(User $user, int $processId): bool
+    {
+        if ($processId < 1 || ! ProcessManagementAccess::allows($user)) {
+            return false;
+        }
+
+        return ProcessManagementAccess::proposalsQuery($user)->whereKey($processId)
+            ->where('stage', '!=', 'Recusado RGPD')->exists()
+            && app(MidaFragmentStore::class)->withdrawnProcessIds([$processId]) === [];
+    }
+
+    /**
+     * Os argumentos que a ferramenta recebe de facto neste turno: com o registo
+     * aberto no lugar do id que o modelo não deu (MidaPageContext). A
+     * proveniência e as ligações RGPD do MidaChatService usam estes, não os do modelo.
+     */
+    public function effectiveArgs(string $name, #[\SensitiveParameter] array $args): array
+    {
+        return MidaPageContext::withRecordDefault($name, $args, $this->turnClient['page_record'] ?? null);
+    }
+
+    /**
+     * LF-1559 — a lead que a Mida pode ler para esta pessoa: o Centro de Leads
+     * que a plataforma lhe oferece e a mesma visibilidade das ferramentas de
+     * leads (Lead::visibleTo, sem as leads em retirada).
+     */
+    public function canReadLead(User $user, int $leadId): bool
+    {
+        return $leadId > 0 && \App\Support\HomepageNavigationAccess::leadCentre($user)
+            && $this->visibleLeadsQuery($user)->whereKey($leadId)->exists();
+    }
+
+    /**
+     * LF-1559 — a casa da Gestão de Imóveis que esta pessoa abre: a rota
+     * (HousingManagementAccess) e, dentro dela, HousePolicy::update (a gestão
+     * vê todas; o Agente Imobiliário só as suas).
+     */
+    public function readableHouse(User $user, int $houseId): ?\App\Models\House
+    {
+        if ($houseId < 1 || ! \App\Support\HousingManagementAccess::allows($user)) {
+            return null;
+        }
+        $house = \App\Models\House::find($houseId);
+
+        return $house !== null && app(\App\Policies\HousePolicy::class)->update($user, $house)->allowed() ? $house : null;
+    }
+
     /** The same role/team scope as canReadProcess, resolved once for a history. */
     public function readableProcessIds(User $user, array $processIds): array
     {
@@ -3490,9 +3610,7 @@ class MidaToolRegistry
 
     private function processLookupQuery(User $user, bool $filterWithdrawn = true)
     {
-        return $user->getRoleNames()->first() === 'CreditTeamManager'
-            ? ($filterWithdrawn ? $this->withoutWithdrawnProcesses(ProcessManagementAccess::proposalsQuery($user)) : ProcessManagementAccess::proposalsQuery($user))
-            : $this->visibleProposalsQuery($user, $filterWithdrawn);
+        return $this->visibleProposalsQuery($user, $filterWithdrawn);
     }
 
     private function withoutWithdrawnProcesses($query)
@@ -3503,29 +3621,38 @@ class MidaToolRegistry
     }
 
     /**
-     * Existing MIDA scope, preserved for tools outside documentary review.
-     *
-     * LF-100264 — READ tools: the team the platform lets the role SEE
-     * (getTeamViewScope; a Diretor de Equipa's whole structure, like
-     * /processos). The WRITE tools look the process up through
+     * READ tools: exactly the processes /processos shows this user —
+     * ProcessManagementAccess::proposalsQuery(), the query the controller
+     * lists with (LF-100350; was a copy that gave the Gestora de Equipa de
+     * Crédito her team instead of her assigned cases, and the regionals
+     * nothing). The WRITE tools look the process up through
      * actionableProposalsQuery() instead, the team he may EDIT.
      * filterWithdrawn (main): exclui os processos retirados da Mida.
      */
     private function visibleProposalsQuery(User $user, bool $filterWithdrawn = true)
     {
-        return $this->teamProposalsQuery($user, $user->getTeamViewScope(), $filterWithdrawn);
+        $query = ProcessManagementAccess::proposalsQuery($user);
+
+        return $filterWithdrawn ? $this->withoutWithdrawnProcesses($query) : $query;
     }
 
     /**
      * WRITE tools (note, priority, stage, assignment, …): the processes the
-     * role may act on — getTeamMembers(), the directs for a Diretor de
-     * Equipa, as ProcessManagementController::canEditProposal(). The
-     * controller re-checks anyway; this keeps a dry-run from previewing an
-     * action on a process the platform will then refuse (LF-100264).
+     * role may act on, as ProcessManagementController::canEditProposal()
+     * decides — the Gestora de Equipa de Crédito on her assigned cases
+     * (proposalAssignedToGc, the same predicate as proposalsQuery), everyone
+     * else on RegionalCoordinators::teamMembers() (the directs for a Diretor
+     * de Equipa; a regional's structure). The controller re-checks anyway;
+     * this keeps a dry-run from previewing an action on a process the
+     * platform will then refuse (LF-100264).
      */
     private function actionableProposalsQuery(User $user)
     {
-        return $this->teamProposalsQuery($user, $user->getTeamMembers());
+        if ($user->getRoleNames()->first() === 'CreditTeamManager') {
+            return ProcessManagementAccess::proposalsQuery($user);
+        }
+
+        return $this->teamProposalsQuery($user, \App\Support\RegionalCoordinators::teamMembers($user));
     }
 
     private function teamProposalsQuery(User $user, $team, bool $filterWithdrawn = false)
@@ -3562,12 +3689,24 @@ class MidaToolRegistry
      *
      * @return array{0: ?User, 1: ?string} [target, error]
      */
-    private function resolveCommissionTarget(array $args, User $user): array
+    private function resolveCommissionTarget(array $args, User $user, bool $hierarchy = false): array
     {
         $requested = (int) ($args['user_id'] ?? 0);
 
         if ($requested <= 0 || $requested === $user->id) {
             return [$user, null];
+        }
+
+        // LF-1399 — a chefia (DE, DDJ, Coordenador Nacional) lê quem está na
+        // sua estrutura, a mesma regra da página (HierarchyFinanceScope). Fora
+        // dela a resposta é a mesma de quem não existe.
+        if ($hierarchy && ! in_array($user->getRoleNames()->first(), self::COMMISSION_PRIVILEGED_ROLES, true)
+            && HierarchyFinanceScope::allows($user)) {
+            if (! HierarchyFinanceScope::covers($user, $requested)) {
+                return [null, 'Só posso consultar as comissões de quem está na sua estrutura.'];
+            }
+
+            return [User::find($requested), null];
         }
 
         if (! in_array($user->getRoleNames()->first(), self::COMMISSION_PRIVILEGED_ROLES, true)) {
@@ -3651,6 +3790,11 @@ class MidaToolRegistry
             'amount' => $row['amount'] ?? 0,
             'days_overdue' => $row['days_overdue'] ?? 0,
             'due_date' => $row['due_date'] ? (string) $row['due_date'] : null,
+            // LF-1140 — the same Multibanco reference the «Apólices em risco»
+            // table shows this viewer; null = «sem referência MB». Both or
+            // neither: half a pair cannot be paid.
+            'mb_entity' => ($row['entity_mb'] ?? null) && ($row['reference_mb'] ?? null) ? $row['entity_mb'] : null,
+            'mb_reference' => ($row['entity_mb'] ?? null) && ($row['reference_mb'] ?? null) ? $row['reference_mb'] : null,
         ];
 
         if ($showOwner) {
@@ -4091,6 +4235,37 @@ class MidaToolRegistry
                     ],
                 ],
             ],
+            'open_page' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'open_page',
+                    'description' => 'Abre para o utilizador REVER uma página da plataforma: um formulário pré-preenchido (form) ou o detalhe de um registo (record_type + record_id). Nunca submete nem grava: o utilizador revê e submete ele próprio. Use quando o utilizador pedir para abrir/preparar um formulário («prepara-me uma lead para a Ana, 912…») ou abrir um processo, lead ou casa concretos. Para as páginas gerais use navigate_platform.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'properties' => [
+                            'form' => ['type' => 'string', 'enum' => array_keys(MidaNavigation::PREFILL_FORMS), 'description' => 'lead_create: o formulário «Nova lead» do Centro de Leads.'],
+                            'prefill' => ['type' => 'object', 'description' => 'Valores para o formulário. lead_create: name, phone, email, interest, source, notes. Só o que o utilizador disse; nunca invente.'],
+                            'record_type' => ['type' => 'string', 'enum' => array_keys(MidaNavigation::RECORD_PAGES)],
+                            'record_id' => ['type' => 'integer', 'minimum' => 1],
+                        ],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
+            'get_house' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'get_house',
+                    'description' => 'Consulta UMA casa da Gestão de Imóveis: estado de aprovação, se está ativa, alterações pendentes de aprovação, preço, tipologia, localização, número de fotografias e documentos. Apenas leitura. Use para «como está esta casa?» ou «o que falta nesta casa?».',
+                    'parameters' => [
+                        'type' => 'object', 'required' => ['house_id'],
+                        'properties' => [
+                            'house_id' => ['type' => 'integer', 'minimum' => 1],
+                        ],
+                        'additionalProperties' => false,
+                    ],
+                ],
+            ],
             'get_current_user' => [
                 'roles' => '*',
                 'def' => [
@@ -4100,7 +4275,7 @@ class MidaToolRegistry
                 ],
             ],
             'list_processes' => [
-                'roles' => self::PROCESS_LOOKUP_ROLES,
+                'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'list_processes',
                     'description' => 'Lista processos de crédito (gestão de crédito) visíveis para o utilizador, com filtros opcionais. Devolve apenas os processos a que o utilizador tem acesso.',
@@ -4116,7 +4291,7 @@ class MidaToolRegistry
                 ],
             ],
             'get_process' => [
-                'roles' => self::PROCESS_LOOKUP_ROLES,
+                'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'get_process',
                     'description' => 'Obtém o detalhe de um processo de crédito (etapa, prioridade, responsável, notas recentes) pelo seu ID.',
@@ -4265,7 +4440,7 @@ class MidaToolRegistry
                         'type' => 'object',
                         'properties' => [
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de meses (1-24, por omissão 12).'],
-                            'user_id' => ['type' => 'integer', 'description' => 'Apenas CEO/Diretor Financeiro.'],
+                            'user_id' => ['type' => 'integer', 'description' => 'Outra pessoa: CEO/Diretor Financeiro (qualquer); DE, DDJ e Coordenador Nacional (só quem está na sua estrutura).'],
                         ],
                     ],
                 ],
@@ -4328,7 +4503,7 @@ class MidaToolRegistry
                 'roles' => '*',
                 'def' => [
                     'name' => 'list_at_risk_policies',
-                    'description' => 'Lista as apólices de uma das categorias da carteira Real Vida (em cobrança, atraso, anulação, cobrados, anulados), das mais críticas para as menos. No cartão "overdue" pode filtrar por prioridade (dias de atraso).',
+                    'description' => 'Lista as apólices de uma das categorias da carteira Real Vida (em cobrança, atraso, anulação, cobrados, anulados), das mais críticas para as menos. No cartão "overdue" pode filtrar por prioridade (dias de atraso). Cada apólice traz a referência Multibanco do recibo (mb_entity + mb_reference) quando a Real Vida a emitiu; null = sem referência MB (ex.: débito direto).',
                     'parameters' => [
                         'type' => 'object',
                         'properties' => [
@@ -4355,7 +4530,7 @@ class MidaToolRegistry
                 ],
             ],
             'get_process_pipeline_counts' => [
-                'roles' => self::PROCESS_VIEW_ROLES,
+                'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'get_process_pipeline_counts',
                     'description' => 'Distribuição dos processos de crédito visíveis por etapa e por prioridade, com o total e quantos ainda estão em curso. Use para "como está o meu pipeline" antes de listar processos.',
@@ -4363,7 +4538,7 @@ class MidaToolRegistry
                 ],
             ],
             'get_process_documents_status' => [
-                'roles' => array_values(array_diff(ProcessManagementAccess::ROLES, ['Trainee'])),
+                'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'get_process_documents_status',
                     'description' => 'Consultar APENAS quando o utilizador pedir a revisão documental de um processo de crédito. Devolve checklist e estados em falta, pendente, rejeitado e aprovado na plataforma, FINEs por banco/cenário e casos sem FINE válida, e contagem de Outros Documentos. Read-only: não aprova, rejeita nem analisa o conteúdo dos ficheiros; presença não significa aprovação. Listas vazias significam zero itens; secções indisponíveis não foram consultadas.',
@@ -4499,7 +4674,7 @@ class MidaToolRegistry
             ],
 
             'add_process_note' => [
-                'roles' => self::PROCESS_VIEW_ROLES,
+                'roles' => ProcessManagementAccess::midaRoles(),
                 'def' => [
                     'name' => 'add_process_note',
                     'description' => 'Adiciona uma nota a um processo de crédito. ESCRITA: chame primeiro com dry_run=true para pré-visualizar; só após confirmação do utilizador chame com dry_run=false.',

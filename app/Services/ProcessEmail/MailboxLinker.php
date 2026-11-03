@@ -62,6 +62,9 @@ class MailboxLinker
             throw ValidationException::withMessages(['proposal_id' => $e->getMessage()]);
         }
 
+        // LF-1551 — um resumo feito com este email enquanto era só índice sai:
+        // o texto passa a ser do processo e segue as regras do processo.
+        \App\Models\EmailAiSummary::purgeIndexSources([(int) $email->id]);
         $linked = $this->recorder->fillLinked($email, $proposal, $parsed, false);
         Log::info('Email da caixa ligado a um processo', ['email_id' => $email->id, 'proposal_id' => $proposal->id]);
 

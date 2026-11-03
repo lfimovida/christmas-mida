@@ -104,10 +104,31 @@ trait MakesRealEstateProcesses
         $process = $this->makeProcess($consultant, $attrs);
         $this->signRgpd($process);
         $this->registerContract($process);
+        $this->deliverEnergyCertificate($process);
         $process->house->update(['is_active' => true]);
         $process->forceFill(['stage' => 'Anúncio do Imóvel'])->save();
 
         return $process->fresh();
+    }
+
+    /**
+     * LF-1502 — o Certificado Energético entregue na checklist do processo:
+     * sem ele (ou a exceção da gestão) a casa não passa a publicada.
+     */
+    protected function deliverEnergyCertificate(RealEstateProcess $process): \App\Models\Document
+    {
+        $slot = \App\Models\PropertyRequiredDocument::all()->first(
+            fn ($d) => \App\Models\PropertyRequiredDocument::titleKey($d->title) === \App\Models\PropertyRequiredDocument::titleKey(House::ENERGY_CERTIFICATE_TITLE)
+        );
+        if (! $slot) {
+            throw new \LogicException('seedRealEstateWorld() semeia a checklist com o Certificado Energético.');
+        }
+
+        return \App\Models\Document::create([
+            'name' => 'certificado-energetico.pdf', 'path' => 'x/ce-'.$process->id.'.pdf', 'size' => 1, 'url' => null,
+            'is_public' => false, 'real_estate_process_id' => $process->id,
+            'property_required_document_id' => $slot->id, 'created_by' => $process->assigned_user_id,
+        ]);
     }
 
     /** Uma proposta REGISTADA (o que o consultor faz à mão). */
