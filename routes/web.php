@@ -363,6 +363,15 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
     // LF-1460 — «Enviar à gestora» da secção «Imóvel» (documentos para a avaliação).
     Route::post('/docs/{token}/imovel/enviar', [\App\Http\Controllers\DocumentUploadController::class, 'submitProperty'])->name('public.docs.property-submit');
+    // LF-1560 (fatia 2) — «Obter automaticamente» das Finanças / Segurança
+    // Social: abrir, consultar e cancelar a sessão de login transmitido. O
+    // login em si vai da página diretamente para o serviço de sessões.
+    Route::middleware('throttle:public-portal-robot')->group(function () {
+        Route::post('/docs/{token}/portais/sessoes', [\App\Http\Controllers\PortalRobotSessionController::class, 'start'])->name('public.docs.portal.start');
+        Route::get('/docs/{token}/portais/sessoes/{uuid}', [\App\Http\Controllers\PortalRobotSessionController::class, 'show'])->whereUuid('uuid')->name('public.docs.portal.show');
+        Route::post('/docs/{token}/portais/sessoes/{uuid}/bilhete', [\App\Http\Controllers\PortalRobotSessionController::class, 'ticket'])->whereUuid('uuid')->name('public.docs.portal.ticket');
+        Route::post('/docs/{token}/portais/sessoes/{uuid}/cancelar', [\App\Http\Controllers\PortalRobotSessionController::class, 'cancel'])->whereUuid('uuid')->name('public.docs.portal.cancel');
+    });
 
     // LF-1459 — «Responder com o documento assinado»: a resposta do cliente
     // ao email enviado do processo (token, sem login; a mecânica da /docs).

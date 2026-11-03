@@ -6,7 +6,7 @@
 // masked too, so a path can never carry an identifier.
 import crypto from 'node:crypto';
 
-export const STATUSES = Object.freeze(['ok', 'login_required', 'not_available', 'unexpected_screen', 'error']);
+export const STATUSES = Object.freeze(['ok', 'login_required', 'not_available', 'unexpected_screen', 'error', 'identity_mismatch', 'identity_unknown']);
 
 /** host + path of a URL, no query, no fragment, digit runs of 5+ masked. */
 export function safePath(url) {
@@ -23,7 +23,7 @@ export function safePath(url) {
  * cannot slip page content in by accident.
  */
 export function makeLogger(sink = (line) => process.stderr.write(line + '\n')) {
-    const ALLOWED = new Set(['doc', 'status', 'step', 'path', 'part', 'count', 'reason', 'rows', 'links', 'matches']);
+    const ALLOWED = new Set(['doc', 'status', 'step', 'path', 'part', 'count', 'reason', 'rows', 'links', 'matches', 'sid', 'phase']);
     return (event, fields = {}) => {
         const out = { t: new Date().toISOString(), event };
         for (const [k, v] of Object.entries(fields)) {

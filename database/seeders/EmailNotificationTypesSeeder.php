@@ -462,6 +462,21 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-1560 (fatia 2) — a mesma linha vive na migração 2026_10_30_210000.
+                'key' => 'funding_portal_documents_client',
+                'name' => 'Documentos Obtidos Automaticamente do Portal (Notificação ao Cliente)',
+                'description' => 'Email ao titular depois de o robô dos portais (AT / Segurança Social) recolher os documentos que ele pediu na página do pedido de documentos: o que foi obtido e o que tem de carregar à mão.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'funding_property_documents_submitted',
                 'name' => 'Cliente Enviou os Documentos do Imóvel (Notificação ao Staff)',
                 'description' => 'Dispara quando o cliente carrega em «Enviar à gestora» na secção «Imóvel» da página de documentos.',

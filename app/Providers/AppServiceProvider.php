@@ -361,6 +361,19 @@ class AppServiceProvider extends ServiceProvider
         // este link vai para UMA pessoa, não circula com o anúncio, e um envio
         // substitui o anterior. Ninguém legítimo precisa de mais do que isto —
         // corrigir um PDF errado são dois ou três envios, não trinta.
+        // LF-1560 (fatia 2) — a página consulta o estado da sessão a cada
+        // poucos segundos enquanto o robô trabalha (~5 min no máximo): 60/min
+        // por link chega para isso e para abrir/cancelar; o tecto de sessões
+        // por dia está no serviço (portal_robot.stream.daily_limit).
+        RateLimiter::for('public-portal-robot', fn (Request $request) => [
+            Limit::perMinute(60)->by('portal-robot-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(120)->by('portal-robot-ip:'.$request->ip()),
+        ]);
+        // Os callbacks vêm de um só serviço (um IP) com várias sessões.
+        RateLimiter::for('portal-robot-callback', fn (Request $request) => [
+            Limit::perMinute(120)->by('portal-robot-cb:'.($request->route('uuid') ?: $request->ip())),
+        ]);
+
         RateLimiter::for('public-real-estate-cpcv', fn (Request $request) => [
             Limit::perMinute(5)->by('re-cpcv-token:'.($request->route('token') ?: $request->ip())),
             Limit::perMinute(30)->by('re-cpcv-ip:'.$request->ip()),

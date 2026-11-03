@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { identityHash, nifHmac } from '../lib/identity.mjs';
 import { runRobot } from '../lib/robot.mjs';
 import { isPdf, makeLogger, sha256 } from '../lib/safe.mjs';
 import { findChrome, launchChrome } from './chrome.mjs';
@@ -159,10 +160,11 @@ describe('portal robot against the mock portal', { skip: findChrome() ? false : 
         assert.equal(manifest.results.filter((r) => r.status === 'ok').length, 1);
     });
 
-    test('SS FRAW «Sessão expirada» dialog: login_required, nothing clicked', async () => {
+    test('SS session expired: login_required, nothing clicked', async () => {
         const { byDoc, mock } = await run({ ssLoggedIn: false }, 'ss_nao_divida', { allowIssue: true });
         assert.equal(byDoc('ss_nao_divida')[0].status, 'login_required');
-        assert.equal(byDoc('ss_nao_divida')[0].note, 'ss_session_expired');
+        // the identity check (MED-2) reads the SS home first, which sends an expired session to the login
+        assert.equal(byDoc('ss_nao_divida')[0].note, 'ss_login_page');
         assert.ok(mock.requests.every((r) => r.method === 'GET'));
     });
 
@@ -213,5 +215,29 @@ describe('portal robot against the mock portal', { skip: findChrome() ? false : 
         assert.ok(!all.includes('CONTRIBUINTE'));
         assert.ok(!all.includes('?'), 'no query strings');
         assert.ok(!/Regularizada|CONFIRMADO|Dados de Contacto|Identifica/.test(all), 'no page text');
+    });
+    // MED-2 (review of #805): the account logged in on the portal must be the holder's
+    const KEY = 'k'.repeat(32);
+    for (const portal of ['at', 'ss']) {
+        const docs = portal === 'at' ? 'at_irs,at_domicilio' : 'ss_nao_divida';
+        test(portal.toUpperCase() + ': another taxpayer logged in: nothing is fetched, status identity_mismatch, no NIF anywhere', async () => {
+            const { manifest, mock, lines, outDir } = await run({ nif: '123456789' }, docs, { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+            assert.ok(manifest.results.length > 0);
+            for (const r of manifest.results) assert.equal(r.status, 'identity_mismatch', r.doc);
+            assert.deepEqual(fs.readdirSync(outDir).filter((n) => n.endsWith('.pdf')), [], 'no document saved');
+            assert.deepEqual(mock.issued, { N: 0, O: 0, '20': 0, ss: 0 });
+            const all = lines.join('\n') + JSON.stringify(manifest);
+            assert.ok(!all.includes('123456789') && !all.includes('999999990'), 'no NIF in logs or manifest');
+            assert.equal(manifest.identity[portal], identityHash(manifest.identity.salt, '123456789'));
+        });
+        test(portal.toUpperCase() + ': the holder logged in: fetched, the manifest carries the salted hash', async () => {
+            const { manifest } = await run({}, docs, { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+            for (const r of manifest.results) assert.equal(r.status, 'ok', r.doc);
+            assert.equal(manifest.identity[portal], identityHash(manifest.identity.salt, '999999990'));
+        });
+    }
+    test('SS home without a readable NIF: identity_unknown, nothing fetched (fail closed)', async () => {
+        const { manifest } = await run({ nif: '' }, 'ss_nao_divida', { identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+        assert.equal(manifest.results[0].status, 'identity_unknown');
     });
 });
