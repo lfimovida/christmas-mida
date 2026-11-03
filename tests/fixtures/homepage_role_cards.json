@@ -52,7 +52,7 @@
                 "simulate",
                 "proposal.business-sector",
                 "proposal.review",
-                "processes",
+                "bancos-mutuantes.index",
                 "real-estate.processes",
                 "staff",
                 "organograma.index",
@@ -157,7 +157,6 @@
                 "leads.index",
                 "proposal.business-sector",
                 "proposal.review",
-                "processes",
                 "real-estate.processes",
                 "performance.analysis.personal",
                 "documents",
@@ -240,7 +239,6 @@
             },
             "routes": [
                 "dashboard",
-                "processes",
                 "bancos-mutuantes.index",
                 "simulate",
                 "simulations.index",
@@ -304,7 +302,6 @@
                 "leads.index",
                 "simulations.history",
                 "proposal.review",
-                "processes",
                 "real-estate.processes",
                 "documents",
                 "academy.candidates.index",
@@ -585,7 +582,6 @@
                 "simulations.history",
                 "proposal.business-sector",
                 "proposal.review",
-                "processes",
                 "real-estate.processes",
                 "documents",
                 "academy.candidates.index",
@@ -622,7 +618,6 @@
                 "simulations.index",
                 "proposal.business-sector",
                 "proposal.review",
-                "processes",
                 "performance.analysis.personal",
                 "comissoes"
             ]

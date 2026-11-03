@@ -130,4 +130,6 @@
     </tr>
 
     @include('emails.partials.contact-pills')
+    {{-- LF-252: a retirada do consentimento em todos os emails ao cliente. --}}
+    @include('emails.partials.rgpd-withdraw-footer')
 @endsection

@@ -57,6 +57,9 @@ class HandleInertiaRequests extends Middleware
                     // Modify only the roles and permissions
                     'roles' => $user->roles->pluck('name')->toArray(),
                     'permissions' => $user->getAllPermissions()->pluck('name')->toArray(),
+                    // LF-1393 — o valor deste mês (com o histórico), não a
+                    // coluna: uma mudança agendada não mexe no menu antes do tempo.
+                    'receives_salary' => \App\Support\PayFlags::receivesSalary($user, (int) now()->year, (int) now()->month),
                 ] : null,
             ],
             // LF-100272 — o que a página inicial pode oferecer, decidido pela
@@ -129,6 +132,11 @@ class HandleInertiaRequests extends Middleware
             // user». A MESMA função que guarda /equipa/criar, para o botão nunca
             // aparecer a quem a rota recusa. Fora de `auth` porque há páginas
             // que substituem esse prop.
+            // LF-1132 — o contador «WhatsApp por associar» do menu da conta:
+            // null para quem não tem a página (a entrada não se desenha), o
+            // número de mensagens à espera para a gestão de crédito. É o sinal
+            // de que existem — sem ele a página nascia esquecida.
+            'whatsappUnmatchedCount' => \App\Support\WhatsAppUnmatchedAccess::pendingCount($user),
             'canRegisterStaff' => StaffManagementAccess::canRegister($user),
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
             // LF-1437 — o 3D Designer só chega às rotas de VisualDesignerAccess;
@@ -155,12 +163,18 @@ class HandleInertiaRequests extends Middleware
             // uma identidade inferida das capacidades não distingue duas pessoas
             // com o mesmo papel.
             'authUserId' => $user?->id,
+            // LF-1553 — as visitas guiadas desta pessoa e o que ela já viu
+            // (null com GUIDED_TOURS_ENABLED desligado, para o formando e
+            // para quem não tem sessão). Ver App\Support\GuidedTours.
+            'guidedTours' => fn () => \App\Support\GuidedTours::forUser($user),
             // Mida AI agent — see $midaEnabled above.
             'midaEnabled' => $midaEnabled,
             // This user's role gets the 3D avatar (otherwise the widget shows the static portrait
             // and never fetches the three.js chunk).
             'midaAvatar' => $midaAvatar,
             'midaVisualAssetsEnabled' => (bool) config('services.mida.visual_assets_enabled'),
+            // LF-1559 — o widget só manda o contexto da página com a flag ligada.
+            'midaPlatformActions' => $midaEnabled && (bool) config('services.mida.platform_actions_enabled'),
             'suppressMidaMount' => $request->routeIs('admin.mida-assets.preview'),
             'midaVisualAssets' => fn () => $midaAvatar && ! $request->routeIs('admin.mida-assets.preview')
                 ? MidaVisualAssets::activeUrls() : null,

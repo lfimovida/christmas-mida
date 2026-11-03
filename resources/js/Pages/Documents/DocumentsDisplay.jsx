@@ -7,6 +7,7 @@ import { IoChevronForward } from "react-icons/io5";
 import { IoSearch, IoClose } from "react-icons/io5";
 import { router } from "@inertiajs/react";
 import { pressable, PRESSABLE_FOCUS } from "@/lib/pressable";
+import { useSessionFilter } from "@/Utils/useSessionFilter";
 
 const capitalizeFirstLetter = (str) => {
     if (!str) return ""; // Handle empty strings
@@ -90,7 +91,8 @@ const DocumentDisplay = ({ auth, documents }) => {
     // LF-251: os documentos estavam todos juntos e difíceis de encontrar. Barra
     // de pesquisa que filtra por nome sobre TODOS os documentos, ignorando a
     // navegação por pastas enquanto há um termo escrito.
-    const [search, setSearch] = useState("");
+    // LF-279 — o termo mantém-se até o browser fechar.
+    const [search, setSearch] = useSessionFilter("search", "");
 
     // Build the file tree whenever documents prop changes
     useEffect(() => {

@@ -13,7 +13,8 @@ export function isComingSoonHref(href) {
     return path(href) === path(target);
 }
 
-export default function ResponsibilityCard({ title, Icon, onClick, invertColors }) {
+// LF-1553 — `tourId`: a âncora da visita guiada (`data-tour`) deste cartão.
+export default function ResponsibilityCard({ title, Icon, onClick, invertColors, tourId }) {
     if (isComingSoonHref(onClick)) return null;
 
     const cardColor = invertColors ? 'bg-white' : "bg-primary";
@@ -55,14 +56,14 @@ export default function ResponsibilityCard({ title, Icon, onClick, invertColors 
     // Use regular anchor for external URLs, Inertia Link for internal routes
     if (isExternalUrl) {
         return (
-            <a href={onClick} target="_blank" rel="noopener noreferrer">
+            <a href={onClick} target="_blank" rel="noopener noreferrer" data-tour={tourId}>
                 {cardContent}
             </a>
         );
     }
 
     return (
-        <Link href={onClick}>
+        <Link href={onClick} data-tour={tourId}>
             {cardContent}
         </Link>
     );

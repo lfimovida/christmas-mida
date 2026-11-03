@@ -48,6 +48,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'real_estate_campaign_lead': 'Nova Lead de Campanha',
             'contact_form_submitted': 'Formulário de Contacto',
             'recruitment_form_submitted': 'Formulário de Recrutamento',
+            'microsite_recruitment_submitted': 'Candidatura pelo Microsite',
             'recruitment_candidate_confirmation': 'Candidatura Recebida',
             'new_funding_proposal': 'Nova Proposta de Financiamento',
             'new_credit_simulation_lead': 'Nova Lead do Simulador de Crédito',
@@ -61,6 +62,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'funding_cancelled_client': 'Financiamento Terminado',
             'funding_deeded': 'Processo Escriturado',
             'funding_deeded_client': 'Financiamento Escriturado',
+            'funding_deed_scheduled_consultant': 'Escritura Agendada',
             'process_assigned': 'Processo Atribuído',
             'process_note_added': 'Nova Nota no Processo',
             'whatsapp_client_replied': 'Mensagem de WhatsApp',
@@ -101,6 +103,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'support_ticket_status': 'Estado do Ticket Alterado',
             'dynamic_financial_setting': 'Alteração de variável financeira',
             'support_ticket_escalated': 'Ticket para Suporte Humano',
+            // LF-100445 — vídeo da formação gerado pela Mida
+            'academy_video_ready': 'Vídeo da Formação',
         };
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
@@ -132,6 +136,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return `Cliente quer ser contactado - Simulação ${data.simulation_type || ''}`;
             case 'recruitment_form_submitted':
                 return `Nova candidatura recebida${data.nomeCompleto ? ` de ${data.nomeCompleto}` : ''}`;
+            case 'microsite_recruitment_submitted':
+                return `Nova candidatura pelo seu microsite${data.nomeCompleto ? ` de ${data.nomeCompleto}` : ''}`;
             case 'new_funding_proposal':
                 return `Nova proposta de financiamento${data.client_name ? ` para ${data.client_name}` : ''}`;
             case 'new_credit_simulation_lead':
@@ -391,6 +397,10 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
             case 'simulator_rates_monthly_reminder':
                 return 'Rever os valores dos simuladores: a Euribor do Vida Habitação, o Imposto do Selo e a TAEG.';
+            case 'academy_video_ready':
+                return data.status === 'failed'
+                    ? `A Mida não conseguiu gerar «${data.titulo || 'o vídeo'}»${data.module_name ? ` (${data.module_name})` : ''}.`
+                    : `«${data.titulo || 'O vídeo'}» já está no módulo${data.module_name ? ` ${data.module_name}` : ''}.`;
             case 'mida_meeting_information':
                 return notification.data?.message;
 
@@ -464,7 +474,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 break;
             }
 
-            case 'recruitment_form_submitted': {
+            case 'recruitment_form_submitted':
+            case 'microsite_recruitment_submitted': {
                 const candidateId = data.candidate_id || notification.data?.related_model_id;
                 if (candidateId) {
                     router.visit(route('academy.candidates.show', { id: candidateId }));
@@ -515,6 +526,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'rgpd_consent_confirmed':
             case 'rgpd_consent_rejected':
             case 'funding_documents_submitted':
+            case 'funding_portal_documents_obtained':
             case 'funding_bank_selected':
             case 'funding_documents_approved':
             case 'funding_documents_rejected':
@@ -655,6 +667,13 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 }
                 break;
             }
+
+            // LF-100445 — só a gestão da Academia pede vídeos; a rota é dela.
+            case 'academy_video_ready':
+                if (data.module_id) {
+                    router.visit(route('academy.modules.edit', data.module_id));
+                }
+                break;
 
             case 'trainee_reproved':
                 if (data.trainee_user_id) {

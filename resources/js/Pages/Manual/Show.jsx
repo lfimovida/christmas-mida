@@ -2,7 +2,7 @@ import { Head, Link } from "@inertiajs/react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { ArrowLeft, ChevronLeft, ChevronRight, Pencil } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Compass, Pencil } from "lucide-react";
 
 // Mirror of MidaMessage's markdown component map, adapted for a full article
 // body (slightly larger spacing than a chat bubble).
@@ -44,7 +44,7 @@ const markdownComponents = {
     ),
 };
 
-export default function ManualShow({ auth, article, prev = null, next = null, canManage = false }) {
+export default function ManualShow({ auth, article, prev = null, next = null, canManage = false, tour = null }) {
     const images = article.images || [];
 
     return (
@@ -79,6 +79,17 @@ export default function ManualShow({ auth, article, prev = null, next = null, ca
                                 </span>
                             )}
                             <h1 className="text-3xl font-bold text-primary mt-1 mb-3">{article.title}</h1>
+
+                            {/* LF-1553 — o artigo tem visita guiada, e a pessoa pode recebê-la. */}
+                            {tour && (
+                                <Link
+                                    href={tour.url}
+                                    className="mb-6 inline-flex items-center gap-2 bg-accent hover:bg-accent-hover text-accent-foreground px-4 py-2 rounded-full font-bold transition-colors text-sm"
+                                >
+                                    <Compass className="w-4 h-4" />
+                                    Ver visita guiada
+                                </Link>
+                            )}
 
                             {/* Role availability */}
                             <div className="flex flex-wrap items-center gap-2 mb-6 text-sm">

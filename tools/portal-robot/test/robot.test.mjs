@@ -193,6 +193,20 @@ describe('portal robot against the mock portal', { skip: findChrome() ? false : 
         assert.equal(byDoc('at_caderneta')[0].note, 'no_properties');
     });
 
+    test('the AT session ends between two properties: the cadernetas already fetched are kept', async () => {
+        const { byDoc, outDir } = await run(
+            { properties: [{ predioId: 111 }, { predioId: 222 }, { predioId: 333 }], cadernetasBeforeSessionEnds: 1 },
+            'at_caderneta,at_domicilio',
+        );
+        const cad = byDoc('at_caderneta');
+        assert.deepEqual(cad.map((r) => r.status), ['ok', 'login_required']);
+        assert.equal(cad[0].file, 'at_caderneta_1.pdf');
+        assert.ok(isPdf(fs.readFileSync(path.join(outDir, 'at_caderneta_1.pdf'))));
+        // the rest of the AT is not tried on a session that is gone
+        assert.equal(byDoc('at_domicilio')[0].status, 'login_required');
+        assert.equal(byDoc('at_domicilio')[0].note, 'session_ended_earlier');
+    });
+
     test('logs carry no page text, no NIF, no query strings', async () => {
         const { lines } = await run({}, ALL, { allowIssue: true });
         const all = lines.join('\n');

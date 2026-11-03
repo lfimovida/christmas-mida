@@ -28,4 +28,42 @@ return [
         FILTER_VALIDATE_BOOLEAN
     ),
 
+    /*
+    | LF-1554 — visitas virtuais 360° dos imóveis («Visitas virtuais» no
+    | cartão de Marketing do processo e o visualizador na página pública).
+    | Desligado por omissão; liga-se com REAL_ESTATE_VIRTUAL_TOURS_ENABLED=true.
+    | Desligado, o cartão não mostra a secção, a página pública não mostra
+    | visitas e as rotas respondem 404. Lê-se App\Support\Features::virtualTours().
+    */
+    'virtual_tours' => filter_var(
+        EnvDefault::get('REAL_ESTATE_VIRTUAL_TOURS_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
+    /*
+    | LF-100597 — vídeo da Academia gerado pela Mida (LF-100445, «Gerar vídeo
+    | com a Mida» na edição do módulo). Desligado por omissão; liga-se com
+    | ACADEMY_VIDEO_GENERATION_ENABLED=true. Desligado, o painel não aparece,
+    | as rotas de pedido/repetição respondem 404 e o
+    | `academy:video-generations-sync` não corre. Lê-se
+    | App\Support\Features::academyVideoGeneration().
+    */
+    'academy_video_generation' => filter_var(
+        EnvDefault::get('ACADEMY_VIDEO_GENERATION_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
+    /*
+    | LF-100597 — variáveis financeiras dinâmicas (propostas de Euribor/DRE
+    | detetadas por `settings:detect-external`). Desligado por omissão; liga-se
+    | com DYNAMIC_FINANCIAL_SETTINGS_ENABLED=true. Desligado, a deteção não
+    | corre nem notifica, a página «Variáveis financeiras dinâmicas» responde
+    | 404 e a ligação «Propostas» do Simulador de Crédito não aparece. Lê-se
+    | App\Support\Features::dynamicFinancialSettings().
+    */
+    'dynamic_financial_settings' => filter_var(
+        EnvDefault::get('DYNAMIC_FINANCIAL_SETTINGS_ENABLED', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
+
 ];

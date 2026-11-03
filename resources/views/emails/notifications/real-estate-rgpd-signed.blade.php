@@ -4,8 +4,12 @@
     $emailBrand = 'real_estate';
 @endphp
 
-@section('title', !empty($data['rejected']) ? 'RGPD recusado' : 'RGPD assinado')
-@section('preheader', !empty($data['rejected']) ? 'O proprietário recusou o consentimento RGPD.' : 'O proprietário assinou o consentimento RGPD.')
+@php
+    // LF-252: o proprietário retirou o consentimento depois de assinar.
+    $withdrawn = !empty($data['withdrawn']);
+@endphp
+@section('title', $withdrawn ? 'RGPD retirado' : (!empty($data['rejected']) ? 'RGPD recusado' : 'RGPD assinado'))
+@section('preheader', $withdrawn ? 'O proprietário retirou o consentimento RGPD.' : (!empty($data['rejected']) ? 'O proprietário recusou o consentimento RGPD.' : 'O proprietário assinou o consentimento RGPD.'))
 
 @section('content')
     <tr>
@@ -15,7 +19,7 @@
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
-                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ !empty($data['rejected']) ? 'RGPD recusado' : 'RGPD assinado' }}</span>
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ $withdrawn ? 'RGPD retirado' : (!empty($data['rejected']) ? 'RGPD recusado' : 'RGPD assinado') }}</span>
                     </td>
                 </tr>
             </table>
@@ -27,7 +31,9 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
                 <tr>
                     <td style="padding: 26px 28px; color: #000000; font-size: 14px; line-height: 1.7;">
-                        @if(!empty($data['rejected']))
+                        @if($withdrawn)
+                            O proprietário <strong>{{ $data['client_name'] ?? '' }}</strong> <strong>retirou</strong> o consentimento RGPD que tinha dado. O marketing já parou. Cabe-te tratar da eliminação dos dados dele que o contrato de angariação, o CPCV ou a lei não obriguem a guardar, e responder-lhe no prazo de um mês.
+                        @elseif(!empty($data['rejected']))
                             O proprietário <strong>{{ $data['client_name'] ?? '' }}</strong> recusou o consentimento RGPD na página pública. O processo passou a <strong>Recusado</strong>.
                         @else
                             O proprietário <strong>{{ $data['client_name'] ?? '' }}</strong> assinou o consentimento RGPD. Falta apenas o contrato de angariação assinado para o processo poder avançar.

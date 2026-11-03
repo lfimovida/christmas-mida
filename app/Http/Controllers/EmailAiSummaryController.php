@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\EmailAiSummary;
 use App\Services\ProcessEmail\EmailAiSummarizer;
+use App\Services\ProcessEmail\EmailSummarySources;
 use App\Support\ProcessEmailAccess;
 use App\Support\ReleaseClientEarly;
 use Illuminate\Http\Request;
@@ -14,7 +15,8 @@ use Illuminate\Validation\ValidationException;
 
 class EmailAiSummaryController extends Controller
 {
-    public const AI_NOTICE = 'A IA usa apenas conteúdo local de emails ligados a processos autorizados e prévias elegíveis de envios da plataforma. O resumo é privado e pode conter erros; confirma a informação nos emails originais.';
+    // LF-1551 — a caixa inteira dela (ligados ou não); a opção «só ligados» é o resumo antigo.
+    public const AI_NOTICE = 'A IA resume os emails da tua caixa (ligados ou não a processos; o texto dos emails sem processo é lido do servidor de email no momento) ou, com a opção «Só emails ligados a processos», os emails de processos autorizados e as prévias elegíveis de envios da plataforma. O resumo é privado e pode conter erros; confirma a informação nos emails originais.';
 
     private function assertCanUseMailbox(Request $request): void
     {
@@ -31,12 +33,15 @@ class EmailAiSummaryController extends Controller
             'source_id' => 'required_if:type,single_email|integer|min:1',
             'from' => 'required_if:type,period|date',
             'to' => 'required_if:type,period|date|after:from',
+            'scope' => 'sometimes|in:'.EmailSummarySources::SCOPE_MAILBOX.','.EmailSummarySources::SCOPE_LINKED,
             'regenerate' => 'sometimes|boolean',
         ]);
         $criteria = ['type' => $data['type']];
         if ($data['type'] === 'single_email') {
             $criteria += ['source_type' => $data['source_type'], 'source_id' => (int) $data['source_id']];
         } else {
+            // LF-1551 — por omissão, a caixa dela toda; «linked» mantém o resumo antigo.
+            $criteria['scope'] = $data['scope'] ?? EmailSummarySources::SCOPE_MAILBOX;
             foreach (['from', 'to'] as $field) {
                 // Offsets are mandatory: explicit intervals must be unambiguous around DST.
                 if (! preg_match('/(?:Z|[+-]\d{2}:\d{2})$/', $data[$field])) {

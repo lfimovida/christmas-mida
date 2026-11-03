@@ -66,6 +66,22 @@ class MidaRoleNavigationTest extends TestCase
         }
     }
 
+    /**
+     * LF-1132 — «WhatsApp por associar»: a Mida oferece a página a exatamente
+     * os papéis do `role:` da rota (e do contador no menu), lidos pelos nomes.
+     */
+    public function test_whatsapp_unmatched_follows_the_route_roles(): void
+    {
+        $roles = \App\Support\RouteRoleGate::roleLists('whatsapp-unmatched.index')[0];
+        $this->assertEqualsCanonicalizing(['CreditManager', 'CEO'], $roles);
+        foreach (['CreditManager', 'CEO', 'CreditTeamManager', 'Consultant', 'SuperAdmin', 'FinancialDirector', 'Coordinator'] as $role) {
+            $expected = in_array($role, $roles, true) ? '/whatsapp/por-associar' : null;
+            $this->assertSame($expected, $this->url('whatsapp_unmatched', $this->user($role)), $role);
+        }
+        $this->assertSame(['destination' => 'whatsapp_unmatched'],
+            app(MidaNavigation::class)->explicitCommand('Abre as mensagens WhatsApp por associar'));
+    }
+
     public function test_leads_use_the_effective_homepage_role(): void
     {
         foreach (['CEO', 'SuperAdmin', 'Consultant', 'NationalCoordinator'] as $role) {

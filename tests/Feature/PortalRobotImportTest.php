@@ -248,6 +248,62 @@ class PortalRobotImportTest extends TestCase
         Notification::assertNothingSent();
     }
 
+    public function test_when_nothing_was_obtained_the_notice_says_so_instead_of_0_documents_obtained(): void
+    {
+        Notification::fake();
+        $proposal = $this->docsPhaseProcess();
+        $this->robotOutput(['at_irs' => 'login_required', 'ss_nao_divida' => 'login_required']);
+
+        $this->import($proposal);
+
+        Notification::assertSentTo($this->creditManager, FundingPortalDocumentsObtainedNotification::class, function ($n) {
+            $array = $n->toArray($this->creditManager);
+            $this->assertStringStartsWith('Não foi possível obter documentos do portal para o processo', $array['title']);
+            $this->assertSame([], $array['data']['obtained_documents']);
+            $html = (string) $n->toMail($this->creditManager)->render();
+            $this->assertStringContainsString('Não foi possível obter', $html);
+            $this->assertStringContainsString('2 documentos não obtidos', $html);
+            $this->assertStringContainsString('Tentativa em:', $html);
+            $this->assertStringNotContainsString('Obtidos em:', $html);
+            $this->assertStringContainsString('a sessão no portal terminou', $html);
+            $this->assertStringNotContainsString('Obtidos automaticamente', $html);
+            $this->assertStringNotContainsString('0 documentos', $html);
+
+            return true;
+        });
+    }
+
+    public function test_a_repeated_import_with_nothing_new_tells_nobody_again(): void
+    {
+        Notification::fake();
+        $proposal = $this->docsPhaseProcess();
+        $this->robotOutput(['at_irs' => 'ok', 'at_domicilio' => 'ok']);
+        $this->import($proposal)->assertExitCode(0);
+        Notification::assertSentToTimes($this->creditManager, FundingPortalDocumentsObtainedNotification::class, 1);
+
+        $this->import($proposal)->assertExitCode(0); // the same PDFs: both duplicate
+
+        Notification::assertSentToTimes($this->creditManager, FundingPortalDocumentsObtainedNotification::class, 1);
+    }
+
+    public function test_a_caderneta_before_the_property_documents_were_asked_for_says_so(): void
+    {
+        Notification::fake();
+        $proposal = $this->docsPhaseProcess(); // property_docs_requested_at is null
+        $this->robotOutput(['at_irs' => 'ok', 'at_caderneta' => 'ok']);
+
+        $this->import($proposal)->assertExitCode(0);
+
+        $run = PortalRobotRun::sole();
+        $this->assertSame(['filed', 'property_not_requested'], collect($run->documents)->pluck('outcome')->all());
+        Notification::assertSentTo($this->creditManager, FundingPortalDocumentsObtainedNotification::class, function ($n) {
+            $data = $n->toArray($this->creditManager)['data'];
+            $this->assertSame(['Caderneta predial — os documentos do imóvel ainda não foram pedidos'], $data['failed_documents']);
+
+            return true;
+        });
+    }
+
     // -- the flag ---------------------------------------------------------------
 
     public function test_with_the_flag_off_nothing_is_written_and_nobody_is_told(): void

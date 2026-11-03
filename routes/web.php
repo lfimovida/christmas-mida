@@ -55,6 +55,12 @@ Route::get('/consultor/{slug}', [\App\Http\Controllers\MicrositeController::clas
 Route::post('/consultor/{slug}/contacto', [\App\Http\Controllers\MicrositeController::class, 'store'])
     ->middleware('throttle:microsite-contact')
     ->name('microsite.store');
+// LF-1138 — candidatura «Junta-te à minha equipa» no microsite de um diretor:
+// os mesmos limites do formulário público de recrutamento (por IP; o por email
+// vive no controller).
+Route::post('/consultor/{slug}/candidatura', [\App\Http\Controllers\MicrositeRecruitmentController::class, 'apply'])
+    ->middleware(['throttle:public-forms', 'throttle:recruitment-form'])
+    ->name('microsite.apply');
 
 Route::get('/imobiliario', [RealEstateController::class, 'index'])->name('real-estate');
 Route::get('/imobiliario/search', [RealEstateController::class, 'search'])->name('real-estate.search');
@@ -99,7 +105,29 @@ Route::get('/documentos-publicos/{id}/descarregar', [\App\Http\Controllers\Docum
 // disso exige sessao com acesso ao processo, e recusa com 404.
 Route::get('/fotografias-imovel/{id}', [\App\Http\Controllers\HouseImageController::class, 'show'])
     ->whereNumber('id')
+    // LF-100289 — sem cookie de sessão não há sessão (nem INSERT por imagem):
+    // o anónimo só vê o que está anunciado, como antes. O Inertia e os erros de
+    // sessão não fazem nada numa resposta de ficheiro.
+    ->withoutMiddleware([
+        \Illuminate\Session\Middleware\StartSession::class,
+        \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+        // Só GET, e o cookie XSRF sairia de uma sessão que não existe.
+        \Illuminate\Foundation\Http\Middleware\VerifyCsrfToken::class,
+        \App\Http\Middleware\HandleInertiaRequests::class,
+        \App\Http\Middleware\CountFeatureVisit::class,
+    ])
+    ->middleware(\App\Http\Middleware\StartSessionIfCookie::class)
     ->name('house-images.show');
+
+// Visitas virtuais dos imoveis (LF-1554): a regra das fotografias acima, e ao
+// publico so as visitas publicadas. Autorizacao no controlador; recusa 404.
+Route::get('/visitas-virtuais/divisoes/{id}/{variant}', [\App\Http\Controllers\HouseVirtualTourMediaController::class, 'scene'])
+    ->whereNumber('id')
+    ->whereIn('variant', ['viewer', 'thumb'])
+    ->name('house-virtual-tours.scene');
+Route::get('/visitas-virtuais/{id}/capa', [\App\Http\Controllers\HouseVirtualTourMediaController::class, 'cover'])
+    ->whereNumber('id')
+    ->name('house-virtual-tours.cover');
 
 Route::get('/financiamento', [FinanciamentoController::class, 'show'])->name('financiamento');
 
@@ -259,7 +287,10 @@ Route::group(['prefix' => 'publico'], function () {
     // RGPD consent (token-based, no auth)
     Route::get('/rgpd/{token}', [\App\Http\Controllers\RgpdConsentController::class, 'show'])->name('public.rgpd.show');
     Route::post('/rgpd/{token}/aceitar', [\App\Http\Controllers\RgpdConsentController::class, 'accept'])->name('public.rgpd.accept');
-    Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])->name('public.rgpd.reject');
+    // LF-252: NIF-checked withdrawal, same limiter as the real-estate one.
+    Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])
+        ->middleware('throttle:rgpd-withdrawal')
+        ->name('public.rgpd.reject');
     // Change just the WhatsApp permission, after signing (LF-152). Art. 7(3):
     // withdrawing has to be as easy as giving, and the only withdrawal this page
     // offered cancelled the financing process along with it.
@@ -272,6 +303,10 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/rgpd-imobiliario/{token}', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'show'])->name('public.real-estate-rgpd.show');
     Route::post('/rgpd-imobiliario/{token}/aceitar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'accept'])->name('public.real-estate-rgpd.accept');
     Route::post('/rgpd-imobiliario/{token}/recusar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'reject'])->name('public.real-estate-rgpd.reject');
+    // LF-252: retirar DEPOIS de assinar (confirma com o NIF; idempotente).
+    Route::post('/rgpd-imobiliario/{token}/retirar', [\App\Http\Controllers\RealEstateRgpdConsentController::class, 'withdraw'])
+        ->middleware('throttle:rgpd-withdrawal')
+        ->name('public.real-estate-rgpd.withdraw');
 
     // O proprietário revê as condições e envia-nos o contrato de angariação
     // assinado (LF-1166 / decisão do Ricardo 22/09). Mesma mecânica do RGPD
@@ -382,7 +417,7 @@ Route::middleware('auth')->group(function () {
     });
 
     Route::get('/perfil', [ProfileController::class, 'edit'])->name('profile.edit');
-    Route::patch('/perfil', [ProfileController::class, 'update'])->name('profile.update');
+    Route::patch('/perfil', [ProfileController::class, 'update'])->middleware('throttle:profile-update')->name('profile.update');
     Route::delete('/perfil', [ProfileController::class, 'destroy'])->name('profile.destroy');
 
     // LF-1493 — cartão de visita: ver (o próprio e a gestão que abre a ficha) e
@@ -468,7 +503,11 @@ Route::middleware('auth')->group(function () {
         'middleware' => ['dashboard.access', function ($request, $next) {
             // Top-level roles always have the dashboards available, even when the
             // "coming soon" gate (DASHBOARDS_AVAILABLE) is off for everyone else.
-            $topRoles = ['CEO', 'CreditManager', 'FinancialDirector'];
+            // LF-1574 (André 02/11): the National Coordinator too, and only him
+            // of the coordinators. This only skips "em breve": what he can open
+            // is still DashboardAccess's map (it ran first), and the
+            // national-coordinator.blocked tabs still send him home.
+            $topRoles = ['CEO', 'CreditManager', 'FinancialDirector', 'NationalCoordinator'];
             $user = $request->user();
             $isTopUser = $user && $user->getRoleNames()
                 ->map(fn ($r) => str_replace(' ', '', $r))
@@ -734,6 +773,13 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:canEditProposal')
             ->name('process.holder.rgpd-resend');
 
+        // LF-1164 — canal das notificações automáticas ao cliente (Email /
+        // Email + WhatsApp), escolhido pela GC no detalhe do processo.
+        Route::put('/{proposalId}/canal-notificacoes', [\App\Http\Controllers\ProcessManagementController::class, 'updateNotificationChannel'])
+            ->whereNumber('proposalId')
+            ->middleware('authz:canEditProposal')
+            ->name('process.notification-channel.update');
+
         // Resend the docs-request email (used when the auto-dispatch failed)
         Route::post('/{proposalId}/docs-request/resend', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRequest'])
             ->middleware('authz:canEditProposal')
@@ -764,6 +810,18 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/docs/lembrete', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocsReminder'])
             ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.reminder');
+        // LF-1101 — «Outros documentos»: pedidos opcionais com título da gestora.
+        Route::post('/{proposalId}/docs/pedidos-adicionais', [\App\Http\Controllers\ProcessManagementController::class, 'storeExtraDocRequests'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->name('process.docs.extra-requests.store');
+        Route::patch('/{proposalId}/docs/pedidos-adicionais/{requestId}', [\App\Http\Controllers\ProcessManagementController::class, 'updateExtraDocRequest'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.update');
+        Route::delete('/{proposalId}/docs/pedidos-adicionais/{requestId}', [\App\Http\Controllers\ProcessManagementController::class, 'destroyExtraDocRequest'])
+            ->middleware('authz:canManageDocsValidation,canEditProposal')
+            ->whereNumber('requestId')
+            ->name('process.docs.extra-requests.destroy');
         // LF-1460 — documentos do imóvel para a avaliação: pedir/reenviar,
         // lembrar o cliente, e o estado «Avaliação pedida em <data>».
         Route::post('/{proposalId}/imovel/pedido', [\App\Http\Controllers\ProcessManagementController::class, 'sendPropertyDocsRequest'])
@@ -888,6 +946,16 @@ Route::middleware('auth')->group(function () {
             ->whereNumber('emailId')
             ->middleware('authz:assertCanUseMailbox')
             ->name('process-email.unlink');
+        // LF-100456 — a sugestão da triagem («parece do processo X»): ela
+        // confirma (liga, como acima) ou rejeita. Nunca liga sozinho.
+        Route::post('/email/{emailId}/sugestao/confirmar', [\App\Http\Controllers\MailboxController::class, 'confirmSuggestion'])
+            ->whereNumber('emailId')
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.suggestion.confirm');
+        Route::post('/email/{emailId}/sugestao/rejeitar', [\App\Http\Controllers\MailboxController::class, 'rejectSuggestion'])
+            ->whereNumber('emailId')
+            ->middleware('authz:assertCanUseMailbox')
+            ->name('process-email.suggestion.reject');
         // Anexo de um email do índice: lido do servidor de email, não guardado.
         Route::get('/email/{emailId}/anexos-servidor/{index}', [\App\Http\Controllers\MailboxController::class, 'liveAttachment'])
             ->whereNumber('emailId')
@@ -966,6 +1034,10 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/gestor-banco', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManager'])
             ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.update-bank-manager');
+        // LF-1100: emails em CC de um banco, POR PROCESSO.
+        Route::patch('/{id}/gestor-banco/cc', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManagerCc'])
+            ->middleware('authz:assertBankManagerProcessScope')
+            ->name('process.update-bank-manager-cc');
 
         // Bancos Mutuantes (Fase 3): FINES por banco + relatório ao cliente.
         //
@@ -1146,12 +1218,25 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/documentos-imovel/concluir', [\App\Http\Controllers\RealEstateProcessController::class, 'finalizePropertyDocuments'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('finalize-property-documents');
         Route::post('/{id}/documentos-imovel/{documentId}/invalidar', [\App\Http\Controllers\RealEstateProcessController::class, 'invalidatePropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('invalidate-property-document');
         Route::delete('/{id}/documentos-imovel/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deletePropertyDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('delete-property-document');
+        // LF-1482 — documentos dos intervenientes (CC, Ficha BCFT do IMPIC, outro).
+        Route::post('/{id}/documentos-clientes', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadClientDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-client-document');
+        Route::delete('/{id}/documentos-clientes/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteClientDocument'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('delete-client-document');
         Route::post('/{id}/marketing/fotografias', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadHouseImages'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-house-images');
         Route::delete('/{id}/marketing/fotografias/{imageId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteHouseImage'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('imageId')->name('delete-house-image');
         Route::post('/{id}/marketing/texto', [\App\Http\Controllers\RealEstateProcessController::class, 'saveMarketingText'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('save-marketing-text');
         Route::post('/{id}/marketing/texto/mida', [\App\Http\Controllers\RealEstateProcessController::class, 'generateMarketingText'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('generate-marketing-text');
         Route::post('/{id}/marketing/material', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadMarketingMaterial'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-marketing-material');
         Route::delete('/{id}/marketing/material/{documentId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteMarketingMaterial'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('documentId')->name('delete-marketing-material');
+        // LF-1554 — visitas virtuais 360° (secção do cartão de Marketing).
+        Route::post('/{id}/marketing/visitas', [\App\Http\Controllers\RealEstateProcessController::class, 'storeVirtualTour'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('store-virtual-tour');
+        Route::patch('/{id}/marketing/visitas/ordem', [\App\Http\Controllers\RealEstateProcessController::class, 'reorderVirtualTours'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('reorder-virtual-tours');
+        Route::post('/{id}/marketing/visitas/{tourId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateVirtualTour'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->name('update-virtual-tour');
+        Route::patch('/{id}/marketing/visitas/{tourId}/publicacao', [\App\Http\Controllers\RealEstateProcessController::class, 'publishVirtualTour'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->name('publish-virtual-tour');
+        Route::delete('/{id}/marketing/visitas/{tourId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteVirtualTour'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->name('delete-virtual-tour');
+        Route::post('/{id}/marketing/visitas/{tourId}/divisoes', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadVirtualTourScenes'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->name('upload-virtual-tour-scenes');
+        Route::patch('/{id}/marketing/visitas/{tourId}/divisoes/ordem', [\App\Http\Controllers\RealEstateProcessController::class, 'reorderVirtualTourScenes'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->name('reorder-virtual-tour-scenes');
+        Route::patch('/{id}/marketing/visitas/{tourId}/divisoes/{sceneId}', [\App\Http\Controllers\RealEstateProcessController::class, 'renameVirtualTourScene'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->whereNumber('sceneId')->name('rename-virtual-tour-scene');
+        Route::delete('/{id}/marketing/visitas/{tourId}/divisoes/{sceneId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteVirtualTourScene'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('tourId')->whereNumber('sceneId')->name('delete-virtual-tour-scene');
         Route::patch('/{id}/avanco-automatico', [\App\Http\Controllers\RealEstateProcessController::class, 'updateAutoAdvance'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('update-auto-advance');
 
         // LF-100243 — suspend / resume the public advertisement without changing the stage.
@@ -1167,6 +1252,10 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/flyers', [\App\Http\Controllers\RealEstateProcessController::class, 'storeFlyer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('store-flyer');
         Route::patch('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateFlyer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('flyerId')->name('update-flyer');
         Route::delete('/{id}/flyers/{flyerId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteFlyer'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('flyerId')->name('delete-flyer');
+        // LF-100460 — publicações para redes sociais (imagem no tamanho da rede + legenda).
+        Route::post('/{id}/publicacoes', [\App\Http\Controllers\RealEstateProcessController::class, 'storeSocialPost'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('store-social-post');
+        Route::patch('/{id}/publicacoes/{postId}', [\App\Http\Controllers\RealEstateProcessController::class, 'updateSocialPost'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('postId')->name('update-social-post');
+        Route::delete('/{id}/publicacoes/{postId}', [\App\Http\Controllers\RealEstateProcessController::class, 'deleteSocialPost'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->whereNumber('postId')->name('delete-social-post');
         Route::get('/{id}/flyers/{flyerId}/imprimir', [\App\Http\Controllers\RealEstateProcessController::class, 'printFlyer'])->whereNumber('id')->whereNumber('flyerId')->name('print-flyer');
 
         // ------------------------------------------- propostas (LF-100244)
@@ -1197,13 +1286,34 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/credito/aprovado', [\App\Http\Controllers\RealEstateProcessController::class, 'uploadCreditApproval'])->middleware('authz:checkAccess,findVisible,canEdit')->whereNumber('id')->name('upload-credit-approval');
     });
 
-    // Gestão dos Bancos Mutuantes — credit management only (GC / SGC / CEO).
-    Route::group(['prefix' => 'bancos-mutuantes', 'middleware' => ['role:CreditManager|CreditTeamManager|CEO']], function () {
+    // Gestão dos Bancos Mutuantes — credit management (GC / SGC / CEO) and the
+    // Administrativo, who maintains the company defaults (LF-1102).
+    Route::group(['prefix' => 'bancos-mutuantes', 'middleware' => ['role:CreditManager|CreditTeamManager|CEO|AdministrativeCoordinator']], function () {
         Route::get('/', [\App\Http\Controllers\BancoMutuanteController::class, 'index'])->name('bancos-mutuantes.index');
-        Route::post('/', [\App\Http\Controllers\BancoMutuanteController::class, 'store'])->name('bancos-mutuantes.store');
-        Route::patch('/{banco}/gestor', [\App\Http\Controllers\BancoMutuanteController::class, 'updateGestor'])->name('bancos-mutuantes.update-gestor');
-        Route::patch('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'update'])->name('bancos-mutuantes.update');
-        Route::delete('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'destroy'])->name('bancos-mutuantes.destroy');
+        // O contacto habitual da própria gestora (camada do meio). Sem id de
+        // utilizador na rota: o dono é sempre quem está autenticada.
+        Route::patch('/{banco}/o-meu-contacto', [\App\Http\Controllers\BancoMutuanteController::class, 'updateMine'])->name('bancos-mutuantes.update-mine');
+        // As predefinições da empresa: a Gestora de Crédito já não as edita
+        // (LF-1102). = BancoMutuanteController::COMPANY_EDITOR_ROLES. A antiga
+        // `PATCH /{banco}/gestor` (sem leitor no ecrã) escrevia aqui a partir de
+        // qualquer gestora e saiu.
+        Route::middleware('role:CEO|AdministrativeCoordinator|CreditManager')->group(function () {
+            Route::post('/', [\App\Http\Controllers\BancoMutuanteController::class, 'store'])->name('bancos-mutuantes.store');
+            Route::patch('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'update'])->name('bancos-mutuantes.update');
+            Route::delete('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'destroy'])->name('bancos-mutuantes.destroy');
+        });
+    });
+
+    // LF-1132 — mensagens WhatsApp por associar (whatsapp_unmatched_messages):
+    // só quem vê TODOS os processos (Super Gestora e CEO). Uma linha retida não
+    // tem processo, logo não tem gestora: não há âmbito por gestora possível
+    // para ler ou descartar, e a Gestor(a) de Crédito fica de fora. O contador
+    // do menu e a Mida leem este `role:` (RouteRoleGate).
+    Route::group(['prefix' => 'whatsapp/por-associar', 'middleware' => ['role:CreditManager|CEO']], function () {
+        Route::get('/', [\App\Http\Controllers\WhatsAppUnmatchedController::class, 'index'])->name('whatsapp-unmatched.index');
+        Route::get('/titulares', [\App\Http\Controllers\WhatsAppUnmatchedController::class, 'search'])->name('whatsapp-unmatched.search');
+        Route::post('/{id}/associar', [\App\Http\Controllers\WhatsAppUnmatchedController::class, 'associate'])->whereNumber('id')->name('whatsapp-unmatched.associate');
+        Route::delete('/{id}', [\App\Http\Controllers\WhatsAppUnmatchedController::class, 'destroy'])->whereNumber('id')->name('whatsapp-unmatched.destroy');
     });
 
     Route::group(['prefix' => 'analise-performance'], function () {
@@ -1223,9 +1333,21 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/comissoes', ComissoesController::class)->name('comissoes');
     Route::get('/comissoes/ultima', [ComissoesController::class, 'last'])->name('comissoes.last');
+    // LF-1399 — as comissões, os pagamentos e a carteira da estrutura de quem
+    // chefia (DE, DDJ, Coordenador Nacional). O `role:` é
+    // HierarchyFinanceScope::ROLES; o âmbito por pessoa vive no controlador.
+    Route::middleware(['role:'.implode('|', \App\Support\HierarchyFinanceScope::ROLES)])->group(function () {
+        Route::get('/comissoes/equipa', [\App\Http\Controllers\TeamCommissionsController::class, 'index'])->name('commissions.team');
+        Route::get('/comissoes/equipa/exportar', [\App\Http\Controllers\TeamCommissionsController::class, 'export'])->name('commissions.team.export');
+    });
     Route::get('/comissoes/financeira', [ComissoesController::class, 'financial'])->name('commissions.financial');
     Route::get('/comissoes/comissoes-test', [ComissoesController::class, 'ceoDebug'])->middleware(['role:CEO|FinancialDirector'])->name('commissions.test');
     Route::get('/comissoes/em-atraso', [ComissoesController::class, 'overdueReport'])->middleware(['role:CEO|FinancialDirector'])->name('commissions.overdue');
+    // LF-1492 — painel de comissões pagas / por pagar (global e por processo).
+    // CEO e DF veem tudo; os coordenadores só a sua estrutura (no controlador).
+    Route::get('/comissoes/painel', [\App\Http\Controllers\CommissionsDashboardController::class, 'index'])
+        ->middleware(['role:CEO|FinancialDirector|Coordinator|NationalCoordinator|NorthCoordinator|SouthCoordinator'])
+        ->name('commissions.dashboard');
 
     // Cancellation debt management (CEO and FinancialDirector only)
     Route::middleware(['role:CEO|FinancialDirector'])->prefix('comissoes/divida-cancelados')->group(function () {
@@ -1421,6 +1543,15 @@ Route::get('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookControlle
 Route::post('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'handle'])
     ->middleware('throttle:whatsapp-webhook-handle');
 
+// LF-100054 — Leads Fase 3: lead ads da Meta (Facebook/Instagram). Público como
+// o do WhatsApp: a Meta assina cada POST (X-Hub-Signature-256, verificado) e o
+// GET é o aperto de mão do verify token. 404 enquanto META_LEADS_ENABLED estiver
+// desligado. CSRF excecionado em bootstrap/app.php.
+Route::get('/webhooks/meta-leads', [\App\Http\Controllers\MetaLeadWebhookController::class, 'verify'])
+    ->middleware('throttle:meta-leads-webhook-verify');
+Route::post('/webhooks/meta-leads', [\App\Http\Controllers\MetaLeadWebhookController::class, 'handle'])
+    ->middleware('throttle:meta-leads-webhook-handle');
+
 Route::middleware('auth')->group(function () {
 
     // Email settings routes (CEO only)
@@ -1439,6 +1570,8 @@ Route::middleware('auth')->group(function () {
     // access gate as email settings.
     Route::group(['prefix' => 'admin/consentimentos-marketing', 'middleware' => [\App\Http\Middleware\EmailSettingsAccess::class]], function () {
         Route::get('/', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'index'])->name('admin.marketing-consents.index');
+        // LF-1141: o CSV do registo (CEO / SuperAdmin; o controlador volta a verificar).
+        Route::get('/exportar', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'export'])->name('admin.marketing-consents.export');
         Route::post('/{id}/retirar', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'withdraw'])->name('admin.marketing-consents.withdraw');
     });
 
@@ -1457,12 +1590,19 @@ Route::middleware('auth')->group(function () {
     Route::middleware('verified')->group(function () {
         Route::get('/manual', [\App\Http\Controllers\ManualController::class, 'index'])->name('manual.index');
         Route::get('/manual/{slug}', [\App\Http\Controllers\ManualController::class, 'show'])->name('manual.show');
+        // LF-1553 — progresso nas visitas guiadas (visto / saltado).
+        Route::post('/visitas-guiadas/{key}', [\App\Http\Controllers\GuidedTourController::class, 'store'])
+            ->where('key', '[a-z0-9-]{1,64}')
+            ->middleware('throttle:60,1')
+            ->name('guided-tours.progress');
     });
 
     // LF-100391 — caixa de tickets. Qualquer utilizador abre um ticket e vê os
     // seus; SuperAdmin e CEO veem e gerem todos. O ticket de outra pessoa dá
     // 404 (SupportTicketController::findVisible).
-    Route::middleware('verified')->group(function () {
+    // LF-100154 — sem `verified`, de propósito: quem ficou com o email por
+    // verificar tem de conseguir pedir ajuda.
+    Route::group([], function () {
         Route::get('/tickets', [\App\Http\Controllers\SupportTicketController::class, 'index'])->name('tickets.index');
         Route::post('/tickets', [\App\Http\Controllers\SupportTicketController::class, 'store'])
             ->middleware('throttle:tickets-store')
@@ -1572,6 +1712,10 @@ Route::middleware('auth')->group(function () {
     Route::patch('/organograma/{user}/supervisor', [\App\Http\Controllers\OrganogramaController::class, 'updateSupervisor'])
         ->middleware('role:CEO|OperationsDirector|NationalCoordinator|AdministrativeCoordinator|FinancialDirector')
         ->name('organograma.update-supervisor');
+    // LF-1394 — várias pessoas para o mesmo supervisor; as mesmas regras, pessoa a pessoa.
+    Route::patch('/organograma/supervisor-em-massa', [\App\Http\Controllers\OrganogramaController::class, 'bulkUpdateSupervisor'])
+        ->middleware('role:CEO|OperationsDirector|NationalCoordinator|AdministrativeCoordinator|FinancialDirector')
+        ->name('organograma.bulk-update-supervisor');
 
     // Ajustes de comissões, exclusão/reposição de apólices e publicação do mês.
     // LF-100159 — cada um destes métodos abre com o MESMO `hasAnyRole(['CEO',

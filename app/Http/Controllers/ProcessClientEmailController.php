@@ -480,6 +480,15 @@ class ProcessClientEmailController extends Controller
         // Aos bancos o assunto leva o [LF-n] (BankEmailCorrelation::subject, como
         // no envio aos bancos e no #450): a resposta do banco volta ao processo.
         $bankSubject = BankEmailCorrelation::subject($proposal, '', $email->subject);
+        // LF-252: each titular's email carries HIS withdrawal link (his consent,
+        // his NIF). Only the titular's own email: banks and copies get none.
+        // An address two titulares share gets none (withdrawUrlForHolder).
+        $withdrawUrls = [];
+        foreach ($email->links()->whereNotNull('account_holder_id')->get() as $l) {
+            $key = mb_strtolower(trim((string) $l->recipient_email));
+            $url = \App\Models\ProposalRgpdConsent::withdrawUrlForHolder($proposal, (int) $l->account_holder_id);
+            $withdrawUrls[$key] = array_key_exists($key, $withdrawUrls) && $withdrawUrls[$key] !== $url ? null : $url;
+        }
         $build = fn (?array $from, array $toRecipients, ?string $replyUrl, ?string $deadline, string $messageId, ?string $copyFor, ?string $subject = null) => new ProcessClientEmailMail(
             subjectLine: $subject ?? $email->subject,
             bodyText: $email->body,
@@ -492,6 +501,9 @@ class ProcessClientEmailController extends Controller
             clientSender: $from,
             outgoingMessageId: $messageId,
             copyFor: $copyFor,
+            rgpdWithdrawUrl: ($replyUrl !== null && $copyFor === null && count($toRecipients) === 1)
+                ? ($withdrawUrls[mb_strtolower(trim((string) $toRecipients[0]['email']))] ?? null)
+                : null,
         );
 
         // LF-1469 (decisão 2): com a caixa de quem envia ligada e utilizável, o

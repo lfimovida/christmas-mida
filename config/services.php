@@ -124,6 +124,24 @@ return [
         ],
     ],
 
+    // LF-100445 — o worker que faz os vídeos de formação da Mida a partir de um
+    // guião (repositório lf-seguros-motion-graphics, formacao/worker.mjs). URL
+    // e token vazios por omissão: sem URL o botão «Gerar vídeo» explica que o
+    // gerador não está configurado e nenhum pedido sai. O token é o mesmo nos
+    // dois sentidos só para ENTRAR no worker; o worker volta à plataforma com o
+    // token de cada pedido (guardado só como sha256). A chave da voz (Azure)
+    // vive só no worker.
+    'academy_video' => [
+        'worker_url' => EnvDefault::get('ACADEMY_VIDEO_WORKER_URL', ''),
+        'worker_token' => EnvDefault::get('ACADEMY_VIDEO_WORKER_TOKEN', ''),
+        'timeout' => (int) EnvDefault::get('ACADEMY_VIDEO_WORKER_TIMEOUT', 15),
+        // Um pedido que o worker nunca aceitou desiste ao fim disto; um aceite
+        // que nunca volta (worker reiniciado a meio) falha ao fim de
+        // `stale_hours`. Um capítulo de 3 min demora ~1 min a gerar.
+        'give_up_minutes' => (int) EnvDefault::get('ACADEMY_VIDEO_GIVE_UP_MINUTES', 60),
+        'stale_hours' => (int) EnvDefault::get('ACADEMY_VIDEO_STALE_HOURS', 6),
+    ],
+
     // LF-100391 — cada ticket da plataforma cria (e acompanha) um card no
     // ProjectsTasks. Inerte enquanto o URL ou o segredo estiverem vazios: sem
     // eles nada sai da plataforma. O segredo é o TICKETS_INGEST_SECRET do
@@ -137,6 +155,10 @@ return [
     'mida' => [
         'email_context_enabled' => EnvDefault::get('MIDA_EMAIL_CONTEXT_ENABLED', false),
         'enabled' => EnvDefault::get('MIDA_ENABLED', false),
+        // LF-1559 — a Mida age na plataforma: contexto da página aberta (registo
+        // verificado no servidor), open_page (abrir uma página/formulário para a
+        // pessoa rever, sem submeter) e get_house. Desligado: tudo como antes.
+        'platform_actions_enabled' => EnvDefault::get('MIDA_PLATFORM_ACTIONS_ENABLED', false),
         // Approved 90-day quarantine window; normal conversation scope is pending.
         // Keep the effective purge off until scope approval and the first dry-run.
         'retention_days' => EnvDefault::get('MIDA_CONVERSATION_RETENTION_DAYS', 90),
@@ -196,7 +218,7 @@ return [
             'region' => env('MIDA_SPEECH_REGION') ?: 'swedencentral',
             'voice' => env('MIDA_SPEECH_VOICE') ?: 'pt-PT-RaquelNeural',
             // Optional emotion style (mstts:express-as). Only some voices support one — the
-            // MAI-Voice-2 family does, the plain pt-PT neural voices do not, and sending a style
+            // newer voice families do, the plain pt-PT neural voices do not, and sending a style
             // a voice does not know makes Azure fall back to neutral rather than fail.
             'style' => env('MIDA_SPEECH_STYLE') ?: null,
 
@@ -209,8 +231,9 @@ return [
             //  - en-US-Ava:DragonHDLatestNeural speaks pt-PT as a secondary locale and sounds
             //    natural and Portuguese; the browser wraps the text in <lang xml:lang="pt-PT">
             //    for any voice whose own locale is not pt-PT (useMidaAzureVoice.buildSsml).
-            //  - pt-PT-Harper:MAI-Voice-2.1-Flash (new-generation native voice, preview) sounds
-            //    good. Its HD sibling, pt-PT-Harper:MAI-Voice-2.1, comes out Brazilian: left out.
+            //  - pt-PT-Harper (MAI-Voice-2.1-Flash) was offered until LF-100580: Azure retires the
+            //    MAI-voice models on 31/12/2026, so it was removed. A setting that still names
+            //    «harper_flash» falls back to the first entry like any unknown option.
             //  - de-DE-Seraphina:DragonHDLatestNeural does not sound native: left out.
             //  - Rui and Grant are male: left out.
             // The new voices are Azure "Preview" (no SLA, may change); the older Fernanda and
@@ -221,13 +244,6 @@ return [
                 'ava' => [
                     'label' => 'Ava — multilingue HD, português europeu (recomendada)',
                     'voice' => 'en-US-Ava:DragonHDLatestNeural',
-                    'rate' => '0%',
-                    'pitch' => '0%',
-                    'styles' => [],
-                ],
-                'harper_flash' => [
-                    'label' => 'Harper — nova geração, nativa pt-PT (pré-visualização)',
-                    'voice' => 'pt-PT-Harper:MAI-Voice-2.1-Flash',
                     'rate' => '0%',
                     'pitch' => '0%',
                     'styles' => [],
@@ -465,6 +481,38 @@ return [
         'allowed_hosts' => ['lfimovida.pt', 'www.lfimovida.pt'],
     ],
 
+    // LF-100054 — Leads Fase 3: lead ads da Meta (Facebook/Instagram).
+    // DESLIGADO de origem e INERTE sem credenciais: com META_LEADS_ENABLED
+    // falso o webhook (/webhooks/meta-leads) responde 404 e o
+    // meta-leads:process não chama a Meta. A app Meta (verificação de negócio,
+    // acesso à página) é da L&F e ainda não existe; os segredos vivem só no
+    // ambiente (Coolify), nunca no repositório.
+    'meta_leads' => [
+        'enabled' => filter_var(EnvDefault::get('META_LEADS_ENABLED', false), FILTER_VALIDATE_BOOLEAN),
+        // Segredo da app Meta: assina cada POST do webhook (X-Hub-Signature-256).
+        'app_secret' => EnvDefault::get('META_LEADS_APP_SECRET'),
+        // O token que a Meta devolve no aperto de mão do webhook (GET).
+        'verify_token' => EnvDefault::get('META_LEADS_VERIFY_TOKEN'),
+        // Token de página com leads_retrieval, para ler cada lead na Graph API.
+        'page_access_token' => EnvDefault::get('META_LEADS_PAGE_ACCESS_TOKEN'),
+        'api_version' => EnvDefault::get('META_LEADS_API_VERSION', 'v21.0'),
+        'graph_url' => EnvDefault::get('META_LEADS_GRAPH_URL', 'https://graph.facebook.com'),
+        // Lista (vírgulas) das páginas da L&F; vazia = qualquer página da app.
+        'page_ids' => EnvDefault::get('META_LEADS_PAGE_IDS', ''),
+        // Interesse da lead por formulário: «formId:financiamento,formId2:seguro».
+        'form_interests' => EnvDefault::get('META_LEADS_FORM_INTERESTS', ''),
+        'default_interest' => EnvDefault::get('META_LEADS_DEFAULT_INTEREST', 'seguro'),
+        // A `key` da caixa de consentimento de marketing no formulário da Meta
+        // (custom_disclaimer_responses). Sem ela não se regista consentimento:
+        // a pergunta não foi feita.
+        'marketing_consent_key' => EnvDefault::get('META_LEADS_MARKETING_CONSENT_KEY'),
+        // A frase dessa caixa, por formulário (JSON {"formId": "texto"}), tal como
+        // a pessoa a viu na Meta. Sem a frase não se regista consentimento.
+        'consent_texts' => EnvDefault::get('META_LEADS_CONSENT_TEXTS', ''),
+        // Linhas de meta_lead_events (só ids) tratadas há mais do que isto saem.
+        'event_retention_days' => (int) EnvDefault::get('META_LEADS_EVENT_RETENTION_DAYS', 90),
+    ],
+
     // WhatsApp Business Platform — Meta Cloud API (graph.facebook.com).
     // Outbound transactional channel (LF-152 Phase 1). INERT without
     // credentials: the WhatsAppService sends NOTHING unless the credentials are
@@ -554,6 +602,10 @@ return [
         'enabled' => EnvDefault::get('CC_EXTRACTION_ENABLED', false),
         'legal_approved' => EnvDefault::get('CC_EXTRACTION_LEGAL_APPROVED', false),
         'provider_approved' => EnvDefault::get('CC_EXTRACTION_PROVIDER_APPROVED', false),
+        // LF-1556 — o CC como primeiro passo da emissão de propostas (lê mais
+        // campos do que a #691 e antes de haver consentimento RGPD assinado:
+        // o consultor confirma que o titular autorizou). Só com os três acima.
+        'emission_enabled' => EnvDefault::get('CC_EXTRACTION_EMISSION_ENABLED', false),
     ],
 
     // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the

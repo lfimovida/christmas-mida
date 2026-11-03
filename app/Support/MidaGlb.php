@@ -9,17 +9,43 @@ class MidaGlb
     /** Teto do chunk JSON (os GLB atuais da Mida têm 146 KB e 279 KB). */
     public const MAX_JSON_BYTES = 4 * 1024 * 1024;
 
-    public static function validate(string $path, string $slot): void
+    public const WARNING_NO_ANIMATIONS = 'Sem animações: a Mida fica parada.';
+
+    public const WARNING_NO_SKIN = 'Sem esqueleto (skin): o corpo não se pode animar.';
+
+    public const WARNING_NO_MOUTH = 'Sem morph de boca: sem lip-sync.';
+
+    /**
+     * Throws only for a file that is truly broken (not a GLB, unparseable,
+     * too big, external resources, no mesh): the viewer cannot show it.
+     *
+     * What the full Mida needs but a static model lacks is returned as
+     * warnings, and the release is accepted (André 02/11: the artist's first
+     * combined GLBs are static meshes; they go in now, and the backoffice says
+     * what is missing). The viewer copes: no clips = rest pose with a subtle
+     * procedural idle; no mouth morph = no lip-sync.
+     *
+     * $slot: 'bust' (head clips idle/speaking), 'full' (body clips stand/talk)
+     * or 'model', one combined GLB with the whole character that serves both
+     * views with the body clips (CLIP_FOR_STATE.full in the viewer).
+     *
+     * @return list<string> warnings, in pt-PT, for the backoffice
+     */
+    public static function validate(string $path, string $slot): array
     {
         $json = self::validateStructure($path);
-        if (! isset($json['animations']) || ! is_array($json['animations'])) {
-            throw new InvalidArgumentException('O GLB não contém animações válidas da MIDA.');
+        $warnings = [];
+
+        $clips = array_filter(array_column($json['animations'] ?? [], 'name'), 'is_string');
+        $required = $slot === 'bust' ? ['idle', 'speaking'] : ['stand', 'talk']; // 'full' and 'model'
+        if (! $clips) {
+            $warnings[] = self::WARNING_NO_ANIMATIONS;
+        } elseif ($missing = array_values(array_diff($required, $clips))) {
+            $warnings[] = 'Faltam as animações '.implode(', ', $missing).': nesses estados a Mida usa outra animação.';
         }
 
-        $clips = array_filter(array_column($json['animations'], 'name'), 'is_string');
-        $required = $slot === 'bust' ? ['idle', 'speaking'] : ['stand', 'talk'];
-        if (array_diff($required, $clips)) {
-            throw new InvalidArgumentException('O GLB não contém as animações essenciais da MIDA: '.implode(', ', $required).'.');
+        if (empty($json['skins'])) {
+            $warnings[] = self::WARNING_NO_SKIN;
         }
 
         $morphs = [];
@@ -30,8 +56,10 @@ class MidaGlb
             $morphs = array_merge($morphs, array_filter($mesh['extras']['targetNames'], 'is_string'));
         }
         if (! array_intersect(['viseme_aa', 'aa_02', 'aa_ah_ax_01', 'jawOpen'], $morphs)) {
-            throw new InvalidArgumentException('O GLB não contém um morph target para a boca da MIDA.');
+            $warnings[] = self::WARNING_NO_MOUTH;
         }
+
+        return $warnings;
     }
 
     public static function validateEnvironment(string $path): void

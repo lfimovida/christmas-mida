@@ -45,6 +45,7 @@ export function defaultScenario() {
         certListBroken: false, // the results page without a table
         predialNegativaRefused: false,
         properties: [{ predioId: 111 }, { predioId: 222 }],
+        cadernetasBeforeSessionEnds: null, // n: the AT session ends right after the n-th caderneta
         // SS
         ssDeclarationExpired: false,
         ssBlockerMs: 400,
@@ -315,6 +316,10 @@ export async function startMockPortal(initial = {}) {
                 return send(res, 200, JSON.stringify(state.properties), { 'content-type': 'application/json' });
             }
             if (u.pathname.startsWith('/matrizesinter/web/caderneta/')) {
+                state.cadernetasServed = (state.cadernetasServed || 0) + 1;
+                if (state.cadernetasBeforeSessionEnds !== null && state.cadernetasServed >= state.cadernetasBeforeSessionEnds) {
+                    state.atLoggedIn = false;
+                }
                 return pdf(res, 'caderneta', 'inline; filename="caderneta".pdf');
             }
             return send(res, 404, 'nope');

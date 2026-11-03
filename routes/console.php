@@ -43,7 +43,9 @@ Schedule::command('fine:sweep-ocr-temp')
 
 Schedule::command('settings:detect-external')
     ->dailyAt('18:30')->timezone('Europe/Lisbon')
-    ->onOneServer()->withoutOverlapping(180);
+    ->onOneServer()->withoutOverlapping(180)
+    // LF-100597 — atrás de DYNAMIC_FINANCIAL_SETTINGS_ENABLED (desligado por omissão).
+    ->when(fn () => \App\Support\Features::dynamicFinancialSettings());
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -128,6 +130,18 @@ Schedule::command('process-email:sweep-mailboxes')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// LF-100456 — emails perdidos: os emails da caixa sem processo que parecem de
+// um processo da dona ficam como sugestão (ela confirma ou rejeita). Só com
+// PROCESS_EMAIL_TRIAGE=true (o comando também recusa sem ele); no máximo
+// process_email.triage.max_per_run emails por corrida.
+Schedule::command('process-email:triage')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(30)
+    ->runInBackground()
+    ->when(fn () => \App\Services\ProcessEmail\EmailTriage::enabled());
 
 // LF-1469 — SÓ DEV (PROCESS_EMAIL_DEV_AUTOLINK=true): a caixa de testes ligada
 // a quem passar a ter cargo de gestão de crédito. O comando recusa em produção;
@@ -347,6 +361,23 @@ Schedule::command('proposals:purge-abandoned-uploads')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-100054 — lead ads da Meta: lê na Graph API as leads que o webhook registou
+// e põe-nas no Centro de Leads; apaga as linhas (só ids) tratadas há mais de
+// 90 dias. Com META_LEADS_ENABLED desligado nem chega a correr.
+Schedule::command('meta-leads:process --limit=25')
+    ->everyMinute()
+    ->when(fn () => (bool) config('services.meta_leads.enabled'))
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
+// LF-324 — rascunhos da emissão guardados na conta (proposal_drafts): 30 dias
+// desde a última gravação, depois apagados (decisão do André, 26/10).
+Schedule::command('proposals:purge-expired-drafts')
+    ->dailyAt('06:50')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // LF-1404 — retenção do histórico do simulador de crédito interno
 // (internal_credit_simulations). Desligado enquanto
 // CREDIT_SIM_INTERNAL_RETENTION_MONTHS não tiver prazo (LF-100135): corre e não
@@ -366,6 +397,18 @@ Schedule::command('mida-meetings:purge')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// LF-100445 — vídeos de formação gerados pela Mida: volta a entregar ao worker
+// os pedidos em espera e fecha os perdidos. Sem worker configurado só fecha.
+// NOTE (prod): como o academy:auto-send-tests, onde o schedule:run não dispara
+// esta entrada tem de ser espelhada num cron direto do artisan.
+Schedule::command('academy:video-generations-sync')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    // LF-100597 — atrás de ACADEMY_VIDEO_GENERATION_ENABLED (desligado por omissão).
+    ->when(fn () => \App\Support\Features::academyVideoGeneration());
 
 // Reuniões da Mida (LF-100512): o worker responde 202 enquanto a Recall cria o
 // bot (até ~5 min) — a plataforma volta a pedir com o mesmo uuid a cada minuto;

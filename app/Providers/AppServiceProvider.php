@@ -146,6 +146,23 @@ class AppServiceProvider extends ServiceProvider
                 ),
             });
 
+        // LF-1556 — o leitor partilhado do CC na emissão de propostas: o mesmo
+        // deployment, temperatura 0 e JSON mode, dados sensíveis (nada do pedido
+        // nem da resposta vai para o log do fornecedor), UMA tentativa e 30 s —
+        // o consultor está à espera no passo do CC, e falhar só deixa o
+        // formulário por preencher à mão.
+        $this->app->when(\App\Services\CitizenCard\CitizenCardReader::class)
+            ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
+            ->give(fn () => new \App\Services\Mida\AzureOpenAIProvider(
+                maxTokens: 500,
+                rateLimitBudgetSeconds: 0,
+                rateLimitMaxAttempts: 1,
+                temperature: 0.0,
+                responseFormat: ['type' => 'json_object'],
+                requestTimeoutSeconds: 30,
+                sensitiveData: true,
+            ));
+
         // LF-100211 (decisão André, 11/09) — o rascunho do relatório gasta a
         // mesma quota por minuto que a FINE (costuma ser gerado logo a seguir a
         // aplicá-la), por isso espera pelo 429 com a mesma política longa. O
@@ -408,6 +425,13 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(600)->by('mida-meet-ip:'.$request->ip()),
         ]);
 
+        // LF-100445 — o worker dos vídeos de formação devolve um resultado por
+        // vídeo (poucos por minuto). Mesmo desenho do de cima: por token e por IP.
+        RateLimiter::for('academy-video-callback', fn (Request $request) => [
+            Limit::perMinute(60)->by('academy-video-token:'.hash('sha256', (string) $request->bearerToken())),
+            Limit::perMinute(300)->by('academy-video-ip:'.$request->ip()),
+        ]);
+
         // M-5 — o simulador interno também cota o seguro (SOAP de 12 s por
         // cenário). Aqui há utilizador autenticado, portanto o balde é mesmo
         // por pessoa.
@@ -423,6 +447,8 @@ class AppServiceProvider extends ServiceProvider
         foreach ([
             'microsite-contact' => 10,
             'rgpd-whatsapp-consent' => 10,
+            // LF-252 — retirada do RGPD com confirmação por NIF.
+            'rgpd-withdrawal' => 10,
             'mida-assets-upload' => 10,
             'process-whatsapp-save-document' => 30,
             'process-notes' => 20,
@@ -433,11 +459,18 @@ class AppServiceProvider extends ServiceProvider
             'process-email-summarize' => 10,
             'whatsapp-webhook-verify' => 30,
             'whatsapp-webhook-handle' => 300,
+            // LF-100054 — webhook dos lead ads da Meta: o mesmo raciocínio do
+            // WhatsApp (a Meta reenvia um 429, nada se perde).
+            'meta-leads-webhook-verify' => 30,
+            'meta-leads-webhook-handle' => 300,
             'tickets-store' => 10,
             'tickets-comment' => 30,
             'academy-video-progress' => 40,
             'email-verification-verify' => 6,
             'email-verification-send' => 6,
+            // LF-100154 — guardar o perfil (pode mandar um link ao email novo;
+            // o limite por pessoa de emails de verificação está no User).
+            'profile-update' => 10,
             // LF-100512 — enviar a Mida a uma reunião e os botões do painel.
             'mida-meetings-store' => 10,
             'mida-meetings-action' => 30,
@@ -447,6 +480,11 @@ class AppServiceProvider extends ServiceProvider
             // da Mida num ticket: os 6/minuto que tinham como `throttle:6,1`.
             'citizen-card-extract' => 6,
             'tickets-mida-suggest' => 6,
+            // LF-1556 — ler o CC no primeiro passo da emissão (os 20/minuto do throttle:20,1).
+            'emission-cc-first-read' => 20,
+            // LF-324 — gravar e importar os rascunhos da emissão na conta.
+            'proposal-drafts-store' => 30,
+            'proposal-drafts-import' => 60,
         ] as $name => $perMinute) {
             RateLimiter::for($name, fn (Request $request) => Limit::perMinute($perMinute)
                 ->by($request->user()?->id ?: $request->ip()));

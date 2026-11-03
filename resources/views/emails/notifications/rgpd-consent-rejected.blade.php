@@ -38,7 +38,10 @@
                             @if(($data['reason'] ?? null) === 'client_withdrew_post_acceptance')
                                 {{-- Retirada DEPOIS de aceitar: o prazo de 7 dias não tem nada a ver. --}}
                                 Confirmamos que <strong>retiraste o consentimento RGPD</strong> que tinhas dado. Os teus dados pessoais e documentos foram removidos da nossa plataforma e o processo de financiamento foi <strong>encerrado</strong>.
-                                @if(!empty($data['had_bank_simulations']))
+                                @if(!empty($data['banks_notified']))
+                                    {{-- LF-252: aviso automático aos bancos ligado nas Definições de Email. --}}
+                                    Já tínhamos enviado o teu processo a bancos: avisámo-los para deixarem de tratar os teus dados e os apagarem, salvo obrigação legal de os guardar.
+                                @elseif(!empty($data['had_bank_simulations']))
                                     Já tínhamos contactado bancos sobre o teu processo: esses bancos podem ter guardado uma cópia da informação que lhes enviámos. Se quiseres que lhes peçamos o apagamento, fala com o teu consultor.
                                 @endif
                             @elseif(($data['reason'] ?? null) === 'late_addition_explicit')

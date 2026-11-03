@@ -2,6 +2,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters";
+import ReviewTabs from "@/Components/Proposals/ReviewTabs";
 // LF-1374 — cada navegação interna leva consigo o estreitamento do URL atual.
 import { creditRoute } from "@/lib/creditListScope";
 import { FaStar, FaTimes, FaExclamationTriangle, FaBan } from "react-icons/fa";
@@ -252,13 +253,16 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                     </div>
                 )}
                 
+                {/* LF-1403 — «Rever»: Seguros | Crédito, só para quem entra nas duas. */}
+                <ReviewTabs current="credit" />
+
                 {/* Header Section */}
                 <section className="flex justify-between items-center">
-                    <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                    <h1 data-tour="processes-title" className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
                         PROCESSOS DE CRÉDITO
                     </h1>
                     {canCreateProcesso && (
-                        <Button variant="primary" size="lg" className="flex"
+                        <Button variant="primary" size="lg" className="flex" data-tour="processes-create"
                             onClick={() => router.visit(route('process.create'))}
                         >
                             <span className="text-xl">+</span>
@@ -280,7 +284,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 {showCreditManagers && <UnassignedBanner count={unassignedCount} />}
 
                 {/* Priority Section */}
-                <section className="mt-6 sm:mt-8 md:mt-10">
+                <section data-tour="processes-priority" className="mt-6 sm:mt-8 md:mt-10">
                     <div className="flex flex-col items-center">
                         <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                             POR PRIORIDADE
@@ -300,7 +304,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 </section>
 
                 {/* Stage Section */}
-                <section className="mt-10 sm:mt-12 md:mt-16">
+                <section data-tour="processes-stage" className="mt-10 sm:mt-12 md:mt-16">
                     <div className="flex flex-col items-center">
                         <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                             POR ETAPA
@@ -345,7 +349,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                     submeteu enquanto não houver responsável definido.
                     Escondido para Consultores, que só veem os seus. */}
                 {showIssuers && (
-                    <section className="mt-10 sm:mt-12 md:mt-16">
+                    <section data-tour="processes-issuers" className="mt-10 sm:mt-12 md:mt-16">
                         <div className="flex flex-col items-center">
                             <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                                 POR CONSULTOR
@@ -374,7 +378,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
 
                 {/* Gestor(a) de Crédito Section (LF-148) — CEO and Super Gestor(a) only */}
                 {showCreditManagers && (
-                    <section className="mt-10 sm:mt-12 md:mt-16">
+                    <section data-tour="processes-credit-managers" className="mt-10 sm:mt-12 md:mt-16">
                         <div className="flex flex-col items-center">
                             <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                                 POR GESTOR(A) DE CRÉDITO
@@ -404,7 +408,7 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                 )}
 
                 {/* Completed Section */}
-                <section className="mt-10 sm:mt-12 md:mt-16">
+                <section data-tour="processes-completed" className="mt-10 sm:mt-12 md:mt-16">
                     <div className="flex flex-col items-center">
                         <span className="text-accent-ink text-base lg:text-2xl font-bold uppercase">
                             CONCLUÍDOS

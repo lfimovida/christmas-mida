@@ -6,6 +6,7 @@ use App\Services\Mida\External\MidaOfficialHttpClient;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 class MidaDreFeedClient
@@ -25,9 +26,29 @@ class MidaDreFeedClient
         $items = [];
         $seen = [];
 
-        foreach ((array) config('services.mida.dre.feeds', []) as $feed) {
-            $response = $this->requestFollowingSafeRedirects((string) ($feed['url'] ?? ''));
-            foreach ($this->parse($response->body(), 500, $feed) as $item) {
+        // LF-100426: the feed only carries the day's acts, so a series that is
+        // down today cannot be recovered tomorrow, and one failing feed must not
+        // throw away what the other one answered. A feed that fails is logged
+        // as an error (GlitchTip) and the rest is ingested; only when EVERY feed
+        // fails is there nothing to ingest and the failure is rethrown.
+        $feeds = (array) config('services.mida.dre.feeds', []);
+        $failures = [];
+        $lastFailure = null;
+        foreach ($feeds as $feed) {
+            try {
+                $response = $this->requestFollowingSafeRedirects((string) ($feed['url'] ?? ''));
+                $parsed = $this->parse($response->body(), 500, $feed);
+            } catch (\Throwable $exception) {
+                $lastFailure = $exception;
+                $failures[] = (string) ($feed['key'] ?? ($feed['series'] ?? '?'));
+                Log::error('Falha ao consultar um feed do DRE; a outra série segue.', [
+                    'feed' => end($failures),
+                    'error' => $exception->getMessage(),
+                ]);
+
+                continue;
+            }
+            foreach ($parsed as $item) {
                 if (isset($seen[$item['source_key']])) {
                     continue;
                 }
@@ -35,12 +56,26 @@ class MidaDreFeedClient
                 $items[] = $item;
             }
         }
+        if ($failures !== [] && count($failures) === count($feeds) && $lastFailure !== null) {
+            throw $lastFailure;
+        }
 
         usort($items, fn (array $left, array $right) => [
             $right['published_at'], $right['series'] === 'II' ? 1 : 0, $right['title'],
         ] <=> [
             $left['published_at'], $left['series'] === 'II' ? 1 : 0, $left['title'],
         ]);
+
+        // LF-100426: the cap is applied after the relevance filter, so what it
+        // drops is relevant by definition and, the feed having only the day,
+        // lost for good. Never silently.
+        if (count($items) > $limit) {
+            Log::warning('O feed do DRE tem mais atos relevantes do que o limite; os restantes não foram ingeridos.', [
+                'relevant' => count($items),
+                'limit' => $limit,
+                'dropped' => count($items) - $limit,
+            ]);
+        }
 
         return array_slice($items, 0, $limit);
     }

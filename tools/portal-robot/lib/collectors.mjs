@@ -8,6 +8,7 @@
 //  - the only clicks are the ones the map names for that document;
 //  - anything it does not recognise is `unexpected_screen` (stop, no
 //    exploring); issuing something new needs ctx.allowIssue.
+import { safeErrorNote } from './safe.mjs';
 import { appears, capturePdf, open, settle, stop, waitFraw } from './session.mjs';
 
 const notAvailable = (note) => [{ status: 'not_available', note }];
@@ -216,12 +217,22 @@ async function atCaderneta(ctx) {
     const n = await buttons.count();
     ctx.log('properties', { doc: ctx.doc, count: n });
 
+    // A stop on a later property ends the loop but keeps the cadernetas
+    // already fetched: the session may end between two properties.
     const parts = [];
     for (let i = 0; i < n; i++) {
         if (i > 0) {
             // a clean page per property instead of closing modals by hand
-            await open(ctx, url);
-            if (!(await appears(buttons.first(), timeouts.element))) throw stop('unexpected_screen', 'no_property_list');
+            try {
+                await open(ctx, url);
+            } catch (e) {
+                parts.push(e && e.name === 'StopDoc' ? { status: e.status, note: e.note } : { status: 'error', note: safeErrorNote(e) });
+                break;
+            }
+            if (!(await appears(buttons.first(), timeouts.element))) {
+                parts.push({ status: 'unexpected_screen', note: 'no_property_list' });
+                break;
+            }
         }
         await buttons.nth(i).click();
         const getIt = page.locator('[ng-click*="obterCaderneta("]').filter({ visible: true }).first();
@@ -235,8 +246,9 @@ async function atCaderneta(ctx) {
             });
             parts.push({ buf: pdf.buf });
         } catch (e) {
-            if (e && e.name === 'StopDoc' && e.status === 'login_required') throw e;
             parts.push({ status: e && e.status ? e.status : 'error', note: e && e.note ? e.note : 'error' });
+            // the session ended: what was fetched stays, the rest is login_required
+            if (e && e.name === 'StopDoc' && e.status === 'login_required') break;
         }
     }
     return parts;

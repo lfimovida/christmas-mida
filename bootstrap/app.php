@@ -17,6 +17,8 @@ return Application::configure(basePath: dirname(__DIR__))
             \Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/mida_meet_callbacks.php');
             // LF-1560 — callbacks do serviço de sessões dos portais (idem).
             \Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/portal_robot_callbacks.php');
+            // LF-100445 — o worker dos vídeos de formação, pelo mesmo motivo.
+            \Illuminate\Support\Facades\Route::group([], __DIR__.'/../routes/academy_video_callbacks.php');
         },
     )
     ->withMiddleware(function (Middleware $middleware) {
@@ -86,6 +88,8 @@ return Application::configure(basePath: dirname(__DIR__))
             // WhatsApp delivery-status webhook (Meta signs its POSTs; the
             // controller verifies X-Hub-Signature-256) — LF-152.
             'webhooks/whatsapp',
+            // LF-100054 — lead ads da Meta: assinado pela Meta (X-Hub-Signature-256).
+            'webhooks/meta-leads',
         ]);
 
         $middleware->web(append: [
@@ -126,6 +130,15 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prependToPriorityList(
             before: \Illuminate\Routing\Middleware\SubstituteBindings::class,
             prepend: \App\Http\Middleware\RestrictVisualDesigner::class,
+        );
+
+        // LF-100289 — o StartSessionIfCookie (fotografias de imóveis) corre onde
+        // correria o StartSession que substitui: antes de quem lê a sessão
+        // (recusa do «3D Designer», autenticação, model binding). Não o estende
+        // — ver a classe —, por isso a posição tem de ser dada aqui.
+        $middleware->appendToPriorityList(
+            after: \Illuminate\Session\Middleware\StartSession::class,
+            append: \App\Http\Middleware\StartSessionIfCookie::class,
         );
 
         $middleware->group('guest', [

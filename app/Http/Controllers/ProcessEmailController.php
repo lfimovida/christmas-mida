@@ -7,6 +7,7 @@ use App\Models\FundingRequiredDocument;
 use App\Models\ProcessEmail;
 use App\Models\ProcessEmailAttachment;
 use App\Models\ProcessEmailSummary;
+use App\Support\ReleaseClientEarly;
 use App\Models\Proposal;
 use App\Models\ProposalEmailLog;
 use App\Models\User;
@@ -332,12 +333,7 @@ class ProcessEmailController extends Controller
         $all = $items->concat($platform)->concat($notes)->sortBy('sort_at')->values();
         [$all, $parties] = self::withParties($proposal, $all);
 
-        $summaries = ProcessEmailSummary::where('proposal_id', $proposal->id)->get()->mapWithKeys(fn ($s) => [
-            $s->day->toDateString() => EmailSummaryFidelity::METADATA + [
-                'text'  => $s->summary,
-                'stale' => self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString())),
-            ],
-        ]);
+        $summaries = self::daySummaries($proposal);
 
         return response()->json([
             // The envelope count after this read, for the header (LF-100372).
@@ -357,6 +353,42 @@ class ProcessEmailController extends Controller
     }
 
     /**
+     * Os resumos por dia da MIDA (LF-100393), por dia (Y-m-d), cada um com o
+     * aviso de fidelidade e se ficou desatualizado. O fio antigo e a timeline
+     * (LF-100578) mostram os mesmos.
+     */
+    private static function daySummaries(Proposal $proposal)
+    {
+        $rows = ProcessEmailSummary::where('proposal_id', $proposal->id)->get();
+        // LF-1550 — the emails a partial day summary did not read: time and subject.
+        $missingIds = $rows->flatMap(fn ($s) => $s->coverage['missing'] ?? [])->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $missingRows = $missingIds === [] ? collect() : ProcessEmail::where('proposal_id', $proposal->id)->whereNull('purged_at')->whereIn('id', $missingIds)->get(['id', 'sent_at', 'subject'])->keyBy('id');
+        return $rows->mapWithKeys(function (ProcessEmailSummary $s) use ($proposal, $missingRows) {
+            $status = $s->status === ProcessEmailSummary::STATUS_PENDING && ! $s->inProgress() ? ProcessEmailSummary::STATUS_FAILED : ($s->status ?? ProcessEmailSummary::STATUS_COMPLETED);
+            $coverage = $s->coverage;
+            // #787 review MED-3 — saved before LF-1550 (no coverage): it read at most
+            // MAX_EMAILS of the day. On a busier day it is partial, and stale so it can be asked again.
+            $legacy = $status === ProcessEmailSummary::STATUS_COMPLETED && $coverage === null && (int) $s->email_count > ProcessEmailSummarizer::MAX_EMAILS;
+            if ($legacy) {
+                $coverage = ['total' => (int) $s->email_count, 'selected' => ProcessEmailSummarizer::MAX_EMAILS, 'failed' => 0, 'legacy' => true, 'partial' => true];
+            }
+            $missing = collect($coverage['missing'] ?? [])->map(fn ($id) => $missingRows->get((int) $id))->filter()
+                ->map(fn (ProcessEmail $e) => ['at' => $e->sent_at?->format('H:i'), 'subject' => trim((string) preg_replace(\App\Services\BankEmailCorrelation::TOKEN_PATTERN, '', (string) $e->subject))])->values()->all();
+            unset($coverage['missing']);
+
+            return [$s->day->toDateString() => EmailSummaryFidelity::METADATA + [
+                'status'   => $status,
+                'text'     => $status === ProcessEmailSummary::STATUS_COMPLETED ? $s->summary : null,
+                // LF-1550 — while a new summary is pending, or after it failed, the last one stays visible.
+                'previous' => $status !== ProcessEmailSummary::STATUS_COMPLETED ? $s->summary : null,
+                'coverage' => $coverage,
+                'missing'  => $missing,
+                'stale'    => $status === ProcessEmailSummary::STATUS_COMPLETED && ($legacy || self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString()))),
+            ]];
+        });
+    }
+
+    /**
      * O que o compositor de email precisa (caixa, estado de envio, destinatários
      * sugeridos, categorias para «Guardar como documento»): o mesmo que o fio
      * devolve, sem os emails. Usado pela timeline do processo (LF-100452).
@@ -368,6 +400,9 @@ class ProcessEmailController extends Controller
 
         return [
             'ai_enabled'           => ProcessEmailSummarizer::enabled() && ! $withdrawn,
+            // LF-100578: o resumo do dia também na timeline, que só tem este contexto.
+            'ai_notice'            => self::AI_NOTICE,
+            'summaries'            => self::daySummaries($proposal),
             'unread'               => self::unreadCount($user),
             'mailbox'              => self::mailboxPayload($user),
             'send'                 => self::sendState($user, $proposal),
@@ -440,7 +475,21 @@ class ProcessEmailController extends Controller
             throw ValidationException::withMessages(['summary' => $e->getMessage()]);
         }
 
-        return response()->json(EmailSummaryFidelity::METADATA + ['day' => $data['day'], 'text' => $summary->summary, 'stale' => false]);
+        // LF-1550 — a day with more than one batch is generated after the
+        // response; the card polls the thread («A MIDA está a preparar o resumo…»).
+        if ($summary->status === ProcessEmailSummary::STATUS_PENDING) {
+            if ($summary->wasRecentlyCreated || $summary->wasChanged('generation')) {
+                $id = $summary->id;
+                $generation = $summary->generation;
+                // #787 review LOW-1 — who asked for this generation becomes generated_by when it completes.
+                $by = (int) Auth::id();
+                ReleaseClientEarly::afterResponse(static fn () => app(ProcessEmailSummarizer::class)->generate($id, $generation, $by));
+            }
+
+            return response()->json(EmailSummaryFidelity::METADATA + ['day' => $data['day'], 'status' => 'pending', 'text' => null, 'stale' => false], 202);
+        }
+
+        return response()->json(EmailSummaryFidelity::METADATA + ['day' => $data['day'], 'status' => 'completed', 'text' => $summary->summary, 'stale' => false]);
     }
 
     // ------------------------------------------------------------------
@@ -653,7 +702,8 @@ class ProcessEmailController extends Controller
     {
         $proposal->loadProposalDetails();
         $type = $proposal->proposalDetails?->financing_type ?? '';
-        $docs = \App\Support\FundingDocumentsMode::rows($type);
+        // LF-1101: e os pedidos «Outros documentos» deste processo.
+        $docs = \App\Support\FundingDocumentsMode::rowsForProposal($type, $proposal->id);
         $docs = $docs->reject(fn ($d) => $d->isCcSlot())->values();
 
         return $asModels

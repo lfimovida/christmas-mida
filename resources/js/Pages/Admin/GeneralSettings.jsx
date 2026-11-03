@@ -8,6 +8,7 @@ import { handleToast } from "@/Components/toast";
 import { useEffect } from "react";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import { announceSpeechSettingsChanged } from "@/Components/Mida/speechToken";
 
 export default function GeneralSettings({ auth, settings, vhEuriborVersion = null, midaVoices = {}, roles = [], visibilityScope = null, processEmailAccess = null, midaMeetingsAccess = null }) {
     const { flash } = usePage().props;
@@ -105,6 +106,8 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                     vh_default_euribor: page.props.settings?.vh_default_euribor?.value ?? previous.vh_default_euribor,
                     vh_euribor_version: page.props.vhEuriborVersion ?? previous.vh_euribor_version,
                 }));
+                // LF-100579: a Mida não é remontada ao navegar e guarda a voz com o token.
+                announceSpeechSettingsChanged();
                 handleToast({ message: 'Configurações atualizadas com sucesso!', type: 'success' });
             },
             onError: (formErrors) => {
@@ -535,8 +538,7 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                                     <h3 className="text-lg font-semibold text-primary mb-1">Voz da Mida</h3>
                                     <p className="text-xs text-neutral-600 mb-4">
                                         Só vozes femininas que falam português europeu. A Ava é uma voz multilingue
-                                        de alta definição a falar português de Portugal; a Harper é a nova voz nativa
-                                        da Microsoft, ainda em pré-visualização. As opções «ritmo e tom ajustados» da
+                                        de alta definição a falar português de Portugal. As opções «ritmo e tom ajustados» da
                                         Fernanda e da Raquel são a mesma voz, um pouco mais lenta e mais aguda, o que
                                         lhe tira algum ar mecânico.
                                     </p>

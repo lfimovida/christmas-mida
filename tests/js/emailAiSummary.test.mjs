@@ -38,8 +38,26 @@ test('first visit explains missing history while an explicit period remains avai
     const input = nodes(tree, 'input')[0];
     act(() => input.props.onChange({ target: { value: '2026-10-01T09:00' } }));
     assert.equal(nodes(tree, 'button')[1].props.disabled, false);
-    assert.match(walkText(tree), /corpos locais de emails de processos autorizados/);
-    assert.match(walkText(tree), /Emails sem processo e anexos ficam fora/);
+    // LF-1551 — the whole mailbox by default; the old selection is an option.
+    assert.match(walkText(tree), /todos os emails da tua caixa no período, recebidos e enviados, ligados ou não a um processo/);
+    assert.match(walkText(tree), /Os anexos ficam fora/);
+});
+
+test('LF-1551: both period summaries ask for the whole mailbox unless «Só emails ligados a processos» is ticked', () => {
+    // Each AiSummary looks up its remembered summary by its exact payload: the keys say what it will POST.
+    const saved = globalThis.sessionStorage; const keys = [];
+    globalThis.sessionStorage = { getItem: k => { keys.push(k); return null; }, setItem() {}, removeItem() {} };
+    try {
+        const tree = render(React.createElement(MailboxSummary, { userId: 7, period: { from: '2026-10-01T09:00:00Z', to: '2026-10-06T09:00:00Z', first_visit: false } }));
+        const payloads = () => keys.filter(k => k.startsWith('lf-email-ai-summary:7:')).map(k => JSON.parse(k.slice('lf-email-ai-summary:7:'.length)));
+        assert.match(walkText(tree), /Só emails ligados a processos/);
+        assert.equal(payloads().length, 2);
+        assert.ok(payloads().every(p => p.type === 'period' && p.scope === 'mailbox'));
+        keys.length = 0;
+        act(() => nodes(tree, 'input').find(node => node.props.type === 'checkbox').props.onChange({ target: { checked: true } }));
+        assert.equal(payloads().length, 2);
+        assert.ok(payloads().every(p => p.scope === 'linked'));
+    } finally { globalThis.sessionStorage = saved; }
 });
 
 test('last visit period is labelled and explicit reversed dates disable only the manual action', () => {
@@ -150,6 +168,33 @@ for (const [coverage, headline, note] of [
     });
 }
 
+test('LF-1550: a failed batch says how many and which emails were not analysed, never "limit"', () => {
+    const tree = render(React.createElement(AiSummary, {
+        payload: { type: 'period' },
+        initial: { status: 'completed', text: 'Resumo sintético.', coverage: { total: 169, selected: 129, unavailable: 0, failed: 40, partial: true, batches: 5 },
+            missing: [{ sent_at: '2026-10-01T09:00:00Z', subject: 'Assunto sintético 41' }], missing_count: 40 },
+    }));
+    const text = walkText(tree);
+    assert.match(text, /129 de 169 emails analisados/);
+    assert.match(text, /40 emails não foram analisados porque o serviço de IA falhou nessa parte do resumo/);
+    assert.match(text, /Emails não analisados/);
+    assert.match(text, /Assunto sintético 41/);
+    assert.match(text, /e mais 39/);
+    assert.doesNotMatch(text, /limite do resumo/);
+});
+
+test('LF-1550: 169 of 169 reads as full coverage and pending shows the batch progress', () => {
+    const done = render(React.createElement(AiSummary, { payload: { type: 'period' }, initial: { status: 'completed', text: 'Resumo sintético.', coverage: { total: 169, selected: 169, failed: 0, partial: false, batches: 5 }, missing: [], missing_count: 0 } }));
+    assert.match(walkText(done), /169 emails analisados/);
+    assert.doesNotMatch(walkText(done), /Cobertura parcial|Emails não analisados/);
+    const pending = render(React.createElement(AiSummary, { payload: { type: 'period' }, initial: { status: 'pending', coverage: { progress: { done: 2, batches: 5 } } } }));
+    assert.match(walkText(nodes(pending, 'div').find(node => node.props.role === 'status')), /A MIDA está a preparar o resumo… \(parte 3 de 5\)/);
+});
+
+test('LF-1550: the ceiling message is shown as is', () => {
+    assert.equal(staticSummaryError({ response: { status: 422, data: { errors: { summary: ['Este período tem mais de 1000 emails: escolhe um período mais curto.'] } } } }), 'Este período tem mais de 1000 emails: escolhe um período mais curto.');
+});
+
 test('empty summary is a neutral state without meaningless 0 of 0 coverage', () => {
     const tree = render(React.createElement(AiSummary, { payload: { type: 'period' }, initial: { status: 'completed', text: 'Não há emails neste período.', coverage: { total: 0, selected: 0, partial: false } } }));
     assert.match(walkText(tree), /Sem emails neste período/);
@@ -171,13 +216,13 @@ test('pending announces status and failed state exposes only the static error an
 test('manual range fields stack on narrow screens and associate invalid dates with the nearby error', () => {
     const tree = render(React.createElement(MailboxSummary, { period: { from: '2026-10-01T09:00:00Z', to: '2026-10-06T09:00:00Z' } }));
     assert.deepEqual(nodes(tree, 'h3').map(walkText), ['Desde a última visita', 'Outro período']);
-    const fields = nodes(tree, 'input');
+    const fields = nodes(tree, 'input').filter(node => node.props.type === 'datetime-local');
     assert.ok(fields.every(node => /min-w-0 w-full max-w-full/.test(node.props.className)));
     assert.ok(nodes(tree, 'div').some(node => /grid.*sm:grid-cols-2/.test(node.props.className)));
     act(() => fields[0].props.onChange({ target: { value: '2026-10-10T09:00' } }));
     const error = nodes(tree, 'p').find(node => node.props.id);
     assert.match(walkText(error), /A data inicial/);
-    for (const field of nodes(tree, 'input')) {
+    for (const field of nodes(tree, 'input').filter(node => node.props.type === 'datetime-local')) {
         assert.equal(field.props['aria-invalid'], true);
         assert.equal(field.props['aria-describedby'], error.props.id);
     }
@@ -418,7 +463,7 @@ test("manual period survives remount with only user-scoped dates retained", () =
         act(() => nodes(first, 'input')[0].props.onChange({ target: { value: '2026-09-01T10:00' } }));
         act(() => nodes(first, 'input')[1].props.onChange({ target: { value: '2026-09-02T10:00' } }));
         const refreshed = render(React.createElement(MailboxSummary, { userId: 91, period }));
-        assert.deepEqual(nodes(refreshed, 'input').map(n => n.props.value), ['2026-09-01T10:00', '2026-09-02T10:00']);
+        assert.deepEqual(nodes(refreshed, 'input').filter(n => n.props.type === 'datetime-local').map(n => n.props.value), ['2026-09-01T10:00', '2026-09-02T10:00']);
         assert.deepEqual(JSON.parse([...data.values()][0]), { from: '2026-09-01T10:00', to: '2026-09-02T10:00' });
         const other = render(React.createElement(MailboxSummary, { userId: 92, period }));
         assert.notEqual(nodes(other, 'input')[0].props.value, '2026-09-01T10:00');
@@ -519,4 +564,23 @@ test('visible retry button recovers from a failed request and blocks simultaneou
         assert.equal(posts, 3);
         assert.equal(find(tree, 'button').props.disabled, false);
     } finally { delete globalThis.__summaryAxios; }
+});
+
+test('#787 review MED-4: the mailbox summary says it reads only synced emails, since when, and the caps', () => {
+    const tree = render(React.createElement(MailboxSummary, { userId: 5, indexSince: '2026-09-30T08:00:00Z', period: { from: '2026-10-01T09:00:00Z', to: '2026-10-06T09:00:00Z' } }));
+    const text = walkText(tree);
+    assert.match(text, /Só entram os emails já sincronizados na plataforma \(desde 30\/09\/2026\)/);
+    assert.match(text, /até 1000 emails por resumo/);
+    assert.match(text, /o texto de cada email é cortado a 2000 caracteres/);
+    const none = walkText(render(React.createElement(MailboxSummary, { userId: 5, indexSince: null, period: { from: '2026-10-01T09:00:00Z', to: '2026-10-06T09:00:00Z' } })));
+    assert.match(none, /Ainda não há emails sincronizados/);
+});
+
+test('#787 review MED-4: a whole-mailbox summary reads «Resumo dos N emails sincronizados (desde …)»', () => {
+    const tree = render(React.createElement(AiSummary, { payload: { type: 'period' }, initial: { status: 'completed', text: 'Resumo sintético.',
+        indexed_since: '2026-09-30T08:00:00Z', coverage: { total: 12, selected: 12, failed: 0, unavailable: 0, partial: false, batches: 1 }, missing: [], missing_count: 0 } }));
+    assert.match(walkText(tree), /Resumo dos 12 emails sincronizados \(desde 30\/09\/2026\)/);
+    const partial = render(React.createElement(AiSummary, { payload: { type: 'period' }, initial: { status: 'completed', text: 'Resumo sintético.',
+        indexed_since: '2026-09-30T08:00:00Z', coverage: { total: 12, selected: 10, failed: 2, unavailable: 0, partial: true, batches: 1 }, missing: [], missing_count: 2 } }));
+    assert.match(walkText(partial), /10 de 12 emails sincronizados \(desde 30\/09\/2026\) analisados/);
 });
