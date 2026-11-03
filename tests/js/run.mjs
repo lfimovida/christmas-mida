@@ -95,6 +95,10 @@ const HELPERS = new Set([
     // LF-1409 — a página do aviso das taxas do simulador, montada pelo
     // simulatorRatesNotificationClick; material do teste, não um teste.
     'fixtures/simulatorRatesNotificationPage.jsx',
+    // LF-1560 — as páginas do portal do cliente montadas pelo portalAutoFetchRetry
+    // e pelo portalDocumentsNotificationClick; material do teste, não testes.
+    'fixtures/portalAutoFetchRetryPage.jsx',
+    'fixtures/portalDocumentsNotificationPage.jsx',
 ]);
 
 const SUFFIX = '.test.mjs';
