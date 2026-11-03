@@ -197,7 +197,13 @@ describe('MED-3: the session browser does not outlive the service', () => {
         const args = dockerRunArgs({ name: 'n', network: 'net', image: 'img', proxyUrl: 'http://proxy:3128', memory: '768m', cpus: '1', maxSeconds: 900 });
         const joined = args.join(' ');
         assert.ok(!joined.includes('0.0.0.0'));
-        assert.ok(joined.includes('--remote-debugging-address="$(hostname -i'));
+        // LF-100608: Chromium's DevTools stays on loopback; socat exposes it on the container's IPv4 only
+        assert.ok(args.includes('--remote-debugging-address=127.0.0.1'));
+        assert.ok(joined.includes('socat TCP-LISTEN:9222,bind="$ip"'));
+        assert.ok(joined.includes('grep -m1 -E "^[0-9]+(\\.[0-9]+){3}$"'), 'the IPv4 of the container, not the IPv6 hostname -i lists first');
+        // Chromium's sandbox cannot start with every capability dropped: the container is the sandbox
+        assert.ok(args.includes('--no-sandbox'));
+        assert.ok(args.includes('ALL') && args.includes('no-new-privileges') && args.includes('--read-only'));
         assert.equal(args[args.indexOf('--label') + 1], SESSION_LABEL);
         assert.equal(args[args.indexOf('--stop-timeout') + 1], '5');
         assert.ok(joined.includes('exec timeout -s KILL'));

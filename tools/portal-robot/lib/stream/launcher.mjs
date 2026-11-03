@@ -292,10 +292,22 @@ export function dockerRunArgs({ name, network, image, proxyUrl, memory, cpus, ma
         '--log-driver', 'none',
         '--entrypoint', '/bin/sh',
         image,
-        // CDP on the container's own address on the internal network, and a hard lifetime
-        '-c', 'max=$1; shift; exec timeout -s KILL "$max" "$@" --remote-debugging-address="$(hostname -i | cut -d" " -f1)"',
+        // LF-100608 (measured on DEV, Chromium 156): new headless ignores
+        // --remote-debugging-address and listens on 127.0.0.1 only, so socat
+        // forwards the container's own IPv4 on the internal network (never
+        // 0.0.0.0) to it. `hostname -i` lists the IPv6 first: take the IPv4.
+        // `timeout` is the hard lifetime; when it ends, so does the container.
+        '-c',
+        'max=$1; shift; ip=$(hostname -i | tr " " "\\n" | grep -m1 -E "^[0-9]+(\\.[0-9]+){3}$"); '
+            + 'socat TCP-LISTEN:9222,bind="$ip",fork,reuseaddr TCP:127.0.0.1:9222 & '
+            + 'exec timeout -s KILL "$max" "$@"',
         'lf1560-session', String(maxSeconds), '/usr/bin/chromium',
-        ...chromeArgs({ profileDir: '/tmp/profile', proxyUrl, debugAddress: null, debugPort: 9222 }),
+        // --no-sandbox: Chromium's own sandbox cannot start with every capability
+        // dropped («No usable sandbox!», measured on DEV); the container is the
+        // sandbox here (read-only root, cap-drop ALL, no-new-privileges, non-root
+        // user, internal network behind the egress allowlist).
+        ...chromeArgs({ profileDir: '/tmp/profile', proxyUrl, debugAddress: '127.0.0.1', debugPort: 9222 }),
+        '--no-sandbox',
         'about:blank',
     ];
 }
