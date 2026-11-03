@@ -10,7 +10,7 @@ import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, F
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
 import { apiUrl } from "@/Utils/apiUrl";
-import MidaMessage from "./MidaMessage";
+import MidaMessage, { MIDA_CLOSE_EVENT } from "./MidaMessage";
 import { useMidaVoice } from "./useMidaVoice";
 import { useMidaAzureVoice } from "./useMidaAzureVoice";
 import MidaAvatar from "./Avatar/MidaAvatar";
@@ -158,6 +158,13 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         if (!nextOpen) setStage(false);
         setOpen(nextOpen);
     }, []);
+    // LF-1553 — o link «Ver visita guiada» de uma resposta fecha a Mida: a
+    // visita espera que não haja nenhum diálogo à frente da página.
+    useEffect(() => {
+        const onClose = () => handleOpenChange(false);
+        window.addEventListener(MIDA_CLOSE_EVENT, onClose);
+        return () => window.removeEventListener(MIDA_CLOSE_EVENT, onClose);
+    }, [handleOpenChange]);
     const [conversationId, setConversationId] = useState(null);
     const [conversations, setConversations] = useState([]);
     const [historyOpen, setHistoryOpen] = useState(false);
@@ -813,6 +820,7 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
                     // aqui só se declara a distância base ao fundo. Um `bottom`
                     // inline ganharia à regra e a Mida voltava a ficar tapada.
                     ref={fabRef}
+                    data-tour="mida"
                     // print:hidden — the assistant never belongs on paper (it
                     // was printing in the corner of every flyer, LF-100243).
                     className="fixed z-40 lf-lift-above-cookies print:hidden"

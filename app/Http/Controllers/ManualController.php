@@ -124,6 +124,9 @@ class ManualController extends Controller
             ],
             'prev' => $prev,
             'next' => $next,
+            // LF-1553 — «Ver visita guiada» quando o artigo tem visita e a
+            // pessoa a pode receber (null caso contrário).
+            'tour' => \App\Support\GuidedTours::forArticle($user, $article->seed_slug, $article->slug),
             'canManage' => $user->hasAnyRole(self::MANAGERS),
         ]);
     }

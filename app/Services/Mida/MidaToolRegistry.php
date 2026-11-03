@@ -32,8 +32,10 @@ use App\Services\Reminders\AtRiskPolicyService;
 use App\Services\Reminders\ClientContactVisibility;
 use App\Services\SimulationMapService;
 use App\Support\BankNameMatcher;
+use App\Support\GuidedTours;
 use App\Support\HierarchyFinanceScope;
 use App\Support\ProcessManagementAccess;
+use App\Support\ProcessReference;
 use App\Support\ReviewProposalsAccess;
 use App\Support\RouteRoleGate;
 use App\Support\VisualDesignerAccess;
@@ -1441,18 +1443,44 @@ class MidaToolRegistry
             ]);
         }
 
-        $passages = array_map(fn ($r) => [
-            'source' => $r['citation'],
-            'title' => $r['title'],
-            'slug' => $r['slug'],
-            'relevance' => round($r['score'], 3),
-            'text' => $r['content'],
-        ], $results);
+        // LF-1553 — com GUIDED_TOURS_ENABLED, cada excerto leva o link do
+        // artigo e, quando o artigo tem uma visita guiada que esta pessoa pode
+        // receber (a página da visita abre para a função dela), o link da
+        // visita. Com o flag desligado a resposta fica exatamente como antes.
+        $guided = GuidedTours::enabled();
+        $offersTour = false;
+        $passages = array_map(function ($r) use ($user, $guided, &$offersTour) {
+            $passage = [
+                'source' => $r['citation'],
+                'title' => $r['title'],
+                'slug' => $r['slug'],
+                'relevance' => round($r['score'], 3),
+                'text' => $r['content'],
+            ];
+            if (! $guided) {
+                return $passage;
+            }
+            $passage['url'] = route('manual.show', $r['slug'], false);
+            $tour = GuidedTours::forArticle($user, $r['seed_slug'] ?? null, $r['slug']);
+            if ($tour !== null) {
+                $passage['tour_url'] = $tour['url'];
+                $offersTour = true;
+            }
+
+            return $passage;
+        }, $results);
+
+        $note = $guided
+            ? 'Responda apenas com base nestes excertos e cite o artigo do manual (título), com o link do artigo em Markdown: [título](url). Se não bastarem, diga-o.'
+            : 'Responda apenas com base nestes excertos e cite o artigo do manual (título). Se não bastarem, diga-o.';
+        if ($offersTour) {
+            $note .= ' Se o excerto em que se baseou tiver tour_url, termine com a pergunta «Quer que lhe mostre?» seguida do link [Ver visita guiada](tour_url), tal como vem. Nunca invente um tour_url.';
+        }
 
         return $this->ok([
             'returned' => count($passages),
             'passages' => $passages,
-            'note' => 'Responda apenas com base nestes excertos e cite o artigo do manual (título). Se não bastarem, diga-o.',
+            'note' => $note,
         ]);
     }
 
@@ -2091,13 +2119,10 @@ class MidaToolRegistry
      */
     public static function findProcessByReference(callable $scope, mixed $reference, bool $byNumberFirst): ?Proposal
     {
-        $reference = trim((string) $reference);
-        // Prefixos com que se fala do processo: «GC 5011», «processo nº 5011»,
-        // «Processo N° GC 5011» (o ° é o que a própria plataforma imprime), «#5011»,
-        // «Processo nº: 5011».
-        $reference = (string) preg_replace('/^(?:(?:gc|processo|proc\.?|n\.?\s*[º°o]\.?|nr\.?|numero|número)\s*|[#:]\s*)+/iu', '', $reference);
-        $reference = rtrim($reference, " \t.,;:!?");
-        if ($reference === '' || ! preg_match('/^[A-Za-z0-9][A-Za-z0-9.\-\/]*$/', $reference)) {
+        // Prefixos («GC 5011», «processo nº 5011», «#5011»…) e forma do número:
+        // ProcessReference, a mesma regra que o lembrete do manual lê.
+        $reference = ProcessReference::normalize($reference);
+        if ($reference === '') {
             return null;
         }
 

@@ -1581,6 +1581,11 @@ Route::middleware('auth')->group(function () {
     Route::middleware('verified')->group(function () {
         Route::get('/manual', [\App\Http\Controllers\ManualController::class, 'index'])->name('manual.index');
         Route::get('/manual/{slug}', [\App\Http\Controllers\ManualController::class, 'show'])->name('manual.show');
+        // LF-1553 — progresso nas visitas guiadas (visto / saltado).
+        Route::post('/visitas-guiadas/{key}', [\App\Http\Controllers\GuidedTourController::class, 'store'])
+            ->where('key', '[a-z0-9-]{1,64}')
+            ->middleware('throttle:60,1')
+            ->name('guided-tours.progress');
     });
 
     // LF-100391 — caixa de tickets. Qualquer utilizador abre um ticket e vê os

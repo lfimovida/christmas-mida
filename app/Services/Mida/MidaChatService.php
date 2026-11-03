@@ -991,8 +991,13 @@ class MidaChatService
                     . 'Se o utilizador se referir a algo que não está acima, diga que já não o tem presente e peça que o repita.',
             ];
         }
+        $merged = array_merge($messages, $history);
+        // LF-1553 — «como faço / onde vejo …»: o manual primeiro (ver howToHint).
+        if (! $emailMode && ($hint = MidaSystemPrompt::howToHint($userText)) !== null) {
+            $merged[] = ['role' => 'system', 'content' => $hint];
+        }
 
-        return array_merge($messages, $history);
+        return $merged;
     }
 
     /** Model synthesis is indivisible; server-owned source rows remain separable. */

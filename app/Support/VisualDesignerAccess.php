@@ -39,6 +39,9 @@ final class VisualDesignerAccess
         'verification.*',
         'manual.index',
         'manual.show',
+        // LF-1553 — a página inicial dela tem visita guiada: sem esta rota o
+        // «visto/saltado» era recusado (403) e a visita abria em cada visita.
+        'guided-tours.progress',
         'mida.*',
         'admin.mida-assets.*',
         // Textos legais (RGPD): o rodapé e o banner de cookies apontam para eles.
