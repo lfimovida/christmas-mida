@@ -326,6 +326,7 @@ class RgpdConsentWithdrawalService
         self::anonymiseProcessNotes($proposal);
         self::anonymiseStatusHistories($proposal);
         self::deleteSimulationMaps($proposal);
+        self::deletePortalRobotRuns($proposal);
         self::anonymiseSupportTickets($proposal);
         self::deleteStaffNotifications($proposal);
     }
@@ -1717,6 +1718,19 @@ class RgpdConsentWithdrawalService
                 'description' => self::PURGED_DESCRIPTION_NOTE,
                 'updated_at' => now(),
             ]);
+    }
+
+    /**
+     * LF-1560 — a auditoria do robô dos portais: só ids de documentos, estados
+     * e hashes dos PDFs (os ficheiros são `documents`, que o purgeDocuments
+     * trata). Sai com o processo: o hash identifica um documento do titular.
+     */
+    private static function deletePortalRobotRuns(?Proposal $proposal): void
+    {
+        if (! $proposal) {
+            return;
+        }
+        DB::table('portal_robot_runs')->where('proposal_id', $proposal->id)->delete();
     }
 
     private static function deleteSimulationMaps(?Proposal $proposal): void

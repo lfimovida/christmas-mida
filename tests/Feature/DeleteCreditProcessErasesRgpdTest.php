@@ -44,6 +44,7 @@ class DeleteCreditProcessErasesRgpdTest extends TestCase
         'proposal_bank_responses',
         'bank_send_drafts',
         'scheduled_bank_sends',
+        'portal_robot_runs',
     ];
 
     /**
