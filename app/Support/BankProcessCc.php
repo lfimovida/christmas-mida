@@ -53,7 +53,8 @@ class BankProcessCc
      * Com $bankContactId (o que o envio agendado guardou ao agendar) o banco é
      * procurado pelo NOME ATUAL do cadastro: renomear um banco leva a linha do
      * processo para o nome novo (BancoMutuanteController::carryProcessRowsToNewName),
-     * mas o envio agendado ainda traz o nome de quando foi agendado.
+     * mas o envio agendado ainda traz o nome de quando foi agendado. Com um id
+     * válido só conta o nome atual: o nome antigo pode já ser de outro banco.
      *
      * @param  list<string|null>  $bankNames
      * @return list<string>
@@ -63,7 +64,7 @@ class BankProcessCc
         if ($bankContactId !== null) {
             $current = BankContact::whereKey($bankContactId)->value('bank_name');
             if (is_string($current) && $current !== '') {
-                array_unshift($bankNames, $current);
+                $bankNames = [$current];
             }
         }
         $names = array_values(array_unique(array_filter($bankNames, fn ($n) => is_string($n) && $n !== '')));

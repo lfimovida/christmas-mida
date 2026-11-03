@@ -429,5 +429,22 @@ class BankProcessCcTest extends TestCase
         // Without the id the old name finds nothing: this is what the id fixes.
         $this->assertSame([], BankProcessCc::for($proposal->id, ['BPI'], 'gestor@bpi-teste.pt'));
     }
-    
+
+    public function test_a_known_bank_id_does_not_copy_another_bank_reusing_its_old_name(): void
+    {
+        $proposal = $this->makeProcess();
+        $bank = BankContact::updateOrCreate(['bank_name' => 'BPI'], ['email' => 'gestor@bpi-teste.pt']);
+        $this->setCc($proposal, 'BPI', 'colega@bpi-teste.pt');
+        $this->renameInRegistry($bank, 'Banco BPI');
+        $this->setCc($proposal, 'Banco BPI', '')->assertSessionHasNoErrors();
+
+        BankContact::create(['bank_name' => 'BPI', 'email' => 'outro@banco-teste.pt']);
+        $this->setCc($proposal, 'BPI', 'colega@outro-banco-teste.pt')->assertSessionHasNoErrors();
+
+        $this->assertSame(
+            [],
+            BankProcessCc::for($proposal->id, ['BPI'], 'gestor@bpi-teste.pt', $bank->id)
+        );
+    }
+
 }
