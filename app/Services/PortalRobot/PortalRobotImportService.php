@@ -79,6 +79,7 @@ final class PortalRobotImportService
         'not_requested'     => 'não faz parte do pedido deste processo',
         'invalid_file'      => 'o ficheiro recebido não é um PDF válido',
         'refused'           => 'o processo já não aceita documentos',
+        'property_not_requested' => 'os documentos do imóvel ainda não foram pedidos',
         'duplicate'         => 'já tinha sido arquivado',
         'unknown_document'  => 'documento desconhecido',
     ];
@@ -123,7 +124,12 @@ final class PortalRobotImportService
             }
 
             $analysisRefusal = self::analysisRefusal($locked);
-            $propertyRefusal = PropertyDocumentRequestService::pageRefusal($locked) !== null ? 'property_closed' : null;
+            // Not asked for yet is not the same as closed: the notice says which.
+            $propertyRefusal = match (true) {
+                $locked->property_docs_requested_at === null => 'property_not_requested',
+                PropertyDocumentRequestService::pageRefusal($locked) !== null => 'property_closed',
+                default => null,
+            };
             $analysisSlots = FundingDocumentsMode::rowsQuery($financingType)->get();
             $propertySlots = FundingRequiredDocument::query()->propertySlots()->get();
             $seen = self::alreadyFiled($locked, $holder);
@@ -161,7 +167,7 @@ final class PortalRobotImportService
                 $refusal = $slot->isPropertySlot() ? $propertyRefusal : $analysisRefusal;
                 if ($refusal !== null) {
                     $refusals[] = $refusal;
-                    $rows[] = array_replace($row, ['outcome' => 'refused']);
+                    $rows[] = array_replace($row, ['outcome' => $refusal === 'property_not_requested' ? 'property_not_requested' : 'refused']);
                     continue;
                 }
 
@@ -359,11 +365,16 @@ final class PortalRobotImportService
         $failed = [];
         foreach ((array) $run->documents as $row) {
             $label = (self::DOC_LABELS[$row['doc']] ?? $row['doc']) . (! empty($row['part']) ? " ({$row['part']})" : '');
-            if (in_array($row['outcome'], ['filed', 'duplicate'], true)) {
+            if ($row['outcome'] === 'filed') {
                 $obtained[] = $label;
-            } else {
+            } elseif ($row['outcome'] !== 'duplicate') {
                 $failed[] = $label . ' — ' . (self::OUTCOME_LABELS[$row['outcome']] ?? $row['outcome']);
             }
+        }
+        // A duplicate was already filed and announced: a run with nothing new
+        // and nothing failed has nothing to tell the team.
+        if ($obtained === [] && $failed === []) {
+            return;
         }
 
         try {
