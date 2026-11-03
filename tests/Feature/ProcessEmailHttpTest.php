@@ -630,6 +630,93 @@ class ProcessEmailHttpTest extends TestCase
         $this->assertSame(1, ProcessEmailSummary::where('proposal_id', $proposal->id)->count());
     }
 
+    /**
+     * LF-100609 — the timeline puts the summarize answer straight on screen, so
+     * it must be the same per-day payload the timeline and the thread read on
+     * load: with it, «N emails analisados.» shows right after the click, not
+     * only after a reload.
+     */
+    public function test_the_summarize_answer_is_the_day_payload_the_timeline_reads(): void
+    {
+        $provider = $this->fakeDaySummaryProvider();
+
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = now()->startOfDay();
+        $this->storeEmail($gc, $proposal, ['body_text' => 'Segue a FINE.', 'sent_at' => $day->copy()->addHours(10)]);
+        $this->storeEmail($gc, $proposal, ['body_text' => 'Falta o IRS.', 'sent_at' => $day->copy()->addHours(11)]);
+
+        $answer = $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()])
+            ->assertOk()->json();
+
+        $this->assertSame($day->toDateString(), $answer['day']);
+        $this->assertSame('completed', $answer['status']);
+        $this->assertSame('Resumo 1.', $answer['text']);
+        $this->assertSame(2, $answer['coverage']['total'] ?? null);
+        $this->assertSame(2, $answer['coverage']['selected'] ?? null);
+        $this->assertSame([], $answer['missing'] ?? null);
+
+        $onLoad = $this->actingAs($gc)->getJson(route('process.email.thread', ['id' => $proposal->id]))->json('summaries.' . $day->toDateString());
+        unset($answer['day']);
+        $this->assertEquals($onLoad, $answer);
+        $this->assertCount(1, $provider->calls);
+    }
+
+    /**
+     * LF-100609 — while a new summary of a busy day is being prepared (202), the
+     * answer keeps the last one («Último resumo do dia da MIDA»), as on load.
+     */
+    public function test_the_pending_summarize_answer_keeps_the_last_summary_of_the_day(): void
+    {
+        $this->fakeDaySummaryProvider();
+
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        [$proposal] = $this->creditProcess($gc, '5001');
+        $day = now()->startOfDay();
+        $this->storeEmail($gc, $proposal, ['body_text' => 'mensagem número 0.', 'sent_at' => $day->copy()->addMinutes(5)]);
+        $ask = fn () => $this->actingAs($gc)->postJson(route('process.email.summarize', ['id' => $proposal->id]), ['day' => $day->toDateString()]);
+        $ask()->assertOk()->assertJsonPath('text', 'Resumo 1.');
+
+        for ($i = 1; $i <= \App\Services\ProcessEmail\ProcessEmailSummarizer::MAX_EMAILS; $i++) {
+            $this->storeEmail($gc, $proposal, ['body_text' => "mensagem número {$i}.", 'sent_at' => $day->copy()->addMinutes(5 + 10 * $i)]);
+        }
+
+        \App\Services\ProcessEmail\EmailSummaryBatcher::$pauser = function (int $ms) {};
+        try {
+            $ask()->assertStatus(202)
+                ->assertJsonPath('day', $day->toDateString())
+                ->assertJsonPath('status', 'pending')
+                ->assertJsonPath('text', null)
+                ->assertJsonPath('previous', 'Resumo 1.');
+        } finally {
+            \App\Services\ProcessEmail\EmailSummaryBatcher::$pauser = null;
+        }
+    }
+
+    /** A fake model answering «Resumo N.» on its N-th call. */
+    private function fakeDaySummaryProvider(): MidaProvider
+    {
+        config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k']);
+        $provider = new class implements MidaProvider {
+            public array $calls = [];
+
+            public function chat(array $messages, array $tools = []): array
+            {
+                $this->calls[] = $messages;
+
+                return ['content' => 'Resumo ' . count($this->calls) . '.', 'tool_calls' => [], 'finish_reason' => 'stop', 'prompt_tokens' => 0, 'completion_tokens' => 0, 'total_tokens' => 0];
+            }
+
+            public function name(): string
+            {
+                return 'fake';
+            }
+        };
+        $this->app->instance(MidaProvider::class, $provider);
+
+        return $provider;
+    }
+
     public function test_on_a_busy_day_the_summary_reads_every_email_in_batches_and_goes_stale_on_a_new_one(): void
     {
         config(['process_email.ai_summaries' => true, 'services.mida.azure.endpoint' => 'https://ia.test', 'services.mida.azure.api_key' => 'k']);

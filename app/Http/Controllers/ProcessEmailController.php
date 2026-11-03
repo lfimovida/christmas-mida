@@ -360,32 +360,50 @@ class ProcessEmailController extends Controller
     private static function daySummaries(Proposal $proposal)
     {
         $rows = ProcessEmailSummary::where('proposal_id', $proposal->id)->get();
-        // LF-1550 — the emails a partial day summary did not read: time and subject.
-        $missingIds = $rows->flatMap(fn ($s) => $s->coverage['missing'] ?? [])->map(fn ($id) => (int) $id)->unique()->values()->all();
-        $missingRows = $missingIds === [] ? collect() : ProcessEmail::where('proposal_id', $proposal->id)->whereNull('purged_at')->whereIn('id', $missingIds)->get(['id', 'sent_at', 'subject'])->keyBy('id');
-        return $rows->mapWithKeys(function (ProcessEmailSummary $s) use ($proposal, $missingRows) {
-            $status = $s->status === ProcessEmailSummary::STATUS_PENDING && ! $s->inProgress() ? ProcessEmailSummary::STATUS_FAILED : ($s->status ?? ProcessEmailSummary::STATUS_COMPLETED);
-            $coverage = $s->coverage;
-            // #787 review MED-3 — saved before LF-1550 (no coverage): it read at most
-            // MAX_EMAILS of the day. On a busier day it is partial, and stale so it can be asked again.
-            $legacy = $status === ProcessEmailSummary::STATUS_COMPLETED && $coverage === null && (int) $s->email_count > ProcessEmailSummarizer::MAX_EMAILS;
-            if ($legacy) {
-                $coverage = ['total' => (int) $s->email_count, 'selected' => ProcessEmailSummarizer::MAX_EMAILS, 'failed' => 0, 'legacy' => true, 'partial' => true];
-            }
-            $missing = collect($coverage['missing'] ?? [])->map(fn ($id) => $missingRows->get((int) $id))->filter()
-                ->map(fn (ProcessEmail $e) => ['at' => $e->sent_at?->format('H:i'), 'subject' => trim((string) preg_replace(\App\Services\BankEmailCorrelation::TOKEN_PATTERN, '', (string) $e->subject))])->values()->all();
-            unset($coverage['missing']);
+        $missingRows = self::missingEmails($proposal, $rows);
 
-            return [$s->day->toDateString() => EmailSummaryFidelity::METADATA + [
-                'status'   => $status,
-                'text'     => $status === ProcessEmailSummary::STATUS_COMPLETED ? $s->summary : null,
-                // LF-1550 — while a new summary is pending, or after it failed, the last one stays visible.
-                'previous' => $status !== ProcessEmailSummary::STATUS_COMPLETED ? $s->summary : null,
-                'coverage' => $coverage,
-                'missing'  => $missing,
-                'stale'    => $status === ProcessEmailSummary::STATUS_COMPLETED && ($legacy || self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString()))),
-            ]];
-        });
+        return $rows->mapWithKeys(fn (ProcessEmailSummary $s) => [$s->day->toDateString() => self::daySummaryPayload($proposal, $s, $missingRows)]);
+    }
+
+    /**
+     * LF-1550 — the emails partial day summaries did not read (time and
+     * subject), by id.
+     */
+    private static function missingEmails(Proposal $proposal, $summaries)
+    {
+        $ids = collect($summaries)->flatMap(fn ($s) => $s->coverage['missing'] ?? [])->map(fn ($id) => (int) $id)->unique()->values()->all();
+
+        return $ids === [] ? collect() : ProcessEmail::where('proposal_id', $proposal->id)->whereNull('purged_at')->whereIn('id', $ids)->get(['id', 'sent_at', 'subject'])->keyBy('id');
+    }
+
+    /**
+     * One day summary as the thread and the timeline show it. LF-100609: the
+     * summarize answer is built here too, so what shows right after the click
+     * is what shows after a reload.
+     */
+    private static function daySummaryPayload(Proposal $proposal, ProcessEmailSummary $s, $missingRows): array
+    {
+        $status = $s->status === ProcessEmailSummary::STATUS_PENDING && ! $s->inProgress() ? ProcessEmailSummary::STATUS_FAILED : ($s->status ?? ProcessEmailSummary::STATUS_COMPLETED);
+        $coverage = $s->coverage;
+        // #787 review MED-3 — saved before LF-1550 (no coverage): it read at most
+        // MAX_EMAILS of the day. On a busier day it is partial, and stale so it can be asked again.
+        $legacy = $status === ProcessEmailSummary::STATUS_COMPLETED && $coverage === null && (int) $s->email_count > ProcessEmailSummarizer::MAX_EMAILS;
+        if ($legacy) {
+            $coverage = ['total' => (int) $s->email_count, 'selected' => ProcessEmailSummarizer::MAX_EMAILS, 'failed' => 0, 'legacy' => true, 'partial' => true];
+        }
+        $missing = collect($coverage['missing'] ?? [])->map(fn ($id) => $missingRows->get((int) $id))->filter()
+            ->map(fn (ProcessEmail $e) => ['at' => $e->sent_at?->format('H:i'), 'subject' => trim((string) preg_replace(\App\Services\BankEmailCorrelation::TOKEN_PATTERN, '', (string) $e->subject))])->values()->all();
+        unset($coverage['missing']);
+
+        return EmailSummaryFidelity::METADATA + [
+            'status'   => $status,
+            'text'     => $status === ProcessEmailSummary::STATUS_COMPLETED ? $s->summary : null,
+            // LF-1550 — while a new summary is pending, or after it failed, the last one stays visible.
+            'previous' => $status !== ProcessEmailSummary::STATUS_COMPLETED ? $s->summary : null,
+            'coverage' => $coverage,
+            'missing'  => $missing,
+            'stale'    => $status === ProcessEmailSummary::STATUS_COMPLETED && ($legacy || self::summaryIsStale($s, ProcessEmailSummarizer::dayFingerprint($proposal, $s->day->toDateString()))),
+        ];
     }
 
     /**
@@ -486,10 +504,11 @@ class ProcessEmailController extends Controller
                 ReleaseClientEarly::afterResponse(static fn () => app(ProcessEmailSummarizer::class)->generate($id, $generation, $by));
             }
 
-            return response()->json(EmailSummaryFidelity::METADATA + ['day' => $data['day'], 'status' => 'pending', 'text' => null, 'stale' => false], 202);
+            return response()->json(['day' => $data['day']] + self::daySummaryPayload($proposal, $summary, collect()), 202);
         }
 
-        return response()->json(EmailSummaryFidelity::METADATA + ['day' => $data['day'], 'status' => 'completed', 'text' => $summary->summary, 'stale' => false]);
+        // LF-100609 — the same payload the thread and the timeline read for this day.
+        return response()->json(['day' => $data['day']] + self::daySummaryPayload($proposal, $summary, self::missingEmails($proposal, [$summary])));
     }
 
     // ------------------------------------------------------------------
