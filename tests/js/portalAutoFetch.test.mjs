@@ -86,7 +86,22 @@ test('um ficheiro obtido do portal leva a origem na lista', () => {
         ...base,
         requiredDocuments: [{ ...base.requiredDocuments[0], slots: [{ ...slot, uploaded: [{ id: 3, name: 'Certidão de domicílio fiscal.pdf', submitted: true, view_url: '/x', review_status: 'pending', origin_label: 'Obtido automaticamente do portal' }] }] }],
     }));
-    assert.ok(html.includes('obtido automaticamente do portal'));
+    assert.ok(html.includes('Obtido automaticamente do portal'));
+});
+
+test('em telemóvel a origem não se perde nem alarga a página: linha própria, fora do nome que encolhe', () => {
+    const raw = renderPage(DocumentsRequest, {
+        ...base,
+        requiredDocuments: [{ ...base.requiredDocuments[0], slots: [{ ...slot, uploaded: [{ id: 3, name: 'Certidão de domicílio fiscal.pdf', submitted: true, view_url: '/x', review_status: 'pending', origin_label: 'Obtido automaticamente do portal' }] }] }],
+    });
+    // the file name span truncates; the origin is NOT inside it (it would be cut off or widen the row)
+    const truncated = raw.match(/<span class="text-sm truncate[^"]*"[^>]*>([\s\S]*?)<\/span><\/div>/);
+    assert.ok(truncated, 'the truncating file name span');
+    assert.ok(!truncated[1].includes('Obtido automaticamente do portal'), 'origin outside the truncating span');
+    assert.ok(/<p class="text-xs text-green-700[^"]*">Obtido automaticamente do portal<\/p>/.test(raw), 'origin on its own line');
+    // grid tracks that can shrink below their content (the property section's pattern)
+    assert.ok(/class="grid grid-cols-\[minmax\(0,1fr\)\] gap-4 sm:gap-6 mb-10"/.test(raw), 'the list of slots');
+    assert.ok(/class="grid grid-cols-\[minmax\(0,1fr\)\] gap-3 mt-4/.test(raw), 'the holders of a slot');
 });
 
 test('mensagens: rato normalizado, teclas especiais só da lista, texto partido e sem controlo', () => {
