@@ -16,6 +16,12 @@ class DynamicFinancialSettingsCommandTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['features.dynamic_financial_settings' => true]); // LF-100597
+    }
+
     public function test_disabled_sources_do_not_fetch_or_create_proposals(): void
     {
         config(['dynamic_financial_settings.euribor_frequency' => null, 'dynamic_financial_settings.dre_enabled' => false]);

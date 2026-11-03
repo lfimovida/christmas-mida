@@ -153,6 +153,23 @@ class AppServiceProvider extends ServiceProvider
                 ),
             });
 
+        // LF-1556 — o leitor partilhado do CC na emissão de propostas: o mesmo
+        // deployment, temperatura 0 e JSON mode, dados sensíveis (nada do pedido
+        // nem da resposta vai para o log do fornecedor), UMA tentativa e 30 s —
+        // o consultor está à espera no passo do CC, e falhar só deixa o
+        // formulário por preencher à mão.
+        $this->app->when(\App\Services\CitizenCard\CitizenCardReader::class)
+            ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
+            ->give(fn () => new \App\Services\Mida\AzureOpenAIProvider(
+                maxTokens: 500,
+                rateLimitBudgetSeconds: 0,
+                rateLimitMaxAttempts: 1,
+                temperature: 0.0,
+                responseFormat: ['type' => 'json_object'],
+                requestTimeoutSeconds: 30,
+                sensitiveData: true,
+            ));
+
         // LF-100211 (decisão André, 11/09) — o rascunho do relatório gasta a
         // mesma quota por minuto que a FINE (costuma ser gerado logo a seguir a
         // aplicá-la), por isso espera pelo 429 com a mesma política longa. O
@@ -402,6 +419,13 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(600)->by('mida-meet-ip:'.$request->ip()),
         ]);
 
+        // LF-100445 — o worker dos vídeos de formação devolve um resultado por
+        // vídeo (poucos por minuto). Mesmo desenho do de cima: por token e por IP.
+        RateLimiter::for('academy-video-callback', fn (Request $request) => [
+            Limit::perMinute(60)->by('academy-video-token:'.hash('sha256', (string) $request->bearerToken())),
+            Limit::perMinute(300)->by('academy-video-ip:'.$request->ip()),
+        ]);
+
         // M-5 — o simulador interno também cota o seguro (SOAP de 12 s por
         // cenário). Aqui há utilizador autenticado, portanto o balde é mesmo
         // por pessoa.
@@ -452,6 +476,8 @@ class AppServiceProvider extends ServiceProvider
             'tickets-mida-suggest' => 6,
             // LF-1558 — pedir imagens ao Estúdio de Marketing (gerar e repetir).
             'marketing-studio-generate' => 6,
+            // LF-1556 — ler o CC no primeiro passo da emissão (os 20/minuto do throttle:20,1).
+            'emission-cc-first-read' => 20,
             // LF-324 — gravar e importar os rascunhos da emissão na conta.
             'proposal-drafts-store' => 30,
             'proposal-drafts-import' => 60,

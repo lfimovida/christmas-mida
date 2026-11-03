@@ -3368,7 +3368,8 @@ class ProcessManagementController extends Controller
 
         // Same rule as the single chip: the label names people, so only the
         // ones this viewer's scope reaches (LF-100290).
-        $teamIds = ProcessManagementAccess::peopleInScope(Auth::user(), $idList($request->input('consultant_ids')));
+        $requestedTeamIds = $idList($request->input('consultant_ids'));
+        $teamIds = ProcessManagementAccess::peopleInScope(Auth::user(), $requestedTeamIds);
 
         // LF-1374 — o caminho do marcador de rede.
         //
@@ -3436,17 +3437,18 @@ class ProcessManagementController extends Controller
         $outOfScopeTeam = null;
         if ($scopeIds !== null && !empty($teamIds)) {
             $teamIds = array_values(array_intersect($teamIds, $scopeIds));
+        }
 
-            // Nenhum dos pedidos está no âmbito (link velho ou escrito à mão):
-            // a lista vem vazia, mas o estreitamento continua aplicado — o chip
-            // tem de aparecer, ou não há ✕ para o limpar.
-            if (empty($teamIds)) {
-                $outOfScopeTeam = [
-                    'label' => '0 consultores',
-                    'names' => [],
-                    'note' => 'Nenhum dos consultores pedidos está na tua estrutura.',
-                ];
-            }
+        // Nenhum dos pedidos está no âmbito (link velho ou escrito à mão):
+        // a lista vem vazia, mas o estreitamento continua aplicado — o chip
+        // tem de aparecer, ou não há ✕ para o limpar. O peopleInScope() do
+        // LF-100290 já pode ter cortado todos antes da interseção acima.
+        if ($scopeIds !== null && $requestedTeamIds !== [] && empty($teamIds)) {
+            $outOfScopeTeam = [
+                'label' => '0 consultores',
+                'names' => [],
+                'note' => 'Nenhum dos consultores pedidos está na tua estrutura.',
+            ];
         }
 
         return [
@@ -4596,14 +4598,23 @@ class ProcessManagementController extends Controller
             'citizenCardOcr' => (function () use ($proposal) {
                 $enabled = \App\Services\CitizenCard\CitizenCardExtractionService::enabled();
                 $holders = [];
+                // LF-1556 — per titular, whether «Extrair dados do CC» still has
+                // something to do (a field to fill, or a CC not yet checked).
+                $review = [];
                 $details = $proposal->proposalDetails;
                 if ($enabled && $details instanceof \App\Models\FundingProposal) {
                     foreach ($details->accountHolders ?? collect() as $holder) {
                         $holders[$holder->id] = $proposal->citizenCardOcrConsentRefusal((int) $holder->id);
+                        if (\App\Support\CitizenCardHolderReview::enabled()) {
+                            $review[$holder->id] = \App\Support\CitizenCardHolderReview::needed($proposal, $holder);
+                        }
                     }
                 }
 
-                return ['enabled' => $enabled, 'holders' => (object) $holders];
+                // Without the emission flag the prop is exactly what #691 sends
+                // (no map: the page offers the button as before).
+                return ['enabled' => $enabled, 'holders' => (object) $holders]
+                    + (\App\Support\CitizenCardHolderReview::enabled() ? ['review' => (object) $review] : []);
             })(),
             // One entry per account holder. Frontend uses this to render the
             // per-holder status pill + resend button.

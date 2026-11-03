@@ -124,6 +124,24 @@ return [
         ],
     ],
 
+    // LF-100445 — o worker que faz os vídeos de formação da Mida a partir de um
+    // guião (repositório lf-seguros-motion-graphics, formacao/worker.mjs). URL
+    // e token vazios por omissão: sem URL o botão «Gerar vídeo» explica que o
+    // gerador não está configurado e nenhum pedido sai. O token é o mesmo nos
+    // dois sentidos só para ENTRAR no worker; o worker volta à plataforma com o
+    // token de cada pedido (guardado só como sha256). A chave da voz (Azure)
+    // vive só no worker.
+    'academy_video' => [
+        'worker_url' => EnvDefault::get('ACADEMY_VIDEO_WORKER_URL', ''),
+        'worker_token' => EnvDefault::get('ACADEMY_VIDEO_WORKER_TOKEN', ''),
+        'timeout' => (int) EnvDefault::get('ACADEMY_VIDEO_WORKER_TIMEOUT', 15),
+        // Um pedido que o worker nunca aceitou desiste ao fim disto; um aceite
+        // que nunca volta (worker reiniciado a meio) falha ao fim de
+        // `stale_hours`. Um capítulo de 3 min demora ~1 min a gerar.
+        'give_up_minutes' => (int) EnvDefault::get('ACADEMY_VIDEO_GIVE_UP_MINUTES', 60),
+        'stale_hours' => (int) EnvDefault::get('ACADEMY_VIDEO_STALE_HOURS', 6),
+    ],
+
     // LF-100391 — cada ticket da plataforma cria (e acompanha) um card no
     // ProjectsTasks. Inerte enquanto o URL ou o segredo estiverem vazios: sem
     // eles nada sai da plataforma. O segredo é o TICKETS_INGEST_SECRET do
@@ -586,6 +604,10 @@ return [
         'enabled' => EnvDefault::get('CC_EXTRACTION_ENABLED', false),
         'legal_approved' => EnvDefault::get('CC_EXTRACTION_LEGAL_APPROVED', false),
         'provider_approved' => EnvDefault::get('CC_EXTRACTION_PROVIDER_APPROVED', false),
+        // LF-1556 — o CC como primeiro passo da emissão de propostas (lê mais
+        // campos do que a #691 e antes de haver consentimento RGPD assinado:
+        // o consultor confirma que o titular autorizou). Só com os três acima.
+        'emission_enabled' => EnvDefault::get('CC_EXTRACTION_EMISSION_ENABLED', false),
     ],
 
     // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the

@@ -19,7 +19,11 @@
 #     APP_HOST                       e.g. lf.outsmartis.dev
 #     VITE_APP_NAME, VITE_SENTRY_DSN, VITE_SENTRY_ENVIRONMENT,
 #     VITE_SENTRY_TRACES_SAMPLE_RATE  build args, baked into the JS bundle
-#   TailscaleCI: HS_AUTHKEY (secret, rotated automatically)
+#     PREDEPLOY_HOST (prod only)      LF box on headscale, runs predeploy-backup
+#     PREDEPLOY_KNOWN_HOSTS (prod)    known_hosts line(s) of that box (ssh-keyscan -p <port> <host>,
+#                                     verified out of band); empty = backup fails closed
+#   TailscaleCI: HS_AUTHKEY (secret, rotated automatically),
+#     PREDEPLOY_SSH_KEY_B64 (secret, base64 private key; forced command, HZ-100038)
 #
 # Runtime values (APP_KEY, passwords, mail…) live in Coolify, not here.
 
@@ -90,8 +94,8 @@ stages:
           - template: deploy/build-steps.yml
             parameters: { tagPrefix: prod }
 
-  # HZ-100038 (DB backup before every prod deploy) goes in before this stage
-  # is used for the first time.
+  # Before the Coolify call, Deploy_Prod dumps the prod DB on the LF box
+  # (HZ-100038); if the dump fails, nothing is deployed.
   - stage: Deploy_Prod
     displayName: 'Deploy (prod) — approval gate'
     dependsOn: Build_Prod
@@ -115,3 +119,4 @@ stages:
                     svcUuid: $(COOLIFY_PROD_SVC_UUID)
                     coolifyToken: $(COOLIFY_PROD_TOKEN)
                     settleSeconds: 90
+                    predeployBackup: true

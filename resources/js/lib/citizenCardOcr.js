@@ -32,6 +32,20 @@ export function citizenCardOcrAccess(ocr, holderId, permitted) {
     return { visible: true, allowed: reason === null, reason };
 }
 
+/**
+ * LF-1556: whether the «Extrair dados do CC» button is worth offering for this
+ * titular — the backend's citizenCardOcr.review ({ [id]: bool }): true while a
+ * field the CC fills is empty or the holder's data was not checked against the
+ * CC received (the CC is newer than the holder's last change). Without the map
+ * (older backend) the button stays, as before. The «Extrair os dados do CC»
+ * box next to a NEW upload is not affected.
+ */
+export function citizenCardOcrNeedsReview(ocr, holderId) {
+    const review = ocr?.review;
+    if (!review || holderId == null || !Object.prototype.hasOwnProperty.call(review, String(holderId))) return true;
+    return review[String(holderId)] !== false;
+}
+
 /** The server's refusal reason for the consent gate (409 reason=rgpd_consent), else null. */
 export function citizenCardRefusalMessage(error) {
     const data = error?.response?.data;

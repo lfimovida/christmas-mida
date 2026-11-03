@@ -43,7 +43,9 @@ Schedule::command('fine:sweep-ocr-temp')
 
 Schedule::command('settings:detect-external')
     ->dailyAt('18:30')->timezone('Europe/Lisbon')
-    ->onOneServer()->withoutOverlapping(180);
+    ->onOneServer()->withoutOverlapping(180)
+    // LF-100597 — atrás de DYNAMIC_FINANCIAL_SETTINGS_ENABLED (desligado por omissão).
+    ->when(fn () => \App\Support\Features::dynamicFinancialSettings());
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -404,6 +406,18 @@ Schedule::command('marketing-studio:purge')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// LF-100445 — vídeos de formação gerados pela Mida: volta a entregar ao worker
+// os pedidos em espera e fecha os perdidos. Sem worker configurado só fecha.
+// NOTE (prod): como o academy:auto-send-tests, onde o schedule:run não dispara
+// esta entrada tem de ser espelhada num cron direto do artisan.
+Schedule::command('academy:video-generations-sync')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    // LF-100597 — atrás de ACADEMY_VIDEO_GENERATION_ENABLED (desligado por omissão).
+    ->when(fn () => \App\Support\Features::academyVideoGeneration());
 
 // Reuniões da Mida (LF-100512): o worker responde 202 enquanto a Recall cria o
 // bot (até ~5 min) — a plataforma volta a pedir com o mesmo uuid a cada minuto;

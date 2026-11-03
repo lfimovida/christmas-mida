@@ -8,6 +8,7 @@ import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
+import MidaVideoGenerator from '@/Components/Academy/MidaVideoGenerator';
 
 // Débito aproximado do ficheiro (Mbit/s) a partir do tamanho e da duração. Um
 // vídeo de formação a 10 Mbit/s (o "Tomar 2_1.mp4" de teste: 101 MB para 82 s)
@@ -28,7 +29,7 @@ const bitrateWarning = (bytes, seconds) => {
         + 'Recomenda-se exportar em H.264 (MP4) a 1080p com 3–4 Mbit/s antes de carregar.';
 };
 
-export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge = false }) {
+export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge = false, videoGenerationEnabled = false, videoGenerations = [], videoGeneratorConfigured = false, scriptMaxChars = 30000 }) {
     // Secções (LF-271): cada uma tem uma `key` estável usada pelos vídeos para
     // se lhe referirem antes de existir no servidor. Existentes: `s-<id>`.
     const initialSections = (module.sections || [])
@@ -160,6 +161,9 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
         formData.append('descricao', data.descricao || '');
         formData.append('ordem', data.ordem ?? 0);
         formData.append('is_active', data.is_active ? '1' : '0');
+        // LF-100445 — os vídeos que esta página conhecia ao abrir: o servidor só
+        // apaga destes. Um vídeo que a Mida gerou entretanto não se perde.
+        formData.append('loaded_video_ids', (module.videos || []).map((v) => v.id).join(','));
 
         data.sections.forEach((section, index) => {
             if (section.id) {
@@ -474,6 +478,16 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                             </div>
                         </form>
                     </div>
+
+                    {videoGenerationEnabled && (
+                        <MidaVideoGenerator
+                            module={module}
+                            sections={initialSections}
+                            generations={videoGenerations}
+                            configured={videoGeneratorConfigured}
+                            scriptMaxChars={scriptMaxChars}
+                        />
+                    )}
                 </div>
             </div>
         </AuthenticatedLayout>

@@ -21,6 +21,7 @@ class DynamicFinancialSettingsCollectionResultTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        config(['features.dynamic_financial_settings' => true]); // LF-100597
         $this->travelTo(\Carbon\Carbon::parse('2026-10-27T12:00:00Z'));
         config([
             'dynamic_financial_settings.euribor_frequency' => 'monthly_average',

@@ -2544,7 +2544,7 @@ class ProposalsController extends Controller
         // LF-100264 — reassigning is an EDIT: the proposal itself has to be in
         // the editor's team (getTeamMembers), not just the new assignee.
         if (!ProcessAssignmentService::canReassignProposal($user, $proposal)) {
-            abort(403, 'You cannot reassign this proposal');
+            abort(403, 'Não pode reatribuir esta proposta.');
         }
 
         // Check if already assigned to the same user (only if already assigned)

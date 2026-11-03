@@ -27,4 +27,16 @@ final class Features
     {
         return (bool) config('features.virtual_tours', false);
     }
+
+    /** LF-100597 — vídeo da Academia gerado pela Mida (ACADEMY_VIDEO_GENERATION_ENABLED). */
+    public static function academyVideoGeneration(): bool
+    {
+        return (bool) config('features.academy_video_generation', false);
+    }
+
+    /** LF-100597 — variáveis financeiras dinâmicas (DYNAMIC_FINANCIAL_SETTINGS_ENABLED). */
+    public static function dynamicFinancialSettings(): bool
+    {
+        return (bool) config('features.dynamic_financial_settings', false);
+    }
 }

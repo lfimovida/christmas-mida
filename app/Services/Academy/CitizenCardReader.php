@@ -5,8 +5,7 @@ namespace App\Services\Academy;
 use App\Models\AcademyTrainee;
 use App\Models\Document;
 use App\Services\DocumentStorageService;
-use App\Services\Mida\Contracts\MidaProvider;
-use App\Support\PortugueseIds;
+use App\Services\CitizenCard\CitizenCardReader as SharedCitizenCardReader;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\Process\Process;
@@ -26,13 +25,19 @@ use Throwable;
  * Tudo o que o modelo devolve passa por uma validação de formato (dígito de
  * controlo do n.º do CC e do NIF, validade no futuro, data de nascimento
  * plausível); o que falhar é descartado em silêncio.
+ *
+ * LF-1556 — o pedido ao modelo e a validação são os do leitor partilhado
+ * (App\Services\CitizenCard\CitizenCardReader, o mesmo da emissão de
+ * propostas); aqui ficam só as imagens do formando e os nomes da candidatura.
  */
-class CitizenCardReader
+class CitizenCardReader extends SharedCitizenCardReader
 {
     /** Os campos da candidatura que a leitura pode preencher. */
     public const FIELDS = ['numero_cc', 'validade_cc', 'nif', 'nome_completo', 'data_nascimento'];
 
-    /** Imagens maiores do que isto não se enviam (uma fotografia do CC tem centenas de KB). */
+    /** Os campos do leitor partilhado que se pedem ao modelo (os da candidatura). */
+    private const READ_FIELDS = ['citizen_card', 'citizen_card_expiration', 'nif', 'name', 'birth_date'];
+
     /**
      * Tempo máximo do pedido ao Azure. A leitura corre no GET da página do
      * contrato: mais do que isto e o formando fica a olhar para uma página
@@ -40,13 +45,10 @@ class CitizenCardReader
      */
     public const REQUEST_TIMEOUT_SECONDS = 20;
 
+    /** Imagens maiores do que isto não se enviam (uma fotografia do CC tem centenas de KB). */
     private const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
     private const IMAGE_MIMES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'];
-
-    public function __construct(private readonly MidaProvider $provider)
-    {
-    }
 
     /**
      * Os valores lidos e validados, por campo da candidatura (só os que
@@ -58,107 +60,45 @@ class CitizenCardReader
      */
     public function read(AcademyTrainee $trainee): array
     {
-        $images = $this->images($trainee);
-        if ($images === []) {
-            return [];
-        }
-
-        $content = [['type' => 'text', 'text' => 'Imagens do Cartão de Cidadão (frente e/ou verso). Devolve o JSON pedido.']];
-        foreach ($images as [$mime, $bytes]) {
-            $content[] = [
-                'type' => 'image_url',
-                'image_url' => ['url' => 'data:' . $mime . ';base64,' . base64_encode($bytes), 'detail' => 'high'],
-            ];
-        }
-
-        try {
-            $response = $this->provider->chat([
-                ['role' => 'system', 'content' => $this->systemPrompt()],
-                ['role' => 'user', 'content' => $content],
-            ]);
-        } catch (Throwable $e) {
-            Log::warning('LF-1509 CC reading: the AI call failed', ['error' => $e::class, 'trainee_id' => $trainee->id]);
-
-            return [];
-        }
-
-        $raw = json_decode((string) ($response['content'] ?? ''), true);
-        if (! is_array($raw)) {
-            Log::warning('LF-1509 CC reading: the model did not return JSON', ['trainee_id' => $trainee->id]);
-
-            return [];
-        }
-
-        $values = $this->validated($raw);
-        Log::info('LF-1509 CC reading: done', [
-            'trainee_id' => $trainee->id,
-            'images' => count($images),
-            'returned' => count(array_filter($raw, fn ($v) => $v !== null && $v !== '')),
-            'kept' => count($values),
-        ]);
-
-        return $values;
+        // Só os campos da candidatura: a Academia não pede ao modelo mais nada.
+        return $this->academyFields($this->readImages($this->images($trainee), ['trainee_id' => $trainee->id], self::READ_FIELDS));
     }
 
     /**
-     * Os valores que passam a validação de formato. Público para os testes
-     * poderem exercitar a validação sem o modelo.
+     * Os valores que passam a validação de formato, com os nomes da
+     * candidatura. Público para os testes poderem exercitar a validação sem
+     * o modelo.
      *
      * @return array<string, string>
      */
     public function validated(array $raw): array
     {
-        $out = [];
-
-        $number = PortugueseIds::citizenCardNumber(is_string($raw['document_number'] ?? null) ? $raw['document_number'] : null);
-        if ($number !== null) {
-            $out['numero_cc'] = $number;
-        }
-
-        $expiry = self::date($raw['expiry_date'] ?? null);
-        // No futuro (um CC caducado não serve para o contrato) e dentro do
-        // prazo máximo de um CC (10 anos; 15 de margem para leituras estranhas).
-        if ($expiry && $expiry->isAfter(today()) && $expiry->isBefore(today()->addYears(15))) {
-            $out['validade_cc'] = $expiry->toDateString();
-        }
-
-        $nif = PortugueseIds::nif(is_scalar($raw['nif'] ?? null) ? (string) $raw['nif'] : null);
-        if ($nif !== null) {
-            $out['nif'] = $nif;
-        }
-
-        $name = is_string($raw['full_name'] ?? null) ? trim(preg_replace('/\s+/u', ' ', $raw['full_name'])) : '';
-        // Pelo menos dois nomes, só letras (com acentos), espaços, hífen e apóstrofo.
-        if ($name !== '' && mb_strlen($name) <= 150 && preg_match("/^\p{L}[\p{L}'’\-]*(?: \p{L}[\p{L}'’\-]*)+$/u", $name)) {
-            // O CC imprime em maiúsculas; as partículas ficam em minúsculas.
-            $titled = mb_convert_case(mb_strtolower($name), MB_CASE_TITLE);
-            $out['nome_completo'] = preg_replace_callback('/(?<= )(De|Da|Do|Das|Dos|E)(?= )/u', fn ($m) => mb_strtolower($m[1]), $titled);
-        }
-
-        $birth = self::date($raw['birth_date'] ?? null);
-        if ($birth && $birth->isBefore(today()->subYears(16)) && $birth->isAfter(today()->subYears(100))) {
-            $out['data_nascimento'] = $birth->toDateString();
-        }
-
-        return $out;
+        return $this->academyFields($this->fields($raw));
     }
 
-    /** Uma data em YYYY-MM-DD ou DD MM YYYY (como vem impressa no CC) que exista no calendário. */
-    private static function date(mixed $value): ?Carbon
+    /**
+     * Os campos do leitor partilhado que a candidatura usa, com os nomes das
+     * colunas dela. Um consultor tem pelo menos 16 anos (e menos de 100): uma
+     * data de nascimento fora disso é uma leitura errada.
+     *
+     * @param  array<string, string>  $fields
+     * @return array<string, string>
+     */
+    private function academyFields(array $fields): array
     {
-        if (! is_string($value)) {
-            return null;
+        $out = [];
+        foreach (['citizen_card' => 'numero_cc', 'citizen_card_expiration' => 'validade_cc', 'nif' => 'nif', 'name' => 'nome_completo'] as $from => $to) {
+            if (isset($fields[$from])) {
+                $out[$to] = $fields[$from];
+            }
         }
-        $value = trim($value);
-        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $m)) {
-            [, $y, $mo, $d] = $m;
-        } elseif (preg_match('/^(\d{2})[\s.\/\-](\d{2})[\s.\/\-](\d{4})$/', $value, $m)) {
-            [, $d, $mo, $y] = $m;
-        } else {
-            return null;
+        $birth = isset($fields['birth_date']) ? Carbon::parse($fields['birth_date']) : null;
+        if ($birth && $birth->isBefore(today()->subYears(16)) && $birth->isAfter(today()->subYears(100))) {
+            $out['data_nascimento'] = $fields['birth_date'];
         }
 
-        return checkdate((int) $mo, (int) $d, (int) $y) ? Carbon::create((int) $y, (int) $mo, (int) $d)->startOfDay() : null;
+        // A mesma ordem de antes (numero_cc, validade_cc, nif, nome_completo, data_nascimento).
+        return array_intersect_key(array_replace(array_flip(self::FIELDS), $out), $out);
     }
 
     /**
@@ -233,21 +173,5 @@ class CitizenCardReader
             }
             @rmdir($dir);
         }
-    }
-
-    private function systemPrompt(): string
-    {
-        return <<<'PROMPT'
-És um extrator de dados de um Cartão de Cidadão português (frente e/ou verso).
-Devolve APENAS um objeto JSON com estas chaves:
-{"document_number": string|null, "expiry_date": string|null, "nif": string|null, "full_name": string|null, "birth_date": string|null}
-- document_number: o «N.º do documento» da frente, com os 12 caracteres (ex.: "12345678 9 ZZ4"). Não é o NIF nem o n.º de utente.
-- expiry_date: a «Data de validade», em YYYY-MM-DD.
-- nif: o «N.º de identificação fiscal» do verso, 9 algarismos.
-- full_name: os «Nome(s)» seguidos dos «Apelido(s)», como estão impressos.
-- birth_date: a «Data de nascimento», em YYYY-MM-DD.
-Se um campo não estiver visível ou não se ler com certeza, devolve null. Nunca adivinhes nem completes caracteres.
-Se as imagens não forem de um Cartão de Cidadão português, devolve todos os campos a null.
-PROMPT;
     }
 }

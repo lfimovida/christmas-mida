@@ -1154,7 +1154,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'category' => 'system',
                 'is_active' => true,
                 'default_setting' => [
-                    'is_enabled' => true,
+                    'is_enabled' => false, // LF-100597 — nasce desligado (flag do vídeo)
                     'recipient_type' => 'user_related',
                     'recipient_roles' => null,
                     'recipient_emails' => [],
@@ -1364,6 +1364,23 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'form_email', // dynamic email (trainee)
+                ],
+            ],
+            // LF-100445 — the module video Mida generated from a script is ready
+            // (or failed). Goes to whoever asked for it. The same entry lives in
+            // migration 2026_10_27_200100 — change both.
+            [
+                'key' => 'academy_video_ready',
+                'name' => 'Vídeo da Formação Gerado pela Mida',
+                'description' => 'Quando o vídeo que a Mida gerou a partir de um guião fica pronto (ou a geração falha). Avisa quem pediu o vídeo no módulo da Academia.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'requested_by',
                 ],
             ],
             // LF-261 — trainee moved to the next training after a justified absence.
