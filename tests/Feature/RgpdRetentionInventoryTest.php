@@ -591,7 +591,7 @@ class RgpdRetentionInventoryTest extends TestCase
      * 09/10): é o registo de negócio da reunião e fica enquanto a reunião
      * existir (só sai à mão, com a reunião).
      */
-    private const MIDA_REUNIOES = 'reuniões da Mida (LF-100512): retenção própria pelo mida-meetings:purge diário — gravação 30 d, transcrição/eventos/participantes/link 90 d; a ata é o registo de negócio da reunião e fica enquanto a reunião existir (apagada só à mão)';
+    private const MIDA_REUNIOES = 'reuniões da Mida (LF-100512): retenção própria pelo mida-meetings:purge diário — gravação 30 d, transcrição/eventos/participantes/link e a conversa da Mida na reunião (LF-100582) 90 d; a ata é o registo de negócio da reunião e fica enquanto a reunião existir (apagada só à mão)';
 
     private const MAIL_GUARD = 'travão de logins de email (LF-100521): dados pessoais pseudonimizados das contas de email da equipa (sha256 sem sal do endereço na chave; valores: horas, ids aleatórios, pool), nunca de um titular; expurgo por expiração (contagens 1 h, versões 400 dias) e pelo mail-guard:prune diário';
 
@@ -1142,6 +1142,10 @@ class RgpdRetentionInventoryTest extends TestCase
         "\$artifacts->deleteCopies(\$m, 'transcript')" => 'app/Console/Commands/PurgeMidaMeetings.php',
         '$endedBefore($finished(),$transcriptCutoff)' => 'app/Console/Commands/PurgeMidaMeetings.php',
         "\$counts['events']+=\$events->delete();" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        // LF-100582 B1: a conversa da Mida na reunião sai com a transcrição e com a reunião.
+        '$m->eraseAssistantConversation();' => 'app/Console/Commands/PurgeMidaMeetings.php',
+        '$meeting->eraseAssistantConversation();' => 'app/Models/MidaMeeting.php',
+        '->deleteConversation($conversation,purgeOwnerQuarantine:false);' => 'app/Models/MidaMeeting.php',
     ];
 
     /**
