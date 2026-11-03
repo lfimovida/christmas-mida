@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\BankContact;
 use App\Models\ProposalBankManager;
 
 /**
@@ -49,11 +50,23 @@ class BankProcessCc
      * mandar o mesmo email em TO e CC é ruído. O primeiro nome manda quando o
      * banco tem linhas sob mais de um nome (banco renomeado, LF-100133).
      *
+     * Com $bankContactId (o que o envio agendado guardou ao agendar) o banco é
+     * procurado pelo NOME ATUAL do cadastro: renomear um banco leva a linha do
+     * processo para o nome novo (BancoMutuanteController::carryProcessRowsToNewName),
+     * mas o envio agendado ainda traz o nome de quando foi agendado. Com um id
+     * válido só conta o nome atual: o nome antigo pode já ser de outro banco.
+     *
      * @param  list<string|null>  $bankNames
      * @return list<string>
      */
-    public static function for(int $proposalId, array $bankNames, ?string $to = null): array
+    public static function for(int $proposalId, array $bankNames, ?string $to = null, ?int $bankContactId = null): array
     {
+        if ($bankContactId !== null) {
+            $current = BankContact::whereKey($bankContactId)->value('bank_name');
+            if (is_string($current) && $current !== '') {
+                $bankNames = [$current];
+            }
+        }
         $names = array_values(array_unique(array_filter($bankNames, fn ($n) => is_string($n) && $n !== '')));
         if ($names === []) {
             return [];
