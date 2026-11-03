@@ -494,7 +494,11 @@ Route::middleware('auth')->group(function () {
         'middleware' => ['dashboard.access', function ($request, $next) {
             // Top-level roles always have the dashboards available, even when the
             // "coming soon" gate (DASHBOARDS_AVAILABLE) is off for everyone else.
-            $topRoles = ['CEO', 'CreditManager', 'FinancialDirector'];
+            // LF-1574 (André 02/11): the National Coordinator too, and only him
+            // of the coordinators. This only skips "em breve": what he can open
+            // is still DashboardAccess's map (it ran first), and the
+            // national-coordinator.blocked tabs still send him home.
+            $topRoles = ['CEO', 'CreditManager', 'FinancialDirector', 'NationalCoordinator'];
             $user = $request->user();
             $isTopUser = $user && $user->getRoleNames()
                 ->map(fn ($r) => str_replace(' ', '', $r))
