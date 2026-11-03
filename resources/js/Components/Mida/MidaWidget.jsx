@@ -2,6 +2,9 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { router } from "@inertiajs/react";
 import { navigationUrl } from "./navigation.js";
+import { midaPageContext } from "./pageContext.js";
+import { stashPrefill } from "./prefill.js";
+import { getLivePage } from "@/lib/livePageProps";
 import { actionReferences, lastShownAnswerId } from "./confirmation.js";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute, FaHeadset, FaExpand, FaCompress, FaHistory, FaPen, FaTrash } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
@@ -174,6 +177,9 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
     const navigate = useCallback((action) => {
         const url = navigationUrl(action, window.location.origin);
         if (!url) return;
+        // LF-1559 — open_page: o formulário de destino lê estes valores ao
+        // montar e abre-se preenchido para a pessoa rever. Nunca submete.
+        stashPrefill(action.prefill);
         setStage(false);
         // Mida is mounted outside Inertia's page component, so its conversation survives.
         router.visit(url, { method: 'get', preserveScroll: false });
@@ -265,6 +271,10 @@ export default function MidaWidget({ enabled = false, avatar = false, voice = fa
         const turnVoice = lastInputVoiceRef.current;
         lastInputVoiceRef.current = false;
         const client = { shown_message_id: lastShownAnswerId(messagesRef.current), voice: turnVoice };
+        // LF-1559 — a página em que a pessoa está (o servidor verifica o registo).
+        // Com a flag desligada não sai nada da página (prop partilhado midaPlatformActions).
+        const livePage = getLivePage();
+        if (livePage.props?.midaPlatformActions) client.page = midaPageContext(livePage);
 
         setInput("");
         setMessages((m) => [...m, { id: `u-${Date.now()}`, role: "user", content: text }]);

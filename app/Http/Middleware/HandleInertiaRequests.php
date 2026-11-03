@@ -169,6 +169,8 @@ class HandleInertiaRequests extends Middleware
             // and never fetches the three.js chunk).
             'midaAvatar' => $midaAvatar,
             'midaVisualAssetsEnabled' => (bool) config('services.mida.visual_assets_enabled'),
+            // LF-1559 — o widget só manda o contexto da página com a flag ligada.
+            'midaPlatformActions' => $midaEnabled && (bool) config('services.mida.platform_actions_enabled'),
             'suppressMidaMount' => $request->routeIs('admin.mida-assets.preview'),
             'midaVisualAssets' => fn () => $midaAvatar && ! $request->routeIs('admin.mida-assets.preview')
                 ? MidaVisualAssets::activeUrls() : null,
