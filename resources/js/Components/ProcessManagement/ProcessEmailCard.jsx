@@ -4,6 +4,8 @@ import { FaChevronDown, FaEnvelope, FaPaperclip, FaReply } from "react-icons/fa"
 import Modal from "@/Components/Modal";
 import { handleToast } from "@/Components/toast";
 import AiSummary from "@/Components/ProcessEmail/AiSummary";
+import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
 import {
     splitQuoted,
     parseRecipients,
@@ -353,6 +355,7 @@ export function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDo
     const completed = !!summary && !pending && !failed;
     // MED-2 — a batch the AI service failed: ask again with no new email.
     const retryPartial = completed && notRead > 0;
+    const DayAction = failed ? PrimaryButton : SecondaryButton;
     const coverageLine = !coverage || !(Number(coverage.total) > 0) ? null
         : legacy ? `Resumo antigo: só foram analisados até ${coverage.selected} dos ${coverage.total} emails do dia (o limite de então). Resume de novo para os incluir todos.`
         : notRead === 0 && overLimit === 0 ? `${coverage.total} emails analisados.`
@@ -384,9 +387,11 @@ export function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDo
                 </>
             ) : null}
             {aiEnabled && !pending && (!summary || summary.stale || failed || retryPartial) && (<>
-                <button type="button" onClick={run} disabled={loading} className="mt-1 font-bold underline disabled:opacity-60" title={aiNotice}>
-                    {loading ? "A resumir…" : failed ? "Tentar novamente" : retryPartial && !summary.stale ? "Tentar de novo" : summary ? "Resumir de novo" : "Resumir os emails deste dia"}
-                </button>
+                {/* LF-100609 — the same button as «Resumir este email com a MIDA» (AiSummary), not a small link. */}
+                <DayAction type="button" onClick={run} disabled={loading} loading={loading} loadingLabel="A resumir…" disableHoverScale title={aiNotice}
+                    className={`${summary ? "mt-2" : ""} min-h-[32px] max-w-full text-xs whitespace-normal focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary`}>
+                    {failed ? "Tentar novamente" : retryPartial && !summary.stale ? "Tentar de novo" : summary ? "Resumir de novo" : "Resumir os emails deste dia"}
+                </DayAction>
                 <p className="mt-1 text-[11px] text-amber-800">Resume até {EMAIL_SUMMARY_LIMITS.perDay} emails por dia; o texto de cada email é cortado a {EMAIL_SUMMARY_LIMITS.bodyChars} caracteres.</p>
             </>)}
         </div>

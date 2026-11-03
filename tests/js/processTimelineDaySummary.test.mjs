@@ -107,7 +107,8 @@ globalThis.__tl = {
         };
     },
     respondPost(url, body) {
-        if (url.includes('process.email.summarize')) return { day: body.day, text: 'O BPI pediu o IRS de 2025.', stale: false };
+        // LF-100609 — the server answers with the same day payload the timeline reads on load.
+        if (url.includes('process.email.summarize')) return { day: body.day, status: 'completed', text: 'O BPI pediu o IRS de 2025.', previous: null, coverage: { total: 2, selected: 2, failed: 0, over_limit: 0, partial: false, batches: 1 }, missing: [], stale: false };
         return {};
     },
 };
@@ -153,6 +154,8 @@ test('um dia com email da caixa: «Resumir os emails deste dia» pede o resumo d
     assert.match(day, /Resumo do dia da MIDA/);
     assert.match(day, /O BPI pediu o IRS de 2025\./);
     assert.match(day, /Gerado por IA — não validado/);
+    // LF-100609 — the count shows right after the click, not only after a reload.
+    assert.match(day, /2 emails analisados\./);
     assert.equal(button(tree, 'Resumir os emails deste dia').length, 0, 'o botão sai depois do resumo');
 });
 
