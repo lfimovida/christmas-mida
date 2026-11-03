@@ -1593,7 +1593,7 @@ Route::middleware('auth')->group(function () {
         // LF-1553 — progresso nas visitas guiadas (visto / saltado).
         Route::post('/visitas-guiadas/{key}', [\App\Http\Controllers\GuidedTourController::class, 'store'])
             ->where('key', '[a-z0-9-]{1,64}')
-            ->middleware('throttle:60,1')
+            ->middleware('throttle:guided-tours-progress')
             ->name('guided-tours.progress');
     });
 

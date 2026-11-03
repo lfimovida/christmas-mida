@@ -476,6 +476,8 @@ class AppServiceProvider extends ServiceProvider
             'mida-meetings-action' => 30,
             // LF-1493 — carregar o cartão de visita (perfil / ficha).
             'business-card-upload' => 20,
+            // LF-1553 — guardar o progresso nas visitas guiadas (visto / saltado).
+            'guided-tours-progress' => 60,
             // Ler o cartão de cidadão por OCR (ficha do processo) e a sugestão
             // da Mida num ticket: os 6/minuto que tinham como `throttle:6,1`.
             'citizen-card-extract' => 6,
