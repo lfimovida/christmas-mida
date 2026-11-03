@@ -68,6 +68,17 @@ export default function ProjetosCofinanciados({ sheet = [], objectives = [] }) {
                             >
                                 Descarregar o cartaz do projeto (PDF)
                             </a>
+                            <p className="mt-4 text-sm text-neutral-700">
+                                Mais informação sobre o PRR em{" "}
+                                <a
+                                    href="https://recuperarportugal.gov.pt/"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-primary underline"
+                                >
+                                    recuperarportugal.gov.pt
+                                </a>.
+                            </p>
                         </div>
                     </div>
                 </section>
