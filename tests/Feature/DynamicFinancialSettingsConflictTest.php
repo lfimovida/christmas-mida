@@ -20,6 +20,12 @@ use Tests\TestCase;
 
 class DynamicFinancialSettingsConflictTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['features.dynamic_financial_settings' => true]); // LF-100597
+    }
+
     // Exercise the service's top-level rollback, without a wrapping test transaction.
     use DatabaseTruncation;
 

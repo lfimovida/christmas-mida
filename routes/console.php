@@ -43,7 +43,9 @@ Schedule::command('fine:sweep-ocr-temp')
 
 Schedule::command('settings:detect-external')
     ->dailyAt('18:30')->timezone('Europe/Lisbon')
-    ->onOneServer()->withoutOverlapping(180);
+    ->onOneServer()->withoutOverlapping(180)
+    // LF-100597 — atrás de DYNAMIC_FINANCIAL_SETTINGS_ENABLED (desligado por omissão).
+    ->when(fn () => \App\Support\Features::dynamicFinancialSettings());
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -404,7 +406,9 @@ Schedule::command('academy:video-generations-sync')
     ->everyMinute()
     ->onOneServer()
     ->withoutOverlapping(10)
-    ->runInBackground();
+    ->runInBackground()
+    // LF-100597 — atrás de ACADEMY_VIDEO_GENERATION_ENABLED (desligado por omissão).
+    ->when(fn () => \App\Support\Features::academyVideoGeneration());
 
 // Reuniões da Mida (LF-100512): o worker responde 202 enquanto a Recall cria o
 // bot (até ~5 min) — a plataforma volta a pedir com o mesmo uuid a cada minuto;
@@ -434,3 +438,18 @@ Schedule::command('mida:reconcile-erasures --limit=100')
     ->everyFiveMinutes()
     ->onOneServer()
     ->withoutOverlapping(10);
+
+// LF-100457 — automatic answers to «Dúvida» tickets run on the `mida_tickets`
+// database queue (AnalyzeSupportTicket), which had no worker: with the flag on,
+// every ticket stayed «A MIDA está a analisar o pedido…» with no answer and no
+// escalation. Each minute this drains the queue and exits (--stop-when-empty;
+// --max-time stops picking new jobs after 50 s). A job may run up to 240 s (its
+// own $timeout), hence the background run and the 10-min overlap lock. Off with
+// MIDA_TICKET_SCHEDULED_WORKER=false when a dedicated worker runs instead.
+Schedule::command('queue:work mida_tickets --queue=mida-tickets --stop-when-empty --max-time=50 --sleep=1 --tries=3')
+    ->everyMinute()
+    ->when(fn () => (bool) config('mida_ticket_support.enabled') && (bool) config('mida_ticket_support.scheduled_worker'))
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA ticket queue worker failed; queued tickets wait for the next run.'));

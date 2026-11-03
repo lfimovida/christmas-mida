@@ -746,7 +746,16 @@ export default function ProcessTimeline({
                                                 aiEnabled={!!emailCtx.ai_enabled && !data.withdrawn}
                                                 aiNotice={emailCtx.ai_notice}
                                                 proposalId={proposalId}
-                                                onDone={(s) => s?.day && setData((p) => (p.email ? { ...p, email: { ...p.email, summaries: { ...(p.email.summaries || {}), [s.day]: s } } } : p))}
+                                                onDone={(s) => {
+                                                    if (s?.day) {
+                                                        setData((p) => (p.email ? { ...p, email: { ...p.email, summaries: { ...(p.email.summaries || {}), [s.day]: s } } } : p));
+                                                        return;
+                                                    }
+                                                    // LF-1550: the pending poll calls onDone() with nothing; re-read the
+                                                    // first page, which carries email.summaries.
+                                                    const id = requestRef.current;
+                                                    fetchPage().then((d) => id === requestRef.current && setData((p) => ({ ...p, ...pickFirst(d), items: mergeFresh(p.items, d.items, !!d.next_cursor), counts: d.counts }))).catch(() => {});
+                                                }}
                                             />
                                         </div>
                                     )}

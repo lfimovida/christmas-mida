@@ -241,6 +241,10 @@ class MidaController extends Controller
         'message' => 'required|string|max:4000',
         'shown_message_id' => 'nullable|integer',
         'voice' => 'sometimes|boolean',
+        // LF-1559 — the page the widget is on. Never trusted, and never a reason
+        // to refuse the message: MidaPageContext types every piece itself,
+        // resolves the route and re-checks the record for the user.
+        'page' => 'sometimes|nullable|array',
     ];
 
     private static function client(array $validated): array
@@ -248,6 +252,13 @@ class MidaController extends Controller
         return [
             'shown_message_id' => isset($validated['shown_message_id']) ? (int) $validated['shown_message_id'] : null,
             'voice' => (bool) ($validated['voice'] ?? false),
+            'page' => is_array($validated['page'] ?? null) ? [
+                'path' => $validated['page']['path'] ?? null,
+                'record' => is_array($validated['page']['record'] ?? null) ? [
+                    'type' => $validated['page']['record']['type'] ?? null,
+                    'id' => $validated['page']['record']['id'] ?? null,
+                ] : null,
+            ] : null,
         ];
     }
 

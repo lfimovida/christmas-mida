@@ -132,6 +132,7 @@ export default function CreditSimulatorSettings({
     meta = {},
     version = "",
     previewValues = [],
+    dynamicSettingsEnabled = false,
 }) {
     const { flash } = usePage().props;
 
@@ -339,7 +340,7 @@ export default function CreditSimulatorSettings({
                             <div className="flex flex-wrap items-start justify-between gap-3 mb-2">
                                 <h2 className="text-2xl font-bold text-primary">Simulador de Crédito — Valores</h2>
                                 <div className="flex gap-4 shrink-0 text-sm text-primary font-semibold underline underline-offset-2">
-                                    <Link href={route("admin.dynamic-settings.index")}>Propostas</Link>
+                                    {dynamicSettingsEnabled && <Link href={route("admin.dynamic-settings.index")}>Propostas</Link>}
                                     <Link href={route("admin.credit-simulator-settings.history")}>Ver Histórico</Link>
                                 </div>
                             </div>

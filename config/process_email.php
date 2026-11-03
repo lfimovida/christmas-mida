@@ -69,6 +69,10 @@ return [
     // processo seguem o processo (expurgo RGPD).
     'mailbox_retention_days' => (int) EnvDefault::get('PROCESS_EMAIL_MAILBOX_RETENTION_DAYS', 90),
 
+    // LF-1550 — pausa (milissegundos) entre dois pedidos ao modelo de um resumo
+    // por lotes: um resumo de 1000 emails não esgota sozinho o TPM partilhado.
+    'summary_batch_pause_ms' => max(0, (int) EnvDefault::get('PROCESS_EMAIL_SUMMARY_BATCH_PAUSE_MS', 1500)),
+
     // LF-100454 — teto de anexos de email GUARDADOS por processo (bytes). Acima
     // dele o anexo fica só no servidor de email (a linha diz porquê). 0 = sem teto.
     'max_attachment_bytes_per_process' => (int) EnvDefault::get('PROCESS_EMAIL_MAX_ATTACHMENT_BYTES_PER_PROCESS', 200 * 1024 * 1024),

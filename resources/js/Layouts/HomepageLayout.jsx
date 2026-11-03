@@ -41,7 +41,7 @@ export default function Homepage({ auth, children, showMyContract = true }) {
             <div className="pt-12 px-4 sm:px-6 md:px-10 lg:px-20 xl:px-40">
                 <section className="flex justify-center">
                     <div className="w-full flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
-                        <h1 className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[45px] text-primary">
+                        <h1 data-tour="homepage-title" className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[45px] text-primary">
                             Página inicial
                         </h1>
                         {/* Search box commented out for now */}

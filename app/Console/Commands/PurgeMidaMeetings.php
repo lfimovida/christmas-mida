@@ -7,6 +7,7 @@ use App\Models\MidaMeetingEvent;
 use App\Services\MidaMeet\MeetingArtifacts;
 use App\Services\MidaMeet\MeetingLock;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
 
 /**
  * LF-100512 — a retenção das reuniões da Mida (inventário RGPD), diária.
@@ -15,7 +16,9 @@ use Illuminate\Console\Command;
  * fim registado, a criação):
  *   - gravação: 30 dias            → o ficheiro sai, recording_path = null;
  *   - transcrição e eventos: 90 dias → o ficheiro sai, os eventos saem, e o
- *     link da reunião (com a senha) e os nomes dos participantes também.
+ *     link da reunião (com a senha) e os nomes dos participantes também, e a
+ *     conversa da Mida da reunião (o que lhe disseram na sala e as respostas,
+ *     LF-100582 B1).
  * Uma reunião presa em agendada/a entrar/a decorrer há mais de STUCK_DAYS
  * conta como terminada na criação.
  * A ata NUNCA sai daqui (André, 09/10): é o registo de negócio da reunião e
@@ -30,7 +33,7 @@ class PurgeMidaMeetings extends Command
 
     protected $signature = 'mida-meetings:purge {--dry-run : Só conta, não apaga}';
 
-    protected $description = 'Apaga gravações (30 d), transcrições, eventos e participantes (90 d) das reuniões da Mida; a ata fica (LF-100512)';
+    protected $description = 'Apaga gravações (30 d), transcrições, eventos, participantes e a conversa da Mida (90 d) das reuniões da Mida; a ata fica (LF-100512)';
 
     public function handle(MeetingArtifacts $artifacts): int
     {
@@ -39,7 +42,7 @@ class PurgeMidaMeetings extends Command
         $recordingCutoff = now()->subDays((int) ($days['recording_days'] ?? 30));
         $transcriptCutoff = now()->subDays((int) ($days['transcript_days'] ?? 90));
 
-        $counts = ['recordings' => 0, 'transcripts' => 0, 'events' => 0, 'kept' => 0];
+        $counts = ['recordings' => 0, 'transcripts' => 0, 'events' => 0, 'conversations' => 0, 'kept' => 0];
 
         // Reuniões terminadas — e as que ficaram presas em agendada/a entrar/a
         // decorrer há mais de STUCK_DAYS (o estado final nunca chegou e a
@@ -90,6 +93,7 @@ class PurgeMidaMeetings extends Command
                     if ($dry) {
                         $counts['transcripts'] += $m->transcript_path ? 1 : 0;
                         $counts['events'] += $events->count();
+                        $counts['conversations'] += $m->assistant_conversation_id ? 1 : 0;
 
                         return;
                     }
@@ -97,6 +101,16 @@ class PurgeMidaMeetings extends Command
                     // late callbacks cannot repopulate data once purge starts.
                     $m->forceFill(['data_purged_at' => now()])->save();
                     $counts['events'] += $events->delete();
+                    // LF-100582 B1: a conversa da Mida na reunião é dado da reunião.
+                    try {
+                        $had = $m->assistant_conversation_id !== null;
+                        $m->eraseAssistantConversation();
+                        $counts['conversations'] += $had ? 1 : 0;
+                    } catch (\Throwable $e) {
+                        // Fica o id: volta a ser tentada no dia seguinte, como um ficheiro.
+                        $counts['kept']++;
+                        Log::warning('mida-meetings:purge: a conversa da reunião fica para amanhã', ['meeting' => $m->id, 'exception' => $e::class]);
+                    }
                     // Os nomes dos participantes são da reunião como a transcrição.
                     $fill = ['join_url' => null, 'participants' => null];
                     if ($artifacts->deleteCopies($m, 'transcript') && $artifacts->deleteFile($m->transcript_path)) {
@@ -110,9 +124,9 @@ class PurgeMidaMeetings extends Command
             });
 
         $this->info(sprintf(
-            '%sGravações: %d · transcrições: %d · eventos: %d · ficheiros por apagar: %d',
+            '%sGravações: %d · transcrições: %d · eventos: %d · conversas: %d · ficheiros por apagar: %d',
             $dry ? '[simulação] ' : '',
-            $counts['recordings'], $counts['transcripts'], $counts['events'], $counts['kept']
+            $counts['recordings'], $counts['transcripts'], $counts['events'], $counts['conversations'], $counts['kept']
         ));
 
         return self::SUCCESS;

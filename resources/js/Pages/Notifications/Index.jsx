@@ -526,6 +526,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'rgpd_consent_confirmed':
             case 'rgpd_consent_rejected':
             case 'funding_documents_submitted':
+            case 'funding_portal_documents_obtained':
             case 'funding_bank_selected':
             case 'funding_documents_approved':
             case 'funding_documents_rejected':

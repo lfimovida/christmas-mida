@@ -5,7 +5,8 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { handleToast, toastFlash } from "@/Components/toast";
 import ReconnectBanner from "@/Components/ProcessEmail/ReconnectBanner";
 import AiSummary from "@/Components/ProcessEmail/AiSummary";
-import { emailSummaryPeriodError } from "@/lib/emailAiSummary";
+import Checkbox from "@/Components/Checkbox";
+import { EMAIL_SUMMARY_LIMITS, emailSummaryPeriodError, ptShortDate } from "@/lib/emailAiSummary";
 import { parseRecipients, invalidRecipients, splitQuoted } from "@/lib/processEmail";
 import { FOLDERS, composeBody, composeDefaults, composeSubject, updatedAgo } from "@/lib/mailbox";
 
@@ -530,7 +531,7 @@ function Composer({ mode, email, send, onClose }) {
     );
 }
 
-export default function Inbox({ auth, mailbox, emails, selected, filters, unread, send, aiEnabled = false, aiNotice = null, summaryPeriod = null }) {
+export default function Inbox({ auth, mailbox, emails, selected, filters, unread, send, aiEnabled = false, aiNotice = null, summaryPeriod = null, indexSince = null }) {
     const [composer, setComposer] = useState(null);
     const [now, setNow] = useState(() => Date.now());
 
@@ -567,7 +568,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
                         <ReconnectBanner mailbox={mailbox} />
                         <MailboxPanel mailbox={mailbox} now={now} />
 
-                        {aiEnabled && <MailboxSummary key={auth?.user?.id} period={summaryPeriod} userId={auth?.user?.id} notice={aiNotice} now={now} />}
+                        {aiEnabled && <MailboxSummary key={auth?.user?.id} period={summaryPeriod} userId={auth?.user?.id} notice={aiNotice} now={now} indexSince={indexSince} />}
 
                         {emails && (
                             <>
@@ -598,7 +599,7 @@ export default function Inbox({ auth, mailbox, emails, selected, filters, unread
     );
 }
 
-export function MailboxSummary({ period: currentPeriod, userId = null, notice = null, now = Date.now() }) {
+export function MailboxSummary({ period: currentPeriod, userId = null, notice = null, now = Date.now(), indexSince = null }) {
     const period = currentPeriod;
     useEffect(() => {
         if (!period?.snapshot || typeof window === "undefined") return;
@@ -626,14 +627,22 @@ export function MailboxSummary({ period: currentPeriod, userId = null, notice = 
     const rangeErrorId = useId();
     const rangeError = emailSummaryPeriodError(from, to, now);
     const rangeInvalid = !!rangeError;
-    return <section className="mb-6 rounded-2xl bg-white p-4 shadow-sm sm:p-6" aria-label="Resumo de emails de processos autorizados">
-        <h2 className="text-primary font-extrabold text-base sm:text-lg">Resumo de emails de processos autorizados</h2>
+    // LF-1551 — por omissão, todos os emails da caixa dela (ligados ou não); a
+    // opção mantém o resumo antigo, só de emails de processos autorizados.
+    const scopeKey = userId == null ? null : `lf-email-summary-scope:${userId}`;
+    const [linkedOnly, setLinkedOnly] = useState(() => { if (scopeKey) try { return sessionStorage.getItem(scopeKey) === "linked"; } catch (_) {} return false; });
+    useEffect(() => { if (scopeKey) try { sessionStorage.setItem(scopeKey, linkedOnly ? "linked" : "mailbox"); } catch (_) {} }, [scopeKey, linkedOnly]);
+    const scope = linkedOnly ? "linked" : "mailbox";
+    return <section className="mb-6 rounded-2xl bg-white p-4 shadow-sm sm:p-6" aria-label="Resumo da caixa de email">
+        <h2 className="text-primary font-extrabold text-base sm:text-lg">Resumo da caixa de email</h2>
         {notice && <p className="mt-1 text-xs text-neutral-600">{notice}</p>}
+        {/* #787 review MED-4 — «a caixa inteira» is the synced index, with the caps that apply. */}
+        <p className="mt-1 text-xs text-neutral-600">{indexSince ? `Só entram os emails já sincronizados na plataforma (desde ${ptShortDate(indexSince)}).` : "Ainda não há emails sincronizados na plataforma."} Lê até {EMAIL_SUMMARY_LIMITS.perPeriod} emails por resumo; o texto de cada email é cortado a {EMAIL_SUMMARY_LIMITS.bodyChars} caracteres.</p>
         <div className="mt-4 grid min-w-0 gap-5 lg:grid-cols-2 lg:gap-6">
             <div className="min-w-0 rounded-2xl border border-neutral-200 bg-neutral-50 p-3 sm:p-4">
                 <h3 className="text-sm font-bold text-primary">Desde a última visita</h3>
                 <p className="mt-1 break-words text-xs leading-relaxed text-neutral-600">{period?.from ? `${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.from))} → ${new Intl.DateTimeFormat("pt-PT", { dateStyle: "medium", timeStyle: "short" }).format(new Date(period.to || new Date()))}` : "Ainda não existe uma visita anterior. Escolhe um período para criar o primeiro resumo."}</p>
-                <AiSummary userId={userId} payload={{ type: "period", from: period?.from || null, to: period?.to || null }} label="Resumir desde a última visita" disabled={!period?.from || new Date(period.from).getTime() >= new Date(period.to).getTime()} className="[&_button]:w-full sm:[&_button]:w-auto" />
+                <AiSummary userId={userId} payload={{ type: "period", scope, from: period?.from || null, to: period?.to || null }} label="Resumir desde a última visita" disabled={!period?.from || new Date(period.from).getTime() >= new Date(period.to).getTime()} className="[&_button]:w-full sm:[&_button]:w-auto" />
             </div>
             <div className="min-w-0 p-3 sm:p-4">
                 <h3 className="text-sm font-bold text-primary">Outro período</h3>
@@ -642,10 +651,11 @@ export function MailboxSummary({ period: currentPeriod, userId = null, notice = 
                     <label className="min-w-0 text-xs font-semibold text-neutral-600">Até<input type="datetime-local" value={to} onChange={e => setRange(previous => ({ ...previous, to: e.target.value }))} aria-invalid={rangeInvalid || undefined} aria-describedby={rangeInvalid ? rangeErrorId : undefined} className="mt-1 block min-w-0 w-full max-w-full rounded-lg border-neutral-300 text-sm" /></label>
                 </div>
                 {rangeInvalid && <p id={rangeErrorId} role="alert" className="mt-2 text-xs text-red-800">{rangeError}</p>}
-                <AiSummary userId={userId} payload={{ type: "period", from: iso(from), to: iso(to) }} label="Resumir período" disabled={!from || !to || !validRange || rangeInvalid} className="[&_button]:w-full sm:[&_button]:w-auto" />
+                <AiSummary userId={userId} payload={{ type: "period", scope, from: iso(from), to: iso(to) }} label="Resumir período" disabled={!from || !to || !validRange || rangeInvalid} className="[&_button]:w-full sm:[&_button]:w-auto" />
             </div>
         </div>
-        <details className="mt-4 border-t border-neutral-100 pt-3 text-[11px] text-neutral-600"><summary className="w-fit cursor-pointer rounded-lg font-semibold">O que é incluído no resumo?</summary><p className="mt-2">São usados corpos locais de emails de processos autorizados e logs elegíveis. Emails sem processo e anexos ficam fora.</p></details>
+        <label className="mt-4 flex w-fit items-center gap-2 text-xs font-semibold text-neutral-700"><Checkbox checked={linkedOnly} onChange={e => setLinkedOnly(e.target.checked)} />Só emails ligados a processos</label>
+        <details className="mt-4 border-t border-neutral-100 pt-3 text-[11px] text-neutral-600"><summary className="w-fit cursor-pointer rounded-lg font-semibold">O que é incluído no resumo?</summary><p className="mt-2">Por omissão, todos os emails da tua caixa no período, recebidos e enviados, ligados ou não a um processo; o texto dos emails sem processo é lido do servidor de email no momento e não fica guardado. Com «Só emails ligados a processos», são usados os emails de processos autorizados e os envios elegíveis da plataforma. Os anexos ficam fora. Os períodos grandes são resumidos por partes.</p></details>
     </section>;
 }
 

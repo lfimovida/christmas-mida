@@ -113,8 +113,10 @@ class AcademyModulesController extends Controller
             // limit (upload_error=64), which filter_var()'s BOOLEAN reads as false.
             'uploadTooLarge' => $request->filled('upload_error'),
             // LF-100445 — vídeos pedidos à Mida a partir de um guião.
-            'videoGenerations' => AcademyVideoGenerationsController::forModule($module),
-            'videoGeneratorConfigured' => AcademyVideoGenerationsController::workerConfigured(),
+            // LF-100597 — painel atrás de ACADEMY_VIDEO_GENERATION_ENABLED.
+            'videoGenerationEnabled' => \App\Support\Features::academyVideoGeneration(),
+            'videoGenerations' => \App\Support\Features::academyVideoGeneration() ? AcademyVideoGenerationsController::forModule($module) : [],
+            'videoGeneratorConfigured' => \App\Support\Features::academyVideoGeneration() && AcademyVideoGenerationsController::workerConfigured(),
             'scriptMaxChars' => \App\Models\AcademyVideoGeneration::MAX_SCRIPT_CHARS,
         ]);
     }

@@ -152,6 +152,7 @@ class VisualDesignerAccessTest extends TestCase
             'admin.mida-assets.release-options',
             'admin.mida-assets.store',
             'cookies',
+            'guided-tours.progress',
             'home',
             'homepage',
             'logout',

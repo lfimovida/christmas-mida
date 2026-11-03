@@ -48,6 +48,8 @@ class MidaVisualAssetsController extends Controller
                 // O caminho interno no storage privado não vai para o browser.
                 'bust' => Arr::except(MidaVisualAssets::asset($release, 'bust'), 'path'),
                 'full' => Arr::except(MidaVisualAssets::asset($release, 'full'), 'path'),
+                'combined' => MidaVisualAssets::combined($release),
+                'warnings' => MidaVisualAssets::warnings($release),
                 'environment' => ($environment = MidaVisualAssets::environment($release)) ? Arr::except($environment, 'path') : null,
                 'scene' => MidaVisualAssets::sceneConfig($release),
             ]);
@@ -76,7 +78,7 @@ class MidaVisualAssetsController extends Controller
             ->filter(fn ($id) => ctype_digit($id) && (int) $id > 0)
             ->map(fn ($id) => (int) $id)->unique()->take(4)->values();
         $query = trim($data['q'] ?? '');
-        $base = DB::table('mida_visual_releases')->select('id', 'note', 'environment')->whereNull('deleted_at');
+        $base = DB::table('mida_visual_releases')->select('id', 'note', 'bust', 'full', 'environment')->whereNull('deleted_at');
         $rows = $selected->isEmpty() ? collect() : (clone $base)->whereIn('id', $selected)->orderByDesc('id')->get();
         $remaining = max(0, 25 - $rows->count());
         if ($remaining > 0) {
@@ -90,6 +92,7 @@ class MidaVisualAssetsController extends Controller
         return response()->json(['options' => $rows->map(fn ($release) => [
             'id' => $release->id,
             'note' => Str::limit((string) $release->note, 120),
+            'combined' => MidaVisualAssets::combined($release),
             'environment' => $release->environment
                 ? ['original_name' => Str::limit(MidaVisualAssets::environment($release)['original_name'] ?? 'Ambiente 3D', 120)] : null,
         ])->values()]);
@@ -104,6 +107,9 @@ class MidaVisualAssetsController extends Controller
             'full_glb' => ['nullable', 'file', 'max:32768'],
             'bust_source_release_id' => ['nullable', 'integer', 'exists:mida_visual_releases,id'],
             'full_source_release_id' => ['nullable', 'integer', 'exists:mida_visual_releases,id'],
+            // Um só GLB com a personagem inteira (busto e corpo inteiro saem dele).
+            'model_glb' => ['nullable', 'file', 'max:32768'],
+            'model_source_release_id' => ['nullable', 'integer', 'exists:mida_visual_releases,id'],
             'environment_mode' => ['nullable', 'in:default,upload,reuse'],
             'environment_glb' => ['nullable', 'file', 'max:65536'],
             'environment_source_release_id' => ['nullable', 'integer', 'exists:mida_visual_releases,id'],
@@ -127,13 +133,61 @@ class MidaVisualAssetsController extends Controller
         ], [
             'bust_glb.uploaded' => 'O GLB excedeu o limite de upload do servidor ou não foi carregado. Reduza o tamanho e tente novamente.',
             'full_glb.uploaded' => 'O GLB excedeu o limite de upload do servidor ou não foi carregado. Reduza o tamanho e tente novamente.',
+            'model_glb.uploaded' => 'O GLB excedeu o limite de upload do servidor ou não foi carregado. Reduza o tamanho e tente novamente.',
+            'bust_glb.max' => 'O GLB pode ter até 32 MB.',
+            'full_glb.max' => 'O GLB pode ter até 32 MB.',
+            'model_glb.max' => 'O GLB pode ter até 32 MB.',
             'environment_glb.uploaded' => 'O GLB do ambiente excedeu o limite de upload do servidor ou não foi carregado. Reduza o tamanho e tente novamente.',
         ]);
         $data['environment_mode'] ??= 'default';
         $data['scene_mode'] ??= 'default';
 
         $assets = [];
-        foreach (['bust', 'full'] as $slot) {
+        $modelFile = $request->file('model_glb');
+        $modelSource = $data['model_source_release_id'] ?? null;
+        if ($modelFile || $modelSource) {
+            // Um modelo único: o mesmo GLB serve o busto (a câmara enquadra a
+            // cabeça) e o corpo inteiro. Não se mistura com os dois slots.
+            if ($modelFile && $modelSource) {
+                throw ValidationException::withMessages(['model_glb' => 'Escolha exatamente um upload ou uma release de origem.']);
+            }
+            foreach (['bust', 'full'] as $slot) {
+                if ($request->hasFile("{$slot}_glb") || ! empty($data["{$slot}_source_release_id"])) {
+                    throw ValidationException::withMessages(['model_glb' => 'Com um modelo único, deixe vazios o busto e o corpo inteiro.']);
+                }
+            }
+            if ($modelFile) {
+                if (strtolower($modelFile->getClientOriginalExtension()) !== 'glb') {
+                    throw ValidationException::withMessages(['model_glb' => 'É necessário um ficheiro .glb.']);
+                }
+                try {
+                    // A static model is accepted; what it lacks travels with the asset.
+                    $warnings = MidaGlb::validate($modelFile->getRealPath(), 'model');
+                } catch (\InvalidArgumentException $e) {
+                    throw ValidationException::withMessages(['model_glb' => $e->getMessage()]);
+                }
+                $model = [
+                    'original_name' => $modelFile->getClientOriginalName(),
+                    'mime' => $modelFile->getMimeType(),
+                    'size' => $modelFile->getSize(),
+                    'hash' => hash_file('sha256', $modelFile->getRealPath()),
+                    'combined' => true,
+                    'warnings' => $warnings,
+                ];
+            } else {
+                $release = DB::table('mida_visual_releases')->whereNull('deleted_at')->find($modelSource);
+                if (! $release || ! MidaVisualAssets::combined($release)) {
+                    throw ValidationException::withMessages(['model_source_release_id' => 'Essa release não tem um modelo único disponível.']);
+                }
+                $model = MidaVisualAssets::asset($release, 'bust');
+                if (! MidaVisualAssets::assetPresent($model)) {
+                    throw ValidationException::withMessages(['model_source_release_id' => 'O ficheiro da release de origem está indisponível ou foi alterado.']);
+                }
+                $model['source_release_id'] = $modelSource;
+            }
+            $assets = ['bust' => $model, 'full' => $model];
+        }
+        foreach ($modelFile || $modelSource ? [] : ['bust', 'full'] as $slot) {
             $file = $request->file("{$slot}_glb");
             $source = $data["{$slot}_source_release_id"] ?? null;
             if ((bool) $file === (bool) $source) {
@@ -144,7 +198,7 @@ class MidaVisualAssetsController extends Controller
                     throw ValidationException::withMessages(["{$slot}_glb" => 'É necessário um ficheiro .glb.']);
                 }
                 try {
-                    MidaGlb::validate($file->getRealPath(), $slot);
+                    $warnings = MidaGlb::validate($file->getRealPath(), $slot);
                 } catch (\InvalidArgumentException $e) {
                     throw ValidationException::withMessages(["{$slot}_glb" => $e->getMessage()]);
                 }
@@ -153,13 +207,22 @@ class MidaVisualAssetsController extends Controller
                     'mime' => $file->getMimeType(),
                     'size' => $file->getSize(),
                     'hash' => hash_file('sha256', $file->getRealPath()),
+                    'warnings' => $warnings,
                 ];
             } else {
                 $release = DB::table('mida_visual_releases')->whereNull('deleted_at')->find($source);
                 if (! $release) {
                     throw ValidationException::withMessages(["{$slot}_source_release_id" => 'A release de origem já não está disponível.']);
                 }
-                $assets[$slot] = MidaVisualAssets::asset($release, $slot);
+                // A single-model release's file is the whole body with its origin at
+                // her feet: as a plain bust it would lose the head offset and frame
+                // her legs (review of #852). Reuse it as a single model instead.
+                if ($slot === 'bust' && MidaVisualAssets::combined($release)) {
+                    throw ValidationException::withMessages(['bust_source_release_id' => 'Essa release tem um modelo único: use-a como modelo único, não como busto.']);
+                }
+                // Its body slot can still be reused as a plain body: the release
+                // being built is not single-model.
+                $assets[$slot] = Arr::except(MidaVisualAssets::asset($release, $slot), 'combined');
                 if (! MidaVisualAssets::assetPresent($assets[$slot])) {
                     throw ValidationException::withMessages(["{$slot}_source_release_id" => 'O ficheiro da release de origem está indisponível ou foi alterado.']);
                 }
@@ -234,7 +297,16 @@ class MidaVisualAssetsController extends Controller
 
         $stored = [];
         try {
-            foreach (['bust', 'full'] as $slot) {
+            if ($modelFile) {
+                // Stored once; both slots point at the same private file.
+                $path = $modelFile->store('mida-visual', 'private');
+                if (! $path) {
+                    throw new \RuntimeException('Não foi possível guardar o GLB no storage privado.');
+                }
+                $stored[] = $path;
+                $assets['bust']['path'] = $assets['full']['path'] = $path;
+            }
+            foreach ($modelFile || $modelSource ? [] : ['bust', 'full'] as $slot) {
                 if ($request->hasFile("{$slot}_glb")) {
                     $path = $request->file("{$slot}_glb")->store('mida-visual', 'private');
                     if (! $path) {
@@ -285,6 +357,7 @@ class MidaVisualAssetsController extends Controller
             ],
             'assetUrls' => MidaVisualAssets::urls($record, true),
             'activeReleaseId' => DB::table('mida_visual_active')->where('id', 1)->value('release_id'),
+            'warnings' => MidaVisualAssets::warnings($record),
         ]);
     }
 
