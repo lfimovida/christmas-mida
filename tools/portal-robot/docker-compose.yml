@@ -26,7 +26,12 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+    # one build, shared with portal-egress (same Dockerfile, another command)
+    image: lf-portal-robot:latest
     restart: unless-stopped
+    # the dev box is shared: hard caps (each session browser has its own: --memory 768m, DockerLauncher)
+    mem_limit: 512m
+    memswap_limit: 512m
     environment:
       PORTAL_STREAM_SECRET: ${PORTAL_STREAM_SECRET}
       PORTAL_STREAM_CALLBACK_URL: ${PORTAL_STREAM_CALLBACK_URL}
@@ -51,11 +56,12 @@ services:
 
   # the only way out of the session network: the AT / SS allowlist (lib/stream/egress.mjs)
   portal-egress:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    image: lf-portal-robot:latest
+    pull_policy: never
     command: ["node", "egress.mjs"]
     restart: unless-stopped
+    mem_limit: 256m
+    memswap_limit: 256m
     networks:
       - default
       - sessions
