@@ -1,21 +1,24 @@
 # LF Seguros — CI/CD on the house pattern (deploy-outsmartis-app, HZ-100036).
 #
-# The image is built on a hosted ADO agent and pushed to the gitea registry;
-# Coolify only pulls it. Nothing builds on the servers.
-#
-#   DEV  -> automatic: every push to `main`.
+#   DEV  -> automatic: every push to `main`. The image is built on a hosted ADO
+#           agent and pushed to the gitea registry; Coolify only pulls it. The
+#           compose Coolify runs is generated from docker-compose.yml on every
+#           deploy (deploy/coolify-compose.py).
 #   PROD -> manual: "Run pipeline" with deployEnvironment=prod (or both), and
 #           Deploy_Prod waits for the approval on the `lf-prod` Environment.
-#
-# The compose Coolify runs is generated from docker-compose.yml on every deploy
-# (deploy/coolify-compose.py): a new variable in the compose reaches the server
-# with the code, nobody copies it by hand.
+#           Prod is the Coolify Application COOLIFY_PROD_APP_UUID, which builds
+#           from source with its own compose and volumes (LF-100610): the
+#           pipeline backs up the DB, pins the commit and deploys it. No image
+#           is built here for prod. The old Service COOLIFY_PROD_SVC_UUID
+#           (image tag, no volumes) is not used: deploying it would start an
+#           empty second stack.
 #
 # Variable groups (Pipelines -> Library):
 #   LfDevSettings / LfProdSettings:
 #     GITEA_REGISTRY, GITEA_PUSH_USER, GITEA_PUSH_TOKEN (secret)
 #     COOLIFY_<DEV|PROD>_TOKEN (secret, synced by /opt/ci-credentials/sync_coolify_ci.py)
-#     COOLIFY_<DEV|PROD>_SVC_UUID   the Coolify service
+#     COOLIFY_DEV_SVC_UUID           the DEV Coolify service
+#     COOLIFY_PROD_APP_UUID          the prod Coolify Application (lfimovida.pt)
 #     APP_HOST                       e.g. lf.outsmartis.dev
 #     VITE_APP_NAME, VITE_SENTRY_DSN, VITE_SENTRY_ENVIRONMENT,
 #     VITE_SENTRY_TRACES_SAMPLE_RATE  build args, baked into the JS bundle
@@ -88,27 +91,18 @@ stages:
                     coolifyToken: $(COOLIFY_DEV_TOKEN)
                     settleSeconds: 60
 
-  - stage: Build_Prod
-    displayName: 'Build + push image (prod)'
-    dependsOn: []
-    condition: and(eq(variables['Build.Reason'],'Manual'), in('${{ parameters.deployEnvironment }}','prod','both'))
-    variables: [ group: LfProdSettings ]
-    jobs:
-      - job: BuildPush_Prod
-        pool: { vmImage: 'ubuntu-latest' }
-        steps:
-          - template: deploy/build-steps.yml
-            parameters: { tagPrefix: prod }
-
   # Before the Coolify call, Deploy_Prod dumps the prod DB on the LF box
   # (HZ-100038); if the dump fails, nothing is deployed.
   - stage: Deploy_Prod
     displayName: 'Deploy (prod) — approval gate'
-    dependsOn: Build_Prod
-    condition: succeeded('Build_Prod')
+    dependsOn: []
+    condition: and(eq(variables['Build.Reason'],'Manual'), in('${{ parameters.deployEnvironment }}','prod','both'))
     variables:
       - group: LfProdSettings
       - group: TailscaleCI
+      # coolify-central (CX23); coolify.outsmart.is still resolves to the dead cockpit IP.
+      - name: coolifyUrl
+        value: 'http://100.64.0.39:8000'
     jobs:
       - deployment: DeployProd
         environment: lf-prod
@@ -122,7 +116,7 @@ stages:
                 - template: deploy/deploy-steps.yml
                   parameters:
                     tagPrefix: prod
-                    svcUuid: $(COOLIFY_PROD_SVC_UUID)
+                    appUuid: $(COOLIFY_PROD_APP_UUID)
                     coolifyToken: $(COOLIFY_PROD_TOKEN)
-                    settleSeconds: 90
+                    settleSeconds: 60
                     predeployBackup: true
