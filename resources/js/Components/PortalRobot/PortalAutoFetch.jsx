@@ -60,6 +60,14 @@ function OfferCard({ offer, consent, disabled, onStart, starting }) {
     const [agreed, setAgreed] = useState(false);
     const toggle = (doc) => setSelected((s) => (s.includes(doc) ? s.filter((x) => x !== doc) : [...s, doc]));
     const id = `portal-${offer.holder_id}-${offer.portal}`;
+    // Only what this card shows now: a document filed by an earlier session is no
+    // longer offered, and sending it would make the platform refuse the whole try.
+    const chosen = selected.filter((doc) => offer.docs.some((d) => d.doc === doc));
+    // Consent is given per attempt: it never carries over to the next session.
+    const begin = () => {
+        setAgreed(false);
+        onStart(offer, chosen);
+    };
 
     return (
         <div className="border border-neutral-200 rounded-lg p-4">
@@ -91,8 +99,8 @@ function OfferCard({ offer, consent, disabled, onStart, starting }) {
                 variant="primary"
                 size="sm"
                 className="mt-3"
-                disabled={disabled || starting || !agreed || !consent?.version || selected.length === 0}
-                onClick={() => onStart(offer, selected)}
+                disabled={disabled || starting || !agreed || !consent?.version || chosen.length === 0}
+                onClick={begin}
             >
                 {starting ? "A abrir o portal…" : "Obter automaticamente"}
             </Button>
@@ -411,7 +419,8 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
                 <div className="grid gap-3 mt-4 sm:grid-cols-2">
                     {offers.map((o) => (
                         <OfferCard
-                            key={`${o.holder_id}:${o.portal}`}
+                            // a different list of documents (after a session) starts the card afresh
+                            key={`${o.holder_id}:${o.portal}:${o.docs.map((d) => d.doc).join(",")}`}
                             offer={o}
                             consent={portalRobot.consent}
                             disabled={disabled || sessions.some((s) => s.active)}
