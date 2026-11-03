@@ -62,7 +62,7 @@
                 <tr>
                     <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
                         @if(!empty($data['proposal_number']) || !empty($data['proposal_id']))<strong>Processo:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}<br>@endif
-                        @if(!empty($data['obtained_at_formatted']))<strong>Obtidos em:</strong> {{ $data['obtained_at_formatted'] }}<br>@endif
+                        @if(!empty($data['obtained_at_formatted']))<strong>{{ $noneObtained ? 'Tentativa em:' : 'Obtidos em:' }}</strong> {{ $data['obtained_at_formatted'] }}<br>@endif
                         @if(count($obtained))<strong>Obtidos:</strong> {{ implode(', ', $obtained) }}<br>@endif
                         @if(count($failed))<strong>Não obtidos:</strong> {{ implode('; ', $failed) }}<br>@endif
                         @if(count($missing))<strong>Ainda em falta:</strong> {{ implode(', ', $missing) }}@endif

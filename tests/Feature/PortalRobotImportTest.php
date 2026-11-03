@@ -249,6 +249,8 @@ class PortalRobotImportTest extends TestCase
             $html = (string) $n->toMail($this->creditManager)->render();
             $this->assertStringContainsString('Não foi possível obter', $html);
             $this->assertStringContainsString('2 documentos não obtidos', $html);
+            $this->assertStringContainsString('Tentativa em:', $html);
+            $this->assertStringNotContainsString('Obtidos em:', $html);
             $this->assertStringContainsString('a sessão no portal terminou', $html);
             $this->assertStringNotContainsString('Obtidos automaticamente', $html);
             $this->assertStringNotContainsString('0 documentos', $html);
