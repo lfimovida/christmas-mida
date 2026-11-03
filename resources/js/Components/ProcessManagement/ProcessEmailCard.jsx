@@ -358,7 +358,7 @@ export function DaySummary({ day, summary, aiEnabled, aiNotice, proposalId, onDo
     const DayAction = failed ? PrimaryButton : SecondaryButton;
     const coverageLine = !coverage || !(Number(coverage.total) > 0) ? null
         : legacy ? `Resumo antigo: só foram analisados até ${coverage.selected} dos ${coverage.total} emails do dia (o limite de então). Resume de novo para os incluir todos.`
-        : notRead === 0 && overLimit === 0 ? `${coverage.total} emails analisados.`
+        : notRead === 0 && overLimit === 0 ? `${coverage.total} ${Number(coverage.total) === 1 ? "email analisado" : "emails analisados"}.`
         : `${coverage.selected} de ${coverage.total} emails analisados — ${[
             notRead > 0 ? `${notRead === 1 ? "1 email não foi analisado" : `${notRead} emails não foram analisados`} porque o serviço de IA falhou nessa parte do resumo` : null,
             overLimit > 0 ? `${overLimit === 1 ? "1 email ficou de fora" : `${overLimit} emails ficaram de fora`} pelo limite de ${EMAIL_SUMMARY_LIMITS.perDay} emails por resumo diário` : null,

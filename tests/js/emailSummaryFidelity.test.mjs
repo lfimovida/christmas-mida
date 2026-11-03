@@ -140,3 +140,12 @@ test('#787 review MED-1/MED-3: over the daily cap and legacy summaries say what 
     const fresh = render(React.createElement(DaySummary, { day: '2026-10-01', aiEnabled: true, proposalId: 7, onDone() {}, summary: null }));
     assert.match(text(fresh), /até 200 emails por dia; o texto de cada email é cortado a 2000 caracteres/);
 });
+
+test('LF-100609: the day count agrees with the number of emails («1 email analisado.» / «2 emails analisados.»)', async () => {
+    const { DaySummary } = await loadModule('Components/ProcessManagement/ProcessEmailCard.jsx', { aliases: { axios: axiosStub } });
+    const day = (total) => render(React.createElement(DaySummary, { day: '2026-07-15', aiEnabled: true, proposalId: 7, onDone() {},
+        summary: { status: 'completed', text: 'Resumo.', stale: false, coverage: { total, selected: total, failed: 0, over_limit: 0, partial: false, batches: 1 }, missing: [] } }));
+    assert.match(text(day(1)), /1 email analisado\./);
+    assert.doesNotMatch(text(day(1)), /1 emails analisados/);
+    assert.match(text(day(2)), /2 emails analisados\./);
+});
