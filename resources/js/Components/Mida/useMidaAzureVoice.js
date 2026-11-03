@@ -36,7 +36,7 @@ const escapeXml = (s) =>
  *   multilingual voices speak European Portuguese as a secondary locale and need to be told,
  *   while the native pt-PT voices reject the tag.
  * - `<mstts:express-as>` carries an emotion style when the chosen voice supports one (the
- *   MAI-Voice-2 family does; the plain pt-PT voices do not), which is what stops her sounding flat.
+ *   some newer voice families do; the plain pt-PT voices do not), which is what stops her sounding flat.
  */
 export function buildSsml(text, voice, style = null, rate = "0%", pitch = "0%") {
     // Rate and pitch are the only expressive controls the pt-PT voices accept; the catalogue in

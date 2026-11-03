@@ -214,7 +214,7 @@ return [
             'region' => env('MIDA_SPEECH_REGION') ?: 'swedencentral',
             'voice' => env('MIDA_SPEECH_VOICE') ?: 'pt-PT-RaquelNeural',
             // Optional emotion style (mstts:express-as). Only some voices support one — the
-            // MAI-Voice-2 family does, the plain pt-PT neural voices do not, and sending a style
+            // newer voice families do, the plain pt-PT neural voices do not, and sending a style
             // a voice does not know makes Azure fall back to neutral rather than fail.
             'style' => env('MIDA_SPEECH_STYLE') ?: null,
 
@@ -227,8 +227,9 @@ return [
             //  - en-US-Ava:DragonHDLatestNeural speaks pt-PT as a secondary locale and sounds
             //    natural and Portuguese; the browser wraps the text in <lang xml:lang="pt-PT">
             //    for any voice whose own locale is not pt-PT (useMidaAzureVoice.buildSsml).
-            //  - pt-PT-Harper:MAI-Voice-2.1-Flash (new-generation native voice, preview) sounds
-            //    good. Its HD sibling, pt-PT-Harper:MAI-Voice-2.1, comes out Brazilian: left out.
+            //  - pt-PT-Harper (MAI-Voice-2.1-Flash) was offered until LF-100580: Azure retires the
+            //    MAI-voice models on 31/12/2026, so it was removed. A setting that still names
+            //    «harper_flash» falls back to the first entry like any unknown option.
             //  - de-DE-Seraphina:DragonHDLatestNeural does not sound native: left out.
             //  - Rui and Grant are male: left out.
             // The new voices are Azure "Preview" (no SLA, may change); the older Fernanda and
@@ -239,13 +240,6 @@ return [
                 'ava' => [
                     'label' => 'Ava — multilingue HD, português europeu (recomendada)',
                     'voice' => 'en-US-Ava:DragonHDLatestNeural',
-                    'rate' => '0%',
-                    'pitch' => '0%',
-                    'styles' => [],
-                ],
-                'harper_flash' => [
-                    'label' => 'Harper — nova geração, nativa pt-PT (pré-visualização)',
-                    'voice' => 'pt-PT-Harper:MAI-Voice-2.1-Flash',
                     'rate' => '0%',
                     'pitch' => '0%',
                     'styles' => [],
