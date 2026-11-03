@@ -56,7 +56,11 @@ steps:
         # the deploy. The key only runs the forced command predeploy-backup on
         # the target box (no shell); the commit goes in the dump's name.
         # The backup is switched on by the template condition on `env:` below.
-        [[ -n "${PREDEPLOY_KNOWN_HOSTS:-}" ]] || { echo "##[error]PREDEPLOY_KNOWN_HOSTS is empty: refusing to trust an unpinned backup host"; exit 1; }
+        # A variable missing from the group arrives as the literal "$(NAME)".
+        for v in PREDEPLOY_KNOWN_HOSTS PREDEPLOY_SSH_KEY_B64 PREDEPLOY_HOST; do
+          val="${!v:-}"
+          [[ -n "$val" && "$val" != '$('* ]] || { echo "##[error]$v is not set: refusing to deploy without the pre-deploy backup"; exit 1; }
+        done
         # ProxyCommand needs the OpenBSD netcat (-X 5 = SOCKS5).
         if ! { command -v nc >/dev/null && nc -h 2>&1 | grep -q -- '-X'; }; then
           sudo apt-get install -y netcat-openbsd >/dev/null
@@ -165,3 +169,4 @@ steps:
         PREDEPLOY_BACKUP: 'yes'
         PREDEPLOY_SSH_KEY_B64: $(PREDEPLOY_SSH_KEY_B64)
         PREDEPLOY_KNOWN_HOSTS: $(PREDEPLOY_KNOWN_HOSTS)
+        PREDEPLOY_HOST: $(PREDEPLOY_HOST)
