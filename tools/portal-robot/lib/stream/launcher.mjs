@@ -300,6 +300,13 @@ export function dockerRunArgs({ name, network, image, proxyUrl, memory, cpus, ma
     ];
 }
 
+/** The container's IPv4 address on `network` (empty until Docker has assigned it). */
+async function containerIp(docker, name, network) {
+    const { stdout } = await execFileP(docker, ['inspect', '-f', `{{with index .NetworkSettings.Networks "${network}"}}{{.IPAddress}}{{end}}`, name], { timeout: 10_000 });
+    const ip = String(stdout).trim();
+    return /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) ? ip : null;
+}
+
 /**
  * Production shape (documented, not exercised by the tests). The image must
  * contain a Chrome/Chromium at /usr/bin/chromium; the network must be
@@ -322,13 +329,18 @@ export class DockerLauncher {
             killed = true;
             await execFileP(docker, ['rm', '-fv', name], { timeout: 30_000 }).catch(() => {});
         };
-        // the stream service shares the network: reach the container by name
-        const base = `http://${name}:9222`;
+        // The stream service shares the network, but Chrome refuses DevTools
+        // requests whose Host is a name (only an IP or localhost is accepted:
+        // «Host header is specified and is not an IP address or localhost»),
+        // so the container is reached by its IP on that network.
         const deadline = Date.now() + 20_000;
         for (;;) {
             try {
-                const r = await fetch(`${base}/json/version`);
-                if (r.ok) return { cdp: (await r.json()).webSocketDebuggerUrl.replace(/ws:\/\/[^/]+/, `ws://${name}:9222`), container: name, kill };
+                const ip = await containerIp(docker, name, this.network);
+                if (ip) {
+                    const r = await fetch(`http://${ip}:9222/json/version`);
+                    if (r.ok) return { cdp: (await r.json()).webSocketDebuggerUrl.replace(/ws:\/\/[^/]+/, `ws://${ip}:9222`), container: name, kill };
+                }
             } catch {
                 /* not up yet */
             }

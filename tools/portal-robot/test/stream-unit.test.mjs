@@ -204,6 +204,33 @@ describe('MED-3: the session browser does not outlive the service', () => {
         assert.equal(args[args.indexOf('/usr/bin/chromium') - 1], '900');
     });
 
+    test('the docker launcher reaches Chrome by the container IP, never by its name (Chrome refuses a non-IP Host)', async () => {
+        // a fake `docker`: run/rm succeed, inspect prints the container's address on the network
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lf1560-fake-docker-'));
+        const bin = path.join(dir, 'docker');
+        fs.writeFileSync(bin, '#!/bin/sh\nif [ "$1" = "inspect" ]; then echo "172.18.0.5"; fi\nexit 0\n', { mode: 0o755 });
+        // Chrome's DevTools: 200 only for an IP or localhost Host, the 500 it really answers otherwise
+        const seen = [];
+        const realFetch = globalThis.fetch;
+        globalThis.fetch = async (url) => {
+            const host = new URL(url).hostname;
+            seen.push(host);
+            if (!/^(\d{1,3}(\.\d{1,3}){3}|localhost)$/.test(host)) return new Response('Host header is specified and is not an IP address or localhost.', { status: 500 });
+            return new Response(JSON.stringify({ webSocketDebuggerUrl: 'ws://127.0.0.1:9222/devtools/browser/abc' }), { status: 200 });
+        };
+        try {
+            const { DockerLauncher } = await import('../lib/stream/launcher.mjs');
+            const launcher = new DockerLauncher({ image: 'img', network: 'lf1560-net', proxyUrl: 'http://proxy:3128', docker: bin });
+            const h = await launcher.launch('sid-1234567890abcdef');
+            assert.equal(h.cdp, 'ws://172.18.0.5:9222/devtools/browser/abc');
+            assert.ok(seen.length > 0 && seen.every((s) => s === '172.18.0.5'), `DevTools reached as ${seen.join(', ')}`);
+            await h.kill();
+        } finally {
+            globalThis.fetch = realFetch;
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     test('R2-1: the container reaper keeps another instance\'s live sessions (rolling deploy)', async () => {
         const args = dockerRunArgs({ name: 'n', network: 'net', image: 'img', proxyUrl: 'http://p:1', memory: '1g', cpus: '1', maxSeconds: 900, instance: 'svc-new' });
         assert.ok(args.includes(`${INSTANCE_LABEL}=svc-new`));
