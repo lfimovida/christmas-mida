@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Mail\ProcessDocumentsToBanksMail;
 use App\Models\AccountHolder;
+use App\Models\BankContact;
 use App\Models\BusinessSector;
 use App\Models\FundingProposal;
 use App\Models\Proposal;
@@ -322,4 +323,128 @@ class BankProcessCcTest extends TestCase
         Mail::assertSent(ProcessDocumentsToBanksMail::class, fn ($mail) => $mail->hasTo('gestor@bpi-teste.pt')
             && $mail->hasCc('GC@lf-teste.pt'));
     }
+
+    // -- A bank renamed between scheduling and sending (LF-1100) ------------
+
+    private function renameInRegistry(BankContact $bank, string $newName): void
+    {
+        $this->actingAs($this->creditManager)
+            ->patch(route('bancos-mutuantes.update', $bank), ['bank_name' => $newName, 'email' => $bank->email])
+            ->assertRedirect(route('bancos-mutuantes.index'));
+    }
+
+    public function test_a_scheduled_send_keeps_the_cc_when_the_bank_is_renamed_before_it_fires(): void
+    {
+        $proposal = $this->makeProcess();
+        $bank = BankContact::updateOrCreate(['bank_name' => 'BPI'], ['email' => 'gestor@bpi-teste.pt']);
+        $this->setCc($proposal, 'BPI', 'colega@bpi-teste.pt');
+
+        // Scheduled through the real route, as the GC does.
+        $this->actingAs($this->creditManager)
+            ->post(route('process.schedule-bank-send', ['id' => $proposal->id]), [
+                'note'         => 'Documentos',
+                'recipients'   => $this->recipients(),
+                'scheduled_at' => now()->addHour()->toDateTimeString(),
+            ])->assertSessionHasNoErrors();
+
+        $this->renameInRegistry($bank, 'Banco BPI');
+
+        Carbon::setTestNow(now()->addHours(2));
+        Mail::fake();
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, fn ($mail) => $mail->hasTo('gestor@bpi-teste.pt')
+            && $mail->hasCc('colega@bpi-teste.pt'));
+        $this->assertSame(['colega@bpi-teste.pt'], $this->lastBankLogContext($proposal)['cc']);
+
+        // O histórico tem de guardar a identificação fixa do banco.
+        $log = ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')
+            ->latest('id')
+            ->firstOrFail();
+
+        $this->assertNotNull($log->bank_contact_id);
+        $this->assertSame((int) $bank->id, (int) $log->bank_contact_id);
+
+        // Preparar o processo para receber um lembrete no próximo dia útil.
+        $proposal->forceFill([
+            'stage' => 'Simulação banco',
+            'banks_auto_reminders_enabled' => true,
+            'banks_daily_reminder_time' => '09:00',
+            'banks_first_sent_at' => $log->sent_at,
+            'banks_daily_reminder_last_sent_on' => null,
+            'banks_reminder_interval_business_days' => 1,
+        ])->save();
+
+        Carbon::setTestNow(now()->addWeekday()->setTime(10, 0));
+
+        // Limpar os emails simulados para verificar apenas o lembrete.
+        Mail::fake();
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertSent(
+            ProcessDocumentsToBanksMail::class,
+            fn ($mail) => $mail->isReminder
+                && $mail->hasTo('gestor@bpi-teste.pt')
+                && $mail->hasCc('colega@bpi-teste.pt')
+        );
+
+        $this->assertSame(
+            ['colega@bpi-teste.pt'],
+            $this->lastBankLogContext($proposal)['cc']
+        );
+    }
+
+    public function test_a_send_scheduled_before_this_fix_is_backfilled_with_the_bank_id(): void
+    {
+        $proposal = $this->makeProcess();
+        $bank = BankContact::updateOrCreate(['bank_name' => 'BPI'], ['email' => 'gestor@bpi-teste.pt']);
+        $send = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Antigo',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->addHour(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+        $this->assertArrayNotHasKey('bank_contact_id', $send->fresh()->recipients[0]);
+
+        (require base_path('database/migrations/2026_11_02_100000_backfill_bank_contact_id_in_pending_scheduled_bank_sends.php'))->up();
+
+        $this->assertSame($bank->id, $send->fresh()->recipients[0]['bank_contact_id']);
+    }
+
+    public function test_the_cc_lookup_by_bank_id_survives_a_rename_the_reminder_path(): void
+    {
+        $proposal = $this->makeProcess();
+        $bank = BankContact::updateOrCreate(['bank_name' => 'BPI'], ['email' => 'gestor@bpi-teste.pt']);
+        $this->setCc($proposal, 'BPI', 'colega@bpi-teste.pt');
+        $this->renameInRegistry($bank, 'Banco BPI');
+
+        $this->assertSame(
+            ['colega@bpi-teste.pt'],
+            BankProcessCc::for($proposal->id, ['BPI'], 'gestor@bpi-teste.pt', $bank->id)
+        );
+        // Without the id the old name finds nothing: this is what the id fixes.
+        $this->assertSame([], BankProcessCc::for($proposal->id, ['BPI'], 'gestor@bpi-teste.pt'));
+    }
+
+    public function test_a_known_bank_id_does_not_copy_another_bank_reusing_its_old_name(): void
+    {
+        $proposal = $this->makeProcess();
+        $bank = BankContact::updateOrCreate(['bank_name' => 'BPI'], ['email' => 'gestor@bpi-teste.pt']);
+        $this->setCc($proposal, 'BPI', 'colega@bpi-teste.pt');
+        $this->renameInRegistry($bank, 'Banco BPI');
+        $this->setCc($proposal, 'Banco BPI', '')->assertSessionHasNoErrors();
+
+        BankContact::create(['bank_name' => 'BPI', 'email' => 'outro@banco-teste.pt']);
+        $this->setCc($proposal, 'BPI', 'colega@outro-banco-teste.pt')->assertSessionHasNoErrors();
+
+        $this->assertSame(
+            [],
+            BankProcessCc::for($proposal->id, ['BPI'], 'gestor@bpi-teste.pt', $bank->id)
+        );
+    }
+
 }

@@ -438,3 +438,18 @@ Schedule::command('mida:reconcile-erasures --limit=100')
     ->everyFiveMinutes()
     ->onOneServer()
     ->withoutOverlapping(10);
+
+// LF-100457 — automatic answers to «Dúvida» tickets run on the `mida_tickets`
+// database queue (AnalyzeSupportTicket), which had no worker: with the flag on,
+// every ticket stayed «A MIDA está a analisar o pedido…» with no answer and no
+// escalation. Each minute this drains the queue and exits (--stop-when-empty;
+// --max-time stops picking new jobs after 50 s). A job may run up to 240 s (its
+// own $timeout), hence the background run and the 10-min overlap lock. Off with
+// MIDA_TICKET_SCHEDULED_WORKER=false when a dedicated worker runs instead.
+Schedule::command('queue:work mida_tickets --queue=mida-tickets --stop-when-empty --max-time=50 --sleep=1 --tries=3')
+    ->everyMinute()
+    ->when(fn () => (bool) config('mida_ticket_support.enabled') && (bool) config('mida_ticket_support.scheduled_worker'))
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA ticket queue worker failed; queued tickets wait for the next run.'));

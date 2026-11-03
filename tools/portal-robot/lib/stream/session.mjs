@@ -1,0 +1,351 @@
+// LF-1560 (fatia 2) — one streamed login session, from browser launch to
+// destruction.
+//
+//   starting → waiting   browser up, portal login page open, nobody attached
+//   waiting  → login     the client's page attached (ticket checked by the server):
+//                        CDP screencast frames go out, input events come in
+//   login    → collecting the portal left its login page (or the client said
+//                        «Já entrei»): input is CLOSED and the screencast
+//                        stopped before the robot touches anything
+//   collecting → done    the robot (lib/robot.mjs) fetched what it could; the
+//                        manifest + PDFs go to Laravel; the browser is destroyed
+//   any → failed         a timeout, the client leaving, a crash, a cancel
+//
+// What this file never does: read, log or keep the content of an input
+// message (see input.mjs); write a screencast frame anywhere but the client's
+// socket; type or click anything itself on a login page; log in again.
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { isAtLoginUrl, isSsLoginUrl } from '../hosts.mjs';
+import { runRobot } from '../robot.mjs';
+import { safeErrorNote } from '../safe.mjs';
+import { VIEWPORT, parseMessage, toCdp } from './input.mjs';
+
+export const DEFAULT_SESSION_TIMEOUTS = Object.freeze({
+    attach: 120_000, // the client's page must connect within this after creation
+    login: 600_000, // the whole login phase (card: ~10 min)
+    idle: 240_000, // no input at all during the login phase
+    reconnect: 45_000, // socket gone during the login phase
+    collect: 300_000, // the robot's whole run
+    authStable: 1_500, // the portal must stay off its login page this long
+    poll: 400,
+});
+
+export function loginStartUrl(portal, hosts) {
+    return portal === 'ss'
+        ? `${hosts.ss}/ptss/pssd/home`
+        : `${hosts.acesso}/v2/loginForm?partID=PFAP&path=/geral/dashboard`;
+}
+
+/** The page is on the portal's authenticated area (never a login page or the public logout page). */
+export function looksAuthenticated(url, portal, hosts) {
+    let u;
+    try {
+        u = new URL(url);
+    } catch {
+        return false;
+    }
+    if (portal === 'ss') {
+        if (isSsLoginUrl(url, hosts)) return false;
+        return u.origin === hosts.ss && u.pathname.startsWith('/ptss/') && !/caslogout/i.test(u.pathname);
+    }
+    if (isAtLoginUrl(url, hosts)) return false;
+    const atOrigins = [hosts.irs, hosts.www, hosts.sitfiscal, hosts.imoveis];
+    return atOrigins.includes(u.origin) && u.pathname !== '/at/html/index.html';
+}
+
+const isLoginUrl = (url, portal, hosts) => (portal === 'ss' ? isSsLoginUrl(url, hosts) : isAtLoginUrl(url, hosts));
+
+export class StreamSession {
+    /**
+     * @param {object} o
+     * @param {string} o.sid
+     * @param {'at'|'ss'} o.portal
+     * @param {string[]} o.docs
+     * @param {boolean} o.allowIssue
+     * @param {object} o.hosts       resolveHosts() map
+     * @param {{launch(sid): Promise<{cdp:string, kill():Promise<void>}>}} o.launcher
+     * @param {(kind:string, payload:object) => Promise<void>} o.notify  signed callbacks to Laravel
+     * @param {Function} o.log       makeLogger() logger
+     * @param {object} [o.timeouts]
+     * @param {object} [o.robotTimeouts]
+     * @param {(s: StreamSession) => void} [o.onEnd]
+     */
+    constructor(o) {
+        Object.assign(this, {
+            sid: o.sid,
+            portal: o.portal,
+            docs: o.docs,
+            allowIssue: !!o.allowIssue,
+            hosts: o.hosts,
+            launcher: o.launcher,
+            notify: o.notify,
+            log: o.log,
+            onEnd: o.onEnd || (() => {}),
+            robotTimeouts: o.robotTimeouts,
+            year: o.year || null,
+            // MED-2: HMAC of the holder's NIF (from the platform) and its key; the portal NIF is compared in identity.mjs
+            expectNifHmac: o.expectNifHmac,
+            identityKey: o.identityKey,
+        });
+        this.timeouts = { ...DEFAULT_SESSION_TIMEOUTS, ...(o.timeouts || {}) };
+        this.state = 'starting';
+        this.ws = null;
+        this.timers = new Set();
+        this.inputCount = 0;
+        this.sawLogin = false;
+        this.offLoginSince = null;
+        this.ended = null;
+        this.tab = null; // MED-1: the tab that attached first; only it may come back
+    }
+
+    later(ms, fn) {
+        const t = setTimeout(() => {
+            this.timers.delete(t);
+            fn();
+        }, ms);
+        t.unref?.();
+        this.timers.add(t);
+        return t;
+    }
+
+    clear(t) {
+        if (!t) return;
+        clearTimeout(t);
+        this.timers.delete(t);
+    }
+
+    async start() {
+        const { chromium } = await import('playwright-core');
+        this.browserHandle = await this.launcher.launch(this.sid);
+        this.browser = await chromium.connectOverCDP(this.browserHandle.cdp, { timeout: 20_000 });
+        this.context = this.browser.contexts()[0];
+        this.page = this.context.pages()[0] || (await this.context.newPage());
+        this.cdp = await this.context.newCDPSession(this.page);
+        await this.cdp.send('Emulation.setDeviceMetricsOverride', { width: VIEWPORT.width, height: VIEWPORT.height, deviceScaleFactor: 1, mobile: false });
+        // the login phase shows ONE tab: anything else the portal opens is closed
+        this.context.on('page', (p) => {
+            if (this.state === 'waiting' || this.state === 'login') {
+                this.log('popup_closed', { sid: this.sid, phase: this.state });
+                p.close().catch(() => {});
+            }
+        });
+        this.cdp.on('Page.screencastFrame', (f) => this.onFrame(f));
+        await this.page.goto(loginStartUrl(this.portal, this.hosts), { waitUntil: 'load', timeout: 30_000 }).catch((e) => {
+            this.log('login_page_slow', { sid: this.sid, reason: safeErrorNote(e) });
+        });
+        this.state = 'waiting';
+        this.log('session_ready', { sid: this.sid, step: this.portal });
+        this.attachTimer = this.later(this.timeouts.attach, () => this.fail('client_never_connected'));
+        this.loginTimer = this.later(this.timeouts.login, () => this.fail('login_timeout'));
+        this.watchTimer = setInterval(() => this.watchLogin(), this.timeouts.poll);
+        this.watchTimer.unref?.();
+    }
+
+    /**
+     * The server checked the ticket. MED-1 (review of #805): ONE socket per
+     * session — a second one is refused while the first is open (it never
+     * replaces it), and once a tab has attached only tickets minted for that
+     * same tab (its per-tab secret, which only the tab that started the
+     * session holds) can come back after a disconnect.
+     */
+    attach(ws, tab) {
+        if (this.state !== 'waiting' && this.state !== 'login') {
+            ws.close(4410, 'session_over');
+            return false;
+        }
+        if (this.ws && this.ws.readyState <= 1) {
+            this.log('attach_refused', { sid: this.sid, reason: 'in_use' });
+            ws.close(4409, 'in_use');
+            return false;
+        }
+        if (typeof tab !== 'string' || !/^[a-f0-9]{16,64}$/.test(tab) || (this.tab !== null && tab !== this.tab)) {
+            this.log('attach_refused', { sid: this.sid, reason: 'other_tab' });
+            ws.close(4403, 'other_tab');
+            return false;
+        }
+        this.tab = tab;
+        this.ws = ws;
+        this.clear(this.attachTimer);
+        this.clear(this.reconnectTimer);
+        const first = this.state === 'waiting';
+        this.state = 'login';
+        this.send({ type: 'viewport', width: VIEWPORT.width, height: VIEWPORT.height });
+        this.send({ type: 'phase', phase: 'login', portal: this.portal });
+        ws.on('message', (data, isBinary) => this.onMessage(data, isBinary));
+        ws.on('close', () => this.onSocketClose(ws));
+        ws.on('error', () => {});
+        this.touch();
+        this.cdp
+            .send('Page.startScreencast', { format: 'jpeg', quality: 60, maxWidth: VIEWPORT.width, maxHeight: VIEWPORT.height, everyNthFrame: 1 })
+            .catch(() => {});
+        if (first) this.notify('streaming', {}).catch(() => {});
+        this.log('client_attached', { sid: this.sid });
+        return true;
+    }
+
+    send(obj) {
+        if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj));
+    }
+
+    onFrame({ data, sessionId }) {
+        // forwarded and dropped: a frame is never written anywhere
+        if (this.state === 'login' && this.ws && this.ws.readyState === 1 && this.ws.bufferedAmount < 4 * 1024 * 1024) {
+            this.ws.send(Buffer.from(data, 'base64'), { binary: true });
+        }
+        this.cdp.send('Page.screencastFrameAck', { sessionId }).catch(() => {});
+    }
+
+    touch() {
+        this.clear(this.idleTimer);
+        this.idleTimer = this.later(this.timeouts.idle, () => this.fail('idle_timeout'));
+    }
+
+    onMessage(data, isBinary) {
+        if (isBinary || this.state !== 'login') return; // input is closed outside the login phase
+        const msg = parseMessage(data);
+        if (!msg) return;
+        if (msg.t === 'done') {
+            // LOW-6: only once the portal really left its login page
+            let url = '';
+            try {
+                url = this.page.url();
+            } catch {
+                /* closed */
+            }
+            if (!this.sawLogin || isLoginUrl(url, this.portal, this.hosts) || !looksAuthenticated(url, this.portal, this.hosts)) {
+                this.log('client_says_logged_in_refused', { sid: this.sid });
+                this.send({ type: 'notice', reason: 'still_on_login' });
+                return;
+            }
+            this.log('client_says_logged_in', { sid: this.sid });
+            this.beginCollect('client');
+            return;
+        }
+        if (msg.t === 'cancel') {
+            this.fail('cancelled_by_client');
+            return;
+        }
+        const cmds = toCdp(msg);
+        if (!cmds) return;
+        this.inputCount += 1; // a count, never the content
+        this.touch();
+        for (const [method, params] of cmds) this.cdp.send(method, params).catch(() => {});
+    }
+
+    onSocketClose(ws) {
+        if (ws !== this.ws) return;
+        this.ws = null;
+        if (this.state === 'login') {
+            this.cdp.send('Page.stopScreencast').catch(() => {});
+            this.reconnectTimer = this.later(this.timeouts.reconnect, () => this.fail('client_left'));
+        }
+    }
+
+    watchLogin() {
+        if (this.state !== 'waiting' && this.state !== 'login') return;
+        let url;
+        try {
+            url = this.page.url();
+        } catch {
+            return;
+        }
+        if (isLoginUrl(url, this.portal, this.hosts)) {
+            this.sawLogin = true;
+            this.offLoginSince = null;
+            return;
+        }
+        // only a session that went THROUGH the login page counts as logged in
+        if (this.state !== 'login' || !this.sawLogin || !looksAuthenticated(url, this.portal, this.hosts)) {
+            this.offLoginSince = null;
+            return;
+        }
+        if (this.offLoginSince === null) {
+            this.offLoginSince = Date.now();
+            return;
+        }
+        if (Date.now() - this.offLoginSince >= this.timeouts.authStable) this.beginCollect('detected');
+    }
+
+    async beginCollect(how) {
+        if (this.state !== 'login') return;
+        this.state = 'collecting';
+        // input closed and screen dark BEFORE the robot moves
+        for (const t of [this.idleTimer, this.loginTimer, this.reconnectTimer]) this.clear(t);
+        clearInterval(this.watchTimer);
+        await this.cdp.send('Page.stopScreencast').catch(() => {});
+        this.send({ type: 'phase', phase: 'collecting' });
+        this.log('authenticated', { sid: this.sid, reason: how, count: this.inputCount });
+        this.notify('authenticated', { how }).catch(() => {});
+        this.collectTimer = this.later(this.timeouts.collect, () => this.fail('collect_timeout'));
+
+        let outDir;
+        try {
+            outDir = await fs.mkdtemp(path.join(os.tmpdir(), `lf1560-out-${process.pid}-`));
+            await fs.chmod(outDir, 0o700);
+            this.outDir = outDir;
+            const { manifest, browser } = await runRobot({
+                cdp: this.browserHandle.cdp,
+                docs: this.docs,
+                outDir,
+                allowIssue: this.allowIssue,
+                hosts: this.hosts,
+                timeouts: this.robotTimeouts,
+                year: this.year,
+                log: this.log,
+                expectNifHmac: this.expectNifHmac,
+                identityKey: this.identityKey,
+            });
+            await browser.close().catch(() => {});
+            if (this.state !== 'collecting') return; // timed out meanwhile
+            // LOW-4: the robot is done; a late collect timer must never discard this result
+            this.clear(this.collectTimer);
+            this.state = 'delivering';
+            const files = {};
+            for (const r of manifest.results) {
+                if (r.status === 'ok' && r.file) files[r.file] = (await fs.readFile(path.join(outDir, r.file))).toString('base64');
+            }
+            const summary = manifest.results.map((r) => ({ doc: r.doc, part: r.part ?? null, status: r.status }));
+            await this.notify('result', { manifest, files });
+            this.send({ type: 'phase', phase: 'done', results: summary });
+            await this.end('done', null);
+        } catch (e) {
+            if (this.state === 'collecting' || this.state === 'delivering') await this.fail(this.state === 'delivering' ? 'result_not_delivered' : 'robot_error', safeErrorNote(e));
+        }
+    }
+
+    async fail(reason, detail = null) {
+        if (this.ended) return this.ended;
+        const phase = this.state;
+        this.log('session_failed', { sid: this.sid, reason, phase, step: detail || undefined });
+        this.send({ type: 'phase', phase: 'ended', reason });
+        await this.notify('failed', { reason, phase }).catch(() => {});
+        return this.end('failed', reason);
+    }
+
+    /** Destroys everything; idempotent. */
+    end(state, reason) {
+        if (this.ended) return this.ended;
+        this.ended = (async () => {
+            const was = this.state;
+            this.state = state;
+            for (const t of [...this.timers]) this.clear(t);
+            clearInterval(this.watchTimer);
+            if (this.ws) {
+                try {
+                    this.ws.close(1000, state);
+                } catch {
+                    /* closed */
+                }
+            }
+            this.ws = null;
+            await this.browser?.close().catch(() => {});
+            await this.browserHandle?.kill().catch(() => {});
+            if (this.outDir) await fs.rm(this.outDir, { recursive: true, force: true }).catch(() => {});
+            this.log('session_destroyed', { sid: this.sid, phase: was, reason: reason || state, count: this.inputCount });
+            this.onEnd(this);
+        })();
+        return this.ended;
+    }
+}

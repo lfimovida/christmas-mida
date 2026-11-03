@@ -1,8 +1,9 @@
 @extends('emails.layouts.gold-email')
 
 {{-- LF-1560 — aviso à equipa: o robô dos portais (AT / Segurança Social)
-     arquivou documentos nos documentos de um titular. Ficam como os que o
-     cliente carrega: por submeter até ele carregar em «Submeter documentos». --}}
+     arquivou documentos nos documentos de um titular. Pelo artisan (fatia 1)
+     ficam por submeter, como os que o cliente carrega; pedidos pelo cliente na
+     página (fatia 2) entram já submetidos. Um documento por linha. --}}
 
 @php
     $obtained = (!empty($data['obtained_documents']) && is_array($data['obtained_documents'])) ? $data['obtained_documents'] : [];
@@ -44,6 +45,10 @@
                                 O robô dos portais não conseguiu obter documentos para
                                 @if(!empty($data['client_name']))<strong>{{ $data['client_name'] }}</strong>@else o titular @endif.
                                 Nada foi arquivado. Abaixo está o motivo de cada documento.
+                            @elseif(!empty($data['auto_submitted']))
+                                Documentos obtidos automaticamente do portal para
+                                @if(!empty($data['client_name']))<strong>{{ $data['client_name'] }}</strong>@else o titular @endif.
+                                O cliente pediu-os na página do pedido de documentos e entrou ele próprio no portal. Já estão submetidos nos documentos do titular, com a origem «obtido automaticamente do portal»: pode revê-los no processo.
                             @else
                                 Documentos obtidos automaticamente do portal para
                                 @if(!empty($data['client_name']))<strong>{{ $data['client_name'] }}</strong>@else o titular @endif.
@@ -63,8 +68,8 @@
                     <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
                         @if(!empty($data['proposal_number']) || !empty($data['proposal_id']))<strong>Processo:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}<br>@endif
                         @if(!empty($data['obtained_at_formatted']))<strong>{{ $noneObtained ? 'Tentativa em:' : 'Obtidos em:' }}</strong> {{ $data['obtained_at_formatted'] }}<br>@endif
-                        @if(count($obtained))<strong>Obtidos:</strong> {{ implode(', ', $obtained) }}<br>@endif
-                        @if(count($failed))<strong>Não obtidos:</strong> {{ implode('; ', $failed) }}<br>@endif
+                        @foreach($obtained as $line)✅ {{ $line }} — obtido<br>@endforeach
+                        @foreach($failed as $line)⚠️ {{ $line }}<br>@endforeach
                         @if(count($missing))<strong>Ainda em falta:</strong> {{ implode(', ', $missing) }}@endif
                     </td>
                 </tr>
