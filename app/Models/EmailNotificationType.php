@@ -53,6 +53,7 @@ class EmailNotificationType extends Model
         'funding_documents_rejected',
         'funding_document_removed_client',
         'funding_documents_approved',
+        'funding_portal_documents_client', // LF-1560 (fatia 2)
         'funding_cancelled_client',
         'funding_approved_client',
         'funding_deeded_client',

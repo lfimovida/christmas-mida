@@ -1,0 +1,20 @@
+{
+  "name": "portal-robot",
+  "private": true,
+  "version": "0.1.0",
+  "description": "LF-1560: post-login robot. Attaches over CDP to a Chrome where a human already logged in to the AT / SS Direta portals and downloads the credit documents. Never touches credentials.",
+  "type": "module",
+  "bin": {
+    "portal-robot": "run.mjs"
+  },
+  "scripts": {
+    "test": "node --test --test-timeout=180000 --test-concurrency=1 test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "playwright-core": "1.64.1",
+    "ws": "8.21.3"
+  }
+}

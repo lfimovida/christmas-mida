@@ -8,13 +8,20 @@ import { BookOpen, LifeBuoy, Mail } from "lucide-react";
 import NewsContainer from "@/Components/NewsContainer";
 import SeoHead from "@/Components/SeoHead";
 import NewTicketModal from "@/Components/Tickets/NewTicketModal";
+import GuidedTourMount from "@/Components/GuidedTour/GuidedTourMount";
+import { pageMatches } from "@/lib/guidedTour";
 import Breadcrumbs from "@/Components/Breadcrumbs";
 import { useEffect, useState } from "react";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
     // LF-1437 — o 3D Designer é recusado nas notícias e nas notificações
     // (VisualDesignerAccess): o cabeçalho não lhe oferece essas entradas.
-    const { props: { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0, whatsappUnmatchedCount = null }, component } = usePage();
+    const { props: { unreadNotificationsCount = 0, restrictedToVisualAssets = false, routeAccess = {}, processEmailUnread = 0, whatsappUnmatchedCount = null, guidedTours = null }, component } = usePage();
+    // LF-1553 — «Ver visita guiada» abre a visita desta página, ou a da página
+    // inicial quando esta não tem nenhuma. Sem visitas (flag desligada,
+    // formando), a entrada não aparece.
+    const pageTours = Object.values(guidedTours?.tours ?? {});
+    const menuTour = pageTours.find((t) => pageMatches(t, component)) ?? guidedTours?.tours?.["pagina-inicial"] ?? null;
     // LF-100372 — o envelope só aparece a quem a rota da caixa deixa entrar.
     const showProcessEmail = !!routeAccess?.processEmail;
     const [unreadCount, setUnreadCount] = useState(unreadNotificationsCount || 0);
@@ -108,6 +115,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         <div className="inline-flex items-center gap-3 sm:hidden">
                             <Link
                                 href={route("manual.index")}
+                                data-tour="header-manual"
                                 className="text-white hover:text-accent transition-colors p-2.5 -m-2.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                                 title="Manual"
                                 aria-label="Manual"
@@ -117,6 +125,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             <button
                                 type="button"
                                 onClick={() => setShowTicketModal(true)}
+                                data-tour="header-ticket"
                                 className="text-white"
                                 title="Novo ticket"
                                 aria-label="Novo ticket"
@@ -152,6 +161,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 )}
                             </Link>
                             )}
+                            <div data-tour="user-menu" className="inline-flex">
                             <Dropdown>
                                 <Dropdown.Trigger label={accountMenuLabel} className="relative">
                                     <AiOutlineMenu className="w-6 h-6 text-white cursor-pointer" />
@@ -181,6 +191,11 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     <Dropdown.Link href={route("profile.edit")}>
                                         Perfil
                                     </Dropdown.Link>
+                                    {menuTour && (
+                                        <Dropdown.Link href={menuTour.url}>
+                                            Ver visita guiada
+                                        </Dropdown.Link>
+                                    )}
                                     {(user?.is_interno || user?.receives_salary) && !restrictedToVisualAssets && (
                                         <Dropdown.Link href={route("payments.my-receipts")}>
                                             Os meus recibos
@@ -196,6 +211,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                     </Dropdown.Link>
                                 </Dropdown.Content>
                             </Dropdown>
+                            </div>
                         </div>
                     </div>
 
@@ -209,6 +225,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                     <div className="hidden sm:inline-flex items-center space-x-4 sm:space-x-6">
                         <Link
                             href={route("manual.index")}
+                            data-tour="header-manual"
                             className="text-white hover:text-accent transition-colors p-2.5 -m-2.5 rounded-full focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
                             title="Manual"
                             aria-label="Manual"
@@ -218,6 +235,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         <button
                             type="button"
                             onClick={() => setShowTicketModal(true)}
+                            data-tour="header-ticket"
                             className="text-white hover:text-primary transition-colors"
                             title="Novo ticket"
                             aria-label="Novo ticket"
@@ -253,6 +271,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             )}
                         </Link>
                         )}
+                        <div data-tour="user-menu" className="inline-flex">
                         <Dropdown>
                             <Dropdown.Trigger label={accountMenuLabel} className="relative">
                                 <AiOutlineMenu className="w-6 h-6 sm:w-[30px] sm:h-[30px] text-white cursor-pointer" />
@@ -282,6 +301,11 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 <Dropdown.Link href={route("profile.edit")}>
                                     Perfil
                                 </Dropdown.Link>
+                                {menuTour && (
+                                    <Dropdown.Link href={menuTour.url}>
+                                        Ver visita guiada
+                                    </Dropdown.Link>
+                                )}
                                 {(user?.is_interno || user?.receives_salary) && !restrictedToVisualAssets && (
                                     <Dropdown.Link href={route("payments.my-receipts")}>
                                         Os meus recibos
@@ -297,6 +321,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                                 </Dropdown.Link>
                             </Dropdown.Content>
                         </Dropdown>
+                        </div>
                     </div>
                 </div>
 
@@ -313,6 +338,9 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
             <main className="overflow-x-clip">{children}</main>
 
             <NewTicketModal show={showTicketModal} onClose={() => setShowTicketModal(false)} />
+
+            {/* LF-1553 — a visita guiada desta página (primeiro acesso ou pedida). */}
+            <GuidedTourMount />
 
             <br /><br />
         </div>

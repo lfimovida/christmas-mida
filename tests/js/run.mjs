@@ -90,6 +90,8 @@ const HELPERS = new Set([
     // LF-100369 B4 — um modal migrado real, montado no browser; quem a corre é
     // o modalA11y.
     'fixtures/modalA11yPage.jsx',
+    // LF-1553 — o GuidedTourRunner real; quem a corre é o guidedTourEngine.
+    'fixtures/guidedTourPage.jsx',
     // LF-1409 — a página do aviso das taxas do simulador, montada pelo
     // simulatorRatesNotificationClick; material do teste, não um teste.
     'fixtures/simulatorRatesNotificationPage.jsx',

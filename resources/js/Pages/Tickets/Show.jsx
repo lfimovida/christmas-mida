@@ -6,7 +6,7 @@ import MidaTicketSuggestion from "@/Components/Tickets/MidaTicketSuggestion";
 import { toastFlash } from "@/Components/toast";
 import { formatTicketDate, formatTicketFileSize } from "@/lib/tickets";
 import { Head, Link, router, useForm } from "@inertiajs/react";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
@@ -28,7 +28,8 @@ const markdownComponents = {
 // tickets, o estado, a atribuição e o contexto recolhido na abertura.
 export default function TicketShow({ auth, ticket, comments = [], canManage = false, statuses = {}, managers = [], midaDraftsEnabled = false, midaSuggestion = null, midaAutomation = null, midaPending = false }) {
     const reply = useForm({ body: "" });
-    const feedback = useForm({});
+    const [feedbackErrors, setFeedbackErrors] = useState({});
+    const [feedbackProcessing, setFeedbackProcessing] = useState(false);
     const feedbackPending = useRef(false);
     useEffect(() => {
         if (!midaPending) return;
@@ -41,11 +42,16 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
     const submitFeedback = (commentId, value) => {
         if (feedbackPending.current) return;
         feedbackPending.current = true;
-        feedback.transform(() => ({ comment_id: commentId, feedback: value }));
-        feedback.post(route("tickets.mida-feedback", ticket.id), {
+        // LF-100457 — explicit payload. With @inertiajs/react 1.2.0, useForm's submit is a
+        // useCallback that keeps the transform of an earlier render, so
+        // `feedback.transform(...)` followed by `feedback.post(...)` posted `{}`.
+        setFeedbackErrors({});
+        setFeedbackProcessing(true);
+        router.post(route("tickets.mida-feedback", ticket.id), { comment_id: commentId, feedback: value }, {
             preserveScroll: true,
             onSuccess: (page) => toastFlash(page, "Feedback registado."),
-            onFinish: () => { feedbackPending.current = false; },
+            onError: (errors) => setFeedbackErrors(errors),
+            onFinish: () => { feedbackPending.current = false; setFeedbackProcessing(false); },
         });
     };
     const manage = useForm({
@@ -129,7 +135,7 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                 <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Conversa">
                                     <h2 className="text-sm font-bold uppercase text-neutral-600 mb-4">Conversa</h2>
                                     {midaPending && <p className="mb-3 text-sm text-neutral-600" role="status">A MIDA está a analisar o pedido…</p>}
-                                    <InputError message={feedback.errors.feedback || feedback.errors.comment_id} />
+                                    <InputError message={feedbackErrors.feedback || feedbackErrors.comment_id} />
                                     {comments.length === 0 ? (
                                         <p className="text-sm text-neutral-600">Ainda sem respostas.</p>
                                     ) : (
@@ -149,12 +155,13 @@ export default function TicketShow({ auth, ticket, comments = [], canManage = fa
                                                     {c.body && <div className="break-words text-neutral-900">
                                                         <ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={markdownComponents}>{c.body}</ReactMarkdown>
                                                     </div>}
+                                                    {["partial", "none"].includes(c.manual_coverage) && <p className="mt-2 text-sm"><span className="rounded-lg bg-amber-100 px-1.5 py-0.5 text-xs font-semibold text-amber-900">{c.manual_coverage === "partial" ? "Parte desta resposta não vem do manual; baseia-se no conhecimento geral." : "Esta resposta não vem do manual; baseia-se no conhecimento geral."}</span></p>}
                                                     {c.sources?.length > 0 && <p className="mt-2 text-sm text-neutral-600">Fontes consultadas: {c.sources.map((source, index) => <span key={`${source.url}-${index}`}>{index > 0 && ", "}<Link href={source.url} className="font-semibold text-accent hover:underline">Manual — {source.title}</Link></span>)}</p>}
                                                     {c.can_feedback && <div className="mt-3 space-y-2">
                                                         <p className="text-sm font-semibold text-neutral-800">Esta resposta resolveu o problema?</p>
                                                         <div className="flex flex-wrap gap-2">
-                                                            <PrimaryButton type="button" disabled={feedback.processing} onClick={() => submitFeedback(c.id, "resolved")}>Resolveu</PrimaryButton>
-                                                            <PrimaryButton type="button" disabled={feedback.processing} onClick={() => submitFeedback(c.id, "unresolved")}>Não resolveu</PrimaryButton>
+                                                            <PrimaryButton type="button" disabled={feedbackProcessing} onClick={() => submitFeedback(c.id, "resolved")}>Resolveu</PrimaryButton>
+                                                            <PrimaryButton type="button" disabled={feedbackProcessing} onClick={() => submitFeedback(c.id, "unresolved")}>Não resolveu</PrimaryButton>
                                                         </div>
                                                     </div>}
                                                     {c.feedback && <p className="mt-2 text-sm text-neutral-600" role="status">{c.feedback === "resolved" ? "Indicou que esta resposta resolveu o problema." : "Indicou que não resolveu. A equipa de suporte vai continuar a análise."}</p>}

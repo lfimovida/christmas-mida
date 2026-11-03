@@ -19,6 +19,12 @@ use Tests\TestCase;
 
 class DynamicFinancialSettingsConcurrencyTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        parent::setUp();
+        config(['features.dynamic_financial_settings' => true]); // LF-100597
+    }
+
     // A second process must see committed fixtures; RefreshDatabase's test
     // transaction would hide them. Both processes are guarded to the test DB.
     use DatabaseTruncation;

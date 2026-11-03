@@ -8,5 +8,5 @@ export default function ProcessManagementCard({ ...props }) {
         return null;
     }
 
-    return <ResponsibilityCard Icon={CreditCardIcon} title="Processos de Crédito" onClick={route("processes")} {...props} />;
+    return <ResponsibilityCard tourId="card-processes" Icon={CreditCardIcon} title="Processos de Crédito" onClick={route("processes")} {...props} />;
 }

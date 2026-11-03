@@ -182,6 +182,9 @@ class SupportTicketController extends Controller
                 'is_mida' => $c->mida_key !== null,
                 'provenance' => $canManage ? $c->mida_provenance : null,
                 'sources' => $this->midaSourceLinks($c, $user),
+                // LF-100457 — the «não vem do manual» badge comes from this, never from the text.
+                'manual_coverage' => $c->mida_key && ($c->mida_provenance['kind'] ?? null) === 'answer'
+                    ? ($c->mida_provenance['manual_coverage'] ?? 'full') : null,
                 'can_feedback' => (int) $ticket->user_id === (int) $user->id && $this->acceptsMidaFeedback($ticket, $c),
                 'feedback' => ($ticket->mida_automation['feedback']['comment_id'] ?? null) === $c->id
                     ? $ticket->mida_automation['feedback']['value'] : null,

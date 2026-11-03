@@ -67,7 +67,7 @@ final class MidaProvenance
             if (count($ids) > 1) {
                 throw new \RuntimeException('Não foi possível separar os dados dos processos nesta resposta.');
             }
-            if ($ids === [] && empty($result['tool_evidence']) && ! in_array($tool, ['get_current_user', 'navigate_platform', 'search_product_docs', 'search_user_manual', 'search_dre', 'search_asf', 'search_bdp', 'search_impic', 'get_process_pipeline_counts', 'get_leads_pipeline_counts'], true)) {
+            if ($ids === [] && empty($result['tool_evidence']) && ! in_array($tool, ['get_current_user', 'navigate_platform', 'open_page', 'search_product_docs', 'search_user_manual', 'search_dre', 'search_asf', 'search_bdp', 'search_impic', 'get_process_pipeline_counts', 'get_leads_pipeline_counts'], true)) {
                 return [];
             }
 
