@@ -40,7 +40,7 @@ test.describe('Microsite do consultor → lead do consultor', () => {
     await fieldByTitle(form, 'Telefone').fill(phone);
     await fieldByTitle(form, 'Email').fill(email);
     await form.locator('select[name="product"]').selectOption({ index: 1 });
-    await form.locator('#rgpd_consent').check();
+    await form.getByRole('checkbox', { name: /Ao submeter este formulário/ }).check();
 
     const post = page.waitForResponse(
       (r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/consultor/${MICROSITE_SLUG}/contacto`,
