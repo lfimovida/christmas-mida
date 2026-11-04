@@ -58,15 +58,21 @@ class MidaAutomaticTicketSupport
                 // Creation already alerted the existing managers. Mark their human
                 // inbox visibly; do not execute a job, acquire cache locks or send
                 // extra notifications synchronously when the queue is unavailable.
-                $fallback = $this->failure();
+                $fallback = $this->failure('automatic.enqueue_failed');
                 $query = SupportTicket::whereKey($ticket->id)
                     ->where('mida_automation->fingerprint', $fingerprint)->where('mida_automation->state', 'queued');
                 foreach (['user_id', 'category', 'title', 'description', 'status', 'assigned_to',
                     'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path'] as $field) {
                     $query->where($field, $ticket->getRawOriginal($field));
                 }
+                // Same provenance shape as process(); no comment is written on this path.
+                $status = $ticket->getRawOriginal('status');
                 $query->toBase()->update(['mida_automation' => json_encode(['state' => 'escalated',
                     'fingerprint' => $fingerprint, 'reason' => 'service_failure', 'explanation' => $fallback['explanation'],
+                    'provenance' => ['kind' => 'escalation', 'fingerprint' => $fingerprint, 'rule_id' => $fallback['rule_id'],
+                        'classification' => $fallback['classification'], 'status_from' => $status, 'status_to' => $status,
+                        'requires_human_review' => true, 'body_sha256' => null, 'verification_sha256' => null,
+                        'manual_coverage' => null, 'reason' => $fallback['reason'], 'sources' => []],
                     'completed_at' => now()->toISOString(), 'notified' => true, 'author_informed' => false], JSON_THROW_ON_ERROR)]);
             } catch (Throwable $failure) {
                 Log::warning('MIDA ticket fallback failed', ['ticket_id' => $ticket->id, 'type' => get_class($failure)]);
@@ -104,7 +110,7 @@ class MidaAutomaticTicketSupport
                 return 'done';
             }
             $draft = $failed || ! config('services.mida.enabled')
-                ? $this->failure() : $this->suggestions->generateAutomatically($ticket);
+                ? $this->failure($failed ? 'automatic.job_failed' : 'automatic.mida_disabled') : $this->suggestions->generateAutomatically($ticket);
             // Round 8 (Francisco): the verifier runs here, in the publish path, on the exact text
             // that would be published, also for a cached draft made before a flag change. The
             // hash it returns is checked again inside the publishing transaction.
@@ -160,7 +166,8 @@ class MidaAutomaticTicketSupport
                 }
                 $from = $ticket->status;
                 $provenance = ['kind' => $answer ? 'answer' : 'escalation', 'fingerprint' => $fingerprint,
-                    'rule_id' => null, 'classification' => $draft['classification'],
+                    // A valid unpublished draft escalates only because publish_answers is off.
+                    'rule_id' => $answer ? null : ($draft['status'] === 'suggested' ? 'automatic.publish_answers_off' : $draft['rule_id']), 'classification' => $draft['classification'],
                     'status_from' => $from, 'status_to' => $ticket->status,
                     'requires_human_review' => ! $answer,
                     'body_sha256' => $answer ? hash('sha256', $draft['body']) : null,
@@ -229,9 +236,9 @@ class MidaAutomaticTicketSupport
         });
     }
 
-    private function failure(string $reason = 'service_failure'): array
+    private function failure(string $rule, string $reason = 'service_failure'): array
     {
-        return ['status' => 'escalate', 'classification' => 'unknown', 'reason' => $reason,
+        return ['status' => 'escalate', 'classification' => 'unknown', 'reason' => $reason, 'rule_id' => $rule,
             'explanation' => MidaTicketSuggestionService::REASONS[$reason], 'body' => null, 'sources' => []];
     }
 
