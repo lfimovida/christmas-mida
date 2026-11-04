@@ -104,3 +104,27 @@ test('blur does not re-emit an unchanged value', () => {
     input.onBlur({});
     assert.deepStrictEqual(received, []);
 });
+
+// LF-1612 — o ponto único é milhares em pt-PT («250.000» = 250 000, não 250).
+test('«250.000» typed then Enter sends 250000 (no blur)', () => {
+    const received = [];
+    const input = findInput(render({ value: '', onChange: (e) => received.push(e.target.value) }));
+    input.onChange({ target: { value: '250.000' } });
+    assert.deepStrictEqual(received, ['250000']);
+});
+
+test('typing 1.234.567 key by key ends on 1234567', () => {
+    const received = [];
+    const input = findInput(render({ value: '', onChange: (e) => received.push(e.target.value) }));
+    for (const v of ['1', '1.', '1.2', '1.23', '1.234', '1.234.', '1.234.5', '1.234.56', '1.234.567']) {
+        input.onChange({ target: { value: v } });
+    }
+    assert.strictEqual(received[received.length - 1], '1234567');
+});
+
+test('pasting a space-grouped value is accepted, not rejected', () => {
+    const received = [];
+    const input = findInput(render({ value: '', onChange: (e) => received.push(e.target.value) }));
+    input.onChange({ target: { value: '1\u00A0234,56' } });
+    assert.deepStrictEqual(received, ['1234.56']);
+});
