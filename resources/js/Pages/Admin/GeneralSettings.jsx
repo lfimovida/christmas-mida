@@ -108,7 +108,6 @@ export default function GeneralSettings({ auth, settings, vhEuriborVersion = nul
                 }));
                 // LF-100579: a Mida não é remontada ao navegar e guarda a voz com o token.
                 announceSpeechSettingsChanged();
-                handleToast({ message: 'Configurações atualizadas com sucesso!', type: 'success' });
             },
             onError: (formErrors) => {
                 handleToast({ message: formErrors?.vh_default_euribor || 'Erro ao atualizar configurações', type: 'error' });

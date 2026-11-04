@@ -196,7 +196,6 @@ export default function HomepageContent({ auth, settings }) {
                 forceFormData: true,
                 preserveScroll: true,
                 onSuccess: () => {
-                    handleToast({ message: 'Conteúdo da página inicial atualizado com sucesso!', type: 'success' });
                     setData("homepage_welcome_image", null);
                     setData("homepage_news_image", null);
                     setData("homepage_news_button_pdf", null);
@@ -224,9 +223,6 @@ export default function HomepageContent({ auth, settings }) {
                     _method: 'PUT'
                 },
                 preserveScroll: true,
-                onSuccess: () => {
-                    handleToast({ message: 'Conteúdo da página inicial atualizado com sucesso!', type: 'success' });
-                },
                 onError: () => {
                     handleToast({ message: 'Erro ao atualizar conteúdo. Verifique os campos com erro.', type: 'error' });
                 }

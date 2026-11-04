@@ -228,11 +228,6 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                     // Update original settings to match current
                     setOriginalSettings(JSON.parse(JSON.stringify(settings)));
                     setHasChanges(false);
-                    handleToast({
-                        type: "success",
-                        message: "Configurações atualizadas",
-                        description: "Todas as configurações foram guardadas com sucesso.",
-                    });
                 },
                 onError: (errors) => {
                     handleToast({
