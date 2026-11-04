@@ -3607,6 +3607,14 @@ class ProcessManagementController extends Controller
             return response()->json(['revision' => 'mock', 'stage' => null]);
         }
 
+        // Em modo formação só existem processos de exercício: um id real é 404,
+        // como no detalhe (e não o 500 do fail-safe). LF-1583: acontece a um
+        // separador antigo que continua a sondar depois de o browser entrar como
+        // Formando; a página aberta cala o erro e tenta à próxima.
+        if (MockModeService::isMockModeEnabled()) {
+            abort(404);
+        }
+
         MockModeService::ensureNotMockMode();
 
         $scopeQuery = $this->getFilteredProposalsQuery();
