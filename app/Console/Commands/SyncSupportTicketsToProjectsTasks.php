@@ -32,18 +32,25 @@ class SyncSupportTicketsToProjectsTasks extends Command
 
         // LF-100391 Slice 2: the SQL only narrows the candidates (whereMaySync); push() applies
         // the one eligibility rule under the ticket lock. Review of 7e18c8d0b (HIGH, starvation):
-        // the --limit window goes round the candidates from where the last run stopped and wraps,
-        // so tickets that keep failing can't hold the window and every candidate is tried within
-        // ceil(candidates / limit) runs. The cursor lives in the cache (database store); if it is
-        // lost the next run starts again from the first id.
+        // the --limit window goes round the candidates, continuing after the last id the previous
+        // run looked at and wrapping, so tickets that keep failing can't hold it. With C
+        // candidates (eligible or not: a not-yet-eligible one also takes a slot) each is looked at
+        // within ceil(C / limit) runs. The cursor lives in the cache; when it is missing (cache
+        // cleared, expired, or a store that does not persist) the start comes from the 15-minute
+        // slot of the clock instead, so successive scheduled runs still move round.
         $limit = max(1, (int) $this->option('limit'));
-        $cursor = (int) Cache::get(self::CURSOR, 0);
-        $candidates = fn () => ProjectsTasksTicketSync::whereMaySync(SupportTicket::query())->orderBy('id');
-        $pending = $candidates()->where('id', '>', $cursor)->limit($limit)->get();
-        if ($pending->count() < $limit && $cursor > 0) {
-            $pending = $pending->concat($candidates()->where('id', '<=', $cursor)->limit($limit - $pending->count())->get());
+        $ids = ProjectsTasksTicketSync::whereMaySync(SupportTicket::query())->orderBy('id')->pluck('id')->all();
+        $cursor = Cache::get(self::CURSOR);
+        if (is_int($cursor)) {
+            $start = count(array_filter($ids, fn ($id) => $id <= $cursor));
+        } else {
+            $start = $ids === [] ? 0 : (intdiv(now()->getTimestamp(), 900) * $limit) % count($ids);
         }
-        Cache::forever(self::CURSOR, $pending->last()?->id ?? 0);
+        $window = array_slice([...array_slice($ids, $start), ...array_slice($ids, 0, $start)], 0, $limit);
+        if ($window !== []) {
+            Cache::forever(self::CURSOR, end($window));
+        }
+        $pending = SupportTicket::whereKey($window)->get()->sortBy(fn ($t) => array_search($t->id, $window, true))->values();
 
         $sent = 0;
         foreach ($pending as $ticket) {

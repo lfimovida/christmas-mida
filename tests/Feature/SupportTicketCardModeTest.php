@@ -655,9 +655,10 @@ class SupportTicketCardModeTest extends TestCase
             return $id === $last ? Http::response(['ok' => true, 'taskId' => 'LF-51'], 201) : Http::response(['error' => 'down'], 503);
         }]);
 
-        $this->sweep(1);
-        $this->assertNull(SupportTicket::find($last)->projectstasks_task_id);
-        $this->sweep(1);
+        // Wherever the first window starts (cursor, or the clock when there is none), two runs
+        // cover all 51.
+        $this->artisan('tickets:sync-projectstasks');
+        $this->artisan('tickets:sync-projectstasks');
 
         $this->assertSame('LF-51', SupportTicket::find($last)->projectstasks_task_id);
         // The failing ones stay pending and are retried: every one of them was tried at least once.
@@ -939,5 +940,163 @@ class SupportTicketCardModeTest extends TestCase
 
         $this->assertSame(SupportTicket::STATUS_RESOLVED, $ticket->fresh()->projectstasks_synced_status);
         Http::assertSentCount(2);
+    }
+    // ── Round 4: the fail-safe is never early in any app × SQL-session timezone combination ──
+
+    public static function timezoneCombos(): array
+    {
+        // [app timezone, SQL session time_zone, created at (UTC), extra minutes it may be late]
+        // SYSTEM is Europe/Lisbon on the test server (checked); '+00:00' is UTC.
+        $cases = [];
+        foreach (['Europe/Lisbon' => 'app Lisbon', 'UTC' => 'app UTC'] as $app => $appLabel) {
+            foreach (['SYSTEM' => 'session Lisbon', '+00:00' => 'session UTC'] as $session => $sessionLabel) {
+                foreach (['autumn, second repeated hour' => '2026-10-25 01:10:00', 'autumn, just before' => '2026-10-24 23:20:00',
+                    'autumn, after' => '2026-10-25 02:05:00', 'spring, before the skipped hour' => '2026-03-29 00:50:00',
+                    'spring, UTC wall time inside the skipped Lisbon hour' => '2026-03-29 01:30:00', 'ordinary day' => '2026-07-15 10:00:00'] as $when => $utc) {
+                    // App UTC + session Lisbon on the spring day: see the dedicated test below.
+                    if ($app === 'UTC' && $session === 'SYSTEM' && str_starts_with($utc, '2026-03-29')) {
+                        continue;
+                    }
+                    $cases["{$appLabel}, {$sessionLabel}, {$when}"] = [$app, $session, $utc, 0];
+                }
+            }
+        }
+
+        return $cases;
+    }
+
+    #[DataProvider('timezoneCombos')]
+    public function test_the_fail_safe_is_never_early_whatever_the_timezones(string $app, string $session, string $createdUtc, int $late): void
+    {
+        $tz = date_default_timezone_get();
+        $appTz = config('app.timezone');
+        config(['app.timezone' => $app]);
+        date_default_timezone_set($app);
+        DB::statement("SET time_zone = '{$session}'");
+        try {
+            $this->boardCreates();
+            $created = \Carbon\CarbonImmutable::parse($createdUtc, 'UTC');
+            $this->travelTo($created);
+            $ticket = $this->open();
+
+            $this->travelTo($created->addMinutes(30)->subSecond());
+            $this->sweep();
+            $this->assertTrue(ProjectsTasksTicketSync::push($ticket));
+            Http::assertNothingSent();
+
+            $this->travelTo($created->addMinutes(30 + $late));
+            $this->sweep();
+            $this->assertSame('LF-9001', $ticket->fresh()->projectstasks_task_id, 'stored created_at: '.$ticket->fresh()->getRawOriginal('created_at'));
+        } finally {
+            DB::statement("SET time_zone = 'SYSTEM'");
+            config(['app.timezone' => $appTz]);
+            date_default_timezone_set($tz);
+        }
+    }
+
+    public function test_app_utc_with_a_lisbon_sql_session_cannot_write_inside_the_skipped_hour_and_the_card_is_late_not_early(): void
+    {
+        // PRE-EXISTING, platform-wide (not this PR): with APP_TIMEZONE=UTC and a Europe/Lisbon SQL
+        // session, a UTC wall time of 01:xx on the spring day does not exist in Lisbon, so EVERY
+        // TIMESTAMP write in that hour fails (1292), ticket creation included. For the fail-safe it
+        // means late, never early: the card write fails at 01:20 UTC and goes through after 02:00.
+        $tz = date_default_timezone_get();
+        $appTz = config('app.timezone');
+        config(['app.timezone' => 'UTC']);
+        date_default_timezone_set('UTC');
+        DB::statement("SET time_zone = 'SYSTEM'");
+        try {
+            $this->boardCreates();
+            $this->travelTo(\Carbon\CarbonImmutable::parse('2026-03-29 00:50:00', 'UTC'));
+            $ticket = $this->open();
+            $this->travelTo(\Carbon\CarbonImmutable::parse('2026-03-29 01:19:59', 'UTC'));
+            $this->sweep();
+            Http::assertNothingSent();
+            $this->travelTo(\Carbon\CarbonImmutable::parse('2026-03-29 01:20:00', 'UTC'));
+            try {
+                ProjectsTasksTicketSync::push($ticket);
+                $this->fail('expected the pre-existing 1292 write failure');
+            } catch (\Illuminate\Database\QueryException $e) {
+                $this->assertStringContainsString('1292', $e->getMessage());
+            }
+            $this->assertNull($ticket->fresh()->projectstasks_task_id);
+            $this->travelTo(\Carbon\CarbonImmutable::parse('2026-03-29 02:00:00', 'UTC'));
+            $this->sweep();
+            $this->assertSame('LF-9001', $ticket->fresh()->projectstasks_task_id);
+        } finally {
+            DB::statement("SET time_zone = 'SYSTEM'");
+            config(['app.timezone' => $appTz]);
+            date_default_timezone_set($tz);
+        }
+    }
+
+    // ── Round 4: the window keeps moving when the cursor is lost, with mixed candidates ──────
+
+    /** Records which ticket ids reached the board; every reply is a failure. */
+    private function failingBoard(array &$tries): void
+    {
+        Http::fake(['board.test/*' => function ($request) use (&$tries) {
+            $tries[] = $request->data()['ticket']['id'];
+
+            return Http::response(['error' => 'down'], 503);
+        }]);
+    }
+
+    public function test_without_a_cursor_successive_scheduled_runs_still_cover_every_candidate(): void
+    {
+        // As with a cache that does not persist: the cursor is gone before every run.
+        $ids = $this->escalatedTickets(120);
+        $tries = [];
+        $this->failingBoard($tries);
+        foreach (range(1, 3) as $run) {
+            \Illuminate\Support\Facades\Cache::forget(\App\Console\Commands\SyncSupportTicketsToProjectsTasks::CURSOR);
+            $this->travel(15)->minutes();
+            $this->sweep(1);
+        }
+
+        $this->assertCount(150, $tries);
+        $this->assertSame($ids, collect($tries)->unique()->sort()->values()->all(), 'all 120 tried in 3 scheduled runs');
+    }
+
+    public function test_not_yet_eligible_candidates_take_slots_but_every_eligible_ticket_is_reached(): void
+    {
+        // 60 young deferred tickets (candidates, not yet eligible) interleaved with 60 eligible ones
+        // that always fail: C = 120 candidates, so ceil(120 / 50) = 3 runs reach every eligible one.
+        $eligible = [];
+        foreach (range(1, 60) as $i) {
+            SupportTicket::forceCreate(['user_id' => $this->author->id, 'category' => 'duvida', 'title' => 'S', 'description' => 'S',
+                'status' => SupportTicket::STATUS_OPEN, 'projectstasks_card_mode' => SupportTicket::CARD_ON_ESCALATION,
+                'mida_automation' => ['state' => 'queued']]);
+            $eligible[] = $this->escalatedTickets(1)[0];
+        }
+        $tries = [];
+        $this->failingBoard($tries);
+        foreach (range(1, 3) as $run) {
+            $this->sweep(1);
+        }
+
+        $this->assertSame($eligible, collect($tries)->unique()->sort()->values()->all());
+        // Fewer than 150 sends: the young tickets took slots without reaching the board.
+        $this->assertLessThan(150, count($tries));
+    }
+
+    public function test_new_tickets_and_state_changes_while_the_cursor_moves(): void
+    {
+        $ids = $this->escalatedTickets(100);
+        $tries = [];
+        $this->failingBoard($tries);
+        $this->sweep(1);
+        // While the cursor is half-way: 5 are resolved (no longer sent) and 10 new ones arrive.
+        $resolved = array_slice($ids, 70, 5);
+        SupportTicket::whereKey($resolved)->update(['status' => SupportTicket::STATUS_RESOLVED]);
+        $new = $this->escalatedTickets(10);
+        $tries = [];
+        foreach (range(1, 3) as $run) {
+            $this->sweep(1);
+        }
+
+        $expected = collect([...array_diff($ids, $resolved), ...$new])->sort()->values()->all();
+        $this->assertSame($expected, collect($tries)->unique()->sort()->values()->all());
+        $this->assertSame([], array_values(array_intersect($resolved, $tries)), 'resolved deferred tickets get no card');
     }
 }
