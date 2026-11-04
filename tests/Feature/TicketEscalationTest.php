@@ -400,29 +400,34 @@ class TicketEscalationTest extends TestCase
         TicketEscalation::mark($ticket->id, 'free text reason');
     }
 
-    public function test_concurrent_escalations_give_one_alert_and_one_card(): void
+    public function test_concurrent_escalation_paths_give_one_alert_and_one_card(): void
     {
+        // The ticket is also stale-eligible, so the stale recovery races the Mida job.
         $ticket = $this->open();
+        $this->travel(31)->minutes();
         // The real in-app database channel: the per-ticket key is checked against stored alerts.
         Notification::swap(new \Illuminate\Notifications\ChannelManager($this->app));
         $events = [];
         Http::fake(['board.test/*' => function ($request) use ($ticket, &$events) {
             $events[] = $request->data()['event'];
             if (count($events) === 1) {
-                // A second escalation arrives while the first one's card is being created.
-                $this->assertFalse(TicketEscalation::escalate($ticket->fresh(), TicketEscalation::MIDA_STALE));
+                // While process() creates the card (holding the Mida lock), the stale recovery and
+                // a retry of the job arrive.
+                $this->artisan('tickets:escalate-stale-mida')->assertExitCode(0);
+                $this->assertSame('busy', $this->process($ticket));
             }
 
             return Http::response(['ok' => true, 'taskId' => 'LF-'.$ticket->id], 201);
         }]);
 
-        $this->assertTrue(TicketEscalation::escalate($ticket, TicketEscalation::MIDA_FAILURE));
-        TicketEscalation::escalate($ticket->fresh(), TicketEscalation::MIDA_FAILURE);
+        $this->assertSame('done', $this->process($ticket));
+        $this->assertSame('done', $this->process($ticket));
+        $this->stale();
 
         $this->assertSame(['created'], $events);
         $this->assertSame(2, DB::table('notifications')->where('data', 'like', '%support_ticket_escalated%')->count(), 'one per manager');
         $this->assertSame(1, $this->ceo->notifications()->where('data', 'like', '%support_ticket_escalated%')->count());
-        $this->assertSame(TicketEscalation::MIDA_FAILURE, $ticket->fresh()->escalation_reason);
+        $this->assertEscalated($ticket, TicketEscalation::MIDA_ESCALATED);
     }
 
     public function test_a_board_failure_leaves_the_card_to_the_sweep_and_an_invalid_id_confirms_nothing(): void
@@ -431,7 +436,9 @@ class TicketEscalationTest extends TestCase
         Http::fake(['board.test/*' => Http::sequence()->push(['error' => 'down'], 503)->push(['ok' => true, 'taskId' => '   '], 201)
             ->push(['ok' => true, 'taskId' => 'LF-77'], 201)]);
 
-        TicketEscalation::escalate($ticket, TicketEscalation::MIDA_FAILURE);
+        // The escalation's own card attempt (process()) meets a 503.
+        $this->assertSame('done', $this->process($ticket, failed: true));
+        $this->assertEscalated($ticket, TicketEscalation::MIDA_FAILURE);
         $this->assertNull($ticket->fresh()->projectstasks_task_id);
         $this->artisan('tickets:sync-projectstasks')->assertExitCode(1);
         $this->assertNull($ticket->fresh()->projectstasks_task_id);

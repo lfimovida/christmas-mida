@@ -10,9 +10,10 @@ use Throwable;
  * LF-100391 Slice 2 (PR-2) — the one hand-off of a ticket to a human.
  *
  * Three steps, each safe to repeat:
- * 1. mark(): escalated_at and escalation_reason, written once (the first reason wins). Callers
- *    that already hold the ticket row in a transaction (process(), «Não resolvido») call it
- *    inside it, so the record and the Mida state change together.
+ * 1. mark(): escalated_at and escalation_reason, written once (the first reason wins). It is only
+ *    ever called inside the caller's transaction that also moves the Mida state to «escalated»
+ *    (process(), the enqueue fallback, «Não resolvido», the stale recovery), so the record and
+ *    the state change together and the pending-alert recovery can find it.
  * 2. notifySupport(): one alert per escalation, with a fixed key per ticket, so a retry or a
  *    second path never alerts twice. It throws on failure, so the caller can retry.
  * 3. pushCard(): tries the ProjectsTasks card now (the PR-1 gate allows it once escalated_at is
@@ -68,16 +69,5 @@ final class TicketEscalation
         } catch (Throwable $e) {
             Log::warning('Escalated ticket card not sent; the sweep retries', ['ticket_id' => $ticket->id, 'exception' => get_class($e)]);
         }
-    }
-
-    /** All three steps, for a caller with no transaction of its own. */
-    public static function escalate(SupportTicket $ticket, string $reason): bool
-    {
-        $marked = self::mark($ticket->id, $reason);
-        $fresh = SupportTicket::find($ticket->id) ?? $ticket;
-        self::notifySupport($fresh);
-        self::pushCard($fresh);
-
-        return $marked;
     }
 }
