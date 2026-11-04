@@ -297,6 +297,14 @@ Schedule::command('tickets:sync-projectstasks')
     ->onOneServer()
     ->withoutOverlapping(10);
 
+// LF-100391 Slice 2 (PR-2) — um ticket que espera pela MIDA há 30 minutos passa a humano
+// (mida_stale). Corre sempre, também com a flag desligada (D8): só toca tickets já admitidos.
+Schedule::command('tickets:escalate-stale-mida')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
 // Fontes oficiais da Mida (LF-100285 / LF-100417). Sem estas entradas nada
 // corria as sincronizações: em dev só houve uma corrida manual (23/09), e a
 // produção, que só tem o agendador, nunca teria legislação. Só com a Mida

@@ -94,7 +94,7 @@ class ProjectsTasksTicketSync
      * LATER of the instants it can name, so the fail-safe is never early (at worst one hour
      * late, for a ticket created in the first of the two repeated hours).
      */
-    private static function olderThanFailsafe(SupportTicket $ticket): bool
+    public static function olderThanFailsafe(SupportTicket $ticket): bool
     {
         $wall = $ticket->getRawOriginal('created_at');
         if (! is_string($wall) || ! preg_match('/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/', $wall)) {

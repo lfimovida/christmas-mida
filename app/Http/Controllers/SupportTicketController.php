@@ -16,6 +16,7 @@ use App\Services\Tickets\MidaAutomaticTicketSupport;
 use App\Services\Tickets\MidaTicketSuggestionService;
 use App\Services\Tickets\ProjectsTasksTicketSync;
 use App\Services\Tickets\SupportTicketReplyNotifier;
+use App\Services\Tickets\TicketEscalation;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -280,7 +281,10 @@ class SupportTicketController extends Controller
                 'status_from' => $from !== $ticket->status ? $from : null,
                 'status_to' => $from !== $ticket->status ? $ticket->status : null]);
             if (! $resolved) {
-                SupportTicketReplyNotifier::notifySupport($ticket, $audit['fingerprint'].':feedback');
+                // LF-100391 Slice 2 (PR-2): the central escalation, recorded with the feedback; the
+                // card is pushed after the response (syncAfterResponse below).
+                TicketEscalation::mark($ticket->id, TicketEscalation::AUTHOR_UNRESOLVED);
+                TicketEscalation::notifySupport($ticket);
             }
 
             return true;
