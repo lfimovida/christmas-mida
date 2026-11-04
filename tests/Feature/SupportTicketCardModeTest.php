@@ -1099,4 +1099,193 @@ class SupportTicketCardModeTest extends TestCase
         $this->assertSame($expected, collect($tries)->unique()->sort()->values()->all());
         $this->assertSame([], array_values(array_intersect($resolved, $tries)), 'resolved deferred tickets get no card');
     }
+    // ── Review of 2ccf1f952, HIGH-1: one ticket that throws must not cut the window ──────
+
+    /** A real DB error on the card write of these tickets, after the board has answered 201. */
+    private function failCardWriteOf(array $ids): void
+    {
+        DB::beforeExecuting(function (string $sql, array $bindings) use ($ids) {
+            if (str_starts_with($sql, 'update `support_tickets`') && str_contains($sql, 'projectstasks_task_id')
+                && in_array(end($bindings), $ids, true)) {
+                throw new \RuntimeException('injected card write failure');
+            }
+        });
+    }
+
+    public static function throwingPositions(): array
+    {
+        return ['one ticket, first of its window' => [[0]], 'one ticket, mid-window' => [[24]],
+            'three tickets at different positions' => [[0, 75, 149]], 'three adjacent tickets' => [[50, 51, 52]]];
+    }
+
+    #[DataProvider('throwingPositions')]
+    public function test_a_ticket_that_throws_does_not_starve_the_rest_of_its_window(array $positions): void
+    {
+        $ids = $this->escalatedTickets(150);
+        $bad = array_map(fn ($i) => $ids[$i], $positions);
+        $this->boardCreates();
+        $this->failCardWriteOf($bad);
+        $logged = [];
+        $this->app['events']->listen(\Illuminate\Log\Events\MessageLogged::class, function ($e) use (&$logged) {
+            $logged[] = $e->message.' '.json_encode($e->context, JSON_UNESCAPED_UNICODE);
+        });
+
+        foreach (range(1, 3) as $run) {
+            $this->artisan('tickets:sync-projectstasks');
+        }
+
+        $carded = SupportTicket::whereKey($ids)->whereNotNull('projectstasks_task_id')->pluck('id')->all();
+        $this->assertSame(array_values(array_diff($ids, $bad)), collect($carded)->sort()->values()->all(), 'every healthy ticket got its card');
+        foreach ($bad as $id) {
+            $this->assertNull(SupportTicket::find($id)->projectstasks_task_id, 'a failed write is never taken as created');
+            $this->assertNull(SupportTicket::find($id)->projectstasks_synced_status);
+        }
+        $this->assertCount(150, Http::recorded(), 'each candidate was tried once in 3 runs');
+        // Logged by id and exception class only.
+        $failures = array_values(array_filter($logged, fn ($l) => str_contains($l, 'ticket failed')));
+        $this->assertCount(count($bad), $failures);
+        foreach ($failures as $line) {
+            $this->assertStringContainsString('RuntimeException', $line);
+            $this->assertStringNotContainsString('injected', $line);
+        }
+    }
+
+    public function test_a_ticket_that_failed_is_retried_and_recovers_in_a_later_run(): void
+    {
+        $ids = $this->escalatedTickets(150);
+        $bad = $ids[10];
+        $this->boardCreates();
+        $fail = true;
+        DB::beforeExecuting(function (string $sql, array $bindings) use ($bad, &$fail) {
+            if ($fail && str_starts_with($sql, 'update `support_tickets`') && str_contains($sql, 'projectstasks_task_id') && end($bindings) === $bad) {
+                throw new \RuntimeException('injected card write failure');
+            }
+        });
+        foreach (range(1, 3) as $run) {
+            $this->artisan('tickets:sync-projectstasks');
+        }
+        $this->assertNull(SupportTicket::find($bad)->projectstasks_task_id);
+
+        // The write works again: the next pass over its window stores the card.
+        $fail = false;
+        foreach (range(1, 3) as $run) {
+            $this->artisan('tickets:sync-projectstasks');
+        }
+
+        $this->assertSame('LF-9001', SupportTicket::find($bad)->projectstasks_task_id);
+        $this->assertSame(150, SupportTicket::whereKey($ids)->whereNotNull('projectstasks_task_id')->count());
+        // The board saw it twice (the first reply was lost on our side): only LF-100507's upsert
+        // by source + ticket id avoids a second card there (PR-5).
+        $this->assertSame(2, collect(Http::recorded())->filter(fn ($r) => $r[0]->data()['ticket']['id'] === $bad)->count());
+    }
+
+    public function test_throwing_tickets_and_a_lost_cursor_still_reach_every_healthy_ticket(): void
+    {
+        $ids = $this->escalatedTickets(150);
+        $bad = [$ids[0], $ids[75], $ids[149]];
+        $this->boardCreates();
+        $this->failCardWriteOf($bad);
+        // With no cursor the start comes from the clock over a list that shrinks as tickets get
+        // their card, so coverage is eventual rather than exactly 3 runs; it must not stall.
+        $runs = 0;
+        while (SupportTicket::whereKey($ids)->whereNotNull('projectstasks_task_id')->count() < 147 && $runs < 10) {
+            \Illuminate\Support\Facades\Cache::forget(\App\Console\Commands\SyncSupportTicketsToProjectsTasks::CURSOR);
+            $this->travel(15)->minutes();
+            $this->artisan('tickets:sync-projectstasks');
+            $runs++;
+        }
+
+        $this->assertSame(147, SupportTicket::whereKey($ids)->whereNotNull('projectstasks_task_id')->count(), "after {$runs} runs");
+        $this->assertLessThanOrEqual(5, $runs);
+        fwrite(STDERR, "lost-cursor coverage: 147 healthy tickets in {$runs} runs
+");
+    }
+
+    public function test_a_window_in_which_every_ticket_throws_is_reported_not_hidden(): void
+    {
+        $ids = $this->escalatedTickets(3);
+        $this->boardCreates();
+        $this->failCardWriteOf($ids);
+
+        $this->expectException(\RuntimeException::class);
+        try {
+            $this->artisan('tickets:sync-projectstasks');
+        } finally {
+            Http::assertSentCount(3);
+            $this->assertSame(0, SupportTicket::whereKey($ids)->whereNotNull('projectstasks_task_id')->count());
+        }
+    }
+
+    public function test_a_lost_database_connection_stops_the_run_at_once(): void
+    {
+        $ids = $this->escalatedTickets(5);
+        $this->boardCreates();
+        DB::beforeExecuting(function (string $sql, array $bindings) use ($ids) {
+            if (str_starts_with($sql, 'update `support_tickets`') && end($bindings) === $ids[1]) {
+                throw new \PDOException('SQLSTATE[HY000]: General error: 2006 MySQL server has gone away');
+            }
+        });
+
+        try {
+            $this->artisan('tickets:sync-projectstasks');
+            $this->fail('a lost connection must not be swallowed');
+        } catch (\PDOException $e) {
+            $this->assertStringContainsString('gone away', $e->getMessage());
+        }
+        // It stopped at the second ticket: the third and later were not sent in this run.
+        Http::assertSentCount(2);
+    }
+
+    // ── Review of 2ccf1f952, MEDIUM-2: fixed-offset timezones have no transitions ──────────
+
+    public static function fixedOffsetZones(): array
+    {
+        return ['GMT' => ['GMT', 0], 'UTC' => ['UTC', 0], '+01:00' => ['+01:00', 3600], '-03:30' => ['-03:30', -12600],
+            'Etc/GMT-2 (= UTC+2)' => ['Etc/GMT-2', 7200], 'Asia/Kolkata (no DST)' => ['Asia/Kolkata', 19800]];
+    }
+
+    #[DataProvider('fixedOffsetZones')]
+    public function test_latest_instant_supports_zones_without_transitions(string $zone, int $offset): void
+    {
+        $appTz = config('app.timezone');
+        config(['app.timezone' => $zone]);
+        try {
+            $instant = (new \ReflectionMethod(ProjectsTasksTicketSync::class, 'latestInstant'))->invoke(null, '2026-10-25 01:10:00');
+            $this->assertSame(\Carbon\CarbonImmutable::parse('2026-10-25 01:10:00', 'UTC')->getTimestamp() - $offset, $instant->getTimestamp());
+        } finally {
+            config(['app.timezone' => $appTz]);
+        }
+    }
+
+    public function test_the_fail_safe_waits_exactly_30_minutes_with_app_timezone_gmt(): void
+    {
+        $tz = date_default_timezone_get();
+        $appTz = config('app.timezone');
+        config(['app.timezone' => 'GMT']);
+        date_default_timezone_set('GMT');
+        try {
+            $this->boardCreates();
+            $created = \Carbon\CarbonImmutable::parse('2026-10-25 01:10:00', 'UTC');
+            $this->travelTo($created);
+            $ticket = $this->open();
+            $this->travelTo($created->addMinutes(30)->subSecond());
+            $this->sweep();
+            Http::assertNothingSent();
+            $this->travelTo($created->addMinutes(30));
+            $this->sweep();
+            $this->assertSame('LF-9001', $ticket->fresh()->projectstasks_task_id);
+        } finally {
+            config(['app.timezone' => $appTz]);
+            date_default_timezone_set($tz);
+        }
+    }
+
+    public function test_lisbon_keeps_the_conservative_reading_after_the_fixed_offset_fix(): void
+    {
+        $latest = new \ReflectionMethod(ProjectsTasksTicketSync::class, 'latestInstant');
+        $this->inLisbon(function () use ($latest) {
+            $this->assertSame('2026-10-25 01:10:00', $latest->invoke(null, '2026-10-25 01:10:00')->utc()->format('Y-m-d H:i:s'));
+            $this->assertSame('2026-07-15 10:00:00', $latest->invoke(null, '2026-07-15 11:00:00')->utc()->format('Y-m-d H:i:s'));
+        });
+    }
 }

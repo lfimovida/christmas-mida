@@ -110,7 +110,10 @@ class ProjectsTasksTicketSync
     {
         $tz = new \DateTimeZone((string) config('app.timezone'));
         $asUtc = CarbonImmutable::createFromFormat('Y-m-d H:i:s', $wall, 'UTC');
-        $offsets = array_unique(array_column($tz->getTransitions($asUtc->getTimestamp() - 2 * 86400, $asUtc->getTimestamp() + 2 * 86400), 'offset'));
+        // Review of 2ccf1f952 (MEDIUM-2): getTransitions() is false for fixed-offset zones (GMT,
+        // +01:00); the zone's own offset at that moment is always a candidate.
+        $transitions = $tz->getTransitions($asUtc->getTimestamp() - 2 * 86400, $asUtc->getTimestamp() + 2 * 86400) ?: [];
+        $offsets = array_unique([$tz->getOffset($asUtc), ...array_column($transitions, 'offset')]);
         $latest = null;
         foreach ($offsets as $offset) {
             $instant = $asUtc->subSeconds($offset);

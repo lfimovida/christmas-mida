@@ -5,7 +5,10 @@ namespace App\Console\Commands;
 use App\Models\SupportTicket;
 use App\Services\Tickets\ProjectsTasksTicketSync;
 use Illuminate\Console\Command;
+use Illuminate\Database\DetectsLostConnections;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * LF-100391 — a rede de segurança do envio ao ProjectsTasks. O envio normal é
@@ -15,6 +18,8 @@ use Illuminate\Support\Facades\Cache;
  */
 class SyncSupportTicketsToProjectsTasks extends Command
 {
+    use DetectsLostConnections;
+
     protected $signature = 'tickets:sync-projectstasks {--limit=50}';
 
     protected $description = 'Envia ao ProjectsTasks os tickets cujo card ou estado ainda não chegou ao quadro';
@@ -52,11 +57,31 @@ class SyncSupportTicketsToProjectsTasks extends Command
         }
         $pending = SupportTicket::whereKey($window)->get()->sortBy(fn ($t) => array_search($t->id, $window, true))->values();
 
+        // Review of 2ccf1f952 (HIGH-1): one ticket that throws (a failed write after the board
+        // answered, a bad row) must not cut the rest of the window, or the tickets after it would
+        // never be tried. Each failure is logged by id and exception class only (no message: it
+        // can carry SQL bindings) and the ticket stays pending, since nothing was stored for it.
+        // Global failures still stop the run: a lost database connection at once, and a window in
+        // which every ticket threw is rethrown so the scheduler sees the error.
         $sent = 0;
+        $thrown = 0;
+        $last = null;
         foreach ($pending as $ticket) {
-            if (ProjectsTasksTicketSync::push($ticket)) {
-                $sent++;
+            try {
+                if (ProjectsTasksTicketSync::push($ticket)) {
+                    $sent++;
+                }
+            } catch (Throwable $e) {
+                if ($this->causedByLostConnection($e)) {
+                    throw $e;
+                }
+                $thrown++;
+                $last = $e;
+                Log::warning('ProjectsTasks sweep: ticket failed, will retry', ['ticket_id' => $ticket->id, 'exception' => get_class($e)]);
             }
+        }
+        if ($last !== null && $thrown === $pending->count()) {
+            throw $last;
         }
 
         $this->info("Tickets enviados ao ProjectsTasks: {$sent} de {$pending->count()}.");
