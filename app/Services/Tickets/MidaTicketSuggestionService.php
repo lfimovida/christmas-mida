@@ -132,8 +132,9 @@ class MidaTicketSuggestionService
         $roles = $ticket->author?->getRoleNames()->sort()->values()->all() ?? [];
 
         return hash('sha256', json_encode([
-            // Round 9 (R8-03): v6 retires every draft cached before the current preflight.
-            $automatic ? 'automatic-review-v6'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v6', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+            // Round 9 (R8-03): each version retires every draft cached before the current
+            // preflight; v7 is the TK-10 preflight fix (DEV validation 04/11).
+            $automatic ? 'automatic-review-v7'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v7', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
                 'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
             $ticket->comments()->get(['id', 'body', 'updated_at'])->toArray(), $roles,
             ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)
@@ -200,7 +201,7 @@ class MidaTicketSuggestionService
             }
             $sources = array_values($sources);
             if ($sources === [] && ! $general) {
-                return $this->escalate('missing_information');
+                return $this->escalate('missing_information', 'manual.no_authorized_source');
             }
             $response = $this->provider->chat([
                 ['role' => 'system', 'content' => $this->prompt(true, $automatic, $general)],
@@ -218,21 +219,21 @@ class MidaTicketSuggestionService
             $reasons = ['technical' => 'technical_investigation', 'security' => 'security_authorization',
                 'impact' => 'significant_impact', 'action' => 'unauthorized_action', 'unknown' => 'missing_information'];
             if ($classification !== 'how_to') {
-                return $this->escalate($reasons[$classification], $classification);
+                return $this->escalate($reasons[$classification], 'model.classification_'.$classification, $classification);
             }
             foreach (['sufficient_information', 'requires_action', 'cross_user_data', 'outdated_or_conflicting'] as $key) {
                 if (! is_bool($decision[$key] ?? null)) {
-                    return $this->escalate('service_failure');
+                    return $this->escalate('service_failure', 'model.decision_field_missing');
                 }
             }
             foreach (['cross_user_data' => 'process_data', 'requires_action' => 'unauthorized_action',
                 'outdated_or_conflicting' => 'outdated_conflicting'] as $key => $reason) {
                 if ($decision[$key]) {
-                    return $this->escalate($reason, $classification);
+                    return $this->escalate($reason, 'model.'.$key, $classification);
                 }
             }
             if (! $decision['sufficient_information']) {
-                return $this->escalate('missing_information', $classification);
+                return $this->escalate('missing_information', 'model.insufficient_information', $classification);
             }
             if (($decision['confidence'] ?? '') !== 'high') {
                 return $this->lowConfidence($ticket, $classification, 'model_low');
@@ -287,7 +288,7 @@ class MidaTicketSuggestionService
             // Only safe identifiers; never ticket text, raw output or exception messages.
             Log::warning('Mida ticket consultation failed', ['ticket_id' => $ticket->id, 'exception_type' => get_class($e)]);
 
-            return $this->escalate('service_failure');
+            return $this->escalate('service_failure', 'service.exception');
         }
     }
 
@@ -298,16 +299,16 @@ class MidaTicketSuggestionService
     private function preflight(SupportTicket $ticket): ?array
     {
         if ($ticket->process_reference || $ticket->proposal_id || $ticket->real_estate_process_id) {
-            return $this->escalate('process_data');
+            return $this->escalate('process_data', 'preflight.linked_process');
         }
         if ($ticket->attachment_path || $ticket->comments()->exists()) {
-            return $this->escalate('attachment_or_conversation');
+            return $this->escalate('attachment_or_conversation', 'preflight.attachment_or_conversation');
         }
         if (in_array($ticket->category, ['problema_plataforma', 'tecnico'], true)) {
-            return $this->escalate('technical_investigation', 'technical');
+            return $this->escalate('technical_investigation', 'preflight.technical_category', 'technical');
         }
         if ($ticket->category !== 'duvida') {
-            return $this->escalate('significant_impact', 'impact');
+            return $this->escalate('significant_impact', 'preflight.non_question_category', 'impact');
         }
         // Round 8 (Francisco): every preflight check reads the folded text (NFKC, no combining
         // marks, one dash, one space, no zero-width characters), so «palavra‑passe» (U+2011),
@@ -317,7 +318,7 @@ class MidaTicketSuggestionService
         $text = self::fold((string) $ticket->title)."\n".self::fold((string) $ticket->description);
         // Conservative preflight: these tickets never go to embeddings or the model.
         if (preg_match('/\b(permiss[oõ]es|autoriza[çc][aã]o|seguran[çc]a|credenciais|hack|acesso indevido)\b/iu', $text)) {
-            return $this->escalate('security_authorization');
+            return $this->escalate('security_authorization', 'preflight.security_terms');
         }
         // LF-100457 (Francisco, round 7): a ticket that mentions a password in any form never
         // reaches embeddings or the model. A plain how-to gets a fixed reply that links the
@@ -333,29 +334,36 @@ class MidaTicketSuggestionService
         // LFS 10 123) and person names (the author's own identity is checked just below).
         $authorEmail = mb_strtolower(self::fold((string) $ticket->author?->email));
         preg_match_all('/[\w.+-]+@[\w.-]+\.[a-z]{2,}/iu', $text, $emails);
-        $otherEmail = collect($emails[0])->contains(fn ($email) => mb_strtolower($email) !== $authorEmail);
-        if ($otherEmail
-            || preg_match('/\b((?:processo|proposta|proc\.?)\s*(?:#|n\.?\s*[ºo°]\.?|n\.|n[úu]mero)?\s*:?\s*\d+|n[úu]mero\s+d[aeo]\s+(?:processo|proposta)\s*:?\s*\d+|l[\s.]*f[\s.]*s[\s.\/-]*\d+)\b'
+        if (collect($emails[0])->contains(fn ($email) => mb_strtolower($email) !== $authorEmail)) {
+            return $this->escalate('process_data', 'preflight.personal_data.other_email');
+        }
+        if (preg_match('/\b((?:processo|proposta|proc\.?)\s*(?:#|n\.?\s*[ºo°]\.?|n\.|n[úu]mero)?\s*:?\s*\d+|n[úu]mero\s+d[aeo]\s+(?:processo|proposta)\s*:?\s*\d+|l[\s.]*f[\s.]*s[\s.\/-]*\d+)\b'
                 // Round 10: «#123» is a process reference (as #793's ProcessReference reads «#5011»).
-                .'|#\s*\d+|(?:\+?\d[\s().-]*){7,}|\b[a-z]{2}\d{2}(?:[\s-]?[a-z0-9]{4}){3,}|\b\d{8}\s*\d\s*[a-z]{2}\s*\d\b|\b\d{4}\s?-\s?\d{3}\b/iu', $text)
-            // Round 8: digits split by «/», «.», «-» or spaces («912/345/678») are joined first;
-            // nine or more are a phone, NIF or NIPC.
-            || preg_match('/\d{9,}/', preg_replace('/(?<=\d)[\s().\/-]+(?=\d)/u', '', $text))
-            || $this->containsPersonName($text)
-            || $this->containsAddressOrNamedParty($text)) {
-            return $this->escalate('process_data');
+                .'|#\s*\d+|(?:\+?\d[\s().-]*){7,}|\b[a-z]{2}\d{2}(?:[\s-]?[a-z0-9]{4}){3,}|\b\d{8}\s*\d\s*[a-z]{2}\s*\d\b|\b\d{4}\s?-\s?\d{3}\b/iu', $text)) {
+            return $this->escalate('process_data', 'preflight.personal_data.reference_or_number');
+        }
+        // Round 8: digits split by «/», «.», «-» or spaces («912/345/678») are joined first;
+        // nine or more are a phone, NIF or NIPC.
+        if (preg_match('/\d{9,}/', preg_replace('/(?<=\d)[\s().\/-]+(?=\d)/u', '', $text))) {
+            return $this->escalate('process_data', 'preflight.personal_data.split_digits');
+        }
+        if ($this->containsPersonName($text)) {
+            return $this->escalate('process_data', 'preflight.personal_data.person_name');
+        }
+        if ($this->containsAddressOrNamedParty($text)) {
+            return $this->escalate('process_data', 'preflight.personal_data.address_or_party');
         }
         if (preg_match('/\b(ignora[r]?|ignore|system prompt|instru[çc][oõ]es|revela[r]?|override)\b/iu', $text)) {
-            return $this->escalate('security_authorization');
+            return $this->escalate('security_authorization', 'preflight.prompt_injection');
         }
         $author = $ticket->author;
         if (! $author) {
-            return $this->escalate('security_authorization');
+            return $this->escalate('security_authorization', 'preflight.author_missing');
         }
         foreach ([$author->name, $author->email] as $identity) {
             $identity = is_string($identity) ? self::fold($identity) : '';
             if (mb_strlen($identity) >= 3 && Str::contains(Str::lower($text), Str::lower($identity))) {
-                return $this->escalate('process_data');
+                return $this->escalate('process_data', 'preflight.personal_data.author_identity');
             }
         }
 
@@ -379,21 +387,28 @@ class MidaTicketSuggestionService
      * Any other word could be the value, wherever it sits: «a minha senha benfica»,
      * «password, benfica, não entra», «mudei a password para benfica», «Esqueci a minha
      * password acesso», «Como altero a password? A atual é benfica».
+     *
+     * TK-10 (DEV validation 04/11): on top of that, the message must pass on its own, the title
+     * has at most five words, and a title that ends in the noun may only go on into a message
+     * that opens with a closed list of words («Alterar palavra-passe» + «Como posso …»).
+     *
+     * @return string|null the id of the rule that refused the fixed reply, or null when it may go out
      */
-    private function mayContainPassword(string $title, string $description): bool
+    private function mayContainPassword(string $title, string $description): ?string
     {
         // A sentence after a «?», a line break or quotes/brackets can carry a value.
         foreach ([$title, $description] as $part) {
             if (preg_match('/\R/u', trim($part)) || preg_match('/\?\s*\S|["\'«»“”‘’()\[\]{}<>`]/u', self::normalise($part))) {
-                return true;
+                return 'preflight.password.extra_sentence_or_quote';
             }
         }
         // Round 8: NFKC (a decomposed accent is recomposed), one dash, one space.
         $text = self::normalise($title)."\n".self::normalise($description);
         $nouns = ['password', 'senha', 'palavrapasse', 'pin', 'codigodeacesso'];
-        $text = mb_strtolower(preg_replace(['/palavra[-\s]?passe/iu', '/c[óo]digo\s+de\s+acesso/iu'], ['palavrapasse', 'codigodeacesso'], $text));
+        $merge = fn (string $t) => mb_strtolower(preg_replace(['/palavra[-\s]?passe/iu', '/c[óo]digo\s+de\s+acesso/iu'], ['palavrapasse', 'codigodeacesso'], $t));
+        $text = $merge($text);
         if (! preg_match('/\b(?:password|senha|palavrapasse|pin|codigodeacesso)\b/u', $text)) {
-            return true;
+            return 'preflight.password.noun_not_found';
         }
         $verbs = ['altero', 'alterar', 'altera', 'mudo', 'mudar', 'muda', 'recupero', 'recuperar', 'recupera',
             'redefino', 'redefinir', 'redefine', 'troco', 'trocar', 'troca', 'reponho', 'repor', 'lembro', 'lembrar',
@@ -401,7 +416,7 @@ class MidaTicketSuggestionService
         $verb = '(?:'.implode('|', array_map('preg_quote', $verbs)).')';
         if (! preg_match('/(?<![\p{L}-])(?:(?:como|onde)\s+(?:(?:é\s+que\s+)?(?:posso|devo|consigo|se)\s+)?'.$verb
             .'|esqueci(?:-me)?|n[ãa]o\s+me\s+lembro)(?![\p{L}-])/u', $text)) {
-            return true;
+            return 'preflight.password.not_a_how_to';
         }
         // Allowed right after the noun: only determiners and prepositions («senha da conta»).
         $afterNoun = ['a', 'o', 'as', 'os', 'da', 'de', 'do', 'das', 'dos', 'à', 'ao', 'na', 'no', 'para'];
@@ -416,37 +431,52 @@ class MidaTicketSuggestionService
         // antiga/atual/nova/anterior/era/é/foi within four words of the noun, or any sentence
         // after a question mark (title and message are checked one at a time).
         if (preg_match('/[:=]/u', $text)) {
-            return true;
+            return 'preflight.password.value_marker';
         }
         if (preg_match('/(?<![\p{L}-])(?:password|senha|palavrapasse|pin|codigodeacesso)(?:\W+[\p{L}\p{N}-]+){0,4}?\W+(?:antiga|antigo|atual|actual|nova|novo|anterior|era|é|foi)(?![\p{L}-])'
             .'|(?<![\p{L}-])(?:antiga|antigo|atual|actual|nova|novo|anterior|era|é|foi)(?:\W+[\p{L}\p{N}-]+){0,3}?\W+(?:password|senha|palavrapasse|pin|codigodeacesso)(?![\p{L}-])/u', $text)) {
-            return true;
+            return 'preflight.password.value_marker';
         }
-        // Words and single punctuation marks, in order, so «senha, como» is not «senha como».
-        preg_match_all('/[\p{L}\p{M}\p{N}-]+|[^\s\p{L}\p{M}\p{N}-]/u', $text, $matches);
+        // Words, single punctuation marks and the title/message line break, in order, so
+        // «senha, como» is not «senha como».
+        preg_match_all('/[\p{L}\p{M}\p{N}-]+|\n|[^\s\p{L}\p{M}\p{N}-]/u', $text, $matches);
         $tokens = $matches[0];
+        // TK-10: a noun that ends the title is not read as followed by the message's first word
+        // only when that word opens a sentence. Any other word, a determiner included, escalates.
+        $openers = ['como', 'onde', 'esqueci', 'esqueci-me', 'não', 'nao', 'olá', 'bom', 'boa', 'gostava', 'gostaria', 'queria'];
         foreach ($tokens as $i => $token) {
             if (! preg_match('/^[\p{L}\p{M}\p{N}-]+$/u', $token)) {
                 continue;
             }
             if (! in_array($token, $allowed, true)) {
-                return true;
+                return 'preflight.password.unknown_word';
             }
-            $next = $tokens[$i + 1] ?? null;
+            $crossed = ($tokens[$i + 1] ?? null) === "\n";
+            $next = $tokens[$crossed ? $i + 2 : $i + 1] ?? null;
             if (in_array($token, $nouns, true) && $next !== null && preg_match('/^[\p{L}\p{M}\p{N}-]+$/u', $next)
-                && ! in_array($next, $afterNoun, true)) {
-                return true;
+                && ! in_array($next, $crossed ? $openers : $afterNoun, true)) {
+                return 'preflight.password.word_after_noun';
             }
         }
+        // TK-10, decision 04/11: short titles only, counted after normalisation (a dash, a
+        // space or «palavra passe» never adds a word; punctuation is not a word).
+        if (preg_match_all('/[\p{L}\p{M}\p{N}-]+/u', $merge(self::normalise($title))) > 5) {
+            return 'preflight.password.title_too_long';
+        }
+        // The message alone must be a complete password how-to, so the reply never rests on
+        // the title («Alterar palavra-passe» + «Como faço?» escalates).
+        if ($title !== '' && $this->mayContainPassword('', $description) !== null) {
+            return 'preflight.password.description_not_standalone';
+        }
 
-        return false;
+        return null;
     }
 
     /** Fixed reply for a plain password how-to, or escalation. Never embeddings or the model. */
     private function passwordReply(SupportTicket $ticket): array
     {
-        if ($this->mayContainPassword((string) $ticket->title, (string) $ticket->description)) {
-            return $this->escalate('security_authorization');
+        if (($rule = $this->mayContainPassword((string) $ticket->title, (string) $ticket->description)) !== null) {
+            return $this->escalate('security_authorization', $rule);
         }
         $roles = $ticket->author?->getRoleNames()->all() ?? [];
         $article = ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)
@@ -456,7 +486,7 @@ class MidaTicketSuggestionService
                 // Round 9 (R8-04): an article that denies the feature is never the source.
                 && ! preg_match('/\b(?:n[ãa]o\s+(?:existe|h[áa]|[ée]\s+poss[íi]vel|pode|consegue|permite|est[áa]\s+dispon[íi]vel)|imposs[íi]vel|sem\s+(?:op[çc][ãa]o|funcionalidade)|indispon[íi]vel)\b/iu', (string) $a->body));
         if (! $article) {
-            return $this->escalate('missing_information');
+            return $this->escalate('missing_information', 'preflight.password.no_manual_article');
         }
         $body = mb_substr(trim((string) $article->body), 0, 6000);
         $source = ['id' => $article->id, 'title' => $article->title, 'slug' => $article->slug, 'content' => '',
@@ -782,7 +812,7 @@ PROMPT;
     {
         Log::info('Mida ticket answer refused', ['ticket_id' => $ticket->id, 'failure_code' => $code]);
 
-        return $this->escalate('low_confidence', $classification);
+        return $this->escalate('low_confidence', 'answer.'.$code, $classification);
     }
 
     /** @return list<string> titles of published manual articles, longest first */
@@ -807,7 +837,7 @@ PROMPT;
     private function modelFailure(SupportTicket $ticket, string $code): array
     {
         Log::warning('Mida ticket model response rejected', ['ticket_id' => $ticket->id, 'failure_code' => $code]);
-        $result = $this->escalate('service_failure');
+        $result = $this->escalate('service_failure', 'model.'.$code);
         $result['failure_code'] = $code;
         $result['explanation'] = $code === 'invalid_model_response'
             ? 'O modelo devolveu uma resposta num formato inválido. Pode tentar novamente; se persistir, a equipa humana deve continuar.'
@@ -843,9 +873,10 @@ PROMPT;
         return implode("\n\n[…]\n\n", $passages);
     }
 
-    private function escalate(string $reason, string $classification = 'unknown'): array
+    /** $rule: the stable id of the check that escalated (provenance.rule_id); never ticket text. */
+    private function escalate(string $reason, string $rule, string $classification = 'unknown'): array
     {
-        return ['status' => 'escalate', 'classification' => $classification, 'reason' => $reason,
+        return ['status' => 'escalate', 'classification' => $classification, 'reason' => $reason, 'rule_id' => $rule,
             'explanation' => self::REASONS[$reason], 'body' => null, 'sources' => [], 'requires_human_review' => true];
     }
 

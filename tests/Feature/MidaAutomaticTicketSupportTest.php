@@ -999,7 +999,7 @@ class MidaAutomaticTicketSupportTest extends TestCase
             $draft = $ticket->fresh()->mida_suggestion;
             $this->assertSame($this->article->body, $draft['body']);
             $this->assertTrue($draft['requires_human_review']);
-            $this->assertNull($comment->mida_provenance['rule_id']);
+            $this->assertSame('automatic.publish_answers_off', $comment->mida_provenance['rule_id']);
             $this->assertSame($this->article->id, $draft['sources'][0]['id']);
             app(MidaAutomaticTicketSupport::class)->process($ticket->id, $ticket->fresh()->mida_automation['fingerprint']);
             $this->assertSame(1, $ticket->comments()->count());
