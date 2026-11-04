@@ -275,6 +275,30 @@ class MidaAutomaticTicketSupport
             'explanation' => MidaTicketSuggestionService::REASONS[$reason], 'body' => null, 'sources' => []];
     }
 
+    /**
+     * LF-100391 Slice 2 (PR-2): finishes the delivery of an escalation recorded by process()
+     * whose alert never went out (the flag was turned off, or the alert kept failing until the
+     * job gave up). Under the job's own lock, so it never races a running analysis; no Mida
+     * call. True when the ticket was handled (or nothing was left to do).
+     */
+    public function deliverPendingEscalation(int $id): bool
+    {
+        $lock = Cache::lock('mida-ticket-auto:'.$id, 600);
+        if (! $lock->get()) {
+            return false;
+        }
+        try {
+            $ticket = SupportTicket::find($id);
+            if ($ticket && ($ticket->mida_automation['state'] ?? null) === 'escalated') {
+                $this->deliver($ticket);
+            }
+
+            return true;
+        } finally {
+            $lock->release();
+        }
+    }
+
     private function deliver(SupportTicket $ticket): void
     {
         DB::transaction(function () use ($ticket) {
@@ -283,8 +307,11 @@ class MidaAutomaticTicketSupport
                 return;
             }
             $audit = $ticket->mida_automation;
-            if (! self::enabled() || ($audit['notified'] ?? false)
-                || ! in_array($audit['state'] ?? '', ['answered', 'escalated'], true)) {
+            // LF-100391 Slice 2 (PR-2): an escalation already recorded is delivered whatever the flag
+            // (the flag stops new Mida work, not the hand-off of work already done). Answers keep
+            // the flag check as before.
+            if (($audit['notified'] ?? false) || ! in_array($audit['state'] ?? '', ['answered', 'escalated'], true)
+                || ($audit['state'] === 'answered' && ! self::enabled())) {
                 return;
             }
             $key = $audit['fingerprint'];

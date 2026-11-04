@@ -465,4 +465,150 @@ class TicketEscalationTest extends TestCase
         $this->actingAs($this->author)->get(route('tickets.show', $ticket->id))->assertInertia(fn (Assert $page) => $page
             ->where('midaAutomation', null));
     }
+    // ── Pending escalation alerts: an escalation recorded by process() is always delivered ──
+
+    /** Alerts stored in the real in-app channel (the per-ticket key is checked against them). */
+    private function realAlerts(): void
+    {
+        Notification::swap(new \Illuminate\Notifications\ChannelManager($this->app));
+    }
+
+    private function storedEscalationAlerts(): int
+    {
+        return DB::table('notifications')->where('data', 'like', '%support_ticket_escalated%')->count();
+    }
+
+    /** process() escalates (preflight: no model call) while every alert fails, as a job would. */
+    private function escalatedWithAFailedAlert(): SupportTicket
+    {
+        $this->boardCreates();
+        $ticket = $this->open('Permissões', 'Preciso de permissões de gestor.');
+        Notification::shouldReceive('send')->andThrow(new \RuntimeException('alerts down'));
+        try {
+            $this->process($ticket);
+            $this->fail('the failed alert must surface, so the job retries');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('alerts down', $e->getMessage());
+        }
+        $audit = $ticket->fresh()->mida_automation;
+        $this->assertSame(['escalated', false], [$audit['state'], $audit['notified']]);
+        $this->assertSame(TicketEscalation::MIDA_ESCALATED, $ticket->fresh()->escalation_reason);
+
+        return $ticket;
+    }
+
+    public function test_the_flag_turned_off_between_the_escalation_and_its_delivery_still_alerts_once(): void
+    {
+        $this->boardCreates();
+        $ticket = $this->open('Permissões', 'Preciso de permissões de gestor.');
+        $this->realAlerts();
+        // The flag goes off right after the escalation is recorded, before deliver() runs.
+        DB::listen(function ($query) {
+            if (str_contains($query->sql, 'escalation_reason')) {
+                config(['mida_ticket_support.enabled' => false]);
+            }
+        });
+
+        $this->assertSame('done', $this->process($ticket));
+
+        $this->assertFalse((bool) config('mida_ticket_support.enabled'));
+        $this->assertSame(2, $this->storedEscalationAlerts(), 'one per manager');
+        $this->assertTrue($ticket->fresh()->mida_automation['notified']);
+        $this->assertSame(0, $this->provider->calls);
+    }
+
+    public function test_an_alert_that_failed_is_delivered_by_a_later_run_even_with_the_flag_off(): void
+    {
+        $ticket = $this->escalatedWithAFailedAlert();
+        config(['mida_ticket_support.enabled' => false]);
+        $this->realAlerts();
+
+        // A retry of the job does nothing with the flag off: no Mida work, no alert.
+        $this->assertSame('done', $this->process($ticket));
+        $this->assertSame(0, $this->storedEscalationAlerts());
+
+        $this->stale();
+        $this->stale();
+        $this->stale();
+
+        $this->assertSame(2, $this->storedEscalationAlerts());
+        $this->assertTrue($ticket->fresh()->mida_automation['notified']);
+        $this->assertSame(TicketEscalation::MIDA_ESCALATED, $ticket->fresh()->escalation_reason, 'the first reason stays');
+        $this->assertSame([0, 0], [$this->provider->calls, $ticket->comments()->count()], 'no Mida generation while disabled');
+    }
+
+    public function test_a_temporary_alert_failure_is_retried_on_the_next_run(): void
+    {
+        $ticket = $this->escalatedWithAFailedAlert();
+        // Still failing on the first recovery run.
+        $this->stale(1);
+        $this->assertFalse($ticket->fresh()->mida_automation['notified']);
+
+        $this->realAlerts();
+        $this->stale();
+
+        $this->assertSame(2, $this->storedEscalationAlerts());
+        $this->assertTrue($ticket->fresh()->mida_automation['notified']);
+    }
+
+    public function test_a_partly_sent_alert_is_completed_without_duplicates(): void
+    {
+        // One manager was alerted before the failure; the retry alerts only the other one.
+        $ticket = $this->escalatedWithAFailedAlert();
+        $this->realAlerts();
+        \App\Services\Tickets\SupportTicketReplyNotifier::notifySupport(
+            SupportTicket::find($ticket->id)->forceFill(['assigned_to' => null]), 'escalation:'.$ticket->id);
+        $this->assertSame(2, $this->storedEscalationAlerts());
+        DB::table('notifications')->where('notifiable_id', $this->admin->id)->delete();
+
+        $this->stale();
+        $this->stale();
+
+        $this->assertSame(1, $this->ceo->notifications()->count());
+        $this->assertSame(1, $this->admin->notifications()->count());
+    }
+
+    public function test_the_recovery_waits_for_a_job_that_holds_the_ticket(): void
+    {
+        $ticket = $this->escalatedWithAFailedAlert();
+        $this->realAlerts();
+        $lock = Cache::lock('mida-ticket-auto:'.$ticket->id, 600);
+        $this->assertTrue($lock->get());
+
+        $this->stale();
+        $this->assertSame(0, $this->storedEscalationAlerts());
+
+        $lock->release();
+        $this->stale();
+        $this->assertSame(2, $this->storedEscalationAlerts());
+    }
+
+    public function test_the_recovery_and_a_job_retry_together_alert_once(): void
+    {
+        $ticket = $this->escalatedWithAFailedAlert();
+        $this->realAlerts();
+
+        $this->assertSame('done', $this->process($ticket));
+        $this->stale();
+        $this->assertSame('done', $this->process($ticket));
+
+        $this->assertSame(2, $this->storedEscalationAlerts());
+    }
+
+    public function test_legacy_and_answered_tickets_are_not_touched_by_the_alert_recovery(): void
+    {
+        $this->realAlerts();
+        // An escalation from before PR-2 (no escalated_at) and an answer: never alerted here.
+        $legacy = SupportTicket::create(['user_id' => $this->author->id, 'category' => 'duvida', 'title' => 'Antigo',
+            'description' => 'S', 'status' => SupportTicket::STATUS_OPEN]);
+        SupportTicket::whereKey($legacy->id)->toBase()->update(['mida_automation' => json_encode(['state' => 'escalated', 'fingerprint' => 'x', 'notified' => false])]);
+        $answered = SupportTicket::create(['user_id' => $this->author->id, 'category' => 'duvida', 'title' => 'Resposta',
+            'description' => 'S', 'status' => SupportTicket::STATUS_OPEN]);
+        SupportTicket::whereKey($answered->id)->toBase()->update(['mida_automation' => json_encode(['state' => 'answered', 'fingerprint' => 'y',
+            'notified' => false, 'author_informed' => true]), 'escalated_at' => now()]);
+
+        $this->stale();
+
+        $this->assertSame(0, DB::table('notifications')->count());
+    }
 }

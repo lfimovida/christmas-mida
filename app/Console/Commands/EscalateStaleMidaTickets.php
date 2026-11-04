@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\SupportTicket;
+use App\Services\Tickets\MidaAutomaticTicketSupport;
 use App\Services\Tickets\MidaTicketSuggestionService;
 use App\Services\Tickets\ProjectsTasksTicketSync;
 use App\Services\Tickets\TicketEscalation;
@@ -56,6 +57,31 @@ class EscalateStaleMidaTickets extends Command
                 }
             });
         $this->info("Tickets passados a humano por espera da MIDA: {$escalated}.");
+
+        // Second pass: an escalation process() recorded whose alert never went out (the flag was
+        // turned off before delivery, or the alert kept failing until the job gave up). The queued
+        // pass above never sees these: they are already escalated. Only PR-2 escalations
+        // (escalated_at set) with notified explicitly false; delivery is idempotent.
+        $delivered = 0;
+        $support = app(MidaAutomaticTicketSupport::class);
+        SupportTicket::query()->whereNotNull('escalated_at')->where('mida_automation->state', 'escalated')
+            ->chunkById(100, function ($tickets) use ($support, &$delivered, &$failed) {
+                foreach ($tickets as $ticket) {
+                    if (($ticket->mida_automation['notified'] ?? null) !== false) {
+                        continue;
+                    }
+                    try {
+                        $delivered += $support->deliverPendingEscalation($ticket->id) ? 1 : 0;
+                    } catch (Throwable $e) {
+                        if ($this->causedByLostConnection($e)) {
+                            throw $e;
+                        }
+                        $failed++;
+                        Log::warning('Pending escalation alert not delivered, will retry', ['ticket_id' => $ticket->id, 'exception' => get_class($e)]);
+                    }
+                }
+            });
+        $this->info("Alertas de escalamento pendentes entregues: {$delivered}.");
 
         return $failed === 0 ? self::SUCCESS : self::FAILURE;
     }
