@@ -1,12 +1,21 @@
-# Joins the internal network (headscale), updates the service's compose and
-# IMAGE_TAG on Coolify, restarts it and waits for the new image to answer. The
-# Coolify API is only reachable over the internal network; the final check goes
-# to the public address.
+# Joins the internal network (headscale) and deploys on Coolify, then waits for
+# the public address to answer. The Coolify API is only reachable over the
+# internal network; the final check goes to the public address.
+#   svcUuid (DEV): a Coolify Service running the pipeline image. Updates its
+#     compose and IMAGE_TAG, restarts it, checks versao.txt.
+#   appUuid (PROD, LF-100610): the Coolify Application that serves lfimovida.pt.
+#     It builds from source with its own compose and volumes (the live DB is in
+#     them), so the pipeline only pins the commit and deploys, like the by-hand
+#     deploys did. Its compose is never sent from here.
 parameters:
   - name: tagPrefix
     type: string
   - name: svcUuid
     type: string
+    default: ''
+  - name: appUuid
+    type: string
+    default: ''
   - name: coolifyToken
     type: string
   - name: settleSeconds
@@ -36,6 +45,10 @@ steps:
       TAG="${{ parameters.tagPrefix }}-$(Build.SourceVersion)"
       BASE="$(coolifyUrl)/api/v1"
       SVC="${{ parameters.svcUuid }}"
+      APP="${{ parameters.appUuid }}"
+      [[ -n "$SVC" || -n "$APP" ]] || { echo "##[error]set svcUuid or appUuid"; exit 1; }
+      # A variable missing from the group would arrive as the literal "$(NAME)".
+      [[ -z "$APP" || "$APP" =~ ^[a-z0-9]{24}$ ]] || { echo "##[error]appUuid is not a Coolify uuid: '$APP'"; exit 1; }
       AUTH="Authorization: Bearer $COOLIFY_TOKEN"
 
       if [[ -n "${PREDEPLOY_BACKUP:-}" ]]; then
@@ -43,7 +56,11 @@ steps:
         # the deploy. The key only runs the forced command predeploy-backup on
         # the target box (no shell); the commit goes in the dump's name.
         # The backup is switched on by the template condition on `env:` below.
-        [[ -n "${PREDEPLOY_KNOWN_HOSTS:-}" ]] || { echo "##[error]PREDEPLOY_KNOWN_HOSTS is empty: refusing to trust an unpinned backup host"; exit 1; }
+        # A variable missing from the group arrives as the literal "$(NAME)".
+        for v in PREDEPLOY_KNOWN_HOSTS PREDEPLOY_SSH_KEY_B64 PREDEPLOY_HOST; do
+          val="${!v:-}"
+          [[ -n "$val" && "$val" != '$('* ]] || { echo "##[error]$v is not set: refusing to deploy without the pre-deploy backup"; exit 1; }
+        done
         # ProxyCommand needs the OpenBSD netcat (-X 5 = SOCKS5).
         if ! { command -v nc >/dev/null && nc -h 2>&1 | grep -q -- '-X'; }; then
           sudo apt-get install -y netcat-openbsd >/dev/null
@@ -74,12 +91,52 @@ steps:
         echo "##[section]pre-deploy backup done"
       fi
 
-      python3 deploy/coolify-compose.py "$(GITEA_REGISTRY)/outsmartis/$(imageRepo)" > /tmp/compose.yml
-      printf '{"docker_compose_raw":"%s"}' "$(base64 -w0 /tmp/compose.yml)" > /tmp/compose.json
-
       export ALL_PROXY=socks5://localhost:1055
       # A freshly joined node can take a few seconds to reach Coolify.
       for i in $(seq 1 12); do curl -s -o /dev/null --max-time 5 "$(coolifyUrl)/api/health" && break; sleep 5; done
+
+      if [[ -n "$APP" ]]; then
+        SHA="$(Build.SourceVersion)"
+        [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "##[error]need the full commit sha, got '$SHA'"; exit 1; }
+        # A dead Coolify token answers HTTP 200 {"message":"Unauthenticated."}.
+        api() {
+          local out
+          out=$(curl -sS --fail-with-body --max-time 30 -H "$AUTH" -H 'Accept: application/json' "$@") || { echo "##[error]Coolify: ${out:0:300}" >&2; return 1; }
+          if grep -q 'Unauthenticated' <<<"$out"; then echo "##[error]Coolify refused the token" >&2; return 1; fi
+          printf '%s' "$out"
+        }
+        ROLLBACK=$(api "$BASE/applications/$APP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("git_commit_sha") or "")')
+        echo "##[section]pinned before this deploy: $ROLLBACK (rollback = re-run the pipeline on that commit)"
+        api -X PATCH -H 'Content-Type: application/json' -d "{\"git_commit_sha\":\"$SHA\"}" "$BASE/applications/$APP" >/dev/null
+        DEP=$(api -X POST "$BASE/deploy?uuid=$APP&force=true" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(((d.get("deployments") or [{}])[0]).get("deployment_uuid",""))')
+        [[ -n "$DEP" ]] || { echo "##[error]Coolify returned no deployment_uuid"; exit 1; }
+        echo "[coolify] deployment $DEP"
+        # The build runs on the server (composer, npm, vite): 10-20 min.
+        ST=""
+        for i in $(seq 1 120); do
+          ST=$(api "$BASE/deployments/$DEP" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status",""))' || true)
+          echo "[$i] $(date -u +%H:%M:%S) $ST"
+          case "$ST" in finished|failed|cancelled*) break;; esac
+          sleep 20
+        done
+        [[ "$ST" == finished ]] || { echo "##[error]deployment $DEP ended as '$ST'. Rollback commit: $ROLLBACK"; exit 1; }
+        unset ALL_PROXY
+
+        # The entrypoint migrates and runs the seeders on every start: the app
+        # answers 5xx for a few minutes before it is up.
+        sleep ${{ parameters.settleSeconds }}
+        URL="https://$(APP_HOST)"
+        for i in $(seq 1 40); do
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$URL/iniciar-sessao" || echo 000)
+          [[ "$CODE" == 200 ]] && { echo "##[section]$URL/iniciar-sessao -> 200 on $SHA"; exit 0; }
+          echo "[$i] /iniciar-sessao -> $CODE"; sleep 20
+        done
+        echo "##[error]$URL/iniciar-sessao is not answering 200 after the wait. Rollback commit: $ROLLBACK"; exit 1
+      fi
+
+      python3 deploy/coolify-compose.py "$(GITEA_REGISTRY)/outsmartis/$(imageRepo)" > /tmp/compose.yml
+      printf '{"docker_compose_raw":"%s"}' "$(base64 -w0 /tmp/compose.yml)" > /tmp/compose.json
+
       # Always show the status code: `curl -sf` hid a 401 behind "exit 22".
       CURL=(curl -sS --fail-with-body -o /dev/null -w "[coolify] %{url_effective} -> HTTP %{http_code}\n")
       "${CURL[@]}" -H "$AUTH" -H 'Content-Type: application/json' -X PATCH --data @/tmp/compose.json "$BASE/services/$SVC"
@@ -104,7 +161,7 @@ steps:
         echo "[$i] /up -> $CODE, versao.txt = '${VERSAO}' (expecting $TAG)"; sleep 20
       done
       echo "##[error]$URL is not serving $TAG after the wait"; exit 1
-    displayName: 'headscale + compose + IMAGE_TAG + restart + probe'
+    displayName: 'headscale + Coolify deploy + probe'
     env:
       COOLIFY_TOKEN: ${{ parameters.coolifyToken }}
       HS_AUTHKEY: $(HS_AUTHKEY)
@@ -112,3 +169,4 @@ steps:
         PREDEPLOY_BACKUP: 'yes'
         PREDEPLOY_SSH_KEY_B64: $(PREDEPLOY_SSH_KEY_B64)
         PREDEPLOY_KNOWN_HOSTS: $(PREDEPLOY_KNOWN_HOSTS)
+        PREDEPLOY_HOST: $(PREDEPLOY_HOST)
