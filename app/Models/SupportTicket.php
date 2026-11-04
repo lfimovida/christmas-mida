@@ -77,7 +77,25 @@ class SupportTicket extends Model
         'projectstasks_synced_at' => 'datetime',
         'resolved_at' => 'datetime',
         'closed_at' => 'datetime',
+        'escalated_at' => 'datetime',
     ];
+
+    /** LF-100391 Slice 2: the ProjectsTasks card is created with the ticket (NULL means this too). */
+    public const CARD_IMMEDIATE = 'immediate';
+
+    /** LF-100391 Slice 2: the card waits until a human is needed. */
+    public const CARD_ON_ESCALATION = 'on_escalation';
+
+    protected static function booted(): void
+    {
+        // The card mode is decided once, when the ticket is created; it never changes afterwards,
+        // so tickets created before Slice 2 (NULL) keep their behaviour.
+        static::updating(function (self $ticket) {
+            if ($ticket->isDirty('projectstasks_card_mode')) {
+                throw new \LogicException('projectstasks_card_mode is set at creation only.');
+            }
+        });
+    }
 
     public function author(): BelongsTo
     {

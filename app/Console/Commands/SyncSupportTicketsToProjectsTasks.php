@@ -26,7 +26,8 @@ class SyncSupportTicketsToProjectsTasks extends Command
             return self::SUCCESS;
         }
 
-        $pending = SupportTicket::query()
+        // LF-100391 Slice 2: the same gate as every push, so a deferred card is not created here.
+        $pending = ProjectsTasksTicketSync::whereAllowsCard(SupportTicket::query())
             ->where(fn ($q) => $q->whereNull('projectstasks_task_id')
                 ->orWhereNull('projectstasks_synced_status')
                 ->orWhereColumn('projectstasks_synced_status', '!=', 'status'))

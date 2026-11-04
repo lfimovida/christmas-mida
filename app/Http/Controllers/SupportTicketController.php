@@ -93,7 +93,8 @@ class SupportTicketController extends Controller
         $reference = trim((string) ($validated['process_reference'] ?? '')) ?: null;
         [$proposalId, $realEstateProcessId] = self::resolveProcess($reference);
 
-        $ticket = SupportTicket::create([
+        // LF-100391 Slice 2: the card mode is decided here, once (forceCreate: it is not fillable).
+        $ticket = SupportTicket::forceCreate([
             'user_id' => $user->id,
             'category' => $validated['category'],
             'title' => trim($validated['title']),
@@ -105,6 +106,8 @@ class SupportTicketController extends Controller
             'page_url' => self::samePageUrl($validated['page_url'] ?? null),
             'user_agent' => mb_substr((string) $request->userAgent(), 0, 255) ?: null,
             'author_role' => SupportTicket::roleLabelFor($user),
+            'projectstasks_card_mode' => MidaAutomaticTicketSupport::admits($validated['category'])
+                ? SupportTicket::CARD_ON_ESCALATION : SupportTicket::CARD_IMMEDIATE,
         ]);
 
         if ($file = $request->file('attachment')) {

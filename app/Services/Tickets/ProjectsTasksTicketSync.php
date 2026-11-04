@@ -3,6 +3,8 @@
 namespace App\Services\Tickets;
 
 use App\Models\SupportTicket;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -31,6 +33,36 @@ class ProjectsTasksTicketSync
             && filled(config('services.projectstasks.tickets_secret'));
     }
 
+    /**
+     * LF-100391 Slice 2: Mida states that already mean a human must act (an escalation, a
+     * failure, «Não resolvido», a draft for review, or a human edit of a queued ticket). From
+     * PR-2 on, TicketEscalation also sets escalated_at for these.
+     */
+    private const HUMAN_STATES = ['escalated', 'invalidated'];
+
+    /**
+     * LF-100391 Slice 2 — the one gate for a card. A ticket created `on_escalation` gets a card
+     * only once a human is needed; every other ticket (`immediate`, or NULL from before Slice 2)
+     * behaves as before. A ticket that already has a card keeps being updated.
+     */
+    public static function allowsCard(SupportTicket $ticket): bool
+    {
+        return $ticket->projectstasks_card_mode !== SupportTicket::CARD_ON_ESCALATION
+            || filled($ticket->projectstasks_task_id)
+            || $ticket->escalated_at !== null
+            || in_array($ticket->mida_automation['state'] ?? null, self::HUMAN_STATES, true);
+    }
+
+    /** allowsCard() in SQL, for the scheduled sweep. The two must stay identical. */
+    public static function whereAllowsCard(Builder $query): Builder
+    {
+        return $query->where(fn ($q) => $q->whereNull('projectstasks_card_mode')
+            ->orWhere('projectstasks_card_mode', '!=', SupportTicket::CARD_ON_ESCALATION)
+            ->orWhereNotNull('projectstasks_task_id')
+            ->orWhereNotNull('escalated_at')
+            ->orWhereIn('mida_automation->state', self::HUMAN_STATES));
+    }
+
     /** Falta levar ao quadro o card ou o estado atual deste ticket? */
     public static function needsSync(SupportTicket $ticket): bool
     {
@@ -41,6 +73,10 @@ class ProjectsTasksTicketSync
     /**
      * Envia o que falta. Devolve true quando o quadro confirmou (ou quando não
      * havia nada a enviar), false quando ficou por enviar.
+     *
+     * Slice 2: one push per ticket at a time (the request's push and the sweep can overlap),
+     * and the gate and needsSync() read the current row inside the lock, so a second push
+     * sees the card the first one stored. Busy: false, the sweep tries again.
      */
     public static function push(SupportTicket $ticket): bool
     {
@@ -48,10 +84,24 @@ class ProjectsTasksTicketSync
             return false;
         }
 
-        if (! self::needsSync($ticket)) {
-            return true;
+        $lock = Cache::lock('projectstasks-ticket:'.$ticket->id, 60);
+        if (! $lock->get()) {
+            return false;
         }
+        try {
+            $ticket = SupportTicket::find($ticket->id);
+            if (! $ticket || ! self::allowsCard($ticket) || ! self::needsSync($ticket)) {
+                return true;
+            }
 
+            return self::send($ticket);
+        } finally {
+            $lock->release();
+        }
+    }
+
+    private static function send(SupportTicket $ticket): bool
+    {
         // Sem card, um ticket ainda aberto é um «created»; um que já mudou de
         // estado vai como «status_changed», que no quadro cria o card em falta
         // e aplica o estado de uma vez.

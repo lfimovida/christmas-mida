@@ -28,6 +28,12 @@ class MidaAutomaticTicketSupport
         return (bool) config('mida_ticket_support.enabled', false);
     }
 
+    /** LF-100391 Slice 2: the tickets Mida analyses, so their ProjectsTasks card waits (D2). */
+    public static function admits(string $category): bool
+    {
+        return self::enabled() && $category === 'duvida';
+    }
+
     /** Queued payload contains only an ID and hash, never customer/ticket text. */
     public static function fingerprint(SupportTicket $ticket): string
     {
@@ -38,7 +44,7 @@ class MidaAutomaticTicketSupport
 
     public function schedule(SupportTicket $ticket): void
     {
-        if (! self::enabled() || $ticket->category !== 'duvida') {
+        if (! self::admits($ticket->category)) {
             return;
         }
         $fingerprint = self::fingerprint($ticket);
