@@ -13,3 +13,13 @@ export const REMINDER_INTERVALS = [
 // Anything off the list reads as the default, like intervalFor() on the server.
 export const reminderIntervalLabel = (value) =>
     (REMINDER_INTERVALS.find((o) => o.value === Number(value)) || REMINDER_INTERVALS[0]).label;
+
+// When the FIRST reminder leaves, for the box with the cadence still off.
+// Arming stamps today as the last evaluated day, and the next send is that day
+// plus N working days (SendDailyBankReminders::earliestByInterval): the next
+// working day by default, five working days later with «Semanal» (#833).
+export const firstReminderPhrase = (value) => {
+    const n = (REMINDER_INTERVALS.find((o) => o.value === Number(value)) || REMINDER_INTERVALS[0]).value;
+
+    return n === 1 ? 'no dia útil seguinte' : `${n} dias úteis depois`;
+};
