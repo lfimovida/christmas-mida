@@ -3,6 +3,7 @@
 namespace App\Services\Tickets;
 
 use App\Models\SupportTicket;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -52,53 +53,103 @@ class ProjectsTasksTicketSync
     private const OPEN_STATUSES = [SupportTicket::STATUS_OPEN, SupportTicket::STATUS_IN_REVIEW];
 
     /**
-     * LF-100391 Slice 2 — the one gate for a card. A ticket created `on_escalation` (exact
-     * value) gets a card only once a human is needed; every other ticket (`immediate`, NULL
-     * from before Slice 2, or any other stored value) behaves as before. A ticket that
-     * already has a card keeps being updated.
+     * The one definition of a card id the board confirmed: 1 to 40 characters (the column),
+     * none of them whitespace (any Unicode space included) or a control/format/unassigned
+     * character. Used when a reply is stored and when deciding whether a ticket has a card.
      */
-    public static function allowsCard(SupportTicket $ticket): bool
+    public static function validTaskId(mixed $taskId): bool
     {
-        if ($ticket->projectstasks_card_mode !== SupportTicket::CARD_ON_ESCALATION) {
-            return true;
-        }
-        $state = $ticket->mida_automation['state'] ?? null;
-
-        return trim((string) $ticket->projectstasks_task_id, ' ') !== ''
-            || $ticket->escalated_at !== null
-            || in_array($state, self::HUMAN_STATES, true)
-            || (($state === null || $state === 'queued')
-                && in_array($ticket->status, self::OPEN_STATUSES, true)
-                && (! MidaAutomaticTicketSupport::enabled()
-                    || ($ticket->created_at !== null && $ticket->created_at->lte(now()->subMinutes(self::FAILSAFE_MINUTES)))));
+        return is_string($taskId) && preg_match('/\A[^\p{C}\p{Z}\s]{1,40}\z/u', $taskId) === 1;
     }
 
     /**
-     * allowsCard() in SQL, for the scheduled sweep. The two must stay identical: BINARY makes
-     * the comparisons case-sensitive like PHP's, TRIM matches trim(' ') on the card id, and
-     * whereNull on the JSON path also covers a missing key and a JSON null.
+     * LF-100391 Slice 2 — the ONE eligibility rule for a card, in PHP only (the sweep's SQL is
+     * just a wider prefilter, see whereMaySync()). Every ticket not created `on_escalation`
+     * (exact value: `immediate`, NULL from before Slice 2, anything else) behaves as before. A
+     * deferred ticket that already has a card keeps being updated. Otherwise it gets a NEW card
+     * only while it is still open (a resolution or closure needs no card, review MEDIUM-4) and
+     * once a human is needed: escalated_at, a Mida state that means a human, or the fail-safe.
      */
-    public static function whereAllowsCard(Builder $query): Builder
+    public static function allowsCard(SupportTicket $ticket): bool
     {
-        $state = "json_unquote(json_extract(`mida_automation`, '$.\"state\"'))";
-        $in = fn (array $values) => implode(', ', array_fill(0, count($values), '?'));
+        if ($ticket->projectstasks_card_mode !== SupportTicket::CARD_ON_ESCALATION
+            || self::validTaskId($ticket->projectstasks_task_id)) {
+            return true;
+        }
+        if (! in_array($ticket->status, self::OPEN_STATUSES, true)) {
+            return false;
+        }
+        $state = $ticket->mida_automation['state'] ?? null;
 
-        return $query->where(fn ($q) => $q->whereNull('projectstasks_card_mode')
-            ->orWhereRaw('BINARY `projectstasks_card_mode` <> ?', [SupportTicket::CARD_ON_ESCALATION])
-            ->orWhereRaw("TRIM(`projectstasks_task_id`) <> ''")
-            ->orWhereNotNull('escalated_at')
-            ->orWhereRaw("BINARY {$state} IN ({$in(self::HUMAN_STATES)})", self::HUMAN_STATES)
-            ->orWhere(fn ($f) => $f
-                ->where(fn ($s) => $s->whereNull('mida_automation->state')->orWhereRaw("BINARY {$state} = 'queued'"))
-                ->whereRaw("BINARY `status` IN ({$in(self::OPEN_STATUSES)})", self::OPEN_STATUSES)
-                ->when(MidaAutomaticTicketSupport::enabled(),
-                    fn ($t) => $t->where('created_at', '<=', now()->subMinutes(self::FAILSAFE_MINUTES)))));
+        return $ticket->escalated_at !== null
+            || in_array($state, self::HUMAN_STATES, true)
+            || (($state === null || $state === 'queued')
+                && (! MidaAutomaticTicketSupport::enabled() || self::olderThanFailsafe($ticket)));
+    }
+
+    /**
+     * At least FAILSAFE_MINUTES of real time since creation (review MEDIUM-2). created_at holds
+     * a wall-clock time in the app timezone with no offset; in the hour the clocks go back that
+     * time names two instants, and the stored value cannot tell them apart. It is read as the
+     * LATER of the instants it can name, so the fail-safe is never early (at worst one hour
+     * late, for a ticket created in the first of the two repeated hours).
+     */
+    private static function olderThanFailsafe(SupportTicket $ticket): bool
+    {
+        $wall = $ticket->getRawOriginal('created_at');
+        if (! is_string($wall) || ! preg_match('/\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/', $wall)) {
+            return false;
+        }
+
+        // Elapsed seconds on the Unix clock, never wall-clock arithmetic.
+        return self::latestInstant(substr($wall, 0, 19))->getTimestamp() <= now()->getTimestamp() - self::FAILSAFE_MINUTES * 60;
+    }
+
+    /** The latest real instant a «Y-m-d H:i:s» wall-clock time can name in the app timezone. */
+    private static function latestInstant(string $wall): CarbonImmutable
+    {
+        $tz = new \DateTimeZone((string) config('app.timezone'));
+        $asUtc = CarbonImmutable::createFromFormat('Y-m-d H:i:s', $wall, 'UTC');
+        $offsets = array_unique(array_column($tz->getTransitions($asUtc->getTimestamp() - 2 * 86400, $asUtc->getTimestamp() + 2 * 86400), 'offset'));
+        $latest = null;
+        foreach ($offsets as $offset) {
+            $instant = $asUtc->subSeconds($offset);
+            if ($instant->setTimezone($tz)->format('Y-m-d H:i:s') === $wall && ($latest === null || $instant->gt($latest))) {
+                $latest = $instant;
+            }
+        }
+
+        // A time that does not exist (the hour skipped when the clocks go forward): PHP's reading.
+        return $latest ?? CarbonImmutable::createFromFormat('Y-m-d H:i:s', $wall, $tz);
+    }
+
+    /**
+     * The sweep's prefilter. It does NOT decide eligibility (allowsCard() does, under the lock)
+     * and reads no JSON: it keeps every row that may need a sync (no plain-ASCII card id, no
+     * confirmed status, or a different one) and leaves out only deferred tickets (exact mode)
+     * with no card id that are no longer open, which allowsCard() can never allow. Any other
+     * doubt keeps the row; push() then sends nothing for it.
+     */
+    public static function whereMaySync(Builder $query): Builder
+    {
+        $in = implode(', ', array_fill(0, count(self::OPEN_STATUSES), '?'));
+
+        return $query
+            ->where(fn ($q) => $q->whereNull('projectstasks_task_id')
+                ->orWhereRaw("`projectstasks_task_id` NOT REGEXP '^[A-Za-z0-9._:-]{1,40}$'")
+                ->orWhereNull('projectstasks_synced_status')
+                ->orWhereRaw('BINARY `projectstasks_synced_status` <> BINARY `status`'))
+            ->whereNot(fn ($q) => $q
+                // COALESCE: with a NULL mode the test is false, not NULL, so the row is kept.
+                ->whereRaw('COALESCE(BINARY `projectstasks_card_mode` = ?, 0) = 1', [SupportTicket::CARD_ON_ESCALATION])
+                ->whereNull('projectstasks_task_id')
+                ->whereRaw("COALESCE(BINARY `status` NOT IN ({$in}), 0) = 1", self::OPEN_STATUSES));
     }
 
     /** Falta levar ao quadro o card ou o estado atual deste ticket? */
     public static function needsSync(SupportTicket $ticket): bool
     {
-        return ! $ticket->projectstasks_task_id
+        return ! self::validTaskId($ticket->projectstasks_task_id)
             || $ticket->projectstasks_synced_status !== $ticket->status;
     }
 
@@ -137,7 +188,7 @@ class ProjectsTasksTicketSync
         // Sem card, um ticket ainda aberto é um «created»; um que já mudou de
         // estado vai como «status_changed», que no quadro cria o card em falta
         // e aplica o estado de uma vez.
-        $event = ! $ticket->projectstasks_task_id && $ticket->status === SupportTicket::STATUS_OPEN
+        $event = ! self::validTaskId($ticket->projectstasks_task_id) && $ticket->status === SupportTicket::STATUS_OPEN
             ? 'created'
             : 'status_changed';
 
@@ -156,7 +207,8 @@ class ProjectsTasksTicketSync
         }
 
         $taskId = $response->json('taskId');
-        if (! $response->successful() || ! is_string($taskId) || $taskId === '') {
+        // Review MEDIUM-3: a 2xx without a valid id is not a confirmation; nothing is stored.
+        if (! $response->successful() || ! self::validTaskId($taskId)) {
             Log::warning('ProjectsTasks recusou o ticket', [
                 'ticket_id' => $ticket->id,
                 'status' => $response->status(),
@@ -169,7 +221,7 @@ class ProjectsTasksTicketSync
         // Só as colunas da sincronização, e sem mexer no updated_at: a lista
         // de tickets ordena pela última atividade de uma pessoa.
         SupportTicket::whereKey($ticket->id)->update([
-            'projectstasks_task_id' => mb_substr($taskId, 0, 40),
+            'projectstasks_task_id' => $taskId,
             'projectstasks_synced_status' => $ticket->status,
             'projectstasks_synced_at' => now(),
         ]);

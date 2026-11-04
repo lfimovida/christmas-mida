@@ -211,7 +211,7 @@ class SupportTicketCardModeTest extends TestCase
         $this->assertNull($old->fresh()->projectstasks_card_mode);
     }
 
-    public function test_the_sweep_selects_exactly_the_tickets_the_gate_allows(): void
+    public function test_the_sweep_sends_exactly_the_tickets_the_rule_allows(): void
     {
         $this->boardCreates();
         $rows = [];
@@ -225,8 +225,9 @@ class SupportTicketCardModeTest extends TestCase
             }
         }
         $expected = collect($rows)->filter(fn ($t) => ProjectsTasksTicketSync::allowsCard($t->fresh()))->pluck('id')->sort()->values()->all();
-        $sql = ProjectsTasksTicketSync::whereAllowsCard(SupportTicket::query())->pluck('id')->sort()->values()->all();
-        $this->assertSame($expected, $sql);
+        // The SQL only narrows: it keeps every ticket the rule allows (here, all 30: they are open).
+        $prefilter = ProjectsTasksTicketSync::whereMaySync(SupportTicket::query())->pluck('id')->all();
+        $this->assertSame([], array_values(array_diff($expected, $prefilter)));
         // 30 rows; on_escalation without a human signal: queued/answered/none, no escalated_at = 3 held back.
         $this->assertCount(27, $expected);
 
@@ -583,25 +584,27 @@ class SupportTicketCardModeTest extends TestCase
             && ! str_contains(json_encode($request->data(), JSON_UNESCAPED_UNICODE), $this->author->email));
     }
 
-    // ── Review of 366f7d5a0: LOW-1 PHP/SQL equivalence on invalid and legacy values ───
+    // ── Review of 366f7d5a0 (LOW-1) and 7e18c8d0b (LOW-5): one rule, the SQL only narrows ──
 
-    public function test_P1_the_php_gate_and_the_sql_filter_agree_on_every_stored_value(): void
+    public function test_P1_the_sweep_prefilter_keeps_every_ticket_the_rule_would_send(): void
     {
         $this->boardCreates();
         $rows = [];
         $modes = [null, '', ' ', 'immediate', 'on_escalation', 'ON_ESCALATION', 'On_Escalation', 'on_escalation ', 'other'];
-        $autos = [null, [], ['x' => 1], ['state' => null], ['state' => ['x']], ['state' => 1], ['state' => 'queued'], ['state' => 'QUEUED'],
-            ['state' => 'answered'], ['state' => 'escalated'], ['state' => 'ESCALATED'], ['state' => 'invalidated'], ['state' => 'null']];
-        $tasks = [null, '', ' ', '  ', "\t", 'LF-1'];
+        // Raw JSON, duplicate keys included (PHP keeps the last one).
+        $autos = [null, '[]', '{"x":1}', '{"state":null}', '{"state":["x"]}', '{"state":1}', '{"state":"queued"}', '{"state":"QUEUED"}',
+            '{"state":"answered"}', '{"state":"escalated"}', '{"state":"ESCALATED"}', '{"state":"invalidated"}', '{"state":"null"}',
+            '{"state":"answered","state":"escalated"}', '{"state":"escalated","state":"answered"}'];
+        $tasks = [null, '', ' ', "\t", "\u{00A0}", "\u{2003}", "\u{200B}", "LF-1\u{0007}", "LF\u{0000}1", ' LF-1', 'LF-1', 'TK_1.a:b', 'ação-1'];
         foreach ($modes as $mode) {
             foreach ($autos as $auto) {
                 foreach ($tasks as $task) {
                     foreach ([SupportTicket::STATUS_OPEN, SupportTicket::STATUS_RESOLVED, 'ABERTO'] as $status) {
-                        foreach ([0, 45] as $ageMinutes) {
-                            $rows[] = ['created_at' => now()->subMinutes($ageMinutes), 'user_id' => $this->author->id, 'category' => 'duvida',
-                                'title' => 'S', 'description' => 'S', 'status' => $status, 'projectstasks_card_mode' => $mode,
-                                'mida_automation' => $auto === null ? null : json_encode($auto), 'projectstasks_task_id' => $task,
-                                'updated_at' => now()];
+                        foreach ([null, 'same'] as $synced) {
+                            $rows[] = ['created_at' => now()->subMinutes(45)->format('Y-m-d H:i:s'), 'updated_at' => now()->format('Y-m-d H:i:s'),
+                                'user_id' => $this->author->id, 'category' => 'duvida', 'title' => 'S', 'description' => 'S', 'status' => $status,
+                                'projectstasks_card_mode' => $mode, 'mida_automation' => $auto, 'projectstasks_task_id' => $task,
+                                'projectstasks_synced_status' => $synced ? $status : null];
                         }
                     }
                 }
@@ -612,15 +615,329 @@ class SupportTicketCardModeTest extends TestCase
         }
         foreach ([true, false] as $flag) {
             config(['mida_ticket_support.enabled' => $flag]);
-            $php = SupportTicket::query()->get()->filter(fn ($t) => ProjectsTasksTicketSync::allowsCard($t))->pluck('id')->sort()->values()->all();
-            $sql = ProjectsTasksTicketSync::whereAllowsCard(SupportTicket::query())->pluck('id')->sort()->values()->all();
-            $diff = array_values(array_merge(array_diff($php, $sql), array_diff($sql, $php)));
-            $this->assertSame([], $diff, 'flag '.($flag ? 'on' : 'off').': '.json_encode(DB::table('support_tickets')->whereIn('id', array_slice($diff, 0, 5))
-                ->get(['projectstasks_card_mode', 'mida_automation', 'projectstasks_task_id', 'status', 'created_at'])));
+            $sendable = SupportTicket::query()->get()
+                ->filter(fn ($t) => ProjectsTasksTicketSync::allowsCard($t) && ProjectsTasksTicketSync::needsSync($t))->pluck('id')->all();
+            $prefilter = ProjectsTasksTicketSync::whereMaySync(SupportTicket::query())->pluck('id')->all();
+            $missed = array_values(array_diff($sendable, $prefilter));
+            $this->assertSame([], $missed, 'flag '.($flag ? 'on' : 'off').': '.json_encode(DB::table('support_tickets')->whereIn('id', array_slice($missed, 0, 5))
+                ->get(['projectstasks_card_mode', 'mida_automation', 'projectstasks_task_id', 'status', 'projectstasks_synced_status'])));
         }
         // Valid modes keep their meaning: only the exact `on_escalation` defers.
         $deferred = SupportTicket::query()->get()->filter(fn ($t) => ! ProjectsTasksTicketSync::allowsCard($t));
         $this->assertNotEmpty($deferred);
         $this->assertSame([SupportTicket::CARD_ON_ESCALATION], $deferred->pluck('projectstasks_card_mode')->unique()->values()->all());
+    }
+
+    // ── Review of 7e18c8d0b, HIGH: the sweep makes progress past tickets that keep failing ──
+
+    /** @return list<int> ids of $count deferred tickets a human must handle (allowed, no card) */
+    private function escalatedTickets(int $count): array
+    {
+        $ids = [];
+        foreach (range(1, $count) as $i) {
+            $ids[] = SupportTicket::forceCreate(['user_id' => $this->author->id, 'category' => 'duvida', 'title' => 'S', 'description' => 'S',
+                'status' => SupportTicket::STATUS_OPEN, 'projectstasks_card_mode' => SupportTicket::CARD_ON_ESCALATION,
+                'mida_automation' => ['state' => 'escalated']])->id;
+        }
+
+        return $ids;
+    }
+
+    public function test_the_51st_ticket_gets_its_card_although_the_first_50_always_fail(): void
+    {
+        $ids = $this->escalatedTickets(51);
+        $last = end($ids);
+        $tries = [];
+        Http::fake(['board.test/*' => function ($request) use ($last, &$tries) {
+            $id = $request->data()['ticket']['id'];
+            $tries[$id] = ($tries[$id] ?? 0) + 1;
+
+            return $id === $last ? Http::response(['ok' => true, 'taskId' => 'LF-51'], 201) : Http::response(['error' => 'down'], 503);
+        }]);
+
+        $this->sweep(1);
+        $this->assertNull(SupportTicket::find($last)->projectstasks_task_id);
+        $this->sweep(1);
+
+        $this->assertSame('LF-51', SupportTicket::find($last)->projectstasks_task_id);
+        // The failing ones stay pending and are retried: every one of them was tried at least once.
+        $this->assertCount(51, $tries);
+        $this->assertSame(1, $tries[$last]);
+        foreach (array_slice($ids, 0, 50) as $id) {
+            $this->assertNull(SupportTicket::find($id)->projectstasks_task_id);
+        }
+        $this->assertLessThanOrEqual(100, array_sum($tries), 'the limit stays 50 per run');
+    }
+
+    public function test_every_candidate_is_tried_within_ceil_n_over_limit_runs_and_failures_keep_retrying(): void
+    {
+        $ids = $this->escalatedTickets(120);
+        $tries = [];
+        Http::fake(['board.test/*' => function ($request) use (&$tries) {
+            $id = $request->data()['ticket']['id'];
+            $tries[$id] = ($tries[$id] ?? 0) + 1;
+
+            return Http::response(['error' => 'down'], 503);
+        }]);
+
+        foreach (range(1, 3) as $run) {
+            $before = array_sum($tries);
+            $this->sweep(1);
+            $this->assertSame(50, array_sum($tries) - $before, "run {$run} uses the whole window of 50");
+        }
+        $this->assertSame($ids, collect(array_keys($tries))->sort()->values()->all(), 'all 120 tried in 3 runs');
+        foreach (range(4, 5) as $run) {
+            $this->sweep(1);
+        }
+        // After wrapping, the failing tickets are tried again, evenly (250 tries over 120 tickets).
+        $this->assertSame(250, array_sum($tries));
+        $this->assertGreaterThanOrEqual(2, min($tries));
+        $this->assertLessThanOrEqual(3, max($tries));
+    }
+
+    public function test_tickets_that_need_nothing_do_not_take_the_window(): void
+    {
+        // Deferred tickets that can never be sent (no card, no longer open) are left out in SQL.
+        foreach (range(1, 60) as $i) {
+            SupportTicket::forceCreate(['user_id' => $this->author->id, 'category' => 'duvida', 'title' => 'S', 'description' => 'S',
+                'status' => SupportTicket::STATUS_CLOSED, 'projectstasks_card_mode' => SupportTicket::CARD_ON_ESCALATION,
+                'mida_automation' => ['state' => 'invalidated']]);
+        }
+        $ids = $this->escalatedTickets(1);
+        $this->boardCreates();
+
+        $this->sweep();
+
+        Http::assertSentCount(1);
+        $this->assertSame('LF-9001', SupportTicket::find($ids[0])->projectstasks_task_id);
+    }
+
+    // ── Review of 7e18c8d0b, MEDIUM-2: 30 real minutes across the Europe/Lisbon clock change ──
+
+    private function inLisbon(\Closure $test): void
+    {
+        $tz = date_default_timezone_get();
+        $app = config('app.timezone');
+        config(['app.timezone' => 'Europe/Lisbon']);
+        date_default_timezone_set('Europe/Lisbon');
+        try {
+            $test();
+        } finally {
+            config(['app.timezone' => $app]);
+            date_default_timezone_set($tz);
+        }
+    }
+
+    /** Created at $createdUtc (real instant); no card until $cardUtc - 1 s, card at $cardUtc. */
+    private function assertFailsafeAt(string $createdUtc, string $cardUtc): void
+    {
+        $this->inLisbon(function () use ($createdUtc, $cardUtc) {
+            $this->boardCreates();
+            $this->travelTo(\Carbon\CarbonImmutable::parse($createdUtc, 'UTC'));
+            $ticket = $this->open();
+            $this->assertSame('queued', $ticket->mida_automation['state']);
+
+            $this->travelTo(\Carbon\CarbonImmutable::parse($cardUtc, 'UTC')->subSecond());
+            $this->sweep();
+            $this->assertTrue(ProjectsTasksTicketSync::push($ticket));
+            Http::assertNothingSent();
+
+            $this->travelTo(\Carbon\CarbonImmutable::parse($cardUtc, 'UTC'));
+            $this->sweep();
+            $this->assertSame('LF-9001', $ticket->fresh()->projectstasks_task_id);
+        });
+    }
+
+    // Carbon's setTestNow() moves any instant inside the FIRST repeated hour one hour on (checked
+    // on Carbon 3.11.4), so no checkpoint below is set inside 00:00-00:59 UTC on 2026-10-25.
+
+    public function test_dst_end_a_ticket_from_the_second_repeated_hour_waits_30_real_minutes(): void
+    {
+        // 2026-10-25: 02:00 WEST -> 01:00 WET. 01:10 UTC is the SECOND 01:10 on the wall clock.
+        $this->assertFailsafeAt('2026-10-25 01:10:00', '2026-10-25 01:40:00');
+    }
+
+    public function test_dst_end_a_repeated_wall_time_is_read_as_its_later_instant(): void
+    {
+        // A ticket from the FIRST 01:10 (WEST, 00:10 UTC) stores the same «01:10:00» as one from the
+        // second: the value cannot tell them apart. It is read as the later instant, so the card
+        // is never early (one hour late for the first-hour ticket).
+        $latest = new \ReflectionMethod(ProjectsTasksTicketSync::class, 'latestInstant');
+        $this->inLisbon(function () use ($latest) {
+            foreach (['2026-10-25 01:10:00' => '2026-10-25 01:10:00', '2026-10-25 01:59:59' => '2026-10-25 01:59:59',
+                '2026-10-25 00:59:59' => '2026-10-24 23:59:59', '2026-10-25 02:00:00' => '2026-10-25 02:00:00',
+                '2026-03-29 00:59:59' => '2026-03-29 00:59:59', '2026-03-29 02:00:00' => '2026-03-29 01:00:00',
+                '2026-07-15 12:00:00' => '2026-07-15 11:00:00'] as $wall => $utc) {
+                $this->assertSame($utc, $latest->invoke(null, $wall)->utc()->format('Y-m-d H:i:s'), $wall);
+            }
+        });
+        $this->inLisbon(function () {
+            $this->boardCreates();
+            $ticket = $this->open();
+            SupportTicket::whereKey($ticket->id)->toBase()->update(['created_at' => '2026-10-25 01:10:00']);
+            $this->travelTo(\Carbon\CarbonImmutable::parse('2026-10-25 01:39:59', 'UTC'));
+            $this->sweep();
+            Http::assertNothingSent();
+            $this->travelTo(\Carbon\CarbonImmutable::parse('2026-10-25 01:40:00', 'UTC'));
+            $this->sweep();
+            $this->assertSame('LF-9001', $ticket->fresh()->projectstasks_task_id);
+        });
+    }
+
+    public function test_dst_end_just_before_the_repeated_hour(): void
+    {
+        $this->assertFailsafeAt('2026-10-24 23:20:00', '2026-10-24 23:50:00');
+    }
+
+    public function test_dst_end_after_the_repeated_hour(): void
+    {
+        $this->assertFailsafeAt('2026-10-25 02:05:00', '2026-10-25 02:35:00');
+    }
+
+    public function test_dst_start_waits_30_real_minutes_across_the_skipped_hour(): void
+    {
+        // 2026-03-29: 01:00 WET -> 02:00 WEST. 00:50 UTC + 30 min = 01:20 UTC (02:20 on the wall).
+        $this->assertFailsafeAt('2026-03-29 00:50:00', '2026-03-29 01:20:00');
+    }
+
+    public function test_an_ordinary_day_waits_exactly_30_minutes(): void
+    {
+        $this->assertFailsafeAt('2026-07-15 10:00:00', '2026-07-15 10:30:00');
+    }
+
+    // ── Review of 7e18c8d0b, MEDIUM-3: a 2xx without a valid task id is not a confirmation ───
+
+    public static function invalidTaskIds(): array
+    {
+        return ['empty' => [''], 'spaces' => ['   '], 'no-break space' => ["\u{00A0}"], 'em space' => ["\u{2003}"],
+            'ideographic space' => ["\u{3000}"], 'zero-width space' => ["\u{200B}"], 'tab' => ["\t"], 'newline inside' => ["LF-1\n"],
+            'NUL inside' => ["LF\u{0000}1"], 'bell' => ["LF-1\u{0007}"], 'leading space' => [' LF-1'], 'too long' => [str_repeat('A', 41)],
+            'number' => [1500], 'null' => [null], 'array' => [['LF-1']]];
+    }
+
+    #[DataProvider('invalidTaskIds')]
+    public function test_an_invalid_task_id_is_never_stored_and_the_ticket_is_retried(mixed $taskId): void
+    {
+        $ticket = $this->open('tecnico');
+        Http::fake(['board.test/*' => Http::sequence()
+            ->push(['ok' => true, 'status' => 'created', 'taskId' => $taskId], 201)
+            ->push(['ok' => true, 'status' => 'created', 'taskId' => 'LF-77'], 201)]);
+        $this->assertTrue(ProjectsTasksTicketSync::push($ticket) === false);
+        $this->assertNull($ticket->fresh()->projectstasks_task_id);
+        $this->assertNull($ticket->fresh()->projectstasks_synced_status);
+
+        $this->sweep();
+
+        $this->assertSame('LF-77', $ticket->fresh()->projectstasks_task_id);
+        Http::assertSentCount(2);
+    }
+
+    public function test_valid_task_ids_are_stored_and_the_rule_is_the_same_everywhere(): void
+    {
+        foreach (['LF-1500', 'TK_1.a:b', 'ação-1', str_repeat('A', 40)] as $valid) {
+            $this->assertTrue(ProjectsTasksTicketSync::validTaskId($valid), $valid);
+        }
+        foreach (array_column(self::invalidTaskIds(), 0) as $invalid) {
+            $this->assertFalse(ProjectsTasksTicketSync::validTaskId($invalid), json_encode($invalid));
+        }
+    }
+
+    public function test_a_legacy_blank_task_id_counts_as_no_card_and_is_sent_again(): void
+    {
+        $this->boardCreates('LF-88');
+        $legacy = SupportTicket::create(['user_id' => $this->author->id, 'category' => 'tecnico', 'title' => 'Antigo',
+            'description' => 'S', 'status' => SupportTicket::STATUS_OPEN]);
+        SupportTicket::whereKey($legacy->id)->toBase()->update(['projectstasks_task_id' => '   ', 'projectstasks_synced_status' => 'aberto']);
+
+        $this->sweep();
+
+        Http::assertSent(fn ($request) => $request->data()['event'] === 'created');
+        $this->assertSame('LF-88', $legacy->fresh()->projectstasks_task_id);
+    }
+
+    public function test_a_legacy_valid_task_id_is_kept_and_not_sent_again(): void
+    {
+        $this->boardCreates();
+        $legacy = SupportTicket::create(['user_id' => $this->author->id, 'category' => 'tecnico', 'title' => 'Antigo',
+            'description' => 'S', 'status' => SupportTicket::STATUS_OPEN]);
+        SupportTicket::whereKey($legacy->id)->toBase()->update(['projectstasks_task_id' => 'LF-1500', 'projectstasks_synced_status' => 'aberto']);
+
+        $this->sweep();
+
+        Http::assertNothingSent();
+        $this->assertSame('LF-1500', $legacy->fresh()->projectstasks_task_id);
+    }
+
+    // ── Review of 7e18c8d0b, MEDIUM-4: a manager's resolution or closure needs no card ────
+
+    #[DataProvider('closedMeanwhile')]
+    public function test_a_manager_resolving_or_closing_a_queued_deferred_ticket_creates_no_card(string $status): void
+    {
+        $this->boardCreates();
+        $ticket = $this->open();
+        Notification::fake();
+
+        $this->actingAs($this->ceo)->patch(route('admin.tickets.update', $ticket->id), ['status' => $status])->assertSessionHasNoErrors();
+
+        $this->assertSame('invalidated', $ticket->fresh()->mida_automation['state']);
+        $this->travel(2)->hours();
+        $this->sweep();
+        config(['mida_ticket_support.enabled' => false]);
+        $this->sweep();
+        Http::assertNothingSent();
+        $this->assertNull($ticket->fresh()->projectstasks_task_id);
+        // The author still gets the one status notice; no manager is alerted as for an escalation.
+        Notification::assertSentToTimes($this->author, \App\Notifications\SupportTicketSiteAlertNotification::class, 1);
+        Notification::assertNotSentTo($this->ceo, \App\Notifications\SupportTicketSiteAlertNotification::class);
+    }
+
+    public function test_a_deferred_ticket_reopened_by_a_manager_gets_its_card(): void
+    {
+        $this->boardCreates();
+        $ticket = $this->open();
+        $this->actingAs($this->ceo)->patch(route('admin.tickets.update', $ticket->id), ['status' => SupportTicket::STATUS_RESOLVED]);
+        Http::assertNothingSent();
+
+        $this->actingAs($this->ceo)->patch(route('admin.tickets.update', $ticket->id), ['status' => SupportTicket::STATUS_IN_REVIEW]);
+
+        $this->assertSame('LF-9001', $ticket->fresh()->projectstasks_task_id);
+    }
+
+    public function test_a_resolution_while_the_push_waits_for_the_lock_creates_no_card(): void
+    {
+        $this->boardCreates();
+        $ticket = $this->open();
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_automation' => json_encode(['state' => 'invalidated'])]);
+        $this->assertTrue(ProjectsTasksTicketSync::allowsCard($ticket->fresh()));
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['status' => SupportTicket::STATUS_CLOSED]);
+
+        $this->assertTrue(ProjectsTasksTicketSync::push($ticket));
+        Http::assertNothingSent();
+    }
+
+    public function test_an_immediate_ticket_resolved_by_a_manager_still_reaches_the_board(): void
+    {
+        $this->boardCreates();
+        $ticket = $this->open('tecnico');
+        $this->assertSame('LF-9001', $ticket->fresh()->projectstasks_task_id);
+
+        $this->actingAs($this->ceo)->patch(route('admin.tickets.update', $ticket->id), ['status' => SupportTicket::STATUS_RESOLVED]);
+
+        Http::assertSent(fn ($request) => $request->data()['event'] === 'status_changed' && $request->data()['ticket']['status'] === 'resolvido');
+        $this->assertSame(SupportTicket::STATUS_RESOLVED, $ticket->fresh()->projectstasks_synced_status);
+    }
+
+    public function test_a_deferred_ticket_with_a_card_keeps_its_status_in_sync_when_resolved(): void
+    {
+        $this->boardCreates();
+        $ticket = $this->open();
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_automation' => json_encode(['state' => 'escalated'])]);
+        $this->sweep();
+        $this->assertSame('LF-9001', $ticket->fresh()->projectstasks_task_id);
+
+        $this->actingAs($this->ceo)->patch(route('admin.tickets.update', $ticket->id), ['status' => SupportTicket::STATUS_RESOLVED]);
+
+        $this->assertSame(SupportTicket::STATUS_RESOLVED, $ticket->fresh()->projectstasks_synced_status);
+        Http::assertSentCount(2);
     }
 }
