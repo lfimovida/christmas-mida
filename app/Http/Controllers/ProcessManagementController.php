@@ -3610,7 +3610,8 @@ class ProcessManagementController extends Controller
         // Em modo formação só existem processos de exercício: um id real é 404,
         // como no detalhe (e não o 500 do fail-safe). LF-1583: acontece a um
         // separador antigo que continua a sondar depois de o browser entrar como
-        // Formando; a página aberta cala o erro e tenta à próxima.
+        // Formando ou de o cargo passar a Formando; a página aberta cala o erro
+        // e tenta à próxima.
         if (MockModeService::isMockModeEnabled()) {
             abort(404);
         }
