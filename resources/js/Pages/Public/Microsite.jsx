@@ -105,7 +105,7 @@ export default function Microsite({ agent, simulatorUrls = {}, recruitment = nul
                                 {agent.name}
                             </p>
                             <p className="font-black text-neutral-900 uppercase text-sm sm:text-lg leading-tight">
-                                Consultor Exclusivo
+                                {agent.roleLabel || "Consultor Exclusivo"}
                             </p>
                         </div>
                     </div>

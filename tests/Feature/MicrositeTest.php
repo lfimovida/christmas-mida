@@ -409,4 +409,33 @@ class MicrositeTest extends TestCase
 
         $this->assertSame(0, Lead::count());
     }
+
+    // --- LF-1594: o cargo, não «Consultor Exclusivo» para todos -------------
+
+    public function test_the_microsite_shows_the_role_of_the_person_and_keeps_consultor_exclusivo_for_consultants(): void
+    {
+        $labels = [
+            'CEO' => 'CEO',
+            'NationalCoordinator' => 'Coordenador(a) Nacional',
+            'TeamDirector' => 'Diretor(a) de Equipa',
+            'Consultant' => 'Consultor(a)',
+        ];
+        foreach ($labels as $name => $label) {
+            Role::findOrCreate($name, 'web')->forceFill(['display_name' => $label])->save();
+        }
+
+        $expected = [
+            'CEO' => 'CEO',
+            'NationalCoordinator' => 'Coordenador(a) Nacional',
+            'TeamDirector' => 'Diretor(a) de Equipa',
+            'Consultant' => 'Consultor Exclusivo',
+        ];
+        foreach ($expected as $role => $label) {
+            $agent = $this->makeAgent("Pessoa {$role}", $role);
+
+            $this->get('/consultor/'.$agent->microsite_slug)
+                ->assertOk()
+                ->assertInertia(fn ($page) => $page->where('agent.roleLabel', $label));
+        }
+    }
 }
