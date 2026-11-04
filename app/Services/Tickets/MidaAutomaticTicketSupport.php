@@ -65,8 +65,14 @@ class MidaAutomaticTicketSupport
                     'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path'] as $field) {
                     $query->where($field, $ticket->getRawOriginal($field));
                 }
+                // Same provenance shape as process(); no comment is written on this path.
+                $status = $ticket->getRawOriginal('status');
                 $query->toBase()->update(['mida_automation' => json_encode(['state' => 'escalated',
                     'fingerprint' => $fingerprint, 'reason' => 'service_failure', 'explanation' => $fallback['explanation'],
+                    'provenance' => ['kind' => 'escalation', 'fingerprint' => $fingerprint, 'rule_id' => $fallback['rule_id'],
+                        'classification' => $fallback['classification'], 'status_from' => $status, 'status_to' => $status,
+                        'requires_human_review' => true, 'body_sha256' => null, 'verification_sha256' => null,
+                        'manual_coverage' => null, 'reason' => $fallback['reason'], 'sources' => []],
                     'completed_at' => now()->toISOString(), 'notified' => true, 'author_informed' => false], JSON_THROW_ON_ERROR)]);
             } catch (Throwable $failure) {
                 Log::warning('MIDA ticket fallback failed', ['ticket_id' => $ticket->id, 'type' => get_class($failure)]);
