@@ -90,6 +90,9 @@ class SupportTicket extends Model
     {
         // The card mode is decided once, when the ticket is created; it never changes afterwards,
         // so tickets created before Slice 2 (NULL) keep their behaviour.
+        // Limit: this is a model event. A direct query-builder update (SupportTicket::whereKey()
+        // ->update(), ->toBase()->update(), DB::table()) skips it; no code writes this column
+        // that way, and none may.
         static::updating(function (self $ticket) {
             if ($ticket->isDirty('projectstasks_card_mode')) {
                 throw new \LogicException('projectstasks_card_mode is set at creation only.');

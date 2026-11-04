@@ -41,26 +41,58 @@ class ProjectsTasksTicketSync
     private const HUMAN_STATES = ['escalated', 'invalidated'];
 
     /**
-     * LF-100391 Slice 2 — the one gate for a card. A ticket created `on_escalation` gets a card
-     * only once a human is needed; every other ticket (`immediate`, or NULL from before Slice 2)
-     * behaves as before. A ticket that already has a card keeps being updated.
+     * TRANSITIONAL fail-safe (review of 366f7d5a0, HIGH-1), until PR-4's stale-queue recovery:
+     * a deferred ticket Mida never got to (the «queued» write failed, no worker, the flag turned
+     * off, enqueue and fallback both failed) is allowed its card after this long, or at once
+     * while the flag is off. It only allows the card: the Mida state, comments and
+     * notifications are untouched, and a later Mida answer keeps the card.
+     */
+    public const FAILSAFE_MINUTES = 30;
+
+    private const OPEN_STATUSES = [SupportTicket::STATUS_OPEN, SupportTicket::STATUS_IN_REVIEW];
+
+    /**
+     * LF-100391 Slice 2 — the one gate for a card. A ticket created `on_escalation` (exact
+     * value) gets a card only once a human is needed; every other ticket (`immediate`, NULL
+     * from before Slice 2, or any other stored value) behaves as before. A ticket that
+     * already has a card keeps being updated.
      */
     public static function allowsCard(SupportTicket $ticket): bool
     {
-        return $ticket->projectstasks_card_mode !== SupportTicket::CARD_ON_ESCALATION
-            || filled($ticket->projectstasks_task_id)
+        if ($ticket->projectstasks_card_mode !== SupportTicket::CARD_ON_ESCALATION) {
+            return true;
+        }
+        $state = $ticket->mida_automation['state'] ?? null;
+
+        return trim((string) $ticket->projectstasks_task_id, ' ') !== ''
             || $ticket->escalated_at !== null
-            || in_array($ticket->mida_automation['state'] ?? null, self::HUMAN_STATES, true);
+            || in_array($state, self::HUMAN_STATES, true)
+            || (($state === null || $state === 'queued')
+                && in_array($ticket->status, self::OPEN_STATUSES, true)
+                && (! MidaAutomaticTicketSupport::enabled()
+                    || ($ticket->created_at !== null && $ticket->created_at->lte(now()->subMinutes(self::FAILSAFE_MINUTES)))));
     }
 
-    /** allowsCard() in SQL, for the scheduled sweep. The two must stay identical. */
+    /**
+     * allowsCard() in SQL, for the scheduled sweep. The two must stay identical: BINARY makes
+     * the comparisons case-sensitive like PHP's, TRIM matches trim(' ') on the card id, and
+     * whereNull on the JSON path also covers a missing key and a JSON null.
+     */
     public static function whereAllowsCard(Builder $query): Builder
     {
+        $state = "json_unquote(json_extract(`mida_automation`, '$.\"state\"'))";
+        $in = fn (array $values) => implode(', ', array_fill(0, count($values), '?'));
+
         return $query->where(fn ($q) => $q->whereNull('projectstasks_card_mode')
-            ->orWhere('projectstasks_card_mode', '!=', SupportTicket::CARD_ON_ESCALATION)
-            ->orWhereNotNull('projectstasks_task_id')
+            ->orWhereRaw('BINARY `projectstasks_card_mode` <> ?', [SupportTicket::CARD_ON_ESCALATION])
+            ->orWhereRaw("TRIM(`projectstasks_task_id`) <> ''")
             ->orWhereNotNull('escalated_at')
-            ->orWhereIn('mida_automation->state', self::HUMAN_STATES));
+            ->orWhereRaw("BINARY {$state} IN ({$in(self::HUMAN_STATES)})", self::HUMAN_STATES)
+            ->orWhere(fn ($f) => $f
+                ->where(fn ($s) => $s->whereNull('mida_automation->state')->orWhereRaw("BINARY {$state} = 'queued'"))
+                ->whereRaw("BINARY `status` IN ({$in(self::OPEN_STATUSES)})", self::OPEN_STATUSES)
+                ->when(MidaAutomaticTicketSupport::enabled(),
+                    fn ($t) => $t->where('created_at', '<=', now()->subMinutes(self::FAILSAFE_MINUTES)))));
     }
 
     /** Falta levar ao quadro o card ou o estado atual deste ticket? */
