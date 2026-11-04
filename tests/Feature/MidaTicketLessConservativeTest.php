@@ -152,8 +152,10 @@ class MidaTicketLessConservativeTest extends TestCase
     /** The scheduler's command: queue:work mida_tickets --queue=mida-tickets --stop-when-empty. */
     private function drainMidaQueue(bool $drained = true): void
     {
+        // --memory: the worker measures the whole PHPUnit process, which can already be over the
+        // default 128 MB, and then exits 12 (memory limit). The real worker is its own process.
         $this->artisan('queue:work', ['connection' => 'mida_tickets', '--queue' => 'mida-tickets',
-            '--stop-when-empty' => true, '--tries' => 3, '--sleep' => 0])->assertExitCode(0);
+            '--stop-when-empty' => true, '--tries' => 3, '--sleep' => 0, '--memory' => 2048])->assertExitCode(0);
         if ($drained) {
             $this->assertSame(0, DB::table('jobs')->where('queue', 'mida-tickets')->count(), 'the worker left a job behind');
         }
