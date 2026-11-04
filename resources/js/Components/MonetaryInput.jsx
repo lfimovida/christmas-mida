@@ -86,6 +86,15 @@ export default forwardRef(function MonetaryInput(
         // what kills the "comma rewrites the field and the next keystroke
         // gets eaten" class of bugs (notably reported on macOS).
         setDraft(v);
+        // LF-1589 — push the canonical value upstream on every keystroke, not
+        // only on blur. Enter submits the form BEFORE the input blurs, so a
+        // blur-only push sent the field empty (Tab worked, Enter lost it).
+        // The draft stays as typed; the focused guard on the `value` effect
+        // keeps the parent's echo from rewriting it.
+        const canonical = normalizeMoneyString(v);
+        if (canonical !== (value ?? "").toString()) {
+            onChange({ target: { value: canonical } });
+        }
     };
 
     const handleFocus = (e) => {
