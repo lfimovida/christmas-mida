@@ -641,9 +641,12 @@ return [
         // raciocínio conta para o limite (04/11, 9 FINEs reais: com 4000, 7 de
         // 13 leituras chegaram cortadas; uma precisou de 4697 de raciocínio + ~400
         // de resposta). Não reserva quota nenhuma (o Fireworks não desconta
-        // max_tokens à cabeça como o Azure). O limite real é o tempo
-        // (FINE_FIREWORKS_TIMEOUT_SECONDS): a ~210 tokens/s, 60 s ≈ 12 500 tokens.
-        'fireworks_max_tokens' => max(1000, (int) EnvDefault::get('FINE_FIREWORKS_MAX_TOKENS', 16000)),
+        // max_tokens à cabeça como o Azure). Mais não ajuda: medido a 04/11, o
+        // raciocínio às vezes dispara (16 000 de 16 000 em 77–96 s, na mesma FINE
+        // que noutra leitura acabou com 4 678 em 25 s); a ~170–210 tokens/s,
+        // 12 000 é o que cabe nos 60 s de FINE_FIREWORKS_TIMEOUT_SECONDS — passado
+        // isso, o Azure lê.
+        'fireworks_max_tokens' => max(1000, (int) EnvDefault::get('FINE_FIREWORKS_MAX_TOKENS', 12000)),
         // Tempo máximo de UM pedido ao Fireworks na FINE; passado ele, a mesma
         // leitura vai ao Azure (com FINE_REQUEST_TIMEOUT_SECONDS).
         'fireworks_timeout_seconds' => max(10, (int) EnvDefault::get('FINE_FIREWORKS_TIMEOUT_SECONDS', 60)),

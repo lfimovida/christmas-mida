@@ -52,7 +52,7 @@ class FineProviderChoiceTest extends TestCase
             'services.mida.fireworks.model' => 'accounts/fireworks/models/deepseek-v4p1-flash',
             'services.mida.fine_provider' => 'fireworks',
             'services.fine.max_tokens' => 4000,
-            'services.fine.fireworks_max_tokens' => 16000,
+            'services.fine.fireworks_max_tokens' => 12000,
             'services.fine.fireworks_timeout_seconds' => 60,
             'services.fine.request_timeout_seconds' => 150,
             'services.fine.tokens_per_minute' => 0,
@@ -110,7 +110,7 @@ class FineProviderChoiceTest extends TestCase
         $sent = $this->sent();
         $this->assertCount(1, $sent['fireworks']);
         $this->assertCount(0, $sent['azure'], 'o Azure só lê quando o Fireworks falha');
-        $this->assertSame(16000, $sent['fireworks'][0]['max_tokens'], 'o limite próprio do Fireworks, não o FINE_MAX_TOKENS do Azure');
+        $this->assertSame(12000, $sent['fireworks'][0]['max_tokens'], 'o limite próprio do Fireworks, não o FINE_MAX_TOKENS do Azure');
         $this->assertSame('accounts/fireworks/models/deepseek-v4p1-flash', $sent['fireworks'][0]['model']);
         $this->assertSame(['type' => 'json_object'], $sent['fireworks'][0]['response_format']);
     }
@@ -129,7 +129,7 @@ class FineProviderChoiceTest extends TestCase
                 }
                 $config = require config_path('services.php');
                 $this->assertSame('fireworks', $config['mida']['fine_provider']);
-                $this->assertGreaterThanOrEqual(12000, $config['fine']['fireworks_max_tokens']);
+                $this->assertSame(12000, $config['fine']['fireworks_max_tokens']);
                 $this->assertSame(60, $config['fine']['fireworks_timeout_seconds']);
             }
         } finally {
@@ -315,7 +315,7 @@ class FineProviderChoiceTest extends TestCase
         $run = function (array $options) use ($pdf): array {
             $sleeps = new \ArrayObject();
             \Illuminate\Support\Facades\Cache::forget('fine:tokens-per-minute-window');
-            [$provider, $fallback] = MidaProviderFactory::forFine(['maxTokens' => 4000], ['maxTokens' => 16000]);
+            [$provider, $fallback] = MidaProviderFactory::forFine(['maxTokens' => 4000], ['maxTokens' => 12000]);
             $service = new FineExtractionService($options['fireworks'] ? $provider : $fallback, new FineFieldMapper(),
                 fn (float $s) => $sleeps->append($s), $options['fireworks'] ? $fallback : null);
             $result = $service->extractFromPdf($pdf);
