@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\EmailNotificationType;
+use App\Models\House;
 use App\Models\Lead;
 use App\Models\RealEstateLead;
 use App\Models\Simulation;
@@ -436,8 +437,14 @@ class PublicContactProofTest extends TestCase
             'source' => 'centro_lf', 'name' => 'Cliente Real', 'email' => 'cliente@example.test',
             'interest' => 'imobiliario', 'status' => 'novo',
         ]);
+        $house = House::create([
+            'title' => 'T2', 'listing_type' => 'buy', 'location' => 'Centro', 'city' => 'Tomar',
+            'property_type' => 'apartamento', 'price' => 150000, 'bedrooms' => 2, 'bathrooms' => 1,
+            'area' => 90, 'is_active' => true,
+        ]);
         $rel = RealEstateLead::create([
-            'name' => 'Cliente Real', 'email' => 'cliente@example.test', 'phone' => '933333333', 'source' => 'manual',
+            'house_id' => $house->id, 'name' => 'Cliente Real', 'email' => 'cliente@example.test',
+            'phone' => '933333333', 'source' => 'whatsapp_contact',
         ]);
 
         LeadCaptureService::captureFromRealEstate($rel, null, true);
@@ -450,7 +457,7 @@ class PublicContactProofTest extends TestCase
         $ceo->assignRole(Role::findOrCreate('CEO', 'web'));
         $simulation = $this->simulation();
 
-        $list = $this->actingAs($ceo)->get('/simular/simulacoes?tab=public');
+        $list = $this->actingAs($ceo)->get(route('simulations.index', ['tab' => 'public']));
         $list->assertOk();
         $this->assertStringNotContainsString($simulation->public_token, $list->getContent());
 
