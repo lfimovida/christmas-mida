@@ -104,6 +104,24 @@ class PasswordSessionHardeningTest extends TestCase
         );
     }
 
+    public function test_a_garbage_or_foreign_remember_me_cookie_is_not_reissued(): void
+    {
+        $user = User::factory()->create();
+        $other = User::factory()->create();
+        $recaller = Auth::guard()->getRecallerName();
+
+        $this->seedSession(str_repeat('f', 40), $user);
+        $this->changePassword($user, str_repeat('f', 40), [$recaller => 'lixo'])
+            ->assertCookieMissing($recaller);
+
+        // Um cookie bem formado mas de outra pessoa também não.
+        $second = User::factory()->create();
+        $this->seedSession(str_repeat('g', 40), $second);
+        $this->changePassword($second, str_repeat('g', 40), [
+            $recaller => $other->getKey().'|'.$other->remember_token.'|'.$other->password,
+        ])->assertCookieMissing($recaller);
+    }
+
     public function test_resetting_the_password_ends_all_sessions_and_rotates_remember_token(): void
     {
         $user = User::factory()->create();
