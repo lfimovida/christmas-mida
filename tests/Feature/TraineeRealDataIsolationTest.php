@@ -33,7 +33,13 @@ class TraineeRealDataIsolationTest extends TestCase
         parent::setUp();
         $this->withoutVite();
 
-        foreach (['Trainee', 'Consultant', 'CreditManager', 'AdministrativeCoordinator'] as $roleName) {
+        foreach ([
+            'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator',
+            'OperationsDirector', 'NationalCoordinator', 'FinancialDirector',
+            'AdministrativeCoordinator', 'MarketingDirector', 'AcademyDirector',
+            'CreditManager', 'CreditTeamManager', 'NorthCoordinator', 'SouthCoordinator',
+            'Trainer', 'Trainee', 'RealEstateManager', 'RealEstateAgent', 'Inactive',
+        ] as $roleName) {
             Role::findOrCreate($roleName, 'web');
         }
         foreach ([[1, 'Seguros', 'insurances'], [2, 'Financiamentos', 'fundings']] as [$sid, $sname, $sslug]) {
@@ -249,7 +255,6 @@ class TraineeRealDataIsolationTest extends TestCase
     {
         $trainee = $this->makeUser('Trainee');
         $lead = $this->poolLead();
-        Role::findOrCreate('CEO', 'web');
 
         $this->actingAs($this->makeUser('CEO'))
             ->patch(route('leads.assign', $lead->id), ['assigned_consultant_id' => $trainee->id])
