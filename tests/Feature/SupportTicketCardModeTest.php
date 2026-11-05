@@ -182,14 +182,15 @@ class SupportTicketCardModeTest extends TestCase
 
     public function test_a_manager_status_change_on_a_queued_ticket_creates_the_card(): void
     {
-        // The edit invalidates the queued Mida work, so a human now owns the ticket.
+        // PR-3 (D4): taking it into review hands the queued ticket to a human (manager_status).
         $this->boardCreates();
         $ticket = $this->open();
 
         $this->actingAs($this->ceo)->patch(route('admin.tickets.update', $ticket->id), ['status' => SupportTicket::STATUS_IN_REVIEW])
             ->assertSessionHasNoErrors();
 
-        $this->assertSame('invalidated', $ticket->fresh()->mida_automation['state']);
+        $this->assertSame('escalated', $ticket->fresh()->mida_automation['state']);
+        $this->assertSame('manager_status', $ticket->fresh()->escalation_reason);
         $this->assertSame('LF-9001', $ticket->fresh()->projectstasks_task_id);
     }
 

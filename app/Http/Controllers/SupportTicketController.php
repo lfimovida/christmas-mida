@@ -327,23 +327,31 @@ class SupportTicketController extends Controller
             return redirect()->back()->withErrors(['body' => 'Este ticket está fechado. Abra um novo ticket se o assunto continuar.']);
         }
 
-        $ticket = DB::transaction(function () use ($ticket, $user, $validated, $canManage) {
+        [$ticket, $escalated] = DB::transaction(function () use ($ticket, $user, $validated, $canManage) {
             $ticket = SupportTicket::whereKey($ticket->id)->lockForUpdate()->firstOrFail();
             abort_unless($ticket->isVisibleTo($user), 404);
             if ($ticket->isClosed() && ! $canManage) {
                 throw ValidationException::withMessages(['body' => 'Este ticket está fechado. Abra um novo ticket se o assunto continuar.']);
             }
             $ticket->comments()->create(['user_id' => $user->id, 'body' => trim($validated['body'])]);
+            // LF-100391 Slice 2 (PR-3, D3/D4): a reply on a ticket Mida still holds hands it to a
+            // human, under this lock and before the invalidation below.
+            $escalated = TicketEscalation::fromHumanAction($ticket, (int) $ticket->user_id === (int) $user->id
+                ? TicketEscalation::AUTHOR_COMMENT : TicketEscalation::MANAGER_COMMENT);
             $ticket->invalidateMidaAutomation();
             $ticket->touch();
 
-            return $ticket;
+            return [$ticket, $escalated];
         });
+        if ($escalated) {
+            self::syncAfterResponse($ticket);
+        }
 
         if ((int) $ticket->user_id !== (int) $user->id) {
             // Quem gere respondeu: o autor sabe-o no sino (e por email, se ligado).
             $this->notifyAuthor($ticket, SupportTicketSiteAlertNotification::REPLY);
-        } else {
+        } elseif (! $escalated) {
+            // (Escalated: the escalation alert, sent with the comment, went to the same people.)
             // O autor respondeu: avisa quem está atribuído, ou quem gere.
             $recipients = $ticket->assigned_to
                 ? User::whereKey($ticket->assigned_to)->get()
@@ -468,6 +476,11 @@ class SupportTicketController extends Controller
             if ($from !== $to) {
                 $ticket->resolved_at = $to === SupportTicket::STATUS_RESOLVED ? now() : ($to === SupportTicket::STATUS_CLOSED ? $ticket->resolved_at : null);
                 $ticket->closed_at = $to === SupportTicket::STATUS_CLOSED ? now() : null;
+                // LF-100391 Slice 2 (PR-3, D4): a move to an open status (taken into review,
+                // reopened) hands a ticket Mida still holds to a human, under this lock and before
+                // the invalidation below. A resolution or closure does not (no card is due), and
+                // neither does an assignment alone.
+                TicketEscalation::fromHumanAction($ticket, TicketEscalation::MANAGER_STATUS);
             }
             if ($ticket->isDirty(['status', 'assigned_to'])) {
                 $ticket->invalidateMidaAutomation();

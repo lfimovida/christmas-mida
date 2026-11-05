@@ -534,7 +534,9 @@ class MidaAutomaticTicketSupportTest extends TestCase
                 }
             };
             $this->runAutomatic($ticket);
-            $this->assertSame('invalidated', $ticket->fresh()->mida_automation['state']);
+            // LF-100391 PR-3 (D4): a manager reply hands the ticket to a human (escalated); a
+            // closure or an edit only invalidates the work.
+            $this->assertSame($change === 'reply' ? 'escalated' : 'invalidated', $ticket->fresh()->mida_automation['state']);
             $this->assertSame(0, $ticket->comments()->whereNotNull('mida_key')->count());
         }
     }
