@@ -113,7 +113,20 @@ class PublicSimulatorHardeningTest extends TestCase
         $rows = fn (int $n) => array_fill(0, $n, ['age' => 30, 'relationship' => $code]);
 
         $this->postJson(route('simulate-health-public'), ['policyHolderAge' => 40, 'houseHolders' => $rows(11)])
-            ->assertStatus(422);
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('houseHolders');
         $this->assertSame(0, Simulation::count());
+    }
+
+    public function test_health_household_blank_padding_row_does_not_count(): void
+    {
+        $this->seed(\Database\Seeders\FamilyRelationshipSeeder::class);
+        $this->fakeRealVida(['*sims/health/aggregate/ext*' => Http::response([], 200)]);
+        $code = (int) \App\Models\FamilyRelationship::whereNotIn('name', ['Tomador', 'Nenhum', 'Cônjuge'])->value('rv_code');
+        $rows = array_fill(0, 10, ['age' => 30, 'relationship' => $code]);
+        $rows[] = ['age' => '', 'relationship' => ''];
+
+        $this->postJson(route('simulate-health-public'), ['policyHolderAge' => 40, 'houseHolders' => $rows])
+            ->assertJsonMissingValidationErrors('houseHolders');
     }
 }

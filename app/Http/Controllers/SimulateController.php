@@ -781,7 +781,7 @@ class SimulateController extends Controller
             'policyHolderAge.max' => 'Limite de idade entre os 18 e os 66 anos',
             'amount.numeric' => 'O valor pretendido tem de ser um número',
             'amount.min' => 'O valor pretendido tem de ser um número',
-            'houseHolders.max' => 'O agregado familiar pode ter no máximo 10 pessoas',
+            'houseHolders.max' => 'O agregado familiar pode ter no máximo 10 pessoas além do tomador.',
             'houseHolders.*.age.required' => 'Introduza a idade',
             'houseHolders.*.age.integer' => 'Introduza a idade',
             'houseHolders.*.age.min' => 'Introduza a idade',
