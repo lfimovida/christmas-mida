@@ -1850,7 +1850,9 @@ class ProposalsController extends Controller
             ]);
         }
 
-        if (!in_array($user_role, ['CreditManager', 'AdministrativeCoordinator', 'FinancialDirector', 'Trainee'])) {
+        // LF-100640 — o Formando só vê dados fictícios: um processo real é 404.
+        if (!in_array($user_role, ['CreditManager', 'AdministrativeCoordinator', 'FinancialDirector'])
+            || MockModeService::isMockModeEnabled()) {
             abort(404);
         }
 
@@ -1866,6 +1868,12 @@ class ProposalsController extends Controller
             if ($proposal->business_sector_id == 1) {
                 return redirect()->route('proposal.review-insurance-specific', ['id' => $id]);
             }
+            abort(404);
+        }
+
+        // LF-100640 — o mesmo âmbito da lista de processos: a Coordenação
+        // Administrativa só abre os seus; um processo fora dele é 404.
+        if (! \App\Support\ProcessManagementAccess::proposalsQuery($user)->whereKey($proposal->id)->exists()) {
             abort(404);
         }
 

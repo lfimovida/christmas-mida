@@ -15,6 +15,7 @@ use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use App\Services\EmailNotificationService;
+use App\Services\MockModeService;
 use App\Services\ProcessAssignmentService;
 use App\Support\CsvValue;
 use Illuminate\Http\Request;
@@ -221,6 +222,19 @@ class LeadController extends Controller
             'from_label' => Lead::statusLabel($from),
             'to_label' => Lead::statusLabel($to),
         ]);
+    }
+
+    /**
+     * LF-100640 — o Formando está sempre em modo de treino e só trabalha com
+     * dados fictícios. As leads são todas reais: pode vê-las (LF-100251), mas
+     * não apanhá-las, registar contactos nem convertê-las num processo (a
+     * conversão manda o pedido RGPD ao cliente verdadeiro).
+     */
+    private function refuseInMockMode(): void
+    {
+        if (MockModeService::isMockModeEnabled()) {
+            abort(403, 'Em modo de treino não pode trabalhar leads reais.');
+        }
     }
 
     /** Load a lead and 403 if it is outside the viewer's scope. */
@@ -870,6 +884,7 @@ class LeadController extends Controller
     public function claim(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         $lead = $this->findScopedLead((int) $id, $user);
 
         if (! $lead->isAvailableInPool()) {
@@ -927,6 +942,7 @@ class LeadController extends Controller
     public function recordAttempt(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         $lead = $this->findScopedLead((int) $id, $user);
 
         $validated = $request->validate([
@@ -1039,6 +1055,7 @@ class LeadController extends Controller
     public function convertToProposal(Request $request, $id)
     {
         $user = Auth::user();
+        $this->refuseInMockMode();
         $lead = $this->findOwnedLead((int) $id, $user);
 
         // Already converted → reopen the existing proposal instead of duplicating.

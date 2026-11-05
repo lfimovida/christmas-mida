@@ -1,0 +1,207 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccountHolder;
+use App\Models\BusinessSector;
+use App\Models\FundingProposal;
+use App\Models\Lead;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Mail;
+use Inertia\Testing\AssertableInertia as Assert;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100640 — o Formando (Trainee, sempre em modo de treino) só chega a dados
+ * fictícios. Fecha dois buracos da auditoria (run 2, #6 e #36):
+ *  - a revisão de financiamento abria qualquer processo real por id (nomes,
+ *    contactos, NIF); a Coordenação Administrativa abria qualquer um, embora o
+ *    seu âmbito seja o dos processos que criou ou lhe estão atribuídos;
+ *  - no Centro de Leads o Formando apanhava leads reais da bolsa e
+ *    convertia-as em processos reais (com pedido RGPD ao cliente verdadeiro).
+ */
+class TraineeRealDataIsolationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->withoutVite();
+
+        foreach (['Trainee', 'Consultant', 'CreditManager', 'AdministrativeCoordinator'] as $roleName) {
+            Role::findOrCreate($roleName, 'web');
+        }
+        foreach ([[1, 'Seguros', 'insurances'], [2, 'Financiamentos', 'fundings']] as [$sid, $sname, $sslug]) {
+            BusinessSector::firstOrCreate(['id' => $sid], ['name' => $sname, 'slug' => $sslug]);
+        }
+        if (! ProposalStatus::where('slug', 'funding-pending-validation')->exists()) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug'               => 'funding-pending-validation',
+                'name'               => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+    }
+
+    private function makeUser(string $role): User
+    {
+        $user = User::factory()->create();
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function realFundingProposal(?User $creator = null): Proposal
+    {
+        $proposal = new Proposal();
+        $proposal->forceFill([
+            'business_sector_id' => 2,
+            'proposal_status_id' => ProposalStatus::where('slug', 'funding-pending-validation')->value('id'),
+            'creator_id'         => ($creator ?? $this->makeUser('Consultant'))->id,
+            'number'             => 'LF-100640-' . uniqid(),
+        ])->save();
+
+        $details = FundingProposal::create([
+            'proposal_id'       => $proposal->id,
+            'financing_type'    => 'Nova Aquisição',
+            'requested_capital' => 150000,
+        ]);
+
+        $holder = new AccountHolder();
+        $holder->forceFill([
+            'funding_proposal_id' => $details->id,
+            'name'                => 'Titular Ficticio',
+            'email'               => 'titular@invalid.example',
+            'phone_number'        => '910000001',
+            'nif'                 => '999999990',
+            'first_holder'        => true,
+        ])->save();
+
+        return $proposal->fresh();
+    }
+
+    // -- #6: revisão de financiamento ------------------------------------
+
+    public function test_a_trainee_gets_404_on_a_real_funding_proposal(): void
+    {
+        $proposal = $this->realFundingProposal();
+
+        $this->actingAs($this->makeUser('Trainee'))
+            ->get(route('proposal.review-funding-specific', ['id' => $proposal->id]))
+            ->assertNotFound();
+    }
+
+    public function test_a_trainee_still_opens_their_own_mock_funding_proposal(): void
+    {
+        $trainee = $this->makeUser('Trainee');
+        $mock = [
+            'id'                 => 'mock_proposal_1',
+            'is_mock'            => true,
+            'business_sector_id' => 2,
+            'proposal_status_id' => 1,
+            'creator_id'         => $trainee->id,
+            'created_at'         => now()->toDateTimeString(),
+            'proposal_details'   => ['account_holders' => [['name' => 'Titular de Treino']]],
+        ];
+
+        $this->actingAs($trainee)
+            ->withSession(['mock_proposals' => [$mock]])
+            ->get(route('proposal.review-funding-specific', ['id' => 'mock_proposal_1']))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Proposal/ReviewFundingProposal')
+                ->where('isMock', true)
+                ->where('proposal.id', 'mock_proposal_1'));
+    }
+
+    public function test_an_administrative_coordinator_only_opens_funding_proposals_in_their_scope(): void
+    {
+        $coordinator = $this->makeUser('AdministrativeCoordinator');
+        $outside = $this->realFundingProposal();
+        $own = $this->realFundingProposal($coordinator);
+
+        $this->actingAs($coordinator)
+            ->get(route('proposal.review-funding-specific', ['id' => $outside->id]))
+            ->assertNotFound();
+
+        $this->actingAs($coordinator)
+            ->get(route('proposal.review-funding-specific', ['id' => $own->id]))
+            ->assertOk();
+    }
+
+    public function test_a_credit_manager_still_opens_any_funding_proposal(): void
+    {
+        $proposal = $this->realFundingProposal();
+
+        $this->actingAs($this->makeUser('CreditManager'))
+            ->get(route('proposal.review-funding-specific', ['id' => $proposal->id]))
+            ->assertOk();
+    }
+
+    // -- #36: Centro de Leads --------------------------------------------
+
+    private function poolLead(array $overrides = []): Lead
+    {
+        return Lead::create(array_merge([
+            'source'     => 'centro_lf',
+            'name'       => 'Lead da Bolsa',
+            'phone'      => '910000000',
+            'email'      => 'lead@invalid.example',
+            'interest'   => 'financiamento',
+            'status'     => 'novo',
+            'pool_state' => 'pool',
+        ], $overrides));
+    }
+
+    public function test_a_trainee_cannot_claim_a_real_pool_lead_but_a_consultant_can(): void
+    {
+        $lead = $this->poolLead();
+
+        $this->actingAs($this->makeUser('Trainee'))
+            ->post(route('leads.claim', $lead->id))
+            ->assertForbidden();
+        $this->assertNull($lead->fresh()->assigned_consultant_id);
+        $this->assertSame('pool', $lead->fresh()->pool_state);
+
+        $consultant = $this->makeUser('Consultant');
+        $this->actingAs($consultant)
+            ->post(route('leads.claim', $lead->id))
+            ->assertRedirect();
+        $this->assertSame($consultant->id, $lead->fresh()->assigned_consultant_id);
+    }
+
+    public function test_a_trainee_cannot_record_a_contact_attempt_on_a_real_lead(): void
+    {
+        $lead = $this->poolLead();
+
+        $this->actingAs($this->makeUser('Trainee'))
+            ->post(route('leads.attempt', $lead->id), ['outcome' => Lead::CONTACT_OUTCOMES[0]])
+            ->assertForbidden();
+    }
+
+    public function test_a_trainee_cannot_convert_a_real_lead_they_hold_into_a_process(): void
+    {
+        Mail::fake();
+        $trainee = $this->makeUser('Trainee');
+        // Uma lead já na mão do Formando (apanhada antes desta correção, ou
+        // criada por ele): converter criava um processo real.
+        $lead = $this->poolLead([
+            'pool_state'             => 'distributed',
+            'owner_id'               => $trainee->id,
+            'assigned_consultant_id' => $trainee->id,
+        ]);
+
+        $this->actingAs($trainee)
+            ->post(route('leads.convert', $lead->id))
+            ->assertForbidden();
+
+        $this->assertNull($lead->fresh()->proposal_id);
+        $this->assertFalse(Proposal::where('creator_id', $trainee->id)->exists());
+    }
+}
