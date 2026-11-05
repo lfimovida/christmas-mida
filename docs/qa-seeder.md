@@ -25,6 +25,7 @@ não está no procedimento decai sempre para zero.
 | `qa+consultor2@invalid.example` | Consultant | DE |
 | `qa+consultor3@invalid.example` | Consultant | Consultor 1 |
 | `qa+consultor4@invalid.example` | Consultant | DDJ |
+| `qa+formando@invalid.example` | Trainee | — |
 
 Password (todas): `QaLf2026!seed`.
 
@@ -46,6 +47,17 @@ vendem — as dashboards deles lêem a rede inteira ou a empresa inteira):
 - para três delas, 4 processos de crédito — 1 agendado, 1 escriturado **com**
   escritura registada, 1 escriturado **sem** (o cartão «Por registar» é
   precisamente a ausência da linha em `fundings`), 1 em curso.
+
+Dados de validação (LF-100611), todos do `Consultor 2` e com datas de há dois
+meses (não mexem nos cartões do mês):
+
+- turma `[QA] Turma de Formação` com o formando `qa+formando` inscrito (abre «A
+  Minha Formação»; o currículo vem dos módulos activos do dump);
+- processo `QA-CR-…` em «Recusado RGPD» e a lead `qa+lead-recusado-rgpd` ligada
+  a ele (`leads.proposal_id`);
+- processo `QA-CD-…` em «Documentos em validação» com 4 documentos: 2 por
+  validar, 1 aprovado e 1 por validar **sem ficheiro** (a linha tem `path`, o
+  disco não) — serve «Aprovar Seleção» com seleção mista.
 
 As datas são todas relativas a `now()`. Um seeder com datas fixas é exactamente o
 que tornou o `TestDataSeeder2025` inútil: está preso a 2025-11-28 e os cartões

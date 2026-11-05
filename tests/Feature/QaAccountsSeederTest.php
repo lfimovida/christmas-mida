@@ -2,10 +2,16 @@
 
 namespace Tests\Feature;
 
+use App\Models\AcademyClass;
+use App\Models\AcademyClassEnrollment;
+use App\Models\AcademyTrainee;
 use App\Models\AccountHolder;
+use App\Models\Document;
 use App\Models\BusinessSector;
 use App\Models\Funding;
 use App\Models\FundingProposal;
+use App\Models\FundingRequiredDocument;
+use App\Models\Lead;
 use App\Models\InsuranceType;
 use App\Models\PaymentSplitting;
 use App\Models\Policy;
@@ -19,6 +25,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -42,7 +49,7 @@ class QaAccountsSeederTest extends TestCase
 
         foreach ([
             'NationalCoordinator', 'Consultant', 'TeamDirector',
-            'JuniorDistrictDirector', 'AdministrativeCoordinator',
+            'JuniorDistrictDirector', 'AdministrativeCoordinator', 'Trainee',
         ] as $role) {
             Role::findOrCreate($role, 'web');
         }
@@ -50,6 +57,7 @@ class QaAccountsSeederTest extends TestCase
         // Vários destes modelos de referência têm `$fillable` restrito (o `id`
         // não está lá), por isso a sementeira mínima corre sem guarda.
         Model::unguarded(fn () => $this->seedReferenceData());
+        Storage::fake('private');
     }
 
     private function seedReferenceData(): void
@@ -66,6 +74,17 @@ class QaAccountsSeederTest extends TestCase
             'slug' => 'home-life',
             'rv_code' => 'QA-HL',
         ]);
+
+        // Pedidos de documentos (vêm de uma migração em produção/dev).
+        foreach ([1 => 'Recibos de vencimento', 2 => 'IRS', 3 => 'Extratos bancários'] as $order => $title) {
+            FundingRequiredDocument::create([
+                'financing_type' => 'Nova Aquisição',
+                'order' => $order,
+                'title' => $title,
+                'is_required' => true,
+                'is_per_holder' => true,
+            ]);
+        }
 
         PaymentSplitting::firstOrCreate(['id' => 1], ['name' => 'Mensal', 'order' => 1]);
 
@@ -120,7 +139,7 @@ class QaAccountsSeederTest extends TestCase
     {
         (new QaAccountsSeeder())->run();
 
-        $this->assertSame(9, User::where('email', 'like', 'qa+%@invalid.example')->count());
+        $this->assertSame(10, User::where('email', 'like', 'qa+%@invalid.example')->count());
 
         $de = $this->qa('teamdirector');
         $ddj = $this->qa('juniordistrictdirector');
@@ -174,6 +193,94 @@ class QaAccountsSeederTest extends TestCase
         $this->assertTrue(Hash::check('QaLf2026!seed', $existing->password));
         $this->assertSame('[QA] Consultor Base', $existing->name);
         $this->assertSame(1, User::where('email', $existing->email)->count());
+    }
+
+    /**
+     * LF-100611 — turma com formando: o mesmo registo que
+     * AcademyTraineeModulesController::show lê, e a página abre mesmo.
+     */
+    public function test_cria_a_turma_com_o_formando_de_teste(): void
+    {
+        (new QaAccountsSeeder())->run();
+
+        $user = $this->qa('formando');
+        $this->assertTrue($user->hasRole('Trainee'));
+
+        $trainee = AcademyTrainee::where('user_id', $user->id)->firstOrFail();
+        $this->assertSame('in_training', $trainee->status);
+        $this->assertSame('Consultor', $trainee->candidate->cargo_pretendido);
+
+        $class = AcademyClass::where('nome', '[QA] Turma de Formação')->firstOrFail();
+        $this->assertSame(1, AcademyClassEnrollment::where('class_id', $class->id)->where('trainee_id', $trainee->id)->count());
+
+        $this->withoutVite()->actingAs($user)->get(route('academy.trainee.formacao'))->assertOk();
+    }
+
+    public function test_cria_a_lead_com_processo_recusado_rgpd(): void
+    {
+        (new QaAccountsSeeder())->run();
+
+        $lead = Lead::where('email', 'qa+lead-recusado-rgpd@invalid.example')->firstOrFail();
+        $this->assertStringStartsWith('[QA] ', $lead->name);
+
+        $process = Proposal::findOrFail($lead->proposal_id);
+        $this->assertSame('Recusado RGPD', $process->stage);
+        $this->assertStringStartsWith('QA-', $process->number);
+        $this->assertTrue(Lead::anyProcessRgpdLocked([$process->id]));
+        $this->assertSame(0, ProposalRgpdConsent::where('proposal_id', $process->id)->count());
+    }
+
+    public function test_cria_o_processo_com_documentos_pendentes_e_um_sem_ficheiro(): void
+    {
+        (new QaAccountsSeeder())->run();
+
+        $process = Proposal::where('number', 'like', 'QA-CD-%')->firstOrFail();
+        $this->assertSame('Documentos em validação', $process->stage);
+        $this->assertNull($process->docs_request_sent_at, 'um pedido enviado entraria nos crons de lembrete');
+
+        $docs = Document::where('proposal_id', $process->id)->get();
+        $this->assertCount(4, $docs);
+        $this->assertSame(3, $docs->where('review_status', 'pending')->count());
+        $this->assertSame(1, $docs->where('review_status', 'approved')->count());
+        foreach ($docs as $doc) {
+            $this->assertStringStartsWith('[QA] ', $doc->name);
+            $this->assertNotNull($doc->submitted_at);
+            $this->assertNull($doc->created_by);
+        }
+
+        // Os outros três têm ficheiro; o quarto tem a linha mas o disco não.
+        $withoutFile = $docs->filter(fn ($d) => \App\Services\DocumentStorageService::diskFor($d->path) === null);
+        $this->assertCount(1, $withoutFile);
+        $this->assertSame('pending', $withoutFile->first()->review_status);
+    }
+
+    public function test_aprovar_selecao_aceita_a_selecao_mista(): void
+    {
+        (new QaAccountsSeeder())->run();
+
+        Role::findOrCreate('CEO', 'web');
+        $ceo = User::factory()->create(['email' => 'ceo.qa-docs@invalid.example']);
+        $ceo->assignRole('CEO');
+
+        $process = Proposal::where('number', 'like', 'QA-CD-%')->firstOrFail();
+        $ids = Document::where('proposal_id', $process->id)->pluck('id')->all();
+
+        $this->actingAs($ceo)
+            ->post(route('process.docs.approve-selected', ['proposalId' => $process->id]), ['document_ids' => $ids])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(0, Document::where('proposal_id', $process->id)->where('review_status', 'pending')->count());
+    }
+
+    public function test_nao_envia_nada_ao_semear_os_dados_de_validacao(): void
+    {
+        \Illuminate\Support\Facades\Mail::fake();
+        \Illuminate\Support\Facades\Notification::fake();
+
+        (new QaAccountsSeeder())->run();
+
+        \Illuminate\Support\Facades\Mail::assertNothingSent();
+        \Illuminate\Support\Facades\Notification::assertNothingSent();
     }
 
     public function test_e_idempotente(): void
@@ -428,6 +535,14 @@ class QaAccountsSeederTest extends TestCase
             'funding_proposals' => FundingProposal::count(),
             'account_holders' => AccountHolder::count(),
             'rgpd_consents' => ProposalRgpdConsent::count(),
+            'leads' => Lead::count(),
+            'documents' => Document::count(),
+            'academy_trainees' => AcademyTrainee::count(),
+            'academy_classes' => AcademyClass::count(),
+            'academy_enrollments' => AcademyClassEnrollment::count(),
+            'academy_candidates' => \App\Models\AcademyCandidate::count(),
+            'academy_modules' => \App\Models\AcademyModule::count(),
+            'lead_people' => \App\Models\LeadPerson::count(),
         ];
     }
 }
