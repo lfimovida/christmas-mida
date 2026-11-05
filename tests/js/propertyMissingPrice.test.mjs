@@ -42,13 +42,18 @@ const stubElement = () => ({
 globalThis.window.document = globalThis.document = {
     documentElement: stubElement(),
     body: stubElement(),
+    head: stubElement(),
     createElement: stubElement,
+    createTextNode: (text) => ({ textContent: text }),
     querySelector: () => null,
     querySelectorAll: () => [],
     getElementsByTagName: () => [],
     addEventListener() {},
     removeEventListener() {},
 };
+if (typeof globalThis.navigator === 'undefined') {
+    globalThis.navigator = globalThis.window.navigator;
+}
 
 // O AuthenticatedLayout (lista do backoffice) usa useLayoutEffect; em SSR o
 // React avisa uma vez por render e enterra as linhas do teste. É ruído do
