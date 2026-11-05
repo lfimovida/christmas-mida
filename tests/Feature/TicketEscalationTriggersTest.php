@@ -381,10 +381,15 @@ class TicketEscalationTriggersTest extends TestCase
 
         $this->assertNotEscalated($ticket);
         $this->assertSame($this->admin->id, $ticket->fresh()->assigned_to);
-        // As before PR-3: queued work is invalidated by the edit (and the card gate already allows
-        // an invalidated ticket its card through the sweep); an answer stays an answer.
+        // As in #873/#876 (measured identical): queued work is discarded by the edit (LF-100457:
+        // assigned_to is part of the Mida fingerprints), so Mida will never answer and the PR-1
+        // gate gives the «invalidated» ticket its card through the sweep, without escalated_at,
+        // reason or alert. An answer stays an answer: no card.
         $this->assertSame($state === 'queued' ? 'invalidated' : 'answered', $ticket->fresh()->mida_automation['state']);
         $this->assertSame(0, $ticket->comments()->whereNotNull('status_to')->count());
+        $this->artisan('tickets:sync-projectstasks')->assertExitCode(0);
+        $this->assertSame($state === 'queued' ? 'LF-'.$ticket->id : null, $ticket->fresh()->projectstasks_task_id);
+        $this->assertNotEscalated($ticket);
     }
 
     public function test_an_escalated_ticket_alerts_its_assignee_only(): void
