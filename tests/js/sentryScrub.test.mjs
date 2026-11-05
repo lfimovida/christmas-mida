@@ -2,6 +2,8 @@
 //
 //   node tests/js/sentryScrub.test.mjs
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { buildSentryOptions } from "../../resources/js/lib/sentryOptions.js";
 import { scrubBreadcrumb, scrubEvent, scrubTokens } from "../../resources/js/lib/sentryScrub.js";
 
 const T = "aB3dEf9GhIjKlMnOpQrStUvWxYz0123456789ABCdefGHIjklMNOpqrSTUvwxyz01";
@@ -19,6 +21,10 @@ const cases = [
     [`/marketing/anular-subscricao/${T}`, "/marketing/anular-subscricao/:token"],
     [`/public/rgpd/${T}`, "/public/rgpd/:token"],
     [`https://lf.example/publico/docs/${T}?x=1#a`, "https://lf.example/publico/docs/:token?x=1#a"],
+    [`/redefinir-password/${T}?email=a%40b.pt`, "/redefinir-password/:token?email=[Filtered]"],
+    ["/verificar-email/12/abcdef0123?expires=1&signature=zzz", "/verificar-email/:id/:hash?expires=1&signature=[Filtered]"],
+    ["/publico/simulacoes/consulta/15", "/publico/simulacoes/consulta/15"],
+    [`/publico/simulacoes/${T}`, "/publico/simulacoes/:token"],
     ["/publico/simular/saude", "/publico/simular/saude"],
     ["/painel/processos/12", "/painel/processos/12"],
 ];
@@ -48,3 +54,21 @@ scrubEvent({ breadcrumbs: crumbs });
 assert.equal(crumbs.values[0].data.url, "/publico/docs/:token");
 assert.equal(scrubBreadcrumb({ message: `GET /publico/docs/${T}` }).message, "GET /publico/docs/:token");
 console.log("ok breadcrumbs");
+
+// Frames da stack com o URL do bundle/página.
+const framed = scrubEvent({ exception: { values: [{ stacktrace: { frames: [{ filename: `https://lf.example/publico/docs/${T}`, abs_path: `/publico/rgpd/${T}` }] } }] } });
+assert.ok(!JSON.stringify(framed).includes(T));
+console.log("ok stacktrace");
+
+// A ligação: as opções que o app.jsx passa ao Sentry.init limpam mesmo os eventos.
+const opts = buildSentryOptions({ dsn: "x", environment: "test", handledChunkErrors: new WeakSet() });
+for (const hook of ["beforeSend", "beforeSendTransaction", "beforeBreadcrumb"]) assert.equal(typeof opts[hook], "function", hook);
+assert.ok(!JSON.stringify(opts.beforeSend({ request: { url: `/publico/docs/${T}` } }, {})).includes(T));
+assert.ok(!JSON.stringify(opts.beforeSendTransaction({ transaction: `/publico/docs/${T}` })).includes(T));
+assert.ok(!JSON.stringify(opts.beforeBreadcrumb({ data: { url: `/publico/docs/${T}` } })).includes(T));
+const chunk = new Error("chunk");
+assert.equal(buildSentryOptions({ handledChunkErrors: new WeakSet([chunk]) }).beforeSend({}, { originalException: chunk }), null);
+// E o app.jsx usa mesmo essas opções (tirar a ligação deixa isto vermelho).
+const app = readFileSync(new URL("../../resources/js/app.jsx", import.meta.url), "utf8");
+assert.match(app, /Sentry\.init\(buildSentryOptions\(/);
+console.log("ok opcoes do Sentry ligadas");

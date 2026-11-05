@@ -37,6 +37,62 @@ class SentryQueryExceptionRedactionTest extends TestCase
         $this->assertStringContainsString('insert into `users`', $payload);
     }
 
+    private const TOKEN = 'aB3dEf9GhIjKlMnOpQrStUvWxYz0123456789ABCdefGHIjklMNOpqrSTUvwxyz01';
+
+    /** Cada canal do evento do servidor: url, query_string, Referer/Origin, breadcrumb, extra e contexts. */
+    public function test_public_link_code_and_client_data_leave_every_server_channel(): void
+    {
+        $t = self::TOKEN;
+        $event = Event::createEvent();
+        $event->setRequest([
+            'url'          => "https://lf.example/publico/docs/{$t}/upload",
+            'query_string' => 'email=cliente.teste%40invalid.example&signature=abc123def&x=1',
+            'headers'      => [
+                'Referer' => ["https://lf.example/publico/rgpd/{$t}"],
+                'Origin'  => 'https://lf.example',
+            ],
+        ]);
+        $event->setBreadcrumb([
+            new \Sentry\Breadcrumb(\Sentry\Breadcrumb::LEVEL_INFO, \Sentry\Breadcrumb::TYPE_DEFAULT, 'log', "Enviado para cliente.teste@invalid.example NIF 123456789 em /publico/escolha/{$t}", [
+                'url' => "/publico/docs/{$t}", 'email' => 'cliente.teste@invalid.example',
+            ]),
+        ]);
+        $event->setExtra(['link' => "/publico/docs/{$t}", 'nif' => '123456789', 'nota' => 'cliente.teste@invalid.example']);
+        $event->setContext('app', ['url' => "/publico/rgpd/{$t}", 'holder_name' => 'Nome Teste']);
+        $event->setTransaction("/publico/docs/{$t}/upload");
+
+        $sent = MidaErrorReporter::boundedEvent($event);
+
+        $dump = json_encode([
+            $sent->getRequest(), $sent->getTransaction(), $sent->getExtra(), $sent->getContexts(),
+            array_map(fn ($b) => [$b->getMessage(), $b->getMetadata()], $sent->getBreadcrumbs()),
+        ]);
+        foreach ([$t, 'invalid.example', '123456789', 'abc123def', 'Nome Teste'] as $leak) {
+            $this->assertStringNotContainsString($leak, $dump, "vazou: {$leak}");
+        }
+        $this->assertSame("https://lf.example/publico/docs/:token/upload", $sent->getRequest()['url']);
+        $this->assertSame('https://lf.example', $sent->getRequest()['headers']['Origin']);
+    }
+
+    public function test_scrubber_rules_for_reset_verify_and_literal_subpaths(): void
+    {
+        $t = self::TOKEN;
+        $this->assertSame('/redefinir-password/:token?email=[Filtered]', \App\Support\PublicTokenScrubber::scrub("/redefinir-password/{$t}?email=a%40b.pt"));
+        $this->assertSame('/verificar-email/:id/:hash?expires=1&signature=[Filtered]', \App\Support\PublicTokenScrubber::scrub('/verificar-email/12/abcdef0123?expires=1&signature=zzz'));
+        $this->assertSame('/publico/simulacoes/consulta/15', \App\Support\PublicTokenScrubber::scrub('/publico/simulacoes/consulta/15'));
+        $this->assertSame('/publico/simulacoes/:token', \App\Support\PublicTokenScrubber::scrub("/publico/simulacoes/{$t}"));
+        $this->assertSame('/marketing/confirmar/:token', \App\Support\PublicTokenScrubber::scrub("/marketing/confirmar/{$t}"));
+    }
+
+    /** A lista de prefixos do PHP e a do JS (resources/js/lib/sentryScrub.js) são a mesma. */
+    public function test_php_and_js_scrubbers_share_the_prefix_list(): void
+    {
+        $js = file_get_contents(dirname(__DIR__, 2).'/resources/js/lib/sentryScrub.js');
+        preg_match('/TOKEN_PREFIXES = \[(.*?)\]/s', $js, $m);
+        preg_match_all("/'([^']+)'/", $m[1], $names);
+        $this->assertEqualsCanonicalizing(\App\Support\PublicTokenScrubber::PUBLIC_PREFIXES, $names[1]);
+    }
+
     public function test_event_message_with_client_data_is_redacted(): void
     {
         $event = Event::createEvent();

@@ -4,6 +4,7 @@ namespace App\Services\Mida;
 
 use App\Logging\RedactClientData;
 use App\Models\User;
+use App\Support\PublicTokenScrubber;
 use Illuminate\Support\Facades\Log;
 use Sentry\ExceptionDataBag;
 use Sentry\Frame;
@@ -48,12 +49,42 @@ class MidaErrorReporter
     private static function redactClientData(\Sentry\Event $event): void
     {
         $redactor = new RedactClientData();
+        $clean = static fn (string $text): string => PublicTokenScrubber::scrub($redactor->redactString($text));
+        $cleanArray = static fn (array $values): array => $redactor->redactContext(PublicTokenScrubber::scrubArray($values));
+
         foreach ($event->getExceptions() as $exception) {
-            $exception->setValue($redactor->redactString($exception->getValue()));
+            $exception->setValue($clean($exception->getValue()));
         }
         $message = $event->getMessage();
         if ($message !== null && $message !== '') {
-            $event->setMessage($redactor->redactString($message), $event->getMessageParams(), $event->getMessageFormatted() === null ? null : $redactor->redactString($event->getMessageFormatted()));
+            $formatted = $event->getMessageFormatted();
+            $event->setMessage($clean($message), $event->getMessageParams(), $formatted === null ? null : $clean($formatted));
+        }
+
+        // Pedido: URL, query string, Referer/Origin e o resto com o código do link.
+        if ($event->getRequest() !== []) {
+            $event->setRequest($cleanArray($event->getRequest()));
+        }
+        if ($event->getTransaction() !== null) {
+            $event->setTransaction(PublicTokenScrubber::scrub($event->getTransaction()));
+        }
+        $event->setTags(PublicTokenScrubber::scrubArray($event->getTags()));
+
+        // Breadcrumbs, extra e contexts também não passam pelo Monolog.
+        $crumbs = [];
+        foreach ($event->getBreadcrumbs() as $crumb) {
+            if ($crumb->getMessage() !== null) {
+                $crumb = $crumb->withMessage($clean($crumb->getMessage()));
+            }
+            foreach ($cleanArray($crumb->getMetadata()) as $name => $value) {
+                $crumb = $crumb->withMetadata((string) $name, $value);
+            }
+            $crumbs[] = $crumb;
+        }
+        $event->setBreadcrumb($crumbs);
+        $event->setExtra($cleanArray($event->getExtra()));
+        foreach ($event->getContexts() as $name => $data) {
+            $event->setContext((string) $name, $cleanArray($data));
         }
     }
 

@@ -21,13 +21,24 @@ const TOKEN_PREFIXES = [
 
 const alternatives = TOKEN_PREFIXES.map((p) => p.replace(/[-]/g, '\\-')).join('|');
 // /publico/<prefixo>/<código>  (e o antigo /public/…, que ainda redireciona)
-const PUBLIC_RE = new RegExp(`(/public(?:o)?/(?:${alternatives})/)[^/?#\\s"']+`, 'g');
+// `consulta` é um sub-caminho literal de /simulacoes, não um código.
+const PUBLIC_RE = new RegExp(`(/public(?:o)?/(?:${alternatives})/)(?!consulta(?:[/?#\\s"']|$))[^/?#\\s"']+`, 'g');
 // /marketing/confirmar/<código> e /marketing/anular-subscricao/<código>
 const MARKETING_RE = /(\/marketing\/(?:confirmar|anular-subscricao)\/)[^/?#\s"']+/g;
+// /redefinir-password/<código> e /verificar-email/<id>/<hash>
+const RESET_RE = /(\/redefinir-password\/)[^/?#\s"']+/g;
+const VERIFY_RE = /(\/verificar-email\/)[^/?#\s"']+\/[^/?#\s"']+/g;
+// Parâmetros de query que identificam ou autorizam alguém (espelha PublicTokenScrubber.php).
+const QUERY_RE = /((?:^|[?&])(?:email|signature|token)=)[^&#\s"']*/gi;
 
 export function scrubTokens(value) {
     if (typeof value !== 'string' || value === '') return value;
-    return value.replace(PUBLIC_RE, '$1:token').replace(MARKETING_RE, '$1:token');
+    return value
+        .replace(PUBLIC_RE, '$1:token')
+        .replace(MARKETING_RE, '$1:token')
+        .replace(RESET_RE, '$1:token')
+        .replace(VERIFY_RE, '$1:id/:hash')
+        .replace(QUERY_RE, '$1[Filtered]');
 }
 
 function scrubObject(obj) {
@@ -57,6 +68,10 @@ export function scrubEvent(event) {
     if (typeof event.message === 'string') event.message = scrubTokens(event.message);
     for (const ex of event.exception?.values ?? []) {
         if (typeof ex.value === 'string') ex.value = scrubTokens(ex.value);
+        for (const frame of ex.stacktrace?.frames ?? []) {
+            if (typeof frame.filename === 'string') frame.filename = scrubTokens(frame.filename);
+            if (typeof frame.abs_path === 'string') frame.abs_path = scrubTokens(frame.abs_path);
+        }
     }
     const crumbs = Array.isArray(event.breadcrumbs) ? event.breadcrumbs : event.breadcrumbs?.values;
     for (const crumb of crumbs ?? []) scrubBreadcrumb(crumb);
