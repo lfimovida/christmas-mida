@@ -18,7 +18,7 @@ use InvalidArgumentException;
  *  - email_summary  MIDA_EMAIL_SUMMARY_PROVIDER, default azure: the email
  *                   summaries and the per-process email summary.
  *  - ticket_drafts  MIDA_TICKET_DRAFTS_PROVIDER, default azure.
- *  - fine           MIDA_FINE_PROVIDER, default fireworks (LF-100612): FINE
+ *  - fine           MIDA_FINE_PROVIDER, default azure (LF-100612, André 05/11): FINE
  *                   extraction only, built by forFine() — Fireworks first and
  *                   Azure when Fireworks fails, decided by FineExtractionService.
  *  - azure_only     no switch, always Azure: FINE report, CC
@@ -104,9 +104,9 @@ final class MidaProviderFactory
      * LF-100612 — the FINE extraction's providers: [the one that reads, the one
      * that reads again when it fails (or null)].
      *
-     * MIDA_FINE_PROVIDER=fireworks (the default) with FIREWORKS_API_KEY set:
+     * MIDA_FINE_PROVIDER=fireworks (opt-in; azure is the default) with FIREWORKS_API_KEY set:
      * [Fireworks, Azure] — Azure only when it is configured. Anything else
-     * (`azure`, a typo, no Fireworks key): [Azure, null], the behaviour before
+     * (`azure`, the default, a typo, no Fireworks key): [Azure, null], the behaviour before
      * this card. Unlike make(), a missing Fireworks key moves the FINE to Azure:
      * the FINE is a GC waiting on a dialog, not a chat that can say «not configured».
      *

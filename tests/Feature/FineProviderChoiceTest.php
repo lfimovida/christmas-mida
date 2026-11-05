@@ -23,11 +23,11 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * LF-100612 (decisão André, 04/11) — a FINE lê-se no Fireworks (DeepSeek V4.1
- * Flash) por omissão, com limite de resposta e tempo próprios; quando o
+ * LF-100612 (decisão André, 04/11; omissão Azure desde 05/11) — com
+ * MIDA_FINE_PROVIDER=fireworks a FINE lê-se no Fireworks (DeepSeek V4.1 Flash), com limite de resposta e tempo próprios; quando o
  * Fireworks falha (resposta cortada, erro HTTP, tempo esgotado, JSON inválido)
- * a mesma leitura repete-se no Azure. MIDA_FINE_PROVIDER=azure, ou sem chave do
- * Fireworks, é o Azure de antes. fine_extractions.ai_provider guarda quem leu.
+ * a mesma leitura repete-se no Azure. MIDA_FINE_PROVIDER=azure (a omissão), ou sem
+ * chave do Fireworks, é o Azure de antes. fine_extractions.ai_provider guarda quem leu.
  */
 class FineProviderChoiceTest extends TestCase
 {
@@ -115,7 +115,7 @@ class FineProviderChoiceTest extends TestCase
         $this->assertSame(['type' => 'json_object'], $sent['fireworks'][0]['response_format']);
     }
 
-    public function test_the_shipped_default_is_fireworks_even_with_an_empty_env(): void
+    public function test_the_shipped_default_is_azure_even_with_an_empty_env(): void
     {
         $orig = getenv('MIDA_FINE_PROVIDER');
         try {
@@ -128,7 +128,9 @@ class FineProviderChoiceTest extends TestCase
                     putenv('MIDA_FINE_PROVIDER=' . $value);
                 }
                 $config = require config_path('services.php');
-                $this->assertSame('fireworks', $config['mida']['fine_provider']);
+                // André 05/11: Azure por omissão (mais rápido nas FINEs reais); o
+                // Fireworks liga-se com MIDA_FINE_PROVIDER=fireworks.
+                $this->assertSame('azure', $config['mida']['fine_provider']);
                 $this->assertSame(12000, $config['fine']['fireworks_max_tokens']);
                 $this->assertSame(60, $config['fine']['fireworks_timeout_seconds']);
             }

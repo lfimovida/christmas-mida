@@ -177,11 +177,11 @@ return [
         // mudam com uma decisão explícita, nunca por arrasto do chat.
         'email_summary_provider' => strtolower(trim((string) EnvDefault::get('MIDA_EMAIL_SUMMARY_PROVIDER', 'azure'))),
         'ticket_drafts_provider' => strtolower(trim((string) EnvDefault::get('MIDA_TICKET_DRAFTS_PROVIDER', 'azure'))),
-        // LF-100612 (decisão André, 04/11) — quem lê a FINE: `fireworks` (por
-        // omissão) ou `azure`. No Fireworks, se a resposta vier cortada, com
+        // LF-100612 (decisão André, 04/11) — quem lê a FINE: `azure` (por
+        // omissão desde 05/11: ~3× mais rápido nas FINEs reais) ou `fireworks`. No Fireworks, se a resposta vier cortada, com
         // erro, fora de tempo ou sem JSON válido, a mesma leitura repete-se no
         // Azure. Sem FIREWORKS_API_KEY a FINE vai ao Azure (MidaProviderFactory::forFine).
-        'fine_provider' => strtolower(trim((string) EnvDefault::get('MIDA_FINE_PROVIDER', 'fireworks'))),
+        'fine_provider' => strtolower(trim((string) EnvDefault::get('MIDA_FINE_PROVIDER', 'azure'))),
         // Se o Fireworks falhar (429/5xx/sem ligação, depois das suas tentativas),
         // repetir no Azure — só com isto a true e o Azure configurado.
         'fallback_azure' => filter_var(EnvDefault::get('MIDA_AI_FALLBACK_AZURE', false), FILTER_VALIDATE_BOOLEAN),

@@ -109,8 +109,8 @@ class AppServiceProvider extends ServiceProvider
         // seu limite de resposta: 2048 tokens chegam para uma conversa, não
         // para o JSON de uma FINE com vários cenários (chegava cortado em
         // produção, «O serviço de IA não devolveu um resultado válido»).
-        // LF-100612 (decisão André, 04/11) — lê o Fireworks (MIDA_FINE_PROVIDER,
-        // por omissão) e, se falhar, o Azure com as opções de sempre. O
+        // LF-100612 (decisão André, 04/11) — com MIDA_FINE_PROVIDER=fireworks lê o
+        // Fireworks (por omissão é o Azure, André 05/11) e, se falhar, o Azure com as opções de sempre. O
         // serviço é construído aqui (e não por contexto do MidaProvider) porque
         // recebe dois providers.
         $this->app->bind(\App\Services\Fine\FineExtractionService::class, function ($app) {
