@@ -241,6 +241,10 @@ describe('portal robot against the mock portal', { skip: findChrome() ? false : 
         const { manifest } = await run({ atNifMarkup: 'input' }, 'at_domicilio', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
         assert.equal(manifest.results[0].status, 'ok');
     });
+    test('AT: the NIF line filled in after load is waited for', async () => {
+        const { manifest } = await run({ atNifDelayMs: 1500 }, 'at_domicilio', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+        assert.equal(manifest.results[0].status, 'ok');
+    });
     test('AT certificate form without a NIF: identity_unknown, nothing issued (fail closed)', async () => {
         const { manifest, mock } = await run({ atNifMarkup: 'none' }, 'at_domicilio', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
         assert.equal(manifest.results[0].status, 'identity_unknown');

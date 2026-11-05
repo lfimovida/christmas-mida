@@ -35,12 +35,32 @@ async function readAt(ctx) {
     await open(ctx, `${ctx.hosts.www}/pt/emissaoCertidaoForm.action`);
     // The real certificate form (first live run, 05/11/2026) shows the NIF as text
     // after «Nº Contribuinte:», with no form field; the hidden field is kept as a fallback.
-    const text = await ctx.page.locator('body').innerText({ timeout: ctx.timeouts.element }).catch(() => '');
-    const m = /N\.?\s*º\s*(?:de\s+)?Contribuinte\s*:?\s*(\d{9})\b/i.exec(text);
+    // The line can be filled in after load (second live run): wait for it instead of reading once.
+    const re = /N\.?\s*º\s*(?:de\s+)?Contribuinte\s*:?\s*(\d{9})\b/i;
+    await ctx.page
+        .waitForFunction(
+            (src) => new RegExp(src, 'i').test((document.body?.innerText || '') + '\n' + (document.body?.textContent || '')),
+            re.source,
+            { timeout: ctx.timeouts.element },
+        )
+        .catch(() => {});
+    const text = await ctx.page.evaluate(() => (document.body?.innerText || '') + '\n' + (document.body?.textContent || '')).catch(() => '');
+    const m = re.exec(text);
     if (m) return normaliseNif(m[1]);
     const field = ctx.page.locator('form[name="main"] input[name="nif"]').first();
-    if ((await field.count().catch(() => 0)) === 0) return null;
-    return normaliseNif(await field.inputValue({ timeout: ctx.timeouts.element }).catch(() => null));
+    if ((await field.count().catch(() => 0)) > 0) {
+        const nif = normaliseNif(await field.inputValue({ timeout: ctx.timeouts.element }).catch(() => null));
+        if (nif) return nif;
+    }
+    // What the robot saw, with no page text and no numbers: where it was and what the page had.
+    let path = '';
+    try {
+        path = new URL(ctx.page.url()).pathname;
+    } catch {
+        /* closed */
+    }
+    ctx.log('identity_page', { step: 'at', path, label: /Contribuinte/i.test(text), nine_digit_runs: (text.match(/\d{9}/g) || []).length, chars: text.length });
+    return null;
 }
 
 async function readSs(ctx) {

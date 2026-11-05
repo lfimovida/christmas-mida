@@ -38,6 +38,8 @@ export function defaultScenario() {
         // (05/11/2026: «<strong>Nº Contribuinte: </strong> NIF <br>», no field);
         // 'input' is the hidden field the first map assumed.
         atNifMarkup: 'text',
+        // > 0: the NIF line is filled in by a script this long after load (the robot must wait for it)
+        atNifDelayMs: 0,
         atLoggedIn: true,
         ssLoggedIn: true,
         // AT
@@ -217,11 +219,11 @@ export async function startMockPortal(initial = {}) {
                     200,
                     html(
                         'Portal das Finanças - Efectuar Pedido',
-                        `<div class="blueBoxIn"><br><strong>Nº Contribuinte: </strong> ${state.atNifMarkup === 'text' ? state.nif : ''} <br></div>
+                        `<div class="blueBoxIn"><br><strong>Nº Contribuinte: </strong> <span id="nifValue">${state.atNifMarkup === 'text' && !state.atNifDelayMs ? state.nif : ''}</span> <br></div>
                          <form name="main" action="emissaoCertidaoCheck.action" method="get">${state.atNifMarkup === 'input' ? `<input type="hidden" name="nif" value="${state.nif}">` : ''}
                          <select id="tipoCertidao" name="tipoCertidao" onchange="display(this)"><option value="">--</option>${opts}</select>
                          <input id="ano" name="ano" style="display:none"><button id="confirmarBtn" type="submit">Confirmar</button></form>`,
-                        'function display(){}',
+                        'function display(){}' + (state.atNifMarkup === 'text' && state.atNifDelayMs ? `;setTimeout(function(){document.getElementById('nifValue').textContent='${state.nif}';}, ${Number(state.atNifDelayMs)});` : ''),
                     ),
                 );
             }
