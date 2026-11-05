@@ -96,6 +96,19 @@ class FineExtractionService
     /** LF-100612 — o $provider falhou nesta extração e o $fallbackProvider leu o resto. */
     private bool $fellBack = false;
 
+    /** LF-100612 — esta extração chegou a chamar um modelo (antes disso, ninguém leu). */
+    private bool $called = false;
+
+    /**
+     * LF-100612 (revisão #879) — segundos gastos na tentativa falhada do
+     * $provider: não contam como tempo de leitura (duração das partes, janela
+     * das imagens depois do OCR), só o prazo total da extração os vê.
+     */
+    private float $wastedSeconds = 0.0;
+
+    /** Segundos da última chamada que DEU resposta (sem a tentativa falhada). */
+    private float $lastCallSeconds = 0.0;
+
     /**
      * @param  Closure(float): void|null  $sleeper  Espera em segundos entre partes
      *   (FINE_TOKENS_PER_MINUTE); os testes injetam um que só regista.
@@ -121,8 +134,13 @@ class FineExtractionService
      * (`azure_fallback`) quando o primeiro falhou e o recurso leu. Fica em
      * fine_extractions.ai_provider.
      */
-    public function providerUsed(): string
+    public function providerUsed(): ?string
     {
+        if (! $this->called) {
+            // Falhou antes de qualquer chamada (PDF ilegível, OCR…): ninguém leu.
+            return null;
+        }
+
         return $this->fellBack ? $this->reader->name() . '_fallback' : $this->reader->name();
     }
 
@@ -138,6 +156,9 @@ class FineExtractionService
         $this->process = $process;
         $this->reader = $this->provider;
         $this->fellBack = false;
+        $this->called = false;
+        $this->wastedSeconds = 0.0;
+        $this->lastCallSeconds = 0.0;
         $budget = (int) config('services.fine.total_budget_seconds', 240);
         $this->deadline = $budget > 0 ? microtime(true) + $budget : INF;
         // Revisão #762 (MED) — o prazo vale também DENTRO de cada pedido: o
@@ -247,7 +268,9 @@ class FineExtractionService
      */
     private function assertTimeForImages(float $started): void
     {
-        $elapsed = microtime(true) - $started;
+        // LF-100612 — a tentativa falhada do Fireworks não conta: a janela é a
+        // do tempo de leitura; o prazo total da extração continua a valer.
+        $elapsed = microtime(true) - $started - $this->wastedSeconds;
         if ($elapsed > (int) config('services.fine.vision_after_ocr_seconds', 90)) {
             Log::warning('FINE extraction: no time left for the images', ['seconds' => round($elapsed, 1)]);
 
@@ -382,12 +405,12 @@ class FineExtractionService
                 break;
             }
 
-            $startedPart = microtime(true);
-            $call = $this->callPart($messages, ['path' => $path, 'part' => $n + 1, 'parts' => count($chunks), 'pages' => $chunk['from'] . '-' . $chunk['to']], $n);
+            $call = $this->callPart($messages, ['path' => $path, 'part' => $n + 1, 'parts' => count($chunks), 'pages' => $chunk['from'] . '-' . $chunk['to']], $n, $estimate, $notBefore);
             if ($call === null) {
                 break;
             }
-            $durations[] = microtime(true) - $startedPart;
+            // LF-100612 — só a chamada que respondeu (sem uma tentativa falhada do Fireworks).
+            $durations[] = $this->lastCallSeconds;
 
             $prompt = (int) ($call['response']['prompt_tokens'] ?? 0);
             if ($prompt > 0) {
@@ -898,11 +921,10 @@ class FineExtractionService
                 if ($index === 0) {
                     $this->pace($estimate, 0.0, $notBefore);
                 }
-                $startedPart = microtime(true);
                 $call = $this->callPart([
                     ['role' => 'system', 'content' => $this->systemPrompt()],
                     ['role' => 'user', 'content' => $this->imageContent($images, $from, $to, $previous)],
-                ], ['path' => 'vision', 'part' => $index + 1, 'parts' => count($parts), 'pages' => $to - $from], $index);
+                ], ['path' => 'vision', 'part' => $index + 1, 'parts' => count($parts), 'pages' => $to - $from], $index, $estimate, $notBefore);
             }
             if ($call === null) {
                 Log::warning('FINE vision: time budget reached — later pages not read', [
@@ -911,7 +933,7 @@ class FineExtractionService
                 break;
             }
             $last = $call;
-            $durations[] = microtime(true) - $startedPart;
+            $durations[] = $this->lastCallSeconds;
             $read = $to;
             $done = $index + 1;
 
@@ -1032,10 +1054,10 @@ class FineExtractionService
      * leu, e o resultado diz até que página (null). Qualquer outra falha —
      * incluindo um 429 com tempo, já esperado no provider — falha tudo, como antes.
      */
-    private function callPart(array $messages, array $context, int $index): ?array
+    private function callPart(array $messages, array $context, int $index, ?int $estimate = null, ?float &$notBefore = null): ?array
     {
         try {
-            return $this->callModel($messages, $context);
+            return $this->callModel($messages, $context, $estimate, $notBefore);
         } catch (MidaProviderException $e) {
             if ($index === 0 || $e->status !== 408) {
                 throw $e;
@@ -1049,12 +1071,20 @@ class FineExtractionService
     /**
      * Uma chamada ao modelo: a resposta, cortada ou não, e o JSON descodificado.
      *
+     * @param  int|null  $estimate  tokens da parte, quando quem chama a mede na
+     *   quota por minuto (leitura por partes): o recurso (Azure) reserva-os antes
+     *   de ler — com o Fireworks a ler, pace() não reservou nada.
      * @return array{fields: array, raw: string, response: array}
      */
-    private function callModel(array $messages, array $context): array
+    private function callModel(array $messages, array $context, ?int $estimate = null, ?float &$notBefore = null): array
     {
+        $this->called = true;
+        $startedAt = microtime(true);
         try {
-            return $this->callModelOn($this->reader, $messages, $context);
+            $call = $this->callModelOn($this->reader, $messages, $context);
+            $this->lastCallSeconds = microtime(true) - $startedAt;
+
+            return $call;
         } catch (\Throwable $e) {
             // LF-100612 (decisão André, 04/11) — o primeiro falhou (resposta
             // cortada, erro HTTP ou de ligação, 429, tempo esgotado, JSON
@@ -1074,10 +1104,22 @@ class FineExtractionService
                 'truncated' => $e->getMessage() === self::TRUNCATED_MESSAGE,
                 'invalid_json' => $e->getMessage() === self::INVALID_RESPONSE_MESSAGE,
             ]);
+            $this->wastedSeconds += microtime(true) - $startedAt;
             $this->reader = $this->fallbackProvider;
             $this->fellBack = true;
 
-            return $this->callModelOn($this->reader, $messages, $context);
+            // Revisão #879 — o deployment do Azure é partilhado: esta parte entra
+            // na janela de FINE_TOKENS_PER_MINUTE como qualquer outra parte do Azure.
+            if ($estimate !== null) {
+                $clock = $notBefore ?? 0.0;
+                $this->pace($estimate, 0.0, $clock);
+                $notBefore = $clock;
+            }
+            $startedAt = microtime(true);
+            $call = $this->callModelOn($this->reader, $messages, $context);
+            $this->lastCallSeconds = microtime(true) - $startedAt;
+
+            return $call;
         }
     }
 

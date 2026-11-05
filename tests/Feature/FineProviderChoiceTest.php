@@ -350,6 +350,98 @@ class FineProviderChoiceTest extends TestCase
         $this->assertCount(3, $sent['azure']);
     }
 
+    /**
+     * Review #879 (MED) — a part's duration is the call that answered, not the
+     * failed Fireworks attempt before it: otherwise partSeconds() thinks every
+     * part takes as long as the timeout and later parts are skipped.
+     * Fireworks fails after 6.5 s on part 1; with a 12 s budget the old
+     * duration (6.5 s + 6.5 s > 12) dropped part 2, the real one (~0 s) reads it.
+     */
+    public function test_a_slow_fireworks_failure_does_not_skip_the_next_part(): void
+    {
+        config(['services.fine.chunk_max_chars' => 1000, 'services.fine.skip_repayment_tables' => false,
+            'services.fine.part_min_seconds' => 0, 'services.fine.total_budget_seconds' => 12]);
+        $fireworksCalls = new \ArrayObject();
+        Http::fake(function (Request $request) use ($fireworksCalls) {
+            if (str_contains($request->url(), 'fireworks.ai')) {
+                $fireworksCalls->append(1);
+                usleep(6_500_000);
+                throw new ConnectionException('cURL error 28: Operation timed out');
+            }
+
+            return self::ok();
+        });
+
+        $result = app(FineExtractionService::class)->extractFromPdf($this->stubPdf(pages: 2, charsPerPage: 900));
+
+        $this->assertSame('azure_fallback', $result['ai_provider']);
+        $this->assertSame(2, $result['coverage']['parts_read'], 'part 2 was still read');
+        $this->assertCount(1, $fireworksCalls, 'only part 1 tried Fireworks');
+        $this->assertCount(2, $this->sent()['azure']);
+    }
+
+    /**
+     * Review #879 (MED) — the Azure deployment is shared: when Fireworks fails
+     * and Azure reads part 1, that read takes its FINE_TOKENS_PER_MINUTE slot,
+     * so part 2 waits for the window (one wait). Before the fix part 1 reserved
+     * nothing and part 2 went straight in (no wait).
+     */
+    public function test_the_azure_retry_of_a_part_takes_its_per_minute_reservation(): void
+    {
+        config(['services.fine.tokens_per_minute' => 1500, 'services.fine.chunk_max_chars' => 1000,
+            'services.fine.skip_repayment_tables' => false, 'services.fine.part_min_seconds' => 0,
+            'services.fine.total_budget_seconds' => 0]);
+        \Illuminate\Support\Facades\Cache::forget('fine:tokens-per-minute-window');
+        Http::fake([self::FIREWORKS => self::ok('{"fields":', 'length'), self::AZURE => self::ok()]);
+        $sleeps = new \ArrayObject();
+        [$provider, $fallback] = MidaProviderFactory::forFine(['maxTokens' => 4000], ['maxTokens' => 12000]);
+        $service = new FineExtractionService($provider, new FineFieldMapper(), fn (float $s) => $sleeps->append($s), $fallback);
+
+        $result = $service->extractFromPdf($this->stubPdf(pages: 2, charsPerPage: 900));
+
+        $this->assertSame('azure_fallback', $result['ai_provider']);
+        $this->assertSame(2, $result['coverage']['parts_read']);
+        $this->assertCount(1, $sleeps, 'part 2 waited for the slot that the Azure retry of part 1 reserved');
+    }
+
+    /** Review #879 (LOW) — the failed Fireworks time does not eat the 90 s window for the images after OCR. */
+    public function test_the_failed_fireworks_time_does_not_count_against_the_images_window(): void
+    {
+        config(['services.fine.vision_after_ocr_seconds' => 90]);
+        $service = app(FineExtractionService::class);
+        $check = new \ReflectionMethod($service, 'assertTimeForImages');
+        $wasted = new \ReflectionProperty($service, 'wastedSeconds');
+
+        $wasted->setValue($service, 60.0);
+        $check->invoke($service, microtime(true) - 120); // 120 s elapsed, 60 of them a failed Fireworks call
+        $this->addToAssertionCount(1);
+
+        $wasted->setValue($service, 0.0);
+        $this->expectExceptionMessage(FineExtractionService::UNREADABLE_PDF_MESSAGE);
+        $check->invoke($service, microtime(true) - 120);
+    }
+
+    /** Review #879 (LOW) — a failure before any model call records no provider. */
+    public function test_a_failure_before_any_model_call_records_no_provider(): void
+    {
+        Http::fake();
+        $dir = sys_get_temp_dir() . '/fine_provider_fail_' . uniqid();
+        mkdir($dir);
+        file_put_contents($dir . '/pdftotext.sh', "#!/bin/bash\nexit 1\n");
+        chmod($dir . '/pdftotext.sh', 0755);
+        config(['services.fine.pdftotext_bin' => $dir . '/pdftotext.sh']);
+        [$gc, $proposal] = $this->process();
+
+        $this->actingAs($gc)->postJson(route('process.analyze-fine', $proposal->id), [
+            'fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'),
+        ])->assertStatus(422);
+
+        $row = FineExtraction::sole();
+        $this->assertSame('failed', $row->status);
+        $this->assertNull($row->ai_provider);
+        Http::assertNothingSent();
+    }
+
     public function test_the_prompt_says_which_instalment_to_read(): void
     {
         $prompt = (new \ReflectionMethod(FineExtractionService::class, 'systemPrompt'))->invoke(app(FineExtractionService::class));
