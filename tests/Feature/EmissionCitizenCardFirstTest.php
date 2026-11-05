@@ -408,6 +408,24 @@ class EmissionCitizenCardFirstTest extends TestCase
         $this->assertSame(0, $documents['account_holder_0_cc_front']['titular_index']);
     }
 
+    /** LF-1591 — the CC read at the holder step is still hers on the CC page (it carried no owner, so the page dropped it). */
+    public function test_the_funding_holders_cc_from_the_reading_survives_the_cc_page(): void
+    {
+        $this->fundingSession();
+        $this->get(route('proposal.first-holder'))->assertOk();
+        $this->read('proposal.first-holder')->assertOk();
+        $this->post(route('proposal.first-holder-post'), [
+            'name' => 'Maria da Silva Sintética', 'birth_date' => '1985-03-02',
+            'email' => 'maria.sintetica@example.invalid', 'phone_number' => '910000000', 'add_next_holder' => false,
+            'cc_read_reviewed' => true,
+        ])->assertSessionHasNoErrors();
+
+        $props = $this->get(route('proposal.funding-cc-upload'))->assertOk()->viewData('page')['props'];
+        $this->assertCount(2, $props['existingDocuments']);
+        $this->assertSame([], $props['discardedIdentityDocuments']);
+        $this->assertCount(2, Storage::disk('local')->allFiles(CCDocumentController::CC_TEMP_DIR));
+    }
+
     public function test_discarding_the_cc_step_deletes_its_files(): void
     {
         $this->insuranceSession();

@@ -174,7 +174,7 @@ test("ImportantDocumentUploader: carregar e remover passam pela fila", () => {
 
 test("«Enviar Proposta» espera pelos uploads em fila (seguros e financiamentos)", () => {
     assertQueued("resources/js/Pages/Proposal/Insurances/CCUpload.jsx", ["proposal.insurance-submit"]);
-    assertQueued("resources/js/Pages/Proposal/Funding/CCUpload.jsx", ["proposal.funding-emit-post"]);
+    assertQueued("resources/js/Pages/Proposal/Funding/CCUpload.jsx", ["proposal.funding-emit-post", "proposal.funding-cc-confirm"]);
 });
 
 // Revisão do #759 (F1) — outra visita pode começar SEM sair da página (enviar

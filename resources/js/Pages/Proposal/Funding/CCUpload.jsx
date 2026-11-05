@@ -10,7 +10,7 @@ import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession } from "@/Utils/draftStorage";
 import { queueVisit, isSkippedVisit, notifyDroppedAction, dismissDroppedAction } from "@/lib/emissionVisitQueue";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null, discardedIdentityDocuments = [], discardedImportantDocument = false }) {
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null, discardedIdentityDocuments = [], unconfirmedIdentityDocuments = [], discardedImportantDocument = false }) {
     const [uploadedFiles, setUploadedFiles] = useState(() => {
         const initial = {};
         existingDocuments.forEach(doc => {
@@ -37,6 +37,35 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         return m;
     });
     const [isSubmitting, setIsSubmitting] = useState(false);
+    // LF-1591 — a holder whose data changed too much after the upload: the
+    // consultant says whether the file is still hers (kept) or not (removed).
+    const answerUnconfirmed = (item, keep) => {
+        setIsSubmitting(true);
+        queueVisit(() => new Promise((settled) => router.post(route('proposal.funding-cc-confirm'), {
+            titular_index: item.titular_index,
+            titular_token: item.token,
+            keep,
+        }, {
+            // The kept files become this page's uploaded files: start from the new props.
+            preserveState: false,
+            preserveScroll: true,
+            onError: (errors) => {
+                handleToast({
+                    message: 'Não foi possível guardar a resposta',
+                    type: 'error',
+                    description: errors.file || 'Por favor, tente novamente.',
+                });
+            },
+            onFinish: () => {
+                setIsSubmitting(false);
+                settled();
+            },
+        }))).catch((error) => {
+            setIsSubmitting(false);
+            if (!isSkippedVisit(error)) throw error;
+            notifyDroppedAction();
+        });
+    };
     // LF-100561 — the «Ação interrompida» notice belongs to this page.
     useEffect(() => dismissDroppedAction, []);
 
@@ -174,6 +203,23 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                             removidos porque já não correspondem às pessoas desta proposta. Carregue-os de novo.
                         </div>
                     )}
+
+                    {unconfirmedIdentityDocuments.map((item) => (
+                        <div key={`unconfirmed_${item.titular_index}`} role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning flex flex-col gap-3">
+                            <p>
+                                O documento de identificação do {item.titular_index + 1}.º titular foi carregado para {item.uploaded_for},
+                                mas os dados do titular mudaram para {item.now}. É o documento da mesma pessoa?
+                            </p>
+                            <div className="flex flex-wrap gap-2">
+                                <SecondaryButton type="button" disabled={isSubmitting} onClick={() => answerUnconfirmed(item, true)}>
+                                    Sim, manter o documento
+                                </SecondaryButton>
+                                <SecondaryButton type="button" disabled={isSubmitting} onClick={() => answerUnconfirmed(item, false)}>
+                                    Não, remover o documento
+                                </SecondaryButton>
+                            </div>
+                        </div>
+                    ))}
 
                     {discardedImportantDocument && (
                         <div role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning">
