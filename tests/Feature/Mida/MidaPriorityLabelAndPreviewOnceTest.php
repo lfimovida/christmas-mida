@@ -7,6 +7,7 @@ use App\Services\Mida\MidaSystemPrompt;
 use App\Services\Mida\MidaToolRegistry;
 use App\Services\Mida\MidaWriteGate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Concerns\MakesProcessEmailFixtures;
 use Tests\TestCase;
 
 /**
@@ -16,7 +17,60 @@ use Tests\TestCase;
  */
 class MidaPriorityLabelAndPreviewOnceTest extends TestCase
 {
-    use RefreshDatabase;
+    use MakesProcessEmailFixtures, RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->setUpProcessEmail();
+    }
+
+    public function test_the_priority_preview_the_tool_returns_shows_labels_not_raw_values(): void
+    {
+        $user = $this->staff('CEO', 'priority-label@synthetic.test');
+        [$proposal] = $this->creditProcess($user, 'LF-PRIORITY-LABEL', 'Synthetic Label Holder');
+        $this->actingAs($user);
+
+        $result = app(MidaToolRegistry::class)->execute('update_process_priority', [
+            'process_id' => $proposal->id, 'priority' => 'alta', 'dry_run' => true,
+        ], $user);
+
+        $this->assertTrue($result['ok']);
+        $this->assertStringContainsString('"from":"Média"', $result['content']);
+        $this->assertStringContainsString('"to":"Alta"', $result['content']);
+        $this->assertStringNotContainsString('media', $result['content']);
+        $this->assertSame('media', $proposal->fresh()->priority, 'a preview stores nothing');
+    }
+
+    public function test_the_credit_process_preview_shows_the_default_priority_as_media_with_accent(): void
+    {
+        $user = $this->staff('CEO', 'priority-create@synthetic.test');
+        $this->actingAs($user);
+
+        $result = app(MidaToolRegistry::class)->execute('create_credit_process', [
+            'requested_capital' => 120000, 'client_name' => 'Synthetic Client',
+            'client_birth_date' => '1980-01-01', 'client_email' => 'synthetic.client@cliente.test',
+            'client_phone' => '912345678', 'dry_run' => true,
+        ], $user);
+
+        $this->assertTrue($result['ok'], $result['content']);
+        $this->assertStringContainsString('"prioridade":"Média"', $result['content']);
+        $this->assertStringNotContainsString('"prioridade":"media"', $result['content']);
+    }
+
+    public function test_the_invalid_priority_error_and_hint_do_not_show_the_raw_value(): void
+    {
+        $user = $this->staff('CEO', 'priority-error@synthetic.test');
+        [$proposal] = $this->creditProcess($user, 'LF-PRIORITY-ERR', 'Synthetic Error Holder');
+        $this->actingAs($user);
+
+        $result = app(MidaToolRegistry::class)->execute('update_process_priority', [
+            'process_id' => $proposal->id, 'priority' => 'x', 'dry_run' => true,
+        ], $user);
+
+        $this->assertStringContainsString('«Média»', $result['content']);
+        $this->assertStringNotContainsString("'media'", $result['content']);
+    }
 
     public function test_priority_values_read_as_labels(): void
     {

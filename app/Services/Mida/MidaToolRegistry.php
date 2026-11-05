@@ -2920,7 +2920,7 @@ class MidaToolRegistry
         }
         $priority = (string) ($args['priority'] ?? '');
         if (! in_array($priority, ['alta', 'media', 'baixa'], true)) {
-            return $this->fail("Prioridade inválida. Use 'alta', 'media' ou 'baixa'.");
+            return $this->fail("Prioridade inválida. Use «Alta», «Média» ou «Baixa» (valores alta, media, baixa).");
         }
 
         if ($this->isDryRun($args)) {
@@ -3281,7 +3281,7 @@ class MidaToolRegistry
             'second_holder_email' => ['label' => 'Email do 2.º titular', 'required' => $secondHolder, 'hint' => 'Tem de ser diferente do email do 1.º titular.'],
             'second_holder_phone' => ['label' => 'Telefone do 2.º titular', 'required' => $secondHolder],
             'financing_type' => ['label' => 'Tipo de financiamento', 'type' => 'enum', 'allowed' => self::FINANCING_TYPES],
-            'priority' => ['label' => 'Prioridade', 'type' => 'enum', 'allowed' => ['alta', 'media', 'baixa'], 'hint' => 'Por omissão «media».'],
+            'priority' => ['label' => 'Prioridade', 'type' => 'enum', 'allowed' => ['alta', 'media', 'baixa'], 'hint' => 'Por omissão «Média».'],
             'down_payment' => ['label' => 'Valor de entrada (€)', 'type' => 'number'],
             'acquisition_value' => ['label' => 'Valor de aquisição (€)', 'type' => 'number'],
             'notes' => ['label' => 'Observações', 'type' => 'string'],
