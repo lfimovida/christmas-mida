@@ -360,6 +360,31 @@ class PortalRobotSessionTest extends TestCase
         $this->assertSame(1, PortalRobotRun::count());
     }
 
+    /**
+     * Live run on DEV, 05/11/2026: the session is marked done before its result
+     * is filed (seconds, longer when the emails fail). Meanwhile the client's
+     * modal read «não foi obtido» for every document and stopped polling,
+     * although two were filed a moment later.
+     */
+    public function test_a_session_still_being_filed_reads_as_running_not_failed(): void
+    {
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $session->forceFill(['status' => 'done', 'finished_at' => now()])->save();
+        $show = fn () => $this->getJson(route('public.docs.portal.show', ['token' => $proposal->docs_request_token, 'uuid' => $session->uuid]), $this->tab());
+
+        $show()->assertOk()
+            ->assertJsonPath('session.active', true)
+            ->assertJsonPath('session.documents.0.state', 'pending')
+            ->assertJsonPath('session.documents.1.state', 'pending');
+
+        // never filed (a crash): after two minutes it reads as failed again, so the modal cannot wait forever
+        $session->forceFill(['finished_at' => now()->subMinutes(3)])->save();
+        $show()->assertOk()
+            ->assertJsonPath('session.active', false)
+            ->assertJsonPath('session.documents.0.state', 'failed');
+    }
+
     public function test_a_failure_after_the_login_is_reported_per_document_one_before_it_is_not(): void
     {
         Notification::fake();

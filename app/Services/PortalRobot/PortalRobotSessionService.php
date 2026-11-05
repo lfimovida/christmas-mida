@@ -509,10 +509,16 @@ final class PortalRobotSessionService
         foreach ((array) $run?->documents as $row) {
             $byDoc[$row['doc']][] = $row;
         }
+        // Live run 05/11/2026: result() marks the session done BEFORE fileResult() links
+        // the run. While it files (seconds), the page keeps waiting instead of reading
+        // every document as failed; two minutes without a run and it reads as failed again.
+        $filing = $session->status === 'done' && ! $run && $session->reason === null
+            && $session->finished_at !== null && $session->finished_at->gt(now()->subMinutes(2));
+        $active = $session->isActive() || $filing;
         $documents = [];
         foreach ((array) $session->documents as $doc) {
             $rows = $byDoc[$doc] ?? [];
-            $state = $rows === [] ? ($session->isActive() ? 'pending' : 'failed')
+            $state = $rows === [] ? ($active ? 'pending' : 'failed')
                 : (collect($rows)->contains(fn ($r) => in_array($r['outcome'], ['filed', 'duplicate'], true)) ? 'filed' : 'failed');
             $note = $state === 'failed' && $rows !== [] ? (PortalRobotImportService::OUTCOME_LABELS[$rows[0]['outcome']] ?? null) : null;
             $documents[] = [
@@ -527,7 +533,7 @@ final class PortalRobotSessionService
             'portal'       => $session->portal,
             'portal_label' => self::PORTAL_LABELS[$session->portal] ?? $session->portal,
             'status'       => $session->status,
-            'active'       => $session->isActive(),
+            'active'       => $active,
             'reason_label' => $session->reason ? (self::REASON_LABELS[$session->reason] ?? null) : null,
             'documents'    => $documents,
         ];
