@@ -733,6 +733,10 @@ class AcademyConsultantContractService
             // LF-100652 — confirma de novo com a linha bloqueada: uma entrega
             // que entre entre a leitura e a conversão não passa.
             $locked = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+            // Duas validações em simultâneo: a segunda já não encontra a decisão pendente.
+            if (!$locked || !$locked->awaitsDecision()) {
+                throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para validar.');
+            }
             $this->assertReviewedFiles($locked, $reviewToken);
 
             $this->conversion->convert(
@@ -780,12 +784,19 @@ class AcademyConsultantContractService
 
         $contract->loadMissing('trainee.user');
 
-        $contract->update([
-            'status' => AcademyConsultantContract::STATUS_REJECTED,
-            'rejected_by' => $actor->id,
-            'rejected_at' => now(),
-            'rejection_reason' => $reason,
-        ]);
+        // LF-100652 — com a linha bloqueada: não rejeita o que outra decisão já validou.
+        DB::transaction(function () use ($contract, $actor, $reason) {
+            $locked = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+            if (!$locked || !$locked->awaitsDecision()) {
+                throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para rejeitar.');
+            }
+            $contract->update([
+                'status' => AcademyConsultantContract::STATUS_REJECTED,
+                'rejected_by' => $actor->id,
+                'rejected_at' => now(),
+                'rejection_reason' => $reason,
+            ]);
+        });
 
         // LF-100185 — rejeitada a entrega, a cópia do BI/CC também sai: o
         // formando volta a enviar as duas peças quando corrigir o que falta.

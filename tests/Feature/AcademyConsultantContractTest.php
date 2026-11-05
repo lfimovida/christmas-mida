@@ -488,6 +488,82 @@ class AcademyConsultantContractTest extends TestCase
         $this->assertTrue($trainee->user->fresh()->hasRole('Trainee'));
     }
 
+    // LF-100652 — a revisão dentro do bloqueio: os ficheiros mudam entre a
+    // verificação do token e o lock (apagar o recheck no serviço faz isto falhar).
+    public function test_validation_rechecks_files_inside_the_lock(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+        $seen = $contract->reviewToken();
+
+        // Instância "velha" (o que o controlador leu) com o token ainda certo...
+        $stale = AcademyConsultantContract::find($contract->id);
+        // ...e a linha muda na BD antes de o serviço a bloquear.
+        Storage::disk('private')->put("academy/contracts/{$trainee->id}/bi-2.png", 'png2');
+        AcademyConsultantContract::whereKey($contract->id)->update(['id_document_path' => "academy/contracts/{$trainee->id}/bi-2.png"]);
+
+        $this->expectException(\RuntimeException::class);
+        try {
+            app(AcademyConsultantContractService::class)->validateSignature($stale, $this->director, 'Consultant', '4242', $seen);
+        } finally {
+            $this->assertSame('submitted', $contract->fresh()->status);
+            $this->assertTrue($trainee->user->fresh()->hasRole('Trainee'));
+        }
+    }
+
+    public function test_second_validation_after_the_first_does_not_convert_again(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+        $stale = AcademyConsultantContract::find($contract->id);
+        $token = $stale->reviewToken();
+
+        AcademyConsultantContract::whereKey($contract->id)->update(['status' => 'validated']);
+
+        $this->expectException(\RuntimeException::class);
+        app(AcademyConsultantContractService::class)->validateSignature($stale, $this->director, 'Consultant', '4242', $token);
+    }
+
+    public function test_reject_refuses_a_contract_already_validated(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+        $stale = AcademyConsultantContract::find($contract->id);
+
+        AcademyConsultantContract::whereKey($contract->id)->update(['status' => 'validated']);
+
+        $this->expectException(\RuntimeException::class);
+        app(AcademyConsultantContractService::class)->reject($stale, $this->director, 'Motivo qualquer');
+    }
+
+    public function test_review_page_sends_the_review_token(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+
+        $this->actingAs($this->director)
+            ->get(route('academy.trainees.show', $trainee->id))
+            ->assertInertia(fn ($page) => $page->where('contract.review_token', $contract->reviewToken()));
+    }
+
+    public function test_file_link_with_a_stale_review_token_is_refused(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+        $seen = $contract->reviewToken();
+
+        $this->actingAs($this->director)
+            ->get(route('academy.trainees.contract.file', [$trainee->id, 'assinado']) . '?review_token=' . $seen)
+            ->assertOk();
+
+        Storage::disk('private')->put("academy/contracts/{$trainee->id}/assinado-2.pdf", '%PDF-1.4 outro');
+        $contract->update(['signed_contract_path' => "academy/contracts/{$trainee->id}/assinado-2.pdf"]);
+
+        $this->actingAs($this->director)
+            ->get(route('academy.trainees.contract.file', [$trainee->id, 'assinado']) . '?review_token=' . $seen)
+            ->assertStatus(409);
+    }
+
     public function test_validation_refused_without_review_token(): void
     {
         $trainee = $this->makeTrainee();

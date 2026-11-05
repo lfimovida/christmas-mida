@@ -436,6 +436,16 @@ class AcademyTraineesController extends Controller
             return redirect()->back()->withErrors(['error' => 'Este formando já concluiu ou reprovou a formação.']);
         }
 
+        // LF-100652 — com um contrato em curso a conversão é a validação (com os
+        // ficheiros revistos); a via manual fica só para quem não tem contrato.
+        $pending = AcademyConsultantContract::where('trainee_id', $trainee->id)
+            ->whereNull('contract_purged_at')
+            ->where('status', '!=', AcademyConsultantContract::STATUS_VALIDATED)
+            ->exists();
+        if ($pending) {
+            return redirect()->back()->withErrors(['error' => 'Este formando tem um contrato de consultor em curso: conclua-o pela validação do contrato.']);
+        }
+
         $request->validate([
             'target_role' => 'required|in:Consultant,TeamDirector,JuniorDistrictDirector',
             'agent_code'  => ['required', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($trainee->user_id)],

@@ -141,13 +141,11 @@ class AcademyContractIdRetentionReviewTest extends TestCase
     }
 
     /**
-     * "Concluir Formação" é a via manual de conversão (o botão desaparece
-     * quando já existe contrato, mas o endpoint continua a existir e uma página
-     * aberta antes de o contrato ser gerado ainda o mostra). Converter por aí
-     * também é uma decisão: a cópia do BI/CC perdeu a finalidade e não pode
-     * ficar legível para a Academia até a janela de retenção fechar.
+     * LF-100652 — "Concluir Formação" é a via manual, só para quem não tem
+     * contrato. Com uma entrega a aguardar decisão, converter por aí saltava a
+     * conferência dos ficheiros: recusa-se e a cópia do BI/CC fica como está.
      */
-    public function test_the_manual_completion_path_also_deletes_the_id_document(): void
+    public function test_the_manual_completion_path_is_refused_while_a_contract_awaits_decision(): void
     {
         $trainee = $this->makeTrainee();
         $contract = $this->makeSubmittedContract($trainee);
@@ -158,25 +156,11 @@ class AcademyContractIdRetentionReviewTest extends TestCase
                 'target_role' => 'Consultant',
                 'agent_code' => '5200',
             ])
-            ->assertSessionDoesntHaveErrors();
+            ->assertSessionHasErrors('error');
 
-        $contract->refresh();
-
-        Storage::disk('private')->assertMissing($idPath);
-        $this->assertNull($contract->id_document_path);
-        $this->assertSame(AcademyConsultantContract::PURGE_CONVERTED, $contract->id_document_purge_reason);
-        $this->assertNotNull($contract->id_document_purged_at);
-
-        // O contrato assinado fica (finalidade contratual) e o BI já não abre.
-        Storage::disk('private')->assertExists($contract->signed_contract_path);
-        $this->actingAs($this->director)
-            ->get(route('academy.trainees.contract.file', [$trainee->id, 'identificacao']))
-            ->assertStatus(410);
-        $this->actingAs($this->director)
-            ->get(route('academy.trainees.contract.file', [$trainee->id, 'assinado']))
-            ->assertOk();
-
-        $this->assertTrue($trainee->user->fresh()->hasRole('Consultant'));
+        $this->assertSame('submitted', $contract->fresh()->status);
+        Storage::disk('private')->assertExists($idPath);
+        $this->assertFalse($trainee->user->fresh()->hasRole('Consultant'));
     }
 
     /**
