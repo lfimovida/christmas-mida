@@ -31,6 +31,8 @@
 # Runtime values (APP_KEY, passwords, mail…) live in Coolify, not here.
 
 trigger:
+  # A burst of merges runs once, for the newest commit, instead of deploying each one in turn (HZ-100071).
+  batch: true
   branches: { include: [ main ] }
   paths: { exclude: [ '*.md', '**/*.md', 'docs/**' ] }
 
