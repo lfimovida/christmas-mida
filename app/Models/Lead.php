@@ -318,6 +318,13 @@ class Lead extends Model
             return [];
         }
 
+        // LF-100640 — o Formando está sempre em modo de treino
+        // (MockModeService::isMockModeEnabled() é hasRole('Trainee')) e só chega
+        // a dados fictícios: não vê nenhuma lead real, nem da bolsa nem sem dono.
+        if ($user->hasRole('Trainee')) {
+            return [];
+        }
+
         // LF-100503 — decide pela UNIÃO dos papéis (o `assignRole` acumula),
         // não pelo primeiro: `getRoleNames()->first()` sai pela ordem do id do
         // papel, e um [Consultor + Super Gestor(a) de Crédito] ficava só com as
@@ -355,6 +362,12 @@ class Lead extends Model
     {
         if ($scopeIds === null) {
             return $query;
+        }
+
+        // LF-100640 — âmbito vazio (o Formando, ou sem utilizador) = nenhuma
+        // lead; sem isto a bolsa e as leads sem dono continuavam a entrar.
+        if ($scopeIds === []) {
+            return $query->whereRaw('1 = 0');
         }
 
         return $query->where(function ($q) use ($scopeIds) {

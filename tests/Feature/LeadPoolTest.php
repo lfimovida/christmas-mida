@@ -207,7 +207,8 @@ class LeadPoolTest extends TestCase
         $consultant = $this->makeUser('Consultant');
         $both = User::factory()->create();
         $both->assignRole('Consultant');
-        $both->assignRole('Trainee');
+        // LF-100640: com o Formando o âmbito é vazio (modo de treino).
+        $both->assignRole('RealEstateAgent');
 
         $this->assertSame([$consultant->id], Lead::visibleScopeIds($consultant));
         $this->assertSame([$both->id], Lead::visibleScopeIds($both));

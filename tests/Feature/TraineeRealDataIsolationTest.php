@@ -219,6 +219,37 @@ class TraineeRealDataIsolationTest extends TestCase
                 ->where('origins', fn ($origins) => collect($origins)->sum('count') === 0));
     }
 
+    /**
+     * A regra vive no modelo (Lead::visibleScopeIds / visibleToScopeIds): é a
+     * que o cartão de campanhas do processo de imobiliário
+     * (RealEstateProcessController::campaignsPayload e a contagem) e o
+     * separador Leads do painel leem. Para o Formando, nenhuma lead real.
+     */
+    public function test_the_lead_visibility_scope_gives_a_trainee_nothing(): void
+    {
+        $trainee = $this->makeUser('Trainee');
+        $this->poolLead();
+        $this->poolLead(['phone' => '910000002', 'pool_state' => 'none']);
+        $this->poolLead(['phone' => '910000003', 'pool_state' => 'distributed', 'owner_id' => $trainee->id, 'assigned_consultant_id' => $trainee->id]);
+
+        $this->assertSame(0, Lead::query()->visibleTo($trainee)->count());
+        $this->assertSame(0, Lead::query()->visibleToScopeIds(Lead::visibleScopeIds($trainee))->count());
+        // Controlo: um Consultor continua a ver a bolsa e as sem dono.
+        $this->assertSame(2, Lead::query()->visibleTo($this->makeUser('Consultant'))->count());
+    }
+
+    public function test_the_dashboard_leads_tab_counts_no_real_lead_for_a_trainee(): void
+    {
+        config(['lf.dashboards_available' => true]);
+        $trainee = $this->makeUser('Trainee');
+        $this->poolLead(['pool_state' => 'distributed', 'owner_id' => $trainee->id, 'assigned_consultant_id' => $trainee->id]);
+
+        $this->actingAs($trainee)
+            ->get(route('dashboard.leads'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('resultados.kpis.total', 0));
+    }
+
     public function test_a_trainee_gets_404_on_a_real_lead(): void
     {
         $lead = $this->poolLead();
