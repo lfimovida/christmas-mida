@@ -81,6 +81,19 @@ class TicketEscalationTest extends TestCase
         };
         $this->app->instance(MidaManualService::class, $this->manual);
         $this->app->instance(MidaProvider::class, $this->provider);
+        // These tests are about escalating a deferred ticket (no card until a human is needed),
+        // which PR-3 turns on for good; the PR-1 interlock (TalkBawt #90) would give every ticket
+        // its card at submission. The interlock-on tests below set it back explicitly.
+        $this->interlock = ProjectsTasksTicketSync::$interlockUntilPr3;
+        ProjectsTasksTicketSync::$interlockUntilPr3 = false;
+    }
+
+    private bool $interlock;
+
+    protected function tearDown(): void
+    {
+        ProjectsTasksTicketSync::$interlockUntilPr3 = $this->interlock;
+        parent::tearDown();
     }
 
     private function boardCreates(): void
@@ -617,5 +630,78 @@ class TicketEscalationTest extends TestCase
         $this->stale();
 
         $this->assertSame(0, DB::table('notifications')->count());
+    }
+    // ── With the PR-1 interlock on (as shipped until PR-3) ───────────────────────────────
+
+    private function interlockOn(): void
+    {
+        ProjectsTasksTicketSync::$interlockUntilPr3 = true;
+    }
+
+    private function createdEvents(): int
+    {
+        return Http::recorded()->filter(fn ($r) => $r[0]->data()['event'] === 'created')->count();
+    }
+
+    public function test_with_the_interlock_on_a_mida_escalation_reuses_the_card_made_at_submission(): void
+    {
+        $this->interlockOn();
+        $this->boardCreates();
+        $ticket = $this->open('Permissões', 'Preciso de permissões de gestor.');
+        $this->assertSame(\App\Models\SupportTicket::CARD_IMMEDIATE, $ticket->projectstasks_card_mode);
+        $this->assertSame('LF-'.$ticket->id, $ticket->fresh()->projectstasks_task_id, 'card at submission');
+        Notification::fake();
+
+        $this->assertSame('done', $this->process($ticket));
+        $this->assertSame('done', $this->process($ticket));
+
+        $this->assertEscalated($ticket, TicketEscalation::MIDA_ESCALATED);
+        $this->assertSame(2, $this->escalationAlerts(), 'one per manager');
+        $this->assertSame(1, $this->createdEvents(), 'never a second card');
+    }
+
+    public function test_with_the_interlock_on_the_stale_recovery_escalates_without_a_second_card(): void
+    {
+        $this->interlockOn();
+        $this->boardCreates();
+        $ticket = $this->open();
+        Notification::fake();
+        $this->travel(31)->minutes();
+
+        $this->stale();
+        $this->stale();
+
+        $this->assertEscalated($ticket, TicketEscalation::MIDA_STALE);
+        $this->assertSame(2, $this->escalationAlerts());
+        $this->assertSame(1, $this->createdEvents());
+    }
+
+    public function test_with_the_interlock_on_not_resolved_escalates_on_the_existing_card(): void
+    {
+        $this->interlockOn();
+        $this->boardCreates();
+        $ticket = $this->open();
+        $fingerprint = MidaAutomaticTicketSupport::fingerprint($ticket);
+        $answer = new SupportTicketComment;
+        $answer->forceFill(['support_ticket_id' => $ticket->id, 'user_id' => null, 'mida_key' => hash('sha256', 'i'.$ticket->id),
+            'mida_provenance' => ['kind' => 'answer', 'fingerprint' => $fingerprint, 'rule_id' => null, 'sources' => []], 'body' => 'Resposta sintética.'])->save();
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_automation' => json_encode(['state' => 'answered',
+            'fingerprint' => $fingerprint, 'completed_at' => now()->toISOString(), 'notified' => true, 'author_informed' => true])]);
+        Notification::fake();
+
+        $this->actingAs($this->author)->post(route('tickets.mida-feedback', $ticket->id), ['comment_id' => $answer->id, 'feedback' => 'unresolved'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertEscalated($ticket, TicketEscalation::AUTHOR_UNRESOLVED);
+        $this->assertSame(2, $this->escalationAlerts());
+        $this->assertSame(1, $this->createdEvents());
+        $this->assertSame('LF-'.$ticket->id, $ticket->fresh()->projectstasks_task_id);
+    }
+
+    public function test_the_interlock_value_is_restored_between_tests(): void
+    {
+        // setUp turned it off for the deferral tests; tearDown puts back whatever it was.
+        $this->assertFalse(ProjectsTasksTicketSync::$interlockUntilPr3);
+        $this->assertTrue($this->interlock, 'the interlock ships on');
     }
 }
