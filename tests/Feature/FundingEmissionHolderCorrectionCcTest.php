@@ -251,6 +251,31 @@ class FundingEmissionHolderCorrectionCcTest extends TestCase
         $this->assertSame(['Bruno Segundo' => ['cc_bruno_back.jpg', 'cc_bruno_front.jpg']], $this->filedDocuments());
     }
 
+    public function test_a_holder_who_moved_up_takes_the_step_even_when_close_to_the_one_who_left(): void
+    {
+        $this->startWizard(secondHolder: true);
+        // Same birth date as Rita: only name and email tell them apart.
+        $this->editSecondHolder($this->holder('Bruno Segundo', 'bruno@example.invalid'));
+        // Rita hands in a passport: no slot of Bruno's CC to collide with.
+        $this->post(route('proposal.upload-cc'), [
+            'file' => UploadedFile::fake()->image('passport_rita.jpg'),
+            'titular_type' => 'account_holder',
+            'titular_index' => 0,
+            'document_type' => 'passport',
+            'side' => 'single',
+            'titular_token' => $this->pageToken(0),
+        ])->assertOk();
+        $this->upload(1, 'bruno');
+
+        $this->editFirstHolder($this->holder('Bruno Segundo', 'bruno@example.invalid'), addNext: false);
+
+        $props = $this->page();
+        $this->assertSame([0 => ['front' => 'cc_bruno_front.jpg', 'back' => 'cc_bruno_back.jpg']], $this->shownByIndex($props));
+        $this->assertSame(['Rita Titular'], $props['discardedIdentityDocuments'], 'Rita\'s file was asked about instead of dropped');
+        $this->assertSame([], $props['unconfirmedIdentityDocuments']);
+        $this->assertCount(2, $this->tempFiles());
+    }
+
     public function test_removing_the_first_holder_with_a_typo_never_gives_the_second_her_cc(): void
     {
         $this->startWizard(secondHolder: true);
