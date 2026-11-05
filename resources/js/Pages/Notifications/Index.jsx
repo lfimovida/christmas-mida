@@ -175,7 +175,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'support_ticket_escalated':
                 return `O ticket ${data.reference || ''} necessita de análise pelo suporte humano`;
             case 'support_ticket_reminder':
-                return `A resposta da MIDA no ticket ${data.reference || ''} aguarda a sua confirmação`;
+                return `Ticket ${data.reference || ''}: a MIDA respondeu à sua dúvida. Confirme se a resposta resolveu a situação.`;
             case 'process_note_added': {
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
                 const author = data.author_name ? ` por ${data.author_name}` : '';
