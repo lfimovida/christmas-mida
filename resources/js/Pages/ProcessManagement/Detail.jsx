@@ -109,7 +109,7 @@ import {
 import { useHolderNouns, holderNounsFor } from "@/lib/holderNouns";
 import FineSourceWarning from '@/Components/ProcessManagement/FineSourceWarning';
 import FineCoverageWarning from '@/Components/ProcessManagement/FineCoverageWarning';
-import { fineColumnAmountWarning, fineLoanAmountMismatch, fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineClampActiveIdx, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
+import { fineProcessLoanAmount, fineColumnAmountWarning, fineLoanAmountMismatch, fineAcquisitionConflict, fineBankOptions, fineGroupTargets, fineClampActiveIdx, fineNewScenario, fineOfferColumnName, fineSlotConflicts, fineConflictLabel, fineDefaultOfferLabel, fineTargetColumnIndex, fineColumnHasFine, fineColumnOfferCaption, fineDefaultScenarioName, fineTargetScenarioOptions } from '@/lib/fineReview';
 import { filterPartnerOptions, partnerOptionLabel } from '@/lib/businessPartnerSearch';
 import { flushSimMapSave } from '@/lib/simMapFlush';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
@@ -9849,7 +9849,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             initialMapVersion={proposal?.simulationMapVersion || 0}
                                             initialMapSavedAt={proposal?.simulationMapSavedAt || null}
                                             canEdit={effectivePermissions.canEditSimulationMap}
-                                            defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
+                                            defaultLoanCapital={fineProcessLoanAmount(fundingProposal.loan_capital, fundingProposal.requested_capital)}
                                             financingType={fundingProposal.financing_type || ""}
                                             exclusiveBankColumn={exclusiveBankColumn}
                                             defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}

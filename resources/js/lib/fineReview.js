@@ -515,3 +515,13 @@ export function fineColumnAmountWarning(scenario, col, processAmount) {
     if (!source) return null;
     return fineLoanAmountMismatch(scenario?.expenses?.valorEmprestimo?.[col], processAmount)?.message ?? null;
 }
+
+/**
+ * LF-1596 — o montante do processo contra o qual se compara a FINE: o capital do
+ * empréstimo, ou o pedido quando aquele é 0/vazio (igual ao servidor, que trata
+ * um loan_capital 0 como «não preenchido»). Devolve «» se nenhum existe.
+ */
+export function fineProcessLoanAmount(loanCapital, requestedCapital) {
+    const pick = simParseNum(loanCapital) > 0 ? loanCapital : requestedCapital;
+    return simParseNum(pick) > 0 ? simParseNum(pick).toFixed(2) : "";
+}

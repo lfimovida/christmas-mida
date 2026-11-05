@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { loadModule } from './renderPage.mjs';
 
-const { fineLoanAmountMismatch, fineColumnAmountWarning } = await loadModule('lib/fineReview.js');
+const { fineLoanAmountMismatch, fineColumnAmountWarning, fineProcessLoanAmount } = await loadModule('lib/fineReview.js');
 const NB = ' ';
 
 test('6-digit amounts: warns with the grouped pt-PT message', () => {
@@ -33,8 +33,34 @@ test('the map column warns only when a FINE filled it and the amount differs', (
     assert.equal(fineColumnAmountWarning(sc, 2, '120000,00€'), null, 'equal amount');
 });
 
-test('Detail wires the toast and the column caption', () => {
-    const detail = readFileSync(new URL('../../resources/js/Pages/ProcessManagement/Detail.jsx', import.meta.url), 'utf8');
-    assert.match(detail, /fineLoanAmountMismatch\(amountField\.proposed, defaultLoanCapital\)/);
-    assert.equal((detail.match(/data-testid="fine-amount-warning"/g) || []).length, 2);
+test('the process amount falls back to the request when loan_capital is 0 or empty', () => {
+    assert.equal(fineProcessLoanAmount('0.00', '120000.00'), '120000.00');
+    assert.equal(fineProcessLoanAmount(0, '120000'), '120000.00');
+    assert.equal(fineProcessLoanAmount(null, '120000.00'), '120000.00');
+    assert.equal(fineProcessLoanAmount('90000.00', '120000.00'), '90000.00');
+    assert.equal(fineProcessLoanAmount('0', null), '');
+});
+
+const detail = readFileSync(new URL('../../resources/js/Pages/ProcessManagement/Detail.jsx', import.meta.url), 'utf8');
+
+test('Detail passes the fallback amount to the map', () => {
+    assert.match(detail, /defaultLoanCapital=\{fineProcessLoanAmount\(fundingProposal\.loan_capital, fundingProposal\.requested_capital\)\}/);
+});
+
+test('Detail: the toast guard is the plain mismatch, inside the apply handler', () => {
+    const apply = detail.indexOf('const applyFineReview = async');
+    const toast = detail.indexOf('if (amountMismatch) {', apply);
+    assert.ok(apply > 0 && toast > apply, 'toast guard inside applyFineReview');
+    assert.ok(toast < detail.indexOf("message: 'FINE submetida'", apply), 'before the success toast');
+    assert.match(detail.slice(toast, toast + 200), /^if \(amountMismatch\) \{\s+handleToast\(\{\s+message: 'Montante da FINE diferente/);
+    assert.match(detail, /const amountMismatch = amountField \? fineLoanAmountMismatch\(amountField\.proposed, defaultLoanCapital\) : null;/);
+});
+
+test('Detail: the amber line renders from the warning, in the column header, in both branches', () => {
+    const hdr = detail.indexOf('{banks.map((bank, index) => (');
+    const body = detail.indexOf('{/* Expense Rows */}', hdr);
+    const section = detail.slice(hdr, body);
+    const re = /\{amountWarningFor\(index\) && \(\s+<span [^>]*data-testid="fine-amount-warning">\{amountWarningFor\(index\)\}<\/span>/g;
+    assert.equal((section.match(re) || []).length, 2);
+    assert.match(detail, /const amountWarningFor = \(bankIndex\) => fineColumnAmountWarning\(activeScenario, bankIndex, defaultLoanCapital\);/);
 });
