@@ -109,10 +109,6 @@ class SupportTicketController extends Controller
             'author_role' => SupportTicket::roleLabelFor($user),
             'projectstasks_card_mode' => ProjectsTasksTicketSync::cardModeFor($validated['category']),
         ]);
-        if (MidaAutomaticTicketSupport::admits($ticket->category) && $ticket->projectstasks_card_mode === SupportTicket::CARD_IMMEDIATE) {
-            // LF-100391 interlock (TalkBawt #90): ids only, no ticket text.
-            Log::warning('LF-100391 interlock: automatic Mida support and ProjectsTasks are both on; card created at submission until Slice 2 PR-3', ['ticket_id' => $ticket->id]);
-        }
 
         if ($file = $request->file('attachment')) {
             $path = DocumentStorageService::storePersonalFile($file, 'support-tickets/'.$ticket->id);

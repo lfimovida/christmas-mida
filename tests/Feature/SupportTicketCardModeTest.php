@@ -51,15 +51,6 @@ class SupportTicketCardModeTest extends TestCase
             'services.projectstasks.tickets_url' => 'https://board.test/api/ingest/tickets',
             'services.projectstasks.tickets_secret' => 'segredo-sintetico',
             'services.projectstasks.tickets_project' => 'lf-seguros']);
-        // These tests are about the deferral itself, which PR-3 turns on for good; the temporary
-        // interlock (TalkBawt #90) has its own tests in SupportTicketCardInterlockTest.
-        ProjectsTasksTicketSync::$interlockUntilPr3 = false;
-    }
-
-    protected function tearDown(): void
-    {
-        ProjectsTasksTicketSync::$interlockUntilPr3 = true;
-        parent::tearDown();
     }
 
     private function boardCreates(string $taskId = 'LF-9001'): void

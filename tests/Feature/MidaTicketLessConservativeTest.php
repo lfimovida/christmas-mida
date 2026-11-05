@@ -259,9 +259,6 @@ class MidaTicketLessConservativeTest extends TestCase
         config(['services.projectstasks.tickets_url' => 'https://board.test/api/ingest/tickets',
             'services.projectstasks.tickets_secret' => 'segredo-sintetico']);
         Http::fake(['board.test/*' => fn ($request) => Http::response(['ok' => true, 'taskId' => 'LF-'.$request->data()['ticket']['id']], 201)]);
-        // Removed with the PR-1 interlock in the next commit.
-        \App\Services\Tickets\ProjectsTasksTicketSync::$interlockUntilPr3 = false;
-        $this->beforeApplicationDestroyed(fn () => \App\Services\Tickets\ProjectsTasksTicketSync::$interlockUntilPr3 = true);
 
         $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
         $this->assertSame(SupportTicket::CARD_ON_ESCALATION, $ticket->projectstasks_card_mode);

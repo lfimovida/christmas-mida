@@ -15,12 +15,13 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /**
- * LF-100391 — the temporary interlock (TalkBawt #90): until Slice 2 PR-3, automatic Mida support
- * and the ProjectsTasks sync both on must not leave a ticket without its card. A ticket Mida
- * admits is created `immediate`, and a deferred ticket from before gets its card while open.
- * Synthetic data only; the board is Http::fake; no worker runs the Mida queue.
+ * LF-100391 Slice 2 PR-3 — the card mode with every flag combination now that the temporary PR-1
+ * interlock (TalkBawt #90) is gone: a ticket Mida admits is deferred whatever ProjectsTasks does,
+ * and gets its card only when a human is needed. Tickets the interlock made `immediate`, and
+ * legacy ones, keep their card. (Removing the interlock is not the operational authorisation to
+ * turn both features on.) Synthetic data only; the board is Http::fake; no worker runs the queue.
  */
-class SupportTicketCardInterlockTest extends TestCase
+class SupportTicketCardActivationTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -39,7 +40,6 @@ class SupportTicketCardInterlockTest extends TestCase
         $this->ceo = User::factory()->create(['name' => 'Gestora Sintética']);
         $this->ceo->assignRole('CEO');
         Notification::fake();
-        $this->assertTrue(ProjectsTasksTicketSync::$interlockUntilPr3, 'the interlock ships on');
     }
 
     private function mida(bool $on): void
@@ -78,7 +78,7 @@ class SupportTicketCardInterlockTest extends TestCase
             'MIDA off, ProjectsTasks off' => [false, false, SupportTicket::CARD_IMMEDIATE, false],
             'MIDA on, ProjectsTasks off' => [true, false, SupportTicket::CARD_ON_ESCALATION, false],
             'MIDA off, ProjectsTasks on' => [false, true, SupportTicket::CARD_IMMEDIATE, true],
-            'MIDA on, ProjectsTasks on (interlock)' => [true, true, SupportTicket::CARD_IMMEDIATE, true],
+            'MIDA on, ProjectsTasks on (deferred, no interlock)' => [true, true, SupportTicket::CARD_ON_ESCALATION, false],
         ];
     }
 
@@ -97,17 +97,16 @@ class SupportTicketCardInterlockTest extends TestCase
 
         $this->assertSame($mode, $ticket->projectstasks_card_mode);
         $this->assertSame($card ? 'LF-'.$ticket->id : null, $ticket->fresh()->projectstasks_task_id);
-        // Mida still analyses the ticket whenever it is on: the interlock only changes the card.
         $this->assertSame($mida ? 'queued' : null, $ticket->fresh()->mida_automation['state'] ?? null);
-        $warnings = array_values(array_filter($logged, fn ($l) => str_contains($l, 'LF-100391 interlock')));
-        $this->assertCount($mida && $projectsTasks ? 1 : 0, $warnings);
+        $this->assertNull($ticket->fresh()->escalated_at, 'opening a ticket is not an escalation');
+        $this->assertSame([], array_values(array_filter($logged, fn ($l) => str_contains($l, 'interlock'))));
         foreach ($logged as $line) {
             $this->assertStringNotContainsString('Como guardo', $line);
             $this->assertStringNotContainsString('Autor Sintético', $line);
         }
     }
 
-    public function test_categories_mida_does_not_analyse_are_unchanged_by_the_interlock(): void
+    public function test_categories_mida_does_not_analyse_keep_their_card_at_submission(): void
     {
         $this->mida(true);
         $this->projectsTasks(true);
@@ -125,7 +124,8 @@ class SupportTicketCardInterlockTest extends TestCase
         // [Mida state, status, card expected once ProjectsTasks is configured later]
         return [
             'queued' => ['queued', SupportTicket::STATUS_OPEN, true],
-            'answered (the C1/C2 gap until PR-3)' => ['answered', SupportTicket::STATUS_OPEN, true],
+            // No human needed yet: the PR-3 triggers give it its card when someone acts on it.
+            'answered' => ['answered', SupportTicket::STATUS_OPEN, false],
             'escalated' => ['escalated', SupportTicket::STATUS_IN_REVIEW, true],
             'resolved' => ['answered', SupportTicket::STATUS_RESOLVED, false],
             'closed' => ['invalidated', SupportTicket::STATUS_CLOSED, false],
@@ -133,7 +133,7 @@ class SupportTicketCardInterlockTest extends TestCase
     }
 
     #[DataProvider('statesWhenProjectsTasksTurnsOn')]
-    public function test_deferred_tickets_created_before_projectstasks_is_configured_still_get_their_card(string $state, string $status, bool $card): void
+    public function test_deferred_tickets_created_before_projectstasks_is_configured_get_their_card_when_a_human_is_needed(string $state, string $status, bool $card): void
     {
         // Created with Mida on and ProjectsTasks off: deferred, no card anywhere yet.
         $this->mida(true);
@@ -161,6 +161,9 @@ class SupportTicketCardInterlockTest extends TestCase
         $this->projectsTasks(true);
         $this->board();
         $ticket = $this->open();
+        // As the PR-1 interlock created it: `immediate`, with its card at submission.
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['projectstasks_card_mode' => SupportTicket::CARD_IMMEDIATE]);
+        $this->sweep();
         $this->assertSame('LF-'.$ticket->id, $ticket->fresh()->projectstasks_task_id);
 
         // Mida answers and the author resolves it: the same card is updated, never a second one.
@@ -188,7 +191,7 @@ class SupportTicketCardInterlockTest extends TestCase
         $this->assertSame('LF-'.$legacy->id, $legacy->fresh()->projectstasks_task_id);
     }
 
-    public function test_the_interlock_neither_creates_a_card_nor_reads_anything_when_projectstasks_is_off(): void
+    public function test_an_answered_deferred_ticket_gets_no_card_and_nothing_is_sent_when_projectstasks_is_off(): void
     {
         $this->mida(true);
         $this->projectsTasks(false);
@@ -206,7 +209,7 @@ class SupportTicketCardInterlockTest extends TestCase
         $this->mida(true);
         $this->projectsTasks(false);
         $ticket = $this->open();
-        SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_automation' => json_encode(['state' => 'answered', 'fingerprint' => 'x'])]);
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_automation' => json_encode(['state' => 'escalated', 'fingerprint' => 'x'])]);
         $this->projectsTasks(true);
         $events = [];
         Http::fake(['board.test/*' => function ($request) use ($ticket, &$events) {
@@ -240,19 +243,25 @@ class SupportTicketCardInterlockTest extends TestCase
         $ticket = $this->open();
 
         $this->expectException(\LogicException::class);
-        $ticket->fresh()->forceFill(['projectstasks_card_mode' => SupportTicket::CARD_ON_ESCALATION])->save();
+        $ticket->fresh()->forceFill(['projectstasks_card_mode' => SupportTicket::CARD_IMMEDIATE])->save();
     }
 
-    public function test_the_payload_is_unchanged_under_the_interlock(): void
+    public function test_the_payload_of_a_card_made_by_a_trigger_carries_no_ticket_text(): void
     {
         $this->mida(true);
         $this->projectsTasks(true);
         $this->board();
-        $this->open();
+        $ticket = $this->open();
+        Http::assertNothingSent();
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_automation' => json_encode(['state' => 'answered', 'fingerprint' => 'x'])]);
 
+        // A manager reply (PR-3, D4) hands it to a human: its card now, once.
+        $this->actingAs($this->ceo)->post(route('tickets.comment', $ticket->id), ['body' => 'Como guardo, explico já.'])->assertSessionHasNoErrors();
+
+        Http::assertSentCount(1);
         Http::assertSent(fn ($request) => array_keys($request->data()['ticket']) === ['id', 'reference', 'title', 'category', 'category_label',
             'technical', 'kind', 'status', 'status_label', 'url', 'author_role', 'created_at', 'has_attachment']
             && ! str_contains(json_encode($request->data(), JSON_UNESCAPED_UNICODE), 'Como guardo'));
-        $this->assertSame(0, DB::table('support_ticket_comments')->count());
+        $this->assertSame(1, DB::table('support_ticket_comments')->count());
     }
 }

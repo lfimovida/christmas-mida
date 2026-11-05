@@ -62,21 +62,14 @@ class ProjectsTasksTicketSync
         return is_string($taskId) && preg_match('/\A[^\p{C}\p{Z}\s]{1,40}\z/u', $taskId) === 1;
     }
 
-    /**
-     * TRANSITIONAL interlock (TalkBawt #90, André 04/11), to be removed by Slice 2 PR-3: until the
-     * author-comment and manager-action triggers exist, a deferred card could be missed. So while
-     * ProjectsTasks is configured (the same isConfigured() every push uses: URL and secret):
-     * (a) a ticket Mida admits is created `immediate` (card at submission, as before Slice 2;
-     *     Mida still analyses it, so an answered ticket may also have a card), and
-     * (b) a deferred ticket created before that gets its card while it is open.
-     * No flag is read or changed beyond those. Tests of the deferral itself turn it off.
-     */
-    public static bool $interlockUntilPr3 = true;
-
     /** The card mode a new ticket of this category gets (set once, in store()). */
     public static function cardModeFor(string $category): string
     {
-        return MidaAutomaticTicketSupport::admits($category) && ! (self::$interlockUntilPr3 && self::isConfigured())
+        // Slice 2 PR-3 removed the PR-1 interlock (TalkBawt #90) that made these `immediate` while
+        // ProjectsTasks was configured: every hand-off to a human now sets escalated_at
+        // (TicketEscalation). Removing it in code does not authorise turning automatic Mida
+        // support and the ProjectsTasks sync on together (see .env.example).
+        return MidaAutomaticTicketSupport::admits($category)
             ? SupportTicket::CARD_ON_ESCALATION : SupportTicket::CARD_IMMEDIATE;
     }
 
@@ -99,10 +92,7 @@ class ProjectsTasksTicketSync
         }
         $state = $ticket->mida_automation['state'] ?? null;
 
-        // Interlock (b): a deferred ticket from before ProjectsTasks was configured still gets its
-        // card while it is open, so a later flag change never leaves it without one.
-        return (self::$interlockUntilPr3 && self::isConfigured())
-            || $ticket->escalated_at !== null
+        return $ticket->escalated_at !== null
             || in_array($state, self::HUMAN_STATES, true)
             || (($state === null || $state === 'queued')
                 && (! MidaAutomaticTicketSupport::enabled() || self::olderThanFailsafe($ticket)));

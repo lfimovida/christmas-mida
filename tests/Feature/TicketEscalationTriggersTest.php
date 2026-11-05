@@ -10,7 +10,6 @@ use App\Notifications\SupportTicketSiteAlertNotification;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\Mida\MidaManualService;
 use App\Services\Tickets\MidaAutomaticTicketSupport;
-use App\Services\Tickets\ProjectsTasksTicketSync;
 use App\Services\Tickets\TicketEscalation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -81,14 +80,6 @@ class TicketEscalationTriggersTest extends TestCase
         $this->app->instance(MidaManualService::class, $manual);
         $this->app->instance(MidaProvider::class, $this->provider);
         Http::fake(['board.test/*' => fn ($request) => Http::response(['ok' => true, 'taskId' => 'LF-'.$request->data()['ticket']['id']], 201)]);
-        // The deferred mode the triggers serve; the PR-1 interlock is removed in the next commit.
-        ProjectsTasksTicketSync::$interlockUntilPr3 = false;
-    }
-
-    protected function tearDown(): void
-    {
-        ProjectsTasksTicketSync::$interlockUntilPr3 = true;
-        parent::tearDown();
     }
 
     private function open(): SupportTicket
