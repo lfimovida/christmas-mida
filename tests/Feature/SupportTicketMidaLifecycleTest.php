@@ -100,7 +100,8 @@ class SupportTicketMidaLifecycleTest extends TestCase
 
     private function after(int $hours, int $minutes = 0, int $seconds = 0): CarbonImmutable
     {
-        return $this->published->addHours($hours)->addMinutes($minutes)->addSeconds($seconds);
+        // In the app timezone, as now() is in production: DATETIME columns store that wall-clock time.
+        return $this->published->addHours($hours)->addMinutes($minutes)->addSeconds($seconds)->setTimezone(config('app.timezone'));
     }
 
     private function reminders(): int
@@ -508,20 +509,135 @@ class SupportTicketMidaLifecycleTest extends TestCase
         $this->assertSame($this->after(120, 15)->toISOString(), $ticket->fresh()->mida_automation['reminded_at']);
     }
 
-    public function test_a_manager_reopening_a_no_reply_ticket_hands_it_to_a_human(): void
+    // ── Reopening (PR-4 adjustment, 05/11) ────────────────────────────────────────────
+
+    private function reopen(SupportTicket $ticket, string $status = SupportTicket::STATUS_OPEN): void
+    {
+        $this->actingAs($this->ceo)->patch(route('admin.tickets.update', $ticket->id), ['status' => $status])->assertSessionHasNoErrors();
+    }
+
+    /** @return array<int, string> the created/status_changed events sent to the board */
+    private function boardEvents(): array
+    {
+        return Http::recorded()->map(fn ($r) => $r[0]->data()['event'])->values()->all();
+    }
+
+    public function test_reopening_a_no_reply_ticket_clears_the_current_closure_and_escalates_d4(): void
+    {
+        [$ticket] = $this->answeredTicket();
+        $this->runAt($this->after(120));
+        $this->runAt($this->after(168));
+        $this->travelTo($this->after(170));
+
+        $this->reopen($ticket);
+
+        $fresh = $ticket->fresh();
+        $this->assertSame(SupportTicket::STATUS_OPEN, $fresh->status);
+        $this->assertNull($fresh->closure_reason);
+        $this->assertNull($fresh->closed_at);
+        // D4 (PR-3): the reopen hands it to a human, with its card.
+        $this->assertSame(TicketEscalation::MANAGER_STATUS, $fresh->escalation_reason);
+        $this->assertSame($this->after(170)->getTimestamp(), $fresh->escalated_at->getTimestamp());
+        $this->assertSame('escalated', $fresh->mida_automation['state']);
+        $this->assertSame(['created'], $this->boardEvents());
+    }
+
+    public function test_reopening_keeps_the_previous_closure_in_the_history(): void
+    {
+        [$ticket] = $this->answeredTicket();
+        $this->runAt($this->after(168));
+        $this->travelTo($this->after(170));
+
+        $this->reopen($ticket);
+
+        $comments = $ticket->comments()->get();
+        $closure = $comments->firstWhere('body', CloseUnansweredMidaTickets::CLOSURE_NOTE);
+        $this->assertSame([SupportTicket::STATUS_OPEN, SupportTicket::STATUS_CLOSED], [$closure->status_from, $closure->status_to]);
+        $this->assertSame($this->after(168)->getTimestamp(), $closure->created_at->getTimestamp());
+        $reopened = $comments->last();
+        $this->assertSame([SupportTicket::STATUS_CLOSED, SupportTicket::STATUS_OPEN], [$reopened->status_from, $reopened->status_to]);
+        $this->assertSame($this->ceo->id, $reopened->user_id);
+        // Structured too, and kept through the PR-3 escalation that rewrote the Mida record.
+        $this->assertSame($this->after(168)->toISOString(), $ticket->fresh()->mida_automation['closed_no_reply_at']);
+        $this->assertSame(1, $comments->whereNotNull('mida_key')->count(), 'the Mida answer is kept');
+    }
+
+    public function test_no_new_reminder_or_closure_after_a_reopen(): void
+    {
+        [$open] = $this->answeredTicket();
+        [$review] = $this->answeredTicket();
+        $this->runAt($this->after(120));
+        $this->runAt($this->after(168));
+        $this->reopen($open);
+        $this->reopen($review, SupportTicket::STATUS_IN_REVIEW);
+        Notification::fake();
+
+        foreach ([288, 336, 1000] as $hours) {
+            $this->runAt($this->after($hours));
+        }
+
+        $this->assertSame(0, $this->reminders());
+        $this->assertSame(SupportTicket::STATUS_OPEN, $open->fresh()->status);
+        $this->assertSame(SupportTicket::STATUS_IN_REVIEW, $review->fresh()->status);
+        $this->assertNull($open->fresh()->closure_reason);
+        $this->assertNull($review->fresh()->closure_reason);
+    }
+
+    public function test_the_closure_marker_alone_prevents_a_second_cycle(): void
+    {
+        // Defence in depth: even with no escalation and the answer as the last word again.
+        [$ticket] = $this->answeredTicket();
+        $this->runAt($this->after(168));
+        $ticket->comments()->whereNull('mida_key')->delete();
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['status' => SupportTicket::STATUS_OPEN, 'closure_reason' => null, 'closed_at' => null]);
+        Notification::fake();
+
+        $this->runAt($this->after(400));
+
+        $this->assertSame(SupportTicket::STATUS_OPEN, $ticket->fresh()->status);
+        $this->assertSame(0, $this->reminders());
+    }
+
+    public function test_leaving_a_no_reply_closure_for_resolved_also_clears_it_without_escalating(): void
     {
         [$ticket] = $this->answeredTicket();
         $this->runAt($this->after(168));
 
-        $this->actingAs($this->ceo)->patch(route('admin.tickets.update', $ticket->id), ['status' => SupportTicket::STATUS_OPEN])->assertSessionHasNoErrors();
+        $this->reopen($ticket, SupportTicket::STATUS_RESOLVED);
 
         $fresh = $ticket->fresh();
-        $this->assertSame(SupportTicket::STATUS_OPEN, $fresh->status);
-        $this->assertSame(TicketEscalation::MANAGER_STATUS, $fresh->escalation_reason);
-        // closure_reason records the last automatic closure; it is not cleared on reopen.
-        $this->assertSame('no_reply', $fresh->closure_reason);
-        $this->runAt($this->after(300));
-        $this->assertSame(SupportTicket::STATUS_OPEN, $ticket->fresh()->status);
+        $this->assertNull($fresh->closure_reason);
+        $this->assertNull($fresh->closed_at);
+        $this->assertNotNull($fresh->resolved_at);
+        $this->assertNull($fresh->escalated_at, 'a resolution is not a D4 hand-off');
+    }
+
+    public function test_reopening_tickets_closed_for_other_reasons(): void
+    {
+        // A Mida-answered ticket a manager closed by hand, and an ordinary ticket outside Mida.
+        [$answered] = $this->answeredTicket();
+        $this->actingAs($this->author)->post(route('tickets.store'), ['category' => 'pedido', 'title' => 'Um pedido', 'description' => 'Texto.']);
+        $plain = SupportTicket::latest('id')->firstOrFail();
+        $this->travelTo($this->after(10));
+        $this->reopen($answered, SupportTicket::STATUS_CLOSED);
+        $this->reopen($plain, SupportTicket::STATUS_CLOSED);
+        $this->assertNull($answered->fresh()->closure_reason, 'a manual closure has no automatic reason');
+        $this->assertNotNull($answered->fresh()->closed_at);
+
+        $this->travelTo($this->after(20));
+        $this->reopen($answered);
+        $this->reopen($plain);
+
+        foreach ([$answered, $plain] as $ticket) {
+            $this->assertSame(SupportTicket::STATUS_OPEN, $ticket->fresh()->status);
+            $this->assertNull($ticket->fresh()->closed_at);
+            $this->assertNull($ticket->fresh()->closure_reason);
+        }
+        $this->assertSame(TicketEscalation::MANAGER_STATUS, $answered->fresh()->escalation_reason, 'D4 as before');
+        $this->assertNull($plain->fresh()->escalated_at, 'not in the Mida flow: no escalation');
+        $this->runAt($this->after(400));
+        $this->assertSame(SupportTicket::STATUS_OPEN, $answered->fresh()->status);
+        $this->assertNull($answered->fresh()->closure_reason);
     }
 
     public function test_the_command_is_scheduled(): void

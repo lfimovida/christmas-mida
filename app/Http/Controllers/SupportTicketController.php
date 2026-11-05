@@ -477,6 +477,11 @@ class SupportTicketController extends Controller
             if ($from !== $to) {
                 $ticket->resolved_at = $to === SupportTicket::STATUS_RESOLVED ? now() : ($to === SupportTicket::STATUS_CLOSED ? $ticket->resolved_at : null);
                 $ticket->closed_at = $to === SupportTicket::STATUS_CLOSED ? now() : null;
+                // LF-100391 PR-4: closure_reason describes the current closure only, like closed_at.
+                // The previous one stays in the history (closure comment, mida_automation.closed_no_reply_at).
+                if ($from === SupportTicket::STATUS_CLOSED) {
+                    $ticket->closure_reason = null;
+                }
                 // LF-100391 Slice 2 (PR-3, D4): a move to an open status (taken into review,
                 // reopened) hands a ticket Mida still holds to a human, under this lock and before
                 // the invalidation below. A resolution or closure does not (no card is due), and

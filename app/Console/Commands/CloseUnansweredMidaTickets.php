@@ -36,8 +36,8 @@ class CloseUnansweredMidaTickets extends Command
 
     public const CLOSE_AFTER_HOURS = 168;
 
-    // pt-PT text pending Francisco's approval (Q3) before PR-4 integrates.
-    public const CLOSURE_NOTE = 'Ticket fechado automaticamente: a resposta da MIDA ficou 7 dias sem reação. Se precisar de mais ajuda, abra um novo ticket.';
+    // pt-PT text approved by Francisco (Q3, 05/11).
+    public const CLOSURE_NOTE = 'Ticket fechado automaticamente: a resposta da MIDA ficou 7 dias sem confirmação. Se precisar de mais ajuda, abra um novo ticket.';
 
     protected $signature = 'tickets:close-unanswered-mida';
 
@@ -57,7 +57,7 @@ class CloseUnansweredMidaTickets extends Command
         SupportTicket::query()->whereNotAnonymised()->whereIn('status', self::OPEN)
             ->whereNull('escalated_at')->whereNull('closure_reason')
             ->whereRaw('BINARY `projectstasks_card_mode` = ?', [SupportTicket::CARD_ON_ESCALATION])
-            ->where('mida_automation->state', 'answered')
+            ->where('mida_automation->state', 'answered')->whereNull('mida_automation->closed_no_reply_at')
             ->where('mida_automation->completed_at', '<=', $remindBy)
             ->where(fn ($q) => $q->whereNull('mida_automation->reminded_at')->orWhere('mida_automation->completed_at', '<=', $closeBy))
             ->select('id')
@@ -96,7 +96,9 @@ class CloseUnansweredMidaTickets extends Command
             if ($now->gte($published->addHours(self::CLOSE_AFTER_HOURS))) {
                 // A late first run closes without a reminder: it could no longer be acted on.
                 $from = $row->status;
-                $row->forceFill(['status' => SupportTicket::STATUS_CLOSED, 'closed_at' => $now, 'closure_reason' => 'no_reply'])->save();
+                $row->forceFill(['status' => SupportTicket::STATUS_CLOSED, 'closed_at' => $now, 'closure_reason' => 'no_reply',
+                    // Kept after a reopen (which clears closure_reason): the history, and never a second cycle.
+                    'mida_automation' => [...$audit, 'closed_no_reply_at' => $now->toISOString()]])->save();
                 $row->comments()->create(['user_id' => null, 'body' => self::CLOSURE_NOTE,
                     'status_from' => $from, 'status_to' => SupportTicket::STATUS_CLOSED]);
                 Log::info('Ticket closed with no reply to the Mida answer', ['ticket_id' => $id]);
@@ -121,7 +123,7 @@ class CloseUnansweredMidaTickets extends Command
         $audit = $row->mida_automation;
         if ($row->isAnonymised() || ! in_array($row->status, self::OPEN, true) || $row->escalated_at !== null
             || $row->closure_reason !== null || $row->projectstasks_card_mode !== SupportTicket::CARD_ON_ESCALATION
-            || ($audit['state'] ?? null) !== 'answered' || ! empty($audit['feedback']) || ! is_string($audit['completed_at'] ?? null)) {
+            || ($audit['state'] ?? null) !== 'answered' || ! empty($audit['feedback']) || isset($audit['closed_no_reply_at']) || ! is_string($audit['completed_at'] ?? null)) {
             return null;
         }
         // The Mida answer must still be the last word (a comment written before PR-3, which did not
