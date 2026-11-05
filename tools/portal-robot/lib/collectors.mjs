@@ -175,11 +175,22 @@ async function atIssueCertificate(ctx, tipo) {
     }
     const obter = page.locator('form[name="doc"] [name="obterBtn"]').first();
     const shown = await appears(obter, timeouts.element);
-    // Live run 05/11/2026: the robot saw no visible «Obter» here while a person saw it.
-    if (!shown && (await obter.count().catch(() => 0)) === 0) {
-        // What the page had (form names and a count; no text): then the certificate, if issued, from the list.
-        const forms = await page.evaluate(() => [...document.forms].map((f) => f.getAttribute('name') || f.id || '?')).catch(() => []);
-        ctx.log('issue_page', { doc: ctx.doc, path: new URL(page.url()).pathname, forms, obter: 0 });
+    const present = shown ? 1 : await obter.count().catch(() => 0);
+    if (!shown) {
+        // Live run 05/11/2026: the robot saw no visible «Obter» here while a person saw it.
+        // What the page had, through the logger's allowed fields (no page text): form names,
+        // «Obter» controls found, whether «obterBtn» is in the markup, frames and the address.
+        const seen = await page
+            .evaluate(() => ({
+                forms: [...document.forms].map((f) => f.getAttribute('name') || f.id || '?').join('+'),
+                html: document.documentElement.outerHTML.includes('obterBtn') ? 1 : 0,
+                frames: window.frames.length,
+            }))
+            .catch(() => ({ forms: '?', html: '?', frames: '?' }));
+        ctx.log('issue_page', { doc: ctx.doc, path: page.url(), count: present, reason: `forms=${seen.forms};obterBtn_in_html=${seen.html};frames=${seen.frames}` });
+    }
+    if (!shown && present === 0) {
+        // the certificate, if issued, from the list
         const listed = await atActiveCertificate(ctx, tipo);
         if (listed.parts) return listed.parts.map((p) => ({ ...p, note: 'issued' }));
         throw stop('unexpected_screen', 'no_obter_button');

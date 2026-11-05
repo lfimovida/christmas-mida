@@ -254,7 +254,12 @@ describe('portal robot against the mock portal', { skip: findChrome() ? false : 
     test('AT issue: no «Obter» on the issue page → the new certificate is taken from «Consultar Certidões»', async () => {
         const { manifest, lines } = await run({ issueObter: 'missing' }, 'at_nao_divida', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
         assert.equal(manifest.results[0].status, 'ok');
-        assert.ok(lines.some((l) => l.includes('"issue_page"')), 'what the page had is logged');
+        const seen = lines.find((l) => l.includes('"issue_page"'));
+        assert.ok(seen, 'what the page had is logged');
+        // through the logger's allowed fields: the address (no query) and form names, no page text
+        assert.match(seen, /"path":"[^"]*\/pt\/emissaoCertidao\.action"/);
+        assert.match(seen, /"reason":"forms=pesquisa;obterBtn_in_html=0;frames=0"/);
+        assert.match(seen, /"count":0/);
     });
     test('AT certificate form without a NIF: identity_unknown, nothing issued (fail closed)', async () => {
         const { manifest, mock } = await run({ atNifMarkup: 'none' }, 'at_domicilio', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
