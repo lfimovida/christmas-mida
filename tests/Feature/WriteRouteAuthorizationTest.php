@@ -100,6 +100,7 @@ class WriteRouteAuthorizationTest extends TestCase
         'POST proposta/rascunhos' => 'LF-324: grava a sessão do assistente do próprio na sua conta (user_id = o autenticado); não há id de alvo, continuar um rascunho só atualiza um que é dele.',
         'POST proposta/upload-cc' => 'CC carregado para o rascunho em sessão (disco privado), ainda sem proposta.',
         'DELETE proposta/delete-cc' => 'Remove o CC do rascunho em sessão, ainda sem proposta.',
+        'POST proposta/confirmar-cc-titular' => 'LF-1591: o consultor diz se o CC em sessão ainda é do titular cujos dados mudaram (mantém ou remove), ainda sem proposta.',
         'POST proposta/cc-primeiro/ler' => 'LF-1556: o CC do passo da pessoa no rascunho em sessão, ainda sem proposta; a leitura vai só na resposta.',
         'DELETE proposta/cc-primeiro' => 'LF-1556: remove o CC do passo da pessoa do rascunho em sessão, ainda sem proposta.',
         'POST proposta/upload-documento-importante' => 'Documento carregado para o rascunho em sessão.',
