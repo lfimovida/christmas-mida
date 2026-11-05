@@ -31,6 +31,8 @@
 # Runtime values (APP_KEY, passwords, mail…) live in Coolify, not here.
 
 trigger:
+  # A burst of merges runs once, for the newest commit, instead of deploying each one in turn (HZ-100071).
+  batch: true
   branches: { include: [ main ] }
   paths: { exclude: [ '*.md', '**/*.md', 'docs/**' ] }
 
@@ -80,7 +82,8 @@ stages:
     jobs:
       - deployment: DeployDev
         environment: lf-dev
-        pool: { vmImage: 'ubuntu-latest' }
+        # On dev-central's deploy pool, which reaches the Coolify API directly (HZ-100071).
+        pool: dev-central-deploy
         strategy:
           runOnce:
             deploy:
@@ -93,6 +96,7 @@ stages:
                     svcUuid: $(COOLIFY_DEV_SVC_UUID)
                     coolifyToken: $(COOLIFY_DEV_TOKEN)
                     settleSeconds: 60
+                    viaTailnet: false
 
   # Before the Coolify call, Deploy_Prod dumps the prod DB on the LF box
   # (HZ-100038); if the dump fails, nothing is deployed.

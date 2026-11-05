@@ -23,24 +23,34 @@ parameters:
   - name: predeployBackup
     type: boolean
     default: false
+  # false = the job runs on dev-central's deploy pool, which reaches the Coolify API directly (HZ-100071);
+  # true = a Microsoft agent joins headscale first.
+  - name: viaTailnet
+    type: boolean
+    default: true
 
 steps:
   - script: |
       set -euo pipefail
-      curl -fsSL https://tailscale.com/install.sh | sh
-      sudo tailscaled --tun=userspace-networking --socks5-server=localhost:1055 \
-        --socket=/tmp/ts.sock --state=/tmp/ts.state >/tmp/tsd.log 2>&1 &
+      VIA_TAILNET=${{ parameters.viaTailnet }}
+      if [[ "$VIA_TAILNET" == True ]]; then
+        curl -fsSL https://tailscale.com/install.sh | sh
+        sudo tailscaled --tun=userspace-networking --socks5-server=localhost:1055 \
+          --socket=/tmp/ts.sock --state=/tmp/ts.state >/tmp/tsd.log 2>&1 &
+      fi
       # One EXIT trap for every path (success, set -e abort, signal): removes the
       # backup key material and leaves the tailnet.
       PD_KEY=""; PD_KH=""
       cleanup() {
         rm -f "$PD_KEY" "$PD_KH"
-        sudo tailscale --socket=/tmp/ts.sock logout >/dev/null 2>&1 || true
+        [[ "$VIA_TAILNET" == True ]] && { sudo tailscale --socket=/tmp/ts.sock logout >/dev/null 2>&1 || true; }
       }
       trap cleanup EXIT
-      sleep 5
-      sudo tailscale --socket=/tmp/ts.sock up --login-server=https://hs.outsmart.is --authkey="$HS_AUTHKEY" \
-        --hostname="ado-lf-${{ parameters.tagPrefix }}-$(Build.BuildId)" --timeout=60s
+      if [[ "$VIA_TAILNET" == True ]]; then
+        sleep 5
+        sudo tailscale --socket=/tmp/ts.sock up --login-server=https://hs.outsmart.is --authkey="$HS_AUTHKEY" \
+          --hostname="ado-lf-${{ parameters.tagPrefix }}-$(Build.BuildId)" --timeout=60s
+      fi
 
       TAG="${{ parameters.tagPrefix }}-$(Build.SourceVersion)"
       BASE="$(coolifyUrl)/api/v1"
@@ -91,7 +101,7 @@ steps:
         echo "##[section]pre-deploy backup done"
       fi
 
-      export ALL_PROXY=socks5://localhost:1055
+      [[ "$VIA_TAILNET" == True ]] && export ALL_PROXY=socks5://localhost:1055
       # A freshly joined node can take a few seconds to reach Coolify.
       for i in $(seq 1 12); do curl -s -o /dev/null --max-time 5 "$(coolifyUrl)/api/health" && break; sleep 5; done
 
@@ -161,7 +171,7 @@ steps:
         echo "[$i] /up -> $CODE, versao.txt = '${VERSAO}' (expecting $TAG)"; sleep 20
       done
       echo "##[error]$URL is not serving $TAG after the wait"; exit 1
-    displayName: 'headscale + Coolify deploy + probe'
+    displayName: 'Coolify deploy + probe'
     env:
       COOLIFY_TOKEN: ${{ parameters.coolifyToken }}
       HS_AUTHKEY: $(HS_AUTHKEY)
