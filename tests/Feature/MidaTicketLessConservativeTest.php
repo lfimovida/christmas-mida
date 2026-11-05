@@ -1250,13 +1250,14 @@ class MidaTicketLessConservativeTest extends TestCase
         $proposal->id = 991;
         (new ReflectionMethod(\App\Services\RgpdConsentWithdrawalService::class, 'anonymiseSupportTickets'))->invoke(null, $proposal);
 
-        $this->assertNull($ticket->fresh()->mida_automation);
+        // LF-100391 Slice 2: a data-free «purged» marker (see anonymiseSupportTickets).
+        $this->assertSame(['state' => 'purged'], $ticket->fresh()->mida_automation);
         $this->assertNull($comment->fresh()->mida_provenance);
         $this->actingAs($this->author)->post(route('tickets.mida-feedback', $ticket),
             ['comment_id' => $comment->id, 'feedback' => 'resolved'])->assertSessionHasErrors('feedback');
         $this->assertSame(SupportTicket::STATUS_OPEN, $ticket->fresh()->status);
         app(MidaAutomaticTicketSupport::class)->process($ticket->id, $fingerprint);
-        $this->assertNull($ticket->fresh()->mida_automation);
+        $this->assertSame(['state' => 'purged'], $ticket->fresh()->mida_automation);
         $this->assertSame(1, $ticket->comments()->count());
     }
 

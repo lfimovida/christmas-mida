@@ -700,11 +700,12 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $proposal = new Proposal;
         $proposal->id = 991;
         (new ReflectionMethod(RgpdConsentWithdrawalService::class, 'anonymiseSupportTickets'))->invoke(null, $proposal);
-        $this->assertNull($ticket->fresh()->mida_automation);
+        // LF-100391 Slice 2: a data-free «purged» marker (see anonymiseSupportTickets).
+        $this->assertSame(['state' => 'purged'], $ticket->fresh()->mida_automation);
         $this->assertNull($ticket->fresh()->mida_suggestion);
         $this->assertNull($ticket->comments()->first()->mida_provenance);
         app(MidaAutomaticTicketSupport::class)->process($ticket->id, $fp);
-        $this->assertNull($ticket->fresh()->mida_automation);
+        $this->assertSame(['state' => 'purged'], $ticket->fresh()->mida_automation);
     }
 
     public function test_support_tables_are_transactional_and_rollback_protects_system_comments(): void
