@@ -321,10 +321,19 @@ class FundingProposalEmissionController extends Controller
 
         // LF-100554 — the mandatory check below counts session entries: drop
         // the ones whose file this session did not upload, and say so.
-        [$proposal, $discarded, $unconfirmed] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
+        [$proposal, $discarded, $unconfirmed, $duplicated] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
         session()->put('proposal', $proposal);
         if (!empty($discarded)) {
             $message = CCDocumentController::discardedIdentityDocumentsMessage($discarded);
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['general' => $message, 'cc_documents' => $message]);
+            }
+            return response()->json(['error' => $message], 422);
+        }
+        // LF-1591 — both holders the same person (halfway through a swap):
+        // nothing is filed until they differ again.
+        if ($duplicated) {
+            $message = CCDocumentController::DUPLICATED_HOLDERS_MESSAGE;
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->withErrors(['general' => $message, 'cc_documents' => $message]);
             }
@@ -732,14 +741,14 @@ class FundingProposalEmissionController extends Controller
         // LF-100554 — never show as uploaded a file this session did not upload.
         // LF-100556 — nor one uploaded for a holder the step no longer names.
         // LF-1591 — nor one whose holder changed too much to tell: asked instead.
-        [$proposal, $discardedIdentityDocuments, $unconfirmedIdentityDocuments] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
+        [$proposal, $discardedIdentityDocuments, $unconfirmedIdentityDocuments, $duplicatedHolders] = CCDocumentController::reconcileFundingSessionDocuments($proposal);
         session()->put('proposal', $proposal);
         // LF-100376 (depois da reconciliação acima): só o que a emissão vai
         // contar (o ficheiro ainda existe) — a página não pode mostrar como
         // carregado um CC que a limpeza já apagou.
         $proposal = \App\Support\WizardTempUpload::withoutMissingFiles($proposal);
 
-        $existingDocuments = collect($proposal['cc_documents'] ?? [])->reject(fn ($doc) => !empty($doc['unconfirmed']))->map(fn($doc) => [
+        $existingDocuments = collect($proposal['cc_documents'] ?? [])->reject(fn ($doc) => !empty($doc['unconfirmed']) || !empty($doc['held']))->map(fn($doc) => [
             'titular_type' => $doc['titular_type'],
             'titular_index' => $doc['titular_index'],
             'document_type' => $doc['document_type'],
@@ -764,6 +773,7 @@ class FundingProposalEmissionController extends Controller
             'importantDocument' => $importantDocument,
             'discardedIdentityDocuments' => $discardedIdentityDocuments,
             'unconfirmedIdentityDocuments' => $unconfirmedIdentityDocuments,
+            'duplicatedHolders' => $duplicatedHolders,
             'discardedImportantDocument' => $discardedImportantDocument,
         ]);
     }
@@ -789,7 +799,7 @@ class FundingProposalEmissionController extends Controller
                 // Use data from ccData array instead of parsing key (key parsing fails when titular_type contains underscore)
                 // The ccData array contains: titular_type, titular_index, document_type, side
                 // LF-1591 — never file a document still waiting for an answer.
-                if (!empty($ccData['unconfirmed'])) {
+                if (!empty($ccData['unconfirmed']) || !empty($ccData['held'])) {
                     continue;
                 }
 

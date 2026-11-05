@@ -10,7 +10,7 @@ import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession } from "@/Utils/draftStorage";
 import { queueVisit, isSkippedVisit, notifyDroppedAction, dismissDroppedAction } from "@/lib/emissionVisitQueue";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null, discardedIdentityDocuments = [], unconfirmedIdentityDocuments = [], discardedImportantDocument = false }) {
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null, discardedIdentityDocuments = [], unconfirmedIdentityDocuments = [], duplicatedHolders = false, discardedImportantDocument = false }) {
     const [uploadedFiles, setUploadedFiles] = useState(() => {
         const initial = {};
         existingDocuments.forEach(doc => {
@@ -201,6 +201,13 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                         <div role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning">
                             Os documentos de identificação carregados para {discardedIdentityDocuments.join(', ')} foram
                             removidos porque já não correspondem às pessoas desta proposta. Carregue-os de novo.
+                        </div>
+                    )}
+
+                    {duplicatedHolders && (
+                        <div role="alert" className="rounded-lg border border-warning/40 bg-warning-light p-4 text-sm text-warning">
+                            O 1.º e o 2.º titular têm os mesmos dados (nome, data de nascimento e email). Corrija um deles antes de enviar:
+                            os documentos de identificação carregados ficam guardados até lá.
                         </div>
                     )}
 

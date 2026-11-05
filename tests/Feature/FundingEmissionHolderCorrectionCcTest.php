@@ -232,6 +232,45 @@ class FundingEmissionHolderCorrectionCcTest extends TestCase
         ], $this->filedDocuments());
     }
 
+    public function test_a_swap_seen_halfway_deletes_nothing_files_nothing_and_ends_with_each_cc_on_its_person(): void
+    {
+        $this->startWizard(secondHolder: true);
+        $this->upload(0, 'rita');
+        $this->upload(1, 'bruno');
+
+        // Halfway through the swap both steps name Bruno (the 2nd holder's
+        // email may not equal the 1st's, so the 1st changes first). The CC
+        // page reloads (another tab) and «Enviar Proposta» is clicked now.
+        $this->editFirstHolder($this->bruno(), addNext: true);
+        $props = $this->page();
+        $this->assertSame([], $props['existingDocuments']);
+        $this->assertSame([], $props['discardedIdentityDocuments'], 'Rita\'s file went while the holders were the same person');
+        $this->assertTrue($props['duplicatedHolders']);
+        $this->assertCount(4, $this->tempFiles());
+        $this->post(route('proposal.funding-emit-post'))
+            ->assertStatus(422)
+            ->assertExactJson(['error' => CCDocumentController::DUPLICATED_HOLDERS_MESSAGE]);
+        $this->assertSame(0, DB::table('proposals')->count());
+        $this->assertCount(4, $this->tempFiles());
+
+        $this->editSecondHolder($this->rita());
+
+        $props = $this->page();
+        $this->assertSame([
+            0 => ['front' => 'cc_bruno_front.jpg', 'back' => 'cc_bruno_back.jpg'],
+            1 => ['front' => 'cc_rita_front.jpg', 'back' => 'cc_rita_back.jpg'],
+        ], $this->shownByIndex($props));
+        $this->assertSame([], $props['discardedIdentityDocuments']);
+        $this->assertFalse($props['duplicatedHolders']);
+        $this->assertCount(4, $this->tempFiles());
+
+        $this->emitOk();
+        $this->assertSame([
+            'Bruno Segundo' => ['cc_bruno_back.jpg', 'cc_bruno_front.jpg'],
+            'Rita Titular' => ['cc_rita_back.jpg', 'cc_rita_front.jpg'],
+        ], $this->filedDocuments());
+    }
+
     public function test_removing_the_first_holder_moves_the_second_ones_cc_up_and_drops_hers(): void
     {
         $this->startWizard(secondHolder: true);

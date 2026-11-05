@@ -974,9 +974,9 @@ class CCDocumentController extends Controller
      * Entries from before LF-1591 (no per-field record) keep LF-100556's
      * exact rule.
      *
-     * @return array{0: array, 1: list<string>, 2: list<array{titular_index: int, uploaded_for: string, now: string, token: string}>}
+     * @return array{0: array, 1: list<string>, 2: list<array{titular_index: int, uploaded_for: string, now: string, token: string}>, 3: bool}
      *         the proposal session, the names whose files were dropped, and
-     *         the holders whose files wait for an answer
+     *         the holders whose files wait for an answer, and whether both steps name the same person
      */
     public static function reconcileFundingSessionDocuments(array $proposal): array
     {
@@ -1002,6 +1002,32 @@ class CCDocumentController extends Controller
                 'entry' => $entry,
                 'ours' => is_array($entry) && self::sessionFileIsOurs($entry, 'funding-reconcile'),
             ];
+        }
+
+        // Both steps name the same person: the halfway point of a swap (the
+        // 2nd holder's email may not equal the 1st's, so the 1st changes
+        // first). Nothing is placed, dropped or deleted on that state: our
+        // files wait «held» (neither shown nor filed, the submit refuses)
+        // until the steps differ again. Only files that are not ours go, as
+        // always (nothing deleted).
+        if (self::fundingHoldersDuplicated($steps)) {
+            $discarded = [];
+            foreach ($funding as $key => ['entry' => $entry, 'ours' => $ours]) {
+                if ($ours) {
+                    $kept[$key] = ['held' => true] + $entry;
+                    continue;
+                }
+                $index = is_array($entry) ? (int) ($entry['titular_index'] ?? 0) : 0;
+                $name = self::fundingUploadedForName(is_array($entry) ? $entry : [], $steps, $index);
+                if (!in_array($name, $discarded, true)) {
+                    $discarded[] = $name;
+                }
+            }
+            if (isset($proposal['cc_documents'])) {
+                $proposal['cc_documents'] = $kept;
+            }
+
+            return [$proposal, $discarded, [], true];
         }
 
         // The steps that now name, field for field, the person of one of our uploads.
@@ -1083,7 +1109,7 @@ class CCDocumentController extends Controller
             $entry['titular_index'] = $index;
             $entry['titular_step'] = $step;
             $entry['titular_fingerprint'] = self::fundingTitularToken($step, $steps[$step]);
-            unset($entry['unconfirmed']);
+            unset($entry['unconfirmed'], $entry['held']);
             if ($isUnconfirmed) {
                 $entry['unconfirmed'] = true;
                 $unconfirmed[$index] ??= [
@@ -1112,7 +1138,19 @@ class CCDocumentController extends Controller
             $proposal['cc_documents'] = $kept;
         }
 
-        return [$proposal, $discarded, array_values($unconfirmed)];
+        return [$proposal, $discarded, array_values($unconfirmed), false];
+    }
+
+    public const DUPLICATED_HOLDERS_MESSAGE = 'O 1.º e o 2.º titular têm os mesmos dados (nome, data de nascimento e email). Corrija um deles antes de enviar: os documentos de identificação carregados ficam guardados até lá.';
+
+    /** LF-1591 — both holder steps name the same person (name, birth date and email). */
+    public static function fundingHoldersDuplicated(array $steps): bool
+    {
+        $first = $steps[self::fundingTitularStep(0)] ?? null;
+        $second = $steps[self::fundingTitularStep(1)] ?? null;
+
+        return is_array($first) && is_array($second)
+            && self::fundingHolderFieldsChanged(self::fundingHolderFields($first), self::fundingHolderFields($second)) === 0;
     }
 
     /** The person a funding upload was for, when the entry says so; else whoever the step names now. */
@@ -1160,6 +1198,13 @@ class CCDocumentController extends Controller
         }
         if ($stale = $this->staleTitularResponse($request, $validated, $proposal, 'confirm')) {
             return $stale;
+        }
+        // Which holder a file is for cannot be answered while both are the same person.
+        if (self::fundingHoldersDuplicated($proposal['steps'])) {
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['file' => self::DUPLICATED_HOLDERS_MESSAGE]);
+            }
+            return response()->json(['success' => false, 'message' => self::DUPLICATED_HOLDERS_MESSAGE], 409);
         }
 
         $holder = $proposal['steps'][$step];
