@@ -202,10 +202,10 @@ Route::group(['prefix' => 'simular'], function () {
     Route::get('/', [SimulateController::class, 'index'])->name('simulate');
 
     // Data-lookup routes used by both public and authenticated simulators
-    // LF-100649 — anónimas e a falar com a Real Vida: mesmo limite por IP dos
-    // POST públicos, e o id da profissão só com dígitos (entra no URL da
+    // LF-100649 — anónimas e a falar com a Real Vida: limite próprio (por
+    // utilizador ou IP), e o id da profissão só com dígitos (entra no URL da
     // seguradora).
-    Route::middleware('throttle:public-forms')->group(function () {
+    Route::middleware('throttle:simulator-lookups')->group(function () {
         Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
         Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])
             ->whereNumber('professionId')

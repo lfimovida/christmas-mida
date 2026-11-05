@@ -60,9 +60,6 @@ class SimulateController extends Controller
      * describe the product asked for rather than the person asking: they carry
      * the diagnostic value without carrying the data subject.
      */
-    /** LF-100649 — minutos que o token da Real Vida fica em cache. */
-    private const RV_TOKEN_TTL_MINUTES = 10;
-
     /**
      * LF-100649 — campos que cada simulador público envia e que a simulação
      * guarda (form_data). O resto do corpo do pedido, anónimo e sem limite de
@@ -828,15 +825,6 @@ class SimulateController extends Controller
      */
     private function getRVToken($apiType = 'vp')
     {
-        // LF-100649 — um token por conjunto de credenciais, reutilizado em vez
-        // de um login novo na Real Vida a cada pedido (as rotas de consulta
-        // são anónimas). A seguradora não anuncia a validade; TTL curto.
-        $cacheKey = 'rv_token_' . ($apiType === 'vh' ? 'vh' : 'vp');
-        $cachedToken = Cache::get($cacheKey);
-        if (is_string($cachedToken) && $cachedToken !== '') {
-            return $cachedToken;
-        }
-
         $url = 'https://sims.realvidaseguros.pt/authentication/authenticate';
 
         // Use different credentials based on API type. The values come from
@@ -869,8 +857,6 @@ class SimulateController extends Controller
                 }
 
                 RvsOutageAlerter::success('Authentication');
-
-                Cache::put($cacheKey, $token, now()->addMinutes(self::RV_TOKEN_TTL_MINUTES));
 
                 return $token;
             }
@@ -1962,6 +1948,53 @@ class SimulateController extends Controller
     }
 
     /**
+     * LF-100649 — limita o que sobra do corpo anónimo: listas com tamanho
+     * máximo, linhas reconstruídas só com as chaves conhecidas e texto cortado.
+     */
+    private function boundPublicFormData(array $data): array
+    {
+        $text = fn ($v) => is_string($v) ? mb_substr($v, 0, 500) : (is_scalar($v) || $v === null ? $v : null);
+
+        foreach ($data as $key => $value) {
+            if (! is_array($value)) {
+                $data[$key] = $text($value);
+            }
+        }
+
+        if (isset($data['houseHolders'])) {
+            $data['houseHolders'] = is_array($data['houseHolders'])
+                ? array_values(array_map(
+                    fn ($row) => is_array($row) ? [
+                        'age' => $text($row['age'] ?? null),
+                        'relationship' => $text($row['relationship'] ?? null),
+                    ] : null,
+                    array_slice($data['houseHolders'], 0, 10)
+                ))
+                : null;
+        }
+
+        if (isset($data['quoteQuestions'])) {
+            $data['quoteQuestions'] = is_array($data['quoteQuestions'])
+                ? array_values(array_map(
+                    fn ($q) => is_array($q) ? [
+                        'questionNumber' => $text($q['questionNumber'] ?? null),
+                        'answer' => $text($q['answer'] ?? null),
+                    ] : null,
+                    array_slice($data['quoteQuestions'], 0, 100)
+                ))
+                : null;
+        }
+
+        if (isset($data['risks'])) {
+            $data['risks'] = is_array($data['risks'])
+                ? array_map($text, array_slice(array_values($data['risks']), 0, 20))
+                : null;
+        }
+
+        return $data;
+    }
+
+    /**
      * Save simulation to database or session (if mock mode)
      */
     private function saveSimulation($simulationType, $formData, $apiResponse, $isPublic = false, $email = null, $phone = null, $marketingConsent = false)
@@ -1976,6 +2009,7 @@ class SimulateController extends Controller
                     self::PUBLIC_FORM_DATA_COMMON,
                     self::PUBLIC_FORM_DATA_FIELDS[$simulationType] ?? [],
                 )));
+                $formData = $this->boundPublicFormData($formData);
             }
             // Extract summary data from API response
             $premiumTotal = null;

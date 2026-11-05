@@ -4,7 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\Simulation;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\Client\Request as ClientRequest;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\Feature\Support\FakesRealVida;
@@ -32,30 +31,15 @@ class PublicSimulatorHardeningTest extends TestCase
         ]);
     }
 
-    private function authCalls(): int
-    {
-        return Http::recorded(fn (ClientRequest $r) => str_contains($r->url(), 'authentication/authenticate'))->count();
-    }
-
     public function test_question_lookup_is_throttled_per_ip(): void
     {
         $this->fakeRealVida(['*sims/apg/question/*' => Http::response([], 200)]);
 
-        for ($i = 0; $i < 20; $i++) {
+        for ($i = 0; $i < 60; $i++) {
             $this->assertNotSame(429, $this->getJson('/simular/acidentes-pessoais/perguntas/5')->status(), "request {$i}");
         }
 
         $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertStatus(429);
-    }
-
-    public function test_real_vida_token_is_fetched_once_for_two_lookups(): void
-    {
-        $this->fakeRealVida(['*sims/apg/question/*' => Http::response([], 200)]);
-
-        $this->getJson('/simular/acidentes-pessoais/perguntas/5')->assertOk();
-        $this->getJson('/simular/acidentes-pessoais/perguntas/6')->assertOk();
-
-        $this->assertSame(1, $this->authCalls());
     }
 
     public function test_non_numeric_profession_id_is_a_404_and_never_reaches_the_insurer(): void
@@ -94,5 +78,19 @@ class PublicSimulatorHardeningTest extends TestCase
         $this->assertArrayNotHasKey('lixo', $simulation->form_data);
         $this->assertSame(77, $simulation->form_data['payment']);
         $this->assertNotNull($simulation->premium_total);
+    }
+
+    public function test_nested_values_are_bounded(): void
+    {
+        $this->fakeRealVida();
+
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload([
+            'name1' => str_repeat('a', 900),
+            'risks' => range(1, 50),
+        ]))->assertOk();
+
+        $stored = Simulation::firstOrFail()->form_data;
+        $this->assertSame(500, mb_strlen($stored['name1']));
+        $this->assertCount(20, $stored['risks']);
     }
 }
