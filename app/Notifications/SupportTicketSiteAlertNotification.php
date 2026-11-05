@@ -24,6 +24,9 @@ class SupportTicketSiteAlertNotification extends Notification
 
     public const ESCALATED = 'support_ticket_escalated';
 
+    /** LF-100391 Slice 2 (PR-4): a Mida answer still waiting for the author, 120 h on. */
+    public const REMINDER = 'support_ticket_reminder';
+
     public function __construct(
         public string $event,
         public int $ticketId,
@@ -58,6 +61,7 @@ class SupportTicketSiteAlertNotification extends Notification
                 self::CREATED => "Novo ticket {$this->reference}",
                 self::REPLY => "Nova resposta no ticket {$this->reference}",
                 self::ESCALATED => "Ticket {$this->reference} requer suporte humano",
+                self::REMINDER => "Ticket {$this->reference}: a resposta da MIDA aguarda a sua confirmação",
                 default => "Ticket {$this->reference}: {$this->statusLabel}",
             },
             'data' => [

@@ -305,6 +305,14 @@ Schedule::command('tickets:escalate-stale-mida')
     ->onOneServer()
     ->withoutOverlapping(10);
 
+// LF-100391 Slice 2 (PR-4) — lembrete 120 h depois de uma resposta da MIDA sem reação e fecho
+// (closure_reason=no_reply) às 168 h. Corre sempre, também com a flag desligada (D8).
+Schedule::command('tickets:close-unanswered-mida')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
 // Fontes oficiais da Mida (LF-100285 / LF-100417). Sem estas entradas nada
 // corria as sincronizações: em dev só houve uma corrida manual (23/09), e a
 // produção, que só tem o agendador, nunca teria legislação. Só com a Mida
