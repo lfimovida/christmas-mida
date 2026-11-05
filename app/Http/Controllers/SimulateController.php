@@ -772,7 +772,7 @@ class SimulateController extends Controller
         $validator = Validator::make($data, [
             'policyHolderAge' => ['nullable', 'integer', 'min:18', 'max:66'],
             'amount' => ['nullable', 'numeric', 'min:0'],
-            'houseHolders' => ['array'],
+            'houseHolders' => ['array', 'max:10'],
             'houseHolders.*.age' => ['required', 'integer', 'min:0'],
             'houseHolders.*.relationship' => ['required', 'integer', Rule::in($allowedRelationships)],
         ], [
@@ -781,6 +781,7 @@ class SimulateController extends Controller
             'policyHolderAge.max' => 'Limite de idade entre os 18 e os 66 anos',
             'amount.numeric' => 'O valor pretendido tem de ser um número',
             'amount.min' => 'O valor pretendido tem de ser um número',
+            'houseHolders.max' => 'O agregado familiar pode ter no máximo 10 pessoas',
             'houseHolders.*.age.required' => 'Introduza a idade',
             'houseHolders.*.age.integer' => 'Introduza a idade',
             'houseHolders.*.age.min' => 'Introduza a idade',
@@ -1958,6 +1959,8 @@ class SimulateController extends Controller
         foreach ($data as $key => $value) {
             if (! is_array($value)) {
                 $data[$key] = $text($value);
+            } elseif (! in_array($key, ['houseHolders', 'quoteQuestions', 'risks'], true)) {
+                $data[$key] = null;
             }
         }
 
@@ -1968,7 +1971,10 @@ class SimulateController extends Controller
                         'age' => $text($row['age'] ?? null),
                         'relationship' => $text($row['relationship'] ?? null),
                     ] : null,
-                    array_slice($data['houseHolders'], 0, 10)
+                    array_slice(array_filter(
+                        $data['houseHolders'],
+                        fn ($row) => is_array($row) && ($row['age'] ?? null) !== null && $row['age'] !== ''
+                    ), 0, 10)
                 ))
                 : null;
         }

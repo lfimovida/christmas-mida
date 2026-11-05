@@ -93,4 +93,27 @@ class PublicSimulatorHardeningTest extends TestCase
         $this->assertSame(500, mb_strlen($stored['name1']));
         $this->assertCount(20, $stored['risks']);
     }
+
+    public function test_an_array_under_a_plain_field_is_not_stored(): void
+    {
+        $this->fakeRealVida();
+
+        $this->postJson(route('simulate-vp-public'), $this->vpPayload([
+            'name1' => [str_repeat('x', 50000)],
+        ]))->assertOk();
+
+        $this->assertNull(Simulation::firstOrFail()->form_data['name1']);
+    }
+
+    public function test_health_household_is_limited_to_ten_people(): void
+    {
+        $this->seed(\Database\Seeders\FamilyRelationshipSeeder::class);
+        $this->fakeRealVida();
+        $code = (int) \App\Models\FamilyRelationship::whereNotIn('name', ['Tomador', 'Nenhum', 'Cônjuge'])->value('rv_code');
+        $rows = fn (int $n) => array_fill(0, $n, ['age' => 30, 'relationship' => $code]);
+
+        $this->postJson(route('simulate-health-public'), ['policyHolderAge' => 40, 'houseHolders' => $rows(11)])
+            ->assertStatus(422);
+        $this->assertSame(0, Simulation::count());
+    }
 }
