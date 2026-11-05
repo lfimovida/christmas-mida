@@ -37,9 +37,32 @@ test('um rascunho manual sobrevive a Cancelar', () => {
     assert.equal(s.data.name, 'Rascunho');
 });
 
-test('o ecrã das leads usa o helper nos dois caminhos de fecho', () => {
-    const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../resources/js/Pages/Leads/Index.jsx'), 'utf8');
-    assert.match(src, /onClose=\{closeCreate\}/);
-    assert.match(src, /onClick=\{closeCreate\}/);
-    assert.match(src, /dismissMidaPrefill\(prefilledByMida, reset\)/);
+const src = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), '../../resources/js/Pages/Leads/Index.jsx'), 'utf8');
+const between = (from, to) => {
+    const a = src.indexOf(from);
+    assert.ok(a >= 0, `falta: ${from}`);
+    const b = src.indexOf(to, a);
+    assert.ok(b > a, `falta depois de ${from}: ${to}`);
+    return src.slice(a, b);
+};
+
+test('o efeito do pré-preenchimento marca o formulário como da Mida', () => {
+    assert.match(between('takePrefill("lead_create"', 'applyFilter'), /setPrefilledByMida\(true\)/);
+});
+
+test('closeCreate repõe via helper e fecha o modal', () => {
+    const body = between('const closeCreate = () => {', 'const applyFilter');
+    assert.match(body, /dismissMidaPrefill\(prefilledByMida,/);
+    assert.match(body, /reset\(\)/);
+    assert.match(body, /clearErrors\(\)/);
+    assert.match(body, /setShowCreate\(false\)/);
+});
+
+test('o modal e o botão Cancelar usam closeCreate', () => {
+    assert.match(src, /<Modal show=\{showCreate\} onClose=\{closeCreate\}/);
+    assert.match(src, /<SecondaryButton type="button" onClick=\{closeCreate\}>\s*Cancelar/);
+});
+
+test('gravar com sucesso limpa a marca da Mida', () => {
+    assert.match(between('const handleCreate', 'const moveLead'), /onSuccess[\s\S]*setPrefilledByMida\(false\)/);
 });

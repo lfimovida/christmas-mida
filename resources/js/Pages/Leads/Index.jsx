@@ -76,7 +76,7 @@ export default function Index({
         [assignableUsers]
     );
 
-    const { data, setData, post, processing, errors, reset } = useForm({
+    const { data, setData, post, processing, errors, reset, clearErrors } = useForm({
         name: "",
         email: "",
         phone: "",
@@ -106,7 +106,10 @@ export default function Index({
 
     // Cancelar / fechar: repõe o formulário só se veio da Mida (LF-100598).
     const closeCreate = () => {
-        setPrefilledByMida(dismissMidaPrefill(prefilledByMida, reset));
+        setPrefilledByMida(dismissMidaPrefill(prefilledByMida, () => {
+            reset();
+            clearErrors();
+        }));
         setShowCreate(false);
     };
 
