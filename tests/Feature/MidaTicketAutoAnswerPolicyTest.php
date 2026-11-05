@@ -301,6 +301,13 @@ class MidaTicketAutoAnswerPolicyTest extends TestCase
             'label word + surname' => ['Processos Silva', 'Onde estão os processos concluídos?'],
             'interface verb + first name' => ['Consultar Joana', 'Onde vejo os processos?'],
             'lower-case first name' => ['Dúvida', 'O cliente joao quer ver os processos.'],
+            // Review of c252d11bc: compound surnames, and interface words next to a surname.
+            'Codex: compound surname' => ['Consulta Pacheco-Vilhena', 'Onde vejo os processos?'],
+            'compound surname in the message' => ['Dúvida', 'A Sousa-Tavares quer consultar a lista.'],
+            'compound first name' => ['Dúvida', 'A Maria João pediu a lista.'],
+            'priority word + surname' => ['Alta Pereira', 'Onde vejo os processos?'],
+            'list word + surname' => ['Dúvida', 'Na Lista Costa não aparece nada.'],
+            'interface phrase + compound surname' => ['Processos Pacheco-Vilhena', 'Onde estão?'],
         ];
     }
 
@@ -409,6 +416,177 @@ that only says the documentation does not allow confirming something', MidaTicke
         $this->assertStringContainsString('for HUMAN REVIEW', $prompt);
         $this->assertStringContainsString('scheduled internal analysis with mandatory human review', $prompt);
         $this->assertSame(0, $ticket->fresh()->comments()->whereNotNull('mida_key')->count(), 'a draft, never published');
+    }
+
+    // ── Review of c252d11bc: the editable manual never exempts a name ─────────────────
+
+    private function labelArticle(bool $general): ManualArticle
+    {
+        $article = ManualArticle::create(['slug' => 'etiquetas-'.($general ? 'publico' : 'restrito'), 'title' => 'Opções do ecrã',
+            'category' => 'Crédito', 'body' => "## Pacheco.\n\nA opção chama-se «Vilhena». Use o botão **Pacheco Vilhena**.",
+            'status' => 'published', 'include_in_mida' => true, 'is_general' => $general]);
+        if (! $general) {
+            $article->roles()->sync([Role::where('name', 'CreditManager')->value('id')]);
+        }
+
+        return $article;
+    }
+
+    public static function articleVisibility(): array
+    {
+        return ['restricted article (CreditManager only)' => [false], 'public article' => [true]];
+    }
+
+    #[DataProvider('articleVisibility')]
+    public function test_codex_names_put_in_an_article_never_exempt_them_from_the_name_check(bool $general): void
+    {
+        $this->labelArticle($general);
+
+        $ticket = $this->runTicket('Consulta Pacheco-Vilhena', 'Onde vejo os processos?');
+
+        $this->assertEscalated($ticket, 'process_data', 'preflight.personal_data.person_name');
+        $this->assertSame(0, $this->provider->calls, 'never reaches retrieval or the model');
+    }
+
+    public function test_the_name_check_does_not_change_when_articles_are_added_edited_or_removed(): void
+    {
+        $service = app(MidaTicketSuggestionService::class);
+        $names = $this->ticket('Consulta Pacheco-Vilhena', 'Onde vejo os processos?');
+        $labels = $this->ticket('Lista Por Prioridade', 'O que aparece na lista Por Prioridade?');
+        $before = [$service->preflightEscalation($names)['rule_id'] ?? null, $service->preflightEscalation($labels)];
+
+        $article = $this->labelArticle(true);
+        $added = [$service->preflightEscalation($names)['rule_id'] ?? null, $service->preflightEscalation($labels)];
+        $article->update(['body' => "## Consulta Pacheco-Vilhena\n\n**Pacheco-Vilhena** e «Pacheco»."]);
+        $edited = [app(MidaTicketSuggestionService::class)->preflightEscalation($names)['rule_id'] ?? null,
+            app(MidaTicketSuggestionService::class)->preflightEscalation($labels)];
+        $article->delete();
+        $this->article->update(['status' => 'draft']);
+        $removed = [app(MidaTicketSuggestionService::class)->preflightEscalation($names)['rule_id'] ?? null,
+            app(MidaTicketSuggestionService::class)->preflightEscalation($labels)];
+
+        foreach ([$before, $added, $edited, $removed] as $state) {
+            $this->assertSame(['preflight.personal_data.person_name', null], $state);
+        }
+    }
+
+    public function test_interface_terms_are_a_closed_list_without_first_names_or_common_surnames(): void
+    {
+        $surnames = ['silva', 'santos', 'ferreira', 'pereira', 'oliveira', 'costa', 'rodrigues', 'martins', 'jesus', 'sousa',
+            'fernandes', 'goncalves', 'gomes', 'lopes', 'marques', 'alves', 'almeida', 'ribeiro', 'pinto', 'carvalho', 'teixeira',
+            'moreira', 'correia', 'mendes', 'nunes', 'soares', 'vieira', 'monteiro', 'cardoso', 'rocha', 'neves', 'coelho', 'cruz',
+            'cunha', 'pires', 'ramos', 'reis', 'simoes', 'antunes', 'matos', 'fonseca', 'machado', 'araujo', 'barbosa', 'tavares',
+            'lourenco', 'castro', 'figueiredo', 'azevedo', 'freitas', 'pacheco', 'vilhena', 'leite', 'lobo', 'mota', 'paiva',
+            'brito', 'franco', 'guerra', 'leal', 'miranda', 'moura', 'nogueira', 'pinheiro', 'sampaio', 'serra', 'torres', 'estado'];
+
+        $this->assertSame([], array_values(array_intersect(MidaTicketSuggestionService::INTERFACE_TERMS, MidaTicketSuggestionService::firstNames())));
+        $this->assertSame([], array_values(array_intersect(MidaTicketSuggestionService::INTERFACE_TERMS, $surnames)));
+        $this->assertLessThanOrEqual(20, count(MidaTicketSuggestionService::INTERFACE_TERMS), 'small and auditable');
+        $source = file_get_contents(app_path('Services/Tickets/MidaTicketSuggestionService.php'));
+        $this->assertStringNotContainsString('interfaceLabelWords', $source, 'no vocabulary built from articles');
+    }
+
+    /** The fingerprint formula, by version (as MidaTicketLessConservativeTest pins it). */
+    private function fingerprintAs(SupportTicket $ticket, string $version): string
+    {
+        $roles = $this->author->getRoleNames()->sort()->values()->all();
+
+        return hash('sha256', json_encode([
+            $version, $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+                'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
+            $ticket->comments()->get(['id', 'body', 'updated_at'])->toArray(), $roles,
+            ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)->orderBy('id')
+                ->get(['id', 'updated_at', 'is_general'])->filter(fn ($a) => $a->is_general
+                    || array_intersect(ManualArticle::PRIVILEGED_ROLES, $roles) !== []
+                    || array_intersect($roles, $a->roles->pluck('name')->all()) !== [])
+                ->map(fn ($a) => [$a->id, (string) $a->updated_at])->all(),
+            'azure', config('services.mida.azure.deployment'),
+        ], JSON_THROW_ON_ERROR));
+    }
+
+    public function test_a_v8_draft_made_under_the_vulnerable_policy_is_never_reused_or_published(): void
+    {
+        $this->labelArticle(true);
+        $ticket = $this->ticket('Consulta Pacheco-Vilhena', 'Onde vejo os processos?');
+        $service = app(MidaTicketSuggestionService::class);
+        $this->assertSame($this->fingerprintAs($ticket, 'automatic-review-v9'), $service->fingerprint($ticket, true), 'formula pinned');
+        // What c252d11bc could have stored: a valid-looking automatic draft for a ticket with names.
+        $v8 = ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
+            'explanation' => MidaTicketSuggestionService::REASONS['human_review_required'], 'body' => self::PRIORITY_ANSWER,
+            'evidence_quote' => self::PRIORITY_QUOTE, 'sources' => [], 'selected_source_id' => null, 'requires_human_review' => true,
+            'fingerprint' => $this->fingerprintAs($ticket, 'automatic-review-v8'), 'mode' => 'automatic', 'created_at' => now()->toISOString()];
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_suggestion' => json_encode($v8)]);
+
+        $this->assertNull($service->current($ticket->fresh()), 'v8 draft is not current');
+        // And through the job: the corrected preflight runs again, nothing is published.
+        app(\App\Services\Tickets\MidaAutomaticTicketSupport::class)->schedule($ticket->fresh());
+        $this->artisan('queue:work', ['connection' => 'mida_tickets', '--queue' => 'mida-tickets',
+            '--stop-when-empty' => true, '--tries' => 3, '--sleep' => 0, '--memory' => 2048])->assertExitCode(0);
+        $this->assertEscalated($ticket, 'process_data', 'preflight.personal_data.person_name');
+        $this->assertSame(0, $this->provider->calls);
+    }
+
+    public function test_a_draft_is_not_reused_after_its_article_is_edited(): void
+    {
+        config(['mida_ticket_support.publish_answers' => false]);
+        $this->provider->answers[] = ['needle' => '**Por Prioridade** — Alta, Média e Baixa',
+            'reply' => $this->decision(self::PRIORITY_ANSWER, self::PRIORITY_QUOTE)];
+        $ticket = $this->runTicket('Prioridades dos processos', 'Como funcionam as prioridades dos processos? O que significam Alta, Média e Baixa?');
+        $service = app(MidaTicketSuggestionService::class);
+        $this->assertNotNull($service->current($ticket->fresh()), 'an internal draft exists');
+
+        $this->travel(1)->second();
+        $this->article->update(['body' => $this->body."\n\n## Pacheco\n\n«Vilhena»"]);
+
+        $this->assertNull($service->current($ticket->fresh()), 'the article changed: the draft is stale');
+    }
+
+    // ── Review of c252d11bc (LOW): passages, linear and exact ────────────────────────────
+
+    public function test_locate_passage_accepts_tabs_and_space_runs_with_multibyte_text(): void
+    {
+        $body = "Etapa\t\tMédia  →  «Baixa»\nPor Prioridade —\tAlta";
+        $this->assertSame([0, "Etapa\t\tMédia  →  «Baixa»"], MidaTicketSuggestionService::locatePassage($body, 'Etapa Média → «Baixa»'));
+        [$offset, $text] = MidaTicketSuggestionService::locatePassage($body, "«Baixa»\nPor Prioridade — Alta");
+        $this->assertSame("«Baixa»\nPor Prioridade —\tAlta", $text);
+        $this->assertSame($text, substr($body, $offset, strlen($text)));
+    }
+
+    public static function alteredPassages(): array
+    {
+        return [
+            'accent removed' => ['Etapa Media → «Baixa»'],
+            'word invented' => ['Etapa Média → «Baixa» Urgente'],
+            'word changed' => ['Etapa Média → «Alta»'],
+            'case changed' => ['etapa Média → «Baixa»'],
+            'line break as space' => ['«Baixa» Por Prioridade'],
+            'space the article lacks' => ['Eta pa Média'],
+            'no-break space for a space' => ["Etapa\u{00A0}Média"],
+            'leading space' => [' Etapa Média'],
+            'empty' => [''],
+        ];
+    }
+
+    #[DataProvider('alteredPassages')]
+    public function test_locate_passage_refuses_altered_or_invented_text(string $passage): void
+    {
+        $this->assertNull(MidaTicketSuggestionService::locatePassage("Etapa\t\tMédia  →  «Baixa»\nPor Prioridade —\tAlta", $passage));
+    }
+
+    public function test_codex_a_repetitive_5999_character_passage_is_found_fast_and_exactly(): void
+    {
+        $passage = substr(str_repeat('ab ', 2000), 0, 5999);
+        $this->assertSame(5999, strlen($passage));
+        $body = 'Início '.str_replace(' ', " \t ", $passage).' fim';
+
+        $started = microtime(true);
+        [$offset, $text] = MidaTicketSuggestionService::locatePassage($body, $passage);
+        $this->assertLessThan(1.0, microtime(true) - $started);
+        $this->assertSame($text, substr($body, $offset, strlen($text)));
+        $this->assertSame($passage, preg_replace('/[ \t]+/', ' ', $text));
+        // One byte changed anywhere: refused, still without a pattern-size error.
+        $this->assertNull(MidaTicketSuggestionService::locatePassage($body, substr_replace($passage, 'c', 3000, 1)));
+        $this->assertNull(MidaTicketSuggestionService::locatePassage(str_repeat("ab\t", 3000), str_repeat('ab ', 1999).'abX'));
     }
 
     private function ticket(string $title, string $description): SupportTicket

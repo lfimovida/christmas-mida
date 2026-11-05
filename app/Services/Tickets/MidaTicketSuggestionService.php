@@ -133,9 +133,10 @@ class MidaTicketSuggestionService
 
         return hash('sha256', json_encode([
             // Round 9 (R8-03): each version retires every draft cached before the current
-            // preflight; v7 is the TK-10 preflight fix (DEV validation 04/11); v8 is PR-A (passages,
-            // interface phrases, publication prompt, verifier wording).
-            $automatic ? 'automatic-review-v8'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v8', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+            // preflight; v7 is the TK-10 preflight fix (DEV validation 04/11); v8 was PR-A (passages,
+            // interface phrases, publication prompt, verifier wording); v9 retires every v8 draft,
+            // made while editable manual labels could exempt a name (review of c252d11bc, HIGH).
+            $automatic ? 'automatic-review-v9'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v9', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
                 'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
             $ticket->comments()->get(['id', 'body', 'updated_at'])->toArray(), $roles,
             ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)
@@ -378,26 +379,72 @@ class MidaTicketSuggestionService
      * PR-A: where a retrieval passage sits in the article body, as [byte offset, the body's own
      * text]. Exact match first; otherwise the inverse of MidaDocumentChunker::normalizeWhitespace,
      * the chunker's only change to the text: each run of spaces/tabs in the passage may stand for a
-     * run of spaces/tabs in the body (an ASCII diagram's alignment). Every other character must
-     * match literally, so nothing that is not in the article is ever accepted.
+     * run of spaces/tabs in the body (an ASCII diagram's alignment). Every other byte, line breaks
+     * included, must match literally, so nothing that is not in the article is ever accepted.
+     *
+     * Review of c252d11bc (LOW): no regex built from the passage (a repetitive 5 999-character
+     * passage exceeded PCRE's pattern size). The body is normalised once, the way the chunker does
+     * it, with a map from each normalised piece back to its byte offset in the body; the passage is
+     * found with strpos and mapped back. Spaces and tabs are ASCII, so no multibyte character is ever
+     * split. The result is re-checked: the body slice, normalised, must equal the passage.
      *
      * @return array{0: int, 1: string}|null
      */
     public static function locatePassage(string $body, string $passage): ?array
     {
+        // An empty passage matches everywhere (strpos returns 0): never a source.
+        if ($passage === '') {
+            return null;
+        }
         if (($position = strpos($body, $passage)) !== false) {
             return [$position, $passage];
         }
-        $parts = preg_split('/[ \t]+/u', $passage);
-        if ($parts === false || count($parts) < 2) {
+        $needle = preg_replace('/[ \t]+/', ' ', $passage);
+        if (! is_string($needle) || $needle === '' || $needle[0] === ' ' || $needle[-1] === ' ') {
             return null;
         }
-        $pattern = '/'.implode('[ \t]+', array_map(fn ($part) => preg_quote($part, '/'), $parts)).'/u';
-        if (preg_match($pattern, $body, $match, PREG_OFFSET_CAPTURE) !== 1) {
+        // $normal is $body with every run of spaces/tabs replaced by one space. $starts[i] is where
+        // the i-th piece begins in $normal and $origins[i] where it begins in $body; a run is one piece.
+        $normal = '';
+        $starts = [];
+        $origins = [];
+        $offset = 0;
+        preg_match_all('/[ \t]+/', $body, $runs, PREG_OFFSET_CAPTURE);
+        foreach ($runs[0] as [$run, $at]) {
+            if ($at > $offset) {
+                $starts[] = strlen($normal);
+                $origins[] = $offset;
+                $normal .= substr($body, $offset, $at - $offset);
+            }
+            $starts[] = strlen($normal);
+            $origins[] = $at;
+            $normal .= ' ';
+            $offset = $at + strlen($run);
+        }
+        if ($offset < strlen($body)) {
+            $starts[] = strlen($normal);
+            $origins[] = $offset;
+            $normal .= substr($body, $offset);
+        }
+        if (($found = strpos($normal, $needle)) === false) {
             return null;
         }
+        // First and last bytes of the match are never a collapsed space (the needle is trimmed), so
+        // both sit inside a literal piece and map back one to one.
+        $toBody = function (int $at) use ($starts, $origins): int {
+            $low = 0;
+            $high = count($starts) - 1;
+            while ($low < $high) {
+                $mid = intdiv($low + $high + 1, 2);
+                $starts[$mid] <= $at ? $low = $mid : $high = $mid - 1;
+            }
 
-        return [$match[0][1], $match[0][0]];
+            return $origins[$low] + ($at - $starts[$low]);
+        };
+        $from = $toBody($found);
+        $text = substr($body, $from, $toBody($found + strlen($needle) - 1) + 1 - $from);
+
+        return preg_replace('/[ \t]+/', ' ', $text) === $needle ? [$from, $text] : null;
     }
 
     /** Round 9 (R8-03): the current preflight's escalation for a ticket, or null. */
@@ -766,57 +813,36 @@ class MidaTicketSuggestionService
         return false;
     }
 
-    /** PR-A: interface words that the manual does not mark as labels (screen verbs, list and priority values). */
-    private const INTERFACE_TERMS = ['consultar', 'consulto', 'consulta', 'ver', 'abrir', 'abro', 'encontrar', 'encontro',
-        'pesquisar', 'procurar', 'filtrar', 'filtro', 'filtros', 'exportar', 'lista', 'listas', 'prioridade', 'prioridades',
-        'alta', 'media', 'baixa', 'urgente', 'etapa', 'etapas', 'estado', 'estados', 'processos', 'pendentes', 'concluidos'];
+    /**
+     * PR-A, review of c252d11bc (HIGH): the ONLY words that can make a capitalised sequence
+     * interface text instead of a person. A closed list in code, folded and lower case: the credit
+     * process screen («Processos de Crédito»: its lists, priorities and stages) and the verb used to
+     * reach it. Nothing comes from the editable manual: a heading, a bold or «quoted» word an editor
+     * adds to an article never exempts a word from the name check. Adding a word needs a code change
+     * and passes MidaTicketAutoAnswerPolicyTest (none may be a listed first name or a common surname).
+     */
+    public const INTERFACE_TERMS = ['consultar', 'consulta', 'lista', 'listas', 'processos', 'prioridade', 'prioridades',
+        'alta', 'media', 'baixa', 'concluidos', 'pendentes', 'etapa', 'etapas'];
 
     /**
-     * PR-A: a capitalised sequence such as «Consultar Processos», «Prioridade Alta» or «Lista Por
-     * Prioridade» is interface text, not a person, only when NO word is a listed first name and
-     * EVERY word is either an INTERFACE_TERMS word or a word of a label the published manual itself
-     * marks as interface (a **bold** label, a heading, a «quoted» label or an article title). The
-     * manual's ordinary prose is not used, and a sequence with any other word («Silva Costa») stays a
-     * name. Words arrive folded (no accents).
+     * PR-A: «Consultar Processos», «Prioridade Alta», «Processos Concluídos» or «Lista Por
+     * Prioridade» is interface text, not a person, only when EVERY word is an INTERFACE_TERMS word
+     * and none is a listed first name. Any other word («Pacheco», «Silva») keeps the sequence a
+     * name. It reads neither the manual nor the database. Words arrive folded (no accents).
      *
      * @param  array<int, string>  $words
      * @param  list<string>  $firstNames
      */
     private function isInterfacePhrase(array $words, array $firstNames): bool
     {
-        $labels = $this->interfaceLabelWords();
         foreach ($words as $word) {
             $word = mb_strtolower($word);
-            if (in_array($word, $firstNames, true)
-                || (! in_array($word, self::INTERFACE_TERMS, true) && ! isset($labels[$word]))) {
+            if (in_array($word, $firstNames, true) || ! in_array($word, self::INTERFACE_TERMS, true)) {
                 return false;
             }
         }
 
         return true;
-    }
-
-    /** @var array<string, true>|null */
-    private ?array $interfaceLabelWords = null;
-
-    /** @return array<string, true> folded, lower-case words of the interface labels of the published manual */
-    private function interfaceLabelWords(): array
-    {
-        if ($this->interfaceLabelWords !== null) {
-            return $this->interfaceLabelWords;
-        }
-        $words = [];
-        foreach (ManualArticle::where('status', 'published')->where('include_in_mida', true)->get(['title', 'body']) as $article) {
-            preg_match_all('/\*\*([^*\n]{1,80})\*\*|^#{1,6}[ \t]+(.+)$|«([^»\n]{1,80})»/mu', (string) $article->body, $m);
-            foreach ([(string) $article->title, ...$m[1], ...$m[2], ...$m[3]] as $label) {
-                preg_match_all('/\p{L}+/u', mb_strtolower(self::fold($label)), $found);
-                foreach ($found[0] as $word) {
-                    $words[$word] = true;
-                }
-            }
-        }
-
-        return $this->interfaceLabelWords = $words;
     }
 
     /**
