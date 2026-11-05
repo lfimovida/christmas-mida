@@ -39,7 +39,8 @@ class EscalateStaleMidaTickets extends Command
         $escalated = 0;
         $failed = 0;
         // Every candidate, in chunks (no window: escalated tickets leave the set, so nothing waits).
-        SupportTicket::query()->whereIn('status', self::OPEN)->whereNull('escalated_at')
+        // Review of dcd549029 (HIGH-1): never an anonymised ticket, also one purged with NULL.
+        SupportTicket::query()->whereNotAnonymised()->whereIn('status', self::OPEN)->whereNull('escalated_at')
             ->where(fn ($q) => $q->where('mida_automation->state', 'queued')
                 ->orWhere(fn ($d) => $d->whereRaw('BINARY `projectstasks_card_mode` = ?', [SupportTicket::CARD_ON_ESCALATION])
                     ->whereNull('mida_automation')))
@@ -99,7 +100,7 @@ class EscalateStaleMidaTickets extends Command
             $escalated = DB::transaction(function () use ($ticket) {
                 $row = SupportTicket::whereKey($ticket->id)->lockForUpdate()->first();
                 $state = $row?->mida_automation['state'] ?? null;
-                if (! $row || $row->escalated_at !== null || ! in_array($row->status, self::OPEN, true)
+                if (! $row || $row->isAnonymised() || $row->escalated_at !== null || ! in_array($row->status, self::OPEN, true)
                     || ! ($state === 'queued' || ($row->mida_automation === null && $row->projectstasks_card_mode === SupportTicket::CARD_ON_ESCALATION))
                     || ! $this->stale($row)) {
                     return false;

@@ -1107,7 +1107,8 @@ class SupportTicketCardModeTest extends TestCase
     {
         DB::beforeExecuting(function (string $sql, array $bindings) use ($ids) {
             if (str_starts_with($sql, 'update `support_tickets`') && str_contains($sql, 'projectstasks_task_id')
-                && in_array(end($bindings), $ids, true)) {
+                // The ticket id is the only integer binding (the write also carries the anonymisation markers).
+                && array_filter($bindings, fn ($binding) => in_array($binding, $ids, true)) !== []) {
                 throw new \RuntimeException('injected card write failure');
             }
         });
@@ -1158,7 +1159,7 @@ class SupportTicketCardModeTest extends TestCase
         $this->boardCreates();
         $fail = true;
         DB::beforeExecuting(function (string $sql, array $bindings) use ($bad, &$fail) {
-            if ($fail && str_starts_with($sql, 'update `support_tickets`') && str_contains($sql, 'projectstasks_task_id') && end($bindings) === $bad) {
+            if ($fail && str_starts_with($sql, 'update `support_tickets`') && str_contains($sql, 'projectstasks_task_id') && in_array($bad, $bindings, true)) {
                 throw new \RuntimeException('injected card write failure');
             }
         });
@@ -1222,7 +1223,7 @@ class SupportTicketCardModeTest extends TestCase
         $ids = $this->escalatedTickets(5);
         $this->boardCreates();
         DB::beforeExecuting(function (string $sql, array $bindings) use ($ids) {
-            if (str_starts_with($sql, 'update `support_tickets`') && end($bindings) === $ids[1]) {
+            if (str_starts_with($sql, 'update `support_tickets`') && in_array($ids[1], $bindings, true)) {
                 throw new \PDOException('SQLSTATE[HY000]: General error: 2006 MySQL server has gone away');
             }
         });

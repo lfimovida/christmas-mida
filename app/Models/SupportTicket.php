@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\RgpdConsentWithdrawalService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -124,6 +125,28 @@ class SupportTicket extends Model
             $automation['reason'] = 'ticket_changed';
             $this->forceFill(['mida_automation' => $automation]);
         }
+    }
+
+    /**
+     * LF-100391 Slice 2: anonymised by an RGPD consent withdrawal. The markers are the ones
+     * RgpdConsentWithdrawalService::anonymiseSupportTickets() has written together since the
+     * ticket box shipped (title and description placeholders, exact bytes, on a ticket linked to a
+     * process), so tickets anonymised before the «purged» Mida marker (NULL) are recognised too.
+     * One of them alone is not enough. Such a ticket takes no card work and no recovery.
+     */
+    public function isAnonymised(): bool
+    {
+        return $this->proposal_id !== null
+            && $this->title === RgpdConsentWithdrawalService::PURGED_PLACEHOLDER
+            && $this->description === RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE;
+    }
+
+    /** The SQL form of isAnonymised(), negated (BINARY: the column collation ignores case and accents). */
+    public function scopeWhereNotAnonymised(Builder $query): Builder
+    {
+        return $query->whereNot(fn ($q) => $q->whereNotNull('proposal_id')
+            ->whereRaw('BINARY `title` = ?', [RgpdConsentWithdrawalService::PURGED_PLACEHOLDER])
+            ->whereRaw('BINARY `description` = ?', [RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE]));
     }
 
     /** Pode ver e gerir todos os tickets. */

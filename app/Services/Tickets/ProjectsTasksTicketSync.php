@@ -83,6 +83,11 @@ class ProjectsTasksTicketSync
      */
     public static function allowsCard(SupportTicket $ticket): bool
     {
+        // Review of dcd549029 (MEDIUM-2): an anonymised ticket, in any card mode, gets no new card
+        // and no further updates; a card confirmed before the anonymisation keeps its stored id.
+        if ($ticket->isAnonymised()) {
+            return false;
+        }
         if ($ticket->projectstasks_card_mode !== SupportTicket::CARD_ON_ESCALATION
             || self::validTaskId($ticket->projectstasks_task_id)) {
             return true;
@@ -148,7 +153,7 @@ class ProjectsTasksTicketSync
     {
         $in = implode(', ', array_fill(0, count(self::OPEN_STATUSES), '?'));
 
-        return $query
+        return $query->whereNotAnonymised()
             ->where(fn ($q) => $q->whereNull('projectstasks_task_id')
                 ->orWhereRaw("`projectstasks_task_id` NOT REGEXP '^[A-Za-z0-9._:-]{1,40}$'")
                 ->orWhereNull('projectstasks_synced_status')
@@ -234,11 +239,21 @@ class ProjectsTasksTicketSync
 
         // Só as colunas da sincronização, e sem mexer no updated_at: a lista
         // de tickets ordena pela última atividade de uma pessoa.
-        SupportTicket::whereKey($ticket->id)->update([
+        // Review of dcd549029 (MEDIUM-3): only while the ticket is not anonymised. An anonymisation
+        // that committed while the request was out, or whose uncommitted update holds the row (this
+        // UPDATE waits for it and then re-reads the committed row), leaves nothing stored here and
+        // nothing to retry. The board may still have made that card: a request already sent cannot
+        // be recalled (it carries no ticket text, see payload()).
+        $stored = SupportTicket::whereKey($ticket->id)->whereNotAnonymised()->update([
             'projectstasks_task_id' => $taskId,
             'projectstasks_synced_status' => $ticket->status,
             'projectstasks_synced_at' => now(),
         ]);
+        if ($stored !== 1) {
+            Log::warning('ProjectsTasks confirmed a ticket anonymised meanwhile; not stored', ['ticket_id' => $ticket->id]);
+
+            return false;
+        }
 
         return true;
     }
