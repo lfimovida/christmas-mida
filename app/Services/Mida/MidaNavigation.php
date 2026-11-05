@@ -42,6 +42,8 @@ class MidaNavigation
         'mida_finance' => ['mida-meetings.finance', 'o painel financeiro da Mida'],
         // LF-1132 — WhatsAppUnmatchedAccess (o `role:` da rota).
         'whatsapp_unmatched' => ['whatsapp-unmatched.index', 'as mensagens WhatsApp por associar'],
+        // LF-1592 — «O Meu Contrato» (LF-1161): ConsultantContractAccess, por pessoa.
+        'my_contract' => ['academy.trainee.contract', 'O Meu Contrato'],
     ];
 
     /**
@@ -99,6 +101,7 @@ class MidaNavigation
         'mida_meetings' => 'reunioes(?: da mida)?',
         'mida_finance' => '(?:painel )?financeiro(?: da mida)?',
         'whatsapp_unmatched' => '(?:mensagens )?whats ?app por associar',
+        'my_contract' => '(?:contrato|contrato assinado)',
     ];
 
     /**
@@ -512,6 +515,11 @@ class MidaNavigation
         }
         // LF-1132 — a mesma lista de papéis da rota e do contador no menu.
         if ($destination === 'whatsapp_unmatched' && !WhatsAppUnmatchedAccess::allowsByRoleNames($user)) {
+            return $this->failure('Esse ecrã não faz parte do seu perfil.');
+        }
+        // LF-1592 — a mesma regra do cartão e da página (formando, ou convertido
+        // com o contrato assinado). Sem contrato (ex.: CEO) a Mida não encaminha.
+        if ($destination === 'my_contract' && !\App\Support\ConsultantContractAccess::allows($user)) {
             return $this->failure('Esse ecrã não faz parte do seu perfil.');
         }
         if ($destination === 'mida_finance' && !app(MidaMeetingFinancePolicy::class)->viewAny($user)->allowed()) {

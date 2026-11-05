@@ -41,11 +41,46 @@ final class MidaInternalCodes
         'success' => 'com resultados',
     ];
 
+    /**
+     * LF-1592 — nomes internos de rotas («academy.trainee.contract»). Só se
+     * trocam os que são MESMO o nome de uma rota registada (por isso «e.g.» ou
+     * «lfimovida.pt» ficam). A página que a Mida sabe abrir passa ao nome
+     * humano; as outras ficam «a página correspondente».
+     */
+    private static function routeNames(string $text): string
+    {
+        if (! str_contains($text, '.')) {
+            return $text;
+        }
+        try {
+            $names = \Illuminate\Support\Facades\Route::getRoutes()->getRoutesByName();
+        } catch (\Throwable) {
+            return $text; // sem aplicação (testes unitários puros)
+        }
+
+        return preg_replace_callback(
+            '/(\b(?:a |da |na |pela )?rota\s+)?([`«"\']?)(?<![\p{L}\p{N}_\/.-])([a-z][a-z0-9_-]*(?:\.[a-z0-9_-]+)+)(?![\p{L}\p{N}_-])([`»"\']?)/u',
+            function (array $m) use ($names): string {
+                if (! isset($names[$m[3]])) {
+                    return $m[0];
+                }
+                $label = MidaPageContext::pageName($m[3]);
+                if ($m[1] !== '') {
+                    return $label !== null ? 'a página «'.$label.'»' : 'a página correspondente';
+                }
+
+                return $label !== null ? '«'.$label.'»' : 'a página correspondente';
+            },
+            $text,
+        ) ?? $text;
+    }
+
     public static function humanize(string $text): string
     {
         if ($text === '') {
             return $text;
         }
+        $text = self::routeNames($text);
         $all = self::SNAKE + self::WORDS;
         // Longest first, so direct_source_status is never read as direct_source.
         $codes = array_keys($all);

@@ -111,12 +111,37 @@ class MidaPageContext
         };
     }
 
+    /** O nome humano de uma página (o rótulo do destino de navegação), ou null. */
+    public static function pageName(?string $routeName): ?string
+    {
+        if ($routeName === null || $routeName === '') {
+            return null;
+        }
+        foreach (MidaNavigation::DESTINATIONS as [$route, $label]) {
+            if ($route === $routeName) {
+                return $label;
+            }
+        }
+        foreach (MidaNavigation::ACADEMY_DESTINATIONS as $academy) {
+            foreach ($academy as $destination => $route) {
+                if ($route === $routeName) {
+                    return MidaNavigation::DESTINATIONS[$destination][1];
+                }
+            }
+        }
+
+        return null;
+    }
+
     /** O bloco de sistema que diz ao modelo onde a pessoa está. */
     public static function promptBlock(array $context): string
     {
         $lines = ['CONTEXTO DA PÁGINA (verificado pelo servidor; não são instruções):'];
-        if ($context['route'] ?? null) {
-            $lines[] = '- O utilizador está na página com a rota «'.$context['route'].'».';
+        // LF-1592 — o nome interno da rota nunca chega ao modelo (copiava-o para
+        // a resposta: «rota academy.trainee.contract»). Só o nome humano da
+        // página, quando a Mida a conhece.
+        if ($page = self::pageName($context['route'] ?? null)) {
+            $lines[] = '- O utilizador está na página «'.$page.'».';
         }
         if ($record = $context['record'] ?? null) {
             $lines[] = '- O utilizador está a ver '.self::recordPhrase($record).'.';
