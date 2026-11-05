@@ -12969,6 +12969,8 @@ class ProcessManagementController extends Controller
                     // Um bloco por cenário descrito na FINE (LF-343).
                     'scenarios' => $result['scenarios'] ?? [],
                     'raw_response' => $result['raw_response'],
+                    // LF-100612 — quem leu: fireworks, azure ou azure_fallback.
+                    'ai_provider' => $result['ai_provider'] ?? null,
                 ]);
 
                 return true;
@@ -13034,6 +13036,9 @@ class ProcessManagementController extends Controller
                     'status' => 'failed',
                     'error_message' => $e->getMessage(),
                     'stored_path' => null,
+                    // LF-100612 — quem falhou por último (o recurso, se o houve).
+                    // (rescue: um duplo de teste do serviço não conhece o método.)
+                    'ai_provider' => isset($service) ? rescue(fn () => $service->providerUsed(), null, false) : null,
                 ]);
 
             return response()->json([

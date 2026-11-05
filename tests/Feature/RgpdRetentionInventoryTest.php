@@ -386,6 +386,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'fine_extractions.stored_path' => 'expurgada (purgeFines)',
         'fine_extractions.bank_name' => 'mantida: de que banco era a FINE',
         'fine_extractions.status' => 'mantida: se a análise correu',
+        'fine_extractions.ai_provider' => 'mantida: que fornecedor de IA leu a FINE (LF-100612), sem dado do titular',
         'funding_proposals.financing_type' => 'mantida: que tipo de crédito — facto do processo',
         'funding_simulation_maps.scenario_name' => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.scenario_type' => 'linha apagada (deleteSimulationMaps)',
