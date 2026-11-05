@@ -1,7 +1,7 @@
 # LF Seguros — CI/CD on the house pattern (deploy-outsmartis-app, HZ-100036).
 #
-#   DEV  -> automatic: every push to `main`. The image is built on a hosted ADO
-#           agent and pushed to the gitea registry; Coolify only pulls it. The
+#   DEV  -> automatic: every push to `main`. The image is built on dev-central
+#           (pool dev-central-deploy, rootless BuildKit) and pushed to the gitea registry; Coolify only pulls it. The
 #           compose Coolify runs is generated from docker-compose.yml on every
 #           deploy (deploy/coolify-compose.py).
 #   PROD -> manual: "Run pipeline" with deployEnvironment=prod (or both), and
@@ -56,7 +56,10 @@ stages:
     variables: [ group: LfDevSettings ]
     jobs:
       - job: BuildPush_Dev
-        pool: { vmImage: 'ubuntu-latest' }
+        # Self-hosted on dev-central (rootless BuildKit, HZ-100071). Back to Microsoft: vmImage ubuntu-latest and the
+        # docker build/push steps in deploy/build-steps.yml before this change.
+        pool: dev-central-deploy
+        workspace: { clean: all }
         steps:
           - template: deploy/build-steps.yml
             parameters: { tagPrefix: dev }
