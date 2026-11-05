@@ -61,7 +61,7 @@ class SupportTicketSiteAlertNotification extends Notification
                 self::CREATED => "Novo ticket {$this->reference}",
                 self::REPLY => "Nova resposta no ticket {$this->reference}",
                 self::ESCALATED => "Ticket {$this->reference} requer suporte humano",
-                self::REMINDER => "Ticket {$this->reference}: a resposta da MIDA aguarda a sua confirmação",
+                self::REMINDER => "Ticket {$this->reference}: a MIDA respondeu à sua dúvida. Confirme se a resposta resolveu a situação.",
                 default => "Ticket {$this->reference}: {$this->statusLabel}",
             },
             'data' => [
