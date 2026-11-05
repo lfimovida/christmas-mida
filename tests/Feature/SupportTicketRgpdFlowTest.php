@@ -124,6 +124,7 @@ class SupportTicketRgpdFlowTest extends TestCase
     /** Everything that could hand the ticket to support or the board, twice, at once and 2 hours on. */
     private function everyRecoveryAndSync(SupportTicket $ticket): void
     {
+        $midaComments = $ticket->comments()->whereNotNull('mida_key')->count();
         foreach ([0, 2] as $hours) {
             $this->travel($hours)->hours();
             foreach ([true, false] as $mida) {
@@ -135,6 +136,13 @@ class SupportTicketRgpdFlowTest extends TestCase
                 app(MidaAutomaticTicketSupport::class)->process($ticket->id, 'x');
             }
         }
+        $this->assertSame($midaComments, $ticket->comments()->whereNotNull('mida_key')->count(), 'no new Mida answer');
+    }
+
+    /** Review of 364f06da9 (HIGH): the process link can be cleared after the anonymisation. */
+    private function unlink(SupportTicket $ticket): void
+    {
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['proposal_id' => null]);
     }
 
     private function assertLeftAlone(SupportTicket $ticket, ?string $card = null): void
@@ -154,7 +162,9 @@ class SupportTicketRgpdFlowTest extends TestCase
             foreach (['queued', 'answered', null] as $state) {
                 foreach (['purged marker' => false, 'historic NULL' => true] as $how => $historic) {
                     foreach (['Mida on' => true, 'Mida off' => false] as $flag => $mida) {
-                        $cases["$label, ".($state ?? 'no Mida record').", $how, $flag"] = [$mode, $state, $historic, $mida];
+                        foreach (['linked' => false, 'process link cleared' => true] as $link => $unlinked) {
+                            $cases["$label, ".($state ?? 'no Mida record').", $how, $flag, $link"] = [$mode, $state, $historic, $mida, $unlinked];
+                        }
                     }
                 }
             }
@@ -164,11 +174,14 @@ class SupportTicketRgpdFlowTest extends TestCase
     }
 
     #[DataProvider('anonymisedTickets')]
-    public function test_an_anonymised_ticket_gets_no_card_escalation_or_alert(?string $mode, ?string $state, bool $historic, bool $mida): void
+    public function test_an_anonymised_ticket_gets_no_card_escalation_or_alert(?string $mode, ?string $state, bool $historic, bool $mida, bool $unlinked): void
     {
         $this->flags($mida, true);
         $ticket = $this->ticket($mode, $state);
         $historic ? $this->anonymiseAsBefore($ticket) : $this->anonymise();
+        if ($unlinked) {
+            $this->unlink($ticket);
+        }
 
         $this->everyRecoveryAndSync($ticket);
 
@@ -192,11 +205,20 @@ class SupportTicketRgpdFlowTest extends TestCase
         $this->assertLeftAlone($legacy);
     }
 
-    public function test_a_ticket_escalated_before_the_anonymisation_gets_no_new_card(): void
+    public static function links(): array
+    {
+        return ['linked' => [false], 'process link cleared' => [true]];
+    }
+
+    #[DataProvider('links')]
+    public function test_a_ticket_escalated_before_the_anonymisation_gets_no_new_card(bool $unlinked): void
     {
         $ticket = $this->ticket(SupportTicket::CARD_ON_ESCALATION, 'escalated',
             ['escalated_at' => now()->subHour(), 'escalation_reason' => TicketEscalation::MIDA_STALE]);
         $this->anonymise();
+        if ($unlinked) {
+            $this->unlink($ticket);
+        }
 
         $this->everyRecoveryAndSync($ticket);
 
@@ -206,16 +228,28 @@ class SupportTicketRgpdFlowTest extends TestCase
 
     public static function cardModes(): array
     {
-        return ['deferred' => [SupportTicket::CARD_ON_ESCALATION], 'immediate' => [SupportTicket::CARD_IMMEDIATE], 'legacy' => [null]];
+        $cases = [];
+        foreach (['deferred' => SupportTicket::CARD_ON_ESCALATION, 'immediate' => SupportTicket::CARD_IMMEDIATE, 'legacy' => null] as $label => $mode) {
+            foreach (['purged marker' => false, 'historic NULL, link cleared' => true] as $how => $historic) {
+                $cases["$label, $how"] = [$mode, $historic];
+            }
+        }
+
+        return $cases;
     }
 
     #[DataProvider('cardModes')]
-    public function test_a_card_confirmed_before_the_anonymisation_keeps_its_id_and_gets_no_more_updates(?string $mode): void
+    public function test_a_card_confirmed_before_the_anonymisation_keeps_its_id_and_gets_no_more_updates(?string $mode, bool $historic): void
     {
         $ticket = $this->ticket($mode, 'escalated', ['escalated_at' => now()]);
         $this->assertTrue(ProjectsTasksTicketSync::push($ticket));
         $this->assertSame('LF-'.$ticket->id, $ticket->fresh()->projectstasks_task_id);
-        $this->anonymise();
+        if ($historic) {
+            $this->anonymiseAsBefore($ticket);
+            $this->unlink($ticket);
+        } else {
+            $this->anonymise();
+        }
         $this->board();
         Notification::fake();
 
@@ -280,9 +314,12 @@ class SupportTicketRgpdFlowTest extends TestCase
             'never processed, no markers' => [[]],
             'title placeholder only' => [['title' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER]],
             'description note only' => [['description' => RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE]],
-            'both, but no process' => [['title' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
-                'description' => RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE, 'proposal_id' => null]],
+            'title placeholder only, no process' => [['title' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, 'proposal_id' => null]],
             'both, other case' => [['title' => 'removido', 'description' => RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE]],
+            'both, trailing space' => [['title' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                'description' => RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE.' ']],
+            'both, en dash for the em dash' => [['title' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+                'description' => str_replace('—', '–', RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE)]],
         ];
     }
 
@@ -307,16 +344,35 @@ class SupportTicketRgpdFlowTest extends TestCase
 
     public function test_the_sql_and_php_forms_of_the_marker_agree(): void
     {
-        $rows = [];
-        foreach (array_merge(self::lookAlikes(), ['anonymised' => [['title' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
-            'description' => RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE]]]) as [$columns]) {
-            $rows[] = $this->ticket(SupportTicket::CARD_IMMEDIATE, null, $columns);
+        $placeholders = ['title' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+            'description' => RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE];
+        // [columns, Mida record JSON (null = NULL), anonymised?]
+        $cases = [
+            'purged marker' => [[], '{"state":"purged"}', true],
+            'purged marker, no process' => [['proposal_id' => null], '{"state":"purged"}', true],
+            'historic placeholders, NULL record' => [$placeholders, null, true],
+            'historic placeholders, NULL record, no process' => [[...$placeholders, 'proposal_id' => null], null, true],
+            'placeholders with another Mida state' => [$placeholders, '{"state":"answered"}', true],
+            'state PURGED (other case)' => [[], '{"state":"PURGED"}', false],
+            'purged as a reason only' => [[], '{"state":"queued","reason":"purged"}', false],
+            'state as a list' => [[], '{"state":["purged"]}', false],
+            'no state key' => [[], '{"fingerprint":"purged"}', false],
+            'JSON null state' => [[], '{"state":null}', false],
+        ];
+        foreach (self::lookAlikes() as $label => [$columns]) {
+            $cases["look-alike: $label"] = [$columns, null, false];
+        }
+        $expected = [];
+        foreach ($cases as $label => [$columns, $json, $anonymised]) {
+            $ticket = $this->ticket(SupportTicket::CARD_IMMEDIATE, null, $columns);
+            SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_automation' => $json]);
+            $this->assertSame($anonymised, $ticket->fresh()->isAnonymised(), "PHP: $label");
+            $expected[$ticket->id] = $anonymised;
         }
 
         $kept = SupportTicket::query()->whereNotAnonymised()->pluck('id')->sort()->values()->all();
 
-        $this->assertSame(collect($rows)->reject(fn ($t) => $t->isAnonymised())->pluck('id')->sort()->values()->all(), $kept);
-        $this->assertCount(count($rows) - 1, $kept);
+        $this->assertSame(collect($expected)->reject(fn ($a) => $a)->keys()->sort()->values()->all(), $kept, 'SQL agrees with PHP');
     }
 
     public function test_an_anonymised_ticket_takes_no_mida_work_feedback_or_escalation_trigger(): void

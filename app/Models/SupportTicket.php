@@ -128,25 +128,31 @@ class SupportTicket extends Model
     }
 
     /**
-     * LF-100391 Slice 2: anonymised by an RGPD consent withdrawal. The markers are the ones
-     * RgpdConsentWithdrawalService::anonymiseSupportTickets() has written together since the
-     * ticket box shipped (title and description placeholders, exact bytes, on a ticket linked to a
-     * process), so tickets anonymised before the «purged» Mida marker (NULL) are recognised too.
-     * One of them alone is not enough. Such a ticket takes no card work and no recovery.
+     * LF-100391 Slice 2: anonymised by an RGPD consent withdrawal. Either sign is enough on its own:
+     * - the Mida marker anonymiseSupportTickets() writes from Slice 2 on (state «purged»), or
+     * - the title and description placeholders it has always written together, since the ticket
+     *   box shipped (exact bytes), which also covers tickets anonymised before the marker (NULL).
+     * Neither needs the process link: proposal_id has no foreign key and can be cleared later
+     * (review of 364f06da9, HIGH). One placeholder alone is not enough. Such a ticket takes no card
+     * work and no recovery.
      */
     public function isAnonymised(): bool
     {
-        return $this->proposal_id !== null
-            && $this->title === RgpdConsentWithdrawalService::PURGED_PLACEHOLDER
-            && $this->description === RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE;
+        return ($this->mida_automation['state'] ?? null) === 'purged'
+            || ($this->title === RgpdConsentWithdrawalService::PURGED_PLACEHOLDER
+                && $this->description === RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE);
     }
 
-    /** The SQL form of isAnonymised(), negated (BINARY: the column collation ignores case and accents). */
+    /**
+     * The SQL form of isAnonymised(), negated. BINARY: the column collation ignores case and
+     * accents. COALESCE: with no Mida record the JSON test is NULL, and NOT (NULL OR false) would
+     * drop the row; title and description are NOT NULL columns.
+     */
     public function scopeWhereNotAnonymised(Builder $query): Builder
     {
-        return $query->whereNot(fn ($q) => $q->whereNotNull('proposal_id')
-            ->whereRaw('BINARY `title` = ?', [RgpdConsentWithdrawalService::PURGED_PLACEHOLDER])
-            ->whereRaw('BINARY `description` = ?', [RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE]));
+        return $query->whereRaw("NOT (COALESCE(BINARY JSON_UNQUOTE(JSON_EXTRACT(`mida_automation`, '$.state')) = ?, 0)"
+            .' OR (BINARY `title` = ? AND BINARY `description` = ?))',
+            ['purged', RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE]);
     }
 
     /** Pode ver e gerir todos os tickets. */
