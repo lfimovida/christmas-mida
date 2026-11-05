@@ -375,6 +375,96 @@ class SupportTicketRgpdFlowTest extends TestCase
         $this->assertSame(collect($expected)->reject(fn ($a) => $a)->keys()->sort()->values()->all(), $kept, 'SQL agrees with PHP');
     }
 
+    // ── Review of 4416aa260 (MEDIUM): the RGPD pair is reserved for the purge ───────────
+
+    private function store(string $title, string $description): \Illuminate\Testing\TestResponse
+    {
+        return $this->actingAs($this->author)->post(route('tickets.store'),
+            ['category' => 'duvida', 'title' => $title, 'description' => $description]);
+    }
+
+    public static function reservedPairs(): array
+    {
+        return [
+            'exact pair' => ['', ''],
+            'exact pair with surrounding spaces (stored trimmed)' => ['  ', "\n"],
+        ];
+    }
+
+    #[DataProvider('reservedPairs')]
+    public function test_a_new_ticket_with_the_reserved_pair_is_refused_and_nothing_is_created(string $pad, string $padDescription): void
+    {
+        // The Codex reproduction: Mida off, ProjectsTasks on, «duvida», no process.
+        $this->flags(false, true);
+        Notification::fake();
+
+        $this->store($pad.RgpdConsentWithdrawalService::PURGED_PLACEHOLDER.$pad,
+            $padDescription.RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE.$padDescription)
+            ->assertSessionHasErrors(['description' => 'Este título e esta descrição, juntos, são um texto reservado da plataforma (anonimização RGPD). Altere o título ou a descrição.']);
+
+        $this->assertSame(0, SupportTicket::count());
+        $this->assertSame(0, $this->requests);
+        Notification::assertNothingSent();
+    }
+
+    public static function acceptedTexts(): array
+    {
+        $note = RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE;
+        $title = RgpdConsentWithdrawalService::PURGED_PLACEHOLDER;
+
+        return [
+            'title placeholder only' => [$title, 'Não consigo guardar o rascunho.'],
+            'description note only' => ['Aviso no ticket', $note],
+            'title in another case' => ['removido', $note],
+            'note with an en dash' => [$title, str_replace("\u{2014}", "\u{2013}", $note)],
+            'note quoted inside a question' => [$title, 'Vi esta mensagem: «'.$note.'» O que significa?'],
+        ];
+    }
+
+    #[DataProvider('acceptedTexts')]
+    public function test_partial_or_different_texts_are_accepted_and_get_their_card(string $title, string $description): void
+    {
+        $this->flags(false, true);
+
+        $this->store($title, $description)->assertSessionHasNoErrors();
+
+        $ticket = SupportTicket::sole();
+        $this->assertFalse($ticket->isAnonymised());
+        $this->assertSame('LF-'.$ticket->id, $ticket->projectstasks_task_id, 'immediate card at submission');
+        $this->assertSame(1, $this->requests);
+    }
+
+    public function test_no_edit_path_can_write_the_reserved_pair(): void
+    {
+        // The only other ticket write is the managers' status/assignment PATCH: title and
+        // description are not among its fields, so whatever the request carries is ignored.
+        $this->flags(false, true);
+        $this->store('Como guardo um rascunho?', 'Quero guardar e continuar depois.')->assertSessionHasNoErrors();
+        $ticket = SupportTicket::sole();
+
+        $this->actingAs($this->ceo)->patch(route('admin.tickets.update', $ticket->id), ['status' => SupportTicket::STATUS_IN_REVIEW,
+            'title' => RgpdConsentWithdrawalService::PURGED_PLACEHOLDER,
+            'description' => RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE])->assertSessionHasNoErrors();
+
+        $this->assertSame(['Como guardo um rascunho?', 'Quero guardar e continuar depois.'], [$ticket->fresh()->title, $ticket->fresh()->description]);
+        $this->assertFalse($ticket->fresh()->isAnonymised());
+        $routes = collect(app('router')->getRoutes()->getRoutes())->filter(fn ($r) => str_contains($r->uri(), 'tickets')
+            && array_intersect($r->methods(), ['POST', 'PUT', 'PATCH']) !== [])->map(fn ($r) => $r->getName())->sort()->values()->all();
+        $this->assertSame(['admin.tickets.suggest', 'admin.tickets.update', 'tickets.comment', 'tickets.mida-feedback', 'tickets.store'], $routes,
+            'a new ticket write route must refuse the reserved pair too');
+    }
+
+    public function test_the_real_anonymisation_still_writes_the_pair_and_takes_the_ticket_out(): void
+    {
+        $ticket = $this->ticket(SupportTicket::CARD_IMMEDIATE, null);
+        $this->anonymise();
+
+        $this->assertTrue(SupportTicket::isRgpdPlaceholderPair($ticket->fresh()->title, $ticket->fresh()->description));
+        $this->assertTrue($ticket->fresh()->isAnonymised());
+        $this->everyRecoveryAndSync($ticket);
+        $this->assertLeftAlone($ticket);
+    }
+
     public function test_an_anonymised_ticket_takes_no_mida_work_feedback_or_escalation_trigger(): void
     {
         $ticket = $this->ticket(SupportTicket::CARD_ON_ESCALATION, 'answered');

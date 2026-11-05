@@ -139,8 +139,18 @@ class SupportTicket extends Model
     public function isAnonymised(): bool
     {
         return ($this->mida_automation['state'] ?? null) === 'purged'
-            || ($this->title === RgpdConsentWithdrawalService::PURGED_PLACEHOLDER
-                && $this->description === RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE);
+            || self::isRgpdPlaceholderPair((string) $this->title, (string) $this->description);
+    }
+
+    /**
+     * The exact title + description pair the RGPD anonymisation writes. Reserved: store() refuses
+     * it (review of 4416aa260, MEDIUM: a ticket typed that way would be read as anonymised). Only
+     * the purge writes it, through the query builder.
+     */
+    public static function isRgpdPlaceholderPair(string $title, string $description): bool
+    {
+        return $title === RgpdConsentWithdrawalService::PURGED_PLACEHOLDER
+            && $description === RgpdConsentWithdrawalService::PURGED_DESCRIPTION_NOTE;
     }
 
     /**

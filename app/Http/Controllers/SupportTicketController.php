@@ -90,6 +90,11 @@ class SupportTicketController extends Controller
             'attachment.mimes' => 'O anexo tem de ser um PDF ou uma imagem (JPG ou PNG).',
             'attachment.max' => 'O anexo não pode exceder 10 MB.',
         ]);
+        // LF-100391 Slice 2: the exact pair the RGPD anonymisation writes is reserved, as stored
+        // (trimmed); a ticket saved with it would be read as anonymised. Nothing is created.
+        if (SupportTicket::isRgpdPlaceholderPair(trim($validated['title']), trim($validated['description']))) {
+            throw ValidationException::withMessages(['description' => 'Este título e esta descrição, juntos, são um texto reservado da plataforma (anonimização RGPD). Altere o título ou a descrição.']);
+        }
 
         $reference = trim((string) ($validated['process_reference'] ?? '')) ?: null;
         [$proposalId, $realEstateProcessId] = self::resolveProcess($reference);
