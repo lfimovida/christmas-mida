@@ -195,6 +195,100 @@ class TraineeRealDataIsolationTest extends TestCase
         $this->assertSame($consultant->id, $lead->fresh()->assigned_consultant_id);
     }
 
+    // Revisão do #910: o Formando também não LÊ leads reais (substitui, para
+    // ele, a regra de leitura do LF-100251) e nenhuma escrita passa.
+
+    public function test_a_trainee_lists_no_real_lead(): void
+    {
+        $trainee = $this->makeUser('Trainee');
+        $this->poolLead();
+        $this->poolLead(['phone' => '910000002', 'pool_state' => 'none']); // sem dono
+        $this->poolLead(['phone' => '910000003', 'pool_state' => 'distributed', 'assigned_consultant_id' => $trainee->id]);
+
+        $this->actingAs($trainee)
+            ->get(route('leads.index'))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('leads', 0)
+                ->where('origins', fn ($origins) => collect($origins)->sum('count') === 0));
+    }
+
+    public function test_a_trainee_gets_404_on_a_real_lead(): void
+    {
+        $lead = $this->poolLead();
+
+        $this->actingAs($this->makeUser('Trainee'))
+            ->get(route('leads.show', $lead->id))
+            ->assertNotFound();
+    }
+
+    public function test_a_trainee_cannot_create_a_real_lead(): void
+    {
+        $this->actingAs($this->makeUser('Trainee'))
+            ->post(route('leads.store'), [
+                'name' => 'Lead do Formando', 'phone' => '910000009', 'source' => 'centro_lf', 'interest' => 'seguro',
+            ])
+            ->assertForbidden();
+
+        $this->assertFalse(Lead::where('name', 'Lead do Formando')->exists());
+    }
+
+    public function test_a_trainee_cannot_assign_a_real_pool_lead_to_themself(): void
+    {
+        $trainee = $this->makeUser('Trainee');
+        $lead = $this->poolLead();
+
+        $this->actingAs($trainee)
+            ->patch(route('leads.assign', $lead->id), ['assigned_consultant_id' => $trainee->id])
+            ->assertForbidden();
+
+        $this->assertNull($lead->fresh()->assigned_consultant_id);
+    }
+
+    public function test_a_trainee_is_not_an_assign_target_for_real_leads(): void
+    {
+        $trainee = $this->makeUser('Trainee');
+        $lead = $this->poolLead();
+        Role::findOrCreate('CEO', 'web');
+
+        $this->actingAs($this->makeUser('CEO'))
+            ->patch(route('leads.assign', $lead->id), ['assigned_consultant_id' => $trainee->id])
+            ->assertStatus(422);
+
+        $this->assertNull($lead->fresh()->assigned_consultant_id);
+    }
+
+    /** As escritas numa lead que já é do Formando (apanhada antes desta correção). */
+    public static function ownedLeadWrites(): array
+    {
+        return [
+            'editar'     => ['put', 'leads.update', ['name' => 'Outro Nome', 'source' => 'centro_lf', 'interest' => 'financiamento']],
+            'mover'      => ['patch', 'leads.move', ['status' => 'contactado']],
+            'sinalizar'  => ['patch', 'leads.flags', ['priority_flag' => true, 'rating' => 3]],
+            'nota'       => ['post', 'leads.note', ['note' => 'Nota do Formando', 'contacted' => true]],
+            'resgatar'   => ['post', 'leads.rescue', ['note' => 'Devolvida']],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('ownedLeadWrites')]
+    public function test_a_trainee_cannot_write_to_a_real_lead_they_hold(string $method, string $route, array $payload): void
+    {
+        $trainee = $this->makeUser('Trainee');
+        $lead = $this->poolLead([
+            'pool_state'             => 'distributed',
+            'owner_id'               => $trainee->id,
+            'assigned_consultant_id' => $trainee->id,
+        ]);
+        $before = $lead->fresh()->getAttributes();
+        $activities = $lead->activities()->count();
+
+        $status = $this->actingAs($trainee)->{$method}(route($route, $lead->id), $payload)->status();
+
+        $this->assertContains($status, [403, 404], "{$route} devolveu {$status}");
+        $this->assertSame($before, $lead->fresh()->getAttributes());
+        $this->assertSame($activities, $lead->activities()->count());
+    }
+
     public function test_a_trainee_cannot_record_a_contact_attempt_on_a_real_lead(): void
     {
         $lead = $this->poolLead();
