@@ -70,6 +70,15 @@ class MidaErrorReporter
         }
         $event->setTags(PublicTokenScrubber::scrubArray($event->getTags()));
 
+        // Spans das transações (pedidos http.client, SQL, vistas): descrição e URLs.
+        foreach ($event->getSpans() as $span) {
+            if ($span->getDescription() !== null) {
+                $span->setDescription($clean($span->getDescription()));
+            }
+            $span->setData($cleanArray($span->getData()));
+            $span->setTags(PublicTokenScrubber::scrubArray($span->getTags()));
+        }
+
         // Breadcrumbs, extra e contexts também não passam pelo Monolog.
         $crumbs = [];
         foreach ($event->getBreadcrumbs() as $crumb) {
@@ -86,6 +95,18 @@ class MidaErrorReporter
         foreach ($event->getContexts() as $name => $data) {
             $event->setContext((string) $name, $cleanArray($data));
         }
+    }
+
+    /**
+     * LF-100645 — before_send_transaction: as transações (SENTRY_TRACES_SAMPLE_RATE)
+     * não passam pelo before_send e levam o mesmo pedido, Referer e spans. Só
+     * limpa; não reconstrói o evento como a via Mida de boundedEvent.
+     */
+    public static function boundedTransaction(#[\SensitiveParameter] \Sentry\Event $event): \Sentry\Event
+    {
+        self::redactClientData($event);
+
+        return $event;
     }
 
     public static function boundedEvent(#[\SensitiveParameter] \Sentry\Event $event): \Sentry\Event

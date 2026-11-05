@@ -74,6 +74,35 @@ class SentryQueryExceptionRedactionTest extends TestCase
         $this->assertSame('https://lf.example', $sent->getRequest()['headers']['Origin']);
     }
 
+    /** As transações (traces 0.1 no DEV) levam o mesmo pedido, Referer e spans; e têm o seu gancho em config/sentry.php. */
+    public function test_transaction_hook_scrubs_request_and_spans(): void
+    {
+        $config = require dirname(__DIR__, 2).'/config/sentry.php';
+        $this->assertSame([MidaErrorReporter::class, 'boundedTransaction'], $config['before_send_transaction']);
+
+        $t = self::TOKEN;
+        $span = new \Sentry\Tracing\Span();
+        $span->setDescription("GET https://x.example/publico/docs/{$t}?email=a%40b.pt");
+        $span->setData(['http.url' => "/publico/docs/{$t}", 'url' => "/publico/rgpd/{$t}"]);
+        $event = Event::createTransaction();
+        $event->setTransaction("/publico/docs/{$t}");
+        $event->setRequest(['url' => "https://lf.example/publico/docs/{$t}", 'headers' => ['Referer' => ["https://lf.example/publico/escolha/{$t}"]]]);
+        $event->setSpans([$span]);
+
+        $sent = MidaErrorReporter::boundedTransaction($event);
+
+        $this->assertSame(Event::createTransaction()->getType(), $sent->getType());
+        $dump = json_encode([$sent->getRequest(), $sent->getTransaction(), $span->getDescription(), $span->getData()]);
+        $this->assertStringNotContainsString($t, $dump);
+        $this->assertStringNotContainsString('a%40b.pt', $dump);
+    }
+
+    public function test_route_pattern_transaction_names_keep_their_grouping(): void
+    {
+        $this->assertSame('/publico/docs/{token}', \App\Support\PublicTokenScrubber::scrub('/publico/docs/{token}'));
+        $this->assertSame('/publico/docs/{token}/upload', \App\Support\PublicTokenScrubber::scrub('/publico/docs/{token}/upload'));
+    }
+
     public function test_scrubber_rules_for_reset_verify_and_literal_subpaths(): void
     {
         $t = self::TOKEN;

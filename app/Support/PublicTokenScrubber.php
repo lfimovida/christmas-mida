@@ -29,8 +29,8 @@ class PublicTokenScrubber
 
         return (string) preg_replace(
             [
-                // `consulta` é um sub-caminho literal de /simulacoes, não um código.
-                "#(/public(?:o)?/(?:{$prefixes})/)(?!consulta(?:[/?\\#\\s\"']|$))[^/?\\#\\s\"']+#",
+                // `consulta` é um sub-caminho literal de /simulacoes e `{token}` o padrão da rota (nome de transação): não são códigos.
+                "#(/public(?:o)?/(?:{$prefixes})/)(?!consulta(?:[/?\\#\\s\"']|$)|\\{)[^/?\\#\\s\"']+#",
                 "#(/marketing/(?:confirmar|anular-subscricao)/)[^/?\\#\\s\"']+#",
                 "#(/redefinir-password/)[^/?\\#\\s\"']+#",
                 "#(/verificar-email/)[^/?\\#\\s\"']+/[^/?\\#\\s\"']+#",

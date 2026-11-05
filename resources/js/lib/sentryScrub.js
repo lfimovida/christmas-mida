@@ -22,7 +22,7 @@ const TOKEN_PREFIXES = [
 const alternatives = TOKEN_PREFIXES.map((p) => p.replace(/[-]/g, '\\-')).join('|');
 // /publico/<prefixo>/<código>  (e o antigo /public/…, que ainda redireciona)
 // `consulta` é um sub-caminho literal de /simulacoes, não um código.
-const PUBLIC_RE = new RegExp(`(/public(?:o)?/(?:${alternatives})/)(?!consulta(?:[/?#\\s"']|$))[^/?#\\s"']+`, 'g');
+const PUBLIC_RE = new RegExp(`(/public(?:o)?/(?:${alternatives})/)(?!consulta(?:[/?#\\s"']|$)|\\{)[^/?#\\s"']+`, 'g');
 // /marketing/confirmar/<código> e /marketing/anular-subscricao/<código>
 const MARKETING_RE = /(\/marketing\/(?:confirmar|anular-subscricao)\/)[^/?#\s"']+/g;
 // /redefinir-password/<código> e /verificar-email/<id>/<hash>
@@ -41,43 +41,31 @@ export function scrubTokens(value) {
         .replace(QUERY_RE, '$1[Filtered]');
 }
 
-function scrubObject(obj) {
-    if (!obj || typeof obj !== 'object') return obj;
-    for (const key of Object.keys(obj)) {
-        const v = obj[key];
-        if (typeof v === 'string') obj[key] = scrubTokens(v);
-        else if (v && typeof v === 'object') scrubObject(v);
-    }
-    return obj;
+const MAX_DEPTH = 12;
+
+// Devolve uma CÓPIA limpa: não muda o objeto do SDK (pode estar congelado) e
+// aguenta dados cíclicos e fundos (WeakSet + limite de profundidade).
+function scrubValue(value, depth = 0, seen = new WeakSet()) {
+    if (typeof value === 'string') return scrubTokens(value);
+    if (!value || typeof value !== 'object') return value;
+    const proto = Object.getPrototypeOf(value);
+    const plain = Array.isArray(value) || proto === Object.prototype || proto === null;
+    if (!plain) return value;
+    if (seen.has(value)) return '[Circular]';
+    if (depth >= MAX_DEPTH) return '[Truncated]';
+    seen.add(value);
+    const out = Array.isArray(value) ? [] : {};
+    for (const key of Object.keys(value)) out[key] = scrubValue(value[key], depth + 1, seen);
+    seen.delete(value);
+    return out;
 }
 
 export function scrubBreadcrumb(breadcrumb) {
-    if (!breadcrumb) return breadcrumb;
-    if (typeof breadcrumb.message === 'string') breadcrumb.message = scrubTokens(breadcrumb.message);
-    scrubObject(breadcrumb.data);
-    return breadcrumb;
+    return scrubValue(breadcrumb);
 }
 
+// Eventos de erro e de transação: pedido, tags, transação, mensagem, exceções
+// (valor e frames), breadcrumbs e spans — tudo o que tenha um URL.
 export function scrubEvent(event) {
-    if (!event) return event;
-    if (typeof event.transaction === 'string') event.transaction = scrubTokens(event.transaction);
-    if (event.request) scrubObject(event.request);
-    scrubObject(event.tags);
-    scrubObject(event.extra);
-    scrubObject(event.contexts);
-    if (typeof event.message === 'string') event.message = scrubTokens(event.message);
-    for (const ex of event.exception?.values ?? []) {
-        if (typeof ex.value === 'string') ex.value = scrubTokens(ex.value);
-        for (const frame of ex.stacktrace?.frames ?? []) {
-            if (typeof frame.filename === 'string') frame.filename = scrubTokens(frame.filename);
-            if (typeof frame.abs_path === 'string') frame.abs_path = scrubTokens(frame.abs_path);
-        }
-    }
-    const crumbs = Array.isArray(event.breadcrumbs) ? event.breadcrumbs : event.breadcrumbs?.values;
-    for (const crumb of crumbs ?? []) scrubBreadcrumb(crumb);
-    for (const span of event.spans ?? []) {
-        if (typeof span.description === 'string') span.description = scrubTokens(span.description);
-        scrubObject(span.data);
-    }
-    return event;
+    return scrubValue(event);
 }

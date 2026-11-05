@@ -50,8 +50,7 @@ assert.equal(event.breadcrumbs[0].data.to, "/publico/rgpd/:token");
 console.log("ok scrubEvent");
 
 const crumbs = { values: [{ category: "xhr", data: { url: `/publico/docs/${T}` } }] };
-scrubEvent({ breadcrumbs: crumbs });
-assert.equal(crumbs.values[0].data.url, "/publico/docs/:token");
+assert.equal(scrubEvent({ breadcrumbs: crumbs }).breadcrumbs.values[0].data.url, "/publico/docs/:token");
 assert.equal(scrubBreadcrumb({ message: `GET /publico/docs/${T}` }).message, "GET /publico/docs/:token");
 console.log("ok breadcrumbs");
 
@@ -72,3 +71,17 @@ assert.equal(buildSentryOptions({ handledChunkErrors: new WeakSet([chunk]) }).be
 const app = readFileSync(new URL("../../resources/js/app.jsx", import.meta.url), "utf8");
 assert.match(app, /Sentry\.init\(buildSentryOptions\(/);
 console.log("ok opcoes do Sentry ligadas");
+
+// Cópia, não mutação: objeto congelado e dados cíclicos não rebentam.
+const frozen = Object.freeze({ request: Object.freeze({ url: `/publico/docs/${T}` }) });
+const cleanFrozen = scrubEvent(frozen);
+assert.equal(cleanFrozen.request.url, "/publico/docs/:token");
+assert.ok(frozen.request.url.includes(T), "o original não é mutado");
+const cyc = { request: { url: `/publico/docs/${T}` }, extra: {} };
+cyc.extra.self = cyc;
+const cleanCyc = scrubEvent(cyc);
+assert.equal(cleanCyc.request.url, "/publico/docs/:token");
+assert.equal(cleanCyc.extra.self, "[Circular]");
+// Nome de transação que é padrão de rota fica como está (o agrupamento não muda).
+assert.equal(scrubTokens("/publico/docs/{token}"), "/publico/docs/{token}");
+console.log("ok copia, ciclos e padroes de rota");
