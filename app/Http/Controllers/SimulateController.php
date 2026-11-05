@@ -60,6 +60,37 @@ class SimulateController extends Controller
      * describe the product asked for rather than the person asking: they carry
      * the diagnostic value without carrying the data subject.
      */
+    /** LF-100649 — minutos que o token da Real Vida fica em cache. */
+    private const RV_TOKEN_TTL_MINUTES = 10;
+
+    /**
+     * LF-100649 — campos que cada simulador público envia e que a simulação
+     * guarda (form_data). O resto do corpo do pedido, anónimo e sem limite de
+     * tamanho, não é persistido.
+     */
+    private const PUBLIC_FORM_DATA_COMMON = [
+        'policyHolderNIF', 'policyHolderNIFIsForeign', 'email', 'phone',
+        'marketing_consent', 'consultor',
+    ];
+
+    private const PUBLIC_FORM_DATA_FIELDS = [
+        'vp' => [
+            'numberOfInsurances', 'name1', 'birthDay1Insurance', 'birthDay2Insurance',
+            'name2', 'capital', 'deadLine', 'parcel', 'date', 'paymentType',
+            'risks', 'risk18value', 'risk52Value',
+        ],
+        'vh' => [
+            'numPessoas', 'capitalEmDivida', 'prazo', 'projeccao', 'dataInicio',
+            'spread', 'euribor', 'capitalAtualizado', 'parcel', 'nome1',
+            'dataNascimento1', 'nome2', 'dataNascimento2', 'risks',
+        ],
+        'health' => ['policyHolderAge', 'amount', 'houseHolders'],
+        'personal-accidents' => [
+            'birthday', 'payment', 'version', 'professionCode', 'professionRisk',
+            'quoteQuestions',
+        ],
+    ];
+
     private const LOGGABLE_SIMULATION_FIELDS = [
         'amount',
         'capital',
@@ -797,6 +828,15 @@ class SimulateController extends Controller
      */
     private function getRVToken($apiType = 'vp')
     {
+        // LF-100649 — um token por conjunto de credenciais, reutilizado em vez
+        // de um login novo na Real Vida a cada pedido (as rotas de consulta
+        // são anónimas). A seguradora não anuncia a validade; TTL curto.
+        $cacheKey = 'rv_token_' . ($apiType === 'vh' ? 'vh' : 'vp');
+        $cachedToken = Cache::get($cacheKey);
+        if (is_string($cachedToken) && $cachedToken !== '') {
+            return $cachedToken;
+        }
+
         $url = 'https://sims.realvidaseguros.pt/authentication/authenticate';
 
         // Use different credentials based on API type. The values come from
@@ -829,6 +869,8 @@ class SimulateController extends Controller
                 }
 
                 RvsOutageAlerter::success('Authentication');
+
+                Cache::put($cacheKey, $token, now()->addMinutes(self::RV_TOKEN_TTL_MINUTES));
 
                 return $token;
             }
@@ -1927,6 +1969,13 @@ class SimulateController extends Controller
         try {
             if ($email !== null && $email !== '') {
                 $email = Str::lower($email);
+            }
+            // LF-100649 — nas públicas só se guardam os campos conhecidos.
+            if ($isPublic && is_array($formData)) {
+                $formData = array_intersect_key($formData, array_flip(array_merge(
+                    self::PUBLIC_FORM_DATA_COMMON,
+                    self::PUBLIC_FORM_DATA_FIELDS[$simulationType] ?? [],
+                )));
             }
             // Extract summary data from API response
             $premiumTotal = null;
