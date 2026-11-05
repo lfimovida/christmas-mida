@@ -545,17 +545,18 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => null,
                 ],
             ],
-            // LF-252 — aviso aos bancos quando o cliente retira o RGPD. DESLIGADO
-            // por omissão: o texto vai a terceiros e a L&F liga-o quando o
-            // aprovar. A mesma entrada vive na migração 2026_11_01_100000.
+            // LF-252 — aviso aos bancos quando o cliente retira o RGPD. LF-1598
+            // (André, 04/11): LIGADO por omissão nas instalações novas; nas
+            // existentes liga-o a migração 2026_11_05_110000, só se a linha
+            // ainda estiver como foi semeada. A L&F revê o texto.
             [
                 'key' => 'rgpd_withdrawal_bank_notice',
                 'name' => 'RGPD — Aviso aos Bancos de Retirada de Consentimento',
-                'description' => 'Quando um cliente retira o consentimento RGPD e os dados são apagados, avisa os bancos que receberam o dossier desse processo (RGPD art. 17.º, n.º 2, e art. 19.º) para pararem o tratamento e apagarem os dados, salvo obrigação legal. Os destinatários são os bancos a quem o processo foi enviado; aqui liga-se o envio e escolhe-se quem recebe cópia interna. Desligado por omissão.',
+                'description' => 'Quando um cliente retira o consentimento RGPD e os dados são apagados, avisa os bancos que receberam o dossier desse processo (RGPD art. 17.º, n.º 2, e art. 19.º) para pararem o tratamento e apagarem os dados, salvo obrigação legal. Os destinatários são os bancos a quem o processo foi enviado; aqui desliga-se o envio, se for preciso, e escolhe-se quem recebe cópia interna. Ligado por omissão.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
-                    'is_enabled' => false,
+                    'is_enabled' => true,
                     'recipient_type' => 'emails',
                     'recipient_roles' => null,
                     'recipient_emails' => [],

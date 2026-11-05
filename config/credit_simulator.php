@@ -227,10 +227,15 @@ return [
     // nenhum lead, e o simulador INTERNO continua a funcionar — a equipa não
     // perde a ferramenta por a página pública estar em pausa.
     //
-    // Opção A (decisão do André, 01/09) — entregue DESLIGADO de origem: ligar
-    // o simulador público é um ato deliberado no backoffice, depois de a L&F
-    // confirmar os valores (tabela de IMT, TAEG de exemplo, custo total) na
-    // página Administração → Simulador de Crédito — a mesma filosofia da seed
-    // do `taeg_enabled`.
-    'simulador_publico_ativo' => false,
+    // LF-1598 (André, 04/11) — LIGADO a partir desta versão. Entre 01/09 e esta
+    // versão saiu desligado (Opção A) à espera de a L&F confirmar IMT, TAEG e
+    // custo total; a L&F valida esses valores já com a página no ar.
+    //
+    // Este valor é só o de fábrica. Em runtime vale a linha `simulador_publico_ativo`
+    // de `credit_simulator_settings` (CreditSimulatorSettings::apply() puxa-a
+    // para a config em cada pedido), que é o que o interruptor em
+    // Administração → Simulador de Crédito grava — a L&F pode desligá-lo outra
+    // vez aí. Nas bases onde a linha já existia desligada, a migração
+    // 2026_11_05_100000 liga-a, mas só se ninguém a tiver gravado.
+    'simulador_publico_ativo' => true,
 ];
