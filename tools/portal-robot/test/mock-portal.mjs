@@ -251,9 +251,10 @@ export async function startMockPortal(initial = {}) {
                     html(
                         'Identificação do Sujeito Passivo',
                         `<p>NIF: 999999990 Nome: CONTRIBUINTE TESTE</p>
-                         <form name="doc" action="consultaCertidao.action" method="post" target="_blank">
-                           <input type="hidden" name="nif" value="${state.nif}"><input type="hidden" name="tipoCertidao" value="${t}"><input type="hidden" name="certidaoId" value="">
-                           <input type="submit" id="obterBtn" name="obterBtn" value="Obter"${hide}></form>`,
+                         <form name="doc" id="doc" action="consultaCertidao.action" method="post" target="_blank">
+                           <input type="hidden" name="nif" value="${state.nif}"><input type="hidden" name="tipoCertidao" value="${t}"><input type="hidden" name="certidaoId" value=""></form>
+                         <!-- the real page (05/11/2026): «Obter» belongs to form «doc» but sits outside it in the DOM -->
+                         <input type="submit" form="doc" id="obterBtn" name="obterBtn" value="Obter"${hide}>`,
                     ),
                 );
             }
