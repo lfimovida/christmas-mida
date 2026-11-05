@@ -163,6 +163,19 @@ class QaAccountsSeeder extends Seeder
     /** Quem, além dos consultores, também leva processos de crédito. */
     private const CREDIT_PRODUCERS = ['consultant', 'consultor1', 'teamdirector'];
 
+    /**
+     * LF-100611 — the four documents of the QA-CD process: [n, review_status,
+     * has a file]. Shared by ensureDocuments() and resetDocsScenario().
+     */
+    private const DOCUMENT_SPECS = [
+        [1, 'pending', true],
+        [2, 'pending', true],
+        [3, 'approved', true],
+        [4, 'pending', false],
+    ];
+
+    private const DOCUMENT_CONTENTS = 'Ficheiro sintético criado por QaAccountsSeeder (LF-100611).';
+
     /** Resolvidos por slug/nome em {@see self::seedProduction()}, nunca por id à mão. */
     private int $insuranceTypeId;
     private int $paymentSplittingId;
@@ -183,7 +196,7 @@ class QaAccountsSeeder extends Seeder
         Notification::fake();
 
         $users = $this->seedUsers();
-        $counts = $this->seedProduction($users) + $this->seedValidationFixtures($users);
+        $counts = $this->seedProduction($users) + $this->seedValidationFixtures($users) + $this->detailCounts;
 
         $this->command?->info('Contas de QA: ' . count($users) . ' (password: ' . self::PASSWORD . ')');
         foreach ($counts as $label => $n) {
@@ -469,7 +482,9 @@ class QaAccountsSeeder extends Seeder
             }
         }
 
-        return $counts + $this->detailCounts;
+        // detailCounts is added in run(), after seedValidationFixtures(): the
+        // QA-CR/QA-CD processes create holders and consents too (LF-100611).
+        return $counts;
     }
 
     /**
@@ -479,6 +494,15 @@ class QaAccountsSeeder extends Seeder
      * mês) e, nos processos, a datas de há dois meses: nenhum cartão de
      * dashboard muda. Nada aqui envia email, WhatsApp nem aviso ao banco —
      * ver os cuidados em cada passo.
+     *
+     * Dates: the two processes AND the lead carry the date of two months ago,
+     * so no "this month" card counts them. Only the Academy rows (trainee,
+     * class, enrolment) are dated today — the Academy dashboard showing one
+     * more class and trainee was accepted on the card.
+     *
+     * The documents process is reset on every run (resetDocsScenario): a
+     * validator who approves or returns its documents on dev uses the
+     * scenario up, and the next run puts it back.
      *
      * @param array<string, User> $users
      * @return array<string, int>
@@ -508,7 +532,13 @@ class QaAccountsSeeder extends Seeder
             'created_at' => $old,
         ], 'CR');
         $counts['processos recusado rgpd'] = $createdRefused;
-        $counts['leads recusado rgpd'] = $this->ensureRefusedLead($owner, $refused);
+        // Anchored on the process's own created_at, not on $old: $old moves
+        // every month, and the lead must not be rewritten on each run.
+        $counts['leads recusado rgpd'] = $this->ensureRefusedLead(
+            $owner,
+            $refused,
+            CarbonImmutable::parse($refused->created_at)
+        );
 
         // Processo em validação documental, com documentos de todos os feitios.
         [$docs, $createdDocs] = $this->creditProposal($owner, 1, $fundingSectorId, [
@@ -520,7 +550,10 @@ class QaAccountsSeeder extends Seeder
             'docs_submitted_at' => $old->addDays(1),
         ], 'CD');
         $counts['processos documentos'] = $createdDocs;
-        $counts['documentos'] = $this->ensureDocuments($docs, $old->addDays(1));
+        // Same anchor as the lead: the process's own date, stable across runs.
+        $submittedAt = CarbonImmutable::parse($docs->created_at)->addDays(1);
+        $counts['documentos'] = $this->ensureDocuments($docs, $submittedAt);
+        $counts['documentos repostos'] = $this->resetDocsScenario($docs, $submittedAt);
 
         return $counts;
     }
@@ -595,7 +628,7 @@ class QaAccountsSeeder extends Seeder
     }
 
     /** @return int 1 se criou a lead, 0 se já lá estava */
-    private function ensureRefusedLead(User $owner, Proposal $process): int
+    private function ensureRefusedLead(User $owner, Proposal $process, CarbonImmutable $at): int
     {
         // Chave: o email. Sem telefone de propósito — o hook de criação da
         // lead liga-a a uma pessoa (LeadPerson) por email OU telefone, e um
@@ -603,11 +636,28 @@ class QaAccountsSeeder extends Seeder
         // escrever-lhe contactos.
         $email = 'qa+lead-recusado-rgpd' . self::EMAIL_DOMAIN;
 
-        if (Lead::where('email', $email)->exists()) {
+        $existing = Lead::where('email', $email)->first();
+        if ($existing) {
+            // A lead created before this fix was dated the day the seeder ran
+            // and counted in the Leads report's "Este mês". Move it back once;
+            // a lead already outside the current month is left untouched.
+            if ($existing->created_at && $existing->created_at->gte(now()->startOfMonth())) {
+                DB::table('leads')->where('id', $existing->id)->update([
+                    'created_at' => $at,
+                    'updated_at' => $at,
+                ]);
+            }
+
             return 0;
         }
 
-        Lead::create([
+        $lead = new Lead();
+        // forceFill: created_at is not in Lead::$fillable. The lead takes the
+        // process's date (two months ago) so no "this month" counter sees it.
+        $lead->forceFill([
+            'created_at' => $at,
+            'updated_at' => $at,
+        ])->fill([
             'source' => 'pessoal',
             'name' => self::NAME_PREFIX . 'Lead Recusado RGPD',
             'email' => $email,
@@ -620,6 +670,7 @@ class QaAccountsSeeder extends Seeder
             'proposal_id' => $process->id,
             'notes' => 'Lead sintética criada por QaAccountsSeeder (LF-100611).',
         ]);
+        $lead->save();
 
         return 1;
     }
@@ -663,34 +714,23 @@ class QaAccountsSeeder extends Seeder
             ? AccountHolder::where('funding_proposal_id', $details->id)->where('first_holder', true)->value('id')
             : null;
 
-        $specs = [
-            [1, 'pending', true],
-            [2, 'pending', true],
-            [3, 'approved', true],
-            [4, 'pending', false],
-        ];
-
         $created = 0;
-        foreach ($specs as [$n, $review, $hasFile]) {
-            $name = self::NAME_PREFIX . 'Documento ' . $n . ($hasFile ? '' : ' (sem ficheiro)');
+        foreach (self::DOCUMENT_SPECS as [$n, $review, $hasFile]) {
+            $name = $this->documentName($n, $hasFile);
 
             if (Document::where('proposal_id', $process->id)->where('name', $name)->exists()) {
                 continue;
             }
 
-            $path = 'qa/' . $process->number . '/documento-' . $n . '.txt';
-            $contents = 'Ficheiro sintético criado por QaAccountsSeeder (LF-100611).';
+            $path = $this->documentPath($process, $n);
             if ($hasFile) {
-                $disk = Storage::disk(\App\Services\DocumentStorageService::DISK);
-                if (! $disk->exists($path) && ! $disk->put($path, $contents)) {
-                    throw new RuntimeException("QaAccountsSeeder: não foi possível escrever {$path} no disco privado.");
-                }
+                $this->ensureDocumentFile($path);
             }
 
             Document::create([
                 'name' => $name,
                 'path' => $path,
-                'size' => $hasFile ? strlen($contents) : 0,
+                'size' => $hasFile ? strlen(self::DOCUMENT_CONTENTS) : 0,
                 'url' => null,
                 'proposal_id' => $process->id,
                 'account_holder_id' => $holderId,
@@ -708,6 +748,127 @@ class QaAccountsSeeder extends Seeder
         }
 
         return $created;
+    }
+
+    /**
+     * Puts the documents scenario back after a validator used it on dev.
+     *
+     * Approving the selection, finalising the validation or returning the
+     * documents to the client (FundingDocumentRequestService::applyApproval /
+     * reject) moves the QA-CD process forward and stamps its documents; an
+     * insert-only seeder would then leave the "Aprovar Seleção" mixed
+     * selection gone until the next dump refresh. This restores:
+     *  - the process: stage «Documentos em validação», docs_submitted_at, and
+     *    every other docs-cycle column empty — including
+     *    docs_request_sent_at, which «Devolver ao cliente» sets and which
+     *    would let docs:check-expired cancel the process after 30 days;
+     *  - each of the four [QA] documents: its review fields, and the file of
+     *    documents 1–3 if it went missing from the disk.
+     *
+     * Only the QA-CD process and its own [QA] documents are touched; extra
+     * files a validator uploaded stay. Nothing is written when the scenario
+     * is intact, so a second run leaves every row as it was.
+     *
+     * @return int how many rows (process + documents) were put back
+     */
+    private function resetDocsScenario(Proposal $process, CarbonImmutable $submittedAt): int
+    {
+        if (! str_starts_with((string) $process->number, self::NUMBER_PREFIX)) {
+            return 0; // never touch a process this seeder did not create
+        }
+
+        $restored = 0;
+
+        $initial = [
+            'stage' => 'Documentos em validação',
+            'docs_submitted_at' => $submittedAt,
+            'docs_approved_at' => null,
+            'docs_request_sent_at' => null,
+            'docs_request_token' => null,
+            'docs_last_rejection_at' => null,
+            'docs_last_rejection_note' => null,
+            'docs_last_rejection_by_user_id' => null,
+            'docs_stage_before_invalidation' => null,
+        ];
+        $process->refresh();
+        if ($this->differs($process, $initial)) {
+            // Saved through the model so the saving hook recomputes
+            // pending_side from the stage, as a real transition would.
+            $process->forceFill($initial)->save();
+            $restored++;
+        }
+
+        foreach (self::DOCUMENT_SPECS as [$n, $review, $hasFile]) {
+            $document = Document::where('proposal_id', $process->id)
+                ->where('name', $this->documentName($n, $hasFile))
+                ->first();
+            if (! $document) {
+                continue; // ensureDocuments() creates it (or there are no slots)
+            }
+
+            if ($hasFile) {
+                $this->ensureDocumentFile($document->path);
+            }
+
+            $initialReview = [
+                'review_status' => $review,
+                'reviewed_at' => $review === 'approved' ? $submittedAt : null,
+                'reviewed_by' => null,
+                'review_note' => null,
+            ];
+            if ($this->differs($document, $initialReview)) {
+                $document->forceFill($initialReview)->save();
+                $restored++;
+            }
+        }
+
+        return $restored;
+    }
+
+    /**
+     * True when any of $expected differs from the model's stored value.
+     * Dates are compared to the second, as the database stores them.
+     *
+     * @param array<string, mixed> $expected
+     */
+    private function differs(\Illuminate\Database\Eloquent\Model $model, array $expected): bool
+    {
+        foreach ($expected as $column => $value) {
+            $current = $model->getAttribute($column);
+
+            if ($value instanceof \DateTimeInterface || $current instanceof \DateTimeInterface) {
+                $a = $value ? CarbonImmutable::parse($value)->format('Y-m-d H:i:s') : null;
+                $b = $current ? CarbonImmutable::parse($current)->format('Y-m-d H:i:s') : null;
+                if ($a !== $b) {
+                    return true;
+                }
+                continue;
+            }
+
+            if ($current != $value) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function documentName(int $n, bool $hasFile): string
+    {
+        return self::NAME_PREFIX . 'Documento ' . $n . ($hasFile ? '' : ' (sem ficheiro)');
+    }
+
+    private function documentPath(Proposal $process, int $n): string
+    {
+        return 'qa/' . $process->number . '/documento-' . $n . '.txt';
+    }
+
+    private function ensureDocumentFile(string $path): void
+    {
+        $disk = Storage::disk(\App\Services\DocumentStorageService::DISK);
+        if (! $disk->exists($path) && ! $disk->put($path, self::DOCUMENT_CONTENTS)) {
+            throw new RuntimeException("QaAccountsSeeder: não foi possível escrever {$path} no disco privado.");
+        }
     }
 
     /**

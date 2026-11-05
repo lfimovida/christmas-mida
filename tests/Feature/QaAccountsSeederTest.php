@@ -274,6 +274,104 @@ class QaAccountsSeederTest extends TestCase
         $this->assertSame(0, Document::where('proposal_id', $process->id)->where('review_status', 'pending')->count());
     }
 
+    /**
+     * LF-100611 review (A1): a validator who approves or returns the QA
+     * documents on dev uses the scenario up; the next run must put it back,
+     * and a run over an intact scenario must not write anything.
+     */
+    public function test_repoe_o_cenario_de_documentos_depois_de_usado(): void
+    {
+        (new QaAccountsSeeder())->run();
+
+        Role::findOrCreate('CEO', 'web');
+        $ceo = User::factory()->create(['email' => 'ceo.qa-reset@invalid.example']);
+        $ceo->assignRole('CEO');
+
+        $process = Proposal::where('number', 'like', 'QA-CD-%')->firstOrFail();
+        $docs = Document::where('proposal_id', $process->id)->get();
+        $approvedBefore = $docs->firstWhere('review_status', 'approved');
+
+        // Use the scenario the way a validator would: approve the selection…
+        $this->actingAs($ceo)
+            ->post(route('process.docs.approve-selected', ['proposalId' => $process->id]), ['document_ids' => $docs->pluck('id')->all()])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(0, Document::where('proposal_id', $process->id)->where('review_status', 'pending')->count());
+
+        // …and return the documents to the client (the columns reject() writes).
+        $process->forceFill([
+            'stage' => 'Documentos requisitados',
+            'docs_submitted_at' => null,
+            'docs_request_sent_at' => now(),
+            'docs_last_rejection_at' => now(),
+            'docs_last_rejection_note' => 'Teste de devolução',
+            'docs_last_rejection_by_user_id' => $ceo->id,
+        ])->save();
+        Storage::disk(\App\Services\DocumentStorageService::DISK)->delete($docs->first()->path);
+
+        (new QaAccountsSeeder())->run();
+
+        $process->refresh();
+        $this->assertSame('Documentos em validação', $process->stage);
+        $this->assertNotNull($process->docs_submitted_at);
+        $this->assertNull($process->docs_request_sent_at, 'docs:check-expired cancelaria o processo QA');
+        $this->assertNull($process->docs_last_rejection_at);
+        $this->assertNull($process->docs_approved_at);
+
+        $after = Document::where('proposal_id', $process->id)->get();
+        $this->assertCount(4, $after);
+        $this->assertSame(3, $after->where('review_status', 'pending')->count());
+        $this->assertSame(1, $after->where('review_status', 'approved')->count());
+        $this->assertSame($approvedBefore->id, $after->firstWhere('review_status', 'approved')->id);
+        $this->assertSame(0, $after->whereNotNull('reviewed_by')->count());
+        $this->assertTrue(Storage::disk(\App\Services\DocumentStorageService::DISK)->exists($docs->first()->path), 'o ficheiro apagado volta a ser escrito');
+
+        // Intact scenario: a later run writes nothing.
+        $stamps = fn () => [
+            Proposal::whereKey($process->id)->value('updated_at'),
+            Document::where('proposal_id', $process->id)->orderBy('id')->pluck('updated_at')->all(),
+        ];
+        $before = $stamps();
+        $this->travel(2)->days();
+        (new QaAccountsSeeder())->run();
+        $this->assertEquals($before, $stamps());
+    }
+
+    /**
+     * LF-100611 review (A3): the QA lead must not count in the Leads report's
+     * «Este mês» — it takes the process's date, two months back. A lead left
+     * by the first version (dated the day the seeder ran) is moved back.
+     */
+    public function test_a_lead_fica_fora_do_mes_corrente(): void
+    {
+        (new QaAccountsSeeder())->run();
+
+        $lead = Lead::where('email', 'qa+lead-recusado-rgpd@invalid.example')->firstOrFail();
+        $this->assertTrue($lead->created_at->lt(now()->startOfMonth()), 'a lead QA contaria em «Este mês»');
+        $this->assertSame(
+            Proposal::findOrFail($lead->proposal_id)->created_at->toDateTimeString(),
+            $lead->created_at->toDateTimeString()
+        );
+
+        // The row the first version left on dev, dated today.
+        \Illuminate\Support\Facades\DB::table('leads')->where('id', $lead->id)->update(['created_at' => now(), 'updated_at' => now()]);
+        (new QaAccountsSeeder())->run();
+        $this->assertTrue($lead->fresh()->created_at->lt(now()->startOfMonth()));
+    }
+
+    /**
+     * LF-100611 review (A2): the summary printed by the seeder counts the
+     * funding records, holders and consents of the QA-CR/QA-CD processes too.
+     */
+    public function test_a_saida_conta_as_fichas_dos_processos_de_validacao(): void
+    {
+        $this->artisan('db:seed', ['--class' => QaAccountsSeeder::class, '--force' => true])
+            // 12 from the monthly production + QA-CR + QA-CD (empty database).
+            ->expectsOutputToContain(sprintf('  %-22s %d', 'fichas', 14))
+            ->assertSuccessful();
+
+        $this->assertSame(14, FundingProposal::count());
+    }
+
     public function test_nao_envia_nada_ao_semear_os_dados_de_validacao(): void
     {
         // MailFake::raw() não regista nada, por isso um Mail::raw solto ficava

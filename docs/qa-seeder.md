@@ -50,8 +50,10 @@ vendem — as dashboards deles lêem a rede inteira ou a empresa inteira):
   escritura registada, 1 escriturado **sem** (o cartão «Por registar» é
   precisamente a ausência da linha em `fundings`), 1 em curso.
 
-Dados de validação (LF-100611), todos do `Consultor 2` e com datas de há dois
-meses (não mexem nos cartões do mês):
+Dados de validação (LF-100611), todos do `Consultor 2`. Os processos e a lead
+têm datas de há dois meses (não mexem nos cartões do mês); as linhas da
+Academia (formando, turma, inscrição) têm a data do dia em que o seeder corre,
+por isso a dashboard da Academia conta mais 1 turma e 1 formando (aceite):
 
 - turma `[QA] Turma de Formação` com o formando `qa+formando` inscrito (abre «A
   Minha Formação»; o currículo vem dos módulos activos do dump);
@@ -59,7 +61,10 @@ meses (não mexem nos cartões do mês):
   a ele (`leads.proposal_id`);
 - processo `QA-CD-…` em «Documentos em validação» com 4 documentos: 2 por
   validar, 1 aprovado e 1 por validar **sem ficheiro** (a linha tem `path`, o
-  disco não) — serve «Aprovar Seleção» com seleção mista.
+  disco não) — serve «Aprovar Seleção» com seleção mista. **Cada corrida repõe
+  este cenário**: se alguém aprovou, rejeitou ou devolveu os documentos, o
+  processo volta a «Documentos em validação» e os 4 documentos ao estado
+  inicial (só estas linhas `[QA]`; outros ficheiros carregados ficam).
 
 As datas são todas relativas a `now()`. Um seeder com datas fixas é exactamente o
 que tornou o `TestDataSeeder2025` inútil: está preso a 2025-11-28 e os cartões
