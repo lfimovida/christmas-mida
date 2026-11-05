@@ -366,9 +366,12 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
     const [open, setOpen] = useState(null);
     const [starting, setStarting] = useState(null);
     const [error, setError] = useState(null);
+    // Result cards the client closed (until the page reloads; nothing is stored in the browser).
+    const [closed, setClosed] = useState([]);
     if (!portalRobot) return null;
     const offers = portalRobot.offers || [];
-    const sessions = portalRobot.sessions || [];
+    const resultKey = (s) => `${s.holder_id}:${s.portal}:${s.status}:${(s.documents || []).map((d) => `${d.doc}=${d.state}`).join(",")}`;
+    const sessions = (portalRobot.sessions || []).filter((s) => s.active || !closed.includes(resultKey(s)));
 
     const start = async (offer, docs) => {
         const key = `${offer.holder_id}:${offer.portal}`;
@@ -403,7 +406,18 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
             {sessions.length > 0 && (
                 <div className="mt-4 space-y-3">
                     {sessions.map((s, i) => (
-                        <div key={`${s.holder_id}:${s.portal}:${i}`} className="border border-neutral-100 rounded-lg p-3 bg-neutral-50">
+                        <div key={`${s.holder_id}:${s.portal}:${i}`} className="relative border border-neutral-100 rounded-lg p-3 pr-10 bg-neutral-50">
+                            {!s.active && (
+                                <button
+                                    type="button"
+                                    onClick={() => setClosed((c) => [...c, resultKey(s)])}
+                                    aria-label={`Fechar o aviso de ${s.portal_label}`}
+                                    title="Fechar"
+                                    className="absolute top-1 right-1 inline-flex h-8 w-8 items-center justify-center rounded-full text-lg leading-none text-neutral-500 hover:bg-neutral-200 hover:text-black focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                                >
+                                    <span aria-hidden="true">×</span>
+                                </button>
+                            )}
                             <p className="text-sm font-semibold text-black">{s.portal_label}{s.active ? " — sessão aberta" : ""}</p>
                             {!s.active && s.reason_label && <p className="text-xs text-neutral-700">{s.reason_label}</p>}
                             {s.active && ["waiting", "streaming"].includes(s.status) && (

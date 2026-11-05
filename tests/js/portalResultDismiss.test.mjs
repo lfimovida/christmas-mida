@@ -1,0 +1,57 @@
+// LF-1560 — on the client documents page, the robot's result cards
+// («⚠️ … não foi obtido — carrega-o à mão abaixo») can be closed, one by one,
+// until the page is reloaded. A session still open has no close button, and
+// nothing is kept in the browser (the component stays storage-free).
+//
+//   node --test tests/js/portalResultDismiss.test.mjs
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import React from 'react';
+import { render, act } from './reactHarness.mjs';
+import { loadModule } from './renderPage.mjs';
+
+globalThis.route = () => '/r';
+globalThis.window = globalThis.window || globalThis;
+
+const { default: PortalAutoFetch } = await loadModule('Components/PortalRobot/PortalAutoFetch.jsx', { stubModal: true });
+
+const text = (n) => (n.text !== undefined ? String(n.text) : (n.children ?? []).map(text).join(''));
+const all = (n, pred, acc = []) => {
+    for (const c of n.children ?? []) {
+        if (pred(c)) acc.push(c);
+        all(c, pred, acc);
+    }
+    return acc;
+};
+const closeButtons = (tree) => all(tree, (n) => n.type === 'button' && String(n.props?.['aria-label'] ?? '').startsWith('Fechar'));
+
+const session = (portal, label, active = false) => ({
+    holder_id: 1,
+    portal,
+    portal_label: label,
+    status: active ? 'streaming' : 'done',
+    active,
+    reason_label: null,
+    documents: [{ doc: `${portal}_doc`, label: `Documento ${portal.toUpperCase()}`, state: active ? 'pending' : 'failed', note: active ? null : 'não foi possível confirmar que a conta do portal é do titular' }],
+});
+const props = (sessions) => ({ token: 't', portalRobot: { offers: [], sessions, consent: { version: 'v', text: 'x' } } });
+
+test('each finished result card can be closed; closing hides only that card', async () => {
+    const tree = render(React.createElement(PortalAutoFetch, props([session('ss', 'Segurança Social Direta'), session('at', 'Portal das Finanças')])));
+    const closes = closeButtons(tree);
+    assert.equal(closes.length, 2, 'one close button per finished card');
+    assert.match(String(closes[0].props['aria-label']), /Segurança Social Direta/);
+
+    await act(async () => { closes[0].props.onClick(); });
+
+    const page = text(tree);
+    assert.doesNotMatch(page, /Documento SS/, 'the closed card is gone');
+    assert.match(page, /Documento AT/, 'the other card stays');
+    assert.equal(closeButtons(tree).length, 1);
+});
+
+test('a session still open has no close button', () => {
+    const tree = render(React.createElement(PortalAutoFetch, props([session('at', 'Portal das Finanças', true)])));
+    assert.equal(closeButtons(tree).length, 0);
+    assert.match(text(tree), /sessão aberta/);
+});
