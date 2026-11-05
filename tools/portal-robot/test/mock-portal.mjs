@@ -34,6 +34,10 @@ export function makePdf(label, pages = 1) {
 export function defaultScenario() {
     return {
         nif: '999999990', // the logged-in taxpayer
+        // How the AT certificate form shows the NIF. 'text' is the real portal
+        // (05/11/2026: «<strong>Nº Contribuinte: </strong> NIF <br>», no field);
+        // 'input' is the hidden field the first map assumed.
+        atNifMarkup: 'text',
         atLoggedIn: true,
         ssLoggedIn: true,
         // AT
@@ -213,7 +217,8 @@ export async function startMockPortal(initial = {}) {
                     200,
                     html(
                         'Portal das Finanças - Efectuar Pedido',
-                        `<form name="main" action="emissaoCertidaoCheck.action" method="get"><input type="hidden" name="nif" value="${state.nif}">
+                        `<div class="blueBoxIn"><br><strong>Nº Contribuinte: </strong> ${state.atNifMarkup === 'text' ? state.nif : ''} <br></div>
+                         <form name="main" action="emissaoCertidaoCheck.action" method="get">${state.atNifMarkup === 'input' ? `<input type="hidden" name="nif" value="${state.nif}">` : ''}
                          <select id="tipoCertidao" name="tipoCertidao" onchange="display(this)"><option value="">--</option>${opts}</select>
                          <input id="ano" name="ano" style="display:none"><button id="confirmarBtn" type="submit">Confirmar</button></form>`,
                         'function display(){}',

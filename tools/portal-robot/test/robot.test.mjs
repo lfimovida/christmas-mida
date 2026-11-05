@@ -236,6 +236,16 @@ describe('portal robot against the mock portal', { skip: findChrome() ? false : 
             assert.equal(manifest.identity[portal], identityHash(manifest.identity.salt, '999999990'));
         });
     }
+    // LF-1560, first live run (05/11/2026): the real AT form shows the NIF only as text after «Nº Contribuinte:»
+    test('AT: the NIF in the old hidden form field is still read', async () => {
+        const { manifest } = await run({ atNifMarkup: 'input' }, 'at_domicilio', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+        assert.equal(manifest.results[0].status, 'ok');
+    });
+    test('AT certificate form without a NIF: identity_unknown, nothing issued (fail closed)', async () => {
+        const { manifest, mock } = await run({ atNifMarkup: 'none' }, 'at_domicilio', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+        assert.equal(manifest.results[0].status, 'identity_unknown');
+        assert.deepEqual(mock.issued, { N: 0, O: 0, '20': 0, ss: 0 });
+    });
     test('SS home without a readable NIF: identity_unknown, nothing fetched (fail closed)', async () => {
         const { manifest } = await run({ nif: '' }, 'ss_nao_divida', { identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
         assert.equal(manifest.results[0].status, 'identity_unknown');

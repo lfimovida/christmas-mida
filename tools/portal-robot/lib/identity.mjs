@@ -33,7 +33,13 @@ function sameHex(a, b) {
 
 async function readAt(ctx) {
     await open(ctx, `${ctx.hosts.www}/pt/emissaoCertidaoForm.action`);
+    // The real certificate form (first live run, 05/11/2026) shows the NIF as text
+    // after «Nº Contribuinte:», with no form field; the hidden field is kept as a fallback.
+    const text = await ctx.page.locator('body').innerText({ timeout: ctx.timeouts.element }).catch(() => '');
+    const m = /N\.?\s*º\s*(?:de\s+)?Contribuinte\s*:?\s*(\d{9})\b/i.exec(text);
+    if (m) return normaliseNif(m[1]);
     const field = ctx.page.locator('form[name="main"] input[name="nif"]').first();
+    if ((await field.count().catch(() => 0)) === 0) return null;
     return normaliseNif(await field.inputValue({ timeout: ctx.timeouts.element }).catch(() => null));
 }
 
