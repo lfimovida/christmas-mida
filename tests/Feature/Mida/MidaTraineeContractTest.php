@@ -52,6 +52,7 @@ class MidaTraineeContractTest extends TestCase
         $unknown = MidaPageContext::promptBlock(['route' => 'admin.houses.edit', 'record' => null]);
         $this->assertStringNotContainsString('admin.houses.edit', $unknown);
         $this->assertStringNotContainsString('rota', $unknown);
+        $this->assertStringContainsString('numa página da plataforma', $unknown);
     }
 
     public function test_reply_guard_replaces_route_names(): void
@@ -71,5 +72,16 @@ class MidaTraineeContractTest extends TestCase
         // Texto normal com pontos fica como está.
         $text = 'Escreva para geral@lfimovida.pt, por exemplo e.g. www.lfimovida.pt ou ficheiro.pdf.';
         $this->assertSame($text, MidaInternalCodes::humanize($text));
+    }
+
+    public function test_only_first_person_contract_phrases_resolve_to_my_contract(): void
+    {
+        $nav = app(MidaNavigation::class);
+        foreach (['Abre o meu contrato', 'Mostra o meu contrato de formação'] as $yes) {
+            $this->assertSame(['destination' => 'my_contract'], $nav->explicitCommand($yes), $yes);
+        }
+        foreach (['Abre o contrato', 'Mostra-me o contrato de mediação desta casa', 'Abre o contrato de mediação'] as $no) {
+            $this->assertNotSame(['destination' => 'my_contract'], $nav->explicitCommand($no), $no);
+        }
     }
 }

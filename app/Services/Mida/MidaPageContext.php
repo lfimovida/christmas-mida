@@ -140,8 +140,11 @@ class MidaPageContext
         // LF-1592 — o nome interno da rota nunca chega ao modelo (copiava-o para
         // a resposta: «rota academy.trainee.contract»). Só o nome humano da
         // página, quando a Mida a conhece.
-        if ($page = self::pageName($context['route'] ?? null)) {
-            $lines[] = '- O utilizador está na página «'.$page.'».';
+        if (($context['route'] ?? null) !== null && $context['route'] !== '') {
+            $page = self::pageName($context['route']);
+            $lines[] = $page !== null
+                ? '- O utilizador está na página «'.$page.'».'
+                : '- O utilizador está numa página da plataforma.';
         }
         if ($record = $context['record'] ?? null) {
             $lines[] = '- O utilizador está a ver '.self::recordPhrase($record).'.';

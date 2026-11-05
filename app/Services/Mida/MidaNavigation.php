@@ -101,7 +101,8 @@ class MidaNavigation
         'mida_meetings' => 'reunioes(?: da mida)?',
         'mida_finance' => '(?:painel )?financeiro(?: da mida)?',
         'whatsapp_unmatched' => '(?:mensagens )?whats ?app por associar',
-        'my_contract' => '(?:contrato|contrato assinado)',
+        // Só formas na primeira pessoa: «o contrato» solto é de um processo ou casa.
+        'my_contract' => 'meu contrato(?: de (?:consultor|formacao))?',
     ];
 
     /**
