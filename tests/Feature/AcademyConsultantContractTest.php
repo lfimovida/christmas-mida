@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Services\Academy\AcademyConsultantContractService;
 use App\Models\AcademyCandidate;
 use App\Models\AcademyClass;
 use App\Models\AcademyClassEnrollment;
