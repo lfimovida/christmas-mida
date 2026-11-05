@@ -24,7 +24,8 @@ use Tests\TestCase;
  * LF-100059 (H2 of the #761 review) — which AI provider each consumer answers
  * with, under MIXED switches. Only the Mida chat follows MIDA_AI_PROVIDER;
  * email/process summaries follow MIDA_EMAIL_SUMMARY_PROVIDER, ticket drafts
- * MIDA_TICKET_DRAFTS_PROVIDER, and everything else stays on Azure.
+ * MIDA_TICKET_DRAFTS_PROVIDER, the FINE extraction MIDA_FINE_PROVIDER
+ * (LF-100612), and everything else stays on Azure.
  *
  * The expected map is written out here on purpose, apart from
  * MidaProviderFactory::CONSUMERS: the test is the spec, the factory the code.
@@ -41,7 +42,7 @@ class MidaProviderConsumersTest extends TestCase
         \App\Services\ProcessEmail\EmailTriageSuggester::class => null,
         RealEstateCpcvClauseWriter::class => null,
         RealEstateListingTextWriter::class => null,
-        FineExtractionService::class => null,
+        FineExtractionService::class => 'services.mida.fine_provider',
         FineReportWriter::class => null,
     ];
 
@@ -49,6 +50,7 @@ class MidaProviderConsumersTest extends TestCase
         'services.mida.provider',
         'services.mida.email_summary_provider',
         'services.mida.ticket_drafts_provider',
+        'services.mida.fine_provider',
     ];
 
     protected function setUp(): void
@@ -82,6 +84,7 @@ class MidaProviderConsumersTest extends TestCase
             'only the chat on fireworks' => [['services.mida.provider']],
             'only email summaries on fireworks' => [['services.mida.email_summary_provider']],
             'only ticket drafts on fireworks' => [['services.mida.ticket_drafts_provider']],
+            'only the FINE on fireworks' => [['services.mida.fine_provider']],
             'every switch on fireworks' => [self::SWITCHES],
         ];
     }
