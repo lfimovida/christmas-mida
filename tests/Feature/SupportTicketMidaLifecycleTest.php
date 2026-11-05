@@ -640,6 +640,70 @@ class SupportTicketMidaLifecycleTest extends TestCase
         $this->assertNull($answered->fresh()->closure_reason);
     }
 
+    // ── completed_at: canonical UTC only (review of 909cbdbaf, LOW) ───────────────────
+
+    private function setCompletedAt(SupportTicket $ticket, mixed $value): void
+    {
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_automation' => json_encode([...$ticket->mida_automation, 'completed_at' => $value])]);
+    }
+
+    public static function nonCanonicalCompletedAt(): array
+    {
+        return [
+            'impossible date' => ['2026-02-30T00:00:00.000000Z'],
+            'impossible hour' => ['2026-05-01T24:00:00.000000Z'],
+            'relative expression' => ['10 days ago'],
+            'RFC 2822' => ['Mon, 01 Jun 2026 10:00:00 +0000'],
+            'RFC 3339 without fraction' => ['2026-06-01T10:00:00Z'],
+            'milliseconds' => ['2026-06-01T10:00:00.000Z'],
+            'offset +00:00' => ['2026-06-01T10:00:00.000000+00:00'],
+            'offset +01:00' => ['2026-06-01T11:00:00.000000+01:00'],
+            'lower-case z' => ['2026-06-01T10:00:00.000000z'],
+            'space separator' => ['2026-06-01 10:00:00.000000Z'],
+            'trailing newline' => ["2026-06-01T10:00:00.000000Z\n"],
+            'leading space' => [' 2026-06-01T10:00:00.000000Z'],
+            'number' => [1780308000],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('nonCanonicalCompletedAt')]
+    public function test_a_non_canonical_completed_at_is_ignored_safely(mixed $value): void
+    {
+        [$ticket] = $this->answeredTicket();
+        $this->setCompletedAt($ticket, $value);
+
+        $this->runAt($this->after(121));
+        $this->runAt($this->after(400)); // a late scheduler would otherwise close at once
+
+        $this->assertUntouched($ticket);
+        $this->assertSame($value, $ticket->fresh()->mida_automation['completed_at'], 'left as it was, not normalised');
+    }
+
+    public function test_a_canonical_completed_at_keeps_the_exact_thresholds(): void
+    {
+        [$ticket] = $this->answeredTicket();
+        // Microsecond precision: published half a second after the hour.
+        $this->setCompletedAt($ticket, '2026-06-01T10:00:00.500000Z');
+
+        $this->runAt($this->after(120));
+        $this->assertSame(0, $this->reminders(), '0.5 s early');
+        $this->runAt($this->after(120)->addMicroseconds(500000));
+        $this->assertSame(1, $this->reminders());
+        $this->runAt($this->after(168));
+        $this->assertNull($ticket->fresh()->closure_reason, '0.5 s early');
+        $this->runAt($this->after(168)->addMicroseconds(500000));
+        $this->assertSame('no_reply', $ticket->fresh()->closure_reason);
+    }
+
+    public function test_the_writers_produce_the_canonical_form(): void
+    {
+        [$ticket] = $this->answeredTicket();
+        $this->travelTo(CarbonImmutable::parse('2026-07-01 12:34:56.123456', 'Europe/Lisbon'));
+
+        $this->assertSame('2026-07-01T11:34:56.123456Z', now()->toISOString());
+        $this->assertMatchesRegularExpression('/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\z/', $ticket->mida_automation['completed_at']);
+    }
+
     public function test_the_command_is_scheduled(): void
     {
         $events = collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events())

@@ -39,6 +39,13 @@ class CloseUnansweredMidaTickets extends Command
     // pt-PT text approved by Francisco (Q3, 05/11).
     public const CLOSURE_NOTE = 'Ticket fechado automaticamente: a resposta da MIDA ficou 7 dias sem confirmação. Se precisar de mais ajuda, abra um novo ticket.';
 
+    /** Carbon toISOString(): UTC, six fraction digits, literal Z (e.g. 2026-06-01T10:00:00.000000Z). */
+    private const CANONICAL_FORMAT = 'Y-m-d\TH:i:s.u\Z';
+
+    private const CANONICAL_UTC = '/\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z\z/';
+
+    private const CANONICAL_UTC_SQL = '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[.][0-9]{6}Z\z';
+
     protected $signature = 'tickets:close-unanswered-mida';
 
     protected $description = 'Lembra o autor de uma resposta da MIDA ao fim de 5 dias e fecha o ticket ao fim de 7 sem reação';
@@ -50,14 +57,16 @@ class CloseUnansweredMidaTickets extends Command
         $done = ['reminded' => 0, 'closed' => 0];
         $failed = 0;
         $now = now();
-        // Prefilter only (eligible() decides under the lock). completed_at is always
-        // now()->toISOString(): UTC, fixed width, so string order is time order.
-        $remindBy = $now->copy()->utc()->subHours(self::REMIND_AFTER_HOURS)->toISOString();
-        $closeBy = $now->copy()->utc()->subHours(self::CLOSE_AFTER_HOURS)->toISOString();
+        // Prefilter only (publishedAt() decides under the lock). Restricted to the canonical shape
+        // of now()->toISOString() (UTC, fixed width), where string order is time order, so it keeps
+        // every value publishedAt() accepts and no other shape.
+        $remindBy = $now->copy()->utc()->subHours(self::REMIND_AFTER_HOURS)->format(self::CANONICAL_FORMAT);
+        $closeBy = $now->copy()->utc()->subHours(self::CLOSE_AFTER_HOURS)->format(self::CANONICAL_FORMAT);
         SupportTicket::query()->whereNotAnonymised()->whereIn('status', self::OPEN)
             ->whereNull('escalated_at')->whereNull('closure_reason')
             ->whereRaw('BINARY `projectstasks_card_mode` = ?', [SupportTicket::CARD_ON_ESCALATION])
             ->where('mida_automation->state', 'answered')->whereNull('mida_automation->closed_no_reply_at')
+            ->whereRaw("BINARY JSON_UNQUOTE(JSON_EXTRACT(`mida_automation`, '$.completed_at')) REGEXP ?", [self::CANONICAL_UTC_SQL])
             ->where('mida_automation->completed_at', '<=', $remindBy)
             ->where(fn ($q) => $q->whereNull('mida_automation->reminded_at')->orWhere('mida_automation->completed_at', '<=', $closeBy))
             ->select('id')
@@ -133,10 +142,14 @@ class CloseUnansweredMidaTickets extends Command
             || ($last->mida_provenance['fingerprint'] ?? null) !== ($audit['fingerprint'] ?? null)) {
             return null;
         }
-        try {
-            return CarbonImmutable::parse($audit['completed_at'])->utc();
-        } catch (Throwable) {
+        // Review of 909cbdbaf (LOW): only the exact form the writers produce, never Carbon's lenient
+        // parse (relative words, other offsets, overflowed dates). The round trip rejects 30 February.
+        $completed = $audit['completed_at'];
+        if (preg_match(self::CANONICAL_UTC, $completed) !== 1) {
             return null;
         }
+        $at = CarbonImmutable::createFromFormat(self::CANONICAL_FORMAT, $completed, 'UTC');
+
+        return $at !== false && $at->format(self::CANONICAL_FORMAT) === $completed ? $at : null;
     }
 }
