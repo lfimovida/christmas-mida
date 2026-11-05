@@ -12,7 +12,7 @@ import { LEAD_STATUS_TONE, statusBadgeBordered, statusTopBorder } from "@/lib/st
 import { Button } from "@/Components/ui/button";
 import { fieldClass } from "@/lib/fieldStyles";
 import { cn } from "@/lib/utils";
-import { takePrefill } from "@/Components/Mida/prefill.js";
+import { dismissMidaPrefill, takePrefill } from "@/Components/Mida/prefill.js";
 
 const STATUS_COLORS = Object.fromEntries(
     Object.keys(LEAD_STATUS_TONE).map((k) => [k, statusBadgeBordered(LEAD_STATUS_TONE, k)]),
@@ -65,6 +65,8 @@ export default function Index({
     const [view, setView] = useState(filters?.view || "board");
     const [deletionLogOpen, setDeletionLogOpen] = useState(false);
     const [showCreate, setShowCreate] = useState(false);
+    // LF-100598 — o formulário foi aberto preenchido pela Mida.
+    const [prefilledByMida, setPrefilledByMida] = useState(false);
     const [dragId, setDragId] = useState(null);
     const [search, setSearch] = useState(filters?.search || "");
     const activeOrigin = filters?.origin || "todas";
@@ -97,9 +99,16 @@ export default function Index({
         if (values.source && !offered(sources, values.source)) delete values.source;
         if (values.interest && !offered(interests, values.interest)) delete values.interest;
         setData((current) => ({ ...current, ...values }));
+        setPrefilledByMida(true);
         setShowCreate(true);
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
+
+    // Cancelar / fechar: repõe o formulário só se veio da Mida (LF-100598).
+    const closeCreate = () => {
+        setPrefilledByMida(dismissMidaPrefill(prefilledByMida, reset));
+        setShowCreate(false);
+    };
 
     const applyFilter = (patch) => {
         // `filters` traz o filtro de campanha já resolvido (campaign_id +
@@ -124,6 +133,7 @@ export default function Index({
         post(route("leads.store"), {
             onSuccess: () => {
                 setShowCreate(false);
+                setPrefilledByMida(false);
                 reset();
             },
         });
@@ -562,7 +572,7 @@ export default function Index({
             </div>
 
             {/* Create modal */}
-            <Modal show={showCreate} onClose={() => setShowCreate(false)} maxWidth="xl">
+            <Modal show={showCreate} onClose={closeCreate} maxWidth="xl">
                 <form onSubmit={handleCreate} className="p-6 flex flex-col gap-4">
                     <h2 className="text-xl font-black text-primary uppercase">Nova lead</h2>
 
@@ -650,7 +660,7 @@ export default function Index({
                     <InputError message={errors.phone} />
 
                     <div className="flex justify-end gap-2 pt-2">
-                        <SecondaryButton type="button" onClick={() => setShowCreate(false)}>
+                        <SecondaryButton type="button" onClick={closeCreate}>
                             Cancelar
                         </SecondaryButton>
                         <PrimaryButton disabled={processing}>Criar lead</PrimaryButton>
