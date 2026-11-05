@@ -776,7 +776,7 @@ class AcademyConsultantContractService
         ], $contract, $trainee->user?->email);
     }
 
-    public function reject(AcademyConsultantContract $contract, User $actor, string $reason): void
+    public function reject(AcademyConsultantContract $contract, User $actor, string $reason, ?string $reviewToken = null): void
     {
         if (!$contract->awaitsDecision()) {
             throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para rejeitar.');
@@ -785,11 +785,13 @@ class AcademyConsultantContractService
         $contract->loadMissing('trainee.user');
 
         // LF-100652 — com a linha bloqueada: não rejeita o que outra decisão já validou.
-        DB::transaction(function () use ($contract, $actor, $reason) {
+        DB::transaction(function () use ($contract, $actor, $reason, $reviewToken) {
             $locked = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
             if (!$locked || !$locked->awaitsDecision()) {
                 throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para rejeitar.');
             }
+            // LF-100652 — a rejeição também é sobre os ficheiros que o revisor viu.
+            $this->assertReviewedFiles($locked, $reviewToken);
             $contract->update([
                 'status' => AcademyConsultantContract::STATUS_REJECTED,
                 'rejected_by' => $actor->id,

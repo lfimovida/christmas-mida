@@ -261,7 +261,7 @@ class AcademyConsultantContractReviewTest extends TestCase
                 ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '9001'])
                 ->assertRedirect(route('homepage'));
             $this->actingAs($user)
-                ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => 'tentativa de fora'])
+                ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'reason' => 'tentativa de fora'])
                 ->assertRedirect(route('homepage'));
         }
 
@@ -632,7 +632,7 @@ class AcademyConsultantContractReviewTest extends TestCase
             ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'TeamDirector', 'agent_code' => '7778'])
             ->assertSessionHasErrors(['error']);
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => 'tarde demais'])
+            ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'reason' => 'tarde demais'])
             ->assertSessionHasErrors(['error']);
         $this->assertTrue($trainee->user->fresh()->hasRole('Consultant'));
         $this->assertSame('7777', $trainee->user->fresh()->agent_code);

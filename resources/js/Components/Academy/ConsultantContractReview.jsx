@@ -91,7 +91,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
     const reject = () => {
         if (!reason.trim()) return;
         setBusy(true);
-        router.post(route('academy.trainees.contract.reject', trainee.id), { reason }, {
+        router.post(route('academy.trainees.contract.reject', trainee.id), { reason, review_token: contract.review_token }, {
             preserveScroll: true,
             onSuccess: () => { setMode(null); setReason(''); },
             onFinish: () => setBusy(false),
@@ -141,7 +141,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                     </a>
                 )}
                 {contract.has_signed_contract ? (
-                    <a href={fileUrl('assinado')} onClick={() => markOpened('assinado')} target="_blank" rel="noopener noreferrer">
+                    <a href={fileUrl('assinado')} onClick={() => markOpened('assinado')} onAuxClick={() => markOpened('assinado')} target="_blank" rel="noopener noreferrer">
                         <SecondaryButton type="button">Ver contrato assinado</SecondaryButton>
                     </a>
                 ) : (
@@ -150,7 +150,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                     </span>
                 )}
                 {contract.has_id_document && (
-                    <a href={fileUrl('identificacao')} onClick={() => markOpened('identificacao')} target="_blank" rel="noopener noreferrer">
+                    <a href={fileUrl('identificacao')} onClick={() => markOpened('identificacao')} onAuxClick={() => markOpened('identificacao')} target="_blank" rel="noopener noreferrer">
                         <SecondaryButton type="button">Ver BI/CC</SecondaryButton>
                     </a>
                 )}

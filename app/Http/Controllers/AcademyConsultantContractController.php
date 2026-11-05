@@ -334,13 +334,15 @@ class AcademyConsultantContractController extends Controller
 
         $validated = $request->validate([
             'reason' => 'required|string|min:5|max:2000',
+            'review_token' => ['required', 'string'],
         ], [
+            'review_token.required' => 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.',
             'reason.required' => 'Indique o motivo da rejeição.',
             'reason.min' => 'Descreva o motivo da rejeição.',
         ]);
 
         try {
-            $this->service->reject($contract, $request->user(), $validated['reason']);
+            $this->service->reject($contract, $request->user(), $validated['reason'], $validated['review_token']);
         } catch (\RuntimeException $e) {
             return redirect()->back()->withErrors(['error' => $e->getMessage()]);
         }

@@ -304,6 +304,7 @@ class StaffController extends Controller
         }
 
         $this->assertNoActivePoliciesForDesigner($user, $newRoleName);
+        $this->assertNoPendingConsultantContract($user, $oldRoleName, $newRoleName);
 
         $user->syncRoles([$newRoleName]);
 
@@ -406,6 +407,30 @@ class StaffController extends Controller
      * Só pesa numa MUDANÇA para o papel: quem já é Designer 3D grava a ficha
      * sem esta verificação.
      */
+    /**
+     * LF-100652 — trocar o cargo de Formando converte-o (markCompletedDueToRoleChange)
+     * e apaga o BI/CC: com um contrato em curso isso saltava a conferência dos
+     * ficheiros. Sem contrato fica o caminho de sempre.
+     */
+    private function assertNoPendingConsultantContract(User $user, ?string $oldRoleName, string $newRoleName): void
+    {
+        if ($oldRoleName !== 'Trainee' || !in_array($newRoleName, AcademyTrainee::POST_TRAINEE_ROLES, true)) {
+            return;
+        }
+
+        $trainee = AcademyTrainee::where('user_id', $user->id)->first();
+        $pending = $trainee && \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)
+            ->whereNull('contract_purged_at')
+            ->where('status', '!=', \App\Models\AcademyConsultantContract::STATUS_VALIDATED)
+            ->exists();
+
+        if ($pending) {
+            throw ValidationException::withMessages([
+                'role_change' => 'Este formando tem um contrato de consultor em curso: conclua-o pela validação do contrato.',
+            ]);
+        }
+    }
+
     private function assertNoActivePoliciesForDesigner(User $user, ?string $newRoleName, string $field = 'role_change'): void
     {
         if ($newRoleName !== VisualDesignerAccess::ROLE || $user->getRoleNames()->first() === VisualDesignerAccess::ROLE) {

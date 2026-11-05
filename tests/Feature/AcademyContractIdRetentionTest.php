@@ -175,7 +175,7 @@ class AcademyContractIdRetentionTest extends TestCase
         $idPath = $contract->id_document_path;
 
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => 'A assinatura não corresponde ao BI.'])
+            ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'reason' => 'A assinatura não corresponde ao BI.'])
             ->assertSessionDoesntHaveErrors();
 
         $contract->refresh();
@@ -360,7 +360,7 @@ class AcademyContractIdRetentionTest extends TestCase
         $rejected = $this->makeTrainee();
         $this->makeSubmittedContract($rejected);
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.reject', $rejected->id), ['reason' => 'Cópia do BI ilegível.'])
+            ->post(route('academy.trainees.contract.reject', $rejected->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $rejected->id)->first()->reviewToken(), 'reason' => 'Cópia do BI ilegível.'])
             ->assertSessionDoesntHaveErrors();
 
         $props = $this->actingAs($rejected->user)

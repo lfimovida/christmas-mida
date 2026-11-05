@@ -537,6 +537,22 @@ class AcademyConsultantContractTest extends TestCase
         app(AcademyConsultantContractService::class)->reject($stale, $this->director, 'Motivo qualquer');
     }
 
+    public function test_reject_refused_when_files_were_replaced_after_review(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee, 'submitted');
+        $seen = $contract->reviewToken();
+
+        Storage::disk('private')->put("academy/contracts/{$trainee->id}/assinado-2.pdf", '%PDF-1.4 outro');
+        $contract->update(['signed_contract_path' => "academy/contracts/{$trainee->id}/assinado-2.pdf"]);
+
+        $this->actingAs($this->director)
+            ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => $seen, 'reason' => 'A assinatura não corresponde.'])
+            ->assertSessionHasErrors(['error' => 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.']);
+
+        $this->assertSame('submitted', $contract->fresh()->status);
+    }
+
     public function test_review_page_sends_the_review_token(): void
     {
         $trainee = $this->makeTrainee();
@@ -627,7 +643,7 @@ class AcademyConsultantContractTest extends TestCase
         $contract = $this->makeContract($trainee, 'submitted');
 
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => 'A assinatura não corresponde ao BI.'])
+            ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'reason' => 'A assinatura não corresponde ao BI.'])
             ->assertSessionDoesntHaveErrors()
             ->assertRedirect();
 
@@ -656,7 +672,7 @@ class AcademyConsultantContractTest extends TestCase
 
         // Sem motivo não há rejeição.
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => ''])
+            ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'reason' => ''])
             ->assertSessionHasErrors(['reason']);
     }
 
@@ -689,7 +705,7 @@ class AcademyConsultantContractTest extends TestCase
                 ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '4242'])
                 ->assertRedirect(route('homepage'));
             $this->actingAs($user)
-                ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => 'tentativa'])
+                ->post(route('academy.trainees.contract.reject', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'reason' => 'tentativa'])
                 ->assertRedirect(route('homepage'));
         }
 

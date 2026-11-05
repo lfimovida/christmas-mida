@@ -122,6 +122,39 @@ class NationalCoordinatorRoleChangeTest extends TestCase
         ])->count());
     }
 
+    // LF-100652 — trocar o cargo de um Formando com contrato em curso converteria-o
+    // sem a conferência dos ficheiros; sem contrato o caminho antigo mantém-se.
+    public function test_role_change_of_a_trainee_with_a_pending_contract_is_refused(): void
+    {
+        Role::findOrCreate('Trainee', 'web');
+        $user = $this->person('Trainee', $this->de);
+        $trainee = \App\Models\AcademyTrainee::ensureRecordFor($user);
+        \App\Models\AcademyConsultantContract::create([
+            'trainee_id' => $trainee->id,
+            'status' => 'submitted',
+            'signed_contract_path' => 'academy/contracts/x/a.pdf',
+            'id_document_path' => 'academy/contracts/x/b.png',
+            'submitted_at' => now(),
+        ]);
+
+        $this->changeRole($this->nc, $user, 'Consultant')
+            ->assertSessionHasErrors('role_change');
+
+        $this->assertSame('Trainee', $this->roleOf($user));
+        $this->assertNotSame('completed', $trainee->fresh()->status);
+    }
+
+    public function test_role_change_of_a_trainee_without_a_contract_still_converts(): void
+    {
+        Role::findOrCreate('Trainee', 'web');
+        $user = $this->person('Trainee', $this->de);
+        \App\Models\AcademyTrainee::ensureRecordFor($user);
+
+        $this->changeRole($this->nc, $user, 'Consultant')->assertSessionHasNoErrors();
+
+        $this->assertSame('Consultant', $this->roleOf($user));
+    }
+
     public function test_demotes_a_direct_report(): void
     {
         $this->changeRole($this->nc, $this->ddj, 'Consultant')->assertSessionHasNoErrors();
