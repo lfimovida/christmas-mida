@@ -173,7 +173,9 @@ async function atIssueCertificate(ctx, tipo) {
         // e.g. a refusal or a message the map has not seen (debt, Predial Negativa with property)
         throw stop('unexpected_screen', 'after_confirm');
     }
-    const obter = page.locator('form[name="doc"] [name="obterBtn"]').first();
+    // Live run 05/11/2026: on the real page «Obter» belongs to form «doc» (form owner)
+    // but is not inside it in the DOM, so «form[name=doc] [name=obterBtn]» found nothing.
+    const obter = page.locator('#obterBtn, [name="obterBtn"]').first();
     const shown = await appears(obter, timeouts.element);
     const present = shown ? 1 : await obter.count().catch(() => 0);
     if (!shown) {

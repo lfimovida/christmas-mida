@@ -139,6 +139,35 @@ const CAPTURED_HTML =
  * handed to the browser untouched; if it ended on the AT login, the document
  * is `login_required`.
  */
+/**
+ * The PDF a tab already shows, asked again from that address: first inside the
+ * tab (its own cookies, same origin), then from the browser context. Only a
+ * real PDF counts; nothing about it is logged here.
+ */
+async function refetchInTab(tab, ctx) {
+    try {
+        const b64 = await tab.evaluate(async () => {
+            const r = await fetch(location.href, { credentials: 'include' });
+            const bytes = new Uint8Array(await r.arrayBuffer());
+            let bin = '';
+            for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+            return btoa(bin);
+        });
+        const buf = Buffer.from(b64, 'base64');
+        if (isPdf(buf)) return buf;
+    } catch {
+        /* the next way */
+    }
+    try {
+        const r = await ctx.context.request.get(tab.url(), { timeout: ctx.timeouts.pdf });
+        const buf = await r.body();
+        if (isPdf(buf)) return buf;
+    } catch {
+        /* none */
+    }
+    return null;
+}
+
 export async function capturePdf(ctx, trigger, { match }) {
     const { context } = ctx;
     let captured = null;
@@ -219,16 +248,28 @@ export async function capturePdf(ctx, trigger, { match }) {
     try {
         await trigger();
         const deadline = Date.now() + ctx.timeouts.pdf;
+        let onAddressSince = null;
         while (Date.now() < deadline) {
             if (captured) return { buf: captured };
             if (failure) throw failure;
             for (const p of popups) {
                 if (ctx.portal === 'at' && isAtLoginUrl(p.url(), ctx.hosts)) throw stop('login_required', 'at_login_in_popup');
             }
+            // Live run 05/11/2026 (IRS proof): the tab reached the PDF address but no route,
+            // response or download saw it. Once, after 2 s there: ask that address again.
+            const tab = !seen.refetch && popups.find((p) => !p.isClosed() && matcher(p.url()));
+            if (tab) {
+                onAddressSince = onAddressSince || Date.now();
+                if (Date.now() - onAddressSince >= 2000) {
+                    const buf = await refetchInTab(tab, ctx);
+                    seen.refetch = buf ? 'pdf' : 'failed';
+                    if (buf) captured = captured || buf;
+                }
+            }
             await sleep(100);
         }
         // what happened after the click, without any page content (counts and the first tab's address)
-        ctx.log('pdf_wait', { doc: ctx.doc, path: popups[0] ? popups[0].url() : ctx.page.url(), count: popups.length, reason: `routed=${seen.routed};responses=${seen.responses};downloads=${seen.downloads}` });
+        ctx.log('pdf_wait', { doc: ctx.doc, path: popups[0] ? popups[0].url() : ctx.page.url(), count: popups.length, reason: `routed=${seen.routed};responses=${seen.responses};downloads=${seen.downloads};refetch=${seen.refetch || 'no'}` });
         throw stop('error', 'no_pdf_received');
     } finally {
         await context.unroute(matcher, handler).catch(() => {});
