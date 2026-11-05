@@ -24,7 +24,6 @@ SHARED_HOSTING_SETUP.md
 .dockerignore
 mobile
 
-# LF-100638 — folhas de dados em docs/ (NIFs de clientes) fora da imagem; a app so precisa de codigo
-docs/**/*.csv
-docs/**/*.xlsx
-docs/**/*.xls
+# LF-100638 — docs/ inteira fora da imagem: tem folhas e notas com dados de clientes (csv, xlsx, html, md, json) e nenhum codigo em runtime a le
+docs
+docs/**
