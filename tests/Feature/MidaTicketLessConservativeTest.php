@@ -799,8 +799,8 @@ class MidaTicketLessConservativeTest extends TestCase
             'azure', config('services.mida.azure.deployment'),
         ], JSON_THROW_ON_ERROR));
         // The v7 line proves the hash above is the real formula, so the v6 inequality means something.
-        $this->assertSame($hash('automatic-review-v7-general'), $service->fingerprint($ticket, true));
-        $this->assertSame($hash('manual-review-v7'), $service->fingerprint($ticket));
+        $this->assertSame($hash('automatic-review-v8-general'), $service->fingerprint($ticket, true));
+        $this->assertSame($hash('manual-review-v8'), $service->fingerprint($ticket));
         $this->assertNotSame($hash('automatic-review-v6-general'), $service->fingerprint($ticket, true));
         $this->assertNotSame($hash('manual-review-v6'), $service->fingerprint($ticket));
     }

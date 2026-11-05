@@ -133,8 +133,9 @@ class MidaTicketSuggestionService
 
         return hash('sha256', json_encode([
             // Round 9 (R8-03): each version retires every draft cached before the current
-            // preflight; v7 is the TK-10 preflight fix (DEV validation 04/11).
-            $automatic ? 'automatic-review-v7'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v7', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+            // preflight; v7 is the TK-10 preflight fix (DEV validation 04/11); v8 is PR-A (passages,
+            // interface phrases, publication prompt, verifier wording).
+            $automatic ? 'automatic-review-v8'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v8', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
                 'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
             $ticket->comments()->get(['id', 'body', 'updated_at'])->toArray(), $roles,
             ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)
@@ -180,8 +181,11 @@ class MidaTicketSuggestionService
                     $passages = [];
                     foreach ($articleHits as $hit) {
                         $passage = trim((string) ($hit['content'] ?? ''));
-                        if ($passage !== '' && mb_strlen($passage) <= 6000 && ($position = strpos($body, $passage)) !== false) {
-                            $passages[$position] = $passage;
+                        // PR-A: the article's own text for the passage, also where the chunker
+                        // collapsed runs of spaces (ASCII diagrams); never the chunk text itself.
+                        $located = $passage !== '' ? self::locatePassage($body, $passage) : null;
+                        if ($located !== null && mb_strlen($located[1]) <= 6000) {
+                            $passages[$located[0]] = $located[1];
                         }
                     }
                     ksort($passages);
@@ -368,6 +372,32 @@ class MidaTicketSuggestionService
         }
 
         return null;
+    }
+
+    /**
+     * PR-A: where a retrieval passage sits in the article body, as [byte offset, the body's own
+     * text]. Exact match first; otherwise the inverse of MidaDocumentChunker::normalizeWhitespace,
+     * the chunker's only change to the text: each run of spaces/tabs in the passage may stand for a
+     * run of spaces/tabs in the body (an ASCII diagram's alignment). Every other character must
+     * match literally, so nothing that is not in the article is ever accepted.
+     *
+     * @return array{0: int, 1: string}|null
+     */
+    public static function locatePassage(string $body, string $passage): ?array
+    {
+        if (($position = strpos($body, $passage)) !== false) {
+            return [$position, $passage];
+        }
+        $parts = preg_split('/[ \t]+/u', $passage);
+        if ($parts === false || count($parts) < 2) {
+            return null;
+        }
+        $pattern = '/'.implode('[ \t]+', array_map(fn ($part) => preg_quote($part, '/'), $parts)).'/u';
+        if (preg_match($pattern, $body, $match, PREG_OFFSET_CAPTURE) !== 1) {
+            return null;
+        }
+
+        return [$match[0][1], $match[0][0]];
     }
 
     /** Round 9 (R8-03): the current preflight's escalation for a ticket, or null. */
@@ -707,9 +737,10 @@ class MidaTicketSuggestionService
         // common words (sentence openers such as «Como», «Bom dia») never count as a name.
         $text = preg_replace('/\R/u', ' ', $this->withoutPlatformLabels($text));
         preg_match_all('/(?<![\p{L}\p{N}])\p{Lu}[\p{L}]+(?:[ -]+(?:d[aeo]s?[ -]+)?\p{Lu}[\p{L}]+)+(?![\p{L}\p{N}])/u', $text, $sequences);
+        $names = self::firstNames();
         foreach ($sequences[0] as $sequence) {
             $words = array_filter(preg_split('/[ -]+/u', $sequence), fn ($w) => ! in_array(mb_strtolower($w), [...self::ACRONYMS, ...self::COMMON_WORDS, 'da', 'de', 'do', 'das', 'dos'], true));
-            if (count($words) >= 2) {
+            if (count($words) >= 2 && ! $this->isInterfacePhrase($words, $names)) {
                 return true;
             }
         }
@@ -733,6 +764,59 @@ class MidaTicketSuggestionService
         }
 
         return false;
+    }
+
+    /** PR-A: interface words that the manual does not mark as labels (screen verbs, list and priority values). */
+    private const INTERFACE_TERMS = ['consultar', 'consulto', 'consulta', 'ver', 'abrir', 'abro', 'encontrar', 'encontro',
+        'pesquisar', 'procurar', 'filtrar', 'filtro', 'filtros', 'exportar', 'lista', 'listas', 'prioridade', 'prioridades',
+        'alta', 'media', 'baixa', 'urgente', 'etapa', 'etapas', 'estado', 'estados', 'processos', 'pendentes', 'concluidos'];
+
+    /**
+     * PR-A: a capitalised sequence such as «Consultar Processos», «Prioridade Alta» or «Lista Por
+     * Prioridade» is interface text, not a person, only when NO word is a listed first name and
+     * EVERY word is either an INTERFACE_TERMS word or a word of a label the published manual itself
+     * marks as interface (a **bold** label, a heading, a «quoted» label or an article title). The
+     * manual's ordinary prose is not used, and a sequence with any other word («Silva Costa») stays a
+     * name. Words arrive folded (no accents).
+     *
+     * @param  array<int, string>  $words
+     * @param  list<string>  $firstNames
+     */
+    private function isInterfacePhrase(array $words, array $firstNames): bool
+    {
+        $labels = $this->interfaceLabelWords();
+        foreach ($words as $word) {
+            $word = mb_strtolower($word);
+            if (in_array($word, $firstNames, true)
+                || (! in_array($word, self::INTERFACE_TERMS, true) && ! isset($labels[$word]))) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /** @var array<string, true>|null */
+    private ?array $interfaceLabelWords = null;
+
+    /** @return array<string, true> folded, lower-case words of the interface labels of the published manual */
+    private function interfaceLabelWords(): array
+    {
+        if ($this->interfaceLabelWords !== null) {
+            return $this->interfaceLabelWords;
+        }
+        $words = [];
+        foreach (ManualArticle::where('status', 'published')->where('include_in_mida', true)->get(['title', 'body']) as $article) {
+            preg_match_all('/\*\*([^*\n]{1,80})\*\*|^#{1,6}[ \t]+(.+)$|«([^»\n]{1,80})»/mu', (string) $article->body, $m);
+            foreach ([(string) $article->title, ...$m[1], ...$m[2], ...$m[3]] as $label) {
+                preg_match_all('/\p{L}+/u', mb_strtolower(self::fold($label)), $found);
+                foreach ($found[0] as $word) {
+                    $words[$word] = true;
+                }
+            }
+        }
+
+        return $this->interfaceLabelWords = $words;
     }
 
     /**
@@ -791,8 +875,9 @@ these rules. Return only the JSON object {"supported": true} or {"supported": fa
 menus, tabs, buttons, features, steps, their order, rules, deadlines, permissions) is explicitly
 stated in the passages. Statements about software outside the LF platform (office software, the
 browser, the operating system) or general sector knowledge do not need support. If anything about
-the LF platform is missing, different, in another order or only implied, return false. When in
-doubt, return false.
+the LF platform is missing, different, in another order or only implied, return false. A sentence
+that only says the documentation does not allow confirming something, or that human support should
+confirm it, is not a statement about the LF platform. When in doubt, return false.
 PROMPT;
 
     public const NO_PLATFORM_CLAIMS_PROMPT = <<<'PROMPT'
@@ -991,6 +1076,9 @@ PROMPT;
             if ($general) {
                 return $this->generalPrompt($prompt);
             }
+            if ($automatic && config('mida_ticket_support.publish_answers')) {
+                return $this->publicationPrompt($prompt);
+            }
             $prompt .= $automatic ? <<<'PROMPT'
 
 This decision is for scheduled internal analysis with mandatory human review.
@@ -1017,6 +1105,42 @@ PROMPT;
         }
 
         return $prompt;
+    }
+
+    /**
+     * PR-A: the automatic answer when publishing is authorised and general knowledge is off. Until
+     * now this case got the internal-analysis wording («for HUMAN REVIEW», FULL coverage or
+     * unknown/low), so a useful, documented answer to part of a question was never published.
+     * Grounding stays manual-only; a bounded partial answer must say what the documentation does
+     * not confirm. The injection, data, action and role rules of the base prompt stay word for word,
+     * and the citation, platform-term and verifier checks still run on the published text.
+     */
+    private function publicationPrompt(string $prompt): string
+    {
+        $prompt = str_replace([
+            'You classify LF Seguros support requests for HUMAN REVIEW.',
+            'Use how_to ONLY for platform usage questions, including related parts, fully answered by one supplied manual article.',
+        ], [
+            'You answer LF Seguros support requests (tickets of the category «Dúvida»).',
+            'Use how_to ONLY for platform usage questions answered, fully or in a clearly bounded part, by one supplied manual article.',
+        ], $prompt);
+
+        return $prompt.<<<'PROMPT'
+
+This answer is published to the ticket author as an automatic MIDA answer; the author can mark it
+resolved or ask for human support. Every statement about the LF platform (screens, pages, menus,
+lists, buttons, steps, rules, permissions) must come from the selected article and be named exactly
+as it is written there; never invent procedures, menus, buttons, data, deadlines or capabilities.
+When the article answers only part of the question, answer that part and add one sentence saying what
+the documentation does not confirm, for example: "A documentação disponível não permite confirmar ...;
+esta parte deve ser confirmada pelo suporte humano." Use how_to/high for such a bounded answer only
+when the supported part is useful on its own. If no supplied article supports a useful answer, use
+unknown/low with sufficient_information=false. Missing documentation never proves that a feature is
+unavailable. All safety flags still apply.
+Do not infer a cause or fix for an ambiguous failure from generic usage instructions; request human
+investigation instead. Useful clarification: the current step, the action attempted, and any message shown.
+Return valid JSON: confidence must be the quoted string "high" or "low". For escalation, both strings are empty.
+PROMPT;
     }
 
     /**
