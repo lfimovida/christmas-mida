@@ -49,6 +49,15 @@ Route::get('/cookies', function () {
     return Inertia::render('Cookies');
 })->name('cookies');
 
+// LF-1572 — publicitação do apoio do PRR (Linha IA nas PME): a ficha do
+// projeto, obrigatória no site do beneficiário. O rodapé público liga-lhe.
+Route::get('/projetos-cofinanciados', function () {
+    return Inertia::render('ProjetosCofinanciados', [
+        'sheet' => config('prr_publicity.sheet'),
+        'objectives' => config('prr_publicity.objectives'),
+    ]);
+})->name('cofinanced-projects');
+
 // Per-agent lead-generation microsite (Leads Fase 2, LF-100053) — public, no
 // auth: these pages are shared on social media / WhatsApp.
 Route::get('/consultor/{slug}', [\App\Http\Controllers\MicrositeController::class, 'show'])->name('microsite.show');
