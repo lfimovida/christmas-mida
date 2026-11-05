@@ -14225,7 +14225,8 @@ class ProcessManagementController extends Controller
 
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $requestedCapital;
-            $fundingProposal->loan_capital = max(0, $requestedCapital - $downPayment);
+            // LF-1588: o «Capital requisitado» é o empréstimo; a entrada não se subtrai.
+            $fundingProposal->loan_capital = $requestedCapital;
             $fundingProposal->financing_type = !empty($validated['financing_type']) ? $validated['financing_type'] : null;
             $fundingProposal->notes = $validated['notes'] ?? null;
             $fundingProposal->down_payment = $downPayment > 0 ? $downPayment : null;
@@ -14352,7 +14353,7 @@ class ProcessManagementController extends Controller
         // Build mock process structure
         $requestedCapital = (float) ($validated['requested_capital'] ?? 0);
         $downPayment = isset($validated['down_payment']) && $validated['down_payment'] !== '' ? (float) $validated['down_payment'] : 0;
-        $loanCapital = max(0, $requestedCapital - $downPayment);
+        $loanCapital = $requestedCapital; // LF-1588: sem subtrair a entrada
 
         $mockProcess = [
             'business_sector_id' => 2, // Funding

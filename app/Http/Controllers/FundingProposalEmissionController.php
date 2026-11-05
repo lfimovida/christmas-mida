@@ -451,7 +451,8 @@ class FundingProposalEmissionController extends Controller
             $fundingProposal->acquisition_value = $acquisitionValue;
             $fundingProposal->acquisition_value_submitted = $acquisitionValue;
             $fundingProposal->notes = $fundingDetails['notes'] ?? null;
-            $fundingProposal->loan_capital = max(0, $requestedCapital - $downPayment);
+            // LF-1588: o «Capital requisitado» é o empréstimo; a entrada não se subtrai.
+            $fundingProposal->loan_capital = $requestedCapital;
             $proposalDB->proposalDetails()->save($fundingProposal);
 
 
@@ -609,7 +610,7 @@ class FundingProposalEmissionController extends Controller
         $acquisitionValue = isset($fundingDetails['acquisition_value']) && $fundingDetails['acquisition_value'] !== '' && $fundingDetails['acquisition_value'] !== null
             ? (float) $fundingDetails['acquisition_value']
             : null;
-        $loanCapital = max(0, $requestedCapital - $downPayment);
+        $loanCapital = $requestedCapital; // LF-1588: sem subtrair a entrada
 
         // Build mock proposal structure
         $mockProposal = [
