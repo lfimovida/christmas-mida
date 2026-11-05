@@ -151,7 +151,9 @@ export async function capturePdf(ctx, trigger, { match }) {
             return false;
         }
     };
+    const seen = { routed: 0, responses: 0, downloads: 0 };
     const handler = async (route) => {
+        seen.routed++;
         try {
             const response = await route.fetch({ timeout: ctx.timeouts.pdf });
             const buf = await response.body();
@@ -179,6 +181,7 @@ export async function capturePdf(ctx, trigger, { match }) {
     const onResponse = async (response) => {
         try {
             if (captured || !matcher(response.url())) return;
+            seen.responses++;
             const type = String(response.headers()['content-type'] || '').toLowerCase();
             if (!type.includes('pdf') && !type.includes('octet-stream')) return;
             keep(await response.body());
@@ -189,6 +192,7 @@ export async function capturePdf(ctx, trigger, { match }) {
     const onDownload = async (download) => {
         try {
             if (captured || !matcher(download.url())) return;
+            seen.downloads++;
             const stream = await download.createReadStream();
             const chunks = [];
             for await (const c of stream) chunks.push(c);
@@ -223,6 +227,8 @@ export async function capturePdf(ctx, trigger, { match }) {
             }
             await sleep(100);
         }
+        // what happened after the click, without any page content (counts and the first tab's address)
+        ctx.log('pdf_wait', { doc: ctx.doc, path: popups[0] ? popups[0].url() : ctx.page.url(), count: popups.length, reason: `routed=${seen.routed};responses=${seen.responses};downloads=${seen.downloads}` });
         throw stop('error', 'no_pdf_received');
     } finally {
         await context.unroute(matcher, handler).catch(() => {});

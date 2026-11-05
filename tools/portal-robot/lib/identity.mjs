@@ -53,13 +53,7 @@ async function readAt(ctx) {
         if (nif) return nif;
     }
     // What the robot saw, with no page text and no numbers: where it was and what the page had.
-    let path = '';
-    try {
-        path = new URL(ctx.page.url()).pathname;
-    } catch {
-        /* closed */
-    }
-    ctx.log('identity_page', { step: 'at', path, label: /Contribuinte/i.test(text), nine_digit_runs: (text.match(/\d{9}/g) || []).length, chars: text.length });
+    ctx.log('identity_page', { step: 'at', path: ctx.page.url(), count: text.length, reason: `label=${/Contribuinte/i.test(text) ? 1 : 0};nine_digit_runs=${(text.match(/\d{9}/g) || []).length}` });
     return null;
 }
 
@@ -76,13 +70,7 @@ async function readSs(ctx) {
     const text = await ctx.page.locator('body').innerText({ timeout: ctx.timeouts.element }).catch(() => '');
     const m = re.exec(text);
     if (m) return normaliseNif(m[1]);
-    let path = '';
-    try {
-        path = new URL(ctx.page.url()).pathname;
-    } catch {
-        /* closed */
-    }
-    ctx.log('identity_page', { step: 'ss', path, label: /\bNIF\b/.test(text), nine_digit_runs: (text.match(/\d{9}/g) || []).length, chars: text.length });
+    ctx.log('identity_page', { step: 'ss', path: ctx.page.url(), count: text.length, reason: `label=${/\bNIF\b/.test(text) ? 1 : 0};nine_digit_runs=${(text.match(/\d{9}/g) || []).length}` });
     return null;
 }
 
