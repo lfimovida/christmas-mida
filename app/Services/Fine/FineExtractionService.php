@@ -1840,10 +1840,12 @@ Campos de CADA cenário (usa exatamente estas chaves):
 - indexante: identificação do indexante (ex.: "Euribor a 6 meses")
 - tan: TAN do período INICIAL em percentagem (Secção 4) — a CONTRATADA
 - prestacao: montante da prestação do período INICIAL (Secção 6), valor numérico
-  — a prestação de capital e juros, SEM o Imposto do Selo sobre os juros e SEM
+  — a prestação de capital e juros COM o Imposto do Selo sobre os juros, mas SEM
   seguros nem comissões. Quando a FINE mostra duas colunas («Prestação» /
-  «Prestação inicial» e «Prestação total» / «com Imposto do Selo»), usa a
-  primeira (a sem imposto); os seguros e as comissões têm campos próprios
+  «Prestação inicial» e «Prestação total» / «com Imposto do Selo»),
+  usa a segunda (a com imposto); se só mostra a prestação sem imposto e o imposto à
+  parte, não somes tu — usa a que o documento apresenta. Os seguros e as
+  comissões têm campos próprios
 - seguro_multirriscos: prémio do seguro multirriscos exigido (Secção 8), TAL
   COMO está no documento, sempre com a chave "basis" — ver "Seguro multirriscos"
 - despesas_escritura: despesas da escritura/registo suportadas pelo cliente (o

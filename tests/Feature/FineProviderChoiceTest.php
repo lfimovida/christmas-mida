@@ -446,8 +446,11 @@ class FineProviderChoiceTest extends TestCase
     {
         $prompt = (new \ReflectionMethod(FineExtractionService::class, 'systemPrompt'))->invoke(app(FineExtractionService::class));
 
-        $this->assertStringContainsString('SEM o Imposto do Selo sobre os juros', $prompt);
-        $this->assertStringContainsString('usa a', $prompt);
+        // LF-100612 (André, 05/11): the instalment is read WITH the stamp duty on the interest.
+        $this->assertStringContainsString('COM o Imposto do Selo sobre os juros', $prompt);
+        $this->assertStringContainsString('usa a segunda (a com imposto)', $prompt);
+        $this->assertStringNotContainsString('SEM o Imposto do Selo', $prompt);
+        $this->assertStringNotContainsString('usa a primeira', $prompt);
     }
 
     public function test_the_analysis_records_which_provider_read_the_fine(): void
