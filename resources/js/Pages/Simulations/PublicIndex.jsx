@@ -5,7 +5,7 @@ import TextInput from "@/Components/TextInput";
 import { useState } from "react";
 import { Button } from "@headlessui/react";
 
-export default function PublicSimulationsIndex({ simulations: grantedSimulations = null, accessToken = null, accessLinkInvalid = false }) {
+export default function PublicSimulationsIndex({ simulations: grantedSimulations = null, accessPending = false, accessLinkInvalid = false }) {
     const [email, setEmail] = useState("");
     // LF-100637 — a lista só chega depois de usado o link enviado por email
     // (ou, ao voltar de um detalhe, o que esta sessão já abriu).
@@ -15,7 +15,7 @@ export default function PublicSimulationsIndex({ simulations: grantedSimulations
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState(accessLinkInvalid ? "Este link já foi usado ou expirou. Peça um novo link abaixo." : "");
     const [message, setMessage] = useState("");
-    const [pendingToken, setPendingToken] = useState(accessToken);
+    const [pendingLink, setPendingLink] = useState(accessPending);
 
     const handleSearch = async (e) => {
         e.preventDefault();
@@ -47,12 +47,12 @@ export default function PublicSimulationsIndex({ simulations: grantedSimulations
         setError("");
 
         try {
-            const response = await window.axios.post(route("simulations.public.access.use", pendingToken));
+            const response = await window.axios.post(route("simulations.public.access.use"));
             setSimulations(response.data.simulations || []);
         } catch (err) {
             setError(err.response?.data?.error || "Erro ao abrir as simulações. Tente novamente.");
         } finally {
-            setPendingToken(null);
+            setPendingLink(false);
             setLoading(false);
         }
     };
@@ -89,7 +89,7 @@ export default function PublicSimulationsIndex({ simulations: grantedSimulations
                 <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
                     {/* LF-100369 F2 — o título é o <h1> do GuestLayout; o repetido saiu. */}
 
-                    {pendingToken && (
+                    {pendingLink && (
                         <div className="bg-white rounded-2xl p-6 md:p-8 mb-8 text-center">
                             <p className="text-neutral-700 mb-6">
                                 Clique no botão para ver as simulações associadas ao seu email.
@@ -135,7 +135,7 @@ export default function PublicSimulationsIndex({ simulations: grantedSimulations
                                     disabled={loading}
                                     className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50"
                                 >
-                                    {loading && !pendingToken ? "A ENVIAR..." : "RECEBER LINK DE ACESSO"}
+                                    {loading && !pendingLink ? "A ENVIAR..." : "RECEBER LINK DE ACESSO"}
                                 </Button>
                             </div>
                         </div>

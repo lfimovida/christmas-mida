@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use App\Exceptions\InsurerHttpException;
 use App\Exceptions\InsurerRejectedSimulationException;
@@ -2378,6 +2379,18 @@ class SimulateController extends Controller
     private const ACCESS_LINK_TTL_MINUTES = 30;
     private const ACCESS_LINK_RESEND_COOLDOWN_MINUTES = 3;
 
+    /**
+     * LF-100637 — tetos de envio do link: a consulta é um botão anónimo de
+     * «enviar email a este endereço». Ultrapassados, a resposta é a mesma e
+     * não sai nada.
+     */
+    private const ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY = 5;
+    private const ACCESS_LINK_MAX_PER_IP_PER_HOUR = 20;
+    private const ACCESS_LINK_MAX_PER_HOUR = 200;
+
+    /** LF-100637 — o hash do link aberto neste browser, à espera do botão. */
+    private const ACCESS_PENDING_SESSION_KEY = 'public_simulation_access_pending';
+
     // Public view methods
 
     /**
@@ -2393,8 +2406,10 @@ class SimulateController extends Controller
      * LF-100637: a contact value is an identifier, not proof. The lookup now
      * takes an email only, opens nothing and lists nothing; when that address
      * has public simulations it is sent a one-time link (Email Settings type
-     * `public_simulation_access_link`). The answer is the same either way, so
-     * the endpoint no longer tells whether an address has simulations.
+     * `public_simulation_access_link`). The answer is the same either way, and
+     * the whole send runs after the client is released (under a sync queue a
+     * hit would otherwise take as long as the SMTP call), so neither the text
+     * nor the timing tells whether an address has simulations.
      */
     public function publicSimulations(Request $request)
     {
@@ -2408,7 +2423,17 @@ class SimulateController extends Controller
                 ], 400);
             }
 
-            $this->sendPublicSimulationAccessLink($email);
+            // Com o tipo desligado não sai link nenhum, para ninguém: dizê-lo
+            // não revela nada sobre o endereço.
+            if (! \App\Services\EmailNotificationService::isEnabled('public_simulation_access_link')) {
+                return response()->json([
+                    'success' => false,
+                    'error' => 'A consulta de simulações está temporariamente indisponível. Por favor, tente novamente mais tarde.',
+                ], 503);
+            }
+
+            $ip = (string) $request->ip();
+            \App\Support\ReleaseClientEarly::afterResponse(fn () => $this->sendPublicSimulationAccessLink($email, $ip));
 
             return response()->json([
                 'success' => true,
@@ -2419,41 +2444,59 @@ class SimulateController extends Controller
 
         // Simulations this session already opened through a link stay listed,
         // so "Voltar à pesquisa" from a detail page does not lose them.
+        $pending = $request->hasSession() ? $request->session()->get(self::ACCESS_PENDING_SESSION_KEY) : null;
+
         return Inertia::render('Simulations/PublicIndex', [
             'simulations' => $this->lookupListing($this->grantedSimulationIds($request)),
-        ]);
+            'accessPending' => is_string($pending) && $this->accessLinkEmail($pending) !== null,
+            'accessLinkInvalid' => $request->hasSession() && (bool) $request->session()->get('public_simulation_access_invalid'),
+        ])->toResponse($request)->withHeaders(['Referrer-Policy' => 'no-referrer']);
     }
 
     /**
-     * LF-100637 — the page the emailed link lands on. Opening it uses nothing
-     * up (mail scanners fetch links before the person does); the visitor
+     * LF-100637 — where the emailed link lands. Opening it uses nothing up
+     * (mail scanners fetch links before the person does): it remembers the link
+     * in this session and redirects to a clean address, so no page script ever
+     * runs with a live token in the URL (tracking, browser Sentry). The visitor
      * confirms with a button, which is the POST below.
      */
-    public function showPublicSimulationAccess(string $token)
+    public function showPublicSimulationAccess(Request $request, string $token)
     {
-        $valid = Cache::has($this->accessLinkCacheKey($token));
+        $hash = hash('sha256', $token);
+        $redirect = redirect()->route('simulations.public');
 
-        return Inertia::render('Simulations/PublicIndex', [
-            'simulations' => null,
-            'accessToken' => $valid ? $token : null,
-            'accessLinkInvalid' => ! $valid,
-        ]);
+        if ($this->accessLinkEmail($hash) !== null) {
+            $request->session()->put(self::ACCESS_PENDING_SESSION_KEY, $hash);
+        } else {
+            $redirect->with('public_simulation_access_invalid', true);
+        }
+
+        return $redirect->withHeaders(['Referrer-Policy' => 'no-referrer']);
     }
 
     /**
-     * LF-100637 — uses the one-time link: grants this session the public
-     * simulations of the address the link was mailed to and lists them.
+     * LF-100637 — uses the one-time link this session opened: grants it the
+     * public simulations of the address the link was mailed to and lists them.
+     * Cache::add is the atomic claim (Cache::pull is a get + a forget, so two
+     * simultaneous requests could both use the link).
      */
-    public function usePublicSimulationAccess(Request $request, string $token)
+    public function usePublicSimulationAccess(Request $request)
     {
-        $email = Cache::pull($this->accessLinkCacheKey($token));
+        $hash = $request->hasSession() ? $request->session()->pull(self::ACCESS_PENDING_SESSION_KEY) : null;
+        $email = is_string($hash) ? $this->accessLinkEmail($hash) : null;
 
-        if (! is_string($email) || $email === '') {
+        if ($email !== null && ! Cache::add('public-simulation-access-used:' . $hash, true, now()->addMinutes(self::ACCESS_LINK_TTL_MINUTES))) {
+            $email = null;
+        }
+
+        if ($email === null) {
             return response()->json([
                 'success' => false,
                 'error' => 'Este link já foi usado ou expirou. Peça um novo link abaixo.',
             ], 410);
         }
+
+        Cache::forget($this->accessLinkCacheKey($hash));
 
         $ids = Simulation::where('is_public', true)
             ->where('email', $email)
@@ -2550,23 +2593,53 @@ class SimulateController extends Controller
             : [];
     }
 
-    private function accessLinkCacheKey(string $token): string
+    private function accessLinkCacheKey(string $hash): string
     {
-        // Only the hash is stored: the cache (a DB table in prod) never holds a
-        // usable link.
-        return 'public-simulation-access:' . hash('sha256', $token);
+        // Only the hash is stored: the cache (a DB table in prod) and the
+        // session never hold a usable link.
+        return 'public-simulation-access:' . $hash;
+    }
+
+    private function accessLinkCurrentKey(string $email): string
+    {
+        return 'public-simulation-access-current:' . hash('sha256', $email);
+    }
+
+    /**
+     * The address of a link still valid: not expired, not used, and the newest
+     * one sent to that address (a new link invalidates the older ones).
+     */
+    private function accessLinkEmail(string $hash): ?string
+    {
+        $email = Cache::get($this->accessLinkCacheKey($hash));
+
+        return is_string($email) && $email !== '' && Cache::get($this->accessLinkCurrentKey($email)) === $hash
+            ? $email
+            : null;
     }
 
     /**
      * LF-100637 — mails the one-time link, only when the address has public
-     * simulations, at most once per cooldown per address (the lookup is an
-     * anonymous "email this address" button). Best effort.
+     * simulations, at most once per cooldown per address and under the caps
+     * above (the lookup is an anonymous "email this address" button). Runs
+     * after the response. Best effort.
      */
-    private function sendPublicSimulationAccessLink(string $email): void
+    private function sendPublicSimulationAccessLink(string $email, string $ip): void
     {
         try {
             if (! Simulation::where('is_public', true)->where('email', $email)->exists()) {
                 return;
+            }
+
+            $caps = [
+                ['public-simulation-access-address:' . hash('sha256', $email), self::ACCESS_LINK_MAX_PER_ADDRESS_PER_DAY, 86400],
+                ['public-simulation-access-ip:' . $ip, self::ACCESS_LINK_MAX_PER_IP_PER_HOUR, 3600],
+                ['public-simulation-access-global', self::ACCESS_LINK_MAX_PER_HOUR, 3600],
+            ];
+            foreach ($caps as [$key, $max]) {
+                if (RateLimiter::tooManyAttempts($key, $max)) {
+                    return;
+                }
             }
 
             if (! Cache::add(
@@ -2577,8 +2650,15 @@ class SimulateController extends Controller
                 return;
             }
 
+            foreach ($caps as [$key, , $decay]) {
+                RateLimiter::hit($key, $decay);
+            }
+
             $token = Str::random(64);
-            Cache::put($this->accessLinkCacheKey($token), $email, now()->addMinutes(self::ACCESS_LINK_TTL_MINUTES));
+            $hash = hash('sha256', $token);
+            $expires = now()->addMinutes(self::ACCESS_LINK_TTL_MINUTES);
+            Cache::put($this->accessLinkCacheKey($hash), $email, $expires);
+            Cache::put($this->accessLinkCurrentKey($email), $hash, $expires);
 
             \App\Services\EmailNotificationService::send('public_simulation_access_link', [
                 'email' => $email,
@@ -2612,12 +2692,9 @@ class SimulateController extends Controller
                 $query->where('assigned_id', $user->id);
             }
 
+            // LF-100637 — the list links to the staff page (simulation.view), so
+            // it no longer needs the token Simulation hides.
             $simulations = $query->orderBy('created_at', 'desc')->paginate(20);
-            // The backoffice list links to the public page, so staff need the
-            // token here. It is opted back in deliberately — Simulation hides
-            // public_token by default since LF-100143 — and this branch is
-            // already behind auth + the role checks above.
-            $simulations->getCollection()->each->makeVisible('public_token');
         } else {
             // My simulations: linked to authenticated user
             $simulations = Simulation::where('user_id', Auth::id())

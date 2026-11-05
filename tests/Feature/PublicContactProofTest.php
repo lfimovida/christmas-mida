@@ -4,12 +4,20 @@ namespace Tests\Feature;
 
 use App\Models\EmailNotificationType;
 use App\Models\Lead;
+use App\Models\RealEstateLead;
 use App\Models\Simulation;
+use App\Models\User;
+use App\Notifications\NewFinancingRequestLeadNotification;
 use App\Notifications\PublicSimulationAccessLinkNotification;
+use App\Services\LeadCaptureService;
+use App\Support\ReleaseClientEarly;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\AnonymousNotifiable;
+use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Facades\RateLimiter;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
@@ -117,13 +125,12 @@ class PublicContactProofTest extends TestCase
         $this->postJson('/publico/simulacoes', ['email' => 'Cliente@Example.test'])
             ->assertOk()->assertJson(['success' => true]);
         $url = $this->mailedAccessUrl('cliente@example.test');
-        $path = parse_url($url, PHP_URL_PATH);
 
         // Opening the link (or a mail scanner fetching it) does not use it up.
-        $this->get($path)->assertOk();
-        $this->get($path)->assertOk();
+        $this->get($url)->assertRedirect(route('simulations.public'));
+        $this->get($url)->assertRedirect(route('simulations.public'));
 
-        $response = $this->postJson($path)->assertOk()->assertJson(['success' => true]);
+        $response = $this->postJson(route('simulations.public.access.use'))->assertOk()->assertJson(['success' => true]);
         $this->assertSame([$mine->id], collect($response->json('simulations'))->pluck('id')->all());
         // The listing keeps the LF-100143 projection: four fields, no token.
         $this->assertSame(
@@ -135,8 +142,31 @@ class PublicContactProofTest extends TestCase
         $this->get('/publico/simulacoes/consulta/' . $mine->id)->assertOk();
         $this->get('/publico/simulacoes/consulta/' . $other->id)->assertNotFound();
 
-        // One time only.
-        $this->postJson($path)->assertStatus(410);
+        // One time only: neither this session nor the same link again.
+        $this->postJson(route('simulations.public.access.use'))->assertStatus(410);
+        $this->get($url)->assertRedirect(route('simulations.public'));
+        $this->postJson(route('simulations.public.access.use'))->assertStatus(410);
+    }
+
+    public function test_no_page_script_ever_runs_with_the_token_in_the_address(): void
+    {
+        Notification::fake();
+        $this->simulation();
+
+        $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
+        $url = $this->mailedAccessUrl('cliente@example.test');
+        $token = basename(parse_url($url, PHP_URL_PATH));
+
+        // The link answers with a redirect, not a page, and carries no referrer.
+        $redirect = $this->get($url)->assertRedirect(route('simulations.public'));
+        $redirect->assertHeader('Referrer-Policy', 'no-referrer');
+        $this->assertStringNotContainsString($token, (string) $redirect->headers->get('Location'));
+
+        $page = $this->get('/publico/simulacoes')->assertOk()->assertHeader('Referrer-Policy', 'no-referrer');
+        $this->assertTrue($page->viewData('page')['props']['accessPending']);
+        $this->assertStringNotContainsString($token, $page->getContent());
+        // Nor is the usable link kept in the session.
+        $this->assertStringNotContainsString($token, json_encode(session()->all()));
     }
 
     public function test_the_link_expires(): void
@@ -145,10 +175,90 @@ class PublicContactProofTest extends TestCase
         $this->simulation();
 
         $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
-        $path = parse_url($this->mailedAccessUrl('cliente@example.test'), PHP_URL_PATH);
+        $this->get($this->mailedAccessUrl('cliente@example.test'));
 
         $this->travel(31)->minutes();
-        $this->postJson($path)->assertStatus(410);
+        $this->postJson(route('simulations.public.access.use'))->assertStatus(410);
+    }
+
+    public function test_a_new_link_invalidates_the_older_one(): void
+    {
+        Notification::fake();
+        $this->simulation();
+
+        $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
+        $old = $this->mailedAccessUrl('cliente@example.test');
+
+        $this->travel(4)->minutes();
+        $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
+        $new = $this->mailedAccessUrl('cliente@example.test');
+        $this->assertNotSame($old, $new);
+
+        $this->get($old);
+        $this->postJson(route('simulations.public.access.use'))->assertStatus(410);
+
+        $this->get($new);
+        $this->postJson(route('simulations.public.access.use'))->assertOk();
+    }
+
+    public function test_an_invalid_link_lands_on_the_page_saying_so(): void
+    {
+        $this->get(route('simulations.public.access', 'nao-e-um-token'))->assertRedirect(route('simulations.public'));
+
+        $props = $this->get('/publico/simulacoes')->assertOk()->viewData('page')['props'];
+        $this->assertTrue($props['accessLinkInvalid']);
+        $this->assertFalse($props['accessPending']);
+    }
+
+    public function test_the_lookup_releases_the_client_before_sending_on_a_hit_and_on_a_miss(): void
+    {
+        Notification::fake();
+        $this->simulation();
+        ReleaseClientEarly::$sapi = 'apache2handler';
+
+        try {
+            foreach (['cliente@example.test', 'ninguem@example.test'] as $email) {
+                $this->postJson('/publico/simulacoes', ['email' => $email])
+                    ->assertOk()->assertHeader('Connection', 'close');
+            }
+        } finally {
+            ReleaseClientEarly::$sapi = null;
+            ignore_user_abort(false);
+        }
+    }
+
+    public function test_an_address_gets_at_most_five_links_a_day(): void
+    {
+        Notification::fake();
+        $this->simulation();
+        $this->withoutMiddleware(ThrottleRequests::class);
+
+        for ($i = 0; $i < 7; $i++) {
+            $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])
+                ->assertOk()->assertJson(['success' => true]);
+            $this->travel(4)->minutes();
+        }
+
+        Notification::assertSentTimes(PublicSimulationAccessLinkNotification::class, 5);
+    }
+
+    public function test_the_hourly_caps_stop_the_send_and_not_the_answer(): void
+    {
+        Notification::fake();
+        $this->simulation();
+        $this->withoutMiddleware(ThrottleRequests::class);
+
+        $answer = $this->postJson('/publico/simulacoes', ['email' => 'ninguem@example.test'])->assertOk()->json();
+
+        foreach (['public-simulation-access-ip:127.0.0.1' => 20, 'public-simulation-access-global' => 200] as $key => $max) {
+            RateLimiter::clear($key);
+            for ($i = 0; $i < $max; $i++) {
+                RateLimiter::hit($key, 3600);
+            }
+            $this->assertSame($answer, $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk()->json());
+            Notification::assertNothingSent();
+            RateLimiter::clear($key);
+        }
     }
 
     public function test_the_answer_is_the_same_whether_or_not_the_email_has_simulations(): void
@@ -181,7 +291,10 @@ class PublicContactProofTest extends TestCase
         EmailNotificationType::where('key', 'public_simulation_access_link')->sole()
             ->setting->update(['is_enabled' => false]);
 
-        $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
+        // Nothing goes out, so the page must not say a link may be on its way.
+        $response = $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])
+            ->assertStatus(503)->assertJson(['success' => false]);
+        $this->assertStringContainsString('indisponível', $response->json('error'));
 
         Notification::assertNothingSent();
     }
@@ -258,6 +371,96 @@ class PublicContactProofTest extends TestCase
         $this->assertSame('seguro', $lead->interest);
         $this->assertSame('Nota escrita à mão.', $lead->notes);
         $this->assertTrue($lead->activities()->where('note', 'like', '%não confirmados%922222222%')->exists());
+    }
+
+    public function test_the_staff_alert_flags_unconfirmed_contacts(): void
+    {
+        Notification::fake();
+        $ceo = User::factory()->create();
+        $ceo->assignRole(Role::findOrCreate('CEO', 'web'));
+        EmailNotificationType::where('key', 'new_financing_request_lead')->first()
+            ?->setting->update(['is_enabled' => true, 'recipient_type' => 'roles', 'recipient_roles' => ['CEO']]);
+        Lead::create([
+            'source' => 'centro_lf', 'name' => 'Cliente Real', 'email' => 'vitima@example.test',
+            'phone' => '911111111', 'interest' => 'seguro', 'status' => 'novo',
+        ]);
+
+        $this->post(route('financiamento.store'), [
+            'requested_capital' => 999999,
+            'financing_type' => 'Transferência',
+            'client_name' => 'Outra Pessoa',
+            'client_email' => 'vitima@example.test',
+            'client_phone' => '922222222',
+        ])->assertSessionHasNoErrors();
+
+        Notification::assertSentTo($ceo, NewFinancingRequestLeadNotification::class,
+            fn ($n) => ($n->toArray($ceo)['data']['contacts_unconfirmed'] ?? null) === true);
+
+        $html = view('emails.notifications.new-financing-request-lead', ['data' => [
+            'lead_name' => 'Outra Pessoa', 'assigned_name' => 'Consultor', 'contacts_unconfirmed' => true,
+        ]])->render();
+        $this->assertStringContainsString('contactos não confirmados', $html);
+        $this->assertStringNotContainsString('foram atualizados', $html);
+    }
+
+    public function test_a_new_lead_from_an_unproven_contact_adds_nothing_to_the_person(): void
+    {
+        Notification::fake();
+        $closed = Lead::create([
+            'source' => 'centro_lf', 'name' => 'Cliente Real', 'email' => 'vitima@example.test',
+            'interest' => 'seguro', 'status' => 'perdido',
+        ]);
+        $person = $closed->person;
+        $person->update(['name' => null]);
+
+        $this->post(route('financiamento.store'), [
+            'requested_capital' => 999999,
+            'financing_type' => 'Transferência',
+            'client_name' => 'Outra Pessoa',
+            'client_email' => 'vitima@example.test',
+            'client_phone' => '922222222',
+        ])->assertSessionHasNoErrors();
+
+        $person->refresh();
+        $this->assertNull($person->phone_normalized);
+        $this->assertNull($person->name);
+        // The new card still links to the person, with the contacts it was given.
+        $new = Lead::latest('id')->first();
+        $this->assertNotSame($closed->id, $new->id);
+        $this->assertSame($person->id, $new->person_id);
+    }
+
+    public function test_a_logged_in_agents_real_estate_lead_still_fills_blanks(): void
+    {
+        $lead = Lead::create([
+            'source' => 'centro_lf', 'name' => 'Cliente Real', 'email' => 'cliente@example.test',
+            'interest' => 'imobiliario', 'status' => 'novo',
+        ]);
+        $rel = RealEstateLead::create([
+            'name' => 'Cliente Real', 'email' => 'cliente@example.test', 'phone' => '933333333', 'source' => 'manual',
+        ]);
+
+        LeadCaptureService::captureFromRealEstate($rel, null, true);
+        $this->assertSame('933333333', $lead->fresh()->phone_normalized);
+    }
+
+    public function test_staff_open_a_public_simulation_on_the_staff_page_with_its_data(): void
+    {
+        $ceo = User::factory()->create();
+        $ceo->assignRole(Role::findOrCreate('CEO', 'web'));
+        $simulation = $this->simulation();
+
+        $list = $this->actingAs($ceo)->get('/simular/simulacoes?tab=public');
+        $list->assertOk();
+        $this->assertStringNotContainsString($simulation->public_token, $list->getContent());
+
+        $props = $this->get(route('simulation.view', $simulation->id))->assertOk()->viewData('page')['props']['simulation'];
+        $this->assertSame('299999998', $props['form_data']['policyHolderNIF']);
+
+        // The list's only link is that staff page; the public one lost the data.
+        $page = file_get_contents(resource_path('js/Pages/Simulations/Index.jsx'));
+        $this->assertStringContainsString('route("simulation.view", simulation.id)', $page);
+        $this->assertStringNotContainsString('simulation.view.public', $page);
     }
 
     public function test_the_same_person_coming_back_still_updates_her_lead(): void

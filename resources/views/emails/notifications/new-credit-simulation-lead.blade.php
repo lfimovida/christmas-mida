@@ -26,7 +26,12 @@
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            @if(!empty($data['known_person']))
+                            @if(!empty($data['contacts_unconfirmed']))
+                                {{-- LF-100637 --}}
+                                Foi feita no site uma simulação de crédito com um contacto de uma lead já aberta,
+                                mas sem os restantes contactos dela: <strong>contactos não confirmados</strong>.
+                                A lead e a sua simulação não foram alteradas; a submissão ficou na cronologia.
+                            @elseif(!empty($data['known_person']))
                                 <strong>Pessoa já conhecida</strong>: tinha
                                 {{ (int) ($data['previous_leads_count'] ?? 1) === 1 ? '1 lead anterior' : (int) $data['previous_leads_count'] . ' leads anteriores' }}
                                 do Simulador de Crédito no Centro de Leads — a última{{ !empty($data['previous_lead_reference']) ? ', ' . $data['previous_lead_reference'] . ',' : '' }}

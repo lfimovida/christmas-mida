@@ -60,16 +60,18 @@ class LeadCaptureService
                 'requested_capital' => $data['requested_capital'] ?? null,
                 'financing_type' => $data['financing_type'] ?? null,
             ], fn ($v) => $v !== null && $v !== '');
+            // LF-100637 — contacts not typed by an anonymous visitor: a Meta lead
+            // (Meta's signed feed) or a logged-in staff member's own entry.
+            $trustedContact = ! empty($data['trusted_contact']) || $channel === Lead::CHANNEL_META_LEAD_ADS;
             $existing = self::findDuplicate($email, $phone, $data['real_estate_lead_id'] ?? null, $ownerId, $channel);
 
             if ($existing) {
                 // LF-100637 — measured before anything below changes the lead. A
                 // blank contact is not filled from an unproven match either: the
                 // next submission would then "carry both" and pass this check.
-                // A Meta lead comes from Meta's signed feed, not from a public form.
                 $corroborated = self::corroborates($existing, $email, $phone);
                 $mayEnrich = $corroborated
-                    || $channel === Lead::CHANNEL_META_LEAD_ADS
+                    || $trustedContact
                     || (! empty($data['real_estate_lead_id']) && (int) $existing->real_estate_lead_id === (int) $data['real_estate_lead_id']);
                 // Reconcile: enrich blanks and record the fresh touch, never duplicate.
                 $dirty = false;
@@ -166,6 +168,7 @@ class LeadCaptureService
                 $existing->logActivity('note', null, $touchNote, [
                     'source' => $source,
                 ]);
+                $existing->captureContactsUnconfirmed = ! $mayEnrich;
 
                 return $existing;
             }
@@ -195,6 +198,12 @@ class LeadCaptureService
             }
             // Set through the mutator so phone/phone_normalized are normalised.
             $lead->phone = $phone;
+            // LF-100637 — a new card (the person's lead is closed or someone
+            // else's) still links to the person, but an unproven contact adds
+            // nothing to her. Lead::creating would enrich her otherwise.
+            if (! $trustedContact) {
+                $lead->person_id = \App\Models\LeadPerson::resolveFor($email, $phone, $data['name'] ?? null, false)?->id;
+            }
             $lead->save();
 
             $lead->logActivity('created', null, 'Lead captada automaticamente (' . self::sourceLabel($source) . ').', [
@@ -214,7 +223,7 @@ class LeadCaptureService
      * real_estate_lead_id link (so re-submissions of the same real-estate lead
      * never double-create), then on phone/email.
      */
-    public static function captureFromRealEstate(RealEstateLead $rel, ?string $fallbackName = null): ?Lead
+    public static function captureFromRealEstate(RealEstateLead $rel, ?string $fallbackName = null, bool $trustedContact = false): ?Lead
     {
         return self::capture([
             'source' => 'imobiliario',
@@ -225,6 +234,7 @@ class LeadCaptureService
             'assigned_consultant_id' => $rel->agent_id,
             'real_estate_lead_id' => $rel->id,
             'notes' => $rel->notes,
+            'trusted_contact' => $trustedContact,
         ]);
     }
 
@@ -286,8 +296,9 @@ class LeadCaptureService
      * (email, and phone compared normalised). Not proof either, but it is no
      * longer enough to know one of them.
      */
-    private static function corroborates(Lead $lead, ?string $email, ?string $phone): bool
+    public static function corroborates(Lead $lead, ?string $email, ?string $phone): bool
     {
+        $email = $email !== null ? Str::lower(trim($email)) : null;
         $leadPhone = Lead::normalisePhone($lead->phone);
 
         return $email !== null

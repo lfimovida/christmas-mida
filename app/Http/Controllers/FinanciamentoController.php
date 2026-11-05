@@ -99,9 +99,11 @@ class FinanciamentoController extends Controller
             ]);
         }
 
-        // A returning visitor whose open lead is already being worked: capture()
-        // updated its capital/type in place, so the alert must not say the lead
-        // is waiting to be assigned, and the assignee has to hear about it.
+        // A submission matching an open lead that is already being worked: the
+        // alert must not say the lead is waiting to be assigned, and the assignee
+        // has to hear about it. capture() updated its capital/type only when the
+        // submission carried both contacts; otherwise (LF-100637) the lead did
+        // not change and the alert says the contacts are unconfirmed.
         $assignee = ! $lead->wasRecentlyCreated && $lead->assigned_consultant_id
             ? User::find($lead->assigned_consultant_id)
             : null;
@@ -116,6 +118,7 @@ class FinanciamentoController extends Controller
             'marketing_consent' => $marketingConsent,
             'detail_url' => route('leads.show', $lead->id),
             'assigned_name' => $assignee?->name,
+            'contacts_unconfirmed' => $lead->captureContactsUnconfirmed,
         ];
 
         // The assignee is excluded from the role recipients so a manager who

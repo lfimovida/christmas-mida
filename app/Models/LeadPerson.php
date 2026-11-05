@@ -104,7 +104,7 @@ class LeadPerson extends Model
      * índice único rejeita a segunda criação e volta-se a procurar — a
      * pessoa que a primeira submissão acabou de criar é a que se devolve.
      */
-    public static function resolveFor(?string $email, ?string $phone, ?string $name = null): ?self
+    public static function resolveFor(?string $email, ?string $phone, ?string $name = null, bool $enrich = true): ?self
     {
         $email = self::normaliseEmail($email);
         $phoneKey = Lead::normalisePhone($phone);
@@ -131,7 +131,11 @@ class LeadPerson extends Model
             }
         }
 
-        $person->addContacts($email, $phone, $name);
+        // LF-100637 — $enrich=false: um formulário público anónimo encontra a
+        // pessoa, mas um contacto por provar não lhe acrescenta nada.
+        if ($enrich) {
+            $person->addContacts($email, $phone, $name);
+        }
 
         return $person;
     }

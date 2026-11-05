@@ -104,6 +104,35 @@ class CreditSimulatorLeadCentreTest extends TestCase
         ], $overrides));
     }
 
+    /** LF-100637 — o mesmo trust do /financiamento: um contacto só não altera a lead. */
+    public function test_a_submission_with_only_someone_elses_email_leaves_the_open_lead_alone(): void
+    {
+        Notification::fake();
+        $lead = $this->makeSimulatorLead([], ['loan_amount' => 180000, 'request_call' => false]);
+        $person = $lead->person;
+
+        $this->simulate(['loan_amount' => 90000]);
+        $this->requestContact([
+            'client_name' => 'Outra Pessoa',
+            'client_email' => 'ana@example.com',
+            'client_phone' => '922222222',
+        ]);
+
+        $lead->refresh();
+        $this->assertSame(1, Lead::count());
+        $this->assertSame('Ana Silva', $lead->name);
+        $this->assertSame('911111111', $lead->phone_normalized);
+        $simulation = $lead->creditSimulation;
+        $this->assertSame(180000.0, (float) $simulation->loan_amount);
+        $this->assertFalse((bool) $simulation->request_call);
+        $this->assertSame(1, (int) $simulation->submission_count);
+        $this->assertSame('911111111', $person->fresh()->phone_normalized);
+        // Fica na cronologia, marcado, e a equipa é avisada com a marca.
+        $this->assertTrue($lead->activities()->where('note', 'like', '%Contactos não confirmados%')
+            ->where('note', 'like', '%922%')->exists());
+        Notification::assertSentTimes(NewCreditSimulationLeadNotification::class, 1);
+    }
+
     /** Uma lead do simulador já no Centro de Leads, sem passar pelo formulário. */
     private function makeSimulatorLead(array $lead = [], array $simulation = []): Lead
     {

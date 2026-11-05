@@ -26,7 +26,13 @@
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            @if(!empty($data['assigned_name']))
+                            @if(!empty($data['contacts_unconfirmed']))
+                            {{-- LF-100637 --}}
+                            Foi enviado no site um pedido de financiamento com um contacto de uma lead já
+                            aberta, mas sem os restantes contactos dela: <strong>contactos não confirmados</strong>.
+                            A lead não foi alterada; o pedido ficou na cronologia. Os dados abaixo são os
+                            indicados no formulário e podem não ser da pessoa da lead.
+                            @elseif(!empty($data['assigned_name']))
                             Uma pessoa voltou a enviar um pedido de financiamento no site. A lead dela
                             já está atribuída a {{ $data['assigned_name'] }}; o tipo e o capital da lead
                             foram atualizados com os valores abaixo.
