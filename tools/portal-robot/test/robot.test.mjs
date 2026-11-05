@@ -245,6 +245,17 @@ describe('portal robot against the mock portal', { skip: findChrome() ? false : 
         const { manifest } = await run({ atNifDelayMs: 1500 }, 'at_domicilio', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
         assert.equal(manifest.results[0].status, 'ok');
     });
+    // LF-1560, live run 05/11/2026: after «Confirmar» the robot saw no «Obter» on emissaoCertidao.action
+    test('AT issue: an «Obter» that is not shown is still clicked', async () => {
+        const { manifest, mock } = await run({ issueObter: 'hidden' }, 'at_nao_divida', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+        assert.equal(manifest.results[0].status, 'ok');
+        assert.equal(mock.issued.N, 1);
+    });
+    test('AT issue: no «Obter» on the issue page → the new certificate is taken from «Consultar Certidões»', async () => {
+        const { manifest, lines } = await run({ issueObter: 'missing' }, 'at_nao_divida', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
+        assert.equal(manifest.results[0].status, 'ok');
+        assert.ok(lines.some((l) => l.includes('"issue_page"')), 'what the page had is logged');
+    });
     test('AT certificate form without a NIF: identity_unknown, nothing issued (fail closed)', async () => {
         const { manifest, mock } = await run({ atNifMarkup: 'none' }, 'at_domicilio', { allowIssue: true, identityKey: KEY, expectNifHmac: nifHmac(KEY, '999999990') });
         assert.equal(manifest.results[0].status, 'identity_unknown');

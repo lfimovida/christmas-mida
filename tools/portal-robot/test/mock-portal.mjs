@@ -40,6 +40,10 @@ export function defaultScenario() {
         atNifMarkup: 'text',
         // > 0: the NIF line is filled in by a script this long after load (the robot must wait for it)
         atNifDelayMs: 0,
+        // the issue page as the robot may get it: 'hidden' = «Obter» present but not shown,
+        // 'missing' = no «Obter» at all, the certificate already on «Consultar Certidões»
+        issueObter: 'shown',
+        listedIssued: null,
         atLoggedIn: true,
         ssLoggedIn: true,
         // AT
@@ -236,6 +240,11 @@ export async function startMockPortal(initial = {}) {
             }
             if (u.pathname === '/pt/emissaoCertidao.action') {
                 const t = u.searchParams.get('tipoCertidao');
+                if (state.issueObter === 'missing') {
+                    state.listedIssued = t;
+                    return send(res, 200, html('Identificação do Sujeito Passivo', '<p>Pedido registado.</p><form name="pesquisa"></form>'));
+                }
+                const hide = state.issueObter === 'hidden' ? ' style="display:none"' : '';
                 return send(
                     res,
                     200,
@@ -244,7 +253,7 @@ export async function startMockPortal(initial = {}) {
                         `<p>NIF: 999999990 Nome: CONTRIBUINTE TESTE</p>
                          <form name="doc" action="consultaCertidao.action" method="post" target="_blank">
                            <input type="hidden" name="nif" value="${state.nif}"><input type="hidden" name="tipoCertidao" value="${t}"><input type="hidden" name="certidaoId" value="">
-                           <button name="obterBtn" type="submit">Obter</button></form>`,
+                           <input type="submit" id="obterBtn" name="obterBtn" value="Obter"${hide}></form>`,
                     ),
                 );
             }
@@ -278,6 +287,7 @@ export async function startMockPortal(initial = {}) {
                 if (state.certListBroken) return send(res, 200, html('Consultar Certidões', '<p>Pedido inválido.</p>'));
                 const all = [['21', 'Expirada', 'C1']];
                 if (state.domicilioListed) all.push(['O', state.domicilioActive ? 'Activa' : 'Expirada', 'C2']);
+                if (state.listedIssued) all.push([state.listedIssued, 'Activa', 'C3']);
                 // reached without the form: an empty list
                 const rows = (state.certFormSeen ? all : [])
                     .map(
