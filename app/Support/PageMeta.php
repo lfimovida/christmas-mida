@@ -57,6 +57,7 @@ final class PageMeta
         'public.bank-choice.show' => 'Simulações e comparações',
         'public.docs.show' => 'Documentos necessários',
         'simulation.view.public' => 'Simulação',
+        'simulations.public.access' => 'Consultar simulações', // LF-100637
         'public.real-estate-listing-contract.show' => 'Contrato de angariação',
         'public.real-estate-property-docs.show' => 'Documentos do imóvel',
         'password.reset' => 'Redefinir palavra-passe',

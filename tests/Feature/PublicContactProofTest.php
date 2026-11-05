@@ -228,6 +228,38 @@ class PublicContactProofTest extends TestCase
         $this->assertTrue($lead->activities()->where('note', 'like', '%999 999,00%')->exists());
     }
 
+    public function test_a_blank_contact_cannot_be_planted_to_pass_the_check_later(): void
+    {
+        Notification::fake();
+        $lead = Lead::create([
+            'source' => 'centro_lf',
+            'name' => 'Cliente Real',
+            'email' => 'vitima@example.test',
+            'interest' => 'seguro',
+            'status' => 'novo',
+            'notes' => 'Nota escrita à mão.',
+        ]);
+        $submit = fn () => $this->post(route('financiamento.store'), [
+            'requested_capital' => 999999,
+            'financing_type' => 'Transferência',
+            'client_name' => 'Outra Pessoa',
+            'client_email' => 'vitima@example.test',
+            'client_phone' => '922222222',
+        ])->assertSessionHasNoErrors();
+
+        // Twice: the first must not leave the attacker's phone on the lead, or
+        // the second would carry both contacts and rewrite it.
+        $submit();
+        $submit();
+
+        $lead->refresh();
+        $this->assertNull($lead->phone_normalized);
+        $this->assertNull($lead->requested_capital);
+        $this->assertSame('seguro', $lead->interest);
+        $this->assertSame('Nota escrita à mão.', $lead->notes);
+        $this->assertTrue($lead->activities()->where('note', 'like', '%não confirmados%922222222%')->exists());
+    }
+
     public function test_the_same_person_coming_back_still_updates_her_lead(): void
     {
         $submit = fn (array $o) => $this->post(route('financiamento.store'), array_merge([

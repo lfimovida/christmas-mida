@@ -63,13 +63,18 @@ class LeadCaptureService
             $existing = self::findDuplicate($email, $phone, $data['real_estate_lead_id'] ?? null, $ownerId, $channel);
 
             if ($existing) {
-                // LF-100637 — measured before the blanks below are filled from
-                // this same submission.
+                // LF-100637 — measured before anything below changes the lead. A
+                // blank contact is not filled from an unproven match either: the
+                // next submission would then "carry both" and pass this check.
+                // A Meta lead comes from Meta's signed feed, not from a public form.
                 $corroborated = self::corroborates($existing, $email, $phone);
+                $mayEnrich = $corroborated
+                    || $channel === Lead::CHANNEL_META_LEAD_ADS
+                    || (! empty($data['real_estate_lead_id']) && (int) $existing->real_estate_lead_id === (int) $data['real_estate_lead_id']);
                 // Reconcile: enrich blanks and record the fresh touch, never duplicate.
                 $dirty = false;
-                if (! $existing->email && $email) { $existing->email = $email; $dirty = true; }
-                if (! $existing->phone && $phone) { $existing->phone = $phone; $dirty = true; }
+                if ($mayEnrich && ! $existing->email && $email) { $existing->email = $email; $dirty = true; }
+                if ($mayEnrich && ! $existing->phone && $phone) { $existing->phone = $phone; $dirty = true; }
                 if (! $existing->real_estate_lead_id && ! empty($data['real_estate_lead_id'])) {
                     $existing->real_estate_lead_id = $data['real_estate_lead_id'];
                     $dirty = true;
@@ -96,7 +101,7 @@ class LeadCaptureService
                 }
                 // A simulator lead has no name; a later entry that asks for one fills it.
                 $incomingName = trim((string) ($data['name'] ?? ''));
-                if ($incomingName !== '' && in_array(trim((string) $existing->name), ['', 'Sem nome'], true)) {
+                if ($mayEnrich && $incomingName !== '' && in_array(trim((string) $existing->name), ['', 'Sem nome'], true)) {
                     $existing->name = $incomingName;
                     $dirty = true;
                 }
@@ -141,7 +146,7 @@ class LeadCaptureService
                 }
                 // LF-1137 — a pessoa por trás da lead ganha o contacto que
                 // ainda não tinha (nunca perde o que já tem).
-                if ($existing->person) {
+                if ($mayEnrich && $existing->person) {
                     $existing->person->addContacts($email, $phone, $data['name'] ?? null);
                 }
                 // Keep the fresh submission's content: the message would be
@@ -150,6 +155,13 @@ class LeadCaptureService
                 $touchNote = 'Novo contacto via ' . self::sourceLabel($source) . '.';
                 if (! empty($data['notes'])) {
                     $touchNote .= "\n" . $data['notes'];
+                }
+                // LF-100637 — what an unproven match left off the lead stays here,
+                // marked as such, for staff to judge.
+                if (! $mayEnrich) {
+                    $touchNote .= "\nContactos indicados (não confirmados): " . implode(' · ', array_filter([
+                        trim((string) ($data['name'] ?? '')), $email, $phone,
+                    ]));
                 }
                 $existing->logActivity('note', null, $touchNote, [
                     'source' => $source,

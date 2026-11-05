@@ -2431,10 +2431,12 @@ class SimulateController extends Controller
      */
     public function showPublicSimulationAccess(string $token)
     {
+        $valid = Cache::has($this->accessLinkCacheKey($token));
+
         return Inertia::render('Simulations/PublicIndex', [
             'simulations' => null,
-            'accessToken' => Cache::has($this->accessLinkCacheKey($token)) ? $token : null,
-            'accessLinkInvalid' => ! Cache::has($this->accessLinkCacheKey($token)),
+            'accessToken' => $valid ? $token : null,
+            'accessLinkInvalid' => ! $valid,
         ]);
     }
 
