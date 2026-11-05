@@ -502,6 +502,9 @@ class QaAccountsSeeder extends Seeder
         // automática.
         [$refused, $createdRefused] = $this->creditProposal($owner, 1, $fundingSectorId, [
             'stage' => 'Recusado RGPD',
+            // O estado que uma recusa real escreve (CheckExpiredRgpdConsents).
+            'proposal_status_id' => ProposalStatus::where('slug', 'funding-rgpd-rejected')->value('id')
+                ?? ProposalStatus::where('slug', 'funding-pending-validation')->value('id'),
             'created_at' => $old,
         ], 'CR');
         $counts['processos recusado rgpd'] = $createdRefused;

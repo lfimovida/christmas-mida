@@ -94,6 +94,7 @@ class QaAccountsSeederTest extends TestCase
             [5, 'Pendente de Elementos', 'insurance-pending-elements', 1],
             [7, 'Recusada', 'insurance-refused', 1],
             [8, 'Pendente de Validação', 'funding-pending-validation', 2],
+            [9, 'Recusado RGPD', 'funding-rgpd-rejected', 2],
         ] as [$id, $name, $slug, $sector]) {
             ProposalStatus::firstOrCreate(['id' => $id], [
                 'name' => $name,
@@ -225,6 +226,7 @@ class QaAccountsSeederTest extends TestCase
 
         $process = Proposal::findOrFail($lead->proposal_id);
         $this->assertSame('Recusado RGPD', $process->stage);
+        $this->assertSame('funding-rgpd-rejected', ProposalStatus::find($process->proposal_status_id)->slug);
         $this->assertStringStartsWith('QA-', $process->number);
         $this->assertTrue(Lead::anyProcessRgpdLocked([$process->id]));
         $this->assertSame(0, ProposalRgpdConsent::where('proposal_id', $process->id)->count());
@@ -274,6 +276,13 @@ class QaAccountsSeederTest extends TestCase
 
     public function test_nao_envia_nada_ao_semear_os_dados_de_validacao(): void
     {
+        // MailFake::raw() não regista nada, por isso um Mail::raw solto ficava
+        // verde: escuta-se também o evento real de envio.
+        $sent = 0;
+        \Illuminate\Support\Facades\Event::listen(
+            [\Illuminate\Mail\Events\MessageSending::class, \Illuminate\Mail\Events\MessageSent::class],
+            function () use (&$sent) { $sent++; }
+        );
         \Illuminate\Support\Facades\Mail::fake();
         \Illuminate\Support\Facades\Notification::fake();
 
@@ -281,6 +290,18 @@ class QaAccountsSeederTest extends TestCase
 
         \Illuminate\Support\Facades\Mail::assertNothingSent();
         \Illuminate\Support\Facades\Notification::assertNothingSent();
+        $this->assertSame(0, $sent, 'o seeder disparou um evento de envio de email');
+
+        // O seeder faz Mail::fake() à cabeça, que engole um Mail::raw sem rasto
+        // (nem evento, nem registo): só a fonte o mostra. Fora a própria linha
+        // do fake, nenhum envio pode lá estar.
+        $source = file_get_contents(base_path('database/seeders/QaAccountsSeeder.php'));
+        $source = preg_replace('~/\*.*?\*/|//[^\n]*~s', '', $source);
+        $this->assertDoesNotMatchRegularExpression(
+            '/Mail::(raw|send|to|html|plain|queue|later|bcc|cc)\b|->notify(Now)?\(|Notification::(send|route)|Whatsapp|WhatsApp/i',
+            $source,
+            'o seeder contém uma chamada de envio'
+        );
     }
 
     public function test_e_idempotente(): void

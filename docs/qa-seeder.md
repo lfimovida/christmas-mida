@@ -7,6 +7,8 @@ produção no mês corrente que as torna verificáveis.
 php artisan db:seed --class='Database\Seeders\QaAccountsSeeder'
 ```
 
+Em dev corre-se como o utilizador da app (`docker exec -u www-data …`), nunca como root, senão os ficheiros do disco privado ficam de root.
+
 **Correr isto como ÚLTIMO passo de cada refresh do dump de produção para dev.**
 É a única parte que interessa: o seeder em si não protege de nada se não for
 chamado. As contas já existiram uma vez em dev e um refresh comeu-as — o que
