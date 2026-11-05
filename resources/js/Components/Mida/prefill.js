@@ -42,3 +42,15 @@ export function takePrefill(form, allowed, now = Date.now()) {
     }
     return values;
 }
+
+/**
+ * LF-100598 — fechar (Cancelar ou fora do modal) um formulário que a Mida
+ * preencheu. Os valores ficam no estado do `useForm` montado e voltariam a
+ * aparecer ao reabrir à mão; por isso, e só nesse caso, o formulário é reposto.
+ * Um rascunho manual não passa por aqui: continua como estava ao cancelar.
+ * Devolve o novo valor da marca «preenchido pela Mida» (sempre false).
+ */
+export function dismissMidaPrefill(prefilledByMida, reset) {
+    if (prefilledByMida) reset();
+    return false;
+}
