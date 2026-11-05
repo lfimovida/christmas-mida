@@ -22,6 +22,7 @@ import { guardBackForwardLoad, installHistoryGuard, readInitialPage } from '@/li
 import AppErrorBoundaryFallback from '@/Components/AppErrorBoundaryFallback';
 import { installFilterMemory } from '@/lib/filterMemory';
 import { recordVisit } from '@/lib/breadcrumbs';
+import { scrubBreadcrumb, scrubEvent, scrubTokens } from '@/lib/sentryScrub';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
@@ -48,8 +49,12 @@ if (
         // é um erro; se a guarda desistiu (mesmo chunk já recarregado) o evento passa.
         beforeSend: (event, hint) => {
             const original = hint?.originalException;
-            return original && typeof original === 'object' && handledChunkErrors.has(original) ? null : event;
+            if (original && typeof original === 'object' && handledChunkErrors.has(original)) return null;
+            // LF-100645 — o código dos links /publico/... nunca chega ao GlitchTip.
+            return scrubEvent(event);
         },
+        beforeSendTransaction: (event) => scrubEvent(event),
+        beforeBreadcrumb: (breadcrumb) => scrubBreadcrumb(breadcrumb),
     });
 }
 
@@ -93,7 +98,7 @@ router.on('exception', makeInertiaExceptionHandler({
         }
         Sentry.captureMessage('Pedido sem resposta (Network Error)', {
             level: 'warning',
-            tags: { request_method: exception.config?.method, request_path: requestPath },
+            tags: { request_method: exception.config?.method, request_path: scrubTokens(requestPath) },
         });
     },
 }));

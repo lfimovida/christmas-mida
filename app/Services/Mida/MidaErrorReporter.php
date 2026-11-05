@@ -2,6 +2,7 @@
 
 namespace App\Services\Mida;
 
+use App\Logging\RedactClientData;
 use App\Models\User;
 use Illuminate\Support\Facades\Log;
 use Sentry\ExceptionDataBag;
@@ -37,6 +38,25 @@ class MidaErrorReporter
      */
     public const SCRUBBED_HEADERS = ['x-portal-tab', 'x-portal-robot-signature'];
 
+    /**
+     * LF-100645 (auditoria #33) — a exceção não tratada chega ao SDK do
+     * Sentry/GlitchTip pela integração do handler, fora do Monolog, e por isso
+     * ao lado da RedactClientData (LF-100153): o `getMessage()` de uma
+     * QueryException traz o SQL com os bindings (NIF, email). Aqui o texto de
+     * cada exceção e a mensagem do evento passam pelo mesmo redactor.
+     */
+    private static function redactClientData(\Sentry\Event $event): void
+    {
+        $redactor = new RedactClientData();
+        foreach ($event->getExceptions() as $exception) {
+            $exception->setValue($redactor->redactString($exception->getValue()));
+        }
+        $message = $event->getMessage();
+        if ($message !== null && $message !== '') {
+            $event->setMessage($redactor->redactString($message), $event->getMessageParams(), $event->getMessageFormatted() === null ? null : $redactor->redactString($event->getMessageFormatted()));
+        }
+    }
+
     public static function boundedEvent(#[\SensitiveParameter] \Sentry\Event $event): \Sentry\Event
     {
         $request = $event->getRequest();
@@ -48,6 +68,8 @@ class MidaErrorReporter
             }
             $event->setRequest($request);
         }
+
+        self::redactClientData($event);
 
         $message = $event->getMessage() ?? '';
         $isMida = str_starts_with($message, 'Mida') || str_starts_with($message, 'Azure OpenAI')
