@@ -10,6 +10,17 @@ namespace App\Notifications;
  */
 class RgpdWithdrawalBankNoticeNotification extends BaseNotification
 {
+    /**
+     * Fora do registo automático (LogProposalEmail): o serviço grava ele próprio
+     * a linha do histórico, com o assunto expurgado e o nome do banco. O
+     * listener gravava uma segunda, com o assunto real (nome do titular) —
+     * duas linhas por aviso e o nome no histórico.
+     */
+    public function logRelatedModel(): ?\Illuminate\Database\Eloquent\Model
+    {
+        return null;
+    }
+
     protected function getSubject(): string
     {
         $who = trim((string) ($this->data['client_name'] ?? ''));

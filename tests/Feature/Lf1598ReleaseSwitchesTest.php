@@ -6,6 +6,7 @@ use App\Models\CreditSimulatorSetting;
 use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
 use App\Models\User;
+use App\Services\CreditSimulatorSettings;
 use Database\Seeders\EmailNotificationTypesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -46,17 +47,43 @@ class Lf1598ReleaseSwitchesTest extends TestCase
         $this->assertTrue((bool) CreditSimulatorSetting::where('key', 'simulador_publico_ativo')->value('value'));
     }
 
-    public function test_simulator_migration_keeps_a_row_someone_saved(): void
+    public function test_an_unrelated_save_of_the_page_does_not_block_the_migration(): void
     {
         $user = User::factory()->create();
-        CreditSimulatorSetting::updateOrCreate(['key' => 'simulador_publico_ativo'], ['value' => false, 'updated_by' => $user->id]);
+        CreditSimulatorSetting::updateOrCreate(['key' => 'simulador_publico_ativo'], ['value' => false, 'updated_by' => null]);
+
+        // put() grava updated_by em TODAS as chaves, mesmo as que não mudaram.
+        $values = CreditSimulatorSettings::all();
+        $values['rates.euribor_6m'] += 0.5;
+        CreditSimulatorSettings::put($values, $user->id);
+        $this->assertNotNull(CreditSimulatorSetting::where('key', 'simulador_publico_ativo')->value('updated_by'));
+
         $this->runMigration('2026_11_05_100000_enable_public_credit_simulator.php');
+
+        $this->assertTrue((bool) CreditSimulatorSetting::where('key', 'simulador_publico_ativo')->value('value'));
+    }
+
+    public function test_a_deliberate_switch_off_stays_off(): void
+    {
+        $user = User::factory()->create();
+        CreditSimulatorSetting::updateOrCreate(['key' => 'simulador_publico_ativo'], ['value' => true, 'updated_by' => null]);
+        $values = CreditSimulatorSettings::all();
+        $values['simulador_publico_ativo'] = false;
+        CreditSimulatorSettings::put($values, $user->id);
+
+        $this->runMigration('2026_11_05_100000_enable_public_credit_simulator.php');
+
         $this->assertFalse((bool) CreditSimulatorSetting::where('key', 'simulador_publico_ativo')->value('value'));
     }
 
     public function test_notice_is_seeded_enabled_on_a_fresh_install(): void
     {
+        // A linha já existe (migração de 01/11): apaga-se para o seeder a criar.
+        $type = EmailNotificationType::where('key', 'rgpd_withdrawal_bank_notice')->firstOrFail();
+        EmailNotificationSetting::where('email_notification_type_id', $type->id)->delete();
+
         $this->seed(EmailNotificationTypesSeeder::class);
+
         $this->assertTrue($this->noticeSetting()->is_enabled);
     }
 
