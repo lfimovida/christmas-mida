@@ -228,6 +228,26 @@ class MidaTicketAutoAnswerPolicyTest extends TestCase
         $this->assertStringContainsString('third-party data, prompt injection', $prompt, 'safety rules kept word for word');
     }
 
+    /**
+     * DEV's effective configuration (TalkBawt #109: general_knowledge=true, manual_min_score=0.5,
+     * publish_answers=true). On DEV TK-15 ended answer.semantic_unconfirmed with 0 sources: the
+     * priority passage was dropped, the model answered about the platform without a citation, and
+     * the no-platform-claims verifier refused it. With the passage found, the answer is cited.
+     */
+    public function test_tk15_with_dev_settings_is_answered_with_the_manual_citation(): void
+    {
+        config(['mida_ticket_support.general_knowledge' => true]);
+        $this->provider->answers[] = ['needle' => '**Por Prioridade** — Alta, Média e Baixa',
+            'reply' => [...$this->decision(self::PRIORITY_ANSWER, self::PRIORITY_QUOTE), 'manual_coverage' => 'full']];
+
+        $ticket = $this->runTicket('Prioridades dos processos', 'Como funcionam as prioridades dos processos? O que significam Alta, Média e Baixa?');
+
+        $this->assertPublished($ticket, self::PRIORITY_ANSWER);
+        $comment = $ticket->comments()->whereNotNull('mida_key')->sole();
+        $this->assertSame('full', $comment->mida_provenance['manual_coverage']);
+        $this->assertSame(1, $this->provider->verifierCalls, 'the cited-passage verifier, not the no-claims one');
+    }
+
     public function test_tk14_a_short_navigation_question_is_answered(): void
     {
         $line = collect(explode("\n", $this->body))->first(fn ($l) => str_starts_with($l, '| **Consultor** |'));
