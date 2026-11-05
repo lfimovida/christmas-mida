@@ -369,9 +369,9 @@ class MidaSystemPrompt
         $lines[] = 'Notificações → /notificacoes.';
         // LF-1488 — «O Meu Contrato» (LF-1161): a mesma regra do cartão e da página
         // (ConsultantContractAccess), por pessoa e não por cargo. A página inicial
-        // do formando não desenha o cartão (Homepage/Trainee.jsx, showMyContract=false):
-        // a Mida não manda procurar aí o que não está.
-        if ($homepageRole !== 'Trainee' && \App\Support\ConsultantContractAccess::allows($user)) {
+        // do formando também o tem (TraineeResponsibilities.jsx desenha-o; o
+        // showMyContract=false só desliga o do layout genérico), LF-1592.
+        if (\App\Support\ConsultantContractAccess::allows($user)) {
             $lines[] = 'O Meu Contrato → /academia/contrato (cartão «O Meu Contrato» na página inicial: o contrato assinado e o registo de que a cópia do BI/CC foi eliminada, só em leitura).';
         }
         // LF-100512 — só a quem a definição «Quem abre as reuniões da Mida» dá o painel.
