@@ -5,31 +5,54 @@ import TextInput from "@/Components/TextInput";
 import { useState } from "react";
 import { Button } from "@headlessui/react";
 
-export default function PublicSimulationsIndex() {
+export default function PublicSimulationsIndex({ simulations: grantedSimulations = null, accessToken = null, accessLinkInvalid = false }) {
     const [email, setEmail] = useState("");
-    const [phone, setPhone] = useState("");
-    const [simulations, setSimulations] = useState(null);
+    // LF-100637 — a lista só chega depois de usado o link enviado por email
+    // (ou, ao voltar de um detalhe, o que esta sessão já abriu).
+    const [simulations, setSimulations] = useState(
+        grantedSimulations && grantedSimulations.length > 0 ? grantedSimulations : null
+    );
     const [loading, setLoading] = useState(false);
-    const [error, setError] = useState("");
+    const [error, setError] = useState(accessLinkInvalid ? "Este link já foi usado ou expirou. Peça um novo link abaixo." : "");
+    const [message, setMessage] = useState("");
+    const [pendingToken, setPendingToken] = useState(accessToken);
 
     const handleSearch = async (e) => {
         e.preventDefault();
         setLoading(true);
         setError("");
+        setMessage("");
 
         try {
-            const response = await window.axios.post(route("simulations.public"), { email, phone });
+            const response = await window.axios.post(route("simulations.public"), { email });
 
             const result = response.data;
 
             if (result.success) {
-                setSimulations(result.simulations || []);
+                setMessage(result.message || "");
             } else {
-                setError(result.error || "Erro ao buscar simulações");
+                setError(result.error || "Erro ao pedir o link de acesso.");
             }
         } catch (err) {
-            setError(err.response?.data?.error || "Erro ao buscar simulações. Tente novamente.");
+            setError(err.response?.data?.error || "Erro ao pedir o link de acesso. Tente novamente.");
         } finally {
+            setLoading(false);
+        }
+    };
+
+    // LF-100637 — abrir o link não o gasta (os leitores de email abrem-no
+    // antes da pessoa); é este botão que o usa.
+    const handleUseLink = async () => {
+        setLoading(true);
+        setError("");
+
+        try {
+            const response = await window.axios.post(route("simulations.public.access.use", pendingToken));
+            setSimulations(response.data.simulations || []);
+        } catch (err) {
+            setError(err.response?.data?.error || "Erro ao abrir as simulações. Tente novamente.");
+        } finally {
+            setPendingToken(null);
             setLoading(false);
         }
     };
@@ -66,9 +89,26 @@ export default function PublicSimulationsIndex() {
                 <div className="pt-6 md:pt-12 px-4 md:px-8 lg:px-40">
                     {/* LF-100369 F2 — o título é o <h1> do GuestLayout; o repetido saiu. */}
 
+                    {pendingToken && (
+                        <div className="bg-white rounded-2xl p-6 md:p-8 mb-8 text-center">
+                            <p className="text-neutral-700 mb-6">
+                                Clique no botão para ver as simulações associadas ao seu email.
+                            </p>
+                            <Button
+                                type="button"
+                                onClick={handleUseLink}
+                                disabled={loading}
+                                className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50"
+                            >
+                                {loading ? "A ABRIR..." : "VER AS MINHAS SIMULAÇÕES"}
+                            </Button>
+                        </div>
+                    )}
+
                     <form onSubmit={handleSearch} className="mb-8">
                         <div className="bg-white rounded-2xl p-6 md:p-8">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+                            {/* LF-100637 — só o email: é para ele que vai o link de acesso. */}
+                            <div className="mb-6">
                                 <TextInput
                                     name="email"
                                     title="EMAIL"
@@ -76,19 +116,17 @@ export default function PublicSimulationsIndex() {
                                     value={email}
                                     onChange={(e) => setEmail(e.target.value)}
                                     type="email"
-                                />
-                                <TextInput
-                                    name="phone"
-                                    title="TELEFONE"
-                                    className="bg-neutral-100 text-primary p-4"
-                                    value={phone}
-                                    onChange={(e) => setPhone(e.target.value)}
-                                    type="tel"
+                                    required
                                 />
                             </div>
                             {error && (
                                 <div className="mb-4 p-4 bg-red-100 text-red-700 rounded-lg">
                                     {error}
+                                </div>
+                            )}
+                            {message && (
+                                <div className="mb-4 p-4 bg-neutral-100 text-primary rounded-lg" role="status">
+                                    {message}
                                 </div>
                             )}
                             <div className="flex justify-center">
@@ -97,7 +135,7 @@ export default function PublicSimulationsIndex() {
                                     disabled={loading}
                                     className="bg-accent hover:bg-accent-hover text-accent-foreground p-3 md:p-4 text-lg md:text-2xl font-bold px-8 md:pl-12 md:pr-12 rounded-full w-full md:w-auto disabled:opacity-50"
                                 >
-                                    {loading ? "A PROCURAR..." : "PROCURAR"}
+                                    {loading && !pendingToken ? "A ENVIAR..." : "RECEBER LINK DE ACESSO"}
                                 </Button>
                             </div>
                         </div>
@@ -109,7 +147,7 @@ export default function PublicSimulationsIndex() {
                                 Simulações Encontradas ({simulations.length})
                             </h2>
                             {simulations.length === 0 ? (
-                                <p className="text-neutral-700">Nenhuma simulação encontrada com os dados fornecidos.</p>
+                                <p className="text-neutral-700">Nenhuma simulação encontrada para este email.</p>
                             ) : (
                                 <div className="space-y-4">
                                     {simulations.map((simulation) => (

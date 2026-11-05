@@ -63,6 +63,9 @@ class LeadCaptureService
             $existing = self::findDuplicate($email, $phone, $data['real_estate_lead_id'] ?? null, $ownerId, $channel);
 
             if ($existing) {
+                // LF-100637 — measured before the blanks below are filled from
+                // this same submission.
+                $corroborated = self::corroborates($existing, $email, $phone);
                 // Reconcile: enrich blanks and record the fresh touch, never duplicate.
                 $dirty = false;
                 if (! $existing->email && $email) { $existing->email = $email; $dirty = true; }
@@ -105,8 +108,16 @@ class LeadCaptureService
                 // website GC rule nor converted into a credit process. Scoped
                 // to the financing channel only: a simulation touching an
                 // already-assigned lead of another channel must not relabel it.
+                //
+                // LF-100637 (audit lead #60) — an email or a phone alone is not
+                // proof that the submitter is the lead's person: anyone who knows
+                // it could relabel the lead, replace its capital/type and its
+                // note. Only a submission that carries BOTH contacts the lead
+                // already has may rewrite it; otherwise the request is kept on
+                // the timeline note below and the staff alert, and the lead's
+                // own fields stay as they are ($corroborated, measured above).
                 $switchedToFinancing = false;
-                if ($channel === Lead::CHANNEL_SITE_FINANCING && $existing->capture_channel !== $channel) {
+                if ($corroborated && $channel === Lead::CHANNEL_SITE_FINANCING && $existing->capture_channel !== $channel) {
                     $existing->capture_channel = $channel;
                     $existing->interest = $interest;
                     $dirty = true;
@@ -114,11 +125,13 @@ class LeadCaptureService
                 }
                 // The latest request is what the lead is about now; the previous
                 // one stays in the timeline note of that earlier capture.
-                $existing->fill($financing);
+                if ($corroborated) {
+                    $existing->fill($financing);
+                }
                 // The automatic summary note follows the latest request too, or the
                 // process born on conversion would carry the old values next to the
                 // new ones. A note someone wrote by hand is left alone.
-                if ($financing && ! empty($data['notes'])
+                if ($corroborated && $financing && ! empty($data['notes'])
                     && ($switchedToFinancing || str_starts_with((string) $existing->notes, self::FINANCING_NOTE_PREFIX))) {
                     $existing->notes = $data['notes'];
                 }
@@ -254,6 +267,22 @@ class LeadCaptureService
                 ->whereNull('proposal_id'))
             ->latest('id')
             ->first();
+    }
+
+    /**
+     * LF-100637 — the submission carries both contacts the lead already has
+     * (email, and phone compared normalised). Not proof either, but it is no
+     * longer enough to know one of them.
+     */
+    private static function corroborates(Lead $lead, ?string $email, ?string $phone): bool
+    {
+        $leadPhone = Lead::normalisePhone($lead->phone);
+
+        return $email !== null
+            && $lead->email !== null
+            && Str::lower(trim($lead->email)) === $email
+            && $leadPhone !== null
+            && $leadPhone === Lead::normalisePhone($phone);
     }
 
     private static function sourceLabel(string $source): string

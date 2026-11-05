@@ -37,10 +37,10 @@ class Simulation extends Model
      * This is defence in depth ONLY. The real fix is the explicit projection in
      * SimulateController::publicSimulations() — do not lean on this list.
      *
-     * form_data / api_response are deliberately NOT hidden: the token-gated
-     * detail pages (Simulations/PublicView, Simulations/View) render them back
-     * to the person the data belongs to. Their exposure is fixed at the
-     * boundary that leaked them, not by blinding the whole model.
+     * form_data / api_response are deliberately NOT hidden: the staff detail
+     * page (Simulations/View) renders them. Their exposure is fixed at the
+     * boundary that leaked them, not by blinding the whole model — since
+     * LF-100637 the public pages get SimulateController::publicDetail().
      */
     protected $hidden = [
         'public_token',

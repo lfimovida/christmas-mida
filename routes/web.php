@@ -281,6 +281,14 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/simulacoes', [SimulateController::class, 'publicSimulations'])
         ->middleware('throttle:public-simulation-lookup')
         ->name('simulations.public.search');
+    // LF-100637 — the one-time link the lookup emails. The GET only shows the
+    // page (mail scanners fetch links); the POST uses the link and grants this
+    // session. Two segments, so it never reaches the {token} route below.
+    Route::get('/simulacoes/acesso/{token}', [SimulateController::class, 'showPublicSimulationAccess'])
+        ->name('simulations.public.access');
+    Route::post('/simulacoes/acesso/{token}', [SimulateController::class, 'usePublicSimulationAccess'])
+        ->middleware('throttle:public-simulation-lookup')
+        ->name('simulations.public.access.use');
     // Opened from the lookup above: by id, gated on that session's grant, so
     // the lookup never has to hand out the permanent token.
     Route::get('/simulacoes/consulta/{id}', [SimulateController::class, 'viewPublicSimulationFromLookup'])

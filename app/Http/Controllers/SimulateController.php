@@ -2371,103 +2371,124 @@ class SimulateController extends Controller
     /** Cap on that list, so a long-lived session cannot grow without bound. */
     private const LOOKUP_GRANT_LIMIT = 100;
 
+    /**
+     * LF-100637 — validade (minutos) do link de acesso enviado por email, e a
+     * pausa entre dois envios para o mesmo endereço.
+     */
+    private const ACCESS_LINK_TTL_MINUTES = 30;
+    private const ACCESS_LINK_RESEND_COOLDOWN_MINUTES = 3;
+
     // Public view methods
 
     /**
-     * "Consultar Simulações" — public lookup by email and/or phone (LF-100143).
+     * "Consultar Simulações" — public lookup (LF-100143, LF-100637).
      *
      * This endpoint is unauthenticated, CSRF-exempt (bootstrap/app.php) and the
      * `publico` group carries no auth, so anything returned here is returned to
-     * whoever asks. It used to answer with the raw Eloquent models, and
-     * Simulation has no $hidden — so every hit shipped form_data (NIF, data de
-     * nascimento, profissão, respostas de saúde), api_response and, worst of
-     * all, public_token: the credential that opens the simulation for good.
-     * A 9-digit PT mobile space is enumerable, so that was a credential vending
-     * machine.
+     * whoever asks. LF-100143 took the token and form_data out of the JSON, but
+     * the lookup still opened the matched simulations in the caller's session:
+     * knowing someone's email or phone was enough to read their NIF and health
+     * answers one request later (audit lead #7).
      *
-     * Two changes:
-     *  1. An explicit projection — only the four fields the listing renders.
-     *     No token, no form_data, no api_response. The projection is the fix;
-     *     the model's $hidden is only defence in depth behind it.
-     *  2. The "Ver detalhes" link no longer carries the permanent token. The
-     *     matched ids are recorded in THIS browser session and the detail page
-     *     is opened by id through viewPublicSimulationFromLookup(). The token
-     *     keeps working for the links we email out; it just never crosses this
-     *     boundary any more.
+     * LF-100637: a contact value is an identifier, not proof. The lookup now
+     * takes an email only, opens nothing and lists nothing; when that address
+     * has public simulations it is sent a one-time link (Email Settings type
+     * `public_simulation_access_link`). The answer is the same either way, so
+     * the endpoint no longer tells whether an address has simulations.
      */
     public function publicSimulations(Request $request)
     {
         if ($request->isMethod('post')) {
-            $email = $request->input('email');
-            $phone = $request->input('phone');
+            $email = Str::lower(trim((string) $request->input('email')));
 
-            if (empty($email) && empty($phone)) {
+            if ($email === '' || ! filter_var($email, FILTER_VALIDATE_EMAIL)) {
                 return response()->json([
                     'success' => false,
-                    'error' => 'Por favor, forneça pelo menos um email ou telefone.',
+                    'error' => 'Por favor, indique o email com que fez a simulação.',
                 ], 400);
             }
 
-            $query = Simulation::where('is_public', true);
-
-            if (!empty($email)) {
-                $email = Str::lower($email);
-                $query->where('email', $email);
-            }
-
-            if (!empty($phone)) {
-                $query->where('phone', $phone);
-            }
-
-            $simulations = $query->orderBy('created_at', 'desc')->get();
-
-            // Grant this session the right to open exactly these simulations,
-            // accumulating across searches so an earlier result stays clickable.
-            // Capped: the newest grants are the ones worth keeping.
-            if ($request->hasSession()) {
-                $granted = array_values(array_unique(array_merge(
-                    (array) $request->session()->get(self::LOOKUP_GRANT_SESSION_KEY, []),
-                    $simulations->pluck('id')->all()
-                )));
-                $request->session()->put(
-                    self::LOOKUP_GRANT_SESSION_KEY,
-                    array_slice($granted, -self::LOOKUP_GRANT_LIMIT)
-                );
-            }
+            $this->sendPublicSimulationAccessLink($email);
 
             return response()->json([
                 'success' => true,
-                'simulations' => $simulations->map(fn (Simulation $simulation) => [
-                    'id'                 => $simulation->id,
-                    'simulation_type'    => $simulation->simulation_type,
-                    'premium_fractioned' => $simulation->premium_fractioned,
-                    'created_at'         => $simulation->created_at?->toIso8601String(),
-                ])->all(),
+                'message' => 'Se existirem simulações associadas a este email, enviámos para esse endereço um link de acesso. O link é válido durante '
+                    . self::ACCESS_LINK_TTL_MINUTES . ' minutos e só pode ser usado uma vez.',
             ]);
         }
 
-        return Inertia::render('Simulations/PublicIndex');
+        // Simulations this session already opened through a link stay listed,
+        // so "Voltar à pesquisa" from a detail page does not lose them.
+        return Inertia::render('Simulations/PublicIndex', [
+            'simulations' => $this->lookupListing($this->grantedSimulationIds($request)),
+        ]);
+    }
+
+    /**
+     * LF-100637 — the page the emailed link lands on. Opening it uses nothing
+     * up (mail scanners fetch links before the person does); the visitor
+     * confirms with a button, which is the POST below.
+     */
+    public function showPublicSimulationAccess(string $token)
+    {
+        return Inertia::render('Simulations/PublicIndex', [
+            'simulations' => null,
+            'accessToken' => Cache::has($this->accessLinkCacheKey($token)) ? $token : null,
+            'accessLinkInvalid' => ! Cache::has($this->accessLinkCacheKey($token)),
+        ]);
+    }
+
+    /**
+     * LF-100637 — uses the one-time link: grants this session the public
+     * simulations of the address the link was mailed to and lists them.
+     */
+    public function usePublicSimulationAccess(Request $request, string $token)
+    {
+        $email = Cache::pull($this->accessLinkCacheKey($token));
+
+        if (! is_string($email) || $email === '') {
+            return response()->json([
+                'success' => false,
+                'error' => 'Este link já foi usado ou expirou. Peça um novo link abaixo.',
+            ], 410);
+        }
+
+        $ids = Simulation::where('is_public', true)
+            ->where('email', $email)
+            ->pluck('id')
+            ->all();
+
+        // Grant this session the right to open exactly these simulations,
+        // accumulating across links so an earlier result stays clickable.
+        // Capped: the newest grants are the ones worth keeping.
+        if ($request->hasSession()) {
+            $granted = array_values(array_unique(array_merge($this->grantedSimulationIds($request), $ids)));
+            $request->session()->put(
+                self::LOOKUP_GRANT_SESSION_KEY,
+                array_slice($granted, -self::LOOKUP_GRANT_LIMIT)
+            );
+        }
+
+        return response()->json([
+            'success' => true,
+            'simulations' => $this->lookupListing($ids),
+        ]);
     }
 
     /**
      * Detail page reached from the lookup above — by id, gated on the session
-     * grant that the lookup wrote. Same view as the tokenized link; the point
-     * is only that the caller never has to be handed the permanent token.
+     * grant that the one-time link wrote.
      */
     public function viewPublicSimulationFromLookup(Request $request, $id)
     {
-        $granted = $request->hasSession()
-            ? (array) $request->session()->get(self::LOOKUP_GRANT_SESSION_KEY, [])
-            : [];
-
-        abort_unless(in_array((int) $id, array_map('intval', $granted), true), 404);
+        abort_unless(in_array((int) $id, $this->grantedSimulationIds($request), true), 404);
 
         $simulation = Simulation::where('id', $id)
             ->where('is_public', true)
             ->firstOrFail();
 
         return Inertia::render('Simulations/PublicView', [
-            'simulation' => $simulation,
+            'simulation' => $this->publicDetail($simulation),
         ]);
     }
 
@@ -2478,8 +2499,93 @@ class SimulateController extends Controller
             ->firstOrFail();
 
         return Inertia::render('Simulations/PublicView', [
-            'simulation' => $simulation,
+            'simulation' => $this->publicDetail($simulation),
         ]);
+    }
+
+    /**
+     * LF-100637 — what a public detail page may show. form_data (NIF, data de
+     * nascimento, respostas de saúde) and api_response never leave the server
+     * on a public page: the page used to print both as raw JSON.
+     */
+    private function publicDetail(Simulation $simulation): array
+    {
+        return [
+            'id'                 => $simulation->id,
+            'simulation_type'    => $simulation->simulation_type,
+            'created_at'         => $simulation->created_at?->toIso8601String(),
+            'email'              => $simulation->email,
+            'phone'              => $simulation->phone,
+            'premium_total'      => $simulation->premium_total,
+            'premium_fractioned' => $simulation->premium_fractioned,
+        ];
+    }
+
+    /** The four fields the listing renders (LF-100143) — never more. */
+    private function lookupListing(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+
+        return Simulation::where('is_public', true)
+            ->whereIn('id', $ids)
+            ->orderBy('created_at', 'desc')
+            ->get()
+            ->map(fn (Simulation $simulation) => [
+                'id'                 => $simulation->id,
+                'simulation_type'    => $simulation->simulation_type,
+                'premium_fractioned' => $simulation->premium_fractioned,
+                'created_at'         => $simulation->created_at?->toIso8601String(),
+            ])->all();
+    }
+
+    /** @return int[] */
+    private function grantedSimulationIds(Request $request): array
+    {
+        return $request->hasSession()
+            ? array_map('intval', (array) $request->session()->get(self::LOOKUP_GRANT_SESSION_KEY, []))
+            : [];
+    }
+
+    private function accessLinkCacheKey(string $token): string
+    {
+        // Only the hash is stored: the cache (a DB table in prod) never holds a
+        // usable link.
+        return 'public-simulation-access:' . hash('sha256', $token);
+    }
+
+    /**
+     * LF-100637 — mails the one-time link, only when the address has public
+     * simulations, at most once per cooldown per address (the lookup is an
+     * anonymous "email this address" button). Best effort.
+     */
+    private function sendPublicSimulationAccessLink(string $email): void
+    {
+        try {
+            if (! Simulation::where('is_public', true)->where('email', $email)->exists()) {
+                return;
+            }
+
+            if (! Cache::add(
+                'public-simulation-access-sent:' . hash('sha256', $email),
+                true,
+                now()->addMinutes(self::ACCESS_LINK_RESEND_COOLDOWN_MINUTES)
+            )) {
+                return;
+            }
+
+            $token = Str::random(64);
+            Cache::put($this->accessLinkCacheKey($token), $email, now()->addMinutes(self::ACCESS_LINK_TTL_MINUTES));
+
+            \App\Services\EmailNotificationService::send('public_simulation_access_link', [
+                'email' => $email,
+                'access_url' => route('simulations.public.access', $token),
+                'expires_minutes' => self::ACCESS_LINK_TTL_MINUTES,
+            ], null, $email);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send the public simulation access link: ' . $e->getMessage());
+        }
     }
 
     // Authenticated simulations methods
