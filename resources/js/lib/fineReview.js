@@ -471,3 +471,47 @@ export function fineAcquisitionConflict(proposed, processValue) {
     if (Math.round(fine * 100) === Math.round(process * 100)) return null;
     return { fine: simFmtMoney(fine), process: simFmtMoney(process) };
 }
+
+/**
+ * LF-1596 — o montante da FINE (a oferta real do banco) pode legitimamente
+ * diferir do do processo; o que não pode é passar sem a gestora ver. Devolve
+ * null quando o processo não tem montante, a FINE não tem, ou coincidem (ao
+ * cêntimo); senão a mensagem em pt-PT. pt-PT não agrupa 4 dígitos («1200 €»)
+ * e agrupa a partir de 5 com espaço duro («120 000 €») — igual ao servidor
+ * (FineValueChecks::formatAmountPt).
+ *
+ * @returns {null | {fine: string, process: string, message: string}}
+ */
+export function fineLoanAmountMismatch(fineAmount, processAmount) {
+    const process = simParseNum(processAmount);
+    const fine = simParseNum(fineAmount);
+    if (!(process > 0) || !(fine > 0)) return null;
+    if (Math.round(fine * 100) === Math.round(process * 100)) return null;
+    const f = fineAmountPt(fine);
+    const p = fineAmountPt(process);
+    return {
+        fine: f,
+        process: p,
+        message: `O montante da FINE (${f}) difere do montante do processo (${p}). Confirme qual está correto.`,
+    };
+}
+
+export function fineAmountPt(n) {
+    const cents = Math.round(n * 100);
+    const int = Math.trunc(cents / 100);
+    const dec = cents % 100;
+    let s = String(int);
+    if (s.length >= 5) s = s.replace(/\B(?=(\d{3})+(?!\d))/g, "\u00A0");
+    return `${s}${dec ? "," + String(dec).padStart(2, "0") : ""}\u00A0€`;
+}
+
+/**
+ * LF-1596 — o aviso de uma coluna do mapa preenchida por uma FINE cujo montante
+ * (a célula «Valor do empréstimo») difere do do processo. Só colunas com FINE de
+ * origem; uma coluna escrita à mão não tem a que se comparar. Só informativo.
+ */
+export function fineColumnAmountWarning(scenario, col, processAmount) {
+    const source = scenario?.expenses?.sourceBankFineId?.[col];
+    if (!source) return null;
+    return fineLoanAmountMismatch(scenario?.expenses?.valorEmprestimo?.[col], processAmount)?.message ?? null;
+}
