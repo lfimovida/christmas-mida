@@ -1646,15 +1646,55 @@ class LeadController extends Controller
      * por isso apagar a lead não lhe toca. Anonimiza-se como na retirada de
      * consentimento (RgpdConsentWithdrawalService); a linha fica para as
      * contas do agente, sem a pessoa.
+     *
+     * Só o PRIMEIRO pedido fica ligado por real_estate_lead_id: um segundo
+     * pedido da mesma pessoa junta-se à lead por email/telefone
+     * (LeadCaptureService::findDuplicate) e a linha dele não fica ligada.
+     * Por isso também saem os pedidos do mesmo agente com o email ou o
+     * telefone desta lead — menos os ligados a outra lead e os contactos que
+     * outra lead ainda tem (esses pedidos podem ser dela).
      */
     private function anonymiseRealEstateSource(Lead $lead): void
     {
-        if (! $lead->real_estate_lead_id) {
+        $ids = $lead->real_estate_lead_id ? [(int) $lead->real_estate_lead_id] : [];
+
+        $agentIds = DB::table('real_estate_leads')->whereIn('id', $ids)->pluck('agent_id');
+        if ($lead->source === 'imobiliario' && $lead->assigned_consultant_id) {
+            $agentIds->push($lead->assigned_consultant_id);
+        }
+        $agentIds = $agentIds->filter()->unique()->values();
+
+        $others = Lead::query()->where('id', '!=', $lead->id);
+        $email = mb_strtolower(trim((string) $lead->email));
+        if ($email !== '' && (clone $others)->whereRaw('LOWER(email) = ?', [$email])->exists()) {
+            $email = '';
+        }
+        $phone = Lead::normalisePhone($lead->phone);
+        if ($phone && (clone $others)->where('phone_normalized', $phone)->exists()) {
+            $phone = null;
+        }
+
+        if ($agentIds->isNotEmpty() && ($email !== '' || $phone)) {
+            $linkedElsewhere = (clone $others)->whereNotNull('real_estate_lead_id')->pluck('real_estate_lead_id');
+            DB::table('real_estate_leads')
+                ->whereIn('agent_id', $agentIds->all())
+                ->whereNotIn('id', $linkedElsewhere->all())
+                ->where(fn ($q) => $q->whereNotNull('email')->orWhereNotNull('phone'))
+                ->get(['id', 'email', 'phone'])
+                ->each(function ($row) use (&$ids, $email, $phone) {
+                    if (($email !== '' && mb_strtolower(trim((string) $row->email)) === $email)
+                        || ($phone && Lead::normalisePhone($row->phone) === $phone)) {
+                        $ids[] = (int) $row->id;
+                    }
+                });
+        }
+
+        if ($ids === []) {
             return;
         }
 
         DB::table('real_estate_leads')
-            ->where('id', $lead->real_estate_lead_id)
+            ->whereIn('id', array_values(array_unique($ids)))
             ->update([
                 'name' => null,
                 'email' => null,
@@ -1672,19 +1712,56 @@ class LeadController extends Controller
      * isto só era escondido quando alguém reabrisse a conversa; aqui sai da
      * base de dados, pelo mesmo expurgo da retirada de consentimento
      * (MidaFragmentStore::purgeLeadEvidence), pelos recibos tool_lead_ids.
+     * As memórias da Mida que citam o email/telefone (ou o nome, nas contas
+     * que leram a lead) saem como na retirada.
+     *
+     * Corre outra vez depois do commit: um turno da Mida validado antes de a
+     * lead desaparecer e gravado depois da primeira passagem é apanhado aí
+     * (os planos de retirada são por processo; uma lead sem processo não tem
+     * onde ficar registada como «em apagamento»).
      */
     private function purgeMidaLeadEvidence(Lead $lead): void
     {
         $leadId = (int) $lead->id;
+        // `phone` guarda-se em E.164 (+351…), mas uma memória cita-o como foi dito.
+        $national = (string) $lead->phone_normalized;
+        $identifiers = array_values(array_unique(array_filter([
+            trim((string) $lead->email), trim((string) $lead->phone), $national,
+            preg_replace('/^(\d{3})(\d{3})(\d{3})$/', '$1 $2 $3', $national),
+        ], fn ($v) => mb_strlen($v) >= 6)));
+        $name = trim(preg_replace('/\s+/u', ' ', (string) $lead->name));
+        $names = count(explode(' ', $name)) >= 2 ? [$name] : [];
 
-        \App\Services\Mida\MidaPrivateQueries::run(function () use ($leadId): void {
-            $messageIds = DB::table('mida_messages')
-                ->whereJsonContains('tool_calls->tool_lead_ids', $leadId)
-                ->pluck('id')
-                ->map(fn ($id) => (int) $id)
-                ->all();
+        $sweep = function (bool $memories) use ($leadId, $identifiers, $names): void {
+            \App\Services\Mida\MidaPrivateQueries::run(function () use ($leadId, $identifiers, $names, $memories): void {
+                $messageIds = DB::table('mida_messages')
+                    ->whereJsonContains('tool_calls->tool_lead_ids', $leadId)
+                    ->pluck('id')
+                    ->map(fn ($id) => (int) $id)
+                    ->all();
 
-            app(\App\Services\Mida\MidaFragmentStore::class)->purgeLeadEvidence($messageIds, [$leadId]);
+                $store = app(\App\Services\Mida\MidaFragmentStore::class);
+                if ($memories) {
+                    $scoped = DB::table('mida_messages')->whereIn('id', $messageIds)->pluck('conversation_id')->unique()->values();
+                    $memoryIds = \App\Services\RgpdConsentWithdrawalService::midaMemoryIdsMentioning($identifiers, $names, $scoped)
+                        ->map(fn ($id) => (int) $id)->all();
+                    if ($memoryIds !== []) {
+                        $store->mutateMemories($memoryIds, fn () => DB::table('mida_memories')->whereIn('id', $memoryIds)->delete());
+                    }
+                }
+
+                $store->purgeLeadEvidence($messageIds, [$leadId]);
+            });
+        };
+
+        $sweep(true);
+        DB::afterCommit(function () use ($sweep, $leadId): void {
+            try {
+                $sweep(false);
+            } catch (\Throwable $e) {
+                // A lead já saiu e o texto que sobrar fica escondido na leitura.
+                Log::warning('LF-100644: segunda passagem do expurgo da Mida falhou', ['lead_id' => $leadId]);
+            }
         });
     }
 

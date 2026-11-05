@@ -9,6 +9,7 @@ use App\Models\House;
 use App\Models\Lead;
 use App\Models\LeadDeletion;
 use App\Models\MidaConversation;
+use App\Models\MidaMemory;
 use App\Models\MidaMessage;
 use App\Models\RealEstateLead;
 use App\Models\User;
@@ -89,10 +90,56 @@ class RgpdErasureCopiesTest extends TestCase
         $agent = $this->userWithRole('RealEstateAgent');
         $lead = LeadCaptureService::captureFromRealEstate($this->realEstateLead($agent));
         $other = $this->realEstateLead($agent);
+        $other->update(['email' => 'outra100644@invalid.example', 'phone' => '918880644']);
 
         $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
 
-        $this->assertDatabaseHas('real_estate_leads', ['id' => $other->id, 'email' => 'lf100644@invalid.example']);
+        $this->assertDatabaseHas('real_estate_leads', ['id' => $other->id, 'email' => 'outra100644@invalid.example']);
+    }
+
+    public function test_a_second_enquiry_merged_into_the_lead_is_anonymised_too(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $first = $this->realEstateLead($agent);
+        $lead = LeadCaptureService::captureFromRealEstate($first);
+        // Segundo pedido da mesma pessoa (telefone escrito de outra forma):
+        // junta-se à lead por email/telefone e a linha dele não fica ligada.
+        $second = $this->realEstateLead($agent);
+        $second->update(['phone' => '+351 919 990 644']);
+        $this->assertSame($lead->id, LeadCaptureService::captureFromRealEstate($second)->id);
+        $this->assertSame($first->id, (int) $lead->fresh()->real_estate_lead_id);
+        $stranger = RealEstateLead::create(['house_id' => $first->house_id, 'agent_id' => $agent->id,
+            'name' => 'Outra Pessoa', 'email' => 'outra100644@invalid.example', 'phone' => '918880644',
+            'inquiry_date' => now()->toDateString(), 'status' => 'interested']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        foreach ([$first->id, $second->id] as $id) {
+            $row = DB::table('real_estate_leads')->where('id', $id)->first();
+            $this->assertNull($row->email);
+            $this->assertNull($row->phone);
+            $this->assertNull($row->name);
+        }
+        $this->assertDatabaseHas('real_estate_leads', ['id' => $stranger->id, 'email' => 'outra100644@invalid.example', 'name' => 'Outra Pessoa']);
+    }
+
+    public function test_erasing_a_lead_deletes_the_mida_memories_that_name_it(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $lead = Lead::create(['name' => 'Pessoa Sintética', 'phone' => '919990644', 'email' => 'lf100644@invalid.example',
+            'owner_id' => $ceo->id, 'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        $byPhone = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'contacto', 'value' => 'Ligar ao 919990644 na sexta']);
+        $byEmail = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'email', 'value' => 'Escrever a lf100644@invalid.example']);
+        $spaced = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'contacto2', 'value' => 'Telefone 919 990 644']);
+        $keep = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'format', 'value' => 'Responde com frases curtas']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        $this->assertDatabaseMissing('mida_memories', ['id' => $byPhone->id]);
+        $this->assertDatabaseMissing('mida_memories', ['id' => $byEmail->id]);
+        $this->assertDatabaseMissing('mida_memories', ['id' => $spaced->id]);
+        $this->assertDatabaseHas('mida_memories', ['id' => $keep->id]);
     }
 
     public function test_erasing_a_lead_purges_the_mida_text_that_read_it(): void
@@ -122,6 +169,28 @@ class RgpdErasureCopiesTest extends TestCase
         $this->assertNotContains($lead->id, array_map('intval', json_decode((string) $stored->tool_calls, true)['tool_lead_ids'] ?? []));
         $this->assertSame('A Outra Sintética não tem telefone.', DB::table('mida_messages')->where('id', $unrelated->id)->value('content'));
         $this->assertSame('Outra conversa', DB::table('mida_conversations')->where('id', $otherChat->id)->value('title'));
+    }
+
+    public function test_a_mida_turn_saved_after_the_first_scan_is_purged_after_the_commit(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $lead = Lead::create(['name' => 'Pessoa Sintética', 'phone' => '919990644', 'owner_id' => $ceo->id,
+            'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        $receipt = app(MidaToolEvidence::class)->captureRow('list_leads', ['id' => $lead->id, 'name' => $lead->name], [], $ceo);
+        $chat = MidaConversation::create(['user_id' => $ceo->id, 'title' => 'Leads da semana']);
+
+        // Um turno validado com a lead ainda de pé grava já depois da primeira passagem.
+        $late = null;
+        Lead::deleted(function () use (&$late, $chat, $lead, $receipt) {
+            $late = MidaMessage::create(['conversation_id' => $chat->id, 'role' => 'assistant',
+                'content' => 'O telefone é 919990644.',
+                'tool_calls' => ['tool_evidence' => [$receipt], 'tool_lead_ids' => [$lead->id]]]);
+        });
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        $this->assertNotNull($late);
+        $this->assertSame('Removido', DB::table('mida_messages')->where('id', $late->id)->value('content'));
     }
 
     public function test_deleting_a_candidate_removes_notes_and_email_history_without_a_db_cascade(): void
