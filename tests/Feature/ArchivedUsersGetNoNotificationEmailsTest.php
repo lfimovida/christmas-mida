@@ -101,4 +101,33 @@ class ArchivedUsersGetNoNotificationEmailsTest extends TestCase
         $setting = $this->setting(['recipient_type' => 'user_related', 'user_related_field' => 'id']);
         $this->assertSame([$archived->id], $this->ids(EmailNotificationService::getRecipients($setting, $archived)));
     }
+
+    /** Notificações directas (notify) a quem está arquivado: aniversários e atribuição de lead. */
+    public function test_direct_notify_skips_archived_user_but_not_active_one(): void
+    {
+        $archived = $this->user('Inactive');
+        $active = $this->user('Consultant');
+
+        $birthday = fn () => new \App\Notifications\ClientBirthdayUpcomingNotification([
+            'client_name' => 'Cliente Teste', 'nif' => '000000000', 'birthday' => '2026-11-10',
+            'observed_date' => '2026-11-10', 'lead_days' => 3,
+        ]);
+        $financing = fn () => new \App\Notifications\NewFinancingRequestLeadNotification(['client_name' => 'Cliente Teste']);
+
+        foreach ([$birthday, $financing] as $make) {
+            $archived->notify($make());
+            $active->notify($make());
+        }
+
+        $this->assertSame(0, $archived->notifications()->count());
+        $this->assertSame(2, $active->notifications()->count());
+    }
+
+    public function test_notification_about_the_archived_person_still_reaches_them(): void
+    {
+        $archived = $this->user('Inactive');
+        $archived->notify(new \App\Notifications\ClientBirthdayUpcomingNotification(['client_name' => 'x'], $archived));
+
+        $this->assertSame(1, $archived->notifications()->count());
+    }
 }
