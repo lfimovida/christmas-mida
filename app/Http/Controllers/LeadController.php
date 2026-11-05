@@ -1481,7 +1481,10 @@ class LeadController extends Controller
      *   - marketing_consents — nome, email, IP, user-agent e os tokens, com um
      *     morph para a lead;
      *   - notifications — o BaseNotification::toArray() guarda o payload
-     *     INTEIRO no canal database, com nome, email e telefone.
+     *     INTEIRO no canal database, com nome, email e telefone;
+     *   - real_estate_leads — a lead imobiliária de origem (LF-100644);
+     *   - mida_messages / mida_message_fragments — o texto da Mida que leu a
+     *     lead (LF-100644).
      *
      * Fica uma linha de auditoria (quem apagou o quê e quando) SEM os dados
      * pessoais — só o email mascarado: ver LeadDeletion. Tudo ou nada
@@ -1519,9 +1522,11 @@ class LeadController extends Controller
                 'created_at' => now(),
             ]);
 
+            $this->purgeMidaLeadEvidence($lead);
             $this->purgeMarketingConsents($lead);
             $this->purgeStaffNotifications($lead);
             $this->purgeLinkedSimulations($lead);
+            $this->anonymiseRealEstateSource($lead);
 
             $lead->delete();
 
@@ -1631,6 +1636,56 @@ class LeadController extends Controller
             ->delete();
 
         DB::table('simulations')->whereIn('id', $simulationIds->all())->delete();
+    }
+
+    /**
+     * LF-100644 (auditoria run 2, #21) — a lead que veio de um pedido
+     * imobiliário (LeadCaptureService::captureFromRealEstate) tem a pessoa
+     * também em `real_estate_leads`: nome, email, telefone e notas na lista do
+     * agente, IP e user-agent do tracker. A FK é de `leads` para essa linha,
+     * por isso apagar a lead não lhe toca. Anonimiza-se como na retirada de
+     * consentimento (RgpdConsentWithdrawalService); a linha fica para as
+     * contas do agente, sem a pessoa.
+     */
+    private function anonymiseRealEstateSource(Lead $lead): void
+    {
+        if (! $lead->real_estate_lead_id) {
+            return;
+        }
+
+        DB::table('real_estate_leads')
+            ->where('id', $lead->real_estate_lead_id)
+            ->update([
+                'name' => null,
+                'email' => null,
+                'phone' => null,
+                'notes' => null,
+                'ip_address' => null,
+                'user_agent' => null,
+                'updated_at' => now(),
+            ]);
+    }
+
+    /**
+     * LF-100644 (auditoria run 2, #49) — o que a Mida respondeu depois de ler
+     * esta lead (list_leads) fica em texto em mida_messages/fragments. Sem
+     * isto só era escondido quando alguém reabrisse a conversa; aqui sai da
+     * base de dados, pelo mesmo expurgo da retirada de consentimento
+     * (MidaFragmentStore::purgeLeadEvidence), pelos recibos tool_lead_ids.
+     */
+    private function purgeMidaLeadEvidence(Lead $lead): void
+    {
+        $leadId = (int) $lead->id;
+
+        \App\Services\Mida\MidaPrivateQueries::run(function () use ($leadId): void {
+            $messageIds = DB::table('mida_messages')
+                ->whereJsonContains('tool_calls->tool_lead_ids', $leadId)
+                ->pluck('id')
+                ->map(fn ($id) => (int) $id)
+                ->all();
+
+            app(\App\Services\Mida\MidaFragmentStore::class)->purgeLeadEvidence($messageIds, [$leadId]);
+        });
     }
 
     // Transform / option helpers ------------------------------------------

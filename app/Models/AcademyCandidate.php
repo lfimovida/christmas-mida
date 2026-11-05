@@ -69,6 +69,12 @@ class AcademyCandidate extends Model
                     \App\Services\DocumentStorageService::deleteFile($document->path);
                     $document->delete();
                 });
+
+            // LF-100644 (auditoria run 2, #37) — as notas de entrevista (texto
+            // livre sobre a pessoa) e o histórico de emails também aqui: só a
+            // FK em cascata as apagava, e em MyISAM não há cascata.
+            CandidateNote::where('candidate_id', $candidate->id)->delete();
+            AcademyEmailHistory::where('candidate_id', $candidate->id)->delete();
         });
     }
 

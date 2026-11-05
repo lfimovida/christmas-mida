@@ -1222,6 +1222,31 @@ class RgpdRetentionInventoryTest extends TestCase
     }
 
     /**
+     * LF-100644 — os outros apagamentos RGPD (não a retirada por processo)
+     * também têm de alcançar as cópias da pessoa, e pelo código, nunca pela
+     * cascata da FK (MyISAM em dev). Tabela => [ficheiro, marcador].
+     * O comportamento está em RgpdErasureCopiesTest; isto é a rede contra
+     * apagar a chamada.
+     */
+    private const OTHER_ERASURE_PURGES = [
+        'real_estate_leads (apagamento no Centro de Leads)' => ['app/Http/Controllers/LeadController.php', "\$this->anonymiseRealEstateSource(\$lead);"],
+        'mida_messages / mida_message_fragments (apagamento no Centro de Leads)' => ['app/Http/Controllers/LeadController.php', "\$this->purgeMidaLeadEvidence(\$lead);"],
+        'candidate_notes (apagar candidato)' => ['app/Models/AcademyCandidate.php', "CandidateNote::where('candidate_id', \$candidate->id)->delete();"],
+        'academy_email_history (apagar candidato)' => ['app/Models/AcademyCandidate.php', "AcademyEmailHistory::where('candidate_id', \$candidate->id)->delete();"],
+    ];
+
+    public function test_lead_and_candidate_erasures_reach_every_copy_in_code(): void
+    {
+        foreach (self::OTHER_ERASURE_PURGES as $what => [$file, $marker]) {
+            $this->assertStringContainsString(
+                preg_replace('/\s+/', '', $marker),
+                preg_replace('/\s+/', '', file_get_contents(base_path($file))),
+                "O apagamento deixou de alcançar {$what} em {$file}: {$marker}",
+            );
+        }
+    }
+
+    /**
      * @return array<string, array<int, string>> tabela => colunas que a fizeram entrar
      */
     private function inventory(): array
