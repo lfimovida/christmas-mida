@@ -1977,6 +1977,11 @@ class ProposalsController extends Controller
 
         $proposal = Proposal::with('status')->where('id', $id)->firstOrFail();
 
+        // LF-100640 — o mesmo âmbito da página de revisão (GET): fora dele, 404.
+        if (! \App\Support\ProcessManagementAccess::proposalsQuery(Auth::user())->whereKey($proposal->id)->exists()) {
+            abort(404);
+        }
+
         // Check if proposal already has a funding - if so, prevent any edits
         $funding = Funding::where('proposal_id', $proposal->id)->first();
         if ($funding) {

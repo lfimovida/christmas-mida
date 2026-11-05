@@ -135,6 +135,25 @@ class TraineeRealDataIsolationTest extends TestCase
             ->assertOk();
     }
 
+    public function test_an_administrative_coordinator_cannot_change_the_status_of_a_proposal_outside_their_scope(): void
+    {
+        $coordinator = $this->makeUser('AdministrativeCoordinator');
+        $outside = $this->realFundingProposal();
+        $before = $outside->proposal_status_id;
+        $next = new ProposalStatus();
+        $next->forceFill([
+            'slug'               => 'funding-lf100640-next',
+            'name'               => 'Em Análise',
+            'business_sector_id' => 2,
+        ])->save();
+
+        $this->actingAs($coordinator)
+            ->post(route('proposal.review-funding-specific-post', ['id' => $outside->id]), ['new_status' => $next->id])
+            ->assertNotFound();
+
+        $this->assertSame($before, $outside->fresh()->proposal_status_id);
+    }
+
     public function test_a_credit_manager_still_opens_any_funding_proposal(): void
     {
         $proposal = $this->realFundingProposal();
