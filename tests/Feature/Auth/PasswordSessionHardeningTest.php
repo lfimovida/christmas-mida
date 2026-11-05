@@ -6,6 +6,7 @@ use App\Models\User;
 use App\Notifications\CustomResetPasswordNotification;
 use App\Notifications\SetPasswordNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\Password;
@@ -45,31 +46,62 @@ class PasswordSessionHardeningTest extends TestCase
         ]);
     }
 
+    private function changePassword(User $user, string $sessionId, array $extraCookies = [])
+    {
+        $request = $this->actingAs($user)
+            ->withCookie(config('session.cookie'), $sessionId);
+        foreach ($extraCookies as $name => $value) {
+            $request = $request->withCookie($name, $value);
+        }
+
+        return $request->from('/profile')->put('/password', [
+            'current_password' => 'password',
+            'password' => 'new-password',
+            'password_confirmation' => 'new-password',
+        ])->assertSessionHasNoErrors()->assertRedirect('/profile');
+    }
+
     public function test_changing_the_password_ends_other_sessions_and_rotates_remember_token(): void
     {
         $user = User::factory()->create();
         $other = User::factory()->create();
+        $current = str_repeat('d', 40);
+        $this->seedSession($current, $user);
         $this->seedSession(str_repeat('a', 40), $user);
         $this->seedSession(str_repeat('b', 40), $other);
         $oldToken = $user->remember_token;
 
-        $this->actingAs($user)
-            ->from('/profile')
-            ->put('/password', [
-                'current_password' => 'password',
-                'password' => 'new-password',
-                'password_confirmation' => 'new-password',
-            ])
-            ->assertSessionHasNoErrors()
-            ->assertRedirect('/profile');
+        $response = $this->changePassword($user, $current);
 
         $this->assertDatabaseMissing('sessions', ['id' => str_repeat('a', 40)]);
         $this->assertDatabaseHas('sessions', ['id' => str_repeat('b', 40)]);
         $this->assertNotSame($oldToken, $user->refresh()->remember_token);
 
-        // A sessão de quem mudou a password continua viva.
+        // A sessão de quem mudou a password (a linha que já existia, com o
+        // mesmo id) continua viva.
+        $this->assertSame($current, session()->getId());
+        $this->assertDatabaseHas('sessions', ['id' => $current, 'user_id' => $user->getKey()]);
         $this->assertAuthenticatedAs($user);
-        $this->assertDatabaseHas('sessions', ['id' => session()->getId(), 'user_id' => $user->getKey()]);
+        // Sem cookie «lembrar-me» no pedido, não se emite nenhum.
+        $response->assertCookieMissing(Auth::guard()->getRecallerName());
+    }
+
+    public function test_changing_the_password_reissues_the_remember_me_cookie_of_the_current_device(): void
+    {
+        $user = User::factory()->create();
+        $current = str_repeat('e', 40);
+        $this->seedSession($current, $user);
+        $recaller = Auth::guard()->getRecallerName();
+
+        $response = $this->changePassword($user, $current, [
+            $recaller => $user->getKey().'|'.$user->remember_token.'|'.$user->password,
+        ]);
+
+        $user->refresh();
+        $this->assertSame(
+            $user->getKey().'|'.$user->remember_token.'|'.$user->password,
+            $response->getCookie($recaller)?->getValue()
+        );
     }
 
     public function test_resetting_the_password_ends_all_sessions_and_rotates_remember_token(): void
