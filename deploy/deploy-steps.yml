@@ -43,7 +43,7 @@ steps:
       PD_KEY=""; PD_KH=""
       cleanup() {
         rm -f "$PD_KEY" "$PD_KH"
-        [[ "$VIA_TAILNET" == True ]] && { sudo tailscale --socket=/tmp/ts.sock logout >/dev/null 2>&1 || true; }
+        if [[ "$VIA_TAILNET" == True ]]; then sudo tailscale --socket=/tmp/ts.sock logout >/dev/null 2>&1 || true; fi
       }
       trap cleanup EXIT
       if [[ "$VIA_TAILNET" == True ]]; then
