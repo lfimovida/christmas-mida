@@ -235,12 +235,11 @@ class AcademyContractIdRetentionReviewTest extends TestCase
     }
 
     /**
-     * Validation of PR #289 (F1) — promoting a trainee from /equipa converts them
-     * without going through the contract. The ID copy must leave the disk right
-     * there, not linger readable until the window closes and then be stamped
-     * "expired" about someone who is already a consultant.
+     * LF-100652 (antes, PR #289 F1) — promover um formando em /equipa convertia-o
+     * sem passar pelo contrato e apagava o BI/CC. Com uma entrega a aguardar
+     * decisão a troca de cargo é recusada e os ficheiros ficam.
      */
-    public function test_a_role_change_in_the_team_page_also_deletes_the_id_document(): void
+    public function test_a_role_change_in_the_team_page_is_refused_while_a_contract_awaits_decision(): void
     {
         $ceo = User::factory()->create();
         $ceo->assignRole('CEO');
@@ -255,20 +254,12 @@ class AcademyContractIdRetentionReviewTest extends TestCase
                 'role' => (string) Role::findByName('Consultant', 'web')->id,
                 'supervisor' => '',
             ])
-            ->assertSessionDoesntHaveErrors();
+            ->assertSessionHasErrors();
 
-        $this->assertTrue($trainee->user->fresh()->hasRole('Consultant'));
-        $this->assertSame('completed', $trainee->fresh()->status);
-
-        $contract->refresh();
-        Storage::disk('private')->assertMissing($idPath);
-        $this->assertNull($contract->id_document_path);
-        $this->assertSame(AcademyConsultantContract::PURGE_CONVERTED, $contract->id_document_purge_reason);
-        Storage::disk('private')->assertExists($contract->signed_contract_path);
-
-        $this->actingAs($ceo)
-            ->get(route('academy.trainees.contract.file', [$trainee->id, 'identificacao']))
-            ->assertStatus(410);
+        $this->assertFalse($trainee->user->fresh()->hasRole('Consultant'));
+        $this->assertNotSame('completed', $trainee->fresh()->status);
+        Storage::disk('private')->assertExists($idPath);
+        $this->assertSame($idPath, $contract->fresh()->id_document_path);
     }
 
     /**
