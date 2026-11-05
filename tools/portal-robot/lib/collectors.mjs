@@ -173,10 +173,21 @@ async function atIssueCertificate(ctx, tipo) {
         // e.g. a refusal or a message the map has not seen (debt, Predial Negativa with property)
         throw stop('unexpected_screen', 'after_confirm');
     }
-    const obter = page.locator('form[name="doc"] [name="obterBtn"]');
-    if (!(await appears(obter, timeouts.element))) throw stop('unexpected_screen', 'no_obter_button');
+    const obter = page.locator('form[name="doc"] [name="obterBtn"]').first();
+    const shown = await appears(obter, timeouts.element);
+    // Live run 05/11/2026: the robot saw no visible «Obter» here while a person saw it.
+    if (!shown && (await obter.count().catch(() => 0)) === 0) {
+        // What the page had (form names and a count; no text): then the certificate, if issued, from the list.
+        const forms = await page.evaluate(() => [...document.forms].map((f) => f.getAttribute('name') || f.id || '?')).catch(() => []);
+        ctx.log('issue_page', { doc: ctx.doc, path: new URL(page.url()).pathname, forms, obter: 0 });
+        const listed = await atActiveCertificate(ctx, tipo);
+        if (listed.parts) return listed.parts.map((p) => ({ ...p, note: 'issued' }));
+        throw stop('unexpected_screen', 'no_obter_button');
+    }
 
-    const pdf = await capturePdf(ctx, () => obter.click(), {
+    // present but not shown: submit it from the page (the form opens the PDF in a new tab)
+    const click = shown ? () => obter.click() : () => obter.evaluate((b) => b.click());
+    const pdf = await capturePdf(ctx, click, {
         match: (u) => u.origin === hosts.www && u.pathname.endsWith('/consultaCertidao.action'),
     });
     return [{ buf: pdf.buf, note: 'issued' }];

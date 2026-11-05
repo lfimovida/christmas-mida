@@ -63,7 +63,7 @@ export async function runRobot(o) {
     const browser = await chromium.connectOverCDP(o.cdp, { timeout: timeouts.nav });
     const context = browser.contexts()[0];
     if (!context) throw new Error('the Chrome on that endpoint has no browsing context');
-    const page = await context.newPage();
+    let page = await context.newPage();
 
     const results = [];
     const sessionGone = { at: false, ss: false };
@@ -81,6 +81,11 @@ export async function runRobot(o) {
                 continue;
             }
             touched.add(portal);
+            // Live run 05/11/2026: a document that closed the robot's tab took every later one with it.
+            if (page.isClosed()) {
+                page = await context.newPage();
+                log('page_reopened', { doc });
+            }
             const ctx = { page, context, hosts, timeouts, portal, doc, log, allowIssue: !!o.allowIssue, year: o.year || null };
 
             if (!(portal in verdicts)) {

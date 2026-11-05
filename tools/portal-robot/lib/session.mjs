@@ -171,10 +171,47 @@ export async function capturePdf(ctx, trigger, { match }) {
             await route.abort().catch(() => {});
         }
     };
-    const onPage = (p) => popups.push(p);
+    // Live run 05/11/2026 (IRS proof): the PDF tab opened, yet the route never saw it.
+    // Also take it from the response itself, or from a download, when the address matches.
+    const keep = (buf) => {
+        if (!captured && isPdf(buf)) captured = buf;
+    };
+    const onResponse = async (response) => {
+        try {
+            if (captured || !matcher(response.url())) return;
+            const type = String(response.headers()['content-type'] || '').toLowerCase();
+            if (!type.includes('pdf') && !type.includes('octet-stream')) return;
+            keep(await response.body());
+        } catch {
+            /* the route or another source may still deliver it */
+        }
+    };
+    const onDownload = async (download) => {
+        try {
+            if (captured || !matcher(download.url())) return;
+            const stream = await download.createReadStream();
+            const chunks = [];
+            for await (const c of stream) chunks.push(c);
+            keep(Buffer.concat(chunks));
+        } catch {
+            /* idem */
+        }
+    };
+    const watched = new Set();
+    const watch = (p) => {
+        if (watched.has(p)) return;
+        watched.add(p);
+        p.on('download', onDownload);
+    };
+    const onPage = (p) => {
+        popups.push(p);
+        watch(p);
+    };
 
     await context.route(matcher, handler);
     context.on('page', onPage);
+    context.on('response', onResponse);
+    watch(ctx.page);
     try {
         await trigger();
         const deadline = Date.now() + ctx.timeouts.pdf;
@@ -190,6 +227,8 @@ export async function capturePdf(ctx, trigger, { match }) {
     } finally {
         await context.unroute(matcher, handler).catch(() => {});
         context.off('page', onPage);
+        context.off('response', onResponse);
+        for (const p of watched) p.off('download', onDownload);
         for (const p of popups) await p.close().catch(() => {});
     }
 }
