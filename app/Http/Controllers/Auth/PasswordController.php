@@ -27,6 +27,12 @@ class PasswordController extends Controller
         $request->user()->update([
             'password' => $validated['password'], // hashed cast handles hashing automatically
         ]);
+
+        // LF-100648 — quem muda a password (p.ex. por suspeita de roubo da
+        // conta) termina as outras sessões e invalida os cookies «lembrar-me»;
+        // a sessão atual continua.
+        $request->user()->endAllSessions($request->session()->getId());
+
         return back();
     }
 }
