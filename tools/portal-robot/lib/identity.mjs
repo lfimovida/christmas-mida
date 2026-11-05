@@ -64,10 +64,26 @@ async function readAt(ctx) {
 }
 
 async function readSs(ctx) {
+    // the home first: an expired session ends here as login_required, as before
     await open(ctx, `${ctx.hosts.ss}/ptss/pssd/home`);
+    // Live run 05/11/2026: the home shows the NISS, never the NIF. The NIF is on
+    // Perfil > Dados pessoais > «Obter comprovativo de contactos» (dados-identificacao).
+    await open(ctx, `${ctx.hosts.ss}/ptss/id/contactos-base/dados-identificacao`);
+    const re = /\bNIF\b\D{0,20}(\d{9})\b/;
+    await ctx.page
+        .waitForFunction((src) => new RegExp(src).test(document.body?.innerText || ''), re.source, { timeout: ctx.timeouts.element })
+        .catch(() => {});
     const text = await ctx.page.locator('body').innerText({ timeout: ctx.timeouts.element }).catch(() => '');
-    const m = /\bNIF\b\D{0,20}(\d{9})\b/.exec(text);
-    return m ? normaliseNif(m[1]) : null;
+    const m = re.exec(text);
+    if (m) return normaliseNif(m[1]);
+    let path = '';
+    try {
+        path = new URL(ctx.page.url()).pathname;
+    } catch {
+        /* closed */
+    }
+    ctx.log('identity_page', { step: 'ss', path, label: /\bNIF\b/.test(text), nine_digit_runs: (text.match(/\d{9}/g) || []).length, chars: text.length });
+    return null;
 }
 
 /**
