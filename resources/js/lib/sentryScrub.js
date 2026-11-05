@@ -22,7 +22,9 @@ const TOKEN_PREFIXES = [
 const alternatives = TOKEN_PREFIXES.map((p) => p.replace(/[-]/g, '\\-')).join('|');
 // /publico/<prefixo>/<código>  (e o antigo /public/…, que ainda redireciona)
 // `consulta` é um sub-caminho literal de /simulacoes, não um código.
-const PUBLIC_RE = new RegExp(`(/public(?:o)?/(?:${alternatives})/)(?!consulta(?:[/?#\\s"']|$)|\\{)[^/?#\\s"']+`, 'g');
+// /simulacoes/acesso/<código>: o código é o segmento a seguir a `acesso`.
+const ACCESS_RE = /(\/public(?:o)?\/simulacoes\/acesso\/)[^/?#\s"']+/g;
+const PUBLIC_RE = new RegExp(`(/public(?:o)?/(?:${alternatives})/)(?!(?:consulta|acesso)(?:[/?#\\s"']|$)|\\{)[^/?#\\s"']+`, 'g');
 // /marketing/confirmar/<código> e /marketing/anular-subscricao/<código>
 const MARKETING_RE = /(\/marketing\/(?:confirmar|anular-subscricao)\/)[^/?#\s"']+/g;
 // /redefinir-password/<código> e /verificar-email/<id>/<hash>
@@ -34,6 +36,7 @@ const QUERY_RE = /((?:^|[?&])(?:email|signature|token)=)[^&#\s"']*/gi;
 export function scrubTokens(value) {
     if (typeof value !== 'string' || value === '') return value;
     return value
+        .replace(ACCESS_RE, '$1:token')
         .replace(PUBLIC_RE, '$1:token')
         .replace(MARKETING_RE, '$1:token')
         .replace(RESET_RE, '$1:token')

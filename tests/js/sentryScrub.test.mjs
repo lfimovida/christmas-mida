@@ -24,6 +24,7 @@ const cases = [
     [`/redefinir-password/${T}?email=a%40b.pt`, "/redefinir-password/:token?email=[Filtered]"],
     ["/verificar-email/12/abcdef0123?expires=1&signature=zzz", "/verificar-email/:id/:hash?expires=1&signature=[Filtered]"],
     ["/publico/simulacoes/consulta/15", "/publico/simulacoes/consulta/15"],
+    [`/publico/simulacoes/acesso/${T}`, "/publico/simulacoes/acesso/:token"],
     [`/publico/simulacoes/${T}`, "/publico/simulacoes/:token"],
     ["/publico/simular/saude", "/publico/simular/saude"],
     ["/painel/processos/12", "/painel/processos/12"],

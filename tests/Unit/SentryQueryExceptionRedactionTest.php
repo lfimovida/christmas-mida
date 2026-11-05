@@ -109,6 +109,7 @@ class SentryQueryExceptionRedactionTest extends TestCase
         $this->assertSame('/redefinir-password/:token?email=[Filtered]', \App\Support\PublicTokenScrubber::scrub("/redefinir-password/{$t}?email=a%40b.pt"));
         $this->assertSame('/verificar-email/:id/:hash?expires=1&signature=[Filtered]', \App\Support\PublicTokenScrubber::scrub('/verificar-email/12/abcdef0123?expires=1&signature=zzz'));
         $this->assertSame('/publico/simulacoes/consulta/15', \App\Support\PublicTokenScrubber::scrub('/publico/simulacoes/consulta/15'));
+        $this->assertSame('/publico/simulacoes/acesso/:token', \App\Support\PublicTokenScrubber::scrub("/publico/simulacoes/acesso/{$t}"));
         $this->assertSame('/publico/simulacoes/:token', \App\Support\PublicTokenScrubber::scrub("/publico/simulacoes/{$t}"));
         $this->assertSame('/marketing/confirmar/:token', \App\Support\PublicTokenScrubber::scrub("/marketing/confirmar/{$t}"));
     }

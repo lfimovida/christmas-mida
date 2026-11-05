@@ -29,14 +29,16 @@ class PublicTokenScrubber
 
         return (string) preg_replace(
             [
+                // /simulacoes/acesso/<código>: o código vem depois de `acesso`.
+                "#(/public(?:o)?/simulacoes/acesso/)[^/?\\#\\s\"']+#",
                 // `consulta` é um sub-caminho literal de /simulacoes e `{token}` o padrão da rota (nome de transação): não são códigos.
-                "#(/public(?:o)?/(?:{$prefixes})/)(?!consulta(?:[/?\\#\\s\"']|$)|\\{)[^/?\\#\\s\"']+#",
+                "#(/public(?:o)?/(?:{$prefixes})/)(?!(?:consulta|acesso)(?:[/?\\#\\s\"']|$)|\\{)[^/?\\#\\s\"']+#",
                 "#(/marketing/(?:confirmar|anular-subscricao)/)[^/?\\#\\s\"']+#",
                 "#(/redefinir-password/)[^/?\\#\\s\"']+#",
                 "#(/verificar-email/)[^/?\\#\\s\"']+/[^/?\\#\\s\"']+#",
                 "#((?:^|[?&])(?:{$params})=)[^&\\#\\s\"']*#i",
             ],
-            ['$1:token', '$1:token', '$1:token', '$1:id/:hash', '$1[Filtered]'],
+            ['$1:token', '$1:token', '$1:token', '$1:token', '$1:id/:hash', '$1[Filtered]'],
             $text
         );
     }
