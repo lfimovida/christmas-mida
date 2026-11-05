@@ -23,3 +23,8 @@ deploy.sh
 SHARED_HOSTING_SETUP.md
 .dockerignore
 mobile
+
+# LF-100638 — folhas de dados em docs/ (NIFs de clientes) fora da imagem; a app so precisa de codigo
+docs/**/*.csv
+docs/**/*.xlsx
+docs/**/*.xls
