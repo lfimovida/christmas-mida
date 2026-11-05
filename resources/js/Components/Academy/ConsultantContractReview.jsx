@@ -70,7 +70,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
     const validate = () => {
         if (!targetRole || !agentCode) return;
         setBusy(true);
-        router.post(route('academy.trainees.contract.validate', trainee.id), { target_role: targetRole, agent_code: agentCode }, {
+        router.post(route('academy.trainees.contract.validate', trainee.id), { target_role: targetRole, agent_code: agentCode, review_token: contract.review_token }, {
             preserveScroll: true,
             onSuccess: () => setMode(null),
             onFinish: () => setBusy(false),

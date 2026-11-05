@@ -707,20 +707,34 @@ class AcademyConsultantContractService
     // 3. Decisão
     // ------------------------------------------------------------------
 
+    /** LF-100652 — os ficheiros têm de ser os que o revisor viu. */
+    private function assertReviewedFiles(?AcademyConsultantContract $contract, ?string $reviewToken): void
+    {
+        if (!$contract || !is_string($reviewToken) || !hash_equals($contract->reviewToken(), $reviewToken)) {
+            throw new \RuntimeException('Os ficheiros do contrato mudaram depois da revisão; reveja de novo.');
+        }
+    }
+
     /**
      * Validar = conferiu a assinatura contra o BI. É AQUI que o formando passa
      * a consultor (ou DE / DDJ) e ganha acesso à plataforma.
      */
-    public function validateSignature(AcademyConsultantContract $contract, User $actor, string $targetRole, string $agentCode): void
+    public function validateSignature(AcademyConsultantContract $contract, User $actor, string $targetRole, string $agentCode, ?string $reviewToken = null): void
     {
         if (!$contract->awaitsDecision()) {
             throw new \RuntimeException('Não há uma entrega completa (contrato assinado + BI/CC) para validar.');
         }
+        $this->assertReviewedFiles($contract, $reviewToken);
 
         $contract->loadMissing('trainee.user');
         $trainee = $contract->trainee;
 
-        DB::transaction(function () use ($contract, $trainee, $actor, $targetRole, $agentCode) {
+        DB::transaction(function () use ($contract, $trainee, $actor, $targetRole, $agentCode, $reviewToken) {
+            // LF-100652 — confirma de novo com a linha bloqueada: uma entrega
+            // que entre entre a leitura e a conversão não passa.
+            $locked = AcademyConsultantContract::whereKey($contract->id)->lockForUpdate()->first();
+            $this->assertReviewedFiles($locked, $reviewToken);
+
             $this->conversion->convert(
                 $trainee,
                 $targetRole,

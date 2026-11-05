@@ -117,7 +117,7 @@ class AcademyContractIdRetentionTest extends TestCase
         $idPath = $contract->id_document_path;
 
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '5100'])
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '5100'])
             ->assertSessionDoesntHaveErrors();
 
         $contract->refresh();
@@ -154,7 +154,7 @@ class AcademyContractIdRetentionTest extends TestCase
             ->assertOk();
 
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '5101'])
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '5101'])
             ->assertSessionDoesntHaveErrors();
 
         // Depois: 410 Gone — o recurso deixou de existir de propósito.
@@ -334,7 +334,7 @@ class AcademyContractIdRetentionTest extends TestCase
         $this->makeSubmittedContract($trainee);
 
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '5102'])
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '5102'])
             ->assertSessionDoesntHaveErrors();
 
         $props = $this->actingAs($this->director)

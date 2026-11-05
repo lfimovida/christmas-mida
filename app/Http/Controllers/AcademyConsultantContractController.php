@@ -296,7 +296,9 @@ class AcademyConsultantContractController extends Controller
         $validated = $request->validate([
             'target_role' => ['required', Rule::in(AcademyTrainee::POST_TRAINEE_ROLES)],
             'agent_code'  => ['required', 'string', 'max:50', Rule::unique('users', 'agent_code')->ignore($contract->trainee->user_id)],
+            'review_token' => ['required', 'string'],
         ], [
+            'review_token.required' => 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.',
             'target_role.required' => 'Indique o cargo de destino.',
             'target_role.in' => 'Cargo de destino inválido.',
             'agent_code.required' => 'O código de agente é obrigatório.',
@@ -305,7 +307,7 @@ class AcademyConsultantContractController extends Controller
         ]);
 
         try {
-            $this->service->validateSignature($contract, $request->user(), $validated['target_role'], $validated['agent_code']);
+            $this->service->validateSignature($contract, $request->user(), $validated['target_role'], $validated['agent_code'], $validated['review_token']);
         } catch (\RuntimeException $e) {
             return redirect()->back()->withErrors(['error' => $e->getMessage()]);
         }

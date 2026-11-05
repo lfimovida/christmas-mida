@@ -258,7 +258,7 @@ class AcademyConsultantContractReviewTest extends TestCase
             }
 
             $this->actingAs($user)
-                ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '9001'])
+                ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '9001'])
                 ->assertRedirect(route('homepage'));
             $this->actingAs($user)
                 ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => 'tentativa de fora'])
@@ -612,7 +612,7 @@ class AcademyConsultantContractReviewTest extends TestCase
         $this->makeContract($trainee, 'submitted');
 
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'Consultant', 'agent_code' => '7777'])
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '7777'])
             ->assertSessionDoesntHaveErrors();
 
         // Já não é Trainee → a área do formando fecha-se (redirect do middleware), e
@@ -629,7 +629,7 @@ class AcademyConsultantContractReviewTest extends TestCase
 
         // E a Academia não consegue validar duas vezes nem rejeitar depois de validar.
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), ['target_role' => 'TeamDirector', 'agent_code' => '7778'])
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 'target_role' => 'TeamDirector', 'agent_code' => '7778'])
             ->assertSessionHasErrors(['error']);
         $this->actingAs($this->director)
             ->post(route('academy.trainees.contract.reject', $trainee->id), ['reason' => 'tarde demais'])

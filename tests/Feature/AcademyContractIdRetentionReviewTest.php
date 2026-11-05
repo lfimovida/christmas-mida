@@ -228,7 +228,7 @@ class AcademyContractIdRetentionReviewTest extends TestCase
 
         // A Academia já não consegue validar nem rejeitar esta entrega.
         $this->actingAs($this->director)
-            ->post(route('academy.trainees.contract.validate', $trainee->id), [
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)->first()->reviewToken(), 
                 'target_role' => 'Consultant',
                 'agent_code' => '5201',
             ])

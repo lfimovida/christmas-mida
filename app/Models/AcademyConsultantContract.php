@@ -200,4 +200,19 @@ class AcademyConsultantContract extends Model
             && $this->signed_contract_path
             && $this->id_document_path;
     }
+
+    /**
+     * LF-100652 — impressão digital dos ficheiros entregues (caminhos + data de
+     * entrega). Cada entrega nova grava caminhos com carimbo novo, por isso
+     * qualquer substituição muda o valor. Vai na página de revisão e tem de
+     * voltar igual no Validar.
+     */
+    public function reviewToken(): string
+    {
+        return hash_hmac('sha256', implode('|', [
+            $this->signed_contract_path,
+            $this->id_document_path,
+            $this->submitted_at?->format('Y-m-d H:i:s.u'),
+        ]), (string) config('app.key'));
+    }
 }

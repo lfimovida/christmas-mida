@@ -190,6 +190,8 @@ class AcademyTraineesController extends Controller
                 ->with(['validator:id,name', 'rejecter:id,name'])
                 ->first()
             : null;
+        // LF-100652 — o que o revisor viu: o Validar devolve-o e o servidor recusa se mudou.
+        $contract?->setAttribute('review_token', $contract->reviewToken());
         // LF-262 — surface the Formulário de Acompanhamento records on the
         // formando detail. DA-facing only; trainers don't see call records.
         $canSeeAcompanhamentos = $authUser->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']);
