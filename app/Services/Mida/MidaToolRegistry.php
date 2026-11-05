@@ -1227,6 +1227,7 @@ class MidaToolRegistry
             'number' => $p->number,
             'stage' => $p->stage,
             'priority' => $p->priority,
+            'priority_label' => self::priorityLabel($p->priority),
             // Derived (not the raw column) so Mida and the lateral card always
             // report the same side even after a raw-SQL stage advance. See
             // Proposal::effectivePendingSide().
@@ -1290,6 +1291,7 @@ class MidaToolRegistry
             'number' => $proposal->number,
             'stage' => $proposal->stage,
             'priority' => $proposal->priority,
+            'priority_label' => self::priorityLabel($proposal->priority),
             // Derived (not the raw column) so Mida and the lateral card always
             // report the same side even after a raw-SQL stage advance. See
             // Proposal::effectivePendingSide().
@@ -2918,14 +2920,14 @@ class MidaToolRegistry
         }
         $priority = (string) ($args['priority'] ?? '');
         if (! in_array($priority, ['alta', 'media', 'baixa'], true)) {
-            return $this->fail("Prioridade inválida. Use 'alta', 'media' ou 'baixa'.");
+            return $this->fail("Prioridade inválida. Use «Alta», «Média» ou «Baixa» (valores alta, media, baixa).");
         }
 
         if ($this->isDryRun($args)) {
             return $this->preview('update_process_priority', [
                 'process' => $proposal->number ?? $proposal->id,
-                'from' => $proposal->priority,
-                'to' => $priority,
+                'from' => self::priorityLabel($proposal->priority),
+                'to' => self::priorityLabel($priority),
             ]);
         }
 
@@ -3241,7 +3243,7 @@ class MidaToolRegistry
                 'valor_entrada' => $payload['down_payment'] !== null ? round((float) $payload['down_payment'], 2) : null,
                 'valor_aquisicao' => $payload['acquisition_value'] !== null ? round((float) $payload['acquisition_value'], 2) : null,
                 'tipo_financiamento' => $payload['financing_type'],
-                'prioridade' => $payload['priority'],
+                'prioridade' => self::priorityLabel($payload['priority']),
                 'notas' => $payload['notes'],
                 'segundo_titular' => $secondHolder ? $payload['second_holder_name'] : 'não',
                 'agente_associado' => $agent?->name,
@@ -3279,7 +3281,7 @@ class MidaToolRegistry
             'second_holder_email' => ['label' => 'Email do 2.º titular', 'required' => $secondHolder, 'hint' => 'Tem de ser diferente do email do 1.º titular.'],
             'second_holder_phone' => ['label' => 'Telefone do 2.º titular', 'required' => $secondHolder],
             'financing_type' => ['label' => 'Tipo de financiamento', 'type' => 'enum', 'allowed' => self::FINANCING_TYPES],
-            'priority' => ['label' => 'Prioridade', 'type' => 'enum', 'allowed' => ['alta', 'media', 'baixa'], 'hint' => 'Por omissão «media».'],
+            'priority' => ['label' => 'Prioridade', 'type' => 'enum', 'allowed' => ['alta', 'media', 'baixa'], 'hint' => 'Por omissão «Média».'],
             'down_payment' => ['label' => 'Valor de entrada (€)', 'type' => 'number'],
             'acquisition_value' => ['label' => 'Valor de aquisição (€)', 'type' => 'number'],
             'notes' => ['label' => 'Observações', 'type' => 'string'],
@@ -3312,6 +3314,7 @@ class MidaToolRegistry
             'process_number' => $proposal?->number,
             'stage' => $proposal?->stage,
             'priority' => $proposal?->priority,
+            'priority_label' => self::priorityLabel($proposal?->priority),
             'url' => '/processos/detalhe/'.$proposal->detailKey(),
         ]);
     }
@@ -4157,6 +4160,19 @@ class MidaToolRegistry
     {
         // Fail safe: anything other than an explicit false is treated as a preview.
         return ($args['dry_run'] ?? true) !== false;
+    }
+
+    /**
+     * LF-1594 — a prioridade como se lê no ecrã. O valor gravado (alta / media /
+     * baixa / urgente) continua o mesmo; só o que o utilizador vê muda.
+     */
+    public static function priorityLabel(?string $priority): ?string
+    {
+        if ($priority === null || $priority === '') {
+            return null;
+        }
+
+        return ['baixa' => 'Baixa', 'media' => 'Média', 'alta' => 'Alta', 'urgente' => 'Urgente'][$priority] ?? $priority;
     }
 
     private function preview(string $tool, array $payload): array

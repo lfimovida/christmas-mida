@@ -236,6 +236,31 @@ class User extends Authenticatable implements MustVerifyEmail
     }
 
     /**
+     * LF-1594 — o cargo que o microsite mostra por baixo do nome: o papel mais
+     * alto da estrutura comercial (MICROSITE_ROLES, por ordem crescente) com o
+     * nome de apresentação que a plataforma usa noutros sítios. O consultor
+     * mantém «Consultor Exclusivo»; sem nome de apresentação, também.
+     */
+    public function micrositeRoleLabel(): string
+    {
+        $default = 'Consultor Exclusivo';
+        $names = $this->roles->pluck('name')->all();
+
+        foreach (array_reverse(self::MICROSITE_ROLES) as $roleName) {
+            if (! in_array($roleName, $names, true)) {
+                continue;
+            }
+            if ($roleName === 'Consultant') {
+                return $default;
+            }
+
+            return $this->roles->firstWhere('name', $roleName)?->display_name ?: $default;
+        }
+
+        return $default;
+    }
+
+    /**
      * LF-100313 — o número deste utilizador pronto para https://wa.me/{n}:
      * só dígitos, com o indicativo 351 quando o número tem os 9 dígitos de um
      * número português (a mesma normalização do BirthdayPopup), e sem o «00»

@@ -169,13 +169,19 @@ return [
         'visual_assets_enabled' => EnvDefault::get('MIDA_VISUAL_ASSETS_ENABLED', false),
         // LF-100059 — fornecedor de IA por funcionalidade de TEXTO: `azure` (por
         // omissão) ou `fireworks`. MIDA_PROVIDER é o nome antigo do do chat e
-        // continua a valer quando MIDA_AI_PROVIDER não está definida. A FINE, a
-        // OCR do CC e os embeddings ficam sempre no Azure (MidaProviderFactory).
+        // continua a valer quando MIDA_AI_PROVIDER não está definida. A OCR do
+        // CC e os embeddings ficam sempre no Azure; a FINE tem o seu
+        // (MIDA_FINE_PROVIDER, abaixo).
         'provider' => strtolower(trim((string) EnvDefault::get('MIDA_AI_PROVIDER', fn () => EnvDefault::get('MIDA_PROVIDER', 'azure')))),
         // Resumos de email e rascunhos de tickets levam dados de clientes: só
         // mudam com uma decisão explícita, nunca por arrasto do chat.
         'email_summary_provider' => strtolower(trim((string) EnvDefault::get('MIDA_EMAIL_SUMMARY_PROVIDER', 'azure'))),
         'ticket_drafts_provider' => strtolower(trim((string) EnvDefault::get('MIDA_TICKET_DRAFTS_PROVIDER', 'azure'))),
+        // LF-100612 (decisão André, 04/11) — quem lê a FINE: `azure` (por
+        // omissão desde 05/11: ~3× mais rápido nas FINEs reais) ou `fireworks`. No Fireworks, se a resposta vier cortada, com
+        // erro, fora de tempo ou sem JSON válido, a mesma leitura repete-se no
+        // Azure. Sem FIREWORKS_API_KEY a FINE vai ao Azure (MidaProviderFactory::forFine).
+        'fine_provider' => strtolower(trim((string) EnvDefault::get('MIDA_FINE_PROVIDER', 'azure'))),
         // Se o Fireworks falhar (429/5xx/sem ligação, depois das suas tentativas),
         // repetir no Azure — só com isto a true e o Azure configurado.
         'fallback_azure' => filter_var(EnvDefault::get('MIDA_AI_FALLBACK_AZURE', false), FILTER_VALIDATE_BOOLEAN),
@@ -630,6 +636,20 @@ return [
         // e a resposta cortada continua a dar o erro explícito.
         // `?:` pela mesma razão do threshold acima (env presente-mas-vazio).
         'max_tokens' => (int) (env('FINE_MAX_TOKENS') ?: 4000),
+        // LF-100612 — o limite de resposta da FINE no FIREWORKS, separado do do
+        // Azure: o DeepSeek V4.1 Flash raciocina antes de responder e esse
+        // raciocínio conta para o limite (04/11, 9 FINEs reais: com 4000, 7 de
+        // 13 leituras chegaram cortadas; uma precisou de 4697 de raciocínio + ~400
+        // de resposta). Não reserva quota nenhuma (o Fireworks não desconta
+        // max_tokens à cabeça como o Azure). Mais não ajuda: medido a 04/11, o
+        // raciocínio às vezes dispara (16 000 de 16 000 em 77–96 s, na mesma FINE
+        // que noutra leitura acabou com 4 678 em 25 s); a ~170–210 tokens/s,
+        // 12 000 é o que cabe nos 60 s de FINE_FIREWORKS_TIMEOUT_SECONDS — passado
+        // isso, o Azure lê.
+        'fireworks_max_tokens' => max(1000, (int) EnvDefault::get('FINE_FIREWORKS_MAX_TOKENS', 12000)),
+        // Tempo máximo de UM pedido ao Fireworks na FINE; passado ele, a mesma
+        // leitura vai ao Azure (com FINE_REQUEST_TIMEOUT_SECONDS).
+        'fireworks_timeout_seconds' => max(10, (int) EnvDefault::get('FINE_FIREWORKS_TIMEOUT_SECONDS', 60)),
         // LF-100211 (R1) — só a FINE espera mais tempo por um 429 (a Mida fica
         // com 3 × Retry-After): até este total de espera, cada espera = a maior
         // indicação do Azure (Retry-After / x-ratelimit-reset-*) + jitter, e no

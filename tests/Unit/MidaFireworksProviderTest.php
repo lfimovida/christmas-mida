@@ -333,10 +333,17 @@ class MidaFireworksProviderTest extends TestCase
         Http::assertSent(fn (Request $r) => $r['response_format'] === ['type' => 'json_object'] && $r['max_tokens'] === 512);
     }
 
-    public function test_fine_extraction_stays_on_azure(): void
+    /** LF-100612 — the FINE follows MIDA_FINE_PROVIDER, never the chat's switch. */
+    public function test_fine_extraction_follows_its_own_switch(): void
     {
+        config()->set('services.mida.fine_provider', 'azure');
         $fine = app(\App\Services\Fine\FineExtractionService::class);
-        $this->assertSame('azure', $this->innerProvider($fine)->name());
+        $this->assertSame('azure', $this->innerProvider($fine)->name(), 'chat on Fireworks does not move the FINE');
+
+        config()->set('services.mida.provider', 'azure');
+        config()->set('services.mida.fine_provider', 'fireworks');
+        $fine = app(\App\Services\Fine\FineExtractionService::class);
+        $this->assertSame('fireworks', $this->innerProvider($fine)->name());
     }
 
     private function innerProvider(object $service): MidaProvider

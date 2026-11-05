@@ -295,6 +295,9 @@ class ProcessManagementController extends Controller
         $identity = \App\Support\BankIdentity::forProposal($proposal->id);
         $names = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')->get()
+            // LF-1570: base collection — an empty Eloquent one would merge() the
+            // plain bank names below through getKey() and throw.
+            ->toBase()
             ->map(fn ($l) => $identity->currentName($l->recipient_name, $l->bank_contact_id))
             ->merge(\App\Models\ProposalBankManager::where('proposal_id', $proposal->id)->pluck('bank_name'))
             ->merge(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)->pluck('bank_name')
@@ -12966,6 +12969,8 @@ class ProcessManagementController extends Controller
                     // Um bloco por cenário descrito na FINE (LF-343).
                     'scenarios' => $result['scenarios'] ?? [],
                     'raw_response' => $result['raw_response'],
+                    // LF-100612 — quem leu: fireworks, azure ou azure_fallback.
+                    'ai_provider' => $result['ai_provider'] ?? null,
                 ]);
 
                 return true;
@@ -13031,6 +13036,9 @@ class ProcessManagementController extends Controller
                     'status' => 'failed',
                     'error_message' => $e->getMessage(),
                     'stored_path' => null,
+                    // LF-100612 — quem falhou por último (o recurso, se o houve).
+                    // (rescue: um duplo de teste do serviço não conhece o método.)
+                    'ai_provider' => isset($service) ? rescue(fn () => $service->providerUsed(), null, false) : null,
                 ]);
 
             return response()->json([
@@ -14222,7 +14230,8 @@ class ProcessManagementController extends Controller
 
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $requestedCapital;
-            $fundingProposal->loan_capital = max(0, $requestedCapital - $downPayment);
+            // LF-1588: o «Capital requisitado» é o empréstimo; a entrada não se subtrai.
+            $fundingProposal->loan_capital = $requestedCapital;
             $fundingProposal->financing_type = !empty($validated['financing_type']) ? $validated['financing_type'] : null;
             $fundingProposal->notes = $validated['notes'] ?? null;
             $fundingProposal->down_payment = $downPayment > 0 ? $downPayment : null;
@@ -14349,7 +14358,7 @@ class ProcessManagementController extends Controller
         // Build mock process structure
         $requestedCapital = (float) ($validated['requested_capital'] ?? 0);
         $downPayment = isset($validated['down_payment']) && $validated['down_payment'] !== '' ? (float) $validated['down_payment'] : 0;
-        $loanCapital = max(0, $requestedCapital - $downPayment);
+        $loanCapital = $requestedCapital; // LF-1588: sem subtrair a entrada
 
         $mockProcess = [
             'business_sector_id' => 2, // Funding

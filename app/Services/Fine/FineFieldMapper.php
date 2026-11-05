@@ -519,7 +519,15 @@ class FineFieldMapper
         // Rounding of the rate and of the instalment in the document: half a
         // percent of the instalment, never less than 1€.
         $tolerance = max(1.0, (float) $instalment * 0.005);
-        $offBy = fn ($rate) => abs(CreditSimulatorService::annuityPayment((float) $principal, (float) $rate, (int) $months) - (float) $instalment);
+        // The instalment is read WITH the stamp duty on the interest (4%, LF-100612),
+        // so it may sit above the pure annuity by 4% of the first month's interest:
+        // either one counts as reproducing the document.
+        $offBy = function ($rate) use ($principal, $months, $instalment) {
+            $annuity = CreditSimulatorService::annuityPayment((float) $principal, (float) $rate, (int) $months);
+            $stamp = 0.04 * (float) $principal * (float) $rate / 100 / 12;
+
+            return min(abs($annuity - (float) $instalment), abs($annuity + $stamp - (float) $instalment));
+        };
 
         if ($offBy($fixedRate) > $tolerance || $offBy($tan) <= $tolerance) {
             return null;

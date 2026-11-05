@@ -2,27 +2,7 @@ import { forwardRef, useId, useEffect, useRef, useState } from "react";
 import TitleWithErrorInput from "./TitleWithErrorInput";
 import { cn } from "@/lib/utils";
 import { fieldClass } from "@/lib/fieldStyles";
-
-// Parse a permissive money string ("1.234,56", "1234,56", "1234.56", "1234")
-// into a canonical "1234.56" with `.` as decimal separator. The last `,` or
-// `.` in the string is treated as the decimal point; any earlier separators
-// are dropped (thousands).
-function normalizeMoneyString(raw) {
-    const trimmed = (raw ?? "").toString().trim();
-    if (trimmed === "") return "";
-    // Strip every non-digit, non-separator character first
-    const cleaned = trimmed.replace(/[^0-9.,]/g, "");
-    if (cleaned === "") return "";
-    const lastComma = cleaned.lastIndexOf(",");
-    const lastDot = cleaned.lastIndexOf(".");
-    const decIdx = Math.max(lastComma, lastDot);
-    if (decIdx < 0) {
-        return cleaned;
-    }
-    const intPart = cleaned.slice(0, decIdx).replace(/[.,]/g, "");
-    const fracPart = cleaned.slice(decIdx + 1).replace(/[.,]/g, "");
-    return fracPart === "" ? intPart : `${intPart}.${fracPart}`;
-}
+import { normalizeMoneyString } from "@/lib/moneyString";
 
 // Convert a canonical "1234.56" coming from the parent back to the
 // PT-friendly display form "1234,56". Used only when the parent sends a new
@@ -76,16 +56,25 @@ export default forwardRef(function MonetaryInput(
 
     const handleChange = (e) => {
         const v = e.target.value;
-        // Only allow digit/comma/dot characters in the field. Reject anything
+        // Only allow digit/comma/dot/space characters in the field. Reject anything
         // else by simply not propagating the change — the input element keeps
         // its previous controlled value.
-        if (v !== "" && !/^[0-9.,]+$/.test(v)) {
+        if (v !== "" && !/^[0-9.,\s\u00A0\u202F]+$/.test(v)) {
             return;
         }
         // Pass through verbatim — no normalisation while typing. This is
         // what kills the "comma rewrites the field and the next keystroke
         // gets eaten" class of bugs (notably reported on macOS).
         setDraft(v);
+        // LF-1589 — push the canonical value upstream on every keystroke, not
+        // only on blur. Enter submits the form BEFORE the input blurs, so a
+        // blur-only push sent the field empty (Tab worked, Enter lost it).
+        // The draft stays as typed; the focused guard on the `value` effect
+        // keeps the parent's echo from rewriting it.
+        const canonical = normalizeMoneyString(v);
+        if (canonical !== (value ?? "").toString()) {
+            onChange({ target: { value: canonical } });
+        }
     };
 
     const handleFocus = (e) => {

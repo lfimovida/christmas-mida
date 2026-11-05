@@ -328,6 +328,55 @@ class MidaAutomaticTicketSupportTest extends TestCase
         $this->assertSame(0, $this->provider->calls);
     }
 
+    public function test_an_enqueue_failure_records_its_rule_without_inline_analysis_or_comments(): void
+    {
+        // Codex review of 584b8f0d9 (MEDIUM): the fallback lost automatic.enqueue_failed.
+        Queue::swap(new class($this->app) extends \Illuminate\Support\Testing\Fakes\QueueFake
+        {
+            public function push($job, $data = '', $queue = null)
+            {
+                throw new \RuntimeException('queue unavailable');
+            }
+        });
+        $logged = [];
+        $this->app['events']->listen(\Illuminate\Log\Events\MessageLogged::class, function ($e) use (&$logged) {
+            $logged[] = $e->message.' '.json_encode($e->context, JSON_UNESCAPED_UNICODE);
+        });
+        $ticket = $this->ticket(['title' => 'Título sintético único', 'description' => 'Descrição sintética única']);
+        $support = app(MidaAutomaticTicketSupport::class);
+
+        $support->schedule($ticket);
+
+        $audit = $ticket->fresh()->mida_automation;
+        $this->assertSame(['escalated', 'service_failure', true, false],
+            [$audit['state'], $audit['reason'], $audit['notified'], $audit['author_informed']]);
+        $this->assertSame(['kind' => 'escalation', 'fingerprint' => $audit['fingerprint'], 'rule_id' => 'automatic.enqueue_failed',
+            'classification' => 'unknown', 'status_from' => SupportTicket::STATUS_OPEN, 'status_to' => SupportTicket::STATUS_OPEN,
+            'requires_human_review' => true, 'body_sha256' => null, 'verification_sha256' => null, 'manual_coverage' => null,
+            'reason' => 'service_failure', 'sources' => []], $audit['provenance']);
+        $this->assertSame(0, $this->provider->calls);
+        $this->manual->shouldNotHaveReceived('search');
+        $this->assertSame(0, $ticket->comments()->count());
+        Notification::assertNothingSent();
+
+        // A second schedule or a stray job run changes nothing and adds nothing.
+        $support->schedule($ticket->fresh());
+        $this->assertSame('done', $support->process($ticket->id, $audit['fingerprint']));
+        $this->assertSame($audit, $ticket->fresh()->mida_automation);
+        $this->assertSame([0, 0], [$this->provider->calls, $ticket->comments()->count()]);
+        Notification::assertNothingSent();
+
+        // The author never sees the automation record; managers see only the existing four keys.
+        $this->actingAs($this->author)->get(route('tickets.show', $ticket))
+            ->assertInertia(fn (Assert $page) => $page->where('midaAutomation', null)->where('comments', []));
+        $this->actingAs($this->manager)->get(route('tickets.show', $ticket))
+            ->assertInertia(fn (Assert $page) => $page->where('midaAutomation', fn ($a) => collect($a)->keys()->sort()->values()->all()
+                === ['completed_at', 'explanation', 'reason', 'state']));
+        foreach ($logged as $line) {
+            $this->assertStringNotContainsString('sintétic', $line);
+        }
+    }
+
     public function test_disabled_feature_does_not_enqueue_or_analyse_and_failures_do_not_publish(): void
     {
         Queue::fake();
@@ -999,7 +1048,7 @@ class MidaAutomaticTicketSupportTest extends TestCase
             $draft = $ticket->fresh()->mida_suggestion;
             $this->assertSame($this->article->body, $draft['body']);
             $this->assertTrue($draft['requires_human_review']);
-            $this->assertNull($comment->mida_provenance['rule_id']);
+            $this->assertSame('automatic.publish_answers_off', $comment->mida_provenance['rule_id']);
             $this->assertSame($this->article->id, $draft['sources'][0]['id']);
             app(MidaAutomaticTicketSupport::class)->process($ticket->id, $ticket->fresh()->mida_automation['fingerprint']);
             $this->assertSame(1, $ticket->comments()->count());

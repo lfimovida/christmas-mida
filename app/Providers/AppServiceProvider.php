@@ -109,23 +109,42 @@ class AppServiceProvider extends ServiceProvider
         // seu limite de resposta: 2048 tokens chegam para uma conversa, não
         // para o JSON de uma FINE com vários cenários (chegava cortado em
         // produção, «O serviço de IA não devolveu um resultado válido»).
-        // LF-100059 — fica no Azure mesmo com MIDA_AI_PROVIDER=fireworks (visão).
-        $this->app->when(\App\Services\Fine\FineExtractionService::class)
-            ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
-            ->give(fn () => match (config('services.mida.provider', 'azure')) {
-                default => new \App\Services\Mida\AzureOpenAIProvider(
-                    maxTokens: (int) config('services.fine.max_tokens'),
-                    // LF-100211 (R1) — espera longa em 429 só na FINE.
-                    rateLimitBudgetSeconds: (int) config('services.fine.rate_limit_budget_seconds'),
-                    rateLimitMaxAttempts: (int) config('services.fine.rate_limit_max_attempts'),
-                    // LF-100211 (N1) — temperatura 0: a mesma FINE, os mesmos valores.
-                    temperature: (float) config('services.fine.temperature'),
-                    // LF-100211 (M1/O1) — JSON mode: nada de `{…},{…}` nem contas no value.
-                    responseFormat: ['type' => 'json_object'],
-                    // LF-100447 — a FINE lida como imagens demora mais de 60 s.
-                    requestTimeoutSeconds: (int) config('services.fine.request_timeout_seconds'),
-                ),
-            });
+        // LF-100612 (decisão André, 04/11) — com MIDA_FINE_PROVIDER=fireworks lê o
+        // Fireworks (por omissão é o Azure, André 05/11) e, se falhar, o Azure com as opções de sempre. O
+        // serviço é construído aqui (e não por contexto do MidaProvider) porque
+        // recebe dois providers.
+        $this->app->bind(\App\Services\Fine\FineExtractionService::class, function ($app) {
+            $azure = [
+                'maxTokens' => (int) config('services.fine.max_tokens'),
+                // LF-100211 (R1) — espera longa em 429 só na FINE.
+                'rateLimitBudgetSeconds' => (int) config('services.fine.rate_limit_budget_seconds'),
+                'rateLimitMaxAttempts' => (int) config('services.fine.rate_limit_max_attempts'),
+                // LF-100211 (N1) — temperatura 0: a mesma FINE, os mesmos valores.
+                'temperature' => (float) config('services.fine.temperature'),
+                // LF-100211 (M1/O1) — JSON mode: nada de `{…},{…}` nem contas no value.
+                'responseFormat' => ['type' => 'json_object'],
+                // LF-100447 — a FINE lida como imagens demora mais de 60 s.
+                'requestTimeoutSeconds' => (int) config('services.fine.request_timeout_seconds'),
+            ];
+            // LF-100612 — o Fireworks: limite de resposta próprio (o raciocínio
+            // do modelo conta para ele), ~60 s por pedido e UMA tentativa num
+            // 429 — o Azure está à espera, não vale a pena esperar pelo Fireworks.
+            $fireworks = [
+                'maxTokens' => (int) config('services.fine.fireworks_max_tokens'),
+                'rateLimitBudgetSeconds' => 0,
+                'rateLimitMaxAttempts' => 1,
+                'temperature' => (float) config('services.fine.temperature'),
+                'responseFormat' => ['type' => 'json_object'],
+                'requestTimeoutSeconds' => (int) config('services.fine.fireworks_timeout_seconds'),
+            ];
+            [$provider, $fallback] = \App\Services\Mida\MidaProviderFactory::forFine($azure, $fireworks);
+
+            return new \App\Services\Fine\FineExtractionService(
+                $provider,
+                $app->make(\App\Services\Fine\FineFieldMapper::class),
+                fallbackProvider: $fallback,
+            );
+        });
 
         // LF-1509 — a leitura do Cartão de Cidadão do formando usa o mesmo
         // deployment, com temperatura 0 e JSON mode como a FINE: a mesma

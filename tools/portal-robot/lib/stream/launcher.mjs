@@ -45,6 +45,8 @@ export function chromeArgs({ profileDir, proxyUrl, debugAddress = '127.0.0.1', d
     if (debugAddress === '0.0.0.0' || debugAddress === '::') throw new Error('CDP must never listen on every interface');
     return [
         '--headless=new',
+        // Live run 05/11/2026: the IRS «Comprovativo» button opens the PDF tab from a script
+        '--disable-popup-blocking',
         `--user-data-dir=${profileDir}`,
         // null: the docker entrypoint adds the container's own address
         ...(debugAddress ? [`--remote-debugging-address=${debugAddress}`] : []),

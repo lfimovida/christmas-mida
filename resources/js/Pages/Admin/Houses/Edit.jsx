@@ -1,5 +1,6 @@
 import { Head, useForm, router, usePage } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
+import { approveToast } from "@/Utils/houseApproveToast";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import TextInput from "@/Components/TextInput";
 import TextAreaInput from "@/Components/TextAreaInput";
@@ -480,12 +481,9 @@ export default function HousesEdit({ auth, house, agents, canManageHouses }) {
         if (confirm('Tem certeza que deseja aprovar esta casa?')) {
             router.post(route('admin.houses.approve', house.id), {}, {
                 preserveScroll: false,
-                onSuccess: () => {
-                    handleToast({
-                        message: 'Casa aprovada com sucesso!',
-                        type: 'success',
-                        description: 'A casa foi aprovada e está agora ativa.'
-                    });
+                onSuccess: (page) => {
+                    // LF-1590 — a recusa (sem Certificado Energético) volta como flash `error`.
+                    handleToast(approveToast(page?.props?.flash));
                 },
             });
         }

@@ -82,7 +82,8 @@ class MidaPlatformActionsTest extends TestCase
 
         $system = $this->systemText($provider);
         $this->assertStringContainsString('o processo de crédito «LFS.10.901» (id '.$process->id.')', $system);
-        $this->assertStringContainsString('«process.detail»', $system);
+        // LF-1592 — o nome interno da rota não vai para o modelo.
+        $this->assertStringNotContainsString('process.detail', $system);
     }
 
     public function test_a_process_the_user_cannot_see_is_dropped_silently(): void

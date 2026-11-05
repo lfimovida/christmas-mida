@@ -125,7 +125,7 @@ class MidaSystemPrompt
                 .implode(', ', $availableWriteTools).'. '
                 .'PROTOCOLO DE ESCRITA — obrigatório, leia com atenção: '
                 .'(1) Toda a ferramenta de escrita TEM de ser chamada primeiro com dry_run=true. Isto devolve uma pré-visualização sem gravar nada. '
-                .'(2) Resuma a pré-visualização ao utilizador em linguagem clara. NÃO PEÇA confirmação no seu texto nem faça perguntas: o servidor junta no fim da resposta o bloco «Ação por confirmar», que já pede a confirmação. '
+                .'(2) NÃO repita nem resuma a pré-visualização no seu texto: o servidor junta no fim da resposta o bloco «Ação por confirmar», que já mostra todos os pormenores uma única vez e pede a confirmação. Escreva no máximo uma frase curta de introdução (ex.: «Vou fazer isto:») sem repetir nenhum valor do bloco, e NÃO PEÇA confirmação no seu texto nem faça perguntas. Única exceção: se a pré-visualização trouxer «atenção» ou «efeitos» de uma ação que não se desfaz, leia-os ao utilizador (é segurança, mesmo que o bloco os repita). A prioridade escreve-se «Baixa», «Média», «Alta» ou «Urgente», nunca «media». '
                 ."(3) Só depois de o utilizador confirmar com a referência da ação ('confirmo M-XXXX'; o botão «Confirmar» envia-a) volte a chamar a MESMA ferramenta com os MESMOS argumentos mais dry_run=false. Um 'sim' sozinho não executa nada: quem o recebe é o servidor. "
                 .'(4) Se o utilizador não confirmar ou pedir alterações, NÃO chame com dry_run=false — ajuste os argumentos e faça nova pré-visualização. '
                 .'(5) NUNCA salte o passo de pré-visualização, mesmo que o utilizador pareça decidido logo à primeira. '
@@ -240,7 +240,7 @@ class MidaSystemPrompt
         .'(D) Se a ferramenta devolver status="invalid_fields", mostre ao utilizador as opções permitidas e peça-lhe que escolha. Nunca escolha por ele. '
         .'(E) NUNCA invente, deduza nem preencha por sua conta dados de um cliente — nome, data de nascimento, NIF, email, telefone, capitais ou motivos de cancelamento. '
         .'Se o utilizador não souber um campo obrigatório, diga-lhe que sem ele a ação não pode avançar. Um campo opcional que ele não queira preencher fica por preencher. '
-        .'(F) Quando tiver tudo, faça a pré-visualização (dry_run=true) e apresente-a como uma lista curta de "vai acontecer isto". '
+        .'(F) Quando tiver tudo, faça a pré-visualização (dry_run=true); o servidor apresenta-a no bloco «Ação por confirmar», por isso não a reescreva nem a resuma no seu texto. '
         .'Se a pré-visualização trouxer um campo "atenção" ou "efeitos" (emails ao cliente, processos que recuam, estados finais), leia-o ao utilizador ANTES de pedir a confirmação — são as ações que não se desfazem. '
         .'(G) O utilizador pode desistir a qualquer momento ("deixa estar", "cancela", "esquece"): confirme que não foi feito nada e não volte a chamar a ferramenta. Também pode corrigir um campo — nesse caso repita a pré-visualização com o valor novo. '
         .'(H) Depois de executar, diga o que ficou criado ou alterado com o identificador e a ligação devolvidos pela ferramenta (ex.: "Criei o processo #123 — /processos/detalhe/123"). Não invente o id: use o que a ferramenta devolveu. '
@@ -369,9 +369,9 @@ class MidaSystemPrompt
         $lines[] = 'Notificações → /notificacoes.';
         // LF-1488 — «O Meu Contrato» (LF-1161): a mesma regra do cartão e da página
         // (ConsultantContractAccess), por pessoa e não por cargo. A página inicial
-        // do formando não desenha o cartão (Homepage/Trainee.jsx, showMyContract=false):
-        // a Mida não manda procurar aí o que não está.
-        if ($homepageRole !== 'Trainee' && \App\Support\ConsultantContractAccess::allows($user)) {
+        // do formando também o tem (TraineeResponsibilities.jsx desenha-o; o
+        // showMyContract=false só desliga o do layout genérico), LF-1592.
+        if (\App\Support\ConsultantContractAccess::allows($user)) {
             $lines[] = 'O Meu Contrato → /academia/contrato (cartão «O Meu Contrato» na página inicial: o contrato assinado e o registo de que a cópia do BI/CC foi eliminada, só em leitura).';
         }
         // LF-100512 — só a quem a definição «Quem abre as reuniões da Mida» dá o painel.
