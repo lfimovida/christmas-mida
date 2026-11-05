@@ -360,7 +360,14 @@ export async function startMockPortal(initial = {}) {
             }
             if (u.pathname === '/ptss/pssd/home') {
                 if (!state.ssLoggedIn) return redirect(res, '/sso/login');
-                return send(res, 200, html('Segurança Social Direta', `<p>Visão integrada</p><p>NIF: ${state.nif}</p>`));
+                // the real home (05/11/2026) shows the NISS, never the NIF
+                return send(res, 200, html('Segurança Social Direta', `<p>Visão integrada</p><p>NISS: 12345678901</p>`));
+            }
+            // Perfil > Dados pessoais > «Obter comprovativo de contactos»: where the real SS Direta shows the NIF
+            if (u.pathname === '/ptss/id/contactos-base/dados-identificacao') {
+                if (!state.ssLoggedIn) return redirect(res, '/sso/login');
+                if (!u.searchParams.get('dswid')) return redirect(res, '/ptss/id/contactos-base/dados-identificacao?dswid=-1234');
+                return send(res, 200, html('Dados de identificação', `<dl><dt>NISS</dt><dd>12345678901</dd><dt>NIF</dt><dd>${state.nif}</dd></dl>`));
             }
             if (u.pathname === '/ptss/ascd/pesquisa-entidade' && req.method === 'POST') {
                 const body = new URLSearchParams(await readBody(req));
