@@ -354,7 +354,7 @@ class RgpdPurgeGapsTest extends TestCase
             'phone' => '911111112', 'interest' => 'financiamento', 'status' => 'ganho', 'proposal_id' => $proposal->id,
         ]);
         $insert = fn (array $attributes) => DB::table('simulations')->insertGetId($attributes + [
-            'simulation_type' => 'health', 'is_public' => true, 'created_at' => now(), 'updated_at' => now(),
+            'simulation_type' => 'health', 'is_public' => true, 'form_data' => json_encode(['nif' => '245678913']), 'created_at' => now(), 'updated_at' => now(),
         ]);
         $byEmail = $insert(['email' => 'cliente-lf100637@invalid.example']);
         $byPhone = $insert(['phone' => '+351 911 111 112']);
