@@ -20,8 +20,16 @@ import { keyMessage, mouseMessage, normalisePoint, textMessages, wheelMessage } 
 // num cabeçalho em cada pedido sobre a sessão; sem ele a plataforma responde
 // 404. Por isso uma sessão aberta noutro separador não se retoma daqui:
 // termina sozinha. O serviço também aceita um só WebSocket por sessão.
+//
+// LF-1629 (reunião L&F 05/11; André, Q1 a): «em segundo plano» = depois do
+// login. O login é ao vivo (as credenciais nunca são guardadas); a recolha já
+// corre no serviço sem a página. Por isso, depois de entrar, o cliente pode
+// fechar o modal ou a página: o cartão da sessão vai-se atualizando sozinho e
+// o email de fecho (LF-1628) diz o que veio e que o acesso foi encerrado.
 
 const POLL_MS = 3000;
+// the page re-reads its sessions while one is still running (the modal closed, or another tab)
+const PAGE_POLL_MS = 5000;
 const TAB_HEADER = "X-Portal-Tab";
 const withTab = (tab) => ({ headers: { [TAB_HEADER]: tab } });
 // o serviço recusou esta ligação: outra já está aberta (4409) ou o bilhete é de outro separador (4403)
@@ -324,9 +332,12 @@ function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
         onClose();
         router.reload({ preserveScroll: true });
     };
+    // LF-1629: after the login the robot works without this page
+    const inBackground = phase === "collecting" && !ended;
+    const closeable = phase === "finished" || inBackground;
 
     return (
-        <Modal show onClose={phase === "finished" ? close : () => {}} closeable={phase === "finished"} maxWidth="5xl" labelledBy="portal-session-title" panelClassName="mb-0 p-4 sm:p-6">
+        <Modal show onClose={closeable ? close : () => {}} closeable={closeable} maxWidth="5xl" labelledBy="portal-session-title" panelClassName="mb-0 p-4 sm:p-6">
             <h3 id="portal-session-title" className="text-lg font-bold text-neutral-900">
                 {current?.portal_label || "Portal"}
             </h3>
@@ -347,9 +358,19 @@ function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
                 </>
             )}
             {phase === "collecting" && (
-                <p className="text-sm text-neutral-800 mt-3" role="status">
-                    {ended ? "A sessão terminou. A confirmar o que foi obtido…" : "Entraste no portal. Estamos a obter os documentos — demora normalmente menos de dois minutos. Não feches esta página."}
-                </p>
+                <div className="mt-3" role="status">
+                    {ended ? (
+                        <p className="text-sm text-neutral-800">A sessão terminou. A confirmar o que foi obtido…</p>
+                    ) : (
+                        <>
+                            <p className="text-sm text-neutral-800">Entraste no portal. Estamos a obter os documentos — demora normalmente menos de dois minutos.</p>
+                            <p className="text-sm text-neutral-800 mt-2">
+                                Já podes fechar esta página. Quando terminarmos, enviamos-te um email com os documentos obtidos e a confirmação de que o acesso ao portal foi encerrado.
+                            </p>
+                            <Button type="button" variant="secondary" size="sm" className="mt-4" onClick={close}>Fechar — continua em segundo plano</Button>
+                        </>
+                    )}
+                </div>
             )}
             {phase === "finished" && (
                 <div className="mt-3" role="status">
@@ -368,6 +389,23 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
     const [error, setError] = useState(null);
     // Result cards the client closed (until the page reloads; nothing is stored in the browser).
     const [closed, setClosed] = useState([]);
+    const anyActive = (portalRobot?.sessions || []).some((s) => s.active);
+    const modalOpen = open !== null;
+
+    // LF-1629: a session still running (the client closed the modal, or it runs from another tab)
+    // is re-read every few seconds; the open modal has its own poll
+    useEffect(() => {
+        if (!anyActive || modalOpen) return undefined;
+        const t = setInterval(() => router.reload({ only: ["portalRobot"], preserveScroll: true }), PAGE_POLL_MS);
+        return () => clearInterval(t);
+    }, [anyActive, modalOpen]);
+    // ...and when it ends, the whole page once: the filed documents show in the list below
+    const wasActive = useRef(anyActive);
+    useEffect(() => {
+        if (wasActive.current && !anyActive && !modalOpen) router.reload({ preserveScroll: true });
+        wasActive.current = anyActive;
+    }, [anyActive, modalOpen]);
+
     if (!portalRobot) return null;
     const offers = portalRobot.offers || [];
     const resultKey = (s) => `${s.holder_id}:${s.portal}:${s.status}:${(s.documents || []).map((d) => `${d.doc}=${d.state}`).join(",")}`;
@@ -422,6 +460,11 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
                             {!s.active && s.reason_label && <p className="text-xs text-neutral-700">{s.reason_label}</p>}
                             {s.active && ["waiting", "streaming"].includes(s.status) && (
                                 <p className="text-xs text-neutral-700">Se fechaste a página do portal, esta sessão termina sozinha dentro de um minuto.</p>
+                            )}
+                            {s.active && !["waiting", "streaming", "starting"].includes(s.status) && (
+                                <p className="text-xs text-neutral-700" role="status">
+                                    Estamos a obter os documentos. Podes fechar esta página: enviamos-te um email quando terminarmos.
+                                </p>
                             )}
                             <SessionResult session={s} />
                         </div>
