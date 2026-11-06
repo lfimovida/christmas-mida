@@ -33,6 +33,14 @@ Schedule::command('mida:prune-private-history')
     ->runInBackground()
     ->onFailure(fn () => Log::error('MIDA retention cleanup failed; retry required.'));
 
+// LF-1628: portal robot sessions the stream service never reported back on
+// (past the 20-minute ceiling, or no `closed` 5 minutes after the end) get
+// their history row and the client email.
+Schedule::command('portal-robot:sweep')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(5);
+
 // #691 F5: crash leftovers of the OCR/FINE temp dirs (client document pages),
 // swept even when no later OCR run would do it. Per server: the dirs are local.
 Schedule::command('fine:sweep-ocr-temp')

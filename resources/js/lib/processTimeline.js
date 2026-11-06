@@ -13,7 +13,8 @@ export const CHIPS = Object.freeze([
     { key: "note", label: "Notas", sources: ["note"] },
     { key: "whatsapp", label: "WhatsApp", sources: ["whatsapp"] },
     { key: "email", label: "Emails", sources: ["email", "client_email", "client_reply"] },
-    { key: "platform", label: "Automáticos", sources: ["platform"] },
+    // LF-1628: + a entrada e a saída do robô dos portais (internas, sem email)
+    { key: "platform", label: "Automáticos", sources: ["platform", "portal_robot"] },
 ]);
 
 export const SOURCE_KEYS = CHIPS.map((c) => c.key);

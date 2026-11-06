@@ -354,6 +354,8 @@ class SecondHolderService
      * palavra comum…): texto livre é trabalho da retirada de consentimento.
      * O email é trocado em qualquer linha mas só com fronteiras (ana@x.pt não
      * toca em joana@x.pt). Corre antes de $holder->delete().
+     * LF-1628: also the portal robot's entry row, which names the holder whose
+     * portal account it used («Robô dos portais: entrou … (titular <nome>) …»).
      * Seguimento: guardar account_holder_id em proposal_status_histories.
      */
     private static function purgeHistoryAndEmailLogs(Proposal $proposal, AccountHolder $holder): void
@@ -410,6 +412,15 @@ class SecondHolderService
                 $text = $addPrefix . $placeholder . ' (' . $placeholder . ').' . substr($text, strlen($addLine));
             } elseif (!$homonym && $replyPrefix !== null && str_starts_with($text, $replyPrefix)) {
                 $text = $placeholder . substr($text, strlen($name));
+            } elseif (!$homonym && $name !== '' && str_starts_with($text, \App\Services\PortalRobot\PortalRobotHistory::PREFIX . 'entrou ')) {
+                // LF-1628: the robot's entry row names the holder whose portal account it used
+                foreach ([' (titular ' . $name . ') às ', ' (titular ' . $name . '); '] as $who) {
+                    $pos = strpos($text, $who);
+                    if ($pos !== false) {
+                        $text = substr($text, 0, $pos) . str_replace($name, $placeholder, $who) . substr($text, $pos + strlen($who));
+                        break;
+                    }
+                }
             }
 
             return $scrubEmail($text);

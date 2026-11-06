@@ -3567,6 +3567,8 @@ class ProcessManagementController extends Controller
             // (entregue/lido) mexem a assinatura e trazem-na sem F5.
             $agg(\App\Models\ProcessNote::where('proposal_id', $proposal->id)),
             $agg(\App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)),
+            // LF-1628: the portal robot's entry/exit rows reach the timeline without an F5
+            $agg(ProposalStatusHistory::where('proposal_id', $proposal->id)),
             // LF-100372: an email read from a mailbox (or saved as a document)
             // reaches an open «Email do processo» card without an F5.
             $agg(\App\Models\ProcessEmail::where('proposal_id', $proposal->id)),
@@ -3650,7 +3652,7 @@ class ProcessManagementController extends Controller
 
         $data = $request->validate([
             'sources'   => 'nullable|array|max:6',
-            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform',
+            'sources.*' => 'string|in:note,whatsapp,email,client_email,client_reply,platform,portal_robot',
             'direction' => 'nullable|string|in:' . implode(',', \App\Services\ProcessTimeline\TimelineQuery::DIRECTIONS),
             'person'    => 'nullable|integer|min:1',
             'from'      => 'nullable|date_format:Y-m-d',

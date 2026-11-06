@@ -8,6 +8,7 @@ use App\Services\ProcessTimeline\Sources\ClientReplySource;
 use App\Services\ProcessTimeline\Sources\EmailSource;
 use App\Services\ProcessTimeline\Sources\NoteSource;
 use App\Services\ProcessTimeline\Sources\PlatformSource;
+use App\Services\ProcessTimeline\Sources\PortalRobotSource;
 use App\Services\ProcessTimeline\Sources\WhatsAppSource;
 
 /**
@@ -29,7 +30,7 @@ final class ProcessTimeline
     /** @return array<int, TimelineSource> */
     public static function sources(): array
     {
-        return [new NoteSource(), new WhatsAppSource(), new EmailSource(), new ClientEmailSource(), new ClientReplySource(), new PlatformSource()];
+        return [new NoteSource(), new WhatsAppSource(), new EmailSource(), new ClientEmailSource(), new ClientReplySource(), new PlatformSource(), new PortalRobotSource()];
     }
 
     /**
@@ -45,7 +46,8 @@ final class ProcessTimeline
         'note'     => ['label' => 'Notas', 'sources' => ['note']],
         'whatsapp' => ['label' => 'WhatsApp', 'sources' => ['whatsapp']],
         'email'    => ['label' => 'Emails', 'sources' => ['email', 'client_email', 'client_reply']],
-        'platform' => ['label' => 'Automáticos', 'sources' => ['platform']],
+        // LF-1628: the portal robot's entry/exit rides with the automatic sends
+        'platform' => ['label' => 'Automáticos', 'sources' => ['platform', 'portal_robot']],
     ];
 
     /** @return array<int, array{key: string, label: string, sources: array<int, string>}> os filtros visíveis para este utilizador */
