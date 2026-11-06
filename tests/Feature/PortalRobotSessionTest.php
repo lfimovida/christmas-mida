@@ -471,7 +471,7 @@ class PortalRobotSessionTest extends TestCase
 
         $this->travelTo(now()->setDate(2026, 11, 6)->setTime(14, 3, 27));
         $this->serviceCallback($session->uuid, 'authenticated', ['how' => 'detected'])->assertOk();
-        $this->assertSame(["Robô entrou no Portal das Finanças (titular {$holder->name}) às 06-11-2026 14:03:27."], $this->robotHistory($proposal));
+        $this->assertSame(["Robô dos portais: entrou no Portal das Finanças (titular {$holder->name}) às 06-11-2026 14:03:27."], $this->robotHistory($proposal));
         $entry = ProposalStatusHistory::where('proposal_id', $proposal->id)->whereNull('user_id')->firstOrFail();
         $this->assertSame($proposal->fresh()->proposal_status_id, $entry->proposal_status_id, 'the process keeps its status');
         // a repeated callback writes nothing new
@@ -483,7 +483,7 @@ class PortalRobotSessionTest extends TestCase
         $this->travelTo(now()->setTime(14, 5, 12));
         $this->closedCallback($session)->assertOk();
 
-        $this->assertSame('Robô saiu do Portal das Finanças às 06-11-2026 14:05:12 — sessão no portal terminada: sim; documentos obtidos: 2 de 2.', $this->robotHistory($proposal)[1]);
+        $this->assertSame('Robô dos portais: saiu do Portal das Finanças às 06-11-2026 14:05:12 — sessão no portal terminada: sim; documentos obtidos: 2 de 2.', $this->robotHistory($proposal)[1]);
         $email = $this->closureEmail();
         $this->assertSame($holder->email, $email['to']);
         $this->assertSame('done', $email['data']['outcome']);
@@ -545,7 +545,7 @@ class PortalRobotSessionTest extends TestCase
         $s2 = $this->openSession($other);
         $this->serviceCallback($s2->uuid, 'failed', ['reason' => 'login_timeout', 'phase' => 'login'])->assertOk();
         $this->closedCallback($s2, 'ok', false, 'failed', 'login_timeout')->assertOk();
-        $this->assertSame([sprintf('Ligação ao Portal das Finanças terminada às %s sem entrada do robô (o tempo para entrar no portal terminou); sessão no portal terminada: sim.', now()->format('d-m-Y H:i:s'))], $this->robotHistory($other));
+        $this->assertSame([sprintf('Robô dos portais: ligação ao Portal das Finanças terminada às %s sem entrada do robô (o tempo para entrar no portal terminou); sessão no portal terminada: sim.', now()->format('d-m-Y H:i:s'))], $this->robotHistory($other));
         Notification::assertSentOnDemandTimes(FundingPortalDocumentsClientNotification::class, 2);
 
         // the client's page never connected (André Q2 a: no access opened → history only)
@@ -588,7 +588,7 @@ class PortalRobotSessionTest extends TestCase
 
         $rows = $this->robotHistory($proposal);
         $this->assertCount(3, $rows);
-        $this->assertMatchesRegularExpression('/^Corrida do robô no Portal das Finanças recusada às [\d-]+ [\d:]+: o processo está fechado\.$/u', $rows[1]);
+        $this->assertMatchesRegularExpression('/^Robô dos portais: corrida no Portal das Finanças recusada às [\d-]+ [\d:]+: o processo está fechado\.$/u', $rows[1]);
         $email = $this->closureEmail();
         $this->assertSame('refused', $email['data']['outcome']);
         $this->assertStringContainsString('Os documentos não foram integrados no processo: o processo está fechado', preg_replace('/\s+/', ' ', $email['html']));
@@ -621,7 +621,7 @@ class PortalRobotSessionTest extends TestCase
 
         // the service ends it and reports: the real exit, and the email says what it did
         $this->closedCallback($session, 'ok', true, 'failed', 'cancelled')->assertOk();
-        $this->assertStringStartsWith('Robô saiu do Portal das Finanças', $this->robotHistory($proposal)[1]);
+        $this->assertStringStartsWith('Robô dos portais: saiu do Portal das Finanças', $this->robotHistory($proposal)[1]);
         $email = $this->closureEmail();
         $this->assertSame('expired', $email['data']['outcome']);
         $this->assertTrue($email['data']['access_closed']);
@@ -643,7 +643,7 @@ class PortalRobotSessionTest extends TestCase
         $this->travel(PortalRobotSessionService::CLOSED_GRACE_MINUTES + 1)->minutes();
         $this->artisan('portal-robot:sweep')->assertSuccessful();
         $stamp = $ceiling->copy()->timezone(config('app.timezone'))->format('d-m-Y H:i:s');
-        $this->assertSame("Sessão no Portal das Finanças expirada às {$stamp} (limite da plataforma); saída do robô não confirmada pelo serviço.", $this->robotHistory($proposal)[1]);
+        $this->assertSame("Robô dos portais: sessão no Portal das Finanças expirada às {$stamp} (limite da plataforma); saída do robô não confirmada pelo serviço.", $this->robotHistory($proposal)[1]);
         $email = $this->closureEmail();
         $this->assertSame('expired', $email['data']['outcome']);
         $this->assertFalse($email['data']['access_closed']);
@@ -709,8 +709,8 @@ class PortalRobotSessionTest extends TestCase
         $this->serviceCallback($session->uuid, 'result', self::resultPayload(['ss_nao_divida' => 'ok']))->assertOk();
         $this->closedCallback($session)->assertOk();
         $rows = $this->robotHistory($proposal);
-        $this->assertStringStartsWith("Robô entrou na Segurança Social Direta (titular {$holder->name})", $rows[0]);
-        $this->assertStringStartsWith('Robô saiu da Segurança Social Direta', $rows[1]);
+        $this->assertStringStartsWith("Robô dos portais: entrou na Segurança Social Direta (titular {$holder->name})", $rows[0]);
+        $this->assertStringStartsWith('Robô dos portais: saiu da Segurança Social Direta', $rows[1]);
         $email = $this->closureEmail();
         $this->assertSame('Documentos da Segurança Social Direta: acesso encerrado — Processo ' . $proposal->number, $email['subject']);
         $this->assertStringContainsString('documentos na Segurança Social Direta, relativa ao processo', $email['html']);

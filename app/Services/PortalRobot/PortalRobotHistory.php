@@ -19,9 +19,16 @@ use Illuminate\Support\Facades\Log;
  *
  * The callers guard each event once per session (`entry_logged_at`,
  * `exit_logged_at`), under the session's row lock.
+ *
+ * On a credit process that history has no screen of its own any more, so the
+ * rows also show in the process timeline («Automáticos», PortalRobotSource,
+ * Ricardo 06/11): every description starts with PREFIX, which is how the
+ * timeline finds them.
  */
 final class PortalRobotHistory
 {
+    public const PREFIX = 'Robô dos portais: ';
+
     /** Why a session ended, in words that fit both the team's history and the client's email. */
     public const REASONS = [
         'client_never_connected' => 'a ligação ao portal não chegou a abrir',
@@ -104,7 +111,7 @@ final class PortalRobotHistory
     {
         $holder = AccountHolder::find($session->account_holder_id);
         $who = $holder && trim((string) $holder->name) !== '' ? ' (titular ' . trim($holder->name) . ')' : '';
-        self::write($session, 'Robô entrou ' . self::in($session) . $who . ' às ' . self::stamp($at) . '.');
+        self::write($session, self::PREFIX . 'entrou ' . self::in($session) . $who . ' às ' . self::stamp($at) . '.');
     }
 
     /**
@@ -121,27 +128,27 @@ final class PortalRobotHistory
         };
         if ($session->authenticated_at !== null) {
             [$obtained, $total] = self::counts($session);
-            self::write($session, 'Robô saiu ' . self::of($session) . ' às ' . self::stamp($at)
+            self::write($session, self::PREFIX . 'saiu ' . self::of($session) . ' às ' . self::stamp($at)
                 . ' — ' . ($logout ?? 'sessão no portal terminada: não confirmada')
                 . "; documentos obtidos: {$obtained} de {$total}.");
 
             return;
         }
-        self::write($session, 'Ligação ' . self::to($session) . ' terminada às ' . self::stamp($at)
+        self::write($session, self::PREFIX . 'ligação ' . self::to($session) . ' terminada às ' . self::stamp($at)
             . ' sem entrada do robô (' . self::reason($session->reason) . ')' . ($logout ? "; {$logout}" : '') . '.');
     }
 
     /** E3 for a session the service never opened (busy, down, failed to start): history only (André, Q2 a). */
     public static function notOpened(PortalRobotSession $session, CarbonInterface $at): void
     {
-        self::write($session, 'Ligação ' . self::to($session) . ' terminada às ' . self::stamp($at)
+        self::write($session, self::PREFIX . 'ligação ' . self::to($session) . ' terminada às ' . self::stamp($at)
             . ' sem entrada do robô (' . self::reason($session->reason) . ').');
     }
 
     /** E4 — the documents came back but the process refused them. */
     public static function refused(PortalRobotSession $session, string $refusal, CarbonInterface $at): void
     {
-        self::write($session, 'Corrida do robô ' . self::in($session) . ' recusada às ' . self::stamp($at)
+        self::write($session, self::PREFIX . 'corrida ' . self::in($session) . ' recusada às ' . self::stamp($at)
             . ': ' . (self::REFUSALS[$refusal] ?? self::REASONS['refused']) . '.');
     }
 
@@ -149,8 +156,8 @@ final class PortalRobotHistory
     public static function unconfirmed(PortalRobotSession $session, CarbonInterface $at): void
     {
         $what = $session->reason === 'expired'
-            ? 'Sessão ' . self::in($session) . ' expirada às ' . self::stamp($at) . ' (limite da plataforma)'
-            : 'Ligação ' . self::to($session) . ' terminada às ' . self::stamp($at) . ' (' . self::reason($session->reason) . ')';
+            ? self::PREFIX . 'sessão ' . self::in($session) . ' expirada às ' . self::stamp($at) . ' (limite da plataforma)'
+            : self::PREFIX . 'ligação ' . self::to($session) . ' terminada às ' . self::stamp($at) . ' (' . self::reason($session->reason) . ')';
         self::write($session, $what . '; saída do robô não confirmada pelo serviço.');
     }
 
