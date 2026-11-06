@@ -787,7 +787,7 @@ class MidaTicketSuggestionService
     {
         // Round 9 (R8-02): title and message joined, so «Aleksandr» + «Petrov» is one name;
         // common words (sentence openers such as «Como», «Bom dia») never count as a name.
-        $text = preg_replace('/\R/u', ' ', $text);
+        $text = self::withoutScreenPhrases(preg_replace('/\R/u', ' ', $text));
         preg_match_all('/(?<![\p{L}\p{N}])\p{Lu}[\p{L}]+(?:[ -]+(?:d[aeo]s?[ -]+)?\p{Lu}[\p{L}]+)+(?![\p{L}\p{N}])/u', $text, $sequences);
         $names = self::firstNames();
         foreach ($sequences[0] as $sequence) {
@@ -828,6 +828,30 @@ class MidaTicketSuggestionService
      */
     public const INTERFACE_TERMS = ['consultar', 'consulta', 'lista', 'listas', 'processos', 'prioridade', 'prioridades',
         'alta', 'media', 'baixa', 'concluidos', 'pendentes', 'etapa', 'etapas'];
+
+    /**
+     * PR-A, review round 3: screen names exactly as the platform shows them (homepage cards in
+     * resources/js/Components/Homepage/ResponsibilityCards and their pages), so «Onde está o Centro
+     * de Leads?» is not read as a person. Whole phrases only, in code, never from the manual; each
+     * one is replaced by a separator, so a name next to it («Ranking Nacional Maria Silva») is still
+     * a name. Adding one needs the screen to exist in code and a test (no first name in it).
+     */
+    public const SCREEN_PHRASES = ['Rever Propostas', 'Registos Internos', 'Emitir Propostas', 'Ranking Nacional',
+        'O Meu Acompanhamento Pós-Formação', 'Acompanhamento Pós-Formação', 'Centro de Leads', 'Avaliação de Performance',
+        'Emitir Financiamento', 'Dashboard Despesas', 'Dashboard Pagamentos', 'Pagamentos Consultores', 'Pagamentos Internos',
+        'Gerir Vouchers', 'Avaliação dos Internos', 'Elegíveis PDEADS', 'Sincronização RVS', 'Administração da Página',
+        'Campanhas de Produtividade', 'Gerir Notícias', 'Configurações Imobiliário', 'Estatísticas Imobiliário',
+        'Configurações Gerais', 'Acompanhamento da Academia', 'Testes de Avaliação'];
+
+    /** The folded text with every SCREEN_PHRASES occurrence (any case, whole words) replaced by « . ». */
+    private static function withoutScreenPhrases(string $text): string
+    {
+        foreach (self::SCREEN_PHRASES as $phrase) {
+            $text = preg_replace('/(?<![\p{L}\p{N}-])'.preg_quote(self::fold($phrase), '/').'(?![\p{L}\p{N}-])/iu', ' . ', $text);
+        }
+
+        return $text;
+    }
 
     /**
      * PR-A: «Consultar Processos», «Prioridade Alta», «Processos Concluídos» or «Lista Por

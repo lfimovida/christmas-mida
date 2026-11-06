@@ -1363,18 +1363,13 @@ class MidaTicketLessConservativeTest extends TestCase
     public function test_a_published_manual_title_is_not_read_as_a_person_name(): void
     {
         // Validation 30/10, ticket #4: «Ranking Nacional» escalated as process_data. The fix then
-        // cut published titles out of the text. PR-A review round 2 removed that: an editable title
-        // («Pacheco Vilhena») exempted the name in it. The screen is still answered when written in
-        // lower case; capitalised, it is a possible name again (closed INTERFACE_TERMS only).
+        // cut published titles out of the text; PR-A review rounds 2-3 replaced that (an editable
+        // title such as «Pacheco Vilhena» exempted the name in it) with SCREEN_PHRASES in code.
         ManualArticle::create(['slug' => 'ranking-nacional', 'title' => 'Ranking Nacional', 'category' => 'Geral',
             'body' => 'O Ranking Nacional mostra a produção dos consultores.', 'status' => 'published',
             'include_in_mida' => true, 'is_general' => true]);
-        $ticket = $this->runTicket('Como vejo o ranking nacional?', 'Onde consulto o ranking nacional e o que mostra?');
-        $this->assertSame('answered', $ticket->mida_automation['state']);
-        $calls = $this->provider->calls;
         $ticket = $this->runTicket('Como vejo o ranking nacional?', 'Onde consulto o Ranking Nacional e o que mostra?');
-        $this->assertSame('process_data', $ticket->mida_automation['reason'], 'a title no longer exempts a capitalised sequence');
-        $this->assertSame($calls, $this->provider->calls);
+        $this->assertSame('answered', $ticket->mida_automation['state']);
 
         // A draft title is not a label, and a real name sequence still escalates before search.
         ManualArticle::create(['slug' => 'aurora', 'title' => 'Aurora Nebulosa', 'category' => 'Geral',

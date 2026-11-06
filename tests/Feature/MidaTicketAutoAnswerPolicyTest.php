@@ -532,6 +532,93 @@ that only says the documentation does not allow confirming something', MidaTicke
         $this->assertSame(0, $this->provider->calls);
     }
 
+    // ── Review round 3: closed SCREEN_PHRASES (screen names from the platform code) ───────
+
+    private function personName(string $title, string $description): ?string
+    {
+        return app(MidaTicketSuggestionService::class)->preflightEscalation($this->ticket($title, $description))['rule_id'] ?? null;
+    }
+
+    public static function screenPhrases(): array
+    {
+        return array_combine(MidaTicketSuggestionService::SCREEN_PHRASES, array_map(fn ($p) => [$p], MidaTicketSuggestionService::SCREEN_PHRASES));
+    }
+
+    #[DataProvider('screenPhrases')]
+    public function test_every_screen_phrase_is_a_real_screen_and_is_not_a_name_in_any_case(string $phrase): void
+    {
+        // Source: the homepage cards and pages that render it (a <br> may split the label).
+        $code = '';
+        foreach ([...glob(resource_path('js/Components/Homepage/ResponsibilityCards/*.jsx')), ...glob(resource_path('js/Pages/*/*.jsx')),
+            ...glob(resource_path('js/Pages/*/*/*.jsx'))] as $file) {
+            $code .= preg_replace('/\s*<br\s*\/?>(<\/br>)?\s*/', ' ', file_get_contents($file))."\n";
+        }
+        $this->assertStringContainsString($phrase, $code, 'the screen exists in the platform code');
+        $this->assertSame([], array_values(array_intersect(
+            preg_split('/[^\p{L}]+/u', mb_strtolower(MidaTicketSuggestionService::fold($phrase)), -1, PREG_SPLIT_NO_EMPTY),
+            MidaTicketSuggestionService::firstNames())), 'no first name inside a screen phrase');
+
+        foreach ([$phrase, mb_strtoupper($phrase), mb_strtolower($phrase)] as $variant) {
+            $this->assertNull($this->personName('Dúvida', "Onde está o {$variant}? Não o encontro no menu."), $variant);
+        }
+        $this->assertNull($this->personName($phrase, 'Como funciona este ecrã?'), 'as the ticket title');
+    }
+
+    public static function namesAroundScreenPhrases(): array
+    {
+        return [
+            'name after the phrase' => ['Dúvida', 'No Ranking Nacional Maria Silva aparece em primeiro.'],
+            'name before the phrase' => ['Dúvida', 'A Maria Silva abriu o Centro de Leads.'],
+            'surnames before the phrase' => ['Dúvida', 'O Silva Costa no Centro de Leads.'],
+            'compound surname after' => ['Rever Propostas', 'Rever Propostas Pacheco-Vilhena'],
+            'first name inside a sentence with a phrase' => ['Dúvida', 'No Gerir Vouchers o cliente maria não aparece.'],
+            'phrase word + surname (partial overlap)' => ['Dúvida', 'O Ranking Silva não mostra nada.'],
+            'phrase words + surname' => ['Dúvida', 'O Centro Pacheco Vilhena pediu acesso.'],
+            'hyphen glued to the phrase' => ['Dúvida', 'O Ranking Nacional-Silva pediu ajuda.'],
+        ];
+    }
+
+    #[DataProvider('namesAroundScreenPhrases')]
+    public function test_a_screen_phrase_never_hides_a_name_next_to_it(string $title, string $description): void
+    {
+        $this->assertSame('preflight.personal_data.person_name', $this->personName($title, $description));
+    }
+
+    public static function lookalikePhrases(): array
+    {
+        return [
+            'card that is not rendered' => ['Comparação de Simulações'],
+            'missing word' => ['Centro Leads'],
+            'plural variant' => ['Rankings Nacionais'],
+            'other screen-like pair' => ['Gerir Pachecos'],
+        ];
+    }
+
+    #[DataProvider('lookalikePhrases')]
+    public function test_a_lookalike_of_a_screen_phrase_is_not_exempt(string $phrase): void
+    {
+        $this->assertSame('preflight.personal_data.person_name', $this->personName('Dúvida', "Onde está o {$phrase}?"));
+    }
+
+    public function test_an_article_titled_like_a_screen_plus_a_name_changes_nothing(): void
+    {
+        $before = $this->personName('Dúvida', 'O Centro de Leads Pacheco Vilhena pediu acesso.');
+        $this->titledArticle('Centro de Leads Pacheco Vilhena');
+        $this->titledArticle('Pacheco Vilhena', ['is_general' => false]);
+
+        $this->assertSame('preflight.personal_data.person_name', $before);
+        $this->assertSame($before, $this->personName('Dúvida', 'O Centro de Leads Pacheco Vilhena pediu acesso.'));
+        $this->assertNull($this->personName('Dúvida', 'Onde está o Centro de Leads?'));
+    }
+
+    public function test_a_screen_question_reaches_the_model(): void
+    {
+        $ticket = $this->runTicket('Ranking Nacional', 'Onde consulto o Ranking Nacional?');
+
+        $this->assertSame(1, $this->provider->calls, 'past the preflight, to retrieval and the model');
+        $this->assertNotSame('process_data', $ticket->fresh()->mida_automation['reason'] ?? null);
+    }
+
     public function test_the_name_check_reads_no_article(): void
     {
         $ticket = $this->ticket('Lista Por Prioridade', 'O Pacheco Vilhena pediu a Lista Por Prioridade.');
