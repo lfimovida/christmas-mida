@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
 use App\Models\House;
 use App\Models\Lead;
@@ -458,8 +459,12 @@ class PublicContactProofTest extends TestCase
         Notification::fake();
         $ceo = User::factory()->create();
         $ceo->assignRole(Role::findOrCreate('CEO', 'web'));
-        EmailNotificationType::where('key', 'new_lead_created')->first()
-            ?->setting->update(['is_enabled' => true, 'recipient_type' => 'roles', 'recipient_roles' => ['CEO']]);
+        $type = EmailNotificationType::updateOrCreate(['key' => 'new_lead_created'], [
+            'name' => 'Nova Lead', 'description' => 'Teste', 'category' => 'leads', 'is_active' => true,
+        ]);
+        EmailNotificationSetting::updateOrCreate(['email_notification_type_id' => $type->id], [
+            'is_enabled' => true, 'recipient_type' => 'roles', 'recipient_roles' => ['CEO'], 'recipient_emails' => [],
+        ]);
         $lead = Lead::create([
             'source' => 'centro_lf', 'name' => 'Cliente Real', 'email' => 'vitima@example.test',
             'phone' => '911111111', 'interest' => 'seguro', 'status' => 'novo',
