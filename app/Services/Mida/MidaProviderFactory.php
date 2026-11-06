@@ -18,7 +18,10 @@ use InvalidArgumentException;
  *  - email_summary  MIDA_EMAIL_SUMMARY_PROVIDER, default azure: the email
  *                   summaries and the per-process email summary.
  *  - ticket_drafts  MIDA_TICKET_DRAFTS_PROVIDER, default azure.
- *  - azure_only     no switch, always Azure: FINE extraction and report, CC
+ *  - fine           MIDA_FINE_PROVIDER, default azure (LF-100612, André 05/11): FINE
+ *                   extraction only, built by forFine() — Fireworks first and
+ *                   Azure when Fireworks fails, decided by FineExtractionService.
+ *  - azure_only     no switch, always Azure: FINE report, CC
  *                   OCR, the real-estate writers (CPCV clause, listing text),
  *                   the embeddings and the live evals.
  *
@@ -45,6 +48,7 @@ final class MidaProviderFactory
         'chat' => 'services.mida.provider',
         'email_summary' => 'services.mida.email_summary_provider',
         'ticket_drafts' => 'services.mida.ticket_drafts_provider',
+        'fine' => 'services.mida.fine_provider',
         self::AZURE_ONLY => null,
     ];
 
@@ -69,9 +73,12 @@ final class MidaProviderFactory
         \App\Services\ProcessEmail\EmailTriageSuggester::class => self::AZURE_ONLY,
         \App\Services\RealEstateCpcvClauseWriter::class => self::AZURE_ONLY,
         \App\Services\RealEstateListingTextWriter::class => self::AZURE_ONLY,
-        \App\Services\Fine\FineExtractionService::class => self::AZURE_ONLY,
+        // LF-100612 (André, 04/11) — FINEs may go to Fireworks, after the
+        // benchmark on 9 real FINEs; Azure stays as the fallback.
+        \App\Services\Fine\FineExtractionService::class => 'fine',
         \App\Services\Fine\FineReportWriter::class => self::AZURE_ONLY,
         \App\Services\CitizenCard\CitizenCardExtractionService::class => self::AZURE_ONLY,
+        \App\Services\CitizenCard\CitizenCardReader::class => self::AZURE_ONLY,
         \App\Services\Mida\MidaEmbedder::class => self::AZURE_ONLY,
         \App\Console\Commands\MidaEvalCommand::class => self::AZURE_ONLY,
     ];
@@ -93,6 +100,36 @@ final class MidaProviderFactory
      * MidaProvider (anything that is not a real, configured provider) is kept
      * as is; a real one is replaced by the consumer's feature.
      */
+    /**
+     * LF-100612 — the FINE extraction's providers: [the one that reads, the one
+     * that reads again when it fails (or null)].
+     *
+     * MIDA_FINE_PROVIDER=fireworks (opt-in; azure is the default) with FIREWORKS_API_KEY set:
+     * [Fireworks, Azure] — Azure only when it is configured. Anything else
+     * (`azure`, the default, a typo, no Fireworks key): [Azure, null], the behaviour before
+     * this card. Unlike make(), a missing Fireworks key moves the FINE to Azure:
+     * the FINE is a GC waiting on a dialog, not a chat that can say «not configured».
+     *
+     * The fallback is not a MidaFallbackProvider leg: a cut answer, an invalid
+     * JSON or a timeout are failures only FineExtractionService can see.
+     *
+     * @return array{0: MidaConfiguredProvider, 1: ?MidaConfiguredProvider}
+     */
+    public static function forFine(array $azureOptions, array $fireworksOptions): array
+    {
+        $choice = strtolower(trim((string) config(self::FEATURES['fine'], 'fireworks')));
+        $fireworksKey = trim((string) config('services.mida.fireworks.api_key', ''));
+        if ($choice !== 'fireworks' || $fireworksKey === '') {
+            return [new AzureOpenAIProvider(...$azureOptions), null];
+        }
+
+        $azure = filled(config('services.mida.azure.endpoint')) && filled(config('services.mida.azure.api_key'))
+            ? new AzureOpenAIProvider(...$azureOptions)
+            : null;
+
+        return [new FireworksProvider(...$fireworksOptions), $azure];
+    }
+
     public static function forConsumer(string $consumer, MidaProvider $injected, array $options = []): MidaProvider
     {
         if (! array_key_exists($consumer, self::CONSUMERS)) {

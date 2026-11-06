@@ -539,6 +539,43 @@ class FineFieldMapperTest extends TestCase
         ];
     }
 
+    /**
+     * LF-100612 — the instalment now includes the stamp duty on the interest
+     * (4% of the first month's interest), so the fixed-rate correction must
+     * still recognise the annuity + stamp duty as proof.
+     */
+    public function test_the_fixed_rate_correction_accepts_an_instalment_with_stamp_duty(): void
+    {
+        // 204.000€ at 2,8% over 444 months: annuity 738,33 + 19,04 stamp = 757,37.
+        $result = $this->mapper->normalize(['cenarios' => [[
+            'tipo_taxa' => ['value' => 'mista'],
+            'taxa_fixa_meses' => ['value' => '24'], 'spread' => ['value' => '0,8'],
+            'indexante' => ['value' => 'Euribor a 6 meses'],
+            'montante_credito' => ['value' => '204000'], 'prazo_meses' => ['value' => '444'],
+            'taxa_fixa_taxa' => ['value' => '2,8'], 'tan' => ['value' => '3,336'], 'prestacao' => ['value' => '757,37'],
+        ]]]);
+
+        $cell = $result['scenarios'][0]['mapped']['euribor'];
+        $this->assertSame('2,8%', $cell['value']);
+        $this->assertSame('taxa_fixa_taxa', $cell['source']);
+    }
+
+    public function test_the_fixed_rate_correction_needs_annuity_or_annuity_plus_stamp_duty(): void
+    {
+        // 748,00 is neither 738,33 nor 757,37 within the tolerance (3,74€).
+        $result = $this->mapper->normalize(['cenarios' => [[
+            'tipo_taxa' => ['value' => 'mista'],
+            'taxa_fixa_meses' => ['value' => '24'], 'spread' => ['value' => '0,8'],
+            'indexante' => ['value' => 'Euribor a 6 meses'],
+            'montante_credito' => ['value' => '204000'], 'prazo_meses' => ['value' => '444'],
+            'taxa_fixa_taxa' => ['value' => '2,8'], 'tan' => ['value' => '3,336'], 'prestacao' => ['value' => '748,00'],
+        ]]]);
+
+        $cell = $result['scenarios'][0]['mapped']['euribor'];
+        $this->assertSame('3,336%', $cell['value']);
+        $this->assertSame('tan', $cell['source']);
+    }
+
     public function test_normalize_skips_missing_and_empty_fields(): void
     {
         $result = $this->mapper->normalize([

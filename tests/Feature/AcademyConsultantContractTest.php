@@ -414,7 +414,8 @@ class AcademyConsultantContractTest extends TestCase
     public function test_unreadable_contract_file_is_logged_and_answers_a_clean_500_not_an_uncaught_exception(): void
     {
         $trainee = $this->makeTrainee();
-        $this->makeContract($trainee);
+        // LF-1509: a minuta só sai com os dados confirmados; aqui mede-se o ficheiro.
+        $this->makeContract($trainee)->forceFill(['data_confirmed_at' => now()])->save();
 
         // Como root is_readable() não falha nunca: simula-se o www-data a não ler.
         $this->app->bind(\App\Services\Academy\AcademyConsultantContractService::class, fn ($app) => new class($app->make(\App\Services\Academy\AcademyTraineeConversionService::class)) extends \App\Services\Academy\AcademyConsultantContractService {
@@ -440,7 +441,8 @@ class AcademyConsultantContractTest extends TestCase
     public function test_contract_path_in_db_but_file_not_visible_is_logged_and_stays_404(): void
     {
         $trainee = $this->makeTrainee();
-        $this->makeContract($trainee);
+        // LF-1509: a minuta só sai com os dados confirmados; aqui mede-se o ficheiro.
+        $this->makeContract($trainee)->forceFill(['data_confirmed_at' => now()])->save();
 
         // Pasta de root 0700: o processo web não a atravessa, exists() dá false.
         $this->app->bind(\App\Services\Academy\AcademyConsultantContractService::class, fn ($app) => new class($app->make(\App\Services\Academy\AcademyTraineeConversionService::class)) extends \App\Services\Academy\AcademyConsultantContractService {

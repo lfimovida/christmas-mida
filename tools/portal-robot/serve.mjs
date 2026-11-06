@@ -1,0 +1,83 @@
+#!/usr/bin/env node
+// LF-1560 (fatia 2) — the stream service (streamed portal login + robot).
+//
+// Environment:
+//   PORTAL_STREAM_SECRET         shared with Laravel (PORTAL_ROBOT_STREAM_SECRET), ≥ 32 chars
+//   PORTAL_STREAM_CALLBACK_URL   Laravel's base URL as seen from here (e.g. http://lf-app)
+//   PORTAL_STREAM_ALLOWED_ORIGIN the app's public URL (WebSocket Origin check), comma-separated
+//   PORTAL_STREAM_PORT           default 8790; PORTAL_STREAM_HOST default 127.0.0.1
+//   PORTAL_STREAM_MAX_SESSIONS   default 3
+//   PORTAL_STREAM_LAUNCHER       local (default) | docker
+//   PORTAL_STREAM_ALLOWED_HOSTS  egress allowlist override (comma-separated, see lib/stream/egress.mjs)
+//   PORTAL_STREAM_EGRESS_URL     docker launcher: the egress proxy the session containers use
+//   PORTAL_STREAM_IMAGE, PORTAL_STREAM_NETWORK, PORTAL_STREAM_MEMORY  docker launcher
+//   PORTAL_STREAM_MAX_SECONDS    docker launcher: hard lifetime of a session container (default 1500)
+//   PORTAL_STREAM_INSTANCE       docker launcher: instance label (default: hostname; must differ between
+//                                the old and the new container of a rolling deploy)
+//   CHROME_BIN                   local launcher
+//
+// Do not point this at the real portals from a machine where the AT/SS
+// validation (LF-1372) has not been signed off.
+import { DEFAULT_ALLOWED_HOSTS, parseAllowList, startEgressProxy } from './lib/stream/egress.mjs';
+import { DockerLauncher, LocalChromeLauncher, reapOrphanContainers, reapOrphans } from './lib/stream/launcher.mjs';
+import { startStreamServer } from './lib/stream/server.mjs';
+import { makeLogger } from './lib/safe.mjs';
+
+const env = process.env;
+const log = makeLogger();
+const secret = env.PORTAL_STREAM_SECRET || '';
+if (secret.length < 32) {
+    process.stderr.write('PORTAL_STREAM_SECRET missing or shorter than 32 characters\n');
+    process.exit(64);
+}
+if (!env.PORTAL_STREAM_CALLBACK_URL) {
+    process.stderr.write('PORTAL_STREAM_CALLBACK_URL missing\n');
+    process.exit(64);
+}
+// the WebSocket only accepts the app's own pages (with the ticket on top)
+if (!env.PORTAL_STREAM_ALLOWED_ORIGIN) {
+    process.stderr.write('PORTAL_STREAM_ALLOWED_ORIGIN missing (the app URL, e.g. https://lfimovida.pt)\n');
+    process.exit(64);
+}
+
+const allow = env.PORTAL_STREAM_ALLOWED_HOSTS ? parseAllowList(env.PORTAL_STREAM_ALLOWED_HOSTS) : [...DEFAULT_ALLOWED_HOSTS];
+let egress = null;
+let launcher;
+// MED-3: whatever a previous run of this service left behind goes first
+const reaped = reapOrphans();
+log('startup_reap', { count: reaped.killed + reaped.removed });
+const maxSeconds = Number(env.PORTAL_STREAM_MAX_SECONDS || 1500);
+if ((env.PORTAL_STREAM_LAUNCHER || 'local') === 'docker') {
+    // only this instance's leftovers and containers past their lifetime: a rolling deploy keeps the old instance's live sessions
+    log('startup_reap', { count: await reapOrphanContainers({ maxSeconds }) });
+    launcher = new DockerLauncher({
+        image: env.PORTAL_STREAM_IMAGE,
+        network: env.PORTAL_STREAM_NETWORK,
+        proxyUrl: env.PORTAL_STREAM_EGRESS_URL,
+        memory: env.PORTAL_STREAM_MEMORY || '768m',
+        // hard lifetime of a session container (the session itself ends far sooner)
+        maxSeconds,
+    });
+} else {
+    egress = await startEgressProxy({ allow, log });
+    launcher = new LocalChromeLauncher({ proxyUrl: egress.url });
+}
+
+const server = await startStreamServer({
+    secret,
+    callbackBase: env.PORTAL_STREAM_CALLBACK_URL,
+    allowedOrigins: parseAllowList(env.PORTAL_STREAM_ALLOWED_ORIGIN || ''),
+    launcher,
+    maxSessions: Number(env.PORTAL_STREAM_MAX_SESSIONS || 3),
+    port: Number(env.PORTAL_STREAM_PORT || 8790),
+    host: env.PORTAL_STREAM_HOST || '127.0.0.1',
+    log,
+});
+
+const shutdown = async () => {
+    await server.close();
+    await egress?.close();
+    process.exit(0);
+};
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

@@ -43,7 +43,9 @@ Schedule::command('fine:sweep-ocr-temp')
 
 Schedule::command('settings:detect-external')
     ->dailyAt('18:30')->timezone('Europe/Lisbon')
-    ->onOneServer()->withoutOverlapping(180);
+    ->onOneServer()->withoutOverlapping(180)
+    // LF-100597 — atrás de DYNAMIC_FINANCIAL_SETTINGS_ENABLED (desligado por omissão).
+    ->when(fn () => \App\Support\Features::dynamicFinancialSettings());
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -98,11 +100,13 @@ Schedule::command('reminders:credit-process')
 // Client birthday reminders. Runs daily; the command itself applies the
 // weekend/holiday "previous business day" shift and the lead + day-of offsets,
 // and is idempotent via the reminder_logs ledger.
+// LF-1635: hourly through the day, so an email postponed because the mail server
+// was down at 07:15 goes out when it returns (the reminder is only due that day).
 Schedule::command('reminders:send-birthdays')
-    ->dailyAt('07:15')
+    ->cron('15 7-20 * * *') // 07:15 (as before), then hourly until 20:15
     ->timezone('Europe/Lisbon')
     ->onOneServer()
-    ->withoutOverlapping();
+    ->withoutOverlapping(55);
 
 // Email dos processos (LF-100372): lê as caixas ligadas pelas gestoras. Cada
 // caixa tem a sua vez (next_poll_at, PROCESS_EMAIL_POLL_MINUTES) e a sua espera
@@ -295,6 +299,22 @@ Schedule::command('tickets:sync-projectstasks')
     ->onOneServer()
     ->withoutOverlapping(10);
 
+// LF-100391 Slice 2 (PR-2) — um ticket que espera pela MIDA há 30 minutos passa a humano
+// (mida_stale). Corre sempre, também com a flag desligada (D8): só toca tickets já admitidos.
+Schedule::command('tickets:escalate-stale-mida')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
+// LF-100391 Slice 2 (PR-4) — lembrete 120 h depois de uma resposta da MIDA sem reação e fecho
+// (closure_reason=no_reply) às 168 h. Corre sempre, também com a flag desligada (D8).
+Schedule::command('tickets:close-unanswered-mida')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
 // Fontes oficiais da Mida (LF-100285 / LF-100417). Sem estas entradas nada
 // corria as sincronizações: em dev só houve uma corrida manual (23/09), e a
 // produção, que só tem o agendador, nunca teria legislação. Só com a Mida
@@ -396,6 +416,18 @@ Schedule::command('mida-meetings:purge')
     ->onOneServer()
     ->withoutOverlapping();
 
+// LF-100445 — vídeos de formação gerados pela Mida: volta a entregar ao worker
+// os pedidos em espera e fecha os perdidos. Sem worker configurado só fecha.
+// NOTE (prod): como o academy:auto-send-tests, onde o schedule:run não dispara
+// esta entrada tem de ser espelhada num cron direto do artisan.
+Schedule::command('academy:video-generations-sync')
+    ->everyMinute()
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    // LF-100597 — atrás de ACADEMY_VIDEO_GENERATION_ENABLED (desligado por omissão).
+    ->when(fn () => \App\Support\Features::academyVideoGeneration());
+
 // Reuniões da Mida (LF-100512): o worker responde 202 enquanto a Recall cria o
 // bot (até ~5 min) — a plataforma volta a pedir com o mesmo uuid a cada minuto;
 // e, terminadas, copia gravação/transcrição e liberta o worker (a cada 15 min,
@@ -424,3 +456,18 @@ Schedule::command('mida:reconcile-erasures --limit=100')
     ->everyFiveMinutes()
     ->onOneServer()
     ->withoutOverlapping(10);
+
+// LF-100457 — automatic answers to «Dúvida» tickets run on the `mida_tickets`
+// database queue (AnalyzeSupportTicket), which had no worker: with the flag on,
+// every ticket stayed «A MIDA está a analisar o pedido…» with no answer and no
+// escalation. Each minute this drains the queue and exits (--stop-when-empty;
+// --max-time stops picking new jobs after 50 s). A job may run up to 240 s (its
+// own $timeout), hence the background run and the 10-min overlap lock. Off with
+// MIDA_TICKET_SCHEDULED_WORKER=false when a dedicated worker runs instead.
+Schedule::command('queue:work mida_tickets --queue=mida-tickets --stop-when-empty --max-time=50 --sleep=1 --tries=3')
+    ->everyMinute()
+    ->when(fn () => (bool) config('mida_ticket_support.enabled') && (bool) config('mida_ticket_support.scheduled_worker'))
+    ->onOneServer()
+    ->withoutOverlapping(10)
+    ->runInBackground()
+    ->onFailure(fn () => Log::error('MIDA ticket queue worker failed; queued tickets wait for the next run.'));

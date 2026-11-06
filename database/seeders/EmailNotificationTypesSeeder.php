@@ -447,6 +447,36 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-1560 — a mesma linha vive na migração 2026_10_30_150000.
+                'key' => 'funding_portal_documents_obtained',
+                'name' => 'Documentos Obtidos Automaticamente do Portal (Notificação ao Staff)',
+                'description' => 'Dispara quando o robô dos portais (AT / Segurança Social) arquiva documentos nos documentos de um titular, com a lista do que foi obtido e do que ainda falta.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CreditManager', 'CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
+                // LF-1560 (fatia 2) — a mesma linha vive na migração 2026_10_30_210000.
+                'key' => 'funding_portal_documents_client',
+                'name' => 'Documentos Obtidos Automaticamente do Portal (Notificação ao Cliente)',
+                'description' => 'Email ao titular depois de o robô dos portais (AT / Segurança Social) recolher os documentos que ele pediu na página do pedido de documentos: o que foi obtido e o que tem de carregar à mão.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'funding_property_documents_submitted',
                 'name' => 'Cliente Enviou os Documentos do Imóvel (Notificação ao Staff)',
                 'description' => 'Dispara quando o cliente carrega em «Enviar à gestora» na secção «Imóvel» da página de documentos.',
@@ -515,17 +545,18 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => null,
                 ],
             ],
-            // LF-252 — aviso aos bancos quando o cliente retira o RGPD. DESLIGADO
-            // por omissão: o texto vai a terceiros e a L&F liga-o quando o
-            // aprovar. A mesma entrada vive na migração 2026_11_01_100000.
+            // LF-252 — aviso aos bancos quando o cliente retira o RGPD. LF-1598
+            // (André, 04/11): LIGADO por omissão nas instalações novas; nas
+            // existentes liga-o a migração 2026_11_05_110000, só se a linha
+            // ainda estiver como foi semeada. A L&F revê o texto.
             [
                 'key' => 'rgpd_withdrawal_bank_notice',
                 'name' => 'RGPD — Aviso aos Bancos de Retirada de Consentimento',
-                'description' => 'Quando um cliente retira o consentimento RGPD e os dados são apagados, avisa os bancos que receberam o dossier desse processo (RGPD art. 17.º, n.º 2, e art. 19.º) para pararem o tratamento e apagarem os dados, salvo obrigação legal. Os destinatários são os bancos a quem o processo foi enviado; aqui liga-se o envio e escolhe-se quem recebe cópia interna. Desligado por omissão.',
+                'description' => 'Quando um cliente retira o consentimento RGPD e os dados são apagados, avisa os bancos que receberam o dossier desse processo (RGPD art. 17.º, n.º 2, e art. 19.º) para pararem o tratamento e apagarem os dados, salvo obrigação legal. Os destinatários são os bancos a quem o processo foi enviado; aqui desliga-se o envio, se for preciso, e escolhe-se quem recebe cópia interna. Ligado por omissão.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
-                    'is_enabled' => false,
+                    'is_enabled' => true,
                     'recipient_type' => 'emails',
                     'recipient_roles' => null,
                     'recipient_emails' => [],
@@ -1154,7 +1185,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'category' => 'system',
                 'is_active' => true,
                 'default_setting' => [
-                    'is_enabled' => true,
+                    'is_enabled' => false, // LF-100597 — nasce desligado (flag do vídeo)
                     'recipient_type' => 'user_related',
                     'recipient_roles' => null,
                     'recipient_emails' => [],
@@ -1364,6 +1395,23 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => null,
                     'recipient_emails' => [],
                     'user_related_field' => 'form_email', // dynamic email (trainee)
+                ],
+            ],
+            // LF-100445 — the module video Mida generated from a script is ready
+            // (or failed). Goes to whoever asked for it. The same entry lives in
+            // migration 2026_10_27_200100 — change both.
+            [
+                'key' => 'academy_video_ready',
+                'name' => 'Vídeo da Formação Gerado pela Mida',
+                'description' => 'Quando o vídeo que a Mida gerou a partir de um guião fica pronto (ou a geração falha). Avisa quem pediu o vídeo no módulo da Academia.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'requested_by',
                 ],
             ],
             // LF-261 — trainee moved to the next training after a justified absence.
@@ -1628,6 +1676,7 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_created',
             'funding_documents_submitted',
             'funding_property_documents_submitted',
+            'funding_portal_documents_obtained',
             'funding_bank_selected',
             'client_report_sent',
             'funding_documents_rejected_consultant',
@@ -1654,6 +1703,7 @@ class EmailNotificationTypesSeeder extends Seeder
         $creditManagerKeys = [
             'funding_documents_submitted',
             'funding_property_documents_submitted',
+            'funding_portal_documents_obtained',
             'funding_rgpd_signed',
             'funding_bank_selected',
             'funding_stage_changed',

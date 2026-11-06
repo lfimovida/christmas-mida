@@ -12,6 +12,7 @@ use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
 use App\Services\CitizenCard\CitizenCardExtractionService;
+use App\Support\CitizenCardHolderReview;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -693,5 +694,115 @@ class CitizenCardOcrTest extends TestCase
         $this->confirm($actor, $proposal, $holder, $document, $result, ['name' => 'Nome Sem Consentimento'])
             ->assertStatus(409)->assertJsonPath('reason', 'rgpd_consent');
         $this->assertSame('Titular Sintético', $holder->fresh()->name);
+    }
+
+    /**
+     * LF-1556 — «Extrair dados do CC» is offered only while it can still do
+     * something: a field to fill, or a CC newer than the titular's last change.
+     */
+    public function test_lf1556_the_review_map_offers_the_button_only_when_useful(): void
+    {
+        config(['services.citizen_card.emission_enabled' => true]);
+        [$proposal, $holder, $document] = $this->fixture();
+        $review = fn () => CitizenCardHolderReview::needed($proposal, $holder->fresh());
+
+        // The CC arrived after the titular was filled in: not yet checked.
+        $holder->forceFill(['updated_at' => now()->subDay()])->saveQuietly();
+        $this->assertTrue($review(), 'CC newer than the titular');
+
+        // The titular changed after the CC (checked / confirmed): nothing to offer.
+        $holder->forceFill(['updated_at' => now()->addMinute()])->saveQuietly();
+        $this->assertFalse($review(), 'titular newer than the CC');
+
+        // A field the CC fills is empty: offer it whatever the dates say.
+        $holder->forceFill(['birth_date' => null, 'updated_at' => now()->addMinute()])->saveQuietly();
+        $this->assertTrue($review(), 'empty birth date');
+
+        // No CC at all: nothing to extract from.
+        $holder->forceFill(['birth_date' => '1980-05-14', 'updated_at' => now()->subDay()])->saveQuietly();
+        $document->delete();
+        $this->assertFalse($review(), 'no CC document');
+    }
+
+    public function test_lf1556_detail_page_prop_carries_the_review_map(): void
+    {
+        config(['services.citizen_card.emission_enabled' => true]);
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        [$proposal, $holder] = $this->fixture();
+        $holder->forceFill(['updated_at' => now()->addMinute()])->saveQuietly();
+        $actor = $this->user();
+        $prop = fn () => json_decode(json_encode($this->actingAs($actor)->get("/processos/detalhe/{$proposal->id}")
+            ->assertOk()->viewData('page')['props']['proposal']['citizenCardOcr']), true);
+
+        $this->assertFalse($prop()['review'][$holder->id], 'checked titular: button hidden');
+
+        $holder->forceFill(['name' => '', 'updated_at' => now()->addMinute()])->saveQuietly();
+        $this->assertTrue($prop()['review'][$holder->id], 'empty name: button shown');
+
+        config(['services.citizen_card.enabled' => false]);
+        $this->assertArrayNotHasKey('review', $prop(), 'reading off: the #691 prop, no map');
+    }
+
+    public function test_lf1556_an_extraction_that_matches_marks_the_titular_checked(): void
+    {
+        config(['services.citizen_card.emission_enabled' => true]);
+        [$proposal, $holder, $document] = $this->fixture();
+        $holder->forceFill(['updated_at' => now()->subDay()])->saveQuietly();
+        $this->assertTrue(CitizenCardHolderReview::needed($proposal, $holder->fresh()));
+        $this->mockExtraction(fn () => [
+            'name' => ['value' => 'TITULAR  SINTÉTICO', 'confidence' => 0.98, 'status' => 'readable'],
+            'birth_date' => ['value' => '1980-05-14', 'confidence' => 0.97, 'status' => 'readable'],
+        ]);
+
+        $this->extract($this->user(), $proposal, $holder, $document)->assertOk()->assertJsonPath('matches', true);
+
+        $fresh = $holder->fresh();
+        $this->assertSame('Titular Sintético', $fresh->name, 'nothing read is written');
+        $this->assertFalse(CitizenCardHolderReview::needed($proposal, $fresh));
+    }
+
+    public function test_lf1556_an_extraction_that_differs_changes_nothing_and_keeps_the_button(): void
+    {
+        config(['services.citizen_card.emission_enabled' => true]);
+        [$proposal, $holder, $document] = $this->fixture();
+        $holder->forceFill(['updated_at' => now()->subDay()])->saveQuietly();
+        $before = $holder->fresh()->getRawOriginal();
+        $this->mockExtraction();
+
+        $this->extract($this->user(), $proposal, $holder, $document)->assertOk()->assertJsonPath('matches', false);
+
+        $this->assertSame($before, $holder->fresh()->getRawOriginal());
+        $this->assertTrue(CitizenCardHolderReview::needed($proposal, $holder->fresh()));
+    }
+
+    /**
+     * LF-1556 (review MED-1) — the #691 flags are on in production; without
+     * CC_EXTRACTION_EMISSION_ENABLED the process detail is #691 as it was: no
+     * review map (the button always shows), no «matches», no write on the titular.
+     */
+    public function test_lf1556_without_the_emission_flag_the_process_detail_is_unchanged(): void
+    {
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        config(['services.citizen_card.emission_enabled' => false]);
+        [$proposal, $holder, $document] = $this->fixture();
+        // A titular edited after the CC (e.g. an email change): with the flag
+        // on this would hide the button; off, nothing compares anything.
+        $holder->forceFill(['updated_at' => now()->addMinute()])->saveQuietly();
+        $actor = $this->user();
+
+        $prop = json_decode(json_encode($this->actingAs($actor)->get("/processos/detalhe/{$proposal->id}")
+            ->assertOk()->viewData('page')['props']['proposal']['citizenCardOcr']), true);
+        $this->assertSame(['enabled', 'holders'], array_keys($prop));
+        $this->assertTrue($prop['enabled']);
+
+        $before = $holder->fresh()->getRawOriginal();
+        $this->mockExtraction(fn () => [
+            'name' => ['value' => 'Titular Sintético', 'confidence' => 0.98, 'status' => 'readable'],
+            'birth_date' => ['value' => '1980-05-14', 'confidence' => 0.97, 'status' => 'readable'],
+        ]);
+        $response = $this->extract($actor, $proposal, $holder, $document)->assertOk();
+
+        $this->assertArrayNotHasKey('matches', $response->json());
+        $this->assertSame($before, $holder->fresh()->getRawOriginal(), 'updated_at untouched');
     }
 }

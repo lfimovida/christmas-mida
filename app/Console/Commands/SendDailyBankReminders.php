@@ -373,7 +373,7 @@ class SendDailyBankReminders extends Command
                 continue;
             }
             // LF-1100: the CC this process set for this bank goes along.
-            $cc = \App\Support\BankProcessCc::for($proposal->id, [$log->bank_name, $log->recipient_name], $email);
+            $cc = \App\Support\BankProcessCc::for($proposal->id, [$log->bank_name, $log->recipient_name], $email, $log->bank_id ? (int) $log->bank_id : null);
 
             try {
                 $messageId = BankEmailCorrelation::messageId($proposal);

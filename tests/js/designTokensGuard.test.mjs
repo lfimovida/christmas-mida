@@ -77,6 +77,10 @@ export const RULES = [
             // montado sem DOM em vários testes de páginas). Tem role=dialog e
             // aria-modal; Tab preso e Esc ficam para um card próprio.
             'resources/js/Components/Tickets/NewTicketModal.jsx',
+            // LF-1553: a visita guiada é o seu próprio diálogo (role=dialog,
+            // aria-modal, Tab preso, Esc salta, foco devolvido); a camada
+            // inset-0 só apanha os cliques à volta do destaque.
+            'resources/js/Components/GuidedTour/GuidedTour.jsx',
         ],
     },
 ];

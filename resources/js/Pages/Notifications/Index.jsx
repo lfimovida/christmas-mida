@@ -103,6 +103,9 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'support_ticket_status': 'Estado do Ticket Alterado',
             'dynamic_financial_setting': 'Alteração de variável financeira',
             'support_ticket_escalated': 'Ticket para Suporte Humano',
+            'support_ticket_reminder': 'Resposta a Aguardar Confirmação',
+            // LF-100445 — vídeo da formação gerado pela Mida
+            'academy_video_ready': 'Vídeo da Formação',
         };
         // The backend stores the email subject in data.title (new types always
         // stay readable); the map covers existing types and old notifications,
@@ -171,6 +174,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return `O ticket ${data.reference || ''} passou a «${data.status_label || ''}»`;
             case 'support_ticket_escalated':
                 return `O ticket ${data.reference || ''} necessita de análise pelo suporte humano`;
+            case 'support_ticket_reminder':
+                return `Ticket ${data.reference || ''}: a MIDA respondeu à sua dúvida. Confirme se a resposta resolveu a situação.`;
             case 'process_note_added': {
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
                 const author = data.author_name ? ` por ${data.author_name}` : '';
@@ -395,6 +400,10 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
             case 'simulator_rates_monthly_reminder':
                 return 'Rever os valores dos simuladores: a Euribor do Vida Habitação, o Imposto do Selo e a TAEG.';
+            case 'academy_video_ready':
+                return data.status === 'failed'
+                    ? `A Mida não conseguiu gerar «${data.titulo || 'o vídeo'}»${data.module_name ? ` (${data.module_name})` : ''}.`
+                    : `«${data.titulo || 'O vídeo'}» já está no módulo${data.module_name ? ` ${data.module_name}` : ''}.`;
             case 'mida_meeting_information':
                 return notification.data?.message;
 
@@ -444,7 +453,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'support_ticket_created':
             case 'support_ticket_reply':
             case 'support_ticket_status':
-            case 'support_ticket_escalated': {
+            case 'support_ticket_escalated':
+            case 'support_ticket_reminder': {
                 const ticketId = data.ticket_id || notification.data?.related_model_id;
                 router.visit(ticketId ? route('tickets.show', ticketId) : route('tickets.index'));
                 break;
@@ -520,6 +530,7 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             case 'rgpd_consent_confirmed':
             case 'rgpd_consent_rejected':
             case 'funding_documents_submitted':
+            case 'funding_portal_documents_obtained':
             case 'funding_bank_selected':
             case 'funding_documents_approved':
             case 'funding_documents_rejected':
@@ -660,6 +671,13 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 }
                 break;
             }
+
+            // LF-100445 — só a gestão da Academia pede vídeos; a rota é dela.
+            case 'academy_video_ready':
+                if (data.module_id) {
+                    router.visit(route('academy.modules.edit', data.module_id));
+                }
+                break;
 
             case 'trainee_reproved':
                 if (data.trainee_user_id) {

@@ -18,7 +18,7 @@ import { useCollapseMemory } from '@/lib/collapseMemory';
 import { SINGLE_ICON_DATETIME_INPUT } from '@/Components/ProcessManagement/dateTimeInput';
 import { parseScheduledAt, nextPendingSend, isSendDue } from '@/lib/bankSchedule';
 import { CONTACT_FIELDS, syncContactFields } from '@/lib/bankContactSync';
-import { REMINDER_INTERVALS, reminderIntervalLabel } from '@/lib/bankReminderIntervals';
+import { REMINDER_INTERVALS, firstReminderPhrase, reminderIntervalLabel } from '@/lib/bankReminderIntervals';
 import MessageTextarea, { MessagePreview } from '@/Components/ProcessManagement/MessageTextarea';
 import Modal from '@/Components/Modal';
 import { Button } from '@/Components/ui/button';
@@ -1076,10 +1076,12 @@ export default function BanksCommunicationCard({
                                 <div className="bg-neutral-50 border border-neutral-100 rounded-2xl px-4 py-3 mb-4">
                                     <p className="text-sm text-neutral-800 font-semibold mb-1">Lembretes automáticos desligados</p>
                                     <p className="text-sm text-neutral-700">
-                                        Nenhum email sai sozinho para um banco. Se quiseres a insistência diária neste
-                                        processo, escolhe a hora e liga-a — o primeiro lembrete sai no dia seguinte ao
-                                        envio da documentação e repete-se com a frequência escolhida (por omissão, todos os
-                                        dias úteis), só para os bancos que ainda não responderem.
+                                        Nenhum email sai sozinho para um banco. Se quiseres a insistência neste
+                                        processo, escolhe a hora e a frequência e liga-a — o primeiro lembrete sai ao fim
+                                        do intervalo escolhido, contado a partir do dia em que os ligas (com
+                                        «{reminderIntervalLabel(dailyInterval)}», {firstReminderPhrase(dailyInterval)}), nunca
+                                        antes do dia seguinte ao envio da documentação, e repete-se com essa frequência,
+                                        só para os bancos que ainda não responderem.
                                     </p>
                                 </div>
                             )}

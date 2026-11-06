@@ -30,8 +30,25 @@ use Throwable;
  */
 class MidaErrorReporter
 {
+    /**
+     * Request headers never sent to Sentry/GlitchTip, for ANY event (not only
+     * Mida's). LF-1560 (review of #805, R2-2): X-Portal-Tab is the per-tab
+     * secret of a streamed portal session; the signature header is a live HMAC.
+     */
+    public const SCRUBBED_HEADERS = ['x-portal-tab', 'x-portal-robot-signature'];
+
     public static function boundedEvent(#[\SensitiveParameter] \Sentry\Event $event): \Sentry\Event
     {
+        $request = $event->getRequest();
+        if (isset($request['headers']) && is_array($request['headers'])) {
+            foreach (array_keys($request['headers']) as $name) {
+                if (in_array(strtolower((string) $name), self::SCRUBBED_HEADERS, true)) {
+                    $request['headers'][$name] = '[Filtered]';
+                }
+            }
+            $event->setRequest($request);
+        }
+
         $message = $event->getMessage() ?? '';
         $isMida = str_starts_with($message, 'Mida') || str_starts_with($message, 'Azure OpenAI')
             || isset($event->getTags()['mida.kind']);

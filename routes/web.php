@@ -49,6 +49,15 @@ Route::get('/cookies', function () {
     return Inertia::render('Cookies');
 })->name('cookies');
 
+// LF-1572 — publicitação do apoio do PRR (Linha IA nas PME): a ficha do
+// projeto, obrigatória no site do beneficiário. O rodapé público liga-lhe.
+Route::get('/projetos-cofinanciados', function () {
+    return Inertia::render('ProjetosCofinanciados', [
+        'sheet' => config('prr_publicity.sheet'),
+        'objectives' => config('prr_publicity.objectives'),
+    ]);
+})->name('cofinanced-projects');
+
 // Per-agent lead-generation microsite (Leads Fase 2, LF-100053) — public, no
 // auth: these pages are shared on social media / WhatsApp.
 Route::get('/consultor/{slug}', [\App\Http\Controllers\MicrositeController::class, 'show'])->name('microsite.show');
@@ -363,6 +372,15 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
     // LF-1460 — «Enviar à gestora» da secção «Imóvel» (documentos para a avaliação).
     Route::post('/docs/{token}/imovel/enviar', [\App\Http\Controllers\DocumentUploadController::class, 'submitProperty'])->name('public.docs.property-submit');
+    // LF-1560 (fatia 2) — «Obter automaticamente» das Finanças / Segurança
+    // Social: abrir, consultar e cancelar a sessão de login transmitido. O
+    // login em si vai da página diretamente para o serviço de sessões.
+    Route::middleware('throttle:public-portal-robot')->group(function () {
+        Route::post('/docs/{token}/portais/sessoes', [\App\Http\Controllers\PortalRobotSessionController::class, 'start'])->name('public.docs.portal.start');
+        Route::get('/docs/{token}/portais/sessoes/{uuid}', [\App\Http\Controllers\PortalRobotSessionController::class, 'show'])->whereUuid('uuid')->name('public.docs.portal.show');
+        Route::post('/docs/{token}/portais/sessoes/{uuid}/bilhete', [\App\Http\Controllers\PortalRobotSessionController::class, 'ticket'])->whereUuid('uuid')->name('public.docs.portal.ticket');
+        Route::post('/docs/{token}/portais/sessoes/{uuid}/cancelar', [\App\Http\Controllers\PortalRobotSessionController::class, 'cancel'])->whereUuid('uuid')->name('public.docs.portal.cancel');
+    });
 
     // LF-1459 — «Responder com o documento assinado»: a resposta do cliente
     // ao email enviado do processo (token, sem login; a mecânica da /docs).
@@ -494,7 +512,11 @@ Route::middleware('auth')->group(function () {
         'middleware' => ['dashboard.access', function ($request, $next) {
             // Top-level roles always have the dashboards available, even when the
             // "coming soon" gate (DASHBOARDS_AVAILABLE) is off for everyone else.
-            $topRoles = ['CEO', 'CreditManager', 'FinancialDirector'];
+            // LF-1574 (André 02/11): the National Coordinator too, and only him
+            // of the coordinators. This only skips "em breve": what he can open
+            // is still DashboardAccess's map (it ran first), and the
+            // national-coordinator.blocked tabs still send him home.
+            $topRoles = ['CEO', 'CreditManager', 'FinancialDirector', 'NationalCoordinator'];
             $user = $request->user();
             $isTopUser = $user && $user->getRoleNames()
                 ->map(fn ($r) => str_replace(' ', '', $r))
@@ -1577,6 +1599,11 @@ Route::middleware('auth')->group(function () {
     Route::middleware('verified')->group(function () {
         Route::get('/manual', [\App\Http\Controllers\ManualController::class, 'index'])->name('manual.index');
         Route::get('/manual/{slug}', [\App\Http\Controllers\ManualController::class, 'show'])->name('manual.show');
+        // LF-1553 — progresso nas visitas guiadas (visto / saltado).
+        Route::post('/visitas-guiadas/{key}', [\App\Http\Controllers\GuidedTourController::class, 'store'])
+            ->where('key', '[a-z0-9-]{1,64}')
+            ->middleware('throttle:guided-tours-progress')
+            ->name('guided-tours.progress');
     });
 
     // LF-100391 — caixa de tickets. Qualquer utilizador abre um ticket e vê os

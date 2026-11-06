@@ -295,6 +295,9 @@ class ProcessManagementController extends Controller
         $identity = \App\Support\BankIdentity::forProposal($proposal->id);
         $names = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')->get()
+            // LF-1570: base collection — an empty Eloquent one would merge() the
+            // plain bank names below through getKey() and throw.
+            ->toBase()
             ->map(fn ($l) => $identity->currentName($l->recipient_name, $l->bank_contact_id))
             ->merge(\App\Models\ProposalBankManager::where('proposal_id', $proposal->id)->pluck('bank_name'))
             ->merge(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)->pluck('bank_name')
@@ -3368,7 +3371,8 @@ class ProcessManagementController extends Controller
 
         // Same rule as the single chip: the label names people, so only the
         // ones this viewer's scope reaches (LF-100290).
-        $teamIds = ProcessManagementAccess::peopleInScope(Auth::user(), $idList($request->input('consultant_ids')));
+        $requestedTeamIds = $idList($request->input('consultant_ids'));
+        $teamIds = ProcessManagementAccess::peopleInScope(Auth::user(), $requestedTeamIds);
 
         // LF-1374 — o caminho do marcador de rede.
         //
@@ -3436,17 +3440,18 @@ class ProcessManagementController extends Controller
         $outOfScopeTeam = null;
         if ($scopeIds !== null && !empty($teamIds)) {
             $teamIds = array_values(array_intersect($teamIds, $scopeIds));
+        }
 
-            // Nenhum dos pedidos está no âmbito (link velho ou escrito à mão):
-            // a lista vem vazia, mas o estreitamento continua aplicado — o chip
-            // tem de aparecer, ou não há ✕ para o limpar.
-            if (empty($teamIds)) {
-                $outOfScopeTeam = [
-                    'label' => '0 consultores',
-                    'names' => [],
-                    'note' => 'Nenhum dos consultores pedidos está na tua estrutura.',
-                ];
-            }
+        // Nenhum dos pedidos está no âmbito (link velho ou escrito à mão):
+        // a lista vem vazia, mas o estreitamento continua aplicado — o chip
+        // tem de aparecer, ou não há ✕ para o limpar. O peopleInScope() do
+        // LF-100290 já pode ter cortado todos antes da interseção acima.
+        if ($scopeIds !== null && $requestedTeamIds !== [] && empty($teamIds)) {
+            $outOfScopeTeam = [
+                'label' => '0 consultores',
+                'names' => [],
+                'note' => 'Nenhum dos consultores pedidos está na tua estrutura.',
+            ];
         }
 
         return [
@@ -4596,14 +4601,23 @@ class ProcessManagementController extends Controller
             'citizenCardOcr' => (function () use ($proposal) {
                 $enabled = \App\Services\CitizenCard\CitizenCardExtractionService::enabled();
                 $holders = [];
+                // LF-1556 — per titular, whether «Extrair dados do CC» still has
+                // something to do (a field to fill, or a CC not yet checked).
+                $review = [];
                 $details = $proposal->proposalDetails;
                 if ($enabled && $details instanceof \App\Models\FundingProposal) {
                     foreach ($details->accountHolders ?? collect() as $holder) {
                         $holders[$holder->id] = $proposal->citizenCardOcrConsentRefusal((int) $holder->id);
+                        if (\App\Support\CitizenCardHolderReview::enabled()) {
+                            $review[$holder->id] = \App\Support\CitizenCardHolderReview::needed($proposal, $holder);
+                        }
                     }
                 }
 
-                return ['enabled' => $enabled, 'holders' => (object) $holders];
+                // Without the emission flag the prop is exactly what #691 sends
+                // (no map: the page offers the button as before).
+                return ['enabled' => $enabled, 'holders' => (object) $holders]
+                    + (\App\Support\CitizenCardHolderReview::enabled() ? ['review' => (object) $review] : []);
             })(),
             // One entry per account holder. Frontend uses this to render the
             // per-holder status pill + resend button.
@@ -8924,7 +8938,7 @@ class ProcessManagementController extends Controller
         $failureReasons = [];
         foreach ($recipients as $r) {
             // LF-1100: the CC this process set for this bank (none = TO only).
-            $cc = \App\Support\BankProcessCc::for($proposal->id, [$r['bank_name'] ?? null], $r['email'] ?? null);
+            $cc = \App\Support\BankProcessCc::for($proposal->id, [$r['bank_name'] ?? null], $r['email'] ?? null, isset($r['bank_contact_id']) ? (int) $r['bank_contact_id'] : null);
             try {
                 // Minted here, before the send, so it is known whatever the
                 // transport does with it — this is the id a bank's reply quotes
@@ -8976,7 +8990,7 @@ class ProcessManagementController extends Controller
                 self::logBankEmail($proposal, [
                     'recipient_email' => $r['email'],
                     'recipient_name'  => $r['bank_name'],
-                    'bank_contact_id' => $bankIdentity->idFor($r['bank_name']),
+                    'bank_contact_id' => $r['bank_contact_id'] ?? $bankIdentity->idFor($r['bank_name']),
                     'subject'         => $subject,
                     'context'         => [
                         'bank_name' => $r['bank_name'],
@@ -9043,7 +9057,7 @@ class ProcessManagementController extends Controller
                 self::logBankEmail($proposal, [
                     'recipient_email' => $r['email'],
                     'recipient_name'  => $r['bank_name'],
-                    'bank_contact_id' => $bankIdentity->idFor($r['bank_name']),
+                    'bank_contact_id' => $r['bank_contact_id'] ?? $bankIdentity->idFor($r['bank_name']),
                     'subject'         => $subject,
                     'context'         => [
                         'bank_name'      => $r['bank_name'],
@@ -9497,7 +9511,9 @@ class ProcessManagementController extends Controller
                 // by validate() and forgotten, so a scheduled custom email went out
                 // hours later under the generic subject she had replaced.
                 'subject' => $data['subject'] ?? null,
-                'recipients' => $data['recipients'],
+                // LF-1100: the bank's id travels with its name, so a rename
+                // between scheduling and sending does not lose its CC.
+                'recipients' => $this->withBankContactIds($proposal, $data['recipients']),
                 'document_ids' => $data['document_ids'] ?? [],
                 // Parked on the private disk now so they are still there when the
                 // scheduled hour arrives (LF-356).
@@ -10354,6 +10370,24 @@ class ProcessManagementController extends Controller
 
             return $bc;
         })->values();
+    }
+
+    /**
+     * LF-1100: each scheduled recipient carries its bank's registry id next to
+     * the name, so a rename before the scheduled hour still finds the bank.
+     *
+     * @param  array<int, array<string, mixed>>  $recipients
+     * @return array<int, array<string, mixed>>
+     */
+    private function withBankContactIds(Proposal $proposal, array $recipients): array
+    {
+        $identity = \App\Support\BankIdentity::forProposal($proposal->id);
+
+        return array_map(function ($r) use ($identity) {
+            $r['bank_contact_id'] = $identity->idFor($r['bank_name'] ?? null);
+
+            return $r;
+        }, $recipients);
     }
 
     /**
@@ -12935,6 +12969,8 @@ class ProcessManagementController extends Controller
                     // Um bloco por cenário descrito na FINE (LF-343).
                     'scenarios' => $result['scenarios'] ?? [],
                     'raw_response' => $result['raw_response'],
+                    // LF-100612 — quem leu: fireworks, azure ou azure_fallback.
+                    'ai_provider' => $result['ai_provider'] ?? null,
                 ]);
 
                 return true;
@@ -13000,6 +13036,9 @@ class ProcessManagementController extends Controller
                     'status' => 'failed',
                     'error_message' => $e->getMessage(),
                     'stored_path' => null,
+                    // LF-100612 — quem falhou por último (o recurso, se o houve).
+                    // (rescue: um duplo de teste do serviço não conhece o método.)
+                    'ai_provider' => isset($service) ? rescue(fn () => $service->providerUsed(), null, false) : null,
                 ]);
 
             return response()->json([
@@ -14191,7 +14230,8 @@ class ProcessManagementController extends Controller
 
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $requestedCapital;
-            $fundingProposal->loan_capital = max(0, $requestedCapital - $downPayment);
+            // LF-1588: o «Capital requisitado» é o empréstimo; a entrada não se subtrai.
+            $fundingProposal->loan_capital = $requestedCapital;
             $fundingProposal->financing_type = !empty($validated['financing_type']) ? $validated['financing_type'] : null;
             $fundingProposal->notes = $validated['notes'] ?? null;
             $fundingProposal->down_payment = $downPayment > 0 ? $downPayment : null;
@@ -14318,7 +14358,7 @@ class ProcessManagementController extends Controller
         // Build mock process structure
         $requestedCapital = (float) ($validated['requested_capital'] ?? 0);
         $downPayment = isset($validated['down_payment']) && $validated['down_payment'] !== '' ? (float) $validated['down_payment'] : 0;
-        $loanCapital = max(0, $requestedCapital - $downPayment);
+        $loanCapital = $requestedCapital; // LF-1588: sem subtrair a entrada
 
         $mockProcess = [
             'business_sector_id' => 2, // Funding

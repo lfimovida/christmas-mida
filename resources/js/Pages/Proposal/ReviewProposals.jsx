@@ -85,7 +85,7 @@ export default function ReviewProposals({
     policyDateColumn = "start_date",
     search = "",
 }) {
-    const title = businessSector?.slug === "insurances" ? "Produção" : "Revisão de<br>Financiamentos";
+    const title = businessSector?.slug === "insurances" ? "Rever" : "Revisão de<br>Financiamentos";
 
     // Drive viewMode from the URL (via the `view` prop) instead of local state,
     // so the tab visually reflects what the backend is actually filtering on.
@@ -505,14 +505,14 @@ export default function ReviewProposals({
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-neutral-900 leading-tight">
-                    Produção
+                    Rever
                 </h2>
             }
         >
             <Head
                 title={
                     businessSector?.slug === "insurances"
-                        ? "Produção"
+                        ? "Rever"
                         : "Revisão de Financiamentos"
                 }
             />

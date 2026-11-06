@@ -283,7 +283,8 @@ class AcademyQuizAttemptAccessTest extends TestCase
             ->assertForbidden();
 
         $other = $this->enroll($this->otherClass, $this->owner);
-        $other->update(['status' => 'dropped']);
+        // LF-100440 (#653): «dropped» passou a ser «saiu da turma» e deixa de dar acesso.
+        $other->update(['status' => 'completed']);
         $this->enrollment->update(['status' => 'completed']);
 
         $this->get(route('academy.trainer.quiz-attempts.show', $this->attempt->id))->assertOk();

@@ -35,6 +35,10 @@ class ProcessErasureService
         'proposal_bank_responses',
         'bank_send_drafts',
         'scheduled_bank_sends',
+        // LF-1560: the portal robot's audit (holder id + sha256 of their tax documents).
+        'portal_robot_runs',
+        // LF-1560 slice 2: the streamed login sessions (holder id, portal, consent).
+        'portal_robot_sessions',
     ];
 
     /**

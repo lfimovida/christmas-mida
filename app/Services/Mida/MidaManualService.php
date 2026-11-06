@@ -135,7 +135,7 @@ class MidaManualService
      * Tickets opt into exceptions to distinguish an outage from missing documentation.
      *
      * @param  list<string>  $userRoleNames  Spatie role names of the asking user.
-     * @return list<array{title: string, slug: string, content: string, score: float, citation: string}>
+     * @return list<array{title: string, slug: string, seed_slug: ?string, content: string, score: float, citation: string}>
      */
     public function search(string $query, array $userRoleNames = [], ?int $topK = null, ?float $minScore = null, bool $throwOnFailure = false): array
     {
@@ -196,6 +196,8 @@ class MidaManualService
                 return [
                     'title' => $article->title,
                     'slug' => $article->slug,
+                    // LF-1553 — a chave estável do artigo (o admin pode mudar o slug).
+                    'seed_slug' => $article->seed_slug,
                     'content' => $chunk->content,
                     'score' => $score,
                     'citation' => 'Manual: '.$article->title,

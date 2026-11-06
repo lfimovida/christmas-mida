@@ -55,6 +55,8 @@ class CreditSimulatorSettingsController extends Controller
     public function index()
     {
         return Inertia::render('Admin/CreditSimulatorSettings', [
+            // LF-100597 — ligação «Propostas» atrás de DYNAMIC_FINANCIAL_SETTINGS_ENABLED.
+            'dynamicSettingsEnabled' => \App\Support\Features::dynamicFinancialSettings(),
             'settings' => CreditSimulatorSettings::all(),
             'defaults' => CreditSimulatorSettings::defaults(),
             'meta' => CreditSimulatorSettings::meta(),

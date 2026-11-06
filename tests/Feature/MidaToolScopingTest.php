@@ -659,8 +659,8 @@ class MidaToolScopingTest extends TestCase
 
         $funding = FundingProposal::where('proposal_id', $proposal->id)->firstOrFail();
         $this->assertEquals(150000, (float) $funding->requested_capital);
-        // loan_capital = requested - down payment, as the controller computes it.
-        $this->assertEquals(130000, (float) $funding->loan_capital);
+        // LF-1588: loan_capital = requested (the entry is not subtracted).
+        $this->assertEquals(150000, (float) $funding->loan_capital);
 
         $holders = AccountHolder::where('funding_proposal_id', $funding->id)->get();
         $this->assertCount(1, $holders);

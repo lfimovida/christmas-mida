@@ -188,7 +188,7 @@ class ProposalEmissionController extends Controller
             // Identity documents are keyed by titular type/index, which mean
             // different people in each wizard — they belong to the abandoned
             // proposal, not to this one.
-            unset($proposal['cc_documents']);
+            unset($proposal['cc_documents'], $proposal['cc_first']);
         }
 
         $proposal['steps'][$proposal['current_route']] = $validated;
@@ -446,6 +446,9 @@ class ProposalEmissionController extends Controller
         // the delete and submit endpoints act on the temp_path they find there.
         // Files are uploaded again (LF-324: also on the device where it was saved).
         $draftData = ProposalDraft::sanitize($draftData);
+        // LF-1556 — the CC read in the first step (cc_first) lives only in the
+        // session it was read in: a restored draft asks for the card again.
+        unset($draftData['cc_first']);
         // LF-100376: uma entrada sem ficheiro sai da sessão, para o passo de
         // upload voltar a pedi-la em vez de a emissão seguir sem ela.
         $draftData = \App\Support\WizardTempUpload::withoutMissingFiles($draftData);

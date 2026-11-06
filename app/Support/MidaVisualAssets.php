@@ -46,6 +46,44 @@ class MidaVisualAssets
         return json_decode($release->{$slot}, true, flags: JSON_THROW_ON_ERROR);
     }
 
+    /**
+     * A release built from ONE combined GLB (the whole character): both slots
+     * point at the same file, flagged `combined`. The viewer then frames the
+     * head for the bust and plays the body clips in both views.
+     */
+    public static function combined(object $release): bool
+    {
+        $bust = self::asset($release, 'bust');
+        $full = self::asset($release, 'full');
+
+        return ! empty($bust['combined']) && ! empty($full['combined'])
+            && ($bust['hash'] ?? null) === ($full['hash'] ?? false)
+            && ($bust['path'] ?? null) === ($full['path'] ?? false);
+    }
+
+    /**
+     * What the release's model lacks for the full Mida (MidaGlb::validate's
+     * warnings, saved on each asset at upload): one list for a combined
+     * model, prefixed by slot for a two-file release. Releases made before
+     * 02/11 carry none (they passed the strict contract).
+     *
+     * @return list<string>
+     */
+    public static function warnings(object $release): array
+    {
+        if (self::combined($release)) {
+            return array_values(self::asset($release, 'bust')['warnings'] ?? []);
+        }
+        $warnings = [];
+        foreach (['bust' => 'Busto', 'full' => 'Corpo inteiro'] as $slot => $label) {
+            foreach (self::asset($release, $slot)['warnings'] ?? [] as $warning) {
+                $warnings[] = "{$label}: {$warning}";
+            }
+        }
+
+        return $warnings;
+    }
+
     public static function environment(object $release): ?array
     {
         return $release->environment ? json_decode($release->environment, true, flags: JSON_THROW_ON_ERROR) : null;
@@ -60,10 +98,18 @@ class MidaVisualAssets
 
     public static function filesPresent(object $release, bool $forceVerification = true): bool
     {
+        $checked = [];
         foreach (['bust', 'full'] as $slot) {
-            if (! self::assetPresent(self::asset($release, $slot), $forceVerification)) {
+            $asset = self::asset($release, $slot);
+            // A combined release has the same file in both slots: hash it once.
+            $key = ($asset['path'] ?? '').'|'.($asset['hash'] ?? '');
+            if (isset($checked[$key])) {
+                continue;
+            }
+            if (! self::assetPresent($asset, $forceVerification)) {
                 return false;
             }
+            $checked[$key] = true;
         }
 
         return true;
@@ -116,6 +162,11 @@ class MidaVisualAssets
                 'hash' => $asset['hash'],
             ], false);
         }
+
+        // Two URLs even for one combined file: the bust and the full body can be
+        // on screen together (the preview), and a three.js scene loaded once
+        // cannot sit in two canvases.
+        $urls['combined'] = self::combined($release);
 
         $environment = self::environment($release);
         $urls['environment'] = null;

@@ -154,9 +154,16 @@ class RgpdPartialWithdrawalTest extends TestCase
 
     // -- aviso aos bancos -----------------------------------------------------
 
-    public function test_the_bank_notice_is_off_by_default_and_the_client_is_told_to_ask(): void
+    public function test_the_bank_notice_is_on_by_default(): void
     {
-        $this->assertFalse((bool) EmailNotificationType::where('key', 'rgpd_withdrawal_bank_notice')->sole()->setting->is_enabled);
+        // LF-1598: ligado de origem (seeder / migração).
+        $this->assertTrue((bool) EmailNotificationType::where('key', 'rgpd_withdrawal_bank_notice')->sole()->setting->is_enabled);
+    }
+
+    public function test_with_the_bank_notice_switched_off_nothing_is_sent_and_the_client_is_told_to_ask(): void
+    {
+        EmailNotificationSetting::whereHas('notificationType', fn ($q) => $q->where('key', 'rgpd_withdrawal_bank_notice'))
+            ->update(['is_enabled' => false]);
 
         [, $consent] = $this->makeProcess(funded: false, sentToBank: true);
         $this->post(route('public.rgpd.reject', $consent->token), ['nif' => self::NIF]);

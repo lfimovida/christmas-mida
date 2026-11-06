@@ -46,7 +46,12 @@ class MidaTicketSuggestionTest extends TestCase
         $this->ceo->assignRole('CEO');
         $this->consultant = User::factory()->create(['email_verified_at' => now()]);
         $this->consultant->assignRole('Consultant');
-        config(['services.mida.enabled' => true, 'services.mida.ticket_drafts_enabled' => true]);
+        config(['services.mida.enabled' => true, 'services.mida.ticket_drafts_enabled' => true,
+            // The 27/10 manual-only, internal-draft contract (still available with these
+            // knobs); the 29/10 defaults are covered by MidaTicketLessConservativeTest.
+            'mida_ticket_support.publish_answers' => false, 'mida_ticket_support.general_knowledge' => false,
+            'mida_ticket_support.manual_min_score' => 0.5,
+        ]);
         Notification::fake();
         Http::preventStrayRequests();
         $this->manual = Mockery::mock(MidaManualService::class);
@@ -466,9 +471,13 @@ class MidaTicketSuggestionTest extends TestCase
             $this->provider->reply = ['content' => $content, 'tool_calls' => [], 'finish_reason' => $choice['finish_reason']];
 
             if ($case['ticket_id'] === 17) {
-                $blocked = $this->generate($this->ticket(['title' => $case['title'], 'description' => $case['description']]));
-                $this->assertSame('process_data', $blocked['reason']);
-                $this->assertSame(0, $this->provider->calls);
+                // André 30/10: «dados do cliente» is vocabulary, no longer process data. The
+                // preserved answer names «Área de Crédito», absent from its own quote: refused.
+                $original = $this->generate($this->ticket(['title' => $case['title'], 'description' => $case['description']]));
+                $this->assertSame('low_confidence', $original['reason']);
+                $this->assertGreaterThan(0, $this->provider->calls);
+
+                continue;
             }
             // Exercise the preserved JSON/quote contract with a generic form question, without personal context.
             $ticket = $this->ticket(['title' => $case['title'],

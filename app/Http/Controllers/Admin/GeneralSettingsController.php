@@ -131,6 +131,13 @@ class GeneralSettingsController extends Controller
                         'vh_default_euribor' => 'A Euribor de Vida Habitação foi alterada ou o formulário está desatualizado. Recarregue a página e reveja a alteração. Nada foi guardado.',
                     ]);
                 }
+                // LF-100579: a refused Euribor change is a message on the form, not a 500 that
+                // loses every other field the person changed without saying why.
+                if ($row->value !== (string) $validated['vh_default_euribor'] && ! GeneralSetting::vhEuriborWritable()) {
+                    throw ValidationException::withMessages([
+                        'vh_default_euribor' => 'A Euribor de Vida Habitação não pode ser alterada neste ambiente (a tabela de configurações não suporta a revisão). Reponha o valor anterior para guardar o resto. Nada foi guardado.',
+                    ]);
+                }
                 GeneralSetting::setValue('vh_default_euribor', (string) $validated['vh_default_euribor']);
             });
         }

@@ -51,6 +51,34 @@ class EmailAiSummary extends Model
         });
     }
 
+    /**
+     * LF-1551 — summaries that read emails of the mailbox INDEX (no process):
+     * they go when those rows go (MailboxRetention), or when the email is
+     * linked to a process (its text becomes process data, with its own rules).
+     *
+     * @param  array<int, int>  $emailIds
+     */
+    public static function purgeIndexSources(array $emailIds): void
+    {
+        if ($emailIds === []) {
+            return;
+        }
+        DB::transaction(function () use ($emailIds) {
+            self::erase(DB::table('email_ai_summary_sources')->whereNull('proposal_id')->where('source_type', 'process_email')
+                ->whereIn('source_id', $emailIds)->pluck('summary_id')->unique()->values()->all());
+        });
+    }
+
+    /** LF-1551 — her summaries that read index emails and are older than the index retention. */
+    public static function pruneIndexSummaries(int $userId, int $days): void
+    {
+        DB::transaction(function () use ($userId, $days) {
+            self::erase(static::where('requested_by', $userId)->where('created_at', '<', now()->subDays($days))
+                ->whereIn('id', DB::table('email_ai_summary_sources')->whereNull('proposal_id')->select('summary_id'))
+                ->pluck('id')->all());
+        });
+    }
+
     public static function forgetUser(int $userId): void
     {
         DB::transaction(function () use ($userId) {

@@ -32,6 +32,7 @@ function AssociatePanel({ message, onClose }) {
     const [q, setQ] = useState("");
     const [results, setResults] = useState(null);
     const [searching, setSearching] = useState(false);
+    const [searchError, setSearchError] = useState("");
     const [selected, setSelected] = useState(null);
     const [updatePhone, setUpdatePhone] = useState(false);
     const [submitting, setSubmitting] = useState(false);
@@ -40,12 +41,14 @@ function AssociatePanel({ message, onClose }) {
         e.preventDefault();
         if (q.trim().length < 2) return;
         setSearching(true);
+        setSearchError("");
+        setResults(null);
+        setSelected(null);
         try {
             const res = await window.axios.get(route("whatsapp-unmatched.search"), { params: { q: q.trim() } });
             setResults(res.data?.results ?? []);
-            setSelected(null);
         } catch {
-            setResults([]);
+            setSearchError("Não foi possível pesquisar. Tenta novamente.");
         } finally {
             setSearching(false);
         }
@@ -77,6 +80,9 @@ function AssociatePanel({ message, onClose }) {
                     {searching ? "A procurar…" : "Procurar"}
                 </Button>
             </form>
+            {searchError && (
+                <p role="alert" className="text-sm text-danger">{searchError}</p>
+            )}
 
             {results !== null && results.length === 0 && (
                 <p className="text-sm text-neutral-700">Nenhum titular encontrado nos processos que pode ver.</p>

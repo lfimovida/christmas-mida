@@ -152,6 +152,26 @@ class PersonRequest extends FormRequest
     }
 
     /**
+     * LF-1556 — quando o passo do CC preencheu este formulário com valores
+     * lidos, o consultor confirma que os viu antes de seguir: uma leitura
+     * nunca chega à proposta sem ninguém olhar para ela.
+     */
+    public function after(): array
+    {
+        return [
+            function (\Illuminate\Validation\Validator $validator) {
+                $step = session()->get('proposal')['current_route'] ?? null;
+                // A company policyholder has no CC (the page hides the step and
+                // the box); its files are dropped when the step is stored.
+                $isCompany = $this->routeIs('proposal.policyholder-post') && $this->input('entity_type') === 'company';
+                if (! $isCompany && \App\Support\EmissionCitizenCard::needsReview(is_string($step) ? $step : null) && ! $this->boolean('cc_read_reviewed')) {
+                    $validator->errors()->add('cc_read_reviewed', \App\Support\EmissionCitizenCard::REVIEW_MESSAGE);
+                }
+            },
+        ];
+    }
+
+    /**
      * Get custom validation messages.
      *
      * @return array<string, string>

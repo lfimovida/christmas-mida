@@ -129,11 +129,18 @@ class VisualDesignerAccessTest extends TestCase
         // Também não tem sessão: exige o callback_token da reunião, a assinatura
         // HMAC do MIDA_MEET_WORKER_TOKEN, um nonce de uso único e a autoridade
         // atual do organizador. A sessão de uma designer não lhe dá acesso.
+        // LF-100445: o callback do worker dos vídeos da Academia, pelo mesmo
+        // motivo (routes/academy_video_callbacks.php, token do pedido).
+        // LF-1560: o callback do serviço de sessões dos portais AT/SS
+        // (routes/portal_robot_callbacks.php), sem sessão: autentica pela
+        // assinatura HMAC do pedido, no controlador.
         sort($outsideGroups);
         $this->assertSame([
+            'api/academia-videos/{uuid}',
             'api/mida-meet/{uuid}/assistant',
             'api/mida-meet/{uuid}/authority', 'api/mida-meet/{uuid}/events', 'api/mida-meet/{uuid}/minutes',
-            'api/mida-meet/{uuid}/state', 'up',
+            'api/mida-meet/{uuid}/state',
+            'internal/portal-robot/sessions/{uuid}/{kind}', 'up',
         ], $outsideGroups);
 
         $allowed = array_values(array_unique($allowed));
@@ -149,6 +156,7 @@ class VisualDesignerAccessTest extends TestCase
             'admin.mida-assets.release-options',
             'admin.mida-assets.store',
             'cookies',
+            'guided-tours.progress',
             'home',
             'homepage',
             'logout',

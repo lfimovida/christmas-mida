@@ -95,9 +95,13 @@ export default function MidaTicketSuggestion({ ticket, suggestion }) {
             {suggestion && (
                 <div className="space-y-3" role="status">
                     <p className="font-semibold text-sm">
-                        {suggestion.status === "suggested"
-                            ? "Orientação encontrada no manual"
-                            : "Intervenção humana necessária"}
+                        {suggestion.status !== "suggested"
+                            ? "Intervenção humana necessária"
+                            : suggestion.manual_coverage === "none" || sources.length === 0
+                                ? "Orientação de conhecimento geral (não vem do manual)"
+                                : suggestion.manual_coverage === "partial"
+                                    ? "Orientação em parte encontrada no manual"
+                                    : "Orientação encontrada no manual"}
                     </p>
                     {suggestion.explanation && (
                         <p className="text-sm text-neutral-800">

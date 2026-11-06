@@ -38,7 +38,7 @@ class EnsureUserIsActive
     {
         $user = Auth::user();
 
-        if (! $user || ! $user->hasRole(self::INACTIVE_ROLE)) {
+        if (! self::isInactive($user)) {
             return $next($request);
         }
 
@@ -68,6 +68,16 @@ class EnsureUserIsActive
         return $request->hasSession()
             ? $redirect->withErrors(['email' => self::MESSAGE])
             : $redirect;
+    }
+
+    /**
+     * A regra da plataforma para «arquivado»: a que este middleware aplica a
+     * cada pedido. Pública para que o trabalho que corre fora de um pedido em
+     * nome de alguém (os resumos de email por lotes, #787) use esta mesma.
+     */
+    public static function isInactive(?\App\Models\User $user): bool
+    {
+        return $user !== null && $user->hasRole(self::INACTIVE_ROLE);
     }
 
     /** A rota tem `auth`/`auth:<guard>` (por alias ou pela classe). */

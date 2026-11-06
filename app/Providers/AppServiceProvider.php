@@ -109,23 +109,42 @@ class AppServiceProvider extends ServiceProvider
         // seu limite de resposta: 2048 tokens chegam para uma conversa, não
         // para o JSON de uma FINE com vários cenários (chegava cortado em
         // produção, «O serviço de IA não devolveu um resultado válido»).
-        // LF-100059 — fica no Azure mesmo com MIDA_AI_PROVIDER=fireworks (visão).
-        $this->app->when(\App\Services\Fine\FineExtractionService::class)
-            ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
-            ->give(fn () => match (config('services.mida.provider', 'azure')) {
-                default => new \App\Services\Mida\AzureOpenAIProvider(
-                    maxTokens: (int) config('services.fine.max_tokens'),
-                    // LF-100211 (R1) — espera longa em 429 só na FINE.
-                    rateLimitBudgetSeconds: (int) config('services.fine.rate_limit_budget_seconds'),
-                    rateLimitMaxAttempts: (int) config('services.fine.rate_limit_max_attempts'),
-                    // LF-100211 (N1) — temperatura 0: a mesma FINE, os mesmos valores.
-                    temperature: (float) config('services.fine.temperature'),
-                    // LF-100211 (M1/O1) — JSON mode: nada de `{…},{…}` nem contas no value.
-                    responseFormat: ['type' => 'json_object'],
-                    // LF-100447 — a FINE lida como imagens demora mais de 60 s.
-                    requestTimeoutSeconds: (int) config('services.fine.request_timeout_seconds'),
-                ),
-            });
+        // LF-100612 (decisão André, 04/11) — com MIDA_FINE_PROVIDER=fireworks lê o
+        // Fireworks (por omissão é o Azure, André 05/11) e, se falhar, o Azure com as opções de sempre. O
+        // serviço é construído aqui (e não por contexto do MidaProvider) porque
+        // recebe dois providers.
+        $this->app->bind(\App\Services\Fine\FineExtractionService::class, function ($app) {
+            $azure = [
+                'maxTokens' => (int) config('services.fine.max_tokens'),
+                // LF-100211 (R1) — espera longa em 429 só na FINE.
+                'rateLimitBudgetSeconds' => (int) config('services.fine.rate_limit_budget_seconds'),
+                'rateLimitMaxAttempts' => (int) config('services.fine.rate_limit_max_attempts'),
+                // LF-100211 (N1) — temperatura 0: a mesma FINE, os mesmos valores.
+                'temperature' => (float) config('services.fine.temperature'),
+                // LF-100211 (M1/O1) — JSON mode: nada de `{…},{…}` nem contas no value.
+                'responseFormat' => ['type' => 'json_object'],
+                // LF-100447 — a FINE lida como imagens demora mais de 60 s.
+                'requestTimeoutSeconds' => (int) config('services.fine.request_timeout_seconds'),
+            ];
+            // LF-100612 — o Fireworks: limite de resposta próprio (o raciocínio
+            // do modelo conta para ele), ~60 s por pedido e UMA tentativa num
+            // 429 — o Azure está à espera, não vale a pena esperar pelo Fireworks.
+            $fireworks = [
+                'maxTokens' => (int) config('services.fine.fireworks_max_tokens'),
+                'rateLimitBudgetSeconds' => 0,
+                'rateLimitMaxAttempts' => 1,
+                'temperature' => (float) config('services.fine.temperature'),
+                'responseFormat' => ['type' => 'json_object'],
+                'requestTimeoutSeconds' => (int) config('services.fine.fireworks_timeout_seconds'),
+            ];
+            [$provider, $fallback] = \App\Services\Mida\MidaProviderFactory::forFine($azure, $fireworks);
+
+            return new \App\Services\Fine\FineExtractionService(
+                $provider,
+                $app->make(\App\Services\Fine\FineFieldMapper::class),
+                fallbackProvider: $fallback,
+            );
+        });
 
         // LF-1509 — a leitura do Cartão de Cidadão do formando usa o mesmo
         // deployment, com temperatura 0 e JSON mode como a FINE: a mesma
@@ -145,6 +164,23 @@ class AppServiceProvider extends ServiceProvider
                     requestTimeoutSeconds: \App\Services\Academy\CitizenCardReader::REQUEST_TIMEOUT_SECONDS,
                 ),
             });
+
+        // LF-1556 — o leitor partilhado do CC na emissão de propostas: o mesmo
+        // deployment, temperatura 0 e JSON mode, dados sensíveis (nada do pedido
+        // nem da resposta vai para o log do fornecedor), UMA tentativa e 30 s —
+        // o consultor está à espera no passo do CC, e falhar só deixa o
+        // formulário por preencher à mão.
+        $this->app->when(\App\Services\CitizenCard\CitizenCardReader::class)
+            ->needs(\App\Services\Mida\Contracts\MidaProvider::class)
+            ->give(fn () => new \App\Services\Mida\AzureOpenAIProvider(
+                maxTokens: 500,
+                rateLimitBudgetSeconds: 0,
+                rateLimitMaxAttempts: 1,
+                temperature: 0.0,
+                responseFormat: ['type' => 'json_object'],
+                requestTimeoutSeconds: 30,
+                sensitiveData: true,
+            ));
 
         // LF-100211 (decisão André, 11/09) — o rascunho do relatório gasta a
         // mesma quota por minuto que a FINE (costuma ser gerado logo a seguir a
@@ -344,6 +380,19 @@ class AppServiceProvider extends ServiceProvider
         // este link vai para UMA pessoa, não circula com o anúncio, e um envio
         // substitui o anterior. Ninguém legítimo precisa de mais do que isto —
         // corrigir um PDF errado são dois ou três envios, não trinta.
+        // LF-1560 (fatia 2) — a página consulta o estado da sessão a cada
+        // poucos segundos enquanto o robô trabalha (~5 min no máximo): 60/min
+        // por link chega para isso e para abrir/cancelar; o tecto de sessões
+        // por dia está no serviço (portal_robot.stream.daily_limit).
+        RateLimiter::for('public-portal-robot', fn (Request $request) => [
+            Limit::perMinute(60)->by('portal-robot-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(120)->by('portal-robot-ip:'.$request->ip()),
+        ]);
+        // Os callbacks vêm de um só serviço (um IP) com várias sessões.
+        RateLimiter::for('portal-robot-callback', fn (Request $request) => [
+            Limit::perMinute(120)->by('portal-robot-cb:'.($request->route('uuid') ?: $request->ip())),
+        ]);
+
         RateLimiter::for('public-real-estate-cpcv', fn (Request $request) => [
             Limit::perMinute(5)->by('re-cpcv-token:'.($request->route('token') ?: $request->ip())),
             Limit::perMinute(30)->by('re-cpcv-ip:'.$request->ip()),
@@ -395,6 +444,13 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(600)->by('mida-meet-ip:'.$request->ip()),
         ]);
 
+        // LF-100445 — o worker dos vídeos de formação devolve um resultado por
+        // vídeo (poucos por minuto). Mesmo desenho do de cima: por token e por IP.
+        RateLimiter::for('academy-video-callback', fn (Request $request) => [
+            Limit::perMinute(60)->by('academy-video-token:'.hash('sha256', (string) $request->bearerToken())),
+            Limit::perMinute(300)->by('academy-video-ip:'.$request->ip()),
+        ]);
+
         // M-5 — o simulador interno também cota o seguro (SOAP de 12 s por
         // cenário). Aqui há utilizador autenticado, portanto o balde é mesmo
         // por pessoa.
@@ -439,10 +495,14 @@ class AppServiceProvider extends ServiceProvider
             'mida-meetings-action' => 30,
             // LF-1493 — carregar o cartão de visita (perfil / ficha).
             'business-card-upload' => 20,
+            // LF-1553 — guardar o progresso nas visitas guiadas (visto / saltado).
+            'guided-tours-progress' => 60,
             // Ler o cartão de cidadão por OCR (ficha do processo) e a sugestão
             // da Mida num ticket: os 6/minuto que tinham como `throttle:6,1`.
             'citizen-card-extract' => 6,
             'tickets-mida-suggest' => 6,
+            // LF-1556 — ler o CC no primeiro passo da emissão (os 20/minuto do throttle:20,1).
+            'emission-cc-first-read' => 20,
             // LF-324 — gravar e importar os rascunhos da emissão na conta.
             'proposal-drafts-store' => 30,
             'proposal-drafts-import' => 60,

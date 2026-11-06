@@ -4,6 +4,7 @@ use App\Http\Controllers\AcademyController;
 use App\Http\Controllers\AcademyCandidatesController;
 use App\Http\Controllers\AcademyConsultantContractController;
 use App\Http\Controllers\AcademyModulesController;
+use App\Http\Controllers\AcademyVideoGenerationsController;
 use App\Http\Controllers\AcademyClassesController;
 use App\Http\Controllers\AcademyTraineesController;
 use App\Http\Controllers\AcademyTraineeModulesController;
@@ -61,6 +62,9 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin'])->prefix('acad
     Route::get('/modulos/{id}/editar', [AcademyModulesController::class, 'edit'])->name('academy.modules.edit');
     Route::patch('/modulos/{id}/arquivar', [AcademyModulesController::class, 'toggleArchive'])->name('academy.modules.toggle-archive');
     Route::patch('/modulos/{id}', [AcademyModulesController::class, 'update'])->name('academy.modules.update');
+    // LF-100445 — a Mida gera o vídeo de um módulo a partir de um guião.
+    Route::post('/modulos/{id}/videos-mida', [AcademyVideoGenerationsController::class, 'store'])->where('id', '[0-9]+')->name('academy.modules.video-generations.store');
+    Route::post('/modulos/{id}/videos-mida/{generation}/repetir', [AcademyVideoGenerationsController::class, 'retry'])->where(['id' => '[0-9]+', 'generation' => '[0-9]+'])->name('academy.modules.video-generations.retry');
 
     // Classes (Turmas) - management (specific routes before generic {id} routes)
     Route::get('/turmas/criar', [AcademyClassesController::class, 'create'])->name('academy.classes.create');

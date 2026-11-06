@@ -75,6 +75,10 @@ class RgpdRetentionInventoryTest extends TestCase
         'fine_extractions' => 'FineExtraction::where',
         'funding_proposals' => "DB::table('funding_proposals')",
         'funding_simulation_maps' => "DB::table('funding_simulation_maps')->where('proposal_id', \$proposal->id)->delete();",
+        // LF-1560 — auditoria do robô dos portais (ids, estados, hashes dos PDFs).
+        'portal_robot_runs' => "DB::table('portal_robot_runs')->where('proposal_id', \$proposal->id)->delete();",
+        // LF-1560 fatia 2 — sessões de login transmitido (ids, portal, estados, códigos).
+        'portal_robot_sessions' => "DB::table('portal_robot_sessions')->where('proposal_id', \$proposal->id)->delete();",
         'lead_activities' => "DB::table('lead_activities')",
         'lead_credit_simulations' => "DB::table('lead_credit_simulations')",
         'leads' => "DB::table('leads')",
@@ -156,6 +160,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'anonymiseProcessNotes',
         'anonymiseStatusHistories',
         'deleteSimulationMaps',
+        'deletePortalRobotRuns',
         'anonymiseSupportTickets',
         'deleteStaffNotifications',
         'anonymiseWhatsAppMessages',
@@ -365,10 +370,23 @@ class RgpdRetentionInventoryTest extends TestCase
         'documents.assigned_role' => 'mantida: a quem cabia entregar',
         'documents.cc_side' => 'mantida: frente/verso do CC pedido',
         'documents.document_side' => 'mantida: frente/verso',
+        'documents.origin' => 'mantida: código técnico da origem do ficheiro (portal = obtido pelo robô dos portais, LF-1560), sem dado do titular',
+        'portal_robot_runs.source' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_runs.status' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_runs.refusal' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_runs.documents' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_sessions.uuid' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_sessions.portal' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_sessions.documents' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_sessions.status' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_sessions.reason' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_sessions.tab_key_hash' => 'linha apagada (deletePortalRobotRuns)',
+        'portal_robot_sessions.consent_version' => 'linha apagada (deletePortalRobotRuns)',
         'fine_extractions.original_filename' => 'expurgada (purgeFines)',
         'fine_extractions.stored_path' => 'expurgada (purgeFines)',
         'fine_extractions.bank_name' => 'mantida: de que banco era a FINE',
         'fine_extractions.status' => 'mantida: se a análise correu',
+        'fine_extractions.ai_provider' => 'mantida: que fornecedor de IA leu a FINE (LF-100612), sem dado do titular',
         'funding_proposals.financing_type' => 'mantida: que tipo de crédito — facto do processo',
         'funding_simulation_maps.scenario_name' => 'linha apagada (deleteSimulationMaps)',
         'funding_simulation_maps.scenario_type' => 'linha apagada (deleteSimulationMaps)',
@@ -472,6 +490,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'support_tickets.author_role'                => 'mantida: o cargo de quem abriu o ticket',
         'support_tickets.projectstasks_task_id'      => 'mantida: id do card no quadro (o card só leva referência, categoria, estado, cargo do autor e link — nenhum texto do autor)',
         'support_tickets.projectstasks_synced_status' => 'mantida: último estado confirmado pelo quadro',
+        'support_tickets.projectstasks_card_mode'    => 'mantida: código fechado (immediate/on_escalation) de quando o card é criado, nenhum texto do autor',
+        'support_tickets.closure_reason'             => 'mantida: código fechado do encerramento automático (p. ex. no_reply), nenhum texto do autor',
+        'support_tickets.escalation_reason'          => 'mantida: código fechado do motivo de escalamento (TicketEscalation::REASONS), nenhum texto do autor',
         'support_ticket_comments.body'               => 'expurgada (anonymiseSupportTickets)',
         'support_ticket_comments.mida_provenance'    => 'expurgada (anonymiseSupportTickets): proveniência da resposta MIDA',
         'support_ticket_comments.mida_key'           => 'mantida: hash técnico de idempotência, sem texto do ticket',
@@ -523,6 +544,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'process_email_attachments.status' => 'mantida: fica «purged»',
         'process_email_attachments.refusal_reason' => 'mantida: código fixo do motivo da recusa',
         'process_email_summaries.summary' => 'linha apagada (purgeProcessEmails)',
+        'process_email_summaries.status' => 'linha apagada (purgeProcessEmails); estado fixo do resumo por lotes (LF-1550)',
+        'process_email_summaries.generation' => 'linha apagada (purgeProcessEmails); uuid técnico da geração (LF-1550)',
+        'process_email_summaries.coverage' => 'linha apagada (purgeProcessEmails); contagens e ids dos emails não lidos, sem texto (LF-1550)',
         'email_ai_summaries.criteria' => 'linha apagada (EmailAiSummary::purgeProposal)',
         'email_ai_summaries.coverage' => 'linha apagada (EmailAiSummary::purgeProposal)',
         'email_ai_summaries.summary' => 'linha apagada (EmailAiSummary::purgeProposal)',
@@ -591,7 +615,7 @@ class RgpdRetentionInventoryTest extends TestCase
      * 09/10): é o registo de negócio da reunião e fica enquanto a reunião
      * existir (só sai à mão, com a reunião).
      */
-    private const MIDA_REUNIOES = 'reuniões da Mida (LF-100512): retenção própria pelo mida-meetings:purge diário — gravação 30 d, transcrição/eventos/participantes/link 90 d; a ata é o registo de negócio da reunião e fica enquanto a reunião existir (apagada só à mão)';
+    private const MIDA_REUNIOES = 'reuniões da Mida (LF-100512): retenção própria pelo mida-meetings:purge diário — gravação 30 d, transcrição/eventos/participantes/link e a conversa da Mida na reunião (LF-100582) 90 d; a ata é o registo de negócio da reunião e fica enquanto a reunião existir (apagada só à mão)';
 
     private const MAIL_GUARD = 'travão de logins de email (LF-100521): dados pessoais pseudonimizados das contas de email da equipa (sha256 sem sal do endereço na chave; valores: horas, ids aleatórios, pool), nunca de um titular; expurgo por expiração (contagens 1 h, versões 400 dias) e pelo mail-guard:prune diário';
 
@@ -624,6 +648,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'mida_visual_releases' => self::MIDA_VISUAL,
         'mida_visual_activation_events' => self::MIDA_VISUAL,
         'academy_module_evaluations' => self::ACADEMIA,
+        // LF-100445 — guiões dos vídeos de formação pedidos à Mida (conteúdo
+        // da formação; quem pediu é um id de colaborador, não um titular).
+        'academy_video_generations' => self::ACADEMIA,
         'academy_modules' => self::ACADEMIA,
         'academy_quiz_attempt_answers' => self::ACADEMIA,
         'academy_quiz_draft_question_options' => self::ACADEMIA,
@@ -705,6 +732,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'commission_types' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'family_relationships' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'feature_visits' => 'telemetria de utilização por colaborador',
+        // LF-1553 — a chave da visita guiada (da config) e visto/saltado; sem titular.
+        'guided_tour_progress' => 'progresso do colaborador nas visitas guiadas (chave da config e estado)',
         'full_life_proposals' => self::SEGUROS,
         'genders' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
         'home_life_insurance_types' => 'tabela de referência: nomes de estados/tipos/planos, sem pessoas',
@@ -1139,6 +1168,10 @@ class RgpdRetentionInventoryTest extends TestCase
         "\$artifacts->deleteCopies(\$m, 'transcript')" => 'app/Console/Commands/PurgeMidaMeetings.php',
         '$endedBefore($finished(),$transcriptCutoff)' => 'app/Console/Commands/PurgeMidaMeetings.php',
         "\$counts['events']+=\$events->delete();" => 'app/Console/Commands/PurgeMidaMeetings.php',
+        // LF-100582 B1: a conversa da Mida na reunião sai com a transcrição e com a reunião.
+        '$m->eraseAssistantConversation();' => 'app/Console/Commands/PurgeMidaMeetings.php',
+        '$meeting->eraseAssistantConversation();' => 'app/Models/MidaMeeting.php',
+        '->deleteConversation($conversation,purgeOwnerQuarantine:false);' => 'app/Models/MidaMeeting.php',
     ];
 
     /**

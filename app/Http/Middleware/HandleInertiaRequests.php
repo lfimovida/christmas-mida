@@ -163,12 +163,18 @@ class HandleInertiaRequests extends Middleware
             // uma identidade inferida das capacidades não distingue duas pessoas
             // com o mesmo papel.
             'authUserId' => $user?->id,
+            // LF-1553 — as visitas guiadas desta pessoa e o que ela já viu
+            // (null com GUIDED_TOURS_ENABLED desligado, para o formando e
+            // para quem não tem sessão). Ver App\Support\GuidedTours.
+            'guidedTours' => fn () => \App\Support\GuidedTours::forUser($user),
             // Mida AI agent — see $midaEnabled above.
             'midaEnabled' => $midaEnabled,
             // This user's role gets the 3D avatar (otherwise the widget shows the static portrait
             // and never fetches the three.js chunk).
             'midaAvatar' => $midaAvatar,
             'midaVisualAssetsEnabled' => (bool) config('services.mida.visual_assets_enabled'),
+            // LF-1559 — o widget só manda o contexto da página com a flag ligada.
+            'midaPlatformActions' => $midaEnabled && (bool) config('services.mida.platform_actions_enabled'),
             'suppressMidaMount' => $request->routeIs('admin.mida-assets.preview'),
             'midaVisualAssets' => fn () => $midaAvatar && ! $request->routeIs('admin.mida-assets.preview')
                 ? MidaVisualAssets::activeUrls() : null,

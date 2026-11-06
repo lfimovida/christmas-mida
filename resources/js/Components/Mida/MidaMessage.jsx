@@ -1,6 +1,12 @@
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { router } from "@inertiajs/react";
 import { opensInNewTab } from "@/lib/midaLinks";
+import { tourLink } from "@/lib/guidedTour";
+import { getLivePageProps } from "@/lib/livePageProps";
+
+/** LF-1553 — o evento com que um link de visita guiada fecha a Mida (MidaWidget). */
+export const MIDA_CLOSE_EVENT = "mida:close";
 
 /**
  * A single Mida chat bubble. User turns render as plain text; assistant turns
@@ -13,6 +19,26 @@ const markdownComponents = {
         // (e.g. /processos/detalhe/123); sending those to a new tab would drop the user
         // out of Inertia into a full page load.
         const external = opensInNewTab(props.href);
+        // LF-1553 — «Quer que lhe mostre?»: o link da visita guiada fecha a Mida
+        // (a visita não abre por cima de um diálogo) e vai à página da visita
+        // pelo Inertia, sem recarregar; o `?visita=` abre-a lá.
+        // Só os URLs das visitas desta pessoa (prop `guidedTours`), nada mais.
+        const tour = !external && typeof window !== "undefined"
+            ? tourLink(props.href, window.location.origin, getLivePageProps()?.guidedTours?.tours)
+            : null;
+        if (tour) {
+            return (
+                <a
+                    {...props}
+                    onClick={(e) => {
+                        e.preventDefault();
+                        window.dispatchEvent(new CustomEvent(MIDA_CLOSE_EVENT));
+                        router.visit(tour.path);
+                    }}
+                    className="text-accent-ink underline underline-offset-2 font-semibold"
+                />
+            );
+        }
 
         return (
             <a
