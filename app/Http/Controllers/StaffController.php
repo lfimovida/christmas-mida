@@ -398,6 +398,8 @@ class StaffController extends Controller
      * a alteração em massa, o desarquivar e o Histórico de Cargos. Vale para
      * quem ainda não tem um destes cargos (Formando, Inativo, ...), para o
      * desvio por Inativo não o contornar. Sem contrato fica o caminho de sempre.
+     * Só enquanto a formação não está concluída: um formando já convertido à
+     * mão (status completed) com um contrato antigo por validar não fica preso.
      */
     private function assertNoPendingConsultantContract(User $user, ?string $oldRoleName, string $newRoleName): void
     {
@@ -406,7 +408,7 @@ class StaffController extends Controller
             return;
         }
 
-        $traineeIds = AcademyTrainee::where('user_id', $user->id)->pluck('id');
+        $traineeIds = AcademyTrainee::where('user_id', $user->id)->where('status', '!=', 'completed')->pluck('id');
         $pending = $traineeIds->isNotEmpty() && \App\Models\AcademyConsultantContract::whereIn('trainee_id', $traineeIds)
             ->whereNull('contract_purged_at')
             ->where('status', '!=', \App\Models\AcademyConsultantContract::STATUS_VALIDATED)
@@ -1712,6 +1714,10 @@ class StaffController extends Controller
 
         // Antes de gravar a ficha: uma recusa aqui não pode deixar metade feita.
         $this->assertNoActivePoliciesForDesigner($user, Role::where('id', $request->role)->value('name'));
+        // LF-100652 — idem: a recusa do contrato antes de gravar a ficha.
+        if ($request->filled('role')) {
+            $this->assertNoPendingConsultantContract($user, $user->getRoleNames()->first(), (string) Role::where('id', $request->role)->value('name'));
+        }
 
         Log::info('Validation passed successfully!');
 
@@ -2011,6 +2017,9 @@ class StaffController extends Controller
                 if ($refusal === null) {
                     try {
                         $this->assertNoActivePoliciesForDesigner($user, $newRole->name);
+                        // LF-100652 — antes de escrever: o role_history é MyISAM
+                        // e uma recusa a meio do lote deixaria as linhas gravadas.
+                        $this->assertNoPendingConsultantContract($user, $oldRoleName, $newRole->name);
                     } catch (ValidationException $e) {
                         $refusal = collect($e->errors())->flatten()->first();
                     }

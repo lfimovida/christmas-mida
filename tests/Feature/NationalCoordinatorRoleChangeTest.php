@@ -164,6 +164,16 @@ class NationalCoordinatorRoleChangeTest extends TestCase
         ]);
         $admin = $this->person('AdministrativeCoordinator');
 
+        // role_history é MyISAM em dev/prod: a transação não desfaz. A recusa
+        // tem de vir ANTES de qualquer escrita, o que se vê nas queries (aqui,
+        // em InnoDB, o rollback esconderia uma escrita feita e depois recusada).
+        $writes = [];
+        \Illuminate\Support\Facades\DB::listen(function ($q) use (&$writes) {
+            if (preg_match('/^\s*(insert\s+into|update|delete\s+from)\s+`?role_history`?/i', $q->sql)) {
+                $writes[] = $q->sql;
+            }
+        });
+
         $this->actingAs($admin)->from(route('staff.edit', $user->id))
             ->post(route('staff.role-history.store', $user->id), [
                 'role_name' => 'Consultant', 'start_date' => now()->toDateString(),
@@ -172,6 +182,7 @@ class NationalCoordinatorRoleChangeTest extends TestCase
             ->put(route('staff.role-history.update', [$user->id, $open->id]), [
                 'role_name' => 'Consultant', 'start_date' => now()->subMonth()->toDateString(),
             ])->assertSessionHasErrors('role_change');
+        $this->assertSame([], $writes, 'Uma recusa não escreve no role_history');
 
         $this->assertSame('Trainee', $this->roleOf($user));
         $this->assertSame(1, RoleHistory::where('user_id', $user->id)->count());
@@ -185,6 +196,52 @@ class NationalCoordinatorRoleChangeTest extends TestCase
                 'start_date' => now()->subYears(2)->toDateString(), 'end_date' => now()->subYear()->toDateString(),
             ])->assertSessionHasNoErrors();
         $this->assertSame('Trainee', $this->roleOf($user));
+    }
+
+    // LF-100652 (revisão 3) — o desvio por Inativo: um ex-formando arquivado
+    // com o contrato por validar não passa a Consultor pelo histórico nem pela ficha.
+    public function test_inactive_ex_trainee_with_a_pending_contract_cannot_become_consultant(): void
+    {
+        Role::findOrCreate('Trainee', 'web');
+        Role::findOrCreate('Inactive', 'web');
+        $user = $this->person('Inactive', $this->de);
+        $trainee = \App\Models\AcademyTrainee::ensureRecordFor($user);
+        $trainee->update(['status' => 'in_training']);
+        \App\Models\AcademyConsultantContract::create([
+            'trainee_id' => $trainee->id, 'status' => 'generated',
+            'contract_path' => 'academy/contracts/x/minuta.pdf', 'generated_at' => now(),
+        ]);
+        $admin = $this->person('AdministrativeCoordinator');
+
+        $this->actingAs($admin)->from(route('staff.edit', $user->id))
+            ->post(route('staff.role-history.store', $user->id), [
+                'role_name' => 'Consultant', 'start_date' => now()->toDateString(),
+            ])->assertSessionHasErrors('role_change');
+
+        $this->assertSame('Inactive', $this->roleOf($user));
+        $this->assertSame(0, RoleHistory::where('user_id', $user->id)->where('role_name', 'Consultant')->count());
+    }
+
+    // LF-100652 (revisão 3) — formando já concluído (convertido à mão antes
+    // deste bloqueio) com um contrato antigo por validar: não fica preso.
+    public function test_completed_trainee_with_an_old_contract_can_become_consultant_again(): void
+    {
+        Role::findOrCreate('Trainee', 'web');
+        Role::findOrCreate('Inactive', 'web');
+        $user = $this->person('Inactive', $this->de);
+        $trainee = \App\Models\AcademyTrainee::ensureRecordFor($user);
+        $trainee->update(['status' => 'completed']);
+        \App\Models\AcademyConsultantContract::create([
+            'trainee_id' => $trainee->id, 'status' => 'rejected',
+            'contract_path' => 'academy/contracts/x/minuta.pdf', 'generated_at' => now(),
+        ]);
+        $admin = $this->person('AdministrativeCoordinator');
+
+        $this->actingAs($admin)->post(route('staff.role-history.store', $user->id), [
+            'role_name' => 'Consultant', 'start_date' => now()->toDateString(),
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame('Consultant', $this->roleOf($user));
     }
 
     public function test_role_history_still_promotes_a_trainee_without_a_contract(): void
