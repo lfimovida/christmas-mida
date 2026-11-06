@@ -489,6 +489,50 @@ class AcademyConsultantContractTest extends TestCase
         $this->assertTrue($trainee->user->fresh()->hasRole('Trainee'));
     }
 
+    // LF-100652 (revisão do Vitor, 06/11) — duas entregas no mesmo segundo, com
+    // ficheiros diferentes nos mesmos formatos: o token da primeira não valida
+    // a segunda. E um token de outro contrato também não.
+    public function test_same_second_redelivery_with_other_files_gets_a_new_token(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $trainee = $this->makeTrainee();
+        $this->makeContract($trainee);
+
+        $this->actingAs($trainee->user)->post(route('academy.trainee.contract.submit'), [
+            'signed_contract' => $this->pdf(),
+            'id_document' => UploadedFile::fake()->image('bi.png', 10, 10),
+        ])->assertSessionDoesntHaveErrors();
+        $first = AcademyConsultantContract::where('trainee_id', $trainee->id)->first();
+        $firstToken = $first->reviewToken();
+
+        $this->actingAs($trainee->user)->post(route('academy.trainee.contract.submit'), [
+            'signed_contract' => UploadedFile::fake()->createWithContent('outro.pdf', "%PDF-1.4\n% outra entrega\n%%EOF\n"),
+            'id_document' => UploadedFile::fake()->image('bi.png', 20, 20),
+        ])->assertSessionDoesntHaveErrors();
+        $second = $first->fresh();
+
+        $this->assertNotSame($firstToken, $second->reviewToken());
+
+        // Token de outro formando, mesmo com o mesmo conteúdo, também não serve.
+        $other = $this->makeTrainee();
+        $foreign = $this->makeContract($other, 'submitted');
+
+        foreach ([$firstToken, $foreign->reviewToken()] as $stale) {
+            $this->actingAs($this->director)
+                ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => $stale, 'target_role' => 'Consultant', 'agent_code' => '4242'])
+                ->assertSessionHasErrors(['error' => 'Os ficheiros do contrato mudaram depois da revisão; reveja de novo.']);
+        }
+
+        $this->assertSame('submitted', $second->fresh()->status);
+        $this->assertTrue($trainee->user->fresh()->hasRole('Trainee'));
+
+        // O token desta entrega continua a validar.
+        $this->actingAs($this->director)
+            ->post(route('academy.trainees.contract.validate', $trainee->id), ['review_token' => $second->reviewToken(), 'target_role' => 'Consultant', 'agent_code' => '4242'])
+            ->assertSessionDoesntHaveErrors();
+        $this->assertTrue($trainee->user->fresh()->hasRole('Consultant'));
+    }
+
     // LF-100652 — a revisão dentro do bloqueio: os ficheiros mudam entre a
     // verificação do token e o lock (apagar o recheck no serviço faz isto falhar).
     public function test_validation_rechecks_files_inside_the_lock(): void

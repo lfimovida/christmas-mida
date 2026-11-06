@@ -392,6 +392,34 @@ class StaffController extends Controller
     }
 
     /**
+     * LF-100652 — dar o cargo de Consultor / DE / DDJ a um Formando converte-o
+     * sem a conferência dos ficheiros do contrato. Com um contrato em curso
+     * (não validado) recusa-se em TODOS os caminhos que dão o cargo: a ficha,
+     * a alteração em massa, o desarquivar e o Histórico de Cargos. Vale para
+     * quem ainda não tem um destes cargos (Formando, Inativo, ...), para o
+     * desvio por Inativo não o contornar. Sem contrato fica o caminho de sempre.
+     */
+    private function assertNoPendingConsultantContract(User $user, ?string $oldRoleName, string $newRoleName): void
+    {
+        if (!in_array($newRoleName, AcademyTrainee::POST_TRAINEE_ROLES, true)
+            || in_array($oldRoleName, AcademyTrainee::POST_TRAINEE_ROLES, true)) {
+            return;
+        }
+
+        $traineeIds = AcademyTrainee::where('user_id', $user->id)->pluck('id');
+        $pending = $traineeIds->isNotEmpty() && \App\Models\AcademyConsultantContract::whereIn('trainee_id', $traineeIds)
+            ->whereNull('contract_purged_at')
+            ->where('status', '!=', \App\Models\AcademyConsultantContract::STATUS_VALIDATED)
+            ->exists();
+
+        if ($pending) {
+            throw ValidationException::withMessages([
+                'role_change' => 'Este formando tem um contrato de consultor em curso: conclua-o pela validação do contrato.',
+            ]);
+        }
+    }
+
+    /**
      * LF-100429 — ninguém passa a 3D Designer com apólices ativas em seu nome.
      *
      * A carteira (policies.user_id) é o que decide quem recebe os emails de
@@ -407,30 +435,6 @@ class StaffController extends Controller
      * Só pesa numa MUDANÇA para o papel: quem já é Designer 3D grava a ficha
      * sem esta verificação.
      */
-    /**
-     * LF-100652 — trocar o cargo de Formando converte-o (markCompletedDueToRoleChange)
-     * e apaga o BI/CC: com um contrato em curso isso saltava a conferência dos
-     * ficheiros. Sem contrato fica o caminho de sempre.
-     */
-    private function assertNoPendingConsultantContract(User $user, ?string $oldRoleName, string $newRoleName): void
-    {
-        if ($oldRoleName !== 'Trainee' || !in_array($newRoleName, AcademyTrainee::POST_TRAINEE_ROLES, true)) {
-            return;
-        }
-
-        $trainee = AcademyTrainee::where('user_id', $user->id)->first();
-        $pending = $trainee && \App\Models\AcademyConsultantContract::where('trainee_id', $trainee->id)
-            ->whereNull('contract_purged_at')
-            ->where('status', '!=', \App\Models\AcademyConsultantContract::STATUS_VALIDATED)
-            ->exists();
-
-        if ($pending) {
-            throw ValidationException::withMessages([
-                'role_change' => 'Este formando tem um contrato de consultor em curso: conclua-o pela validação do contrato.',
-            ]);
-        }
-    }
-
     private function assertNoActivePoliciesForDesigner(User $user, ?string $newRoleName, string $field = 'role_change'): void
     {
         if ($newRoleName !== VisualDesignerAccess::ROLE || $user->getRoleNames()->first() === VisualDesignerAccess::ROLE) {
@@ -2162,6 +2166,8 @@ class StaffController extends Controller
         // ROLLBACK, por isso a transação abaixo é só uma segunda rede (InnoDB).
         if (!$request->end_date) {
             $this->assertNoActivePoliciesForDesigner($user, $request->role_name);
+            // LF-100652 — uma linha aberta dá o cargo: o mesmo bloqueio da ficha.
+            $this->assertNoPendingConsultantContract($user, $user->getRoleNames()->first(), $request->role_name);
         }
 
         DB::transaction(function () use ($request, $user) {
@@ -2210,6 +2216,7 @@ class StaffController extends Controller
         // necessário, o que é o lado seguro.
         if (!$request->end_date) {
             $this->assertNoActivePoliciesForDesigner($user, $request->role_name);
+            $this->assertNoPendingConsultantContract($user, $user->getRoleNames()->first(), $request->role_name);
         }
 
         DB::transaction(function () use ($request, $user, $roleHistory) {
@@ -2328,6 +2335,9 @@ class StaffController extends Controller
                 if ($toDesigner) {
                     $this->assertNoActivePoliciesForDesigner($user, $currentRoleHistory->role_name);
                 }
+                // LF-100652 — segunda rede (o apagar também chega aqui): com um
+                // contrato em curso, o histórico não dá o cargo de Consultor.
+                $this->assertNoPendingConsultantContract($user, $currentRole, $currentRoleHistory->role_name);
 
                 $user->syncRoles([$currentRoleHistory->role_name]);
 

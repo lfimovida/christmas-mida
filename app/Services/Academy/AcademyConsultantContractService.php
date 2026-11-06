@@ -14,6 +14,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -626,7 +627,10 @@ class AcademyConsultantContractService
         }
 
         $contract->loadMissing('trainee.user');
-        $stamp = now()->format('Ymd-His');
+        // LF-100652 — o carimbo ao segundo não basta: duas entregas no mesmo
+        // segundo davam os mesmos caminhos (e o mesmo token de revisão). O
+        // sufixo aleatório torna cada entrega única.
+        $stamp = now()->format('Ymd-His') . '-' . Str::lower(Str::random(8));
         $dir = 'academy/contracts/' . $contract->trainee_id;
 
         $signedPath = sprintf('%s/contrato-assinado-%s.%s', $dir, $stamp, self::MIME_EXTENSIONS[$signedMime]);
@@ -648,9 +652,9 @@ class AcademyConsultantContractService
         $this->putPrivate($idPath, file_get_contents($idDocument->getRealPath()));
 
         // Uma nova entrega substitui a anterior — a cópia antiga do BI não fica a
-        // viver no disco. Os nomes levam carimbo ao segundo: duas entregas no
-        // mesmo segundo (duplo clique) produzem o MESMO caminho, e apagar o
-        // "anterior" apagaria o ficheiro acabado de gravar — daí a exclusão.
+        // viver no disco. A exclusão protege o ficheiro acabado de gravar caso
+        // os caminhos coincidam (antes do sufixo do LF-100652 coincidiam no
+        // mesmo segundo).
         $this->deletePrivate($contract->signed_contract_path, except: [$signedPath, $idPath]);
         $this->deletePrivate($contract->id_document_path, except: [$signedPath, $idPath]);
 

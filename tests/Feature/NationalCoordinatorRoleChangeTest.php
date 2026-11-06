@@ -144,6 +144,63 @@ class NationalCoordinatorRoleChangeTest extends TestCase
         $this->assertNotSame('completed', $trainee->fresh()->status);
     }
 
+    // LF-100652 (revisão do Vitor, 06/11) — o Histórico de Cargos também dá o
+    // cargo: uma linha aberta de Consultor com o contrato só gerado não passa,
+    // nem ao acrescentar nem ao editar a linha atual.
+    public function test_role_history_cannot_promote_a_trainee_with_a_pending_contract(): void
+    {
+        Role::findOrCreate('Trainee', 'web');
+        $user = $this->person('Trainee', $this->de);
+        $trainee = \App\Models\AcademyTrainee::ensureRecordFor($user);
+        \App\Models\AcademyConsultantContract::create([
+            'trainee_id' => $trainee->id,
+            'status' => 'generated',
+            'contract_path' => 'academy/contracts/x/minuta.pdf',
+            'generated_at' => now(),
+        ]);
+        $open = RoleHistory::create([
+            'user_id' => $user->id, 'role_name' => 'Trainee',
+            'start_date' => now()->subMonth()->toDateString(), 'end_date' => null,
+        ]);
+        $admin = $this->person('AdministrativeCoordinator');
+
+        $this->actingAs($admin)->from(route('staff.edit', $user->id))
+            ->post(route('staff.role-history.store', $user->id), [
+                'role_name' => 'Consultant', 'start_date' => now()->toDateString(),
+            ])->assertSessionHasErrors('role_change');
+        $this->actingAs($admin)->from(route('staff.edit', $user->id))
+            ->put(route('staff.role-history.update', [$user->id, $open->id]), [
+                'role_name' => 'Consultant', 'start_date' => now()->subMonth()->toDateString(),
+            ])->assertSessionHasErrors('role_change');
+
+        $this->assertSame('Trainee', $this->roleOf($user));
+        $this->assertSame(1, RoleHistory::where('user_id', $user->id)->count());
+        $this->assertSame('Trainee', $open->fresh()->role_name);
+        $this->assertNull($open->fresh()->end_date);
+
+        // Uma linha FECHADA de Consultor é arquivo, não dá o cargo: continua a passar.
+        $this->actingAs($admin)->from(route('staff.edit', $user->id))
+            ->post(route('staff.role-history.store', $user->id), [
+                'role_name' => 'Consultant',
+                'start_date' => now()->subYears(2)->toDateString(), 'end_date' => now()->subYear()->toDateString(),
+            ])->assertSessionHasNoErrors();
+        $this->assertSame('Trainee', $this->roleOf($user));
+    }
+
+    public function test_role_history_still_promotes_a_trainee_without_a_contract(): void
+    {
+        Role::findOrCreate('Trainee', 'web');
+        $user = $this->person('Trainee', $this->de);
+        \App\Models\AcademyTrainee::ensureRecordFor($user);
+        $admin = $this->person('AdministrativeCoordinator');
+
+        $this->actingAs($admin)->post(route('staff.role-history.store', $user->id), [
+            'role_name' => 'Consultant', 'start_date' => now()->toDateString(),
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame('Consultant', $this->roleOf($user));
+    }
+
     public function test_role_change_of_a_trainee_without_a_contract_still_converts(): void
     {
         Role::findOrCreate('Trainee', 'web');
