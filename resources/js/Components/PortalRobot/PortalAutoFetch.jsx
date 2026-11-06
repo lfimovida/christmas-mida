@@ -253,7 +253,7 @@ function StreamView({ stream, onPhase, onNotice, onReconnect, senderRef }) {
     );
 }
 
-function SessionModal({ token, session, tab, stream: initialStream, onClose, visiting }) {
+function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
     const [phase, setPhase] = useState("login");
     const [notice, setNotice] = useState(null);
     const [stream, setStream] = useState(initialStream);
@@ -331,11 +331,7 @@ function SessionModal({ token, session, tab, stream: initialStream, onClose, vis
         wsSender.current?.({ t: "done" });
     };
 
-    const close = () => {
-        onClose();
-        // LF-1629: a visit in flight (an upload) brings the fresh page itself; a reload here would cut it
-        if (!visiting.current) router.reload({ preserveScroll: true });
-    };
+    const close = onClose;
     // LF-1629: after the login the robot works without this page; only the login itself is live
     const inBackground = phase === "collecting" && !ended;
     const closeable = phase !== "login";
@@ -448,6 +444,20 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
     const resultKey = (s) => `${s.holder_id}:${s.portal}:${s.status}:${(s.documents || []).map((d) => `${d.doc}=${d.state}`).join(",")}`;
     const sessions = allSessions.filter((s) => s.active || !closed.includes(resultKey(s)));
 
+    const closeModal = () => {
+        setOpen(null);
+        if (!visiting.current) {
+            router.reload({ preserveScroll: true });
+            return;
+        }
+        // LF-1629: a reload would cut the visit in flight (an upload), which brings the fresh
+        // page itself; until then a JSON read shows the running session and starts the re-reads
+        window.axios
+            .get(route("public.docs.portal.index", { token }))
+            .then(({ data }) => setLive(data.sessions || []))
+            .catch(() => {});
+    };
+
     const start = async (offer, docs) => {
         const key = `${offer.holder_id}:${offer.portal}`;
         setStarting(key);
@@ -525,7 +535,7 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
                 </div>
             )}
 
-            {open && <SessionModal token={token} session={open.session} tab={open.tab} stream={open.stream} onClose={() => setOpen(null)} visiting={visiting} />}
+            {open && <SessionModal token={token} session={open.session} tab={open.tab} stream={open.stream} onClose={closeModal} />}
         </section>
     );
 }
