@@ -11,6 +11,11 @@
 //                        manifest + PDFs go to Laravel; the browser is destroyed
 //   any → failed         a timeout, the client leaving, a crash, a cancel
 //
+// LF-1628: whatever the end, once the browser is destroyed the platform gets
+// a `closed` callback — did the robot enter, was the portal session ended
+// (logout ok / failed / none) — so the client is told the access is closed
+// and the process history records the exit.
+//
 // What this file never does: read, log or keep the content of an input
 // message (see input.mjs); write a screencast frame anywhere but the client's
 // socket; type or click anything itself on a login page; log in again.
@@ -18,7 +23,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { isAtLoginUrl, isSsLoginUrl } from '../hosts.mjs';
-import { runRobot } from '../robot.mjs';
+import { logoutUrl, runRobot } from '../robot.mjs';
 import { safeErrorNote } from '../safe.mjs';
 import { VIEWPORT, parseMessage, toCdp } from './input.mjs';
 
@@ -98,6 +103,8 @@ export class StreamSession {
         this.offLoginSince = null;
         this.ended = null;
         this.tab = null; // MED-1: the tab that attached first; only it may come back
+        this.entered = false; // LF-1628: the robot started working inside the portal
+        this.logout = {}; // LF-1628: portal → 'ok' | 'failed', filled by the robot or by end()
     }
 
     later(ms, fn) {
@@ -271,6 +278,7 @@ export class StreamSession {
     async beginCollect(how) {
         if (this.state !== 'login') return;
         this.state = 'collecting';
+        this.entered = true;
         // input closed and screen dark BEFORE the robot moves
         for (const t of [this.idleTimer, this.loginTimer, this.reconnectTimer]) this.clear(t);
         clearInterval(this.watchTimer);
@@ -296,6 +304,7 @@ export class StreamSession {
                 log: this.log,
                 expectNifHmac: this.expectNifHmac,
                 identityKey: this.identityKey,
+                logoutReport: this.logout,
             });
             await browser.close().catch(() => {});
             if (this.state !== 'collecting') return; // timed out meanwhile
@@ -324,6 +333,33 @@ export class StreamSession {
         return this.end('failed', reason);
     }
 
+    /**
+     * LF-1628: before the browser goes, end the portal session when the robot
+     * entered but did not log out (a collect timeout, a crash) or when the
+     * client got in and the session ended before the robot started (a login
+     * timeout right after the login). At most 10 s; the outcome goes to the
+     * platform in the `closed` callback.
+     */
+    async ensureLoggedOut() {
+        if (this.portal in this.logout || !this.page || !this.context) return;
+        let url = '';
+        try {
+            url = this.page.isClosed() ? '' : this.page.url();
+        } catch {
+            /* closed */
+        }
+        if (!this.entered && !looksAuthenticated(url, this.portal, this.hosts)) return;
+        try {
+            if (this.page.isClosed()) this.page = await this.context.newPage();
+            await this.page.goto(logoutUrl(this.portal, this.hosts), { waitUntil: 'load', timeout: 10_000 });
+            this.logout[this.portal] = 'ok';
+            this.log('logout', { sid: this.sid, step: this.portal, reason: 'on_end' });
+        } catch (e) {
+            this.logout[this.portal] = 'failed';
+            this.log('logout_failed', { sid: this.sid, step: this.portal, reason: safeErrorNote(e) });
+        }
+    }
+
     /** Destroys everything; idempotent. */
     end(state, reason) {
         if (this.ended) return this.ended;
@@ -340,11 +376,19 @@ export class StreamSession {
                 }
             }
             this.ws = null;
+            await this.ensureLoggedOut().catch(() => {});
             await this.browser?.close().catch(() => {});
             await this.browserHandle?.kill().catch(() => {});
             if (this.outDir) await fs.rm(this.outDir, { recursive: true, force: true }).catch(() => {});
             this.log('session_destroyed', { sid: this.sid, phase: was, reason: reason || state, count: this.inputCount });
+            // the slot is free before the (retried) callback: a slow platform never keeps the service busy
             this.onEnd(this);
+            await this.notify('closed', {
+                state,
+                reason: reason || null,
+                entered: this.entered,
+                logout: this.logout[this.portal] || 'none',
+            }).catch(() => {});
         })();
         return this.ended;
     }
