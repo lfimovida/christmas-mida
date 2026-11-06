@@ -132,8 +132,9 @@ class LeadPerson extends Model
         }
 
         // LF-100637 — $enrich=false: um formulário público anónimo encontra a
-        // pessoa, mas um contacto por provar não lhe acrescenta nada.
-        if ($enrich) {
+        // pessoa, mas um contacto por provar não lhe acrescenta nada. Quem traz
+        // os dois contactos que ela já tem pode dar-lhe o nome que lhe falta.
+        if ($enrich || ($email !== null && $phoneKey !== null && $person->email === $email && $person->phone_normalized === $phoneKey)) {
             $person->addContacts($email, $phone, $name);
         }
 

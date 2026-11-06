@@ -464,7 +464,7 @@ class CreditSimulatorLeadCentreTest extends TestCase
         LeadCreditSimulation::query()->update(['last_submitted_at' => now()->subMonths(2)]);
         $this->flushSession();
         $this->simulate(['loan_amount' => 150000, 'term_years' => 20]);
-        $this->requestContact(['client_phone' => '+351 912 345 678', 'request_email' => false, 'request_call' => true])
+        $this->requestContact(['client_email' => '', 'client_phone' => '+351 912 345 678', 'request_email' => false, 'request_call' => true])
             ->assertSessionHasNoErrors();
 
         // Duas leads, UMA pessoa.

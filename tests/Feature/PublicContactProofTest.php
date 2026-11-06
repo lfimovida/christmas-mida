@@ -453,7 +453,7 @@ class PublicContactProofTest extends TestCase
 
     public function test_staff_open_a_public_simulation_on_the_staff_page_with_its_data(): void
     {
-        $ceo = User::factory()->create();
+        $ceo = User::factory()->create(['can_access_insurance' => true]);
         $ceo->assignRole(Role::findOrCreate('CEO', 'web'));
         $simulation = $this->simulation();
 

@@ -782,7 +782,7 @@ class CreditSimulatorTest extends TestCase
      * telefone + email é UMA pessoa: a lead fica com os dois contactos e os
      * dois pedidos, sem segunda linha.
      */
-    public function test_a_phone_only_lead_is_enriched_when_the_email_arrives_later(): void
+    public function test_a_phone_only_lead_is_not_enriched_by_an_unproven_email(): void
     {
         $this->mockInsurerQuote();
         $this->simulate();
@@ -794,10 +794,12 @@ class CreditSimulatorTest extends TestCase
 
         $this->assertSame(1, Lead::count());
         $lead = Lead::first();
-        $this->assertSame('chrome@invalid.example', $lead->email);
+        // LF-100637 — um telefone só não prova nada: fica na cronologia.
+        $this->assertNull($lead->email);
         $this->assertSame('+351900000000', $lead->phone);
         $this->assertTrue($lead->creditSimulation->request_call);
-        $this->assertTrue($lead->creditSimulation->request_email);
+        $this->assertFalse($lead->creditSimulation->request_email);
+        $this->assertTrue($lead->activities()->where('note', 'like', '%Contactos não confirmados%')->exists());
     }
 
     /** O inverso também: o email que veio primeiro não se perde quando só vem o telefone. */
@@ -847,7 +849,7 @@ class CreditSimulatorTest extends TestCase
     }
 
     /** A segunda submissão da mesma pessoa (agora com email) NÃO manda segundo aviso interno. */
-    public function test_enriching_a_lead_sends_no_second_internal_notice(): void
+    public function test_an_unproven_submission_on_an_open_lead_warns_the_team_with_the_flag(): void
     {
         $this->mockInsurerQuote();
         Notification::fake();
@@ -859,7 +861,9 @@ class CreditSimulatorTest extends TestCase
         $this->requestContact(['client_email' => 'chrome@invalid.example', 'client_phone' => '+351 900 000 000', 'request_call' => false, 'request_email' => true]);
 
         $this->assertSame(1, Lead::count());
-        Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 1);
+        Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 2);
+        Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class,
+            fn ($n) => ($n->toArray($ceo)['data']['contacts_unconfirmed'] ?? null) === true);
     }
 
     /**
