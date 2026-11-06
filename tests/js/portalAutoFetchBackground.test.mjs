@@ -1,7 +1,8 @@
-// LF-1629 — «em segundo plano»: depois do login o cliente pode fechar o
-// modal (ou a página) e o robô continua; a página vai relendo a sessão e,
-// quando ela acaba, recarrega para mostrar os documentos arquivados.
-// Antes do login o modal não fecha (o login é ao vivo, LF-1560).
+// LF-1629 — «in the background»: once logged in the client may close the
+// modal (or the page) and the robot carries on; the page re-reads the session
+// with a plain JSON read (never an Inertia reload, which would cut an upload)
+// and reloads once when it ends. Before the login the modal does not close
+// (the login is live, LF-1560).
 //
 // Real component in Playwright's Chromium (never the shared Chrome).
 //
@@ -103,6 +104,8 @@ async function page() {
 }
 const CONSENT = 'Autorizo a obtenção destes documentos no Portal das Finanças em meu nome.';
 const BACKGROUND = 'Fechar — continua em segundo plano';
+const RUNNING = { holder_id: 1, portal: 'at', portal_label: 'Portal das Finanças', status: 'collecting', active: true, reason_label: null, documents: [{ doc: 'at_irs', label: 'Comprovativo de entrega do IRS', state: 'pending', note: null }] };
+const DONE = { ...RUNNING, status: 'done', active: false, documents: [{ ...RUNNING.documents[0], state: 'filed' }] };
 
 async function openSession(p) {
     await p.getByLabel(CONSENT).check();
@@ -121,37 +124,73 @@ await test('no login o modal não fecha: nem botão de segundo plano, nem Esc', 
     await p.close();
 });
 
-await test('depois de entrar: diz que pode fechar, e fechar não cancela nada', async () => {
+await test('depois de entrar: diz que pode fechar; fechar recarrega a página e não cancela nada', async () => {
     const p = await page();
     await openSession(p);
     await p.evaluate(() => window.__toCollecting());
     await p.getByText('Já podes fechar esta página.').waitFor();
     const text = await p.getByRole('dialog').innerText();
-    assert.ok(text.includes('enviamos-te um email com os documentos obtidos e a confirmação de que o acesso ao portal foi encerrado'), text);
+    assert.ok(text.includes('o resultado aparece aqui e enviamos um email ao titular'), text);
     assert.ok(!text.includes('Não feches esta página'), text);
     await p.getByRole('button', { name: BACKGROUND }).click();
     await p.getByRole('dialog').waitFor({ state: 'detached' });
     const reloads = await p.evaluate(() => window.__RELOADS__);
     const posts = await p.evaluate(() => window.__POSTS__);
     await p.close();
-    assert.ok(reloads.length >= 1, 'the page re-reads its sessions');
+    assert.strictEqual(reloads.length, 1, 'closing re-reads the page once');
     assert.ok(!posts.some((u) => u.includes('portal.cancel')), 'closing never cancels: ' + JSON.stringify(posts));
 });
 
-await test('com o modal fechado, a sessão a decorrer é relida de 5 em 5 s e o fim recarrega a página uma vez', async () => {
+await test('a ligação perde-se no login e não volta: não diz «entraste», diz que terminou e deixa fechar', async () => {
     const p = await page();
-    await p.evaluate(() => window.__setSessions([{ holder_id: 1, portal: 'at', portal_label: 'Portal das Finanças', status: 'collecting', active: true, reason_label: null, documents: [{ doc: 'at_irs', label: 'Comprovativo de entrega do IRS', state: 'pending', note: null }] }]));
-    await p.getByText('Podes fechar esta página: enviamos-te um email quando terminarmos.').waitFor();
-    await p.waitForFunction(() => window.__RELOADS__.length >= 1, null, { timeout: 7000 });
-    const partial = await p.evaluate(() => window.__RELOADS__[0]);
-    assert.deepStrictEqual(partial.only, ['portalRobot']);
-    await p.evaluate(() => { window.__RELOADS__ = []; window.__setSessions([{ holder_id: 1, portal: 'at', portal_label: 'Portal das Finanças', status: 'done', active: false, reason_label: null, documents: [{ doc: 'at_irs', label: 'Comprovativo de entrega do IRS', state: 'filed', note: null }] }]); });
-    await p.waitForFunction(() => window.__RELOADS__.length >= 1);
-    await p.waitForTimeout(5500);
-    const after = await p.evaluate(() => window.__RELOADS__);
+    await openSession(p);
+    await p.evaluate(() => window.__dropSocket());
+    await p.getByText('A sessão terminou. A confirmar o que foi obtido…').waitFor();
+    const text = await p.getByRole('dialog').innerText();
+    assert.ok(!text.includes('Entraste no portal'), text);
+    assert.strictEqual(await p.getByRole('button', { name: BACKGROUND }).count(), 0);
+    await p.getByRole('button', { name: 'Fechar', exact: true }).click();
+    await p.getByRole('dialog').waitFor({ state: 'detached' });
     await p.close();
-    assert.strictEqual(after.length, 1, JSON.stringify(after));
-    assert.strictEqual(after[0].only, undefined, 'a full reload: the documents list too');
+});
+
+await test('com o modal fechado, a sessão a decorrer é relida por JSON (nunca por reload) e o fim recarrega a página uma vez', async () => {
+    const p = await page();
+    await p.evaluate((s) => { window.__INDEX__ = [s]; window.__setSessions([s]); }, RUNNING);
+    await p.getByText('Podes fechar esta página: o resultado aparece aqui').waitFor();
+    await p.waitForFunction(() => window.__GETS__.some((u) => u.includes('portal.index')), null, { timeout: 7000 });
+    assert.deepStrictEqual(await p.evaluate(() => window.__RELOADS__), [], 'no Inertia reload while it runs');
+    await p.evaluate((s) => { window.__INDEX__ = [s]; }, DONE);
+    await p.waitForFunction(() => window.__RELOADS__.length >= 1, null, { timeout: 7000 });
+    const gets = await p.evaluate(() => window.__GETS__.length);
+    await p.waitForTimeout(5500);
+    const after = await p.evaluate(() => ({ reloads: window.__RELOADS__, gets: window.__GETS__.length }));
+    await p.close();
+    assert.strictEqual(after.reloads.length, 1, JSON.stringify(after.reloads));
+    assert.strictEqual(after.reloads[0].only, undefined, 'a full reload: the documents list too');
+    assert.strictEqual(after.gets, gets, 'no more re-reads once it ended');
+});
+
+await test('uma visita Inertia a decorrer (um upload) não é cortada: o fim da sessão não recarrega por cima', async () => {
+    const p = await page();
+    await p.evaluate((s) => { window.__INDEX__ = [s]; window.__setSessions([s]); }, RUNNING);
+    await p.evaluate(() => document.dispatchEvent(new CustomEvent('inertia:start', { detail: { visit: {} } })));
+    await p.evaluate((s) => { window.__INDEX__ = [s]; }, DONE);
+    await p.waitForFunction(() => window.__GETS__.some((u) => u.includes('portal.index')), null, { timeout: 7000 });
+    await p.waitForTimeout(500);
+    const reloads = await p.evaluate(() => window.__RELOADS__);
+    await p.close();
+    assert.deepStrictEqual(reloads, [], 'the upload brings the fresh page itself');
+});
+
+await test('com o separador escondido não relê', async () => {
+    const p = await page();
+    await p.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }));
+    await p.evaluate((s) => { window.__INDEX__ = [s]; window.__setSessions([s]); }, RUNNING);
+    await p.waitForTimeout(5800);
+    const gets = await p.evaluate(() => window.__GETS__.filter((u) => u.includes('portal.index')).length);
+    await p.close();
+    assert.strictEqual(gets, 0);
 });
 
 await browser.close();

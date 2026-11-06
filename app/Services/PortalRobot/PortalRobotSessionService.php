@@ -752,6 +752,25 @@ final class PortalRobotSessionService
     }
 
     /**
+     * The sessions the documents page shows (the latest per holder and portal,
+     * last 24 h), without the uuid. Also what the page re-reads while one is
+     * running (LF-1629, PortalRobotSessionController::index).
+     *
+     * @return list<array<string, mixed>>
+     */
+    public static function pageSessions(Proposal $proposal): array
+    {
+        return PortalRobotSession::where('proposal_id', $proposal->id)
+            ->where('created_at', '>=', now()->subDay())
+            ->orderByDesc('id')
+            ->get()
+            ->unique(fn ($s) => $s->account_holder_id . ':' . $s->portal)
+            ->map(fn ($s) => self::payload($s) + ['holder_id' => $s->account_holder_id])
+            ->values()
+            ->all();
+    }
+
+    /**
      * O estado para a página (nunca nada do portal: só estados e textos
      * nossos). O uuid só vai a quem já tem o segredo do separador ($withId:
      * as respostas de start/show/ticket/cancel), nunca às props da página.

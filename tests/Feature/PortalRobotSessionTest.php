@@ -829,6 +829,28 @@ class PortalRobotSessionTest extends TestCase
         $this->assertSame([], $this->robotHistory($third));
     }
 
+    public function test_lf1629_the_page_re_reads_its_sessions_without_the_uuid(): void
+    {
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'authenticated', [])->assertOk();
+        $other = $this->process();
+
+        $r = $this->getJson(route('public.docs.portal.index', ['token' => $proposal->docs_request_token]))->assertOk();
+        $this->assertSame('collecting', $r->json('sessions.0.status'));
+        $this->assertTrue($r->json('sessions.0.active'));
+        $this->assertSame($this->holder($proposal)->id, $r->json('sessions.0.holder_id'));
+        $this->assertStringNotContainsString($session->uuid, $r->getContent(), 'never the uuid (MED-1)');
+        // the same list the page gets on load
+        $this->get(route('public.docs.show', ['token' => $proposal->docs_request_token]))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('portalRobot.sessions', $r->json('sessions')));
+        // another process's link sees only its own
+        $this->getJson(route('public.docs.portal.index', ['token' => $other->docs_request_token]))->assertOk()->assertJsonPath('sessions', []);
+        // flag off: as if it did not exist
+        config(['portal_robot.enabled' => false]);
+        $this->getJson(route('public.docs.portal.index', ['token' => $proposal->docs_request_token]))->assertNotFound();
+    }
+
     public function test_a_slot_shared_by_two_portal_documents_keeps_offering_the_other_one(): void
     {
         Notification::fake();

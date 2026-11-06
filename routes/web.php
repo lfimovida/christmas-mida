@@ -377,6 +377,8 @@ Route::group(['prefix' => 'publico'], function () {
     // login em si vai da página diretamente para o serviço de sessões.
     Route::middleware('throttle:public-portal-robot')->group(function () {
         Route::post('/docs/{token}/portais/sessoes', [\App\Http\Controllers\PortalRobotSessionController::class, 'start'])->name('public.docs.portal.start');
+        // LF-1629: the page re-reads its sessions while one runs (no uuid, like the page props)
+        Route::get('/docs/{token}/portais/sessoes', [\App\Http\Controllers\PortalRobotSessionController::class, 'index'])->name('public.docs.portal.index');
         Route::get('/docs/{token}/portais/sessoes/{uuid}', [\App\Http\Controllers\PortalRobotSessionController::class, 'show'])->whereUuid('uuid')->name('public.docs.portal.show');
         Route::post('/docs/{token}/portais/sessoes/{uuid}/bilhete', [\App\Http\Controllers\PortalRobotSessionController::class, 'ticket'])->whereUuid('uuid')->name('public.docs.portal.ticket');
         Route::post('/docs/{token}/portais/sessoes/{uuid}/cancelar', [\App\Http\Controllers\PortalRobotSessionController::class, 'cancel'])->whereUuid('uuid')->name('public.docs.portal.cancel');
