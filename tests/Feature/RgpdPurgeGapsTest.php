@@ -345,6 +345,29 @@ class RgpdPurgeGapsTest extends TestCase
      * completo do titular sai nas memórias de quem teve conversas do processo;
      * a de um homónimo noutro utilizador fica.
      */
+    /** LF-100637 — a simulation left off the lead by an unproven contact goes too. */
+    public function test_withdrawal_reaches_the_simulations_left_off_the_originating_lead(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $lead = Lead::create([
+            'source' => 'centro_lf', 'name' => 'Cliente', 'email' => 'cliente-lf100637@invalid.example',
+            'phone' => '911111112', 'interest' => 'financiamento', 'status' => 'ganho', 'proposal_id' => $proposal->id,
+        ]);
+        $insert = fn (array $attributes) => DB::table('simulations')->insertGetId($attributes + [
+            'simulation_type' => 'health', 'is_public' => true, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $byEmail = $insert(['email' => 'cliente-lf100637@invalid.example']);
+        $byPhone = $insert(['phone' => '+351 911 111 112']);
+        $stranger = $insert(['email' => 'outra-lf100637@invalid.example', 'phone' => '933333333']);
+
+        $this->withdraw($consent);
+
+        $this->assertNull(DB::table('simulations')->find($byEmail));
+        $this->assertNull(DB::table('simulations')->find($byPhone));
+        $this->assertNotNull(DB::table('simulations')->find($stranger));
+        $this->assertNull($lead->fresh()->email);
+    }
+
     public function test_withdrawal_deletes_the_mida_memories_about_the_process(): void
     {
         [$proposal, $consent] = $this->makeConsentedProcess();

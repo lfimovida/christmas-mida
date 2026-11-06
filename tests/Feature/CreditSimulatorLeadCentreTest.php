@@ -201,6 +201,13 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $html = view('emails.notifications.new-credit-simulation-lead', ['data' => ['contacts_unconfirmed' => true]])->render();
         $this->assertStringContainsString('contactos não confirmados', $html);
         $this->assertStringNotContainsString('sem os restantes', $html);
+        Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class,
+            fn ($n) => in_array('922222222', array_map(fn ($c) => substr($c, -9), $n->toArray($ceo)['data']['submitted_contacts'] ?? []), true));
+        $html = view('emails.notifications.new-credit-simulation-lead', ['data' => [
+            'contacts_unconfirmed' => true, 'submitted_contacts' => ['ana@example.com', '+351922222222'],
+        ]])->render();
+        $this->assertStringContainsString('Contactos indicados (não confirmados):', $html);
+        $this->assertStringContainsString('+351922222222', $html);
         $this->assertStringNotContainsString('Nova Lead', $html);
     }
 

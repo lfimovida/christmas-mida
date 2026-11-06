@@ -116,9 +116,9 @@ class LeadNotificationDedupeTest extends TestCase
         $second = $this->simulate();
 
         Notification::fake();
-        $this->askForContact($second, 'segundo@invalid.example');
+        $this->askForContact($second, 'primeiro@invalid.example');
 
-        $this->assertSame(1, Lead::count(), 'âncora: o segundo pedido fundiu-se na mesma lead (mesmo telefone)');
+        $this->assertSame(1, Lead::count(), 'âncora: o segundo pedido fundiu-se na mesma lead (os dois contactos coincidem, LF-100637)');
         Notification::assertSentToTimes($marketing, LeadWantsContactNotification::class, 1);
         Notification::assertNotSentTo($marketing, NewLeadCreatedNotification::class);
     }
@@ -136,7 +136,7 @@ class LeadNotificationDedupeTest extends TestCase
         $second = $this->simulate();
 
         Notification::fake();
-        $this->askForContact($second, 'segundo@invalid.example');
+        $this->askForContact($second, 'primeiro@invalid.example');
 
         $this->assertSame(1, Lead::count(), 'âncora: fundiu-se na mesma lead');
         Notification::assertSentToTimes($ceo, NewLeadCreatedNotification::class, 1);

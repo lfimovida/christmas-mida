@@ -9,9 +9,11 @@ use App\Models\Lead;
 use App\Models\Simulation;
 use App\Models\User;
 use App\Notifications\NewFinancingRequestLeadNotification;
+use App\Notifications\LeadWantsContactNotification;
 use App\Notifications\NewLeadCreatedNotification;
 use App\Notifications\PublicSimulationAccessLinkNotification;
 use App\Support\ReleaseClientEarly;
+use Database\Seeders\EmailNotificationTypesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\AnonymousNotifiable;
 use Illuminate\Routing\Middleware\ThrottleRequests;
@@ -456,27 +458,31 @@ class PublicContactProofTest extends TestCase
 
     public function test_an_insurance_simulation_with_an_unproven_contact_stays_off_the_lead(): void
     {
+        // The real default recipients: they overlap between both alert types.
+        $this->seed(EmailNotificationTypesSeeder::class);
         Notification::fake();
-        $ceo = User::factory()->create();
-        $ceo->assignRole(Role::findOrCreate('CEO', 'web'));
-        $type = EmailNotificationType::updateOrCreate(['key' => 'new_lead_created'], [
-            'name' => 'Nova Lead', 'description' => 'Teste', 'category' => 'leads', 'is_active' => true,
-        ]);
-        EmailNotificationSetting::updateOrCreate(['email_notification_type_id' => $type->id], [
-            'is_enabled' => true, 'recipient_type' => 'roles', 'recipient_roles' => ['CEO'], 'recipient_emails' => [],
-        ]);
+        $roles = EmailNotificationType::where('key', 'new_lead_created')->sole()->setting->recipient_roles;
+        $this->assertNotEmpty($roles);
+        $director = User::factory()->create();
+        $director->assignRole(Role::findOrCreate($roles[0], 'web'));
+        $consultant = User::factory()->create();
+        $consultant->assignRole(Role::findOrCreate('Consultant', 'web'));
+
         $lead = Lead::create([
             'source' => 'centro_lf', 'name' => 'Cliente Real', 'email' => 'vitima@example.test',
             'phone' => '911111111', 'interest' => 'seguro', 'status' => 'novo',
         ]);
-        $mine = $this->simulation(['email' => null, 'phone' => null, 'wants_contact' => false]);
-        $other = $this->simulation(['email' => null, 'phone' => null, 'wants_contact' => false]);
-
-        foreach ([$mine, $other] as $simulation) {
+        $submit = function () {
+            $simulation = $this->simulation(['email' => null, 'phone' => null, 'wants_contact' => false]);
             $this->postJson('/publico/simulacoes/' . $simulation->public_token . '/atualizar-contacto', [
                 'wants_contact' => true, 'email' => 'vitima@example.test', 'phone' => '922222222',
             ])->assertOk();
-        }
+
+            return $simulation;
+        };
+
+        $mine = $submit();
+        $other = $submit();
 
         $this->assertNull($mine->fresh()->lead_id);
         $this->assertNull($other->fresh()->lead_id);
@@ -484,15 +490,72 @@ class PublicContactProofTest extends TestCase
         // Nothing "asked to be contacted" on her lead; two entries, one alert.
         $this->assertFalse($lead->activities()->where('note', 'like', 'Pediu para ser contactado%')->exists());
         $this->assertSame(2, $lead->activities()->where('note', 'like', '%não confirmados%')->count());
-        Notification::assertSentToTimes($ceo, NewLeadCreatedNotification::class, 1);
-        Notification::assertSentTo($ceo, NewLeadCreatedNotification::class, function ($n) use ($ceo) {
-            return ($n->toArray($ceo)['data']['contacts_unconfirmed'] ?? null) === true
-                && ! str_contains($n->toArray($ceo)['title'], 'Nova Lead');
+        Notification::assertSentToTimes($director, NewLeadCreatedNotification::class, 1);
+        Notification::assertSentTo($director, NewLeadCreatedNotification::class, function ($n) use ($director) {
+            return ($n->toArray($director)['data']['contacts_unconfirmed'] ?? null) === true
+                && ! str_contains($n->toArray($director)['title'], 'Nova Lead');
         });
+        // And never the unflagged alert.
+        Notification::assertNotSentTo($director, LeadWantsContactNotification::class);
 
         $html = view('emails.notifications.new-lead-created', ['data' => ['contacts_unconfirmed' => true, 'simulation_type' => 'vp']])->render();
         $this->assertStringContainsString('contactos não confirmados', $html);
         $this->assertStringNotContainsString('Nova Lead', $html);
+
+        // The lead's consultant hears it too, flagged.
+        $this->travel(61)->minutes();
+        $lead->update(['assigned_consultant_id' => $consultant->id]);
+        $submit();
+        Notification::assertSentTo($consultant, NewLeadCreatedNotification::class,
+            fn ($n) => ($n->toArray($consultant)['data']['contacts_unconfirmed'] ?? null) === true);
+        Notification::assertNotSentTo($consultant, LeadWantsContactNotification::class);
+    }
+
+    public function test_erasing_a_lead_also_erases_her_unlinked_simulations(): void
+    {
+        $ceo = User::factory()->create();
+        $ceo->assignRole(Role::findOrCreate('CEO', 'web'));
+        $lead = Lead::create([
+            'source' => 'centro_lf', 'name' => 'Cliente Real', 'email' => 'cliente@example.test',
+            'phone' => '911111111', 'interest' => 'seguro', 'status' => 'novo',
+        ]);
+        $byEmail = $this->simulation(['email' => 'Cliente@Example.test', 'phone' => null]);
+        $byPhone = $this->simulation(['email' => null, 'phone' => '+351 911 111 111']);
+        $stranger = $this->simulation(['email' => 'outra@example.test', 'phone' => '933333333']);
+        $otherLeads = $this->simulation(['email' => 'cliente@example.test', 'phone' => null]);
+        $otherLeads->forceFill(['lead_id' => Lead::create([
+            'source' => 'centro_lf', 'name' => 'Outra', 'email' => 'outra2@example.test', 'interest' => 'seguro', 'status' => 'novo',
+        ])->id])->save();
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id), ['reason' => 'Pedido do titular'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertNull(Lead::find($lead->id));
+        $this->assertNull(Simulation::find($byEmail->id));
+        $this->assertNull(Simulation::find($byPhone->id));
+        $this->assertNotNull(Simulation::find($stranger->id));
+        $this->assertNotNull(Simulation::find($otherLeads->id));
+    }
+
+    public function test_a_contact_another_open_lead_holds_keeps_its_simulations_on_erasure(): void
+    {
+        $ceo = User::factory()->create();
+        $ceo->assignRole(Role::findOrCreate('CEO', 'web'));
+        $lead = Lead::create([
+            'source' => 'centro_lf', 'name' => 'Cliente', 'email' => 'partilhado@example.test',
+            'phone' => '911111111', 'interest' => 'seguro', 'status' => 'novo',
+        ]);
+        Lead::create([
+            'source' => 'centro_lf', 'name' => 'Casal', 'email' => 'outra@example.test',
+            'phone' => '911111111', 'interest' => 'seguro', 'status' => 'contactado',
+        ]);
+        $sharedPhone = $this->simulation(['email' => null, 'phone' => '911111111']);
+        $ownEmail = $this->simulation(['email' => 'partilhado@example.test', 'phone' => null]);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id), ['reason' => 'Pedido do titular']);
+
+        $this->assertNotNull(Simulation::find($sharedPhone->id));
+        $this->assertNull(Simulation::find($ownEmail->id));
     }
 
     public function test_a_failed_send_costs_no_slot_and_keeps_the_older_link(): void

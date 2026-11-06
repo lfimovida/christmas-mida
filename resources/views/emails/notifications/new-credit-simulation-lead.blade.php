@@ -31,6 +31,9 @@
                                 Foi feita no site uma simulação de crédito com um contacto de uma lead já aberta,
                                 sem prova de que seja a mesma pessoa: <strong>contactos não confirmados</strong>.
                                 A lead e a sua simulação não foram alteradas; a submissão ficou na cronologia.
+                                @if(!empty($data['submitted_contacts']))
+                                <br><strong>Contactos indicados (não confirmados):</strong> {{ implode(' · ', $data['submitted_contacts']) }}
+                                @endif
                             @elseif(!empty($data['known_person']))
                                 <strong>Pessoa já conhecida</strong>: tinha
                                 {{ (int) ($data['previous_leads_count'] ?? 1) === 1 ? '1 lead anterior' : (int) $data['previous_leads_count'] . ' leads anteriores' }}

@@ -2880,6 +2880,7 @@ class SimulateController extends Controller
         // paralelo e ambos viam lead_id a null — duas leads gémeas. O lock
         // de linha serializa-os: o segundo já encontra a lead do primeiro.
         $lead = null;
+        $contactsUnconfirmed = false;
         if ($data['wants_contact'] && ($email || $phone)) {
             $lead = DB::transaction(function () use ($simulation, $email, $phone, $data) {
                 $fresh = Simulation::whereKey($simulation->id)->lockForUpdate()->firstOrFail();
@@ -2920,8 +2921,11 @@ class SimulateController extends Controller
             // «Cliente quer ser contactado» deste mesmo pedido (abaixo) não
             // recebe também o «Nova Lead»: um pedido, uma notificação por
             // pessoa. Os destinatários de cada tipo não mudam.
-            // LF-100637 — at most one "unconfirmed" alert per lead per hour.
-            if ($lead && (! $lead->captureContactsUnconfirmed || LeadCaptureService::claimUnconfirmedAlert($lead))) {
+            // LF-100637 — at most one "unconfirmed" alert per lead per hour. That
+            // flagged alert is the only one an unconfirmed request sends: it reaches
+            // the usual recipients, and the unflagged "wants contact" stays out.
+            $contactsUnconfirmed = (bool) $lead?->captureContactsUnconfirmed;
+            if ($lead && (! $contactsUnconfirmed || LeadCaptureService::claimUnconfirmedAlert($lead))) {
                 $alert = [
                     'simulation_type' => $simulation->simulation_type,
                     'email' => $simulation->email,
@@ -2932,7 +2936,7 @@ class SimulateController extends Controller
                     'contacts_unconfirmed' => $lead->captureContactsUnconfirmed,
                 ];
                 $assignee = $this->leadAssignee($lead);
-                $wantsContactFollows = ! $oldWantsContact;
+                $wantsContactFollows = ! $oldWantsContact && ! $contactsUnconfirmed;
                 $skip = [];
                 if ($wantsContactFollows) {
                     $wantsAssigneeId = $lead->assigned_consultant_id;
@@ -2962,7 +2966,7 @@ class SimulateController extends Controller
         $simulation->save();
 
         // Send email notification if wants_contact changed to true
-        if (!$oldWantsContact && $simulation->wants_contact) {
+        if (!$oldWantsContact && $simulation->wants_contact && ! $contactsUnconfirmed) {
             // LF-100249 — the request lands on the lead as well, where the team
             // works it.
             try {

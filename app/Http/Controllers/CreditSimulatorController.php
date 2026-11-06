@@ -402,6 +402,7 @@ class CreditSimulatorController extends Controller
         $contactsUnconfirmed = ! $isNew
             && (int) ($state['lead_id'] ?? 0) !== (int) $lead->id
             && ! LeadCaptureService::corroborates($lead, $email, $phone);
+        $submittedContacts = array_values(array_filter([$email, $phone !== null ? (Lead::normaliseE164($phone) ?? $phone) : null]));
         // A lead mais recente (fechada) da pessoa, quando a de agora é nova:
         // é o que o aviso interno e a cronologia contam à equipa.
         $latestClosed = $isNew ? $previousLeads->first() : null;
@@ -428,7 +429,7 @@ class CreditSimulatorController extends Controller
         // de saber.
         $returning = $lead !== null && ! $this->withinDedupeWindow($lead);
 
-        DB::transaction(function () use (&$lead, $person, $previousLeads, $latestClosed, $name, $email, $phone, $simulationAttributes, $contactsUnconfirmed) {
+        DB::transaction(function () use (&$lead, $person, $previousLeads, $latestClosed, $name, $email, $phone, $simulationAttributes, $contactsUnconfirmed, $submittedContacts) {
             if ($lead === null) {
                 $lead = new Lead([
                     'source' => Lead::SOURCE_CREDIT_SIMULATOR,
@@ -469,7 +470,7 @@ class CreditSimulatorController extends Controller
                     $lead,
                     $simulationAttributes,
                     (int) ($lead->creditSimulation?->submission_count ?? 0) + 1,
-                    array_values(array_filter([$email, $phone !== null ? (Lead::normaliseE164($phone) ?? $phone) : null])),
+                    $submittedContacts,
                     true
                 );
 
@@ -534,7 +535,7 @@ class CreditSimulatorController extends Controller
         // a equipa a ignorá-los. Gated pelas Definições de Email e best
         // effort: um email que falha nunca parte a submissão pública.
         if ($contactsUnconfirmed ? LeadCaptureService::claimUnconfirmedAlert($lead) : ($isNew || $returning)) {
-            $this->notifyNewLead($lead, $returning, $previousLeads, $latestClosed, $contactsUnconfirmed);
+            $this->notifyNewLead($lead, $returning, $previousLeads, $latestClosed, $contactsUnconfirmed ? $submittedContacts : null);
         }
 
         // Só se regista uma ALTERAÇÃO de estado (ver a nota longa em
@@ -1278,7 +1279,7 @@ class CreditSimulatorController extends Controller
      * registada e engolida — a pessoa do outro lado tem de ver os resultados
      * dela, aconteça o que acontecer ao email.
      */
-    private function notifyNewLead(Lead $lead, bool $returning = false, $previousLeads = null, ?Lead $latestClosed = null, bool $contactsUnconfirmed = false): void
+    private function notifyNewLead(Lead $lead, bool $returning = false, $previousLeads = null, ?Lead $latestClosed = null, ?array $unconfirmedContacts = null): void
     {
         $simulation = $lead->creditSimulation;
 
@@ -1300,7 +1301,8 @@ class CreditSimulatorController extends Controller
                 // simular (fora da janela de dedupe).
                 'returning' => $returning,
                 // LF-100637 — a submissão casou por um contacto sem os restantes.
-                'contacts_unconfirmed' => $contactsUnconfirmed,
+                'contacts_unconfirmed' => $unconfirmedContacts !== null,
+                'submitted_contacts' => $unconfirmedContacts,
                 // LF-1137 (André, 05/09, tarde) — pessoa já conhecida: tinha
                 // leads do simulador, todas fechadas; esta é uma lead NOVA
                 // ligada à mesma pessoa. As antigas ficam como estão.

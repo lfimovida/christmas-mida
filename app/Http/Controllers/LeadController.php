@@ -1620,7 +1620,8 @@ class LeadController extends Controller
      */
     private function purgeLinkedSimulations(Lead $lead): void
     {
-        $simulationIds = $lead->simulations()->pluck('id');
+        $simulationIds = $lead->simulations()->pluck('id')
+            ->merge(\App\Models\Simulation::unlinkedIdsForLeadContacts([$lead]));
         if ($simulationIds->isEmpty()) {
             return;
         }
