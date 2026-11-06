@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Mail\Transport\MailLoginsExhausted;
 use App\Mail\Transport\MailServerUnavailable;
 use App\Models\ReminderLog;
 use App\Models\User;
@@ -14,7 +15,6 @@ use App\Support\VisualDesignerAccess;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
-use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
 
 class SendBirthdayReminders extends Command
 {
@@ -145,24 +145,25 @@ class SendBirthdayReminders extends Command
                 $log->sent_at = now();
                 $log->save();
                 $sent++;
-            } catch (MailServerUnavailable) {
-                // The breaker armed between the check above and the send.
+            } catch (MailServerUnavailable | MailLoginsExhausted) {
+                // Not attempted: the breaker armed, or the login guard filled up
+                // (or stayed busy), between the check above and the send. The
+                // server was never asked, so the email is owed.
                 $this->recordEmailOwed($log);
                 $postponed++;
             } catch (\Throwable $e) {
                 Log::error('Failed to send birthday reminder: ' . $e->getMessage(), ['item' => $label]);
                 $this->error("  ✗ {$label}: {$e->getMessage()}");
-                if (MailCircuitBreaker::isAuthRefusal($e) || MailCircuitBreaker::isConnectionFailure($e)) {
-                    // The server is down or refused our login: the bell is out,
-                    // the email is owed and a later run retries it.
-                    $this->recordEmailOwed($log);
-                } elseif ($e instanceof TransportExceptionInterface) {
-                    // The server refused this message (e.g. 550): retrying hourly
-                    // would repeat the ERROR. Give up once, as the daily run did.
+                if (! MailCircuitBreaker::isAuthRefusal($e) && ! MailCircuitBreaker::isConnectionFailure($e)) {
+                    // The server refused this message (e.g. 550), or something else
+                    // broke (the template, a bad address, the ledger). Retrying
+                    // hourly would repeat the bell and the ERROR up to 14 times a
+                    // day: give up once, as the daily run did.
                     $log->sent_at = now();
-                    $this->recordEmailOwed($log);
                 }
-                // Anything else (the bell's own insert) leaves no row: both retry.
+                // Otherwise the server is down or refused our login: the bell is
+                // out, the email is owed and a later run retries it.
+                $this->recordEmailOwed($log);
             }
         }
 

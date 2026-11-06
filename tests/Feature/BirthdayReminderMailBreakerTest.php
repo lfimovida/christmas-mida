@@ -185,6 +185,43 @@ class BirthdayReminderMailBreakerTest extends TestCase
         Log::shouldHaveReceived('error')->once();
     }
 
+    public function test_a_full_or_busy_login_guard_owes_the_email_instead_of_giving_up(): void
+    {
+        // MailLoginsExhausted: the guard filled up (or stayed busy) between
+        // shouldPostpone() and the send. The server was never asked.
+        $this->due(['111111111']);
+        $this->transport->mode = 'logins_exhausted';
+        Log::spy();
+
+        Artisan::call('reminders:send-birthdays', ['--date' => '2026-11-06']);
+
+        $this->assertSame(1, $this->bells());
+        $this->assertSame(1, ReminderLog::whereNull('sent_at')->count(), 'o email fica em dívida, não é dado por enviado');
+        Log::shouldNotHaveReceived('error');
+
+        $this->transport->mode = 'ok';
+        Artisan::call('reminders:send-birthdays', ['--date' => '2026-11-06']);
+
+        $this->assertSame(1, $this->transport->delivered, 'o email sai na corrida seguinte');
+        $this->assertSame(1, $this->bells(), 'sem sininho repetido');
+    }
+
+    public function test_an_unexpected_error_gives_up_once_instead_of_repeating_the_bell_every_hour(): void
+    {
+        $this->due(['111111111']);
+        $this->transport->mode = 'unexpected';
+        Log::spy();
+
+        for ($run = 0; $run < 3; $run++) {
+            Artisan::call('reminders:send-birthdays', ['--date' => '2026-11-06']);
+        }
+
+        $this->assertSame(1, $this->transport->calls, 'só a primeira corrida tenta');
+        $this->assertSame(1, $this->bells(), 'um sininho, não um por hora');
+        $this->assertSame(1, ReminderLog::whereNotNull('sent_at')->count());
+        Log::shouldHaveReceived('error')->once();
+    }
+
     public function test_a_healthy_run_sends_bell_and_email_once(): void
     {
         $this->due(['111111111']);
@@ -238,6 +275,14 @@ class BirthdayBreakerTransport extends AbstractTransport
 
         if ($this->mode === 'auth_refused') {
             throw new TransportException('Failed to authenticate on SMTP server: 535 Incorrect authentication data', 535);
+        }
+
+        if ($this->mode === 'logins_exhausted') {
+            throw new \App\Mail\Transport\MailLoginsExhausted(null, true);
+        }
+
+        if ($this->mode === 'unexpected') {
+            throw new \RuntimeException('Unexpected failure while building the email');
         }
 
         if ($this->mode === 'recipient_refused') {
