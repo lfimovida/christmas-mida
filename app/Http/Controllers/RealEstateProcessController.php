@@ -1288,13 +1288,20 @@ class RealEstateProcessController extends Controller
             abort(403);
         }
 
-        $emailChanged = ($validated['owner_email'] ?? null) !== $process->owner_email;
+        $previousEmail = $process->owner_email;
+        $emailChanged = ($validated['owner_email'] ?? null) !== $previousEmail;
         $process->fill($validated)->save();
 
         // Email novo com pedido RGPD pendente: o link antigo deixa de contar e
         // o consultor reenvia de propósito (como no crédito, superseded_at).
         if ($emailChanged) {
             RealEstateRgpdConsent::supersedePendingFor($process);
+
+            // LF-100646: os links já entregues ficaram na caixa antiga. O novo
+            // segue no próximo envio, e o link antigo diz ao proprietário o que fazer.
+            $process->rotateOwnerLinks($previousEmail);
+
+            return redirect()->back()->with('success', 'Dados do proprietário guardados. Como o email mudou, os links já enviados deixaram de funcionar: reenvia o pedido para o novo endereço.');
         }
 
         return redirect()->back()->with('success', 'Dados do proprietário guardados.');

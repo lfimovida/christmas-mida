@@ -1840,6 +1840,40 @@ class Proposal extends Model
         return $this->hasOne(InsuranceProposal::class);
     }
 
+    /**
+     * LF-100646 — o email de um titular foi corrigido: os links já entregues
+     * ficaram na caixa antiga. O consentimento assinado é dele; os documentos e
+     * a escolha do banco vão para o 1.º titular (o mesmo critério do envio). Só
+     * roda o que existe: um link que nunca saiu não passa a existir.
+     */
+    public function rotateClientLinksFor(AccountHolder $holder): void
+    {
+        ProposalRgpdConsent::where('proposal_id', $this->id)
+            ->where('account_holder_id', $holder->id)
+            ->whereNotNull('signed_at')
+            ->whereNull('rejected_at')
+            ->whereNull('superseded_at')
+            ->get()
+            ->each(fn (ProposalRgpdConsent $consent) => $consent->update(['token' => ProposalRgpdConsent::generateUniqueToken()]));
+
+        $holders = AccountHolder::where('funding_proposal_id', $holder->funding_proposal_id);
+        $addressee = (clone $holders)->where('first_holder', true)->first() ?? $holders->first();
+        if ($addressee?->id !== $holder->id) {
+            return;
+        }
+
+        if (! empty($this->docs_request_token)) {
+            $this->docs_request_token = \App\Services\FundingDocumentRequestService::generateUniqueToken();
+        }
+        if (! empty($this->bank_choice_token)) {
+            do {
+                $token = Str::random(64);
+            } while (self::where('bank_choice_token', $token)->exists());
+            $this->bank_choice_token = $token;
+        }
+        $this->save();
+    }
+
     public function loadProposalDetails()
     {
         $mapping = [

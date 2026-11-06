@@ -321,7 +321,9 @@ Route::group(['prefix' => 'publico'], function () {
     // assinado (LF-1166 / decisão do Ricardo 22/09). Mesma mecânica do RGPD
     // acima: token de 64 caracteres, sem autenticação, sem sessão.
     Route::get('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'show'])->name('public.real-estate-listing-contract.show');
-    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])->name('public.real-estate-listing-contract.upload');
+    Route::post('/contrato-angariacao/{token}', [\App\Http\Controllers\RealEstateListingContractController::class, 'upload'])
+        ->middleware('throttle:public-real-estate-listing-contract')
+        ->name('public.real-estate-listing-contract.upload');
     Route::get('/contrato-angariacao/{token}/documento', [\App\Http\Controllers\RealEstateListingContractController::class, 'document'])->name('public.real-estate-listing-contract.document');
 
     // O proprietário envia os documentos do imóvel pedidos (LF-100242, decisão

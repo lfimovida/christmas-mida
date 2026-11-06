@@ -7020,6 +7020,12 @@ class ProcessManagementController extends Controller
                 ->whereNull('rejected_at')
                 ->whereNull('superseded_at')
                 ->update(['superseded_at' => now()]);
+
+            // LF-100646: os links já entregues ficaram na caixa antiga. O novo
+            // segue no próximo envio, e o link antigo diz ao cliente o que fazer.
+            $proposal->rotateClientLinksFor($holder);
+
+            return redirect()->back()->with('success', 'Titular atualizado. Como o email mudou, os links já enviados deixaram de funcionar: reenvie o pedido para o novo endereço.');
         }
 
         return redirect()->back()->with('success', 'Account holder updated successfully');

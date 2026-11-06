@@ -1,0 +1,440 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccountHolder;
+use App\Models\BusinessSector;
+use App\Models\Document;
+use App\Models\EmailNotificationType;
+use App\Models\FundingProposal;
+use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
+use App\Models\ProposalStatus;
+use App\Models\RealEstateCpcvSignatureRequest;
+use App\Models\RealEstateListingContractRequest;
+use App\Models\RealEstateOfferChoiceRequest;
+use App\Models\RealEstateProcess;
+use App\Models\RealEstatePropertyDocsRequest;
+use App\Models\User;
+use App\Services\DocumentStorageService;
+use App\Services\EmailNotificationService;
+use Database\Seeders\EmailNotificationTypesSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Tests\Concerns\MakesRealEstateProcesses;
+use Tests\TestCase;
+
+/**
+ * LF-100646 — quanto tempo vive um link enviado ao cliente:
+ *  - depois de corrigido o email, os links que ficaram na caixa antiga morrem,
+ *    e quem os abrir lê o que tem de fazer (leads 17);
+ *  - as cópias de um email de cliente vão sem o link dele (lead 20);
+ *  - o link do contrato de angariação fecha com o processo e o upload tem
+ *    throttle (lead 32).
+ */
+class ClientLinksLifetimeTest extends TestCase
+{
+    use MakesRealEstateProcesses;
+    use RefreshDatabase;
+
+    private User $ceo;
+
+    /** @var array<string, string> email «To» => HTML de tudo o que saiu para lá */
+    private array $sent = [];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seedRealEstateWorld();
+        $this->seed(EmailNotificationTypesSeeder::class);
+        Storage::fake(DocumentStorageService::DISK);
+
+        $this->ceo = $this->userWithRole('CEO');
+
+        Event::listen(MessageSending::class, function (MessageSending $event) {
+            foreach ($event->message->getTo() as $address) {
+                $to = mb_strtolower($address->getAddress());
+                $this->sent[$to] = ($this->sent[$to] ?? '') . $event->message->getHtmlBody();
+            }
+        });
+    }
+
+    private function makeCreditProcess(array $attrs = []): Proposal
+    {
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Crédito (teste)', 'slug' => 'credito-teste']);
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (! $status) {
+            $status = new ProposalStatus;
+            $status->forceFill([
+                'slug' => 'funding-pending-validation',
+                'name' => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        $proposal = Proposal::create($attrs + [
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id' => $this->ceo->id,
+            'stage' => 'Documentos requisitados',
+            'priority' => 'media',
+            'docs_request_token' => Str::random(64),
+            'bank_choice_token' => Str::random(64),
+            'docs_request_sent_at' => now(),
+        ]);
+
+        $details = FundingProposal::create([
+            'proposal_id' => $proposal->id,
+            'financing_type' => 'Crédito Pessoal',
+            'requested_capital' => 100000,
+        ]);
+
+        foreach ([['Primeiro', 'antigo@invalid.example', true], ['Segundo', 'segundo@invalid.example', false]] as [$name, $email, $first]) {
+            (new AccountHolder)->forceFill([
+                'funding_proposal_id' => $details->id,
+                'name' => $name,
+                'email' => $email,
+                'phone_number' => '912345678',
+                'first_holder' => $first,
+            ])->save();
+        }
+
+        return $proposal->fresh();
+    }
+
+    private function holder(Proposal $proposal, bool $first): AccountHolder
+    {
+        return AccountHolder::where('funding_proposal_id', FundingProposal::where('proposal_id', $proposal->id)->value('id'))
+            ->where('first_holder', $first)
+            ->firstOrFail();
+    }
+
+    private function signedConsent(Proposal $proposal, AccountHolder $holder): ProposalRgpdConsent
+    {
+        return ProposalRgpdConsent::create([
+            'proposal_id' => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'client_email' => $holder->email,
+            'client_name' => $holder->name,
+            'sent_at' => now(),
+            'signed_at' => now(),
+        ]);
+    }
+
+    private function correctEmail(Proposal $proposal, AccountHolder $holder, string $email)
+    {
+        return $this->actingAs($this->ceo)->patch(
+            route('process.update-holder', ['proposalId' => $proposal->id, 'holderId' => $holder->id]),
+            ['name' => $holder->name, 'email' => $email, 'phone' => '912345678']
+        );
+    }
+
+    private function assertLinkUnavailable(string $url): void
+    {
+        $this->get($url)
+            ->assertNotFound()
+            ->assertInertia(fn ($page) => $page->component('Errors/Public404')->where('linkUnavailable', true));
+    }
+
+    private function mixedCopies(string $key): void
+    {
+        EmailNotificationType::where('key', $key)->firstOrFail()->setting->update([
+            'is_enabled' => true,
+            'recipient_type' => 'mixed',
+            'recipient_roles' => ['CreditManager'],
+            'recipient_emails' => ['copia@invalid.example'],
+            'user_related_field' => 'form_email',
+        ]);
+    }
+
+    // ——— Lead 17: crédito ———
+
+    public function test_correcting_the_first_holder_email_kills_the_links_left_in_the_old_mailbox(): void
+    {
+        $proposal = $this->makeCreditProcess();
+        $holder = $this->holder($proposal, true);
+        $consent = $this->signedConsent($proposal, $holder);
+        $oldDocs = $proposal->docs_request_token;
+        $oldBank = $proposal->bank_choice_token;
+        $oldConsent = $consent->token;
+
+        $this->correctEmail($proposal, $holder, 'novo@invalid.example')->assertSessionHasNoErrors();
+        auth()->logout();
+
+        $fresh = $proposal->fresh();
+        $this->assertNotSame($oldDocs, $fresh->docs_request_token);
+        $this->assertNotSame($oldBank, $fresh->bank_choice_token);
+        $this->assertNotEmpty($fresh->docs_request_token);
+        $this->assertNotEmpty($fresh->bank_choice_token);
+        $this->assertNotSame($oldConsent, $consent->fresh()->token);
+
+        $this->assertLinkUnavailable(route('public.docs.show', ['token' => $oldDocs]));
+        $this->assertLinkUnavailable(route('public.bank-choice.show', ['token' => $oldBank]));
+        $this->assertLinkUnavailable(route('public.rgpd.show', ['token' => $oldConsent]));
+
+        // O novo abre, e a retirada continua alcançável pelo link novo.
+        $this->get(route('public.docs.show', ['token' => $fresh->docs_request_token]))->assertOk();
+        $this->get(route('public.rgpd.show', ['token' => $consent->fresh()->token]))->assertOk();
+        $this->assertStringContainsString(
+            $consent->fresh()->token,
+            (string) ProposalRgpdConsent::withdrawUrlForRecipient($fresh, 'novo@invalid.example')
+        );
+    }
+
+    public function test_an_upload_from_a_tab_left_open_reads_as_a_dead_link_and_stores_nothing(): void
+    {
+        $proposal = $this->makeCreditProcess();
+        $oldDocs = $proposal->docs_request_token;
+        $documents = Document::count();
+
+        $this->correctEmail($proposal, $this->holder($proposal, true), 'novo@invalid.example');
+        auth()->logout();
+
+        $this->post(route('public.docs.submit', ['token' => $oldDocs]))
+            ->assertNotFound()
+            ->assertInertia(fn ($page) => $page->where('linkUnavailable', true));
+        $this->assertSame($documents, Document::count());
+    }
+
+    public function test_correcting_the_second_holder_email_leaves_the_first_holder_links_alone(): void
+    {
+        $proposal = $this->makeCreditProcess();
+        $second = $this->holder($proposal, false);
+        $firstConsent = $this->signedConsent($proposal, $this->holder($proposal, true));
+        $secondConsent = $this->signedConsent($proposal, $second);
+
+        $this->correctEmail($proposal, $second, 'novo@invalid.example')->assertSessionHasNoErrors();
+
+        $fresh = $proposal->fresh();
+        $this->assertSame($proposal->docs_request_token, $fresh->docs_request_token);
+        $this->assertSame($proposal->bank_choice_token, $fresh->bank_choice_token);
+        $this->assertSame($firstConsent->token, $firstConsent->fresh()->token);
+        $this->assertNotSame($secondConsent->token, $secondConsent->fresh()->token);
+    }
+
+    public function test_saving_the_holder_with_the_same_email_rotates_nothing(): void
+    {
+        $proposal = $this->makeCreditProcess();
+        $holder = $this->holder($proposal, true);
+        $consent = $this->signedConsent($proposal, $holder);
+
+        $this->correctEmail($proposal, $holder, 'ANTIGO@invalid.example')->assertSessionHasNoErrors();
+
+        $this->assertSame($proposal->docs_request_token, $proposal->fresh()->docs_request_token);
+        $this->assertSame($consent->token, $consent->fresh()->token);
+    }
+
+    public function test_a_process_that_never_got_a_link_does_not_gain_one(): void
+    {
+        $proposal = $this->makeCreditProcess(['docs_request_token' => null, 'bank_choice_token' => null]);
+
+        $this->correctEmail($proposal, $this->holder($proposal, true), 'novo@invalid.example')->assertSessionHasNoErrors();
+
+        $this->assertNull($proposal->fresh()->docs_request_token);
+        $this->assertNull($proposal->fresh()->bank_choice_token);
+    }
+
+    // ——— Lead 17: imobiliário ———
+
+    private function ownerProcess(): RealEstateProcess
+    {
+        $process = $this->makeProcess($this->userWithRole('Consultant'), ['stage' => 'Angariação do Imóvel']);
+        $this->signRgpd($process);
+
+        return $process->fresh();
+    }
+
+    public function test_correcting_the_owner_email_kills_the_links_left_in_the_old_mailbox(): void
+    {
+        $process = $this->ownerProcess();
+        $oldEmail = $process->owner_email;
+        $consent = $process->activeRgpdConsent();
+        $document = Document::create([
+            'name' => 'recebido.pdf', 'path' => 'x/recebido.pdf', 'size' => 1, 'url' => '',
+            'is_public' => false, 'is_sensitive' => true,
+            'document_type' => 'listing_contract_received', 'real_estate_process_id' => $process->id,
+        ]);
+        $contract = RealEstateListingContractRequest::create([
+            'real_estate_process_id' => $process->id, 'sent_at' => now(), 'document_id' => $document->id, 'uploaded_at' => now(),
+        ]);
+        $docs = RealEstatePropertyDocsRequest::create(['real_estate_process_id' => $process->id, 'sent_at' => now()]);
+        $choice = RealEstateOfferChoiceRequest::create(['real_estate_process_id' => $process->id, 'offers_snapshot' => [], 'sent_at' => now()]);
+        $ownerCpcv = RealEstateCpcvSignatureRequest::create([
+            'real_estate_process_id' => $process->id, 'recipient_name' => 'Dono', 'recipient_email' => strtoupper((string) $oldEmail), 'sent_at' => now(),
+        ]);
+        $buyerCpcv = RealEstateCpcvSignatureRequest::create([
+            'real_estate_process_id' => $process->id, 'recipient_name' => 'Comprador', 'recipient_email' => 'comprador@invalid.example', 'sent_at' => now(),
+        ]);
+
+        $old = [
+            route('public.real-estate-listing-contract.show', ['token' => $contract->token]),
+            route('public.real-estate-property-docs.show', ['token' => $docs->token]),
+            route('public.real-estate-offer-choice.show', ['token' => $choice->token]),
+            route('public.real-estate-cpcv.show', ['token' => $ownerCpcv->token]),
+            route('public.real-estate-rgpd.show', ['token' => $consent->token]),
+        ];
+
+        $this->actingAs($this->ceo)->patch(route('real-estate.process.update-owner', ['id' => $process->id]), [
+            'owner_name' => $process->owner_name, 'owner_email' => 'novo@invalid.example', 'owner_phone' => '912345678',
+        ])->assertSessionHasNoErrors();
+        auth()->logout();
+
+        foreach ($old as $url) {
+            $this->assertLinkUnavailable($url);
+        }
+
+        // O CPCV do comprador não estava na caixa do proprietário.
+        $this->assertSame($buyerCpcv->token, $buyerCpcv->fresh()->token);
+        // O ficheiro recebido continua por validar, no mesmo pedido.
+        $this->assertTrue($contract->fresh()->awaitsValidation());
+        $this->assertSame($contract->id, RealEstateListingContractRequest::activeFor($process)->id);
+        // E o link novo é o que o próximo envio leva.
+        $this->get($contract->fresh()->publicUrl())->assertOk();
+        $this->assertStringContainsString(
+            $consent->fresh()->token,
+            (string) \App\Models\RealEstateRgpdConsent::withdrawUrlForProcess($process->fresh(), 'novo@invalid.example')
+        );
+    }
+
+    // ——— Lead 20: cópias ———
+
+    public function test_copies_of_a_client_email_do_not_carry_his_links_but_he_does(): void
+    {
+        $this->mixedCopies('funding_documents_request');
+        $staff = $this->userWithRole('CreditManager', null, ['email' => 'gestora@invalid.example']);
+        $proposal = $this->makeCreditProcess();
+        $url = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+        $withdraw = route('public.rgpd.show', ['token' => Str::random(64)]);
+
+        $this->assertTrue(EmailNotificationService::send('funding_documents_request', [
+            'client_name' => 'Primeiro',
+            'upload_url' => $url,
+            'rgpd_withdraw_url' => $withdraw,
+            'documents' => [],
+        ], $proposal, 'antigo@invalid.example'));
+
+        // Quem recebe não mudou.
+        $this->assertEqualsCanonicalizing(
+            ['antigo@invalid.example', 'copia@invalid.example', 'gestora@invalid.example'],
+            array_keys($this->sent)
+        );
+
+        $client = html_entity_decode($this->sent['antigo@invalid.example']);
+        $this->assertStringContainsString($url, $client);
+        $this->assertStringContainsString($withdraw, $client);
+        $this->assertStringNotContainsString('Cópia interna', $client);
+
+        foreach (['copia@invalid.example', 'gestora@invalid.example'] as $copy) {
+            $html = html_entity_decode($this->sent[$copy]);
+            $this->assertStringNotContainsString($proposal->docs_request_token, $html, $copy);
+            $this->assertStringNotContainsString($withdraw, $html, $copy);
+            $this->assertStringContainsString('Cópia interna', $html, $copy);
+        }
+
+        // Nem no sino: a notificação guarda o payload.
+        $stored = json_encode($staff->notifications()->first()?->data);
+        $this->assertNotFalse($stored);
+        $this->assertStringNotContainsString($proposal->docs_request_token, (string) $stored);
+    }
+
+    public function test_the_real_rgpd_request_reaches_copies_without_the_signing_link(): void
+    {
+        $this->mixedCopies('rgpd_consent_request');
+        $proposal = $this->makeCreditProcess(['stage' => 'Novo', 'docs_request_token' => null, 'bank_choice_token' => null]);
+
+        ProposalRgpdConsent::dispatchForProposal($proposal);
+
+        $token = ProposalRgpdConsent::where('proposal_id', $proposal->id)
+            ->where('client_email', 'antigo@invalid.example')->value('token');
+        $this->assertNotEmpty($token);
+        $this->assertStringContainsString($token, $this->sent['antigo@invalid.example']);
+        $this->assertArrayHasKey('copia@invalid.example', $this->sent);
+        $this->assertStringNotContainsString($token, $this->sent['copia@invalid.example']);
+    }
+
+    /** Sem link, sem botão morto: o template mostra a nota em vez dele. */
+    public function test_every_template_with_a_client_link_drops_the_button_in_a_copy(): void
+    {
+        foreach ([
+            'rgpd-consent-request', 'rgpd-consent-reminder', 'funding-documents-request',
+            'funding-documents-rejected', 'funding-documents-reminder', 'funding-property-documents-request',
+            'funding-property-documents-reminder', 'funding-additional-docs-request',
+            'real-estate-rgpd-consent-request', 'real-estate-listing-contract-request',
+            'real-estate-property-documents-request', 'real-estate-property-document-rejected',
+            'real-estate-offer-choice-request', 'real-estate-cpcv-signature-request',
+            'marketing-consent-confirmation',
+        ] as $template) {
+            $html = view('emails.notifications.' . $template, [
+                'data' => ['client_link_removed' => true, 'client_name' => 'Primeiro', 'documents' => []],
+                'relatedModel' => null,
+                'notifiable' => null,
+            ])->render();
+
+            $this->assertStringNotContainsString('href="#"', $html, $template);
+            $this->assertStringContainsString('Cópia interna', $html, $template);
+        }
+    }
+
+    // ——— Lead 32: contrato de angariação ———
+
+    private function openContract(RealEstateProcess $process): RealEstateListingContractRequest
+    {
+        $draft = Document::create([
+            'name' => 'preparado.pdf', 'path' => 'real-estate-processes/x/preparado.pdf', 'size' => 1, 'url' => '',
+            'is_public' => false, 'is_sensitive' => true, 'real_estate_process_id' => $process->id,
+        ]);
+        Storage::disk(DocumentStorageService::DISK)->put($draft->path, '%PDF-1.4');
+        $process->forceFill(['listing_contract_draft_document_id' => $draft->id])->save();
+
+        return RealEstateListingContractRequest::create(['real_estate_process_id' => $process->id, 'sent_at' => now()]);
+    }
+
+    public function test_the_contract_link_closes_with_the_process_and_reopens_with_it(): void
+    {
+        $process = $this->ownerProcess();
+        $request = $this->openContract($process);
+        $show = route('public.real-estate-listing-contract.show', ['token' => $request->token]);
+        $document = route('public.real-estate-listing-contract.document', ['token' => $request->token]);
+        $upload = route('public.real-estate-listing-contract.upload', ['token' => $request->token]);
+
+        $this->get($show)->assertOk()->assertInertia(fn ($page) => $page->where('state', 'pending'));
+        $this->get($document)->assertOk();
+
+        $request->update(['document_id' => Document::create([
+            'name' => 'recebido-do-dono.pdf', 'path' => 'x/r.pdf', 'size' => 1, 'url' => '', 'is_public' => false,
+            'is_sensitive' => true, 'real_estate_process_id' => $process->id,
+        ])->id, 'uploaded_at' => now()]);
+        $process->forceFill(['stage' => 'Expirado'])->save();
+        $documents = Document::count();
+
+        $this->get($show)->assertOk()->assertInertia(fn ($page) => $page
+            ->where('state', 'expired')
+            ->where('clientName', null)
+            ->where('terms', null)
+            ->where('uploadedName', null));
+        $this->get($document)->assertNotFound();
+        $this->post($upload, ['file' => UploadedFile::fake()->create('c.pdf', 10, 'application/pdf')])->assertNotFound();
+        $this->assertSame($documents, Document::count());
+
+        // Um processo reaberto volta a abrir: a pergunta é feita à porta.
+        $process->forceFill(['stage' => 'Angariação do Imóvel'])->save();
+        $this->get($document)->assertOk();
+    }
+
+    public function test_the_contract_upload_is_throttled_per_link(): void
+    {
+        $request = $this->openContract($this->ownerProcess());
+        $upload = route('public.real-estate-listing-contract.upload', ['token' => $request->token]);
+
+        foreach (range(1, 5) as $ignored) {
+            $this->post($upload, [])->assertSessionHasErrors('file');
+        }
+
+        $this->post($upload, [])->assertStatus(429);
+    }
+}

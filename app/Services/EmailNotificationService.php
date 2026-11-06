@@ -163,6 +163,12 @@ class EmailNotificationService
                     ? $data + ['rgpd_withdraw_url' => $clientWithdrawUrl]
                     : $data;
 
+                // LF-100646: as cópias de um email de cliente vão sem o link
+                // pessoal dele; quem recebe continua o mesmo, só muda o conteúdo.
+                if (! $isDynamic && EmailNotificationType::isClientFacingKey($typeKey)) {
+                    $payload = self::withoutClientLinks($payload);
+                }
+
                 try {
                     if ($recipient instanceof User) {
                         // Send to User model (supports both email and in-app)
@@ -541,6 +547,32 @@ class EmailNotificationService
 
             return [];
         }
+    }
+
+    /**
+     * LF-100646 — o payload de uma cópia: tudo o que traga um link público do
+     * cliente (qualquer rota em /publico ou /marketing, que abrem só com o
+     * token) sai, seja qual for a chave, e client_link_removed diz aos
+     * templates para mostrarem a nota em vez do botão.
+     */
+    private static function withoutClientLinks(array $data): array
+    {
+        $removed = false;
+        $strip = function (array $values) use (&$strip, &$removed): array {
+            foreach ($values as $key => $value) {
+                if (is_array($value)) {
+                    $values[$key] = $strip($value);
+                } elseif (is_string($value) && preg_match('~https?://[^/\s]+/(publico|marketing)/~i', $value)) {
+                    $values[$key] = null;
+                    $removed = true;
+                }
+            }
+
+            return $values;
+        };
+        $data = $strip($data);
+
+        return $removed ? $data + ['client_link_removed' => true] : $data;
     }
 
     /**
