@@ -26,7 +26,8 @@
 
         $intro = "Informamos que a sessão de obtenção automática de documentos {$portalIn}" . ($ref ? ", relativa ao processo {$ref}," : '') . ' foi concluída.';
         $summary = match ($outcome) {
-            'done', 'partial' => trim($entry . ($closedAt ? "Saída do portal: {$closedAt}." : '')),
+            // «Saída» only when the service reported it; otherwise just when the session ended
+            'done', 'partial' => trim($entry . ($closedAt ? (($data['browser_confirmed'] ?? true) ? "Saída do portal: {$closedAt}." : "Fim da sessão: {$closedAt}.") : '')),
             'cancelled' => "A sessão foi cancelada a seu pedido{$at}. Não foi obtido nenhum documento.",
             'refused' => $entry . "A sessão terminou{$at}. Os documentos não foram integrados no processo" . ($reason ? ": {$reason}" : '') . '.',
             default => $entry . "A sessão terminou{$at} sem que fosse possível obter os documentos" . ($reason ? " ({$reason})" : '') . '.',

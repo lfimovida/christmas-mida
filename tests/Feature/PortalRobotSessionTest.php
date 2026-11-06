@@ -753,6 +753,8 @@ class PortalRobotSessionTest extends TestCase
         $email = $this->closureEmail();
         $this->assertSame('done', $email['data']['outcome']);
         $this->assertFalse($email['data']['access_closed']);
+        $this->assertStringContainsString('Fim da sessão:', $email['html']);
+        $this->assertStringNotContainsString('Saída do portal', $email['html'], 'no exit nobody confirmed');
         $this->assertSame(0, PortalRobotSessionService::sweep());
     }
 
