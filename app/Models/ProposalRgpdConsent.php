@@ -165,20 +165,116 @@ class ProposalRgpdConsent extends Model
             ->whereNull('superseded_at')
             ->whereNotNull('account_holder_id')
             ->get(['account_holder_id', 'client_email']);
-        foreach ($consents as $c) {
-            $map[(int) $c->account_holder_id][] = $normalise($c->client_email);
-        }
 
         // EVERY holder of the process, also those without a consent row: a 2nd
         // titular who has not signed yet but uses the 1st one's address shares
         // that mailbox all the same (#819 review).
         $holders = self::processHolders($proposal)
-            ->merge(\App\Models\AccountHolder::whereIn('id', array_keys($map))->get(['id', 'email', 'first_holder']));
+            ->merge(\App\Models\AccountHolder::whereIn('id', $consents->pluck('account_holder_id'))->get(['id', 'email', 'first_holder']));
         foreach ($holders as $h) {
             $map[(int) $h->id][] = $normalise($h->email);
         }
 
+        // LF-100646: o email do consentimento é prova do que foi assinado. Só
+        // conta quando o titular não tem endereço: um titular que mudou de
+        // email já não partilha a caixa antiga com ninguém.
+        foreach ($consents as $c) {
+            if (array_filter($map[(int) $c->account_holder_id] ?? []) === []) {
+                $map[(int) $c->account_holder_id][] = $normalise($c->client_email);
+            }
+        }
+
         return array_map(fn ($emails) => array_values(array_unique(array_filter($emails))), $map);
+    }
+
+    /**
+     * LF-100646 — para onde falar com este titular hoje. client_email fica como
+     * prova do que foi assinado; depois de corrigido o email do titular, é a
+     * caixa antiga. Um consentimento anonimizado fica como está.
+     */
+    public function currentEmail(): ?string
+    {
+        if ($this->client_name === \App\Services\RgpdConsentWithdrawalService::PURGED_PLACEHOLDER) {
+            return $this->client_email;
+        }
+
+        $email = $this->account_holder_id
+            ? \App\Models\AccountHolder::whereKey($this->account_holder_id)->value('email')
+            : null;
+
+        return filled($email) ? $email : $this->client_email;
+    }
+
+    /** LF-100646 — já há retirada registada (ou em curso): não se confirma o consentimento. */
+    public function withdrawalAlreadyRecorded(): bool
+    {
+        return \App\Services\RgpdConsentWithdrawalService::hasPendingErasure((int) $this->proposal_id)
+            || \App\Services\RgpdConsentWithdrawalService::partialWithdrawnAt($this) !== null;
+    }
+
+    /**
+     * Confirmation email to the holder that signed: UX feedback and RGPD
+     * evidence (Art. 7.1), and it carries the withdrawal link. Also sent when
+     * his email is corrected (LF-100646). True only when it went out.
+     */
+    public function sendConfirmedEmail(?string $marketingUnsubscribeUrl = null): bool
+    {
+        try {
+            $consent = $this->fresh();
+            $proposal = $consent->proposal;
+            $proposal?->loadProposalDetails();
+            $details = $proposal?->proposalDetails;
+            $pendingCount = $proposal
+                ? $proposal->proposalRgpdConsents()
+                    ->whereNull('signed_at')->whereNull('rejected_at')->whereNull('superseded_at')
+                    ->count()
+                : 0;
+            $email = $consent->currentEmail();
+
+            return (bool) \App\Services\EmailNotificationService::send(
+                'rgpd_consent_confirmed',
+                [
+                    'client_name'           => $consent->client_name,
+                    'client_email'          => $email,
+                    'client_nif'            => $consent->client_nif,
+                    'client_phone'          => $consent->client_phone,
+                    'signed_at_formatted'   => optional($consent->signed_at)->format('d-m-Y H:i:s'),
+                    'proposal_id'           => $consent->proposal_id,
+                    'proposal_number'       => $proposal?->number,
+                    'financing_type'        => $details?->financing_type,
+                    // Lets the template tailor the "next step" copy: if other
+                    // holders still need to sign, we say so; if it was the
+                    // last signature, we hint the docs request is coming.
+                    'remaining_signatures'  => $pendingCount,
+                    'rgpd_withdraw_url'     => route('public.rgpd.show', ['token' => $consent->token]),
+                    // O âmbito consentido, agora preenchido, e a resposta que
+                    // o cliente deu à caixa de marketing — até aqui só o
+                    // gestor a via, na prova (LF-225).
+                    'marketing_consent'     => $consent->marketing_consent,
+                    // A saída, a um clique, para quem autorizou as comunicações
+                    // de marketing — e a rede de segurança para o caso de alguém
+                    // ter escrito na página o endereço de outra pessoa.
+                    'marketing_unsubscribe_url' => $marketingUnsubscribeUrl,
+                    'scope_documents'       => \App\Support\ConsentDocumentScope::forProposal($proposal),
+                    // Este email sai DEPOIS da assinatura: «depois de autorizares»
+                    // já não se aplica.
+                    'scope_note'            => 'Vamos pedir-te estes documentos em breve.',
+                    // LF-1494: the company signed for, and no «pedido de
+                    // documentos em breve» while that type's list is paused.
+                    'company'               => self::companyFor($proposal, $consent),
+                    'documents_paused'      => \App\Support\FundingDocumentsMode::paused($details?->financing_type),
+                ],
+                $proposal,
+                $email
+            );
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to send rgpd_consent_confirmed', [
+                'consent_id' => $this->id,
+                'error'      => $e->getMessage(),
+            ]);
+
+            return false;
+        }
     }
 
     public function proposal()

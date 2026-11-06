@@ -20,12 +20,12 @@ export default function Public404({ linkUnavailable = false }) {
                                 </p>
                             )}
                             <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-white uppercase mb-6">
-                                {linkUnavailable ? "Este link já não está disponível" : "Página não encontrada"}
+                                {linkUnavailable ? "Este link não está disponível" : "Página não encontrada"}
                             </h2>
                             {linkUnavailable ? (
                                 <p className="text-lg sm:text-xl text-white/90 mb-8">
-                                    Por motivos de segurança, este link deixou de funcionar. Procure o email mais
-                                    recente do Grupo L&amp;F ou contacte o seu consultor para receber um novo link.
+                                    Pode estar incompleto ou já não ser válido. Procure o email mais recente do
+                                    Grupo L&amp;F ou contacte o seu consultor para receber um novo link.
                                 </p>
                             ) : (
                                 <p className="text-lg sm:text-xl text-white/90 mb-8">

@@ -25,8 +25,10 @@ class RgpdConsentController extends Controller
      * LF-100480: um token substituído (pedido reenviado, email do titular
      * alterado) deixa de responder — 404, como um token que nunca existiu. Antes
      * o link antigo continuava a mostrar o formulário vivo. Só se substituem
-     * pedidos por assinar nem recusar, por isso nenhum consentimento já dado
-     * (e a sua retirada) fica inalcançável.
+     * pedidos por assinar nem recusar. LF-100646: corrigido o email, o token de
+     * um consentimento assinado roda, e a confirmação leva o link novo ao
+     * endereço novo; se não sair, a equipa é avisada. A retirada nunca fica sem
+     * caminho: o link antigo é que deixa de valer.
      */
     private function consentForToken(string $token, array $with = []): ProposalRgpdConsent
     {
@@ -81,7 +83,7 @@ class RgpdConsentController extends Controller
             // consent snapshot wins once the holder has saved corrections.
             'clientData' => [
                 'name'  => $consent->client_name ?? $holder?->name ?? '',
-                'email' => $consent->client_email ?? $holder?->email ?? '',
+                'email' => $consent->currentEmail() ?? '',
                 'nif'   => $consent->client_nif ?? $holder?->nif ?? '',
                 'phone' => $consent->client_phone ?? $holder?->phone_number ?? '',
             ],
@@ -312,62 +314,10 @@ class RgpdConsentController extends Controller
                 }
             }
 
-            // Send the individual confirmation email to the holder that just signed,
-            // serving both as UX feedback and as RGPD evidence (Art. 7.1).
-            try {
-                $proposal = $consent->proposal;
-                $proposal?->loadProposalDetails();
-                $details = $proposal?->proposalDetails;
-                $pendingCount = $proposal
-                    ? $proposal->proposalRgpdConsents()
-                        ->whereNull('signed_at')->whereNull('rejected_at')->whereNull('superseded_at')
-                        ->count()
-                    : 0;
-
-                EmailNotificationService::send(
-                    'rgpd_consent_confirmed',
-                    [
-                        'client_name'           => $consent->client_name,
-                        'client_email'          => $consent->client_email,
-                        'client_nif'            => $consent->client_nif,
-                        'client_phone'          => $consent->client_phone,
-                        'signed_at_formatted'   => optional($consent->fresh()->signed_at)->format('d-m-Y H:i:s'),
-                        'proposal_id'           => $consent->proposal_id,
-                        'proposal_number'       => $proposal?->number,
-                        'financing_type'        => $details?->financing_type,
-                        // Lets the template tailor the "next step" copy: if other
-                        // holders still need to sign, we say so; if it was the
-                        // last signature, we hint the docs request is coming.
-                        'remaining_signatures'  => $pendingCount,
-                        'rgpd_withdraw_url'     => route('public.rgpd.show', ['token' => $consent->token]),
-                        // O âmbito consentido, agora preenchido, e a resposta que
-                        // o cliente deu à caixa de marketing — até aqui só o
-                        // gestor a via, na prova (LF-225).
-                        'marketing_consent'     => $consent->fresh()->marketing_consent,
-                        // A saída, a um clique, para quem autorizou as comunicações
-                        // de marketing — e a rede de segurança para o caso de alguém
-                        // ter escrito na página o endereço de outra pessoa.
-                        'marketing_unsubscribe_url' => ($marketingRow && !empty($marketingRow->unsubscribe_token))
-                            ? $marketingRow->unsubscribeUrl()
-                            : null,
-                        'scope_documents'       => \App\Support\ConsentDocumentScope::forProposal($proposal),
-                        // Este email sai DEPOIS da assinatura: «depois de autorizares»
-                        // já não se aplica.
-                        'scope_note'            => 'Vamos pedir-te estes documentos em breve.',
-                        // LF-1494: the company signed for, and no «pedido de
-                        // documentos em breve» while that type's list is paused.
-                        'company'               => \App\Models\ProposalRgpdConsent::companyFor($proposal, $consent->fresh()),
-                        'documents_paused'      => \App\Support\FundingDocumentsMode::paused($details?->financing_type),
-                    ],
-                    $proposal,
-                    $consent->client_email
-                );
-            } catch (\Throwable $e) {
-                Log::warning('Failed to send rgpd_consent_confirmed', [
-                    'consent_id' => $consent->id,
-                    'error'      => $e->getMessage(),
-                ]);
-            }
+            // Send the individual confirmation email to the holder that just signed.
+            $consent->sendConfirmedEmail(
+                ($marketingRow && !empty($marketingRow->unsubscribe_token)) ? $marketingRow->unsubscribeUrl() : null
+            );
 
             // Only advance the funnel when EVERY titular has a signed, live
             // consent. With multiple holders, the slowest one gates the

@@ -75,6 +75,35 @@ class RealEstateRgpdConsent extends Model
             : null;
     }
 
+    /**
+     * A confirmação ao proprietário que assinou, com o link de retirada. Também
+     * sai quando o email dele é corrigido (LF-100646), para o endereço actual
+     * do processo. True só quando saiu.
+     */
+    public function sendConfirmedEmail(): bool
+    {
+        try {
+            $consent = $this->fresh();
+            $process = $consent->process;
+            $email = $process?->owner_email ?: $consent->client_email;
+
+            return (bool) EmailNotificationService::send('real_estate_rgpd_consent_confirmed', [
+                'client_name' => $consent->client_name,
+                'client_email' => $email,
+                'client_nif' => $consent->client_nif,
+                'client_phone' => $consent->client_phone,
+                'process_number' => $process?->number,
+                'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
+                'marketing_consent' => $consent->marketing_consent,
+                'rgpd_withdraw_url' => route('public.real-estate-rgpd.show', ['token' => $consent->token]),
+            ], $process, $email);
+        } catch (\Throwable $e) {
+            Log::warning('real_estate_rgpd_consent_confirmed não enviado', ['consent_id' => $this->id, 'error' => $e->getMessage()]);
+
+            return false;
+        }
+    }
+
     public function process(): BelongsTo
     {
         return $this->belongsTo(RealEstateProcess::class, 'real_estate_process_id');

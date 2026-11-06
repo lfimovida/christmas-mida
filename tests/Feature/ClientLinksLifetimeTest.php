@@ -7,6 +7,9 @@ use App\Models\BusinessSector;
 use App\Models\Document;
 use App\Models\EmailNotificationType;
 use App\Models\FundingProposal;
+use App\Models\PortalRobotRun;
+use App\Models\ProcessClientEmail;
+use App\Models\ProcessClientEmailLink;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
@@ -18,10 +21,13 @@ use App\Models\RealEstatePropertyDocsRequest;
 use App\Models\User;
 use App\Services\DocumentStorageService;
 use App\Services\EmailNotificationService;
+use App\Services\PortalRobot\PortalRobotSessionService;
+use App\Services\RgpdConsentWithdrawalService;
 use Database\Seeders\EmailNotificationTypesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Mail\Events\MessageSending;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -239,6 +245,138 @@ class ClientLinksLifetimeTest extends TestCase
         $this->assertNull($proposal->fresh()->bank_choice_token);
     }
 
+    public function test_a_signed_holder_gets_the_new_withdrawal_link_at_the_new_address(): void
+    {
+        $proposal = $this->makeCreditProcess();
+        $holder = $this->holder($proposal, true);
+        $consent = $this->signedConsent($proposal, $holder);
+        $old = route('public.rgpd.show', ['token' => $consent->token]);
+
+        $this->correctEmail($proposal, $holder, 'novo@invalid.example')
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'foi enviada para o novo endereço'));
+        auth()->logout();
+
+        $new = route('public.rgpd.show', ['token' => $consent->fresh()->token]);
+        $this->assertNotSame($old, $new);
+        $this->assertStringContainsString($new, html_entity_decode($this->sent['novo@invalid.example']));
+        $this->assertArrayNotHasKey('antigo@invalid.example', $this->sent);
+        $this->assertLinkUnavailable($old);
+        $this->get($new)->assertOk()->assertInertia(fn ($page) => $page->where('clientData.email', 'novo@invalid.example'));
+        // A prova do que foi assinado fica como estava.
+        $this->assertSame('antigo@invalid.example', $consent->fresh()->client_email);
+    }
+
+    public function test_staff_are_warned_when_the_new_withdrawal_link_did_not_go_out(): void
+    {
+        EmailNotificationType::where('key', 'rgpd_consent_confirmed')->firstOrFail()->setting->update(['is_enabled' => false]);
+        $proposal = $this->makeCreditProcess();
+        $holder = $this->holder($proposal, true);
+        $this->signedConsent($proposal, $holder);
+
+        $this->correctEmail($proposal, $holder, 'novo@invalid.example')
+            ->assertSessionHas('warning', fn ($m) => str_contains($m, 'não saiu'))
+            ->assertSessionMissing('success');
+    }
+
+    public function test_a_holder_who_never_signed_gets_no_confirmation(): void
+    {
+        $proposal = $this->makeCreditProcess();
+
+        $this->correctEmail($proposal, $this->holder($proposal, true), 'novo@invalid.example')
+            ->assertSessionHas('success', fn ($m) => ! str_contains($m, 'foi enviada'));
+
+        $this->assertSame([], $this->sent);
+    }
+
+    public function test_a_partial_withdrawal_already_recorded_is_not_confirmed_again(): void
+    {
+        $proposal = $this->makeCreditProcess();
+        $holder = $this->holder($proposal, true);
+        $consent = $this->signedConsent($proposal, $holder);
+        DB::table('rgpd_withdrawal_requests')->insert([
+            'kind' => RgpdConsentWithdrawalService::PARTIAL_KIND_CREDIT,
+            'consent_id' => $consent->id,
+            'proposal_id' => $proposal->id,
+            'stopped' => '[]',
+            'requested_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->correctEmail($proposal, $holder, 'novo@invalid.example')->assertSessionHasNoErrors();
+
+        $this->assertArrayNotHasKey('novo@invalid.example', $this->sent);
+    }
+
+    public function test_a_holder_who_moved_off_a_shared_address_keeps_his_withdrawal_link(): void
+    {
+        $proposal = $this->makeCreditProcess();
+        $first = $this->holder($proposal, true);
+        $second = $this->holder($proposal, false);
+        $second->forceFill(['email' => $first->email])->save();
+        $consent = $this->signedConsent($proposal, $first);
+        $this->signedConsent($proposal, $second);
+        $this->assertNull(ProposalRgpdConsent::withdrawUrlForHolder($proposal, $first->id), 'Caixa partilhada: sem link.');
+
+        $this->correctEmail($proposal, $first, 'novo@invalid.example')->assertSessionHasNoErrors();
+
+        $this->assertStringContainsString(
+            $consent->fresh()->token,
+            (string) ProposalRgpdConsent::withdrawUrlForHolder($proposal->fresh(), $first->id)
+        );
+        $this->assertNull(ProposalRgpdConsent::withdrawUrlForRecipient($proposal->fresh(), 'novo2@invalid.example'));
+    }
+
+    public function test_the_reply_links_of_that_holder_rotate_even_for_a_second_holder(): void
+    {
+        $proposal = $this->makeCreditProcess();
+        $second = $this->holder($proposal, false);
+        $email = ProcessClientEmail::create([
+            'proposal_id' => $proposal->id,
+            'subject' => 'Assunto',
+            'body' => 'Corpo',
+            'user_id' => $this->ceo->id,
+            'status' => 'sent',
+        ]);
+        $link = fn (AccountHolder $holder, string $status) => ProcessClientEmailLink::create([
+            'process_client_email_id' => $email->id,
+            'proposal_id' => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'recipient_name' => $holder->name,
+            'recipient_email' => $holder->email,
+            'status' => $status,
+            'token' => ProcessClientEmailLink::generateUniqueToken(),
+            'expires_at' => now()->addDays(30),
+        ]);
+        $mine = $link($second, ProcessClientEmailLink::STATUS_SENT);
+        $other = $link($this->holder($proposal, true), ProcessClientEmailLink::STATUS_SENT);
+        $oldToken = $mine->token;
+
+        $this->correctEmail($proposal, $second, 'novo@invalid.example')->assertSessionHasNoErrors();
+        auth()->logout();
+
+        $this->assertNotSame($oldToken, $mine->fresh()->token);
+        $this->assertSame($other->token, $other->fresh()->token);
+        $this->assertLinkUnavailable(route('public.client-email-reply.show', ['token' => $oldToken]));
+    }
+
+    public function test_the_portal_email_sends_the_docs_link_only_to_the_addressee(): void
+    {
+        $proposal = $this->makeCreditProcess();
+
+        $this->assertTrue($proposal->isLinkAddressee($this->holder($proposal, true)));
+        $this->assertFalse($proposal->isLinkAddressee($this->holder($proposal, false)));
+
+        // O template só mostra o link quando falhou algum documento.
+        $run = new PortalRobotRun;
+        $run->documents = [['doc' => 'x', 'outcome' => 'failed']];
+        $notify = (new \ReflectionClass(PortalRobotSessionService::class))->getMethod('notifyClient');
+        $notify->invoke(null, $proposal, $this->holder($proposal, false), $run);
+
+        $this->assertArrayHasKey('segundo@invalid.example', $this->sent);
+        $this->assertStringNotContainsString($proposal->docs_request_token, $this->sent['segundo@invalid.example']);
+    }
+
     // ——— Lead 17: imobiliário ———
 
     private function ownerProcess(): RealEstateProcess
@@ -299,6 +437,76 @@ class ClientLinksLifetimeTest extends TestCase
             $consent->fresh()->token,
             (string) \App\Models\RealEstateRgpdConsent::withdrawUrlForProcess($process->fresh(), 'novo@invalid.example')
         );
+    }
+
+    public function test_a_signed_owner_gets_the_new_withdrawal_link_at_the_new_address(): void
+    {
+        $process = $this->ownerProcess();
+        $consent = $process->activeRgpdConsent();
+        $old = route('public.real-estate-rgpd.show', ['token' => $consent->token]);
+        $oldEmail = (string) $process->owner_email;
+
+        $this->actingAs($this->ceo)->patch(route('real-estate.process.update-owner', ['id' => $process->id]), [
+            'owner_name' => $process->owner_name, 'owner_email' => 'novo@invalid.example', 'owner_phone' => '912345678',
+        ])->assertSessionHas('success', fn ($m) => str_contains($m, 'reenvie-os') && str_contains($m, 'foi enviada para o novo endereço'));
+        auth()->logout();
+
+        $new = route('public.real-estate-rgpd.show', ['token' => $consent->fresh()->token]);
+        $this->assertNotSame($old, $new);
+        $this->assertStringContainsString($new, html_entity_decode($this->sent['novo@invalid.example']));
+        $this->assertArrayNotHasKey(mb_strtolower($oldEmail), $this->sent);
+        $this->assertLinkUnavailable($old);
+        $this->get($new)->assertOk()->assertInertia(fn ($page) => $page->where('clientData.email', 'novo@invalid.example'));
+    }
+
+    public function test_clearing_the_owner_email_warns_staff_and_mails_nobody(): void
+    {
+        $process = $this->ownerProcess();
+
+        $this->actingAs($this->ceo)->patch(route('real-estate.process.update-owner', ['id' => $process->id]), [
+            'owner_name' => $process->owner_name, 'owner_email' => '', 'owner_phone' => '912345678',
+        ])->assertSessionHas('warning', fn ($m) => str_contains($m, 'não saiu'));
+
+        $this->assertSame([], $this->sent);
+    }
+
+    /** @dataProvider sameAddressSpellings */
+    public function test_a_spelling_difference_in_the_owner_email_rotates_nothing_and_sends_nothing(string $stored): void
+    {
+        $process = $this->ownerProcess();
+        $process->forceFill(['owner_email' => $stored])->save();
+        $consent = $process->activeRgpdConsent();
+        $contract = RealEstateListingContractRequest::create(['real_estate_process_id' => $process->id, 'sent_at' => now()]);
+
+        $this->actingAs($this->ceo)->patch(route('real-estate.process.update-owner', ['id' => $process->id]), [
+            'owner_name' => $process->owner_name, 'owner_email' => 'dono@invalid.example', 'owner_phone' => '919999999',
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame($consent->token, $consent->fresh()->token);
+        $this->assertSame($contract->token, $contract->fresh()->token);
+        $this->assertSame([], $this->sent);
+    }
+
+    public static function sameAddressSpellings(): array
+    {
+        return [
+            'maiúsculas' => ['Dono@Invalid.Example'],
+            'espaços' => ['  dono@invalid.example '],
+        ];
+    }
+
+    public function test_a_spelling_difference_in_the_holder_email_rotates_nothing(): void
+    {
+        $proposal = $this->makeCreditProcess();
+        $holder = $this->holder($proposal, true);
+        $consent = $this->signedConsent($proposal, $holder);
+        $holder->forceFill(['email' => ' antigo@invalid.example '])->save();
+
+        $this->correctEmail($proposal, $holder, 'antigo@invalid.example')->assertSessionHasNoErrors();
+
+        $this->assertSame($proposal->docs_request_token, $proposal->fresh()->docs_request_token);
+        $this->assertSame($consent->token, $consent->fresh()->token);
+        $this->assertSame([], $this->sent);
     }
 
     // ——— Lead 20: cópias ———

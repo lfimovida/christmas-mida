@@ -50,7 +50,8 @@ class RealEstateRgpdConsentController extends Controller
         // pré-preenchido como no crédito) e o recibo (assinado).
         $clientData = $state === 'expired' ? null : [
             'name' => $consent->client_name ?? $process?->owner_name ?? '',
-            'email' => $consent->client_email ?? $process?->owner_email ?? '',
+            // LF-100646: o endereço actual; client_email fica como prova.
+            'email' => $process?->owner_email ?: ($consent->client_email ?? ''),
             'nif' => $consent->client_nif ?? $process?->owner_nif ?? '',
             'phone' => $consent->client_phone ?? $process?->owner_phone ?? '',
         ];
@@ -143,19 +144,7 @@ class RealEstateRgpdConsentController extends Controller
                 }
             }
 
-            try {
-                EmailNotificationService::send('real_estate_rgpd_consent_confirmed', [
-                    'client_name' => $consent->client_name,
-                    'client_email' => $consent->client_email,
-                    'client_nif' => $consent->client_nif,
-                    'client_phone' => $consent->client_phone,
-                    'process_number' => $process?->number,
-                    'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
-                    'marketing_consent' => $consent->marketing_consent,
-                ], $process, $consent->client_email);
-            } catch (\Throwable $e) {
-                Log::warning('real_estate_rgpd_consent_confirmed não enviado', ['consent_id' => $consent->id, 'error' => $e->getMessage()]);
-            }
+            $consent->sendConfirmedEmail();
 
             // The consent is what lets us ask for the contract, so this is the
             // moment it can go out — after the confirmation above, so the owner

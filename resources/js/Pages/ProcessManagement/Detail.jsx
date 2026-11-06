@@ -1958,9 +1958,12 @@ function HolderCard({ holderNumber, title = null, isCompany = false, holderName,
                 birth_date: birthDateValue || null
             }, {
                 preserveScroll: true,
-                onSuccess: () => {
+                onSuccess: (page) => {
                     setIsEditing(false);
-                    handleToast({ message: `${nouns.One} guardado`, type: 'success' });
+                    // LF-100646: um aviso do servidor (sai no toast global) não leva um verde ao lado.
+                    if (!page?.props?.flash?.warning) {
+                        handleToast({ message: `${nouns.One} guardado`, type: 'success' });
+                    }
                 },
                 onError: (errors) => {
                     handleToast({

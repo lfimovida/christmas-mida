@@ -472,7 +472,10 @@ final class PortalRobotSessionService
                 'client_name'        => $holder->name,
                 'obtained_documents' => $obtained,
                 'failed_documents'   => $failed,
-                'docs_url'           => $proposal->docs_request_token ? route('public.docs.show', ['token' => $proposal->docs_request_token]) : null,
+                // LF-100646: o link de documentos é do 1.º titular; não vai para outro.
+                'docs_url'           => $proposal->docs_request_token && $proposal->isLinkAddressee($holder)
+                    ? route('public.docs.show', ['token' => $proposal->docs_request_token])
+                    : null,
             ], $proposal, $holder->email);
         } catch (\Throwable $e) {
             Log::warning('LF-1560: falha ao avisar o cliente dos documentos obtidos', ['proposal_id' => $proposal->id, 'run_id' => $run->id]);

@@ -1841,37 +1841,60 @@ class Proposal extends Model
     }
 
     /**
-     * LF-100646 — o email de um titular foi corrigido: os links já entregues
-     * ficaram na caixa antiga. O consentimento assinado é dele; os documentos e
-     * a escolha do banco vão para o 1.º titular (o mesmo critério do envio). Só
-     * roda o que existe: um link que nunca saiu não passa a existir.
+     * LF-100646 — o titular a quem vão os documentos e a escolha do banco: o
+     * 1.º titular, com o mesmo critério do envio.
      */
-    public function rotateClientLinksFor(AccountHolder $holder): void
+    public function isLinkAddressee(AccountHolder $holder): bool
     {
-        ProposalRgpdConsent::where('proposal_id', $this->id)
+        $holders = AccountHolder::where('funding_proposal_id', $holder->funding_proposal_id);
+        $addressee = (clone $holders)->where('first_holder', true)->first() ?? $holders->first();
+
+        return $addressee?->id === $holder->id;
+    }
+
+    /**
+     * LF-100646 — o email de um titular foi corrigido: os links já entregues
+     * ficaram na caixa antiga. Só roda o que existe: um link que nunca saiu não
+     * passa a existir. A resposta ao email roda-se em vez de se fechar, porque o
+     * estado fechado ainda mostra os nomes dos ficheiros.
+     *
+     * Um consentimento assinado não se pode reenviar, por isso a confirmação vai
+     * para o endereço novo com o link de retirada novo: devolve se saiu, ou null
+     * quando não havia confirmação a enviar.
+     */
+    public function rotateClientLinksFor(AccountHolder $holder): ?bool
+    {
+        $signed = ProposalRgpdConsent::where('proposal_id', $this->id)
             ->where('account_holder_id', $holder->id)
             ->whereNotNull('signed_at')
             ->whereNull('rejected_at')
             ->whereNull('superseded_at')
+            ->orderBy('id')
+            ->get();
+        $signed->each(fn (ProposalRgpdConsent $consent) => $consent->update(['token' => ProposalRgpdConsent::generateUniqueToken()]));
+
+        ProcessClientEmailLink::where('proposal_id', $this->id)
+            ->where('account_holder_id', $holder->id)
+            ->where('status', ProcessClientEmailLink::STATUS_SENT)
             ->get()
-            ->each(fn (ProposalRgpdConsent $consent) => $consent->update(['token' => ProposalRgpdConsent::generateUniqueToken()]));
+            ->each(fn (ProcessClientEmailLink $link) => $link->update(['token' => ProcessClientEmailLink::generateUniqueToken()]));
 
-        $holders = AccountHolder::where('funding_proposal_id', $holder->funding_proposal_id);
-        $addressee = (clone $holders)->where('first_holder', true)->first() ?? $holders->first();
-        if ($addressee?->id !== $holder->id) {
-            return;
+        if ($this->isLinkAddressee($holder)) {
+            if (! empty($this->docs_request_token)) {
+                $this->docs_request_token = \App\Services\FundingDocumentRequestService::generateUniqueToken();
+            }
+            if (! empty($this->bank_choice_token)) {
+                do {
+                    $token = Str::random(64);
+                } while (self::where('bank_choice_token', $token)->exists());
+                $this->bank_choice_token = $token;
+            }
+            $this->save();
         }
 
-        if (! empty($this->docs_request_token)) {
-            $this->docs_request_token = \App\Services\FundingDocumentRequestService::generateUniqueToken();
-        }
-        if (! empty($this->bank_choice_token)) {
-            do {
-                $token = Str::random(64);
-            } while (self::where('bank_choice_token', $token)->exists());
-            $this->bank_choice_token = $token;
-        }
-        $this->save();
+        $consent = $signed->last();
+
+        return $consent && ! $consent->withdrawalAlreadyRecorded() ? $consent->sendConfirmedEmail() : null;
     }
 
     public function loadProposalDetails()

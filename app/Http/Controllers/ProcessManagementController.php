@@ -7013,7 +7013,7 @@ class ProcessManagementController extends Controller
         // invalidate it. The old token still resolves but the previous consent
         // is now in the wrong inbox — the consultant must click "Reenviar pedido"
         // to send a fresh request to the new address.
-        if (strcasecmp($oldEmail, $validated['email']) !== 0) {
+        if (strcasecmp(trim((string) $oldEmail), trim($validated['email'])) !== 0) {
             \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
                 ->where('account_holder_id', $holder->id)
                 ->whereNull('signed_at')
@@ -7021,11 +7021,16 @@ class ProcessManagementController extends Controller
                 ->whereNull('superseded_at')
                 ->update(['superseded_at' => now()]);
 
-            // LF-100646: os links já entregues ficaram na caixa antiga. O novo
-            // segue no próximo envio, e o link antigo diz ao cliente o que fazer.
-            $proposal->rotateClientLinksFor($holder);
+            // LF-100646: os links já entregues ficaram na caixa antiga. Os novos
+            // seguem no próximo envio; o de retirada segue já, na confirmação.
+            $confirmation = $proposal->rotateClientLinksFor($holder);
 
-            return redirect()->back()->with('success', 'Titular atualizado. Como o email mudou, os links já enviados deixaram de funcionar: reenvie o pedido para o novo endereço.');
+            if ($confirmation === false) {
+                return redirect()->back()->with('warning', 'Titular atualizado e links anteriores desativados, mas o email com o novo link de retirada do RGPD não saiu: o cliente não tem esse link até ao próximo email do processo. Verifique as Definições de Email e avise o cliente.');
+            }
+
+            return redirect()->back()->with('success', 'Titular atualizado. Como o email mudou, os links enviados para o endereço anterior deixaram de funcionar. Se houver pedidos em curso, reenvie-os a partir do processo.'
+                . ($confirmation ? ' A confirmação do RGPD, com o novo link de retirada, foi enviada para o novo endereço.' : ''));
         }
 
         return redirect()->back()->with('success', 'Account holder updated successfully');

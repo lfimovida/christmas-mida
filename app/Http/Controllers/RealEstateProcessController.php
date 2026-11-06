@@ -1289,7 +1289,9 @@ class RealEstateProcessController extends Controller
         }
 
         $previousEmail = $process->owner_email;
-        $emailChanged = ($validated['owner_email'] ?? null) !== $previousEmail;
+        // LF-100646: a assinatura pública grava o email como foi escrito.
+        $normaliseEmail = fn (?string $email) => mb_strtolower(trim((string) $email));
+        $emailChanged = $normaliseEmail($validated['owner_email'] ?? null) !== $normaliseEmail($previousEmail);
         $process->fill($validated)->save();
 
         // Email novo com pedido RGPD pendente: o link antigo deixa de contar e
@@ -1297,11 +1299,16 @@ class RealEstateProcessController extends Controller
         if ($emailChanged) {
             RealEstateRgpdConsent::supersedePendingFor($process);
 
-            // LF-100646: os links já entregues ficaram na caixa antiga. O novo
-            // segue no próximo envio, e o link antigo diz ao proprietário o que fazer.
-            $process->rotateOwnerLinks($previousEmail);
+            // LF-100646: os links já entregues ficaram na caixa antiga. Os novos
+            // seguem no próximo envio; o de retirada segue já, na confirmação.
+            $confirmation = $process->rotateOwnerLinks($previousEmail);
 
-            return redirect()->back()->with('success', 'Dados do proprietário guardados. Como o email mudou, os links já enviados deixaram de funcionar: reenvia o pedido para o novo endereço.');
+            if ($confirmation === false) {
+                return redirect()->back()->with('warning', 'Dados do proprietário guardados e links anteriores desativados, mas o email com o novo link de retirada do RGPD não saiu: o proprietário não tem esse link até ao próximo email do processo. Verifique o email e as Definições de Email e avise o proprietário.');
+            }
+
+            return redirect()->back()->with('success', 'Dados do proprietário guardados. Como o email mudou, os links enviados para o endereço anterior deixaram de funcionar. Se houver pedidos em curso, reenvie-os a partir do processo.'
+                . ($confirmation ? ' A confirmação do RGPD, com o novo link de retirada, foi enviada para o novo endereço.' : ''));
         }
 
         return redirect()->back()->with('success', 'Dados do proprietário guardados.');

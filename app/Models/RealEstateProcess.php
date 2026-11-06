@@ -587,24 +587,36 @@ class RealEstateProcess extends Model
      * contrato recebido e por validar continua no mesmo pedido, e o próximo
      * envio leva o link novo. O CPCV só se ia para o proprietário (pode ser do
      * comprador); o RGPD por assinar já é substituído por quem chama.
+     *
+     * Um consentimento assinado não se pode reenviar, por isso a confirmação vai
+     * para o endereço novo com o link de retirada novo: devolve se saiu, ou null
+     * quando não havia confirmação a enviar.
      */
-    public function rotateOwnerLinks(?string $previousEmail): void
+    public function rotateOwnerLinks(?string $previousEmail): ?bool
     {
-        $rotate = fn ($query, string $model) => $query->get()
+        $rotate = fn ($query, string $model) => $query->orderBy('id')->get()
             ->each(fn ($row) => $row->update(['token' => $model::generateUniqueToken()]));
         $open = fn (string $model) => $model::where('real_estate_process_id', $this->id)->whereNull('superseded_at');
 
         $rotate($open(RealEstateListingContractRequest::class)->whereNull('validated_at'), RealEstateListingContractRequest::class);
         $rotate($open(RealEstatePropertyDocsRequest::class), RealEstatePropertyDocsRequest::class);
         $rotate($open(RealEstateOfferChoiceRequest::class), RealEstateOfferChoiceRequest::class);
-        $rotate($open(RealEstateRgpdConsent::class)->whereNotNull('signed_at')->whereNull('rejected_at'), RealEstateRgpdConsent::class);
+        $signed = $rotate($open(RealEstateRgpdConsent::class)->whereNotNull('signed_at')->whereNull('rejected_at'), RealEstateRgpdConsent::class);
 
         if (filled($previousEmail)) {
             $rotate(
-                $open(RealEstateCpcvSignatureRequest::class)->whereNull('validated_at')->whereRaw('LOWER(recipient_email) = ?', [mb_strtolower(trim($previousEmail))]),
+                $open(RealEstateCpcvSignatureRequest::class)->whereNull('validated_at')->whereRaw('LOWER(TRIM(recipient_email)) = ?', [mb_strtolower(trim($previousEmail))]),
                 RealEstateCpcvSignatureRequest::class
             );
         }
+
+        $consent = $signed->last();
+        if (! $consent || \App\Http\Controllers\RealEstateRgpdConsentController::withdrawnAt($consent) !== null) {
+            return null;
+        }
+
+        // Sem endereço novo não há para onde mandar, e a caixa antiga é a errada.
+        return blank($this->owner_email) ? false : $consent->sendConfirmedEmail();
     }
 
     public function activeRgpdConsent(): ?RealEstateRgpdConsent

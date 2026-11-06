@@ -118,7 +118,9 @@ class RgpdConsentWithdrawalService
         // and tell them whether to chase the banks.
         $context = [
             'client_name' => $consent->client_name,
-            'client_email' => $consent->client_email,
+            // LF-100646: the holder's address today; a corrected email leaves
+            // the snapshot pointing at the old mailbox.
+            'client_email' => $consent->currentEmail(),
             // LF-252: the bank notice names the titular the way the bank knows
             // him; the tx anonymises both, so they are captured here.
             'client_nif' => $consent->client_nif,
@@ -144,8 +146,8 @@ class RgpdConsentWithdrawalService
                     ->whereNull('rejected_at')
                     ->whereNull('superseded_at')
                     ->where('id', '!=', $consent->id)
-                    ->get(['client_email', 'client_name'])
-                    ->map(fn ($c) => ['email' => $c->client_email, 'name' => $c->client_name])
+                    ->get(['account_holder_id', 'client_email', 'client_name'])
+                    ->map(fn ($c) => ['email' => $c->currentEmail(), 'name' => $c->client_name])
                     ->all()
                 : [],
         ];
