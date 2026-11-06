@@ -28,6 +28,12 @@ class MidaAutomaticTicketSupport
         return (bool) config('mida_ticket_support.enabled', false);
     }
 
+    /** LF-100391 Slice 2: the tickets Mida analyses, so their ProjectsTasks card waits (D2). */
+    public static function admits(string $category): bool
+    {
+        return self::enabled() && $category === 'duvida';
+    }
+
     /** Queued payload contains only an ID and hash, never customer/ticket text. */
     public static function fingerprint(SupportTicket $ticket): string
     {
@@ -38,7 +44,7 @@ class MidaAutomaticTicketSupport
 
     public function schedule(SupportTicket $ticket): void
     {
-        if (! self::enabled() || $ticket->category !== 'duvida') {
+        if (! self::admits($ticket->category)) {
             return;
         }
         $fingerprint = self::fingerprint($ticket);
@@ -67,13 +73,23 @@ class MidaAutomaticTicketSupport
                 }
                 // Same provenance shape as process(); no comment is written on this path.
                 $status = $ticket->getRawOriginal('status');
-                $query->toBase()->update(['mida_automation' => json_encode(['state' => 'escalated',
-                    'fingerprint' => $fingerprint, 'reason' => 'service_failure', 'explanation' => $fallback['explanation'],
-                    'provenance' => ['kind' => 'escalation', 'fingerprint' => $fingerprint, 'rule_id' => $fallback['rule_id'],
-                        'classification' => $fallback['classification'], 'status_from' => $status, 'status_to' => $status,
-                        'requires_human_review' => true, 'body_sha256' => null, 'verification_sha256' => null,
-                        'manual_coverage' => null, 'reason' => $fallback['reason'], 'sources' => []],
-                    'completed_at' => now()->toISOString(), 'notified' => true, 'author_informed' => false], JSON_THROW_ON_ERROR)]);
+                DB::transaction(function () use ($query, $fingerprint, $fallback, $ticket, $status) {
+                    $escalated = $query->toBase()->update(['mida_automation' => json_encode(['state' => 'escalated',
+                        'fingerprint' => $fingerprint, 'reason' => 'service_failure', 'explanation' => $fallback['explanation'],
+                        'provenance' => ['kind' => 'escalation', 'fingerprint' => $fingerprint, 'rule_id' => $fallback['rule_id'],
+                            'classification' => $fallback['classification'], 'status_from' => $status, 'status_to' => $status,
+                            'requires_human_review' => true, 'body_sha256' => null, 'verification_sha256' => null,
+                            'manual_coverage' => null, 'reason' => $fallback['reason'], 'sources' => []],
+                        'completed_at' => now()->toISOString(), 'notified' => true, 'author_informed' => false], JSON_THROW_ON_ERROR)]);
+                    // LF-100391 Slice 2 (PR-2, Q6): a real escalation, alerted once; the store request's
+                    // after-response push then creates the card (escalated_at opens the PR-1 gate). In one
+                    // transaction: if the alert fails the ticket stays «queued» and the stale recovery
+                    // escalates it 30 minutes on.
+                    if ($escalated === 1) {
+                        TicketEscalation::mark($ticket->id, TicketEscalation::MIDA_ENQUEUE_FAILED);
+                        TicketEscalation::notifySupport($ticket);
+                    }
+                });
             } catch (Throwable $failure) {
                 Log::warning('MIDA ticket fallback failed', ['ticket_id' => $ticket->id, 'type' => get_class($failure)]);
             }
@@ -101,6 +117,7 @@ class MidaAutomaticTicketSupport
             }
             if (in_array($audit['state'] ?? '', ['answered', 'escalated'], true)) {
                 $this->deliver($ticket);
+                $this->cardIfEscalated($id);
 
                 return 'done';
             }
@@ -188,6 +205,12 @@ class MidaAutomaticTicketSupport
                         $ticket->forceFill(['mida_suggestion' => $draft]);
                     }
                 }
+                if (! $answer) {
+                    // LF-100391 Slice 2 (PR-2): a failure (job, model, verifier, Mida off) or Mida's own
+                    // decision that a human must answer, a draft for review included.
+                    TicketEscalation::mark($id, $draft['reason'] === 'service_failure'
+                        ? TicketEscalation::MIDA_FAILURE : TicketEscalation::MIDA_ESCALATED);
+                }
                 $ticket->forceFill(['mida_automation' => ['state' => $answer ? 'answered' : 'escalated',
                     'fingerprint' => $fingerprint, 'reason' => $answer ? null : $draft['reason'],
                     'explanation' => $answer ? self::ANSWERED[$provenance['manual_coverage']] : $draft['explanation'],
@@ -199,6 +222,7 @@ class MidaAutomaticTicketSupport
                 return 'busy';
             }
             $this->deliver($ticket);
+            $this->cardIfEscalated($id);
 
             return 'done';
         } catch (HttpExceptionInterface $e) {
@@ -215,6 +239,15 @@ class MidaAutomaticTicketSupport
             return 'busy';
         } finally {
             $lock->release();
+        }
+    }
+
+    /** LF-100391 Slice 2 (PR-2): the card of an escalated ticket, tried now; the sweep retries. */
+    private function cardIfEscalated(int $id): void
+    {
+        $ticket = SupportTicket::find($id);
+        if ($ticket?->escalated_at !== null) {
+            TicketEscalation::pushCard($ticket);
         }
     }
 
@@ -242,6 +275,30 @@ class MidaAutomaticTicketSupport
             'explanation' => MidaTicketSuggestionService::REASONS[$reason], 'body' => null, 'sources' => []];
     }
 
+    /**
+     * LF-100391 Slice 2 (PR-2): finishes the delivery of an escalation recorded by process()
+     * whose alert never went out (the flag was turned off, or the alert kept failing until the
+     * job gave up). Under the job's own lock, so it never races a running analysis; no Mida
+     * call. True when the ticket was handled (or nothing was left to do).
+     */
+    public function deliverPendingEscalation(int $id): bool
+    {
+        $lock = Cache::lock('mida-ticket-auto:'.$id, 600);
+        if (! $lock->get()) {
+            return false;
+        }
+        try {
+            $ticket = SupportTicket::find($id);
+            if ($ticket && ($ticket->mida_automation['state'] ?? null) === 'escalated') {
+                $this->deliver($ticket);
+            }
+
+            return true;
+        } finally {
+            $lock->release();
+        }
+    }
+
     private function deliver(SupportTicket $ticket): void
     {
         DB::transaction(function () use ($ticket) {
@@ -250,13 +307,16 @@ class MidaAutomaticTicketSupport
                 return;
             }
             $audit = $ticket->mida_automation;
-            if (! self::enabled() || ($audit['notified'] ?? false)
-                || ! in_array($audit['state'] ?? '', ['answered', 'escalated'], true)) {
+            // LF-100391 Slice 2 (PR-2): an escalation already recorded is delivered whatever the flag
+            // (the flag stops new Mida work, not the hand-off of work already done). Answers keep
+            // the flag check as before.
+            if (($audit['notified'] ?? false) || ! in_array($audit['state'] ?? '', ['answered', 'escalated'], true)
+                || ($audit['state'] === 'answered' && ! self::enabled())) {
                 return;
             }
             $key = $audit['fingerprint'];
             if ($audit['state'] === 'escalated') {
-                SupportTicketReplyNotifier::notifySupport($ticket, $key);
+                TicketEscalation::notifySupport($ticket);
             }
             if ($audit['author_informed']) {
                 SupportTicketReplyNotifier::notifyAuthor($ticket,

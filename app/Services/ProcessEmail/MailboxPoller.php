@@ -47,9 +47,10 @@ use Illuminate\Support\Facades\Log;
  *    Email → mailbox_connection_failed). Volta a ler quando ela voltar a
  *    ligar a caixa.
  *    LF-100519 (the mail host bans the IP after 5 failed logins in an hour):
- *    LF-100521: ONE refusal and the mailbox stops (MailLoginGuard allows each
- *    account 1 refusal an hour, so a second try would wait the hour anyway,
- *    and a stale mailbox keeps one of the managers' two slots, never both); rows
+ *    LF-100521: ONE refusal and the mailbox stops (a stored password the
+ *    server refused will not become right by itself: retrying only spends
+ *    the account's and the managers' MailLoginGuard budget; since 02/11 that
+ *    budget is config, see MailLoginGuard); rows
  *    with the SAME address (DEV's test mailbox linked to the whole team) are
  *    one account on the server and share the count: one refusal counts for
  *    all of them and they stop together. Reading resumes only when the

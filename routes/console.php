@@ -100,11 +100,13 @@ Schedule::command('reminders:credit-process')
 // Client birthday reminders. Runs daily; the command itself applies the
 // weekend/holiday "previous business day" shift and the lead + day-of offsets,
 // and is idempotent via the reminder_logs ledger.
+// LF-1635: hourly through the day, so an email postponed because the mail server
+// was down at 07:15 goes out when it returns (the reminder is only due that day).
 Schedule::command('reminders:send-birthdays')
-    ->dailyAt('07:15')
+    ->cron('15 7-20 * * *') // 07:15 (as before), then hourly until 20:15
     ->timezone('Europe/Lisbon')
     ->onOneServer()
-    ->withoutOverlapping();
+    ->withoutOverlapping(55);
 
 // Email dos processos (LF-100372): lê as caixas ligadas pelas gestoras. Cada
 // caixa tem a sua vez (next_poll_at, PROCESS_EMAIL_POLL_MINUTES) e a sua espera
@@ -292,6 +294,22 @@ Schedule::command('reminders:real-estate-owner')
 // segredo trocado): repete o envio. Inerte sem PROJECTSTASKS_TICKETS_URL/SECRET.
 // Corre no serviço `scheduler` (schedule:work), que recebe as mesmas variáveis.
 Schedule::command('tickets:sync-projectstasks')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
+// LF-100391 Slice 2 (PR-2) — um ticket que espera pela MIDA há 30 minutos passa a humano
+// (mida_stale). Corre sempre, também com a flag desligada (D8): só toca tickets já admitidos.
+Schedule::command('tickets:escalate-stale-mida')
+    ->everyFifteenMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
+// LF-100391 Slice 2 (PR-4) — lembrete 120 h depois de uma resposta da MIDA sem reação e fecho
+// (closure_reason=no_reply) às 168 h. Corre sempre, também com a flag desligada (D8).
+Schedule::command('tickets:close-unanswered-mida')
     ->everyFifteenMinutes()
     ->timezone('Europe/Lisbon')
     ->onOneServer()

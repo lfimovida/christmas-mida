@@ -237,6 +237,55 @@ class MidaTicketLessConservativeTest extends TestCase
             fn ($n) => $n->event === SupportTicketSiteAlertNotification::ESCALATED);
     }
 
+    public static function humanActionsAfterTheAnswer(): array
+    {
+        // [action, escalation_reason]
+        return [
+            'author replies (D3)' => ['author_reply', 'author_comment'],
+            'manager replies (D4)' => ['manager_reply', 'manager_comment'],
+            'manager takes it into review (D4)' => ['manager_review', 'manager_status'],
+            'author: «Não resolvido» (D10)' => ['unresolved', 'author_unresolved'],
+        ];
+    }
+
+    /**
+     * LF-100391 Slice 2 PR-3, end to end with ProjectsTasks on and no interlock: the published
+     * answer makes no card; the first human action after it hands the ticket to a human and
+     * makes the one card; a replay of the job publishes nothing more.
+     */
+    #[DataProvider('humanActionsAfterTheAnswer')]
+    public function test_a_published_answer_then_a_human_action_makes_the_card_once(string $action, string $reason): void
+    {
+        config(['services.projectstasks.tickets_url' => 'https://board.test/api/ingest/tickets',
+            'services.projectstasks.tickets_secret' => 'segredo-sintetico']);
+        Http::fake(['board.test/*' => fn ($request) => Http::response(['ok' => true, 'taskId' => 'LF-'.$request->data()['ticket']['id']], 201)]);
+
+        $ticket = $this->runTicket('Como altero o meu perfil?', 'Não sei onde mudar os dados do perfil.');
+        $this->assertSame(SupportTicket::CARD_ON_ESCALATION, $ticket->projectstasks_card_mode);
+        $this->assertSame('answered', $ticket->mida_automation['state']);
+        Http::assertNothingSent();
+        $answer = $ticket->comments()->sole();
+
+        $response = match ($action) {
+            'author_reply' => $this->actingAs($this->author)->post(route('tickets.comment', $ticket), ['body' => 'Não encontro o menu.']),
+            'manager_reply' => $this->actingAs($this->manager)->post(route('tickets.comment', $ticket), ['body' => 'Já explico.']),
+            'manager_review' => $this->actingAs($this->manager)->patch(route('admin.tickets.update', $ticket), ['status' => SupportTicket::STATUS_IN_REVIEW]),
+            'unresolved' => $this->actingAs($this->author)->post(route('tickets.mida-feedback', $ticket), ['comment_id' => $answer->id, 'feedback' => 'unresolved']),
+        };
+        $response->assertSessionHasNoErrors();
+        $this->assertSame('done', app(MidaAutomaticTicketSupport::class)->process($ticket->id, $ticket->mida_automation['fingerprint']));
+        $this->artisan('tickets:sync-projectstasks')->assertExitCode(0);
+
+        $ticket->refresh();
+        $this->assertSame($reason, $ticket->escalation_reason);
+        $this->assertNotNull($ticket->escalated_at);
+        $this->assertSame('escalated', $ticket->mida_automation['state']);
+        $this->assertSame('LF-'.$ticket->id, $ticket->projectstasks_task_id);
+        Http::assertSentCount(1);
+        $this->assertSame(1, $ticket->comments()->whereNotNull('mida_key')->count(), 'no second Mida answer');
+        $this->assertSame([1, 1], [$this->provider->calls, $this->provider->verifierCalls]);
+    }
+
     public function test_no_manual_hit_still_gets_a_general_answer_marked_not_from_the_manual(): void
     {
         $this->manual->shouldReceive('search')->andReturn([]);
@@ -1180,7 +1229,8 @@ class MidaTicketLessConservativeTest extends TestCase
             $support->schedule($ticket);
             $fingerprint = $ticket->fresh()->mida_automation['fingerprint'];
             $support->process($ticket->id, $fingerprint);
-            $this->assertSame('invalidated', $ticket->fresh()->mida_automation['state'], $change);
+            // LF-100391 PR-3 (D4): a manager reply hands the ticket to a human (escalated).
+            $this->assertSame($change === 'reply' ? 'escalated' : 'invalidated', $ticket->fresh()->mida_automation['state'], $change);
             $this->assertSame(0, $ticket->comments()->whereNotNull('mida_key')->count(), $change);
             // A replay of the same job cannot publish afterwards.
             $this->provider->callback = null;
@@ -1200,13 +1250,14 @@ class MidaTicketLessConservativeTest extends TestCase
         $proposal->id = 991;
         (new ReflectionMethod(\App\Services\RgpdConsentWithdrawalService::class, 'anonymiseSupportTickets'))->invoke(null, $proposal);
 
-        $this->assertNull($ticket->fresh()->mida_automation);
+        // LF-100391 Slice 2: a data-free «purged» marker (see anonymiseSupportTickets).
+        $this->assertSame(['state' => 'purged'], $ticket->fresh()->mida_automation);
         $this->assertNull($comment->fresh()->mida_provenance);
         $this->actingAs($this->author)->post(route('tickets.mida-feedback', $ticket),
             ['comment_id' => $comment->id, 'feedback' => 'resolved'])->assertSessionHasErrors('feedback');
         $this->assertSame(SupportTicket::STATUS_OPEN, $ticket->fresh()->status);
         app(MidaAutomaticTicketSupport::class)->process($ticket->id, $fingerprint);
-        $this->assertNull($ticket->fresh()->mida_automation);
+        $this->assertSame(['state' => 'purged'], $ticket->fresh()->mida_automation);
         $this->assertSame(1, $ticket->comments()->count());
     }
 
