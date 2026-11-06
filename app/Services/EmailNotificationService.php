@@ -554,9 +554,7 @@ class EmailNotificationService
      */
     private static function clientWithdrawUrl(string $typeKey, ?Model $relatedModel, string $recipient): ?string
     {
-        // LF-100642: o email do código não leva o link. Link e código juntos
-        // bastavam para retirar, a quem recebesse esse email reencaminhado.
-        if (! EmailNotificationType::isClientFacingKey($typeKey) || in_array($typeKey, ['rgpd_consent_rejected', 'rgpd_withdrawal_code'], true)) {
+        if (! EmailNotificationType::isClientFacingKey($typeKey) || $typeKey === 'rgpd_consent_rejected') {
             return null;
         }
 

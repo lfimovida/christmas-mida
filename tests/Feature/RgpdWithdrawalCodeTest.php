@@ -442,7 +442,6 @@ class RgpdWithdrawalCodeTest extends TestCase
         $type = EmailNotificationType::where('key', 'rgpd_withdrawal_code')->sole();
 
         $this->assertTrue((bool) $type->setting->is_enabled);
-        $this->assertTrue($type->isClientFacing());
         $this->assertFalse($type->allowsCopies());
         $this->assertTrue($type->setting->includesFormEmail());
     }

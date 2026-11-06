@@ -89,8 +89,6 @@ class EmailNotificationType extends Model
         'real_estate_cpcv_signature_request',
         // Simulador de crédito — quem pediu a simulação
         'credit_simulation_sent',
-        // LF-100642: o código que confirma a retirada do RGPD
-        'rgpd_withdrawal_code',
     ];
 
     /**
@@ -122,6 +120,8 @@ class EmailNotificationType extends Model
         'user_set_password',
         'trainee_set_password',
         // LF-100642: uma cópia do código confirmava a retirada por outra pessoa.
+        // Não está em CLIENT_FACING_KEYS porque não passa por send() (sai por
+        // notifyNow); sem cópias, a página grava-o sempre como «form_email».
         'rgpd_withdrawal_code',
     ];
 
