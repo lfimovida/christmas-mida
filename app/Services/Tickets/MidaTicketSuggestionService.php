@@ -775,14 +775,19 @@ class MidaTicketSuggestionService
 
     /**
      * A person's name: two or more capitalised or all-caps words («Maria Silva», «MARIA SILVA»)
-     * that are not a published manual title or a known acronym, or a common Portuguese first
+     * that are not a known acronym or an INTERFACE_TERMS phrase, or a common Portuguese first
      * name in any case («o cliente maria»).
+     *
+     * PR-A, review round 2: article titles are no longer cut out of the text first. A title is
+     * editable (any published article, also restricted or outside Mida), so «Pacheco Vilhena» as a
+     * title exempted that name, and «Agenda da Maria» the first name in it. This check reads no
+     * article and no database row: only the ticket text and the lists in code.
      */
     private function containsPersonName(string $text): bool
     {
         // Round 9 (R8-02): title and message joined, so «Aleksandr» + «Petrov» is one name;
         // common words (sentence openers such as «Como», «Bom dia») never count as a name.
-        $text = preg_replace('/\R/u', ' ', $this->withoutPlatformLabels($text));
+        $text = preg_replace('/\R/u', ' ', $text);
         preg_match_all('/(?<![\p{L}\p{N}])\p{Lu}[\p{L}]+(?:[ -]+(?:d[aeo]s?[ -]+)?\p{Lu}[\p{L}]+)+(?![\p{L}\p{N}])/u', $text, $sequences);
         $names = self::firstNames();
         foreach ($sequences[0] as $sequence) {
@@ -932,17 +937,6 @@ PROMPT;
         return ManualArticle::where('status', 'published')->pluck('title')
             ->map(fn ($title) => trim((string) $title))->filter(fn ($title) => mb_strlen($title) >= 3)
             ->sortByDesc(fn ($title) => mb_strlen($title))->values()->all();
-    }
-
-    /** Titles of published manual articles, removed only for the proper-name check. */
-    private function withoutPlatformLabels(string $text): string
-    {
-        foreach ($this->platformLabels() as $title) {
-            // Round 8: the preflight text is folded, so the title is folded the same way.
-            $text = preg_replace('/(?<![\p{L}\p{N}])'.preg_quote(self::fold($title), '/').'(?![\p{L}\p{N}])/u', ' ', $text);
-        }
-
-        return $text;
     }
 
     private function modelFailure(SupportTicket $ticket, string $code): array

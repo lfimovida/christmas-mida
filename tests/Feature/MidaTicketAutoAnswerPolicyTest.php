@@ -437,6 +437,112 @@ that only says the documentation does not allow confirming something', MidaTicke
         return ['restricted article (CreditManager only)' => [false], 'public article' => [true]];
     }
 
+    // ── Review round 2: article TITLES never exempt a name (inherited from main) ─────────
+
+    /** An article whose editable title is made of surnames (or holds a first name). */
+    private function titledArticle(string $title, array $extra = []): ManualArticle
+    {
+        $article = ManualArticle::create(array_merge(['slug' => 'titulo-'.md5($title.json_encode($extra)), 'title' => $title,
+            'category' => 'Geral', 'body' => 'Texto do artigo.', 'status' => 'published', 'include_in_mida' => true,
+            'is_general' => true], $extra));
+        if (($extra['is_general'] ?? true) === false) {
+            $article->roles()->sync([Role::where('name', 'CreditManager')->value('id')]);
+        }
+
+        return $article;
+    }
+
+    public static function titleVariants(): array
+    {
+        return [
+            'public article titled with surnames' => [[]],
+            'restricted article, same title' => [['is_general' => false]],
+            'article excluded from Mida' => [['include_in_mida' => false]],
+            'unpublished article' => [['status' => 'draft']],
+        ];
+    }
+
+    #[DataProvider('titleVariants')]
+    public function test_an_article_title_never_exempts_the_name_in_it(array $extra): void
+    {
+        $this->titledArticle('Pacheco Vilhena', $extra);
+
+        $ticket = $this->runTicket('Pedido', 'O Pacheco Vilhena pediu a lista.');
+
+        $this->assertEscalated($ticket, 'process_data', 'preflight.personal_data.person_name');
+        $this->assertSame(0, $this->provider->calls);
+    }
+
+    public function test_a_first_name_in_an_article_title_is_still_a_first_name(): void
+    {
+        $this->titledArticle('Agenda da Maria');
+
+        // Same case as the title: before the fix the title was cut out of the text, «Maria» with it.
+        $blocked = app(MidaTicketSuggestionService::class)->preflightEscalation($this->ticket('Pedido', 'Na Agenda da Maria está a lista?'));
+
+        $this->assertSame('preflight.personal_data.person_name', $blocked['rule_id'] ?? null);
+    }
+
+    public function test_a_name_in_no_article_still_escalates(): void
+    {
+        $blocked = app(MidaTicketSuggestionService::class)->preflightEscalation($this->ticket('Pedido', 'O Pacheco Vilhena pediu a lista.'));
+
+        $this->assertSame('preflight.personal_data.person_name', $blocked['rule_id'] ?? null);
+    }
+
+    public function test_renaming_or_removing_the_titled_article_never_changes_the_decision(): void
+    {
+        $names = $this->ticket('Pedido', 'O Pacheco Vilhena pediu a lista.');
+        $labels = $this->ticket('Lista Por Prioridade', 'O que aparece na lista Por Prioridade?');
+        $decide = fn () => [app(MidaTicketSuggestionService::class)->preflightEscalation($names)['rule_id'] ?? null,
+            app(MidaTicketSuggestionService::class)->preflightEscalation($labels)];
+
+        $states = [$decide()];
+        $article = $this->titledArticle('Opções');
+        $article->update(['title' => 'Pacheco Vilhena']);
+        $states[] = $decide();
+        $article->update(['title' => 'Lista Por Prioridade Pacheco Vilhena']);
+        $states[] = $decide();
+        $article->delete();
+        $states[] = $decide();
+
+        foreach ($states as $state) {
+            $this->assertSame(['preflight.personal_data.person_name', null], $state);
+        }
+    }
+
+    public function test_a_title_changed_after_a_draft_cannot_turn_a_name_into_a_reusable_draft(): void
+    {
+        $ticket = $this->ticket('Pedido', 'O Pacheco Vilhena pediu a lista. Como funcionam as prioridades Alta, Média e Baixa?');
+        $service = app(MidaTicketSuggestionService::class);
+        // A draft stored for this ticket (as if a manager had one before), then a title is renamed.
+        $draft = ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
+            'explanation' => MidaTicketSuggestionService::REASONS['human_review_required'], 'body' => self::PRIORITY_ANSWER,
+            'evidence_quote' => self::PRIORITY_QUOTE, 'sources' => [], 'selected_source_id' => null, 'requires_human_review' => true,
+            'fingerprint' => $service->fingerprint($ticket, true), 'mode' => 'automatic', 'created_at' => now()->toISOString()];
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_suggestion' => json_encode($draft)]);
+        $this->travel(1)->second();
+        $this->titledArticle('Pacheco Vilhena');
+
+        $this->assertNull($service->current($ticket->fresh()), 'a new published article changes the fingerprint');
+        app(\App\Services\Tickets\MidaAutomaticTicketSupport::class)->schedule($ticket->fresh());
+        $this->artisan('queue:work', ['connection' => 'mida_tickets', '--queue' => 'mida-tickets',
+            '--stop-when-empty' => true, '--tries' => 3, '--sleep' => 0, '--memory' => 2048])->assertExitCode(0);
+        $this->assertEscalated($ticket, 'process_data', 'preflight.personal_data.person_name');
+        $this->assertSame(0, $this->provider->calls);
+    }
+
+    public function test_the_name_check_reads_no_article(): void
+    {
+        $ticket = $this->ticket('Lista Por Prioridade', 'O Pacheco Vilhena pediu a Lista Por Prioridade.');
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $method = new \ReflectionMethod(MidaTicketSuggestionService::class, 'containsPersonName');
+        $this->assertTrue($method->invoke(app(MidaTicketSuggestionService::class),
+            MidaTicketSuggestionService::fold($ticket->title)."\n".MidaTicketSuggestionService::fold($ticket->description)));
+        $this->assertSame([], array_values(array_filter(DB::getQueryLog(), fn ($q) => str_contains($q['query'], 'manual_articles'))));
+    }
+
     #[DataProvider('articleVisibility')]
     public function test_codex_names_put_in_an_article_never_exempt_them_from_the_name_check(bool $general): void
     {
