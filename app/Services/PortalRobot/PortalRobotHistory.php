@@ -155,10 +155,18 @@ final class PortalRobotHistory
     /** E5 — the session ended ($at) and the service never reported the exit. */
     public static function unconfirmed(PortalRobotSession $session, CarbonInterface $at): void
     {
-        $what = $session->reason === 'expired'
-            ? self::PREFIX . 'sessão ' . self::in($session) . ' expirada às ' . self::stamp($at) . ' (limite da plataforma)'
-            : self::PREFIX . 'ligação ' . self::to($session) . ' terminada às ' . self::stamp($at) . ' (' . self::reason($session->reason) . ')';
-        self::write($session, $what . '; saída do robô não confirmada pelo serviço.');
+        $entered = $session->authenticated_at !== null;
+        $what = match (true) {
+            $session->reason === 'expired' => self::PREFIX . 'sessão ' . self::in($session) . ' expirada às ' . self::stamp($at) . ' (limite da plataforma)',
+            $entered => self::PREFIX . 'sessão ' . self::in($session) . ' terminada às ' . self::stamp($at),
+            default => self::PREFIX . 'ligação ' . self::to($session) . ' terminada às ' . self::stamp($at) . ' (' . self::reason($session->reason) . ')',
+        };
+        $docs = '';
+        if ($entered) {
+            [$obtained, $total] = self::counts($session);
+            $docs = "; documentos obtidos: {$obtained} de {$total}";
+        }
+        self::write($session, $what . '; saída do robô não confirmada pelo serviço' . $docs . '.');
     }
 
     /** @return array{0: int, 1: int} documents of this session obtained (filed or already there) / asked for */

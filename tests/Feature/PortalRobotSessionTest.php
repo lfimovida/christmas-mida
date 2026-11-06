@@ -661,7 +661,7 @@ class PortalRobotSessionTest extends TestCase
         $this->travel(PortalRobotSessionService::CLOSED_GRACE_MINUTES + 1)->minutes();
         $this->artisan('portal-robot:sweep')->assertSuccessful();
         $stamp = $ceiling->copy()->timezone(config('app.timezone'))->format('d-m-Y H:i:s');
-        $this->assertSame("Robô dos portais: sessão no Portal das Finanças expirada às {$stamp} (limite da plataforma); saída do robô não confirmada pelo serviço.", $this->robotHistory($proposal)[1]);
+        $this->assertSame("Robô dos portais: sessão no Portal das Finanças expirada às {$stamp} (limite da plataforma); saída do robô não confirmada pelo serviço; documentos obtidos: 0 de 2.", $this->robotHistory($proposal)[1]);
         $email = $this->closureEmail();
         $this->assertSame('expired', $email['data']['outcome']);
         $this->assertFalse($email['data']['access_closed']);
@@ -749,7 +749,7 @@ class PortalRobotSessionTest extends TestCase
         $this->assertSame(0, PortalRobotSessionService::sweep());
         $this->travel(2)->minutes();
         $this->assertSame(1, PortalRobotSessionService::sweep());
-        $this->assertStringContainsString('saída do robô não confirmada pelo serviço', $this->robotHistory($proposal)[1]);
+        $this->assertMatchesRegularExpression('/^Robô dos portais: sessão no Portal das Finanças terminada às [\d-]+ [\d:]+; saída do robô não confirmada pelo serviço; documentos obtidos: 2 de 2\.$/u', $this->robotHistory($proposal)[1]);
         $email = $this->closureEmail();
         $this->assertSame('done', $email['data']['outcome']);
         $this->assertFalse($email['data']['access_closed']);
