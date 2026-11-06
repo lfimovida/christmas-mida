@@ -8,7 +8,9 @@ import { handleToast } from "@/Components/toast";
 import { Head, Link, router, usePage } from "@inertiajs/react";
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { KIND_LABELS, eventTime, meetingDate, meetingEvents, meetingSpeakers, mergeEvents, pollInterval, statusClass, usageRows } from "@/lib/midaMeetings";
+import { KIND_LABELS, eventTime, meetingDate, meetingEvents, meetingSpeakers, mergeEvents, nextTab, pollInterval, statusClass, usageRows } from "@/lib/midaMeetings";
+
+const TABS = [["ata", "Ata"], ["transcricao", "Transcrição"], ["consumos", "Consumos"]];
 
 // LF-100512 — uma reunião da Mida: estado, comandos (Silenciar/Ativar som,
 // Sugestões, Tirar da reunião, Dizer, Simular), transcrição e decisões ao vivo
@@ -224,16 +226,23 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
 
                         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 mb-6">
                             <section className="lg:col-span-2 bg-white rounded-lg shadow-sm p-5" aria-label="Detalhe da reunião">
-                                <div role="tablist" className="flex gap-2 border-b border-gray-200 mb-4">
-                                    {[["ata", "Ata"], ["transcricao", "Transcrição"], ["consumos", "Consumos"]].map(([key, label]) => (
-                                        <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)}
+                                <div role="tablist" aria-label="Detalhe da reunião" className="flex gap-2 border-b border-gray-200 mb-4"
+                                    onKeyDown={(e) => {
+                                        const next = nextTab(TABS.map(([key]) => key), tab, e.key);
+                                        if (!next) return;
+                                        e.preventDefault();
+                                        setTab(next);
+                                        document.getElementById(`meeting-tab-${next}`)?.focus();
+                                    }}>
+                                    {TABS.map(([key, label]) => (
+                                        <button key={key} id={`meeting-tab-${key}`} type="button" role="tab" aria-selected={tab === key} aria-controls={`meeting-panel-${key}`}
+                                            tabIndex={tab === key ? 0 : -1} onClick={() => setTab(key)}
                                             className={`px-3 py-2 text-sm font-semibold -mb-px border-b-2 ${tab === key ? "border-accent text-primary" : "border-transparent text-gray-500 hover:text-primary"}`}>
                                             {label}
                                         </button>
                                     ))}
                                 </div>
-                                {tab === "ata" && (
-                                    <div aria-label="Ata">
+                                <div role="tabpanel" id="meeting-panel-ata" aria-labelledby="meeting-tab-ata" tabIndex={0} hidden={tab !== "ata"}>
                                 {meeting.minutes_retry_available && workerConfigured && (
                                     <SecondaryButton type="button" disabled={busy} onClick={() => act("retry_minutes")}>
                                         {meeting.minutes_retry_pending ? "Repetir pedido de recuperação" : "Tentar gerar novamente"}
@@ -252,10 +261,8 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     <MeetingMinutes text={meeting.previous_minutes} />
                                 </details>
                             )}
-                                    </div>
-                                )}
-                                {tab === "transcricao" && (
-                                    <div aria-label="Transcrição">
+                                </div>
+                                <div role="tabpanel" id="meeting-panel-transcricao" aria-labelledby="meeting-tab-transcricao" tabIndex={0} hidden={tab !== "transcricao"}>
                                 {transcript.length === 0 ? (
                                     <p className="text-sm text-gray-500">Ainda sem transcrição.</p>
                                 ) : (
@@ -276,10 +283,8 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                         Mostrar mais
                                     </SecondaryButton>
                                 )}
-                                    </div>
-                                )}
-                                {tab === "consumos" && (
-                                    <>
+                                </div>
+                                <div role="tabpanel" id="meeting-panel-consumos" aria-labelledby="meeting-tab-consumos" tabIndex={0} hidden={tab !== "consumos"}>
                                 <section className="mb-6" aria-label="Consumo">
                                     <h2 className="text-lg font-bold text-primary mb-3">Consumo</h2>
                                     {usageRows(meeting.usage).length === 0 ? (
@@ -301,8 +306,7 @@ export default function MidaReunioesShow({ auth, meeting: initialMeeting, financ
                                     )}
                                 </section>
                                         <MeetingCosts embedded title="Custo da meeting" finance={finance.userId === auth.user.id ? finance.value : null} />
-                                    </>
-                                )}
+                                </div>
                             </section>
                             <div className="space-y-6 lg:order-first">
                                 <section className="bg-white rounded-lg shadow-sm p-5" aria-label="Participantes">
