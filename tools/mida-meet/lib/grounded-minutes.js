@@ -17,6 +17,39 @@ const instant = v => (/^\d{1,3}:\d{2}$/.test(str(v)) ? str(v) : null);
 const list = (output, key, build) => (Array.isArray(output?.[key]) ? output[key] : []).slice(0, 50).map(build).filter(Boolean);
 const textItem = x => (str(x?.texto) ? { texto: str(x.texto), instante: instant(x.instante) } : null);
 
+const LIST_MAX = 50;
+const toSeconds = v => { const m = /^(\d{1,3}):([0-5]\d)$/.exec(v); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+
+/**
+ * Strict shape check BEFORE normalisation. normalizeBlock quietly drops what it does not understand, which would
+ * turn a malformed answer into an ata that looks complete ("Nenhuma identificada."). A genuinely empty list is
+ * valid; a missing or mistyped field throws, so the generation fails into the existing retry path instead.
+ * `lines` are the block's transcript lines: an instant must fall within 30 s of one of them.
+ */
+export function validateBlockOutput(output, lines = []) {
+    const fail = why => { throw new Error(`invalid minutes response: ${why}`); };
+    if (!output || typeof output !== 'object' || Array.isArray(output)) fail('not an object');
+    if (typeof output.resumo !== 'string') fail('resumo');
+    const spans = lines.filter(l => Number.isFinite(l.rel)).map(l => [l.rel - 30, (Number.isFinite(l.end) ? l.end : l.rel) + 30]);
+    const checkInstant = (value, where) => {
+        if (value == null || value === '') return;
+        const seconds = typeof value === 'string' ? toSeconds(value.trim()) : null;
+        if (seconds === null) fail(`${where}.instante`);
+        if (spans.length && !spans.some(([from, to]) => seconds >= from && seconds <= to)) fail(`${where}.instante outside the transcript`);
+    };
+    const optionalText = value => value == null || typeof value === 'string';
+    for (const [key, textKey] of [['decisoes', 'texto'], ['tarefas', 'tarefa'], ['questoes_em_aberto', 'texto']]) {
+        if (!Array.isArray(output[key])) fail(key);
+        if (output[key].length > LIST_MAX) fail(`${key} has more than ${LIST_MAX} items`);
+        output[key].forEach((item, i) => {
+            const where = `${key}[${i}]`;
+            if (!item || typeof item !== 'object' || Array.isArray(item) || typeof item[textKey] !== 'string' || !clean(item[textKey])) fail(where);
+            if (key === 'tarefas' && !(optionalText(item.responsavel) && optionalText(item.prazo))) fail(`${where}.responsavel/prazo`);
+            checkInstant(item.instante, where);
+        });
+    }
+}
+
 export function normalizeBlock(output) {
     return {
         resumo: str(output?.resumo, 2000),

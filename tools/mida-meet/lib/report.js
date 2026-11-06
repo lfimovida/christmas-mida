@@ -2,7 +2,7 @@
 import * as store from './store.js';
 import { chat as azureChat } from './azure.js';
 import { config } from './config.js';
-import { SUMMARY_PROMPT, normalizeBlock, assembleMinutes } from './grounded-minutes.js';
+import { SUMMARY_PROMPT, validateBlockOutput, normalizeBlock, assembleMinutes } from './grounded-minutes.js';
 
 const fmt = (sec) => {
     if (sec == null || Number.isNaN(sec)) return '--:--';
@@ -16,14 +16,19 @@ const fmt = (sec) => {
  * ponytail: time/length heuristic, not sentence detection - revisit if blocks still read choppy.
  */
 export function groupLines(lines, { gap = 2.5, maxChars = 500 } = {}) {
+    // Providers can deliver fragments out of order: sort by time first (stable), so nothing is joined backwards.
+    // An untimed fragment inherits the time of the one before it, which keeps it in its place.
+    let carry = -Infinity;
+    const sorted = lines.map((l, i) => { if (Number.isFinite(l.rel)) carry = l.rel; return { l, i, key: carry }; })
+        .sort((a, b) => (a.key === b.key ? 0 : a.key - b.key) || a.i - b.i).map(({ l }) => l);
     const out = [];
-    for (const l of lines) {
+    for (const l of sorted) {
         const last = out.at(-1);
         const lastEnd = last && (Number.isFinite(last.end) ? last.end : last.rel);
         if (last && !l.mida && !last.mida && last.speaker === l.speaker && Number.isFinite(l.rel) && Number.isFinite(lastEnd)
-            && l.rel - lastEnd <= gap && last.text.length + l.text.length < maxChars) {
+            && l.rel >= last.rel && l.rel - lastEnd <= gap && last.text.length + l.text.length < maxChars) {
             last.text = `${last.text} ${l.text}`.replace(/\s+([,.!?;:])/g, '$1');
-            last.end = Number.isFinite(l.end) ? l.end : l.rel;
+            last.end = Math.max(lastEnd, Number.isFinite(l.end) ? l.end : l.rel);
         } else out.push({ ...l });
     }
     return out;
@@ -118,7 +123,7 @@ Transcrição:
 ${transcriptText(blocks[i]).replaceAll('</transcricao>', '')}
 </transcricao>` },
         ], { json: true, maxTokens: 4000, temperature: 0 });
-        if (typeof output?.resumo !== 'string') throw new Error('invalid minutes response');
+        validateBlockOutput(output, blocks[i]);
         notes.push(normalizeBlock(output));
     }
     return assembleMinutes(notes, { participants: participantsSeen, source, counts, lines: lines.length });
