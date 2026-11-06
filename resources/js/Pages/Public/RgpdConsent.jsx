@@ -4,9 +4,8 @@ import SeoHead from "@/Components/SeoHead";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import Modal from "@/Components/Modal";
 import { Button } from "@/Components/ui/button";
-import { fieldClass } from "@/lib/fieldStyles";
-import { cn } from "@/lib/utils";
 import WhatsAppConsentCheckbox from "@/Components/WhatsAppConsentCheckbox";
+import RgpdWithdrawalConfirm from "@/Components/RgpdWithdrawalConfirm";
 
 // Os quatro campos que o titular confirma antes de consentir, na ordem do XD.
 // Fora do componente: uma const dentro do corpo remontava a tabela a cada
@@ -18,7 +17,7 @@ const DATA_FIELDS = [
     { key: "phone", label: "Contacto telefónico", type: "tel", placeholder: "Preenche o teu contacto" },
 ];
 
-export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, withdrawnAt, partialWithdrawnAt = null, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null, whatsappOptIn = null, company = null, documentsPaused = false }) {
+export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, withdrawnAt, partialWithdrawnAt = null, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null, whatsappOptIn = null, company = null, documentsPaused = false, withdrawalConfirmation = null }) {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
         email: clientData?.email || "",
@@ -46,10 +45,8 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
     // do site e da da prova de consentimento.
     const ci = usePage().props.creditIntermediary;
 
-    // Modal-only form for the post-acceptance withdrawal flow. NIF acts as a
-    // confirmation factor to mitigate token-via-email leak vectors.
-    const withdrawForm = useForm({ nif: "" });
     const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
+    const [withdrawBusy, setWithdrawBusy] = useState(false);
     const [whatsappSaving, setWhatsappSaving] = useState(false);
 
     // Validação no cliente em JS (sem validação nativa do HTML), para
@@ -90,14 +87,6 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
         );
         if (!ok) return;
         post(route("public.rgpd.reject", { token }));
-    };
-
-    const submitWithdrawal = (e) => {
-        e.preventDefault();
-        withdrawForm.post(route("public.rgpd.reject", { token }), {
-            preserveScroll: true,
-            onSuccess: () => setWithdrawModalOpen(false),
-        });
     };
 
     const formatDate = (iso) => {
@@ -650,7 +639,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
             <Modal
                 show={withdrawModalOpen}
                 onClose={() => setWithdrawModalOpen(false)}
-                closeable={!withdrawForm.processing}
+                closeable={!withdrawBusy}
                 maxWidth="md"
                 labelledBy="rgpd-withdraw-title"
                 panelClassName="mb-0 p-6 sm:p-8"
@@ -671,48 +660,16 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 documentos serão apagados ou anonimizados conforme o RGPD Art. 17.
                             </p>
                         )}
-                        <p id="rgpd-withdraw-nif-hint" className="mb-4 text-xs leading-relaxed text-neutral-600">
-                            Para confirmares que és tu, indica o teu NIF (o mesmo que registaste no consentimento).
-                        </p>
-                        <form onSubmit={submitWithdrawal}>
-                            <input
-                                type="text"
-                                inputMode="numeric"
-                                maxLength={9}
-                                placeholder="NIF (9 dígitos)"
-                                aria-label="NIF"
-                                aria-describedby="rgpd-withdraw-nif-hint"
-                                aria-invalid={withdrawForm.errors.nif ? true : undefined}
-                                value={withdrawForm.data.nif}
-                                onChange={(e) => withdrawForm.setData("nif", e.target.value.replace(/\D/g, ""))}
-                                className={cn(fieldClass({ size: "lg", invalid: !!withdrawForm.errors.nif }), "bg-white w-full text-center")}
-                                required
-                                autoFocus
-                                data-autofocus
-                            />
-                            {withdrawForm.errors.nif && (
-                                <p className="mt-2 text-center text-xs text-danger">{withdrawForm.errors.nif}</p>
-                            )}
-                            {withdrawForm.errors.rgpd_withdraw && (
-                                <p className="mt-2 text-center text-xs text-danger">{withdrawForm.errors.rgpd_withdraw}</p>
-                            )}
-                            <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
-                                <Button variant="secondary"
-                                    type="button"
-                                    onClick={() => setWithdrawModalOpen(false)}
-                                    disabled={withdrawForm.processing}
-                                >
-                                    Cancelar
-                                </Button>
-                                <Button
-                                    type="submit"
-                                    variant="danger"
-                                    disabled={withdrawForm.processing || withdrawForm.data.nif.length !== 9}
-                                >
-                                    {withdrawForm.processing ? "A retirar…" : "Confirmar retirada"}
-                                </Button>
-                            </div>
-                        </form>
+                        <RgpdWithdrawalConfirm
+                            confirmation={withdrawalConfirmation}
+                            submitUrl={route("public.rgpd.reject", { token })}
+                            sendCodeUrl={route("public.rgpd.withdrawal-code", { token })}
+                            helpContact="Escreva para financiamento@lfimovida.pt."
+                            nifHint="Para confirmares que és tu, indica o teu NIF (o mesmo que registaste no consentimento)."
+                            onCancel={() => setWithdrawModalOpen(false)}
+                            onSuccess={() => setWithdrawModalOpen(false)}
+                            onBusyChange={setWithdrawBusy}
+                        />
             </Modal>
         </div>
         {/* LF-100484: rodapé único das páginas públicas do crédito (entidade de crédito, config/credit_intermediary.php). */}

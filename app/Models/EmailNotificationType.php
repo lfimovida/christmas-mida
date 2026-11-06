@@ -89,6 +89,8 @@ class EmailNotificationType extends Model
         'real_estate_cpcv_signature_request',
         // Simulador de crédito — quem pediu a simulação
         'credit_simulation_sent',
+        // LF-100642: o código que confirma a retirada do RGPD
+        'rgpd_withdrawal_code',
     ];
 
     /**
@@ -119,6 +121,8 @@ class EmailNotificationType extends Model
     public const NO_COPY_KEYS = [
         'user_set_password',
         'trainee_set_password',
+        // LF-100642: uma cópia do código confirmava a retirada por outra pessoa.
+        'rgpd_withdrawal_code',
     ];
 
     public function fixedPrimaryRecipient(): ?string
