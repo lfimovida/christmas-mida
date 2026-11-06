@@ -7,6 +7,7 @@ use App\Models\Proposal;
 use App\Models\User;
 use App\Notifications\WhatsappClientRepliedNotification;
 use App\Support\ProcessManagementAccess;
+use App\Support\WhatsAppUnmatchedAccess;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -39,6 +40,9 @@ class WhatsAppInboundAlertService
 {
     public const TYPE_KEY = 'whatsapp_client_replied';
 
+    /** LF-100656: `data.type` do aviso de mensagem num processo recusado por RGPD (só sino). */
+    public const RGPD_REFUSED_KEY = 'whatsapp_rgpd_refused_inbound';
+
     /** Sliding window: measured from the last message folded into the entry. */
     public const BELL_WINDOW_MINUTES = 5;
 
@@ -57,6 +61,8 @@ class WhatsAppInboundAlertService
 
         // A process whose consent was withdrawn is purged: nobody is told about
         // a message on it (same rule as BaseNotification::shouldSend()).
+        // LF-100656: o webhook já não guarda mensagens nesse processo; o aviso
+        // sem texto é o alertRgpdRefused().
         if ($proposal->stage === 'Recusado RGPD') {
             return;
         }
@@ -124,7 +130,7 @@ class WhatsAppInboundAlertService
 
         foreach ($users as $user) {
             try {
-                self::writeBell($user, new WhatsappClientRepliedNotification($data, $proposal));
+                self::writeBell($user, (new WhatsappClientRepliedNotification($data, $proposal))->toArray($user));
             } catch (\Throwable $e) {
                 Log::warning('Failed to write the WhatsApp bell entry: ' . $e->getMessage(), [
                     'proposal_id' => $proposalId, 'user_id' => $user->id,
@@ -142,6 +148,70 @@ class WhatsAppInboundAlertService
         }
     }
 
+    /**
+     * LF-100656 — o cliente escreveu por WhatsApp num processo «Recusado RGPD»
+     * (ou com o consentimento retirado). A mensagem não ficou no processo: está
+     * em «WhatsApp por associar». Avisa no sino, sem o texto, quem a regra do
+     * tipo `whatsapp_client_replied` avisaria (gestora atribuída, …) e pode
+     * abrir essa fila — o consultor não a abre e o aviso não lhe serviria.
+     *
+     * Governado pelo mesmo interruptor em Definições de Email. Sem email: o
+     * email deste tipo leva o texto do cliente, e um processo recusado não o
+     * deve espalhar.
+     */
+    public static function alertRgpdRefused(int $proposalId): void
+    {
+        $type = EmailNotificationType::where('key', self::TYPE_KEY)->where('is_active', true)->first();
+        $setting = $type?->setting;
+        if (!$setting || !$setting->is_enabled) {
+            return;
+        }
+
+        $proposal = Proposal::find($proposalId);
+        if (!$proposal) {
+            return;
+        }
+
+        $users = [];
+        foreach (array_merge(EmailNotificationService::getRecipients($setting, $proposal), [$proposal->responsibleConsultant()]) as $recipient) {
+            if (is_string($recipient) && filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
+                $recipient = User::where('email', $recipient)->first();
+            }
+            if ($recipient instanceof User && WhatsAppUnmatchedAccess::allows($recipient)) {
+                $users[$recipient->id] = $recipient;
+            }
+        }
+
+        if (!$users) {
+            Log::warning('Inbound WhatsApp on an RGPD-refused process has nobody to alert', ['proposal_id' => $proposalId]);
+
+            return;
+        }
+
+        $ref = $proposal->number ?: ('GC ' . $proposal->id);
+        $payload = [
+            'type'  => self::RGPD_REFUSED_KEY,
+            'title' => "Mensagem de WhatsApp num processo recusado (RGPD) — processo nº {$ref}",
+            'data'  => [
+                'proposal_id'     => $proposal->id,
+                'proposal_number' => $ref,
+                'count'           => 1,
+            ],
+            'related_model_type' => Proposal::class,
+            'related_model_id'   => $proposal->id,
+        ];
+
+        foreach ($users as $user) {
+            try {
+                self::writeBell($user, $payload);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write the WhatsApp RGPD-refused bell entry: ' . $e->getMessage(), [
+                    'proposal_id' => $proposalId, 'user_id' => $user->id,
+                ]);
+            }
+        }
+    }
+
     /** The process page's own door and scope (ProcessManagementController::userSeesProposal, for a given user). */
     public static function canOpenProcess(User $user, int $proposalId): bool
     {
@@ -154,9 +224,8 @@ class WhatsAppInboundAlertService
      * message bumps its counter and its created_at (the bell orders by it), so it
      * climbs back to the top instead of sitting where the first message put it.
      */
-    private static function writeBell(User $user, WhatsappClientRepliedNotification $notification): void
+    private static function writeBell(User $user, array $payload): void
     {
-        $payload = $notification->toArray($user);
         $proposalId = $payload['data']['proposal_id'];
 
         DB::transaction(function () use ($user, $payload, $proposalId) {
@@ -164,6 +233,9 @@ class WhatsAppInboundAlertService
                 ->where('notifiable_type', User::class)
                 ->where('notifiable_id', $user->id)
                 ->where('type', WhatsappClientRepliedNotification::class)
+                // LF-100656: o aviso de processo recusado não se junta à
+                // entrada de uma mensagem normal (nem o contrário).
+                ->where('data->type', $payload['type'])
                 ->whereNull('read_at')
                 ->where('data->data->proposal_id', $proposalId)
                 ->where('created_at', '>=', now()->subMinutes(self::BELL_WINDOW_MINUTES))

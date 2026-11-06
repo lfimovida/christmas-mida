@@ -265,8 +265,13 @@ class WhatsAppWebhookController extends Controller
         // gesture, Meta tells us WHICH message he answered, and that message
         // knows its process: it is the client himself disambiguating, without
         // realising. Exact beats heuristic, so this is consulted first.
+        // Sem resposta citada, manda a conversa (LF-100656): o processo que
+        // enviou a última mensagem a este número. Só depois o telefone
+        // declarado, que é texto livre e pode estar em vários processos.
+        $ambiguous = false;
         $holder = $this->matchHolderByQuotedMessage($message, $phone)
-            ?? $this->matchHolderByPhone($phone);
+            ?? $this->matchHolderByLastOutbound($phone)
+            ?? $this->matchHolderByPhone($phone, $ambiguous);
 
         if (! $holder) {
             WhatsAppUnmatchedMessage::create([
@@ -274,7 +279,13 @@ class WhatsAppWebhookController extends Controller
                 'phone'         => $phone,
                 'message_type'  => $type,
                 'body'          => $body,
-                'reason'        => $type === 'text' ? 'unmatched_phone' : 'unsupported_type',
+                // LF-100656: vários processos abertos e nenhum envio recente —
+                // a gestora escolhe em «WhatsApp por associar».
+                'reason'        => match (true) {
+                    $ambiguous       => 'ambiguous_phone',
+                    $type === 'text' => 'unmatched_phone',
+                    default          => 'unsupported_type',
+                },
             ]);
             // The number itself is personal data and is already stored on the
             // held row — repeating it in the application log would spread it to
@@ -306,6 +317,25 @@ class WhatsAppWebhookController extends Controller
                 'reason'        => 'holder_without_process',
             ]);
             Log::info('WhatsApp inbound held (titular has no process)', ['wamid' => $waId]);
+
+            return;
+        }
+
+        // Processo «Recusado RGPD» ou com o consentimento retirado (LF-100656):
+        // não aceita dados novos do cliente, como a associação manual
+        // (WhatsAppUnmatchedController::associate) e a descarga de anexos.
+        // A mensagem fica retida — com leitor e com a retenção de 90 dias — e
+        // a gestora é avisada, sem o texto.
+        if ($holder->fundingProposal->proposal->rgpdWithdrawn()) {
+            WhatsAppUnmatchedMessage::create([
+                'wa_message_id' => $waId,
+                'phone'         => $phone,
+                'message_type'  => $type,
+                'body'          => $body,
+                'reason'        => 'rgpd_refused',
+            ]);
+            Log::info('WhatsApp inbound held (process refused RGPD)', ['wamid' => $waId, 'proposal_id' => $proposalId]);
+            self::alertRgpdRefused($proposalId);
 
             return;
         }
@@ -466,6 +496,30 @@ class WhatsAppWebhookController extends Controller
     }
 
     /**
+     * LF-100656: o cliente escreveu num processo recusado por RGPD. Mesmo
+     * caminho do alertProcessOwners (depois da resposta à Meta, nunca lança).
+     */
+    private static function alertRgpdRefused(int $proposalId): void
+    {
+        try {
+            \App\Support\ReleaseClientEarly::releaseThisResponse();
+            defer(function () use ($proposalId) {
+                try {
+                    \App\Services\WhatsAppInboundAlertService::alertRgpdRefused($proposalId);
+                } catch (\Throwable $e) {
+                    Log::warning('Failed to alert about an inbound WhatsApp on an RGPD-refused process: ' . $e->getMessage(), [
+                        'proposal_id' => $proposalId,
+                    ]);
+                }
+            }, always: true);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to alert about an inbound WhatsApp on an RGPD-refused process: ' . $e->getMessage(), [
+                'proposal_id' => $proposalId,
+            ]);
+        }
+    }
+
+    /**
      * What the conversation shows for an inbound message whose file we do not
      * store — a sticker, a location, or any attachment while the WhatsApp
      * switch or the Meta credentials are off — written for the gestor who is
@@ -529,17 +583,64 @@ class WhatsAppWebhookController extends Controller
             return null;
         }
 
+        $holder = $this->holderOfProcessWithPhone($quoted->proposal_id, $phone);
+        if ($holder) {
+            Log::info('WhatsApp inbound matched by quoted message', [
+                'wamid'       => $message['id'] ?? null,
+                'proposal_id' => $quoted->proposal_id,
+            ]);
+        }
+
+        return $holder;
+    }
+
+    /**
+     * LF-100656 — a resposta vai para o processo que enviou a última mensagem
+     * a este número, dentro de `services.whatsapp.reply_routing_days`.
+     *
+     * O telefone declarado é texto livre, sem verificação nem unicidade: um
+     * titular novo com o mesmo número (plantado ou não) passava a receber as
+     * mensagens do dono do número. Um envio nosso, pelo contrário, é uma
+     * conversa que existe: é a ela que o cliente responde. Um envio falhado ou
+     * retido pelo ambiente de testes nunca chegou ao cliente e não conta.
+     *
+     * Como na resposta citada, o número ainda tem de ser de um titular desse
+     * processo: se entretanto mudou, a mensagem segue as regras do telefone.
+     */
+    private function matchHolderByLastOutbound(string $phone): ?AccountHolder
+    {
+        $days = max((int) config('services.whatsapp.reply_routing_days', 30), 1);
+
+        $last = WhatsAppMessage::where('direction', 'outbound')
+            ->where('phone', $phone)
+            ->whereNotNull('proposal_id')
+            ->whereNotIn('status', ['failed', WhatsAppService::STATUS_NOT_SENT_TEST])
+            ->where('created_at', '>=', now()->subDays($days))
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->first();
+        if (! $last) {
+            return null;
+        }
+
+        $holder = $this->holderOfProcessWithPhone($last->proposal_id, $phone);
+        if ($holder) {
+            Log::info('WhatsApp inbound matched by the last message we sent', ['proposal_id' => $last->proposal_id]);
+        }
+
+        return $holder;
+    }
+
+    /** O titular desse processo cujo telefone é este número (o mais recente, se forem dois). */
+    private function holderOfProcessWithPhone(int $proposalId, string $phone): ?AccountHolder
+    {
         $holders = AccountHolder::with('fundingProposal.proposal')
-            ->whereHas('fundingProposal', fn ($q) => $q->where('proposal_id', $quoted->proposal_id))
+            ->whereHas('fundingProposal', fn ($q) => $q->where('proposal_id', $proposalId))
+            ->orderByDesc('id')
             ->get();
 
         foreach ($holders as $holder) {
             if (PhoneNumber::toE164($holder->phone_number) === $phone) {
-                Log::info('WhatsApp inbound matched by quoted message', [
-                    'wamid'       => $message['id'] ?? null,
-                    'proposal_id' => $quoted->proposal_id,
-                ]);
-
                 return $holder;
             }
         }
@@ -547,7 +648,12 @@ class WhatsAppWebhookController extends Controller
         return null;
     }
 
-    private function matchHolderByPhone(string $phone): ?AccountHolder
+    /**
+     * @param  bool  $ambiguous  Sai true quando o número está em mais de um
+     *                           processo aberto (LF-100656): nesse caso devolve
+     *                           null e a mensagem vai para a fila.
+     */
+    private function matchHolderByPhone(string $phone, bool &$ambiguous = false): ?AccountHolder
     {
         $matches = [];
 
@@ -592,6 +698,23 @@ class WhatsAppWebhookController extends Controller
 
         if ($live !== []) {
             $matches = $live;
+        }
+
+        // LF-100656: o mesmo número em mais de um processo ABERTO, sem envio
+        // recente que diga a qual o cliente responde (matchHolderByLastOutbound),
+        // já não se resolve pelo titular mais recente: o telefone é declarado,
+        // não verificado, e o mais recente pode ser um número plantado noutro
+        // processo. A mensagem vai para «WhatsApp por associar» e a gestora
+        // escolhe. Dois titulares do MESMO processo no mesmo telemóvel (um
+        // casal) não são ambiguidade: o processo é um só.
+        $openProcesses = array_unique(array_map(fn ($h) => $h->fundingProposal?->proposal?->id, $live));
+        if (count($openProcesses) > 1) {
+            $ambiguous = true;
+            Log::info('WhatsApp inbound matched more than one open process — held for the credit team', [
+                'holder_ids' => array_map(fn ($h) => $h->id, $live),
+            ]);
+
+            return null;
         }
 
         // More than one titular on the same handset is ordinary — a couple

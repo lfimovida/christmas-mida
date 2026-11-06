@@ -1,0 +1,185 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Proposal;
+use App\Models\WhatsAppMessage;
+use App\Models\WhatsAppUnmatchedMessage;
+use App\Services\WhatsAppInboundAlertService;
+use Database\Seeders\EmailNotificationTypesSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Notifications\DatabaseNotification;
+use Illuminate\Support\Facades\Notification;
+use Tests\Concerns\MakesWhatsAppMediaProcesses;
+use Tests\TestCase;
+
+/**
+ * LF-100656 — para que processo vai uma mensagem de WhatsApp recebida
+ * (auditoria run 2, leads #22 e #50; decisão do André de 05/11):
+ *
+ *  1. vai para o processo que enviou a última mensagem a esse número;
+ *  2. número em vários processos abertos sem envio recente → fila
+ *     «WhatsApp por associar», a gestora escolhe o processo;
+ *  3. processo «Recusado RGPD» → a mensagem não fica nele e a gestora é avisada.
+ */
+class WhatsAppInboundRoutingTest extends TestCase
+{
+    use RefreshDatabase;
+    use MakesWhatsAppMediaProcesses;
+
+    private const FROM = '351912345678';
+    private const E164 = '+351912345678';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->setUpWhatsAppMedia();
+        $this->seed(EmailNotificationTypesSeeder::class);
+    }
+
+    private function text(string $wamid, string $body = 'Boa tarde, já enviei'): void
+    {
+        $this->deliverWa(['id' => $wamid, 'from' => self::FROM, 'timestamp' => (string) now()->timestamp,
+            'type' => 'text', 'text' => ['body' => $body]]);
+    }
+
+    private function sentTo(Proposal $proposal, int $holderId, string $status = 'delivered'): WhatsAppMessage
+    {
+        return WhatsAppMessage::create([
+            'direction' => 'outbound', 'wa_message_id' => 'wamid.OUT' . uniqid(),
+            'phone' => self::E164, 'type_key' => 'funding_documents_request',
+            'template_name' => 'funding_documents_request', 'body' => 'Pedido de documentos',
+            'status' => $status, 'proposal_id' => $proposal->id, 'account_holder_id' => $holderId,
+        ]);
+    }
+
+    // ---------------------------------------------------------------
+    // 1. A resposta vai para o processo que escreveu por último
+    // ---------------------------------------------------------------
+
+    public function test_a_reply_goes_to_the_process_that_last_wrote_to_that_number(): void
+    {
+        [$older, $olderHolder] = $this->makeWaProcess(number: '9001');
+        [$newer] = $this->makeWaProcess(number: '9002');   // titular mais recente, mesmo número
+        $this->sentTo($older, $olderHolder->id);
+
+        $this->text('wamid.R1');
+
+        $row = WhatsAppMessage::where('wa_message_id', 'wamid.R1')->firstOrFail();
+        $this->assertSame($older->id, $row->proposal_id, 'vai para quem escreveu ao número, não para o titular mais recente');
+        $this->assertSame($olderHolder->id, $row->account_holder_id);
+        $this->assertSame(0, WhatsAppUnmatchedMessage::count());
+    }
+
+    public function test_a_failed_or_old_send_does_not_bind_the_reply(): void
+    {
+        [$a, $aHolder] = $this->makeWaProcess(number: '9001');
+        [$b, $bHolder] = $this->makeWaProcess(number: '9002');
+        $this->sentTo($a, $aHolder->id, 'failed');   // nunca chegou ao cliente
+        $old = $this->sentTo($b, $bHolder->id);
+        $old->forceFill(['created_at' => now()->subDays(config('services.whatsapp.reply_routing_days') + 1)])->save();
+
+        $this->text('wamid.R2');
+
+        $this->assertSame(0, WhatsAppMessage::where('direction', 'inbound')->count());
+        $this->assertSame('ambiguous_phone', WhatsAppUnmatchedMessage::where('wa_message_id', 'wamid.R2')->value('reason'));
+    }
+
+    // ---------------------------------------------------------------
+    // 2. Vários processos abertos e nenhum envio recente: fila
+    // ---------------------------------------------------------------
+
+    public function test_two_open_processes_without_a_recent_send_go_to_the_queue_and_the_manager_picks(): void
+    {
+        [$older, $olderHolder] = $this->makeWaProcess(number: '9001');
+        [$newer] = $this->makeWaProcess(number: '9002');
+
+        $this->text('wamid.Q1', 'Qual dos dois?');
+
+        $this->assertSame(0, WhatsAppMessage::where('direction', 'inbound')->count(), 'nenhum processo escolhido por adivinhação');
+        $held = WhatsAppUnmatchedMessage::where('wa_message_id', 'wamid.Q1')->firstOrFail();
+        $this->assertSame('ambiguous_phone', $held->reason);
+        $this->assertSame('Qual dos dois?', $held->body);
+        $this->assertSame(self::E164, $held->phone);
+
+        // A gestora escolhe o processo na fila que já existe (LF-1132).
+        $gc = $this->makeWaUser('CreditManager');
+        $this->actingAs($gc)
+            ->get(route('whatsapp-unmatched.index'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('messages.data.0.reason_label', 'Número em vários processos'));
+        $this->actingAs($gc)
+            ->post(route('whatsapp-unmatched.associate', $held->id), ['account_holder_id' => $olderHolder->id])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame($older->id, WhatsAppMessage::where('wa_message_id', 'wamid.Q1')->value('proposal_id'));
+    }
+
+    public function test_two_titulares_of_the_same_process_on_one_handset_are_not_ambiguous(): void
+    {
+        [$proposal, $first] = $this->makeWaProcess();
+        $second = $first->replicate();
+        $second->forceFill(['name' => 'Rui Martins', 'first_holder' => false])->save();
+
+        $this->text('wamid.Q2');
+
+        $this->assertSame($proposal->id, WhatsAppMessage::where('wa_message_id', 'wamid.Q2')->value('proposal_id'));
+        $this->assertSame(0, WhatsAppUnmatchedMessage::count());
+    }
+
+    // ---------------------------------------------------------------
+    // 3. Processo recusado por RGPD: não guarda, avisa a gestora
+    // ---------------------------------------------------------------
+
+    public function test_a_process_refused_for_rgpd_does_not_store_the_message_and_tells_the_manager(): void
+    {
+        [$proposal, , $creator] = $this->makeWaProcess(creator: $this->makeWaUser('Consultant'));
+        $gc = $this->makeWaUser('CreditManager');
+        $proposal->forceFill(['stage' => 'Recusado RGPD', 'credit_manager_id' => $gc->id])->save();
+
+        Notification::fake();
+        $this->text('wamid.G1', 'O meu NIF é 245678913');
+
+        $this->assertSame(0, WhatsAppMessage::where('proposal_id', $proposal->id)->count(), 'nada novo num processo recusado');
+        $held = WhatsAppUnmatchedMessage::where('wa_message_id', 'wamid.G1')->firstOrFail();
+        $this->assertSame('rgpd_refused', $held->reason);
+
+        // A gestora é avisada no sino, sem o texto do cliente; o email com o
+        // texto não sai.
+        $bells = DatabaseNotification::where('notifiable_id', $gc->id)->get();
+        $this->assertCount(1, $bells);
+        $this->assertSame(WhatsAppInboundAlertService::RGPD_REFUSED_KEY, $bells->first()->data['type']);
+        $this->assertSame($proposal->id, $bells->first()->data['data']['proposal_id']);
+        $this->assertStringNotContainsString('245678913', json_encode($bells->first()->data));
+        // O consultor não abre a fila onde a mensagem ficou: não é avisado.
+        $this->assertSame(0, DatabaseNotification::where('notifiable_id', $creator->id)->count());
+        Notification::assertNothingSent();
+    }
+
+    public function test_the_last_sender_refused_for_rgpd_still_keeps_the_message_off_it(): void
+    {
+        [$refused, $refusedHolder] = $this->makeWaProcess(number: '9001');
+        [$live] = $this->makeWaProcess(number: '9002');
+        $this->sentTo($refused, $refusedHolder->id);   // o pedido de consentimento
+        $refused->forceFill(['stage' => 'Recusado RGPD'])->save();
+
+        $this->text('wamid.G2');
+
+        $this->assertSame(0, WhatsAppMessage::where('direction', 'inbound')->count());
+        $this->assertSame('rgpd_refused', WhatsAppUnmatchedMessage::where('wa_message_id', 'wamid.G2')->value('reason'));
+    }
+
+    public function test_the_rgpd_warning_follows_the_email_settings_switch(): void
+    {
+        [$proposal] = $this->makeWaProcess();
+        $gc = $this->makeWaUser('CreditManager');
+        $proposal->forceFill(['stage' => 'Recusado RGPD', 'credit_manager_id' => $gc->id])->save();
+        \App\Models\EmailNotificationType::where('key', WhatsAppInboundAlertService::TYPE_KEY)->firstOrFail()
+            ->setting->update(['is_enabled' => false]);
+
+        $this->text('wamid.G3');
+
+        $this->assertSame('rgpd_refused', WhatsAppUnmatchedMessage::where('wa_message_id', 'wamid.G3')->value('reason'));
+        $this->assertSame(0, DatabaseNotification::count());
+    }
+}

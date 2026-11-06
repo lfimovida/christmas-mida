@@ -66,6 +66,8 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
             'process_assigned': 'Processo Atribuído',
             'process_note_added': 'Nova Nota no Processo',
             'whatsapp_client_replied': 'Mensagem de WhatsApp',
+            // LF-100656 — mensagem num processo recusado por RGPD (não guardada nele)
+            'whatsapp_rgpd_refused_inbound': 'WhatsApp num processo recusado (RGPD)',
             'mailbox_connection_failed': 'Caixa de Email Desligada',
             'mailbox_new_email': 'Email Novo',
             'policy_created': 'Apólice Criada',
@@ -188,6 +190,12 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 // entrada (count).
                 const many = Number(data.count) > 1 ? ` (${data.count} emails)` : '';
                 return `Novo email de ${data.from || 'remetente desconhecido'}${data.subject ? ` — ${data.subject}` : ''}${many}`;
+            }
+            case 'whatsapp_rgpd_refused_inbound': {
+                // LF-100656: nunca o texto. A mensagem está na fila, não no processo.
+                const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
+                const many = Number(data.count) > 1 ? ` (${data.count} mensagens)` : '';
+                return `O cliente do processo nº ${processRef} escreveu por WhatsApp${many}. O processo foi recusado (RGPD): a mensagem não ficou nele e está em «WhatsApp por associar».`;
             }
             case 'mailbox_connection_failed':
                 // LF-100372 — a caixa ligada deixou de aceitar a palavra-passe.
@@ -549,6 +557,11 @@ export default function NotificationsIndex({ auth, notifications, highlightId = 
                 }
                 break;
             }
+
+            case 'whatsapp_rgpd_refused_inbound':
+                // LF-100656: a mensagem ficou na fila, não no processo.
+                router.visit(route('whatsapp-unmatched.index'));
+                break;
 
             case 'whatsapp_client_replied': {
                 // LF-1462: directo à conversa, não ao topo do processo.
