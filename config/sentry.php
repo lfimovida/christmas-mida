@@ -14,6 +14,8 @@ return [
 
     // SDK integrations can attach request bodies/breadcrumbs even to a safe message.
     'before_send' => [\App\Services\Mida\MidaErrorReporter::class, 'boundedEvent'],
+    // LF-100645 — as transações têm o seu próprio gancho.
+    'before_send_transaction' => [\App\Services\Mida\MidaErrorReporter::class, 'boundedTransaction'],
 
     // @see https://spotlightjs.com/
     // 'spotlight' => env('SENTRY_SPOTLIGHT', false),
