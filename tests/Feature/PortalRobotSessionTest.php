@@ -595,6 +595,24 @@ class PortalRobotSessionTest extends TestCase
         $this->assertStringNotContainsString('Carregar os documentos em falta', $email['html'], 'a closed process takes no upload');
     }
 
+    public function test_lf1628_another_taxpayers_account_flagged_by_the_service_reads_as_a_refusal_with_the_upload_kept(): void
+    {
+        Notification::fake();
+        $proposal = $this->process();
+        $session = $this->openSession($proposal);
+        $this->serviceCallback($session->uuid, 'authenticated', [])->assertOk();
+        // the stream service compared the portal account with the holder and flagged every document
+        $this->serviceCallback($session->uuid, 'result', self::resultPayload(['at_irs' => 'identity_mismatch', 'at_domicilio' => 'identity_mismatch']))->assertOk();
+        $this->closedCallback($session)->assertOk();
+
+        $this->assertMatchesRegularExpression('/^Robô dos portais: corrida no Portal das Finanças recusada às [\d-]+ [\d:]+: a conta do portal não corresponde ao titular\.$/u', $this->robotHistory($proposal)[1]);
+        $email = $this->closureEmail();
+        $this->assertSame('refused', $email['data']['outcome']);
+        $this->assertSame('a conta do portal não corresponde ao titular', $email['data']['reason_label']);
+        $this->assertTrue($email['data']['can_upload'], 'the client can still upload by hand');
+        $this->assertStringContainsString('Carregar os documentos em falta', $email['html']);
+    }
+
     public function test_lf1628_a_session_past_the_ceiling_is_ended_by_the_sweep_and_its_exit_comes_from_the_service(): void
     {
         Notification::fake();

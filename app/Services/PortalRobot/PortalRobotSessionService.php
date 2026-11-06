@@ -507,7 +507,16 @@ final class PortalRobotSessionService
             return $run->refusal ?? 'refused';
         }
 
-        return $run->status === 'failed' && in_array($run->refusal, ['identity_mismatch', 'identity_unknown'], true) ? $run->refusal : null;
+        if ($run->status !== 'failed') {
+            return null;
+        }
+        if (in_array($run->refusal, ['identity_mismatch', 'identity_unknown'], true)) {
+            return $run->refusal;
+        }
+        // the service's own identity check flags every document instead (no run-level refusal)
+        $outcomes = array_values(array_unique(array_column((array) $run->documents, 'outcome')));
+
+        return count($outcomes) === 1 && in_array($outcomes[0], ['identity_mismatch', 'identity_unknown'], true) ? $outcomes[0] : null;
     }
 
     // -- LF-1628: the end of a session ----------------------------------------
