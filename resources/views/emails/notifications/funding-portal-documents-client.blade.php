@@ -7,14 +7,14 @@
      (obtido, parcial, cancelado, expirado, recusado). Registo formal (André,
      Q4 a). TEXTO PROVISÓRIO: aguarda o OK do André. --}}
 
-@section('title', 'Documentos do portal: acesso encerrado')
+@section('title', !empty($data['access_closed']) ? 'Documentos do portal: acesso encerrado' : 'Documentos do portal: sessão terminada')
 @section('preheader', 'O resultado da obtenção automática dos seus documentos e a confirmação do fecho do acesso ao portal.')
 
 @section('content')
     @php
         $obtained = (!empty($data['obtained_documents']) && is_array($data['obtained_documents'])) ? $data['obtained_documents'] : [];
         $failed = (!empty($data['failed_documents']) && is_array($data['failed_documents'])) ? $data['failed_documents'] : [];
-        $portal = $data['portal_label'] ?? 'portal';
+        $portalIn = $data['portal_in'] ?? 'no portal';
         $outcome = $data['outcome'] ?? (count($obtained) ? (count($failed) ? 'partial' : 'done') : 'none');
         $closedAt = $data['closed_at'] ?? null;
         $reason = $data['reason_label'] ?? null;
@@ -24,16 +24,20 @@
         $at = $closedAt ? " às {$closedAt}" : '';
         $entry = !empty($data['entered_at']) ? "Entrada no portal: {$data['entered_at']}. " : '';
 
-        $intro = "Informamos que a sessão de obtenção automática de documentos no {$portal}" . ($ref ? ", relativa ao processo {$ref}," : '') . ' foi concluída.';
+        $intro = "Informamos que a sessão de obtenção automática de documentos {$portalIn}" . ($ref ? ", relativa ao processo {$ref}," : '') . ' foi concluída.';
         $summary = match ($outcome) {
             'done', 'partial' => trim($entry . ($closedAt ? "Saída do portal: {$closedAt}." : '')),
             'cancelled' => "A sessão foi cancelada a seu pedido{$at}. Não foi obtido nenhum documento.",
             'refused' => $entry . "A sessão terminou{$at}. Os documentos não foram integrados no processo" . ($reason ? ": {$reason}" : '') . '.',
             default => $entry . "A sessão terminou{$at} sem que fosse possível obter os documentos" . ($reason ? " ({$reason})" : '') . '.',
         };
-        $closure = $accessClosed
-            ? 'Confirmamos que o acesso ao portal foi encerrado: a sessão no portal foi terminada e o navegador seguro utilizado foi eliminado.'
-            : "O navegador seguro utilizado foi eliminado{$at}. Por precaução, recomendamos que termine a sessão no portal, caso ainda esteja ativa.";
+        // the service confirmed the browser's end (a `closed` came) or not (the platform closed the session itself)
+        $browserGone = $data['browser_confirmed'] ?? true;
+        $closure = match (true) {
+            $accessClosed => 'Confirmamos que o acesso ao portal foi encerrado: a sessão no portal foi terminada e o navegador seguro utilizado foi eliminado.',
+            $browserGone => "O navegador seguro utilizado foi eliminado{$at}. Por precaução, recomendamos que termine a sessão no portal, caso ainda esteja ativa.",
+            default => 'O navegador seguro utilizado é eliminado automaticamente, no máximo 20 minutos depois de a sessão ter sido aberta. Por precaução, recomendamos que termine a sessão no portal, caso ainda esteja ativa.',
+        };
     @endphp
 
     <tr>

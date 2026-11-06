@@ -17,9 +17,10 @@ use Illuminate\Support\Facades\Schema;
  *    logged in). Null = the service never reported (the sweep closed it).
  *  - `client_notified_at`: the closure email went out (once per session).
  *
- * Sessions that already ended before this deploy are stamped as closed and
- * notified, so the first sweep does not email clients about old sessions.
- * Live ones are left alone: they get the new behaviour.
+ * Sessions that already ended before this deploy (or are past the 20-minute
+ * ceiling but still read as active) are stamped as closed and notified, so
+ * the first sweep does not email clients about old sessions. Live ones are
+ * left alone: they get the new behaviour.
  */
 return new class extends Migration
 {
@@ -40,9 +41,10 @@ return new class extends Migration
             }
         });
 
+        // ended, or still «active» on paper but past the platform's ceiling (status is only refreshed on read)
         DB::table('portal_robot_sessions')
-            ->whereNotIn('status', ['starting', 'waiting', 'streaming', 'collecting'])
             ->whereNull('exit_logged_at')
+            ->where(fn ($q) => $q->whereNotIn('status', ['starting', 'waiting', 'streaming', 'collecting'])->orWhere('expires_at', '<', now()))
             ->update([
                 'exit_logged_at'     => DB::raw('COALESCE(finished_at, updated_at)'),
                 'client_notified_at' => DB::raw('COALESCE(finished_at, updated_at)'),

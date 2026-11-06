@@ -50,6 +50,7 @@ final class PortalRobotHistory
         'approved'               => 'os documentos da análise já foram aprovados',
         'rgpd_pending'           => 'o consentimento RGPD está por assinar',
         'property_not_requested' => 'os documentos do imóvel ainda não foram pedidos',
+        'property_closed'        => 'os documentos do imóvel já não são aceites',
         'identity_mismatch'      => 'a conta do portal não corresponde ao titular',
         'identity_unknown'       => 'não foi possível confirmar que a conta do portal é do titular',
     ];
@@ -80,12 +81,30 @@ final class PortalRobotHistory
         return PortalRobotSessionService::PORTAL_LABELS[$session->portal] ?? $session->portal;
     }
 
+    /** The label with its contracted article: «no Portal das Finanças» / «na Segurança Social Direta». */
+    private const ARTICLES = ['at' => ['no', 'do', 'ao'], 'ss' => ['na', 'da', 'à']];
+
+    public static function in(PortalRobotSession $session): string
+    {
+        return (self::ARTICLES[$session->portal][0] ?? 'no') . ' ' . self::portal($session);
+    }
+
+    public static function of(PortalRobotSession $session): string
+    {
+        return (self::ARTICLES[$session->portal][1] ?? 'do') . ' ' . self::portal($session);
+    }
+
+    public static function to(PortalRobotSession $session): string
+    {
+        return (self::ARTICLES[$session->portal][2] ?? 'ao') . ' ' . self::portal($session);
+    }
+
     /** E1 — the client got in and the robot started working inside the portal. */
     public static function entry(PortalRobotSession $session, CarbonInterface $at): void
     {
         $holder = AccountHolder::find($session->account_holder_id);
         $who = $holder && trim((string) $holder->name) !== '' ? ' (titular ' . trim($holder->name) . ')' : '';
-        self::write($session, 'Robô entrou no ' . self::portal($session) . $who . ' às ' . self::stamp($at) . '.');
+        self::write($session, 'Robô entrou ' . self::in($session) . $who . ' às ' . self::stamp($at) . '.');
     }
 
     /**
@@ -102,36 +121,36 @@ final class PortalRobotHistory
         };
         if ($session->authenticated_at !== null) {
             [$obtained, $total] = self::counts($session);
-            self::write($session, 'Robô saiu do ' . self::portal($session) . ' às ' . self::stamp($at)
+            self::write($session, 'Robô saiu ' . self::of($session) . ' às ' . self::stamp($at)
                 . ' — ' . ($logout ?? 'sessão no portal terminada: não confirmada')
                 . "; documentos obtidos: {$obtained} de {$total}.");
 
             return;
         }
-        self::write($session, 'Ligação ao ' . self::portal($session) . ' terminada às ' . self::stamp($at)
+        self::write($session, 'Ligação ' . self::to($session) . ' terminada às ' . self::stamp($at)
             . ' sem entrada do robô (' . self::reason($session->reason) . ')' . ($logout ? "; {$logout}" : '') . '.');
     }
 
     /** E3 for a session the service never opened (busy, down, failed to start): history only (André, Q2 a). */
     public static function notOpened(PortalRobotSession $session, CarbonInterface $at): void
     {
-        self::write($session, 'Ligação ao ' . self::portal($session) . ' terminada às ' . self::stamp($at)
+        self::write($session, 'Ligação ' . self::to($session) . ' terminada às ' . self::stamp($at)
             . ' sem entrada do robô (' . self::reason($session->reason) . ').');
     }
 
     /** E4 — the documents came back but the process refused them. */
     public static function refused(PortalRobotSession $session, string $refusal, CarbonInterface $at): void
     {
-        self::write($session, 'Corrida do robô no ' . self::portal($session) . ' recusada às ' . self::stamp($at)
+        self::write($session, 'Corrida do robô ' . self::in($session) . ' recusada às ' . self::stamp($at)
             . ': ' . (self::REFUSALS[$refusal] ?? self::REASONS['refused']) . '.');
     }
 
-    /** E5 — the platform closed a session the service never reported back on. */
+    /** E5 — the session ended ($at) and the service never reported the exit. */
     public static function unconfirmed(PortalRobotSession $session, CarbonInterface $at): void
     {
         $what = $session->reason === 'expired'
-            ? 'Sessão no ' . self::portal($session) . ' expirada às ' . self::stamp($at) . ' (limite da plataforma)'
-            : 'Ligação ao ' . self::portal($session) . ' dada por terminada pela plataforma às ' . self::stamp($at) . ' (' . self::reason($session->reason) . ')';
+            ? 'Sessão ' . self::in($session) . ' expirada às ' . self::stamp($at) . ' (limite da plataforma)'
+            : 'Ligação ' . self::to($session) . ' terminada às ' . self::stamp($at) . ' (' . self::reason($session->reason) . ')';
         self::write($session, $what . '; saída do robô não confirmada pelo serviço.');
     }
 

@@ -348,7 +348,8 @@ export class StreamSession {
         } catch {
             /* closed */
         }
-        if (!this.entered && !looksAuthenticated(url, this.portal, this.hosts)) return;
+        // as in watchLogin: only a page that went THROUGH the login counts as logged in
+        if (!this.entered && !(this.sawLogin && looksAuthenticated(url, this.portal, this.hosts))) return;
         try {
             if (this.page.isClosed()) this.page = await this.context.newPage();
             await this.page.goto(logoutUrl(this.portal, this.hosts), { waitUntil: 'load', timeout: 10_000 });

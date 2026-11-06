@@ -14,8 +14,8 @@ class FundingPortalDocumentsClientNotification extends BaseNotification
     {
         $ref = $this->data['proposal_number']
             ?? (isset($this->data['proposal_id']) ? '#' . $this->data['proposal_id'] : null);
-        $portal = $this->data['portal_label'] ?? 'portal';
-        $base = "Documentos do {$portal}: " . (! empty($this->data['access_closed']) ? 'acesso encerrado' : 'sessão terminada');
+        $portal = $this->data['portal_of'] ?? 'do portal';
+        $base = "Documentos {$portal}: " . (! empty($this->data['access_closed']) ? 'acesso encerrado' : 'sessão terminada');
 
         return $ref ? "{$base} — Processo {$ref}" : $base;
     }
