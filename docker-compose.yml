@@ -218,8 +218,8 @@ services:
       # todos os CEO/CreditManager/CreditTeamManager. Recusa em produção.
       PROCESS_EMAIL_DEV_AUTOLINK: ${PROCESS_EMAIL_DEV_AUTOLINK}
       # Teto de logins falhados por servidor de email (config/mail_login_guard.php).
-      # Vazias = 5 por conta, 3 plataforma, 10 caixas, janela 3600 s. Se o servidor
-      # deixar de nos permitir, pôr 1 / 1 / 2.
+      # Vazias = 2 por conta, 1 plataforma, 3 caixas, janela 3600 s. Mais alto
+      # (ex.: 5 / 3 / 10) só com a exceção do IP confirmada pelo alojamento.
       MAIL_LOGIN_MAX_FAILURES_PER_ACCOUNT: ${MAIL_LOGIN_MAX_FAILURES_PER_ACCOUNT}
       MAIL_LOGIN_MAX_FAILURES_PLATFORM: ${MAIL_LOGIN_MAX_FAILURES_PLATFORM}
       MAIL_LOGIN_MAX_FAILURES_MAILBOXES: ${MAIL_LOGIN_MAX_FAILURES_MAILBOXES}
@@ -347,8 +347,8 @@ services:
       # todos os CEO/CreditManager/CreditTeamManager. Recusa em produção.
       PROCESS_EMAIL_DEV_AUTOLINK: ${PROCESS_EMAIL_DEV_AUTOLINK}
       # Teto de logins falhados por servidor de email (config/mail_login_guard.php).
-      # Vazias = 5 por conta, 3 plataforma, 10 caixas, janela 3600 s. Se o servidor
-      # deixar de nos permitir, pôr 1 / 1 / 2.
+      # Vazias = 2 por conta, 1 plataforma, 3 caixas, janela 3600 s. Mais alto
+      # (ex.: 5 / 3 / 10) só com a exceção do IP confirmada pelo alojamento.
       MAIL_LOGIN_MAX_FAILURES_PER_ACCOUNT: ${MAIL_LOGIN_MAX_FAILURES_PER_ACCOUNT}
       MAIL_LOGIN_MAX_FAILURES_PLATFORM: ${MAIL_LOGIN_MAX_FAILURES_PLATFORM}
       MAIL_LOGIN_MAX_FAILURES_MAILBOXES: ${MAIL_LOGIN_MAX_FAILURES_MAILBOXES}

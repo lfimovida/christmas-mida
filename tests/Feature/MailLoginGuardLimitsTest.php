@@ -16,9 +16,11 @@ use Tests\TestCase;
 
 /**
  * 02/11 — MailLoginGuard's caps are config (config/mail_login_guard.php,
- * MAIL_LOGIN_* env through EnvDefault), loosened on André's word that the
- * mail host now permits us: 5 per account, 3 platform, 10 mailboxes, a
- * 3600 s window, and the host total is always the sum of the pools.
+ * MAIL_LOGIN_* env through EnvDefault). Defaults 2 per account, 1 platform,
+ * 3 mailboxes, a 3600 s window: one typo no longer locks a manager out, one
+ * manager's refusals leave the others a slot, and the host total (always the
+ * sum of the pools) stays at 4 an hour, below the mail host's ban at the 5th
+ * failed login, whitelist or not.
  * Everything here reads the config, never a literal cap; the strict 1/1/2
  * profile is walked through by the older scenario tests
  * (Tests\Concerns\PinsStrictMailLoginLimits).
@@ -97,35 +99,38 @@ class MailLoginGuardLimitsTest extends TestCase
         return $config;
     }
 
-    public function test_the_defaults_are_the_loosened_ones_and_the_host_is_the_sum(): void
+    public function test_the_defaults_stay_below_the_ban_and_the_host_is_the_sum(): void
     {
         foreach (self::ENV as $key) {
             $this->setEnv($key, null);
         }
-        $this->assertSame(['max_failures_per_account' => 5, 'max_failures_platform' => 3, 'max_failures_mailboxes' => 10, 'window_seconds' => 3600], $this->loadConfig());
+        $this->assertSame(['max_failures_per_account' => 2, 'max_failures_platform' => 1, 'max_failures_mailboxes' => 3, 'window_seconds' => 3600], $this->loadConfig());
 
         // Coolify passes an unset variable as "": EnvDefault keeps the default.
         foreach (self::ENV as $key) {
             $this->setEnv($key, '');
         }
         $config = $this->loadConfig();
-        $this->assertSame(5, $config['max_failures_per_account']);
+        $this->assertSame(2, $config['max_failures_per_account']);
         $this->assertSame(3600, $config['window_seconds']);
 
         $this->assertSame(config('mail_login_guard.max_failures_per_account'), MailLoginGuard::maxPerAccount());
         $this->assertSame(config('mail_login_guard.max_failures_platform'), MailLoginGuard::maxPerPool(MailLoginGuard::POOL_PLATFORM));
         $this->assertSame(config('mail_login_guard.max_failures_mailboxes'), MailLoginGuard::maxPerPool(MailLoginGuard::POOL_MAILBOXES));
         $this->assertSame(config('mail_login_guard.window_seconds'), MailLoginGuard::windowSeconds());
-        $this->assertSame(13, MailLoginGuard::maxPerHost());
+        $this->assertSame(4, MailLoginGuard::maxPerHost());
+        // The 08/10 ban came at the 5th failed login in an hour.
+        $this->assertLessThan(5, MailLoginGuard::maxPerHost(), 'below the ban even without a whitelist');
+        $this->assertGreaterThan(MailLoginGuard::maxPerAccount(), MailLoginGuard::maxPerPool(MailLoginGuard::POOL_MAILBOXES), 'one manager never fills the managers\' pool');
         $this->assertArrayNotHasKey('max_failures_per_host', $config, 'the host total is derived, never configured');
     }
 
     public static function overrides(): array
     {
         return [
-            'per account' => ['max_failures_per_account', '1', 1],
-            'platform' => ['max_failures_platform', '1', 1],
-            'mailboxes' => ['max_failures_mailboxes', '2', 2],
+            'per account' => ['max_failures_per_account', '5', 5],
+            'platform' => ['max_failures_platform', '3', 3],
+            'mailboxes' => ['max_failures_mailboxes', '10', 10],
             'window' => ['window_seconds', '900', 900],
             'a cap of 0 is 1, never "block everything"' => ['max_failures_mailboxes', '0', 1],
             'per account is at most 20' => ['max_failures_per_account', '1000', MailLoginGuard::CEILING_PER_ACCOUNT],
@@ -342,5 +347,29 @@ class MailLoginGuardLimitsTest extends TestCase
         $this->assertSame(50, MailLoginGuard::maxPerPool(MailLoginGuard::POOL_MAILBOXES));
         $this->assertSame(100, MailLoginGuard::maxPerHost());
         $this->assertSame(86400, MailLoginGuard::windowSeconds());
+    }
+
+    /** Review of #847: an unreadable guard store blocks, but is not «the server refused her». */
+    public function test_an_unreadable_store_is_not_reported_as_her_refusal(): void
+    {
+        require_once __DIR__ . '/MailLoginGuardReadFailureTest.php';
+        $gc = $this->staff('CreditTeamManager', 'gc.teste@lfimovida.pt');
+        $this->imap->account($gc->email, 'certa');
+        Cache::extend('mail-guard-flaky', fn ($app) => Cache::repository(new FlakyMailGuardStore(false)));
+        config(['cache.stores.mail_guard' => ['driver' => 'mail-guard-flaky']]);
+        app('cache')->forgetDriver(['mail_guard']);
+
+        FlakyMailGuardStore::$failNext = 1000;
+        try {
+            $response = $this->actingAs($gc)->post(route('process-email.connect'), ['password' => 'certa']);
+        } finally {
+            FlakyMailGuardStore::$failNext = 0;
+        }
+
+        $response->assertSessionHasErrors('password');
+        $message = session('errors')->first('password');
+        $this->assertStringStartsWith('A palavra-passe não foi testada', $message);
+        $this->assertStringNotContainsString('recusadas pelo servidor', $message);
+        $this->assertSame(0, $this->imap->opens, 'nothing reached the server');
     }
 }

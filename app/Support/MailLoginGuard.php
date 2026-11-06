@@ -19,24 +19,28 @@ use Illuminate\Support\Str;
  *
  * History, short: on 08/10 the host's fail2ban/csf banned our shared IP at
  * the 5th failed login in an hour, so the caps were set at 1 (platform) + 2
- * (managers) = 3 an hour, 1 per account. On 02/11 André said the host now
- * permits (whitelists) us: that ban arithmetic no longer holds, and 1 per
- * account locked a manager out for an hour after one typo, her retry with
- * the right password never reaching the server. The caps are now config
- * (config/mail_login_guard.php, MAIL_LOGIN_* env), loosened by default; if
- * the permission is ever withdrawn, set the env back to 1/1/2.
+ * (managers) = 3 an hour, 1 per account. 1 per account locked a manager out
+ * for an hour after one typo, her retry with the right password never
+ * reaching the server. The caps are now config (config/mail_login_guard.php,
+ * MAIL_LOGIN_* env). Defaults 2 per account, 1 platform, 3 mailboxes: one
+ * typo no longer locks her out, one manager's 2 refusals leave the others a
+ * slot (mailboxes > per account), and the host total stays at 4 an hour,
+ * below the ban whether or not the host whitelists us (mida-meet's IMAP, dev
+ * only and off by default, would make it 5).
+ * Higher caps only by env, once the host confirms the whitelist in writing
+ * for the production and the dev server IPs.
  *
  * LF-100521 — the counts, all over the same rolling window
  * (windowSeconds(), default 1 hour), per host:
  *
  *  - two POOLS, so that one side cannot spend the other's budget:
  *    · POOL_PLATFORM, the configured mailers (MAIL_HOST / MAIL_USERNAME):
- *      maxPerPool(platform) failed logins (default 3);
+ *      maxPerPool(platform) failed logins (default 1);
  *    · POOL_MAILBOXES, every manager's own SMTP and IMAP (and «ligar caixa»):
- *      maxPerPool(mailboxes) (default 10), shared by all managers.
+ *      maxPerPool(mailboxes) (default 3), shared by all managers.
  *    A manager's wrong password therefore never stops the platform mail
  *    (client emails, reminders), however many mailboxes are stale.
- *  - per ACCOUNT: maxPerAccount() (default 5). One stale mailbox takes part
+ *  - per ACCOUNT: maxPerAccount() (default 2). One stale mailbox takes part
  *    of the managers' pool and the other managers keep working. A manager's
  *    account is host + username + the VERSION of her stored credentials (a
  *    random token in this cache, renewed by credentialsChanged() when she
@@ -143,15 +147,15 @@ final class MailLoginGuard
     /** Failed logins per account (and, for a manager, per version of her credentials) in the window. */
     public static function maxPerAccount(): int
     {
-        return min(self::CEILING_PER_ACCOUNT, max(1, (int) config('mail_login_guard.max_failures_per_account', 5)));
+        return min(self::CEILING_PER_ACCOUNT, max(1, (int) config('mail_login_guard.max_failures_per_account', 2)));
     }
 
     /** Failed logins per pool on one host in the window. */
     public static function maxPerPool(string $pool): int
     {
         return min(self::CEILING_PER_POOL, max(1, (int) ($pool === self::POOL_PLATFORM
-            ? config('mail_login_guard.max_failures_platform', 3)
-            : config('mail_login_guard.max_failures_mailboxes', 10))));
+            ? config('mail_login_guard.max_failures_platform', 1)
+            : config('mail_login_guard.max_failures_mailboxes', 3))));
     }
 
     /** What this app can cost the host in the window: always the sum of the pools, never configured. */
@@ -455,7 +459,9 @@ final class MailLoginGuard
     {
         $key = self::accountKey(self::normalise($host), $username, $pool);
 
-        return $key === null ? 0 : count(array_filter(self::entries($key), fn (array $e) => ! $e['flight']));
+        // An unreadable store answers with placeholder entries (fail closed):
+        // they are not refusals by the server.
+        return $key === null ? 0 : count(array_filter(self::entries($key), fn (array $e) => ! $e['flight'] && empty($e['unread'])));
     }
 
     /** Forgets the host's counts, and that account's (both pools, current version) when given. */
