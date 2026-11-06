@@ -485,6 +485,7 @@ class PublicContactProofTest extends TestCase
         $other = $submit();
 
         $this->assertNull($mine->fresh()->lead_id);
+        $this->assertSame($lead->id, $mine->fresh()->unconfirmed_lead_id);
         $this->assertNull($other->fresh()->lead_id);
         $this->assertSame('911111111', $lead->fresh()->phone_normalized);
         // Nothing "asked to be contacted" on her lead; two entries, one alert.
@@ -511,51 +512,100 @@ class PublicContactProofTest extends TestCase
         Notification::assertNotSentTo($consultant, LeadWantsContactNotification::class);
     }
 
-    public function test_erasing_a_lead_also_erases_her_unlinked_simulations(): void
+    private function ownerLead(array $overrides = []): Lead
     {
-        $ceo = User::factory()->create();
-        $ceo->assignRole(Role::findOrCreate('CEO', 'web'));
-        $lead = Lead::create([
+        return Lead::create(array_merge([
             'source' => 'centro_lf', 'name' => 'Cliente Real', 'email' => 'cliente@example.test',
             'phone' => '911111111', 'interest' => 'seguro', 'status' => 'novo',
-        ]);
-        $byEmail = $this->simulation(['email' => 'Cliente@Example.test', 'phone' => null]);
-        $byPhone = $this->simulation(['email' => null, 'phone' => '+351 911 111 111']);
-        $stranger = $this->simulation(['email' => 'outra@example.test', 'phone' => '933333333']);
-        $otherLeads = $this->simulation(['email' => 'cliente@example.test', 'phone' => null]);
-        $otherLeads->forceFill(['lead_id' => Lead::create([
-            'source' => 'centro_lf', 'name' => 'Outra', 'email' => 'outra2@example.test', 'interest' => 'seguro', 'status' => 'novo',
-        ])->id])->save();
-
-        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id), ['reason' => 'Pedido do titular'])
-            ->assertSessionHasNoErrors();
-
-        $this->assertNull(Lead::find($lead->id));
-        $this->assertNull(Simulation::find($byEmail->id));
-        $this->assertNull(Simulation::find($byPhone->id));
-        $this->assertNotNull(Simulation::find($stranger->id));
-        $this->assertNotNull(Simulation::find($otherLeads->id));
+        ], $overrides));
     }
 
-    public function test_a_contact_another_open_lead_holds_keeps_its_simulations_on_erasure(): void
+    private function askContact(Simulation $simulation, array $contacts): void
+    {
+        $this->postJson('/publico/simulacoes/' . $simulation->public_token . '/atualizar-contacto', $contacts + ['wants_contact' => true])
+            ->assertOk();
+    }
+
+    private function eraseLead(Lead $lead): void
     {
         $ceo = User::factory()->create();
         $ceo->assignRole(Role::findOrCreate('CEO', 'web'));
-        $lead = Lead::create([
-            'source' => 'centro_lf', 'name' => 'Cliente', 'email' => 'partilhado@example.test',
-            'phone' => '911111111', 'interest' => 'seguro', 'status' => 'novo',
-        ]);
-        Lead::create([
-            'source' => 'centro_lf', 'name' => 'Casal', 'email' => 'outra@example.test',
-            'phone' => '911111111', 'interest' => 'seguro', 'status' => 'contactado',
-        ]);
-        $sharedPhone = $this->simulation(['email' => null, 'phone' => '911111111']);
-        $ownEmail = $this->simulation(['email' => 'partilhado@example.test', 'phone' => null]);
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id), ['reason' => 'Pedido do titular'])
+            ->assertSessionHasNoErrors();
+        $this->assertNull(Lead::find($lead->id));
+    }
 
-        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id), ['reason' => 'Pedido do titular']);
+    public function test_erasing_a_lead_takes_the_simulations_that_matched_it_unproven(): void
+    {
+        Notification::fake();
+        $lead = $this->ownerLead();
+        $visitor = $this->simulation(['email' => null, 'phone' => null]);
+        $loggedIn = $this->simulation(['email' => null, 'phone' => null, 'user_id' => User::factory()->create()->id]);
+        $stranger = $this->simulation(['email' => 'outra@example.test', 'phone' => '933333333']);
 
-        $this->assertNotNull(Simulation::find($sharedPhone->id));
-        $this->assertNull(Simulation::find($ownEmail->id));
+        $this->askContact($visitor, ['email' => 'cliente@example.test', 'phone' => '922222222']);
+        $this->askContact($loggedIn, ['email' => 'cliente@example.test', 'phone' => '922222223']);
+
+        // Off the lead, so staff screens do not change; tied to it for erasure.
+        foreach ([$visitor, $loggedIn] as $simulation) {
+            $this->assertNull($simulation->fresh()->lead_id);
+            $this->assertSame($lead->id, $simulation->fresh()->unconfirmed_lead_id);
+        }
+        $this->assertArrayNotHasKey('unconfirmed_lead_id', $visitor->fresh()->toArray());
+
+        $this->eraseLead($lead);
+
+        $this->assertNull(Simulation::find($visitor->id));
+        $this->assertNull(Simulation::find($loggedIn->id));
+        $this->assertNotNull(Simulation::find($stranger->id));
+    }
+
+    public function test_the_husbands_simulation_with_a_shared_phone_survives_his_wifes_erasure(): void
+    {
+        $wife = $this->ownerLead(['email' => 'esposa@example.test']);
+        $husbandLead = $this->ownerLead(['name' => 'Marido', 'email' => 'marido@example.test']);
+        $onHisLead = $this->simulation(['email' => 'marido@example.test', 'phone' => '911111111']);
+        $onHisLead->forceFill(['lead_id' => $husbandLead->id])->save();
+        // Nothing ties this one to her: same phone, and even her email.
+        $untied = $this->simulation(['email' => 'esposa@example.test', 'phone' => '911111111']);
+
+        $this->eraseLead($wife);
+
+        $this->assertNotNull(Simulation::find($onHisLead->id));
+        $this->assertNotNull(Simulation::find($untied->id));
+    }
+
+    public function test_repeating_the_same_contacts_adds_no_second_timeline_entry(): void
+    {
+        Notification::fake();
+        $lead = $this->ownerLead();
+        $simulation = $this->simulation(['email' => null, 'phone' => null]);
+        $contacts = ['email' => 'cliente@example.test', 'phone' => '922222222'];
+        $entries = fn () => $lead->activities()->where('note', 'like', '%não confirmados%')->count();
+
+        $this->askContact($simulation, $contacts);
+        $this->assertSame(1, $entries());
+
+        $this->askContact($simulation, ['email' => 'Cliente@Example.test', 'phone' => '+351 922 222 222']);
+        $this->assertSame(1, $entries());
+        $this->assertSame($lead->id, $simulation->fresh()->unconfirmed_lead_id);
+
+        // New contacts are a new submission.
+        $this->askContact($simulation, ['email' => 'cliente@example.test', 'phone' => '922222229']);
+        $this->assertSame(2, $entries());
+    }
+
+    public function test_proving_the_lead_later_moves_the_simulation_onto_it(): void
+    {
+        Notification::fake();
+        $lead = $this->ownerLead();
+        $simulation = $this->simulation(['email' => null, 'phone' => null]);
+
+        $this->askContact($simulation, ['email' => 'cliente@example.test', 'phone' => '922222222']);
+        $this->askContact($simulation, ['email' => 'cliente@example.test', 'phone' => '911111111']);
+
+        $this->assertSame($lead->id, $simulation->fresh()->lead_id);
+        $this->assertNull($simulation->fresh()->unconfirmed_lead_id);
     }
 
     public function test_a_failed_send_costs_no_slot_and_keeps_the_older_link(): void

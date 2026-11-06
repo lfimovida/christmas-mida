@@ -11,43 +11,19 @@ class Simulation extends Model
     use HasFactory;
 
     /**
-     * LF-100637 — public simulations left without lead_id because their contact
-     * did not prove the lead (LeadCaptureService), so an erasure reaches them by
-     * the lead's email or normalised phone. A contact another open lead still
-     * holds stays out: those simulations may be that person's.
+     * LF-100637 — what erasing these leads erases: the simulations on them and
+     * those whose contact matched them unproven (unconfirmed_lead_id).
      *
-     * @param  iterable<Lead>  $leads  with id, email and phone_normalized loaded
-     * @return array<int,int>
+     * @param  iterable<int>  $leadIds
      */
-    public static function unlinkedIdsForLeadContacts(iterable $leads): array
+    public static function idsForErasedLeads(iterable $leadIds): \Illuminate\Support\Collection
     {
-        $leads = collect($leads);
-        $isFree = fn (string $column, string $value) => ! Lead::query()
-            ->whereNotIn('id', $leads->pluck('id'))
-            ->whereNotIn('status', ['ganho', 'perdido'])
-            ->where($column, $value)
-            ->exists();
+        $leadIds = collect($leadIds)->all();
 
-        $emails = $leads->map(fn (Lead $lead) => Str::lower(trim((string) $lead->email)))
-            ->filter()->unique()->filter(fn ($email) => $isFree('email', $email))->values()->all();
-        $phones = $leads->pluck('phone_normalized')
-            ->filter()->unique()->filter(fn ($phone) => $isFree('phone_normalized', $phone))->values()->all();
-
-        if ($emails === [] && $phones === []) {
-            return [];
-        }
-
-        // The column holds the phone as typed, so it is compared here.
         return static::query()
-            ->whereNull('lead_id')
-            ->whereNull('user_id')
-            ->where('is_public', true)
-            ->where(fn ($query) => $query->whereIn('email', $emails)->when($phones !== [], fn ($q) => $q->orWhereNotNull('phone')))
-            ->get(['id', 'email', 'phone'])
-            ->filter(fn (self $simulation) => in_array(Str::lower(trim((string) $simulation->email)), $emails, true)
-                || in_array(Lead::normalisePhone($simulation->phone), $phones, true))
-            ->pluck('id')
-            ->all();
+            ->whereIn('lead_id', $leadIds)
+            ->orWhereIn('unconfirmed_lead_id', $leadIds)
+            ->pluck('id');
     }
 
     protected $fillable = [
@@ -84,6 +60,8 @@ class Simulation extends Model
      */
     protected $hidden = [
         'public_token',
+        // LF-100637 — on a public page it would say the contact matched a lead.
+        'unconfirmed_lead_id',
     ];
 
     protected $casts = [

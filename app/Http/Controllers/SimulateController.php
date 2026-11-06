@@ -1424,9 +1424,12 @@ class SimulateController extends Controller
                 ]);
 
             // LF-100637 — uma correspondência por provar não junta esta simulação
-            // à lead de outra pessoa; a lead vem na mesma, marcada, para o aviso.
-            if ($lead && ! $lead->captureContactsUnconfirmed) {
-                $simulation->forceFill(['lead_id' => $lead->id])->save();
+            // à lead de outra pessoa; a lead vem na mesma, marcada, para o aviso,
+            // e o unconfirmed_lead_id guarda o vínculo para a eliminação.
+            if ($lead) {
+                $simulation->forceFill($lead->captureContactsUnconfirmed
+                    ? ['unconfirmed_lead_id' => $lead->id]
+                    : ['lead_id' => $lead->id, 'unconfirmed_lead_id' => null])->save();
             }
 
             return $lead;
@@ -2880,10 +2883,16 @@ class SimulateController extends Controller
         // paralelo e ambos viam lead_id a null — duas leads gémeas. O lock
         // de linha serializa-os: o segundo já encontra a lead do primeiro.
         $lead = null;
-        $contactsUnconfirmed = false;
+        // LF-100637 — vem da linha: o pedido sem contacto novo também a lê.
+        $contactsUnconfirmed = $simulation->unconfirmed_lead_id !== null;
         if ($data['wants_contact'] && ($email || $phone)) {
             $lead = DB::transaction(function () use ($simulation, $email, $phone, $data) {
                 $fresh = Simulation::whereKey($simulation->id)->lockForUpdate()->firstOrFail();
+                // LF-100637 — repetir o pedido com os mesmos contactos não acrescenta
+                // uma segunda entrada à cronologia da lead.
+                $repeated = $fresh->unconfirmed_lead_id !== null
+                    && Str::lower((string) ($email ?? $fresh->email)) === Str::lower((string) $fresh->email)
+                    && Lead::normalisePhone($phone ?? $fresh->phone) === Lead::normalisePhone($fresh->phone);
                 $fresh->forceFill([
                     'email' => $email ?? $fresh->email,
                     'phone' => $phone ?? $fresh->phone,
@@ -2900,9 +2909,9 @@ class SimulateController extends Controller
                 // A lead nasce aqui quando ainda não existe (fluxo novo: o
                 // quote correu sem contacto) — espelha o que saveSimulation()
                 // fazia no passo 1. Sem contacto continua a não haver lead.
-                $lead = (!$fresh->lead_id && ($fresh->email || $fresh->phone))
+                $lead = $repeated ? null : ((!$fresh->lead_id && ($fresh->email || $fresh->phone))
                     ? $this->captureSimulationLead($fresh, $fresh->email, $fresh->phone)
-                    : $fresh->lead;
+                    : $fresh->lead);
 
                 // A cópia para $simulation vem DEPOIS de a lead ficar gravada:
                 // copiada antes, levava lead_id a null e o resto do pedido
@@ -2924,7 +2933,7 @@ class SimulateController extends Controller
             // LF-100637 — at most one "unconfirmed" alert per lead per hour. That
             // flagged alert is the only one an unconfirmed request sends: it reaches
             // the usual recipients, and the unflagged "wants contact" stays out.
-            $contactsUnconfirmed = (bool) $lead?->captureContactsUnconfirmed;
+            $contactsUnconfirmed = $simulation->unconfirmed_lead_id !== null;
             if ($lead && (! $contactsUnconfirmed || LeadCaptureService::claimUnconfirmedAlert($lead))) {
                 $alert = [
                     'simulation_type' => $simulation->simulation_type,

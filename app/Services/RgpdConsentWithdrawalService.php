@@ -856,7 +856,7 @@ class RgpdConsentWithdrawalService
             return;
         }
 
-        $leads = \App\Models\Lead::where('proposal_id', $proposal->id)->get(['id', 'real_estate_lead_id', 'email', 'phone_normalized']);
+        $leads = \App\Models\Lead::where('proposal_id', $proposal->id)->get(['id', 'real_estate_lead_id']);
         if ($leads->isEmpty()) {
             return;
         }
@@ -932,8 +932,7 @@ class RgpdConsentWithdrawalService
         // telefone e o NIF (colunas, form_data e a resposta da seguradora), e os
         // alertas sobre elas apontam para a Simulation. Saem as duas, como no
         // LeadController::purgeLinkedSimulations().
-        $simulationIds = DB::table('simulations')->whereIn('lead_id', $leads->pluck('id'))->pluck('id')
-            ->merge(\App\Models\Simulation::unlinkedIdsForLeadContacts($leads));
+        $simulationIds = \App\Models\Simulation::idsForErasedLeads($leads->pluck('id'));
         if ($simulationIds->isNotEmpty()) {
             DB::table('notifications')
                 ->where('data->related_model_type', (new \App\Models\Simulation)->getMorphClass())

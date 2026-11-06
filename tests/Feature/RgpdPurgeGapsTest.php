@@ -356,15 +356,14 @@ class RgpdPurgeGapsTest extends TestCase
         $insert = fn (array $attributes) => DB::table('simulations')->insertGetId($attributes + [
             'simulation_type' => 'health', 'is_public' => true, 'form_data' => json_encode(['nif' => '245678913']), 'created_at' => now(), 'updated_at' => now(),
         ]);
-        $byEmail = $insert(['email' => 'cliente-lf100637@invalid.example']);
-        $byPhone = $insert(['phone' => '+351 911 111 112']);
-        $stranger = $insert(['email' => 'outra-lf100637@invalid.example', 'phone' => '933333333']);
+        $unconfirmed = $insert(['email' => 'outro-lf100637@invalid.example', 'unconfirmed_lead_id' => $lead->id]);
+        // Same contacts, nothing ties it to her lead.
+        $untied = $insert(['email' => 'cliente-lf100637@invalid.example', 'phone' => '911111112']);
 
         $this->withdraw($consent);
 
-        $this->assertNull(DB::table('simulations')->find($byEmail));
-        $this->assertNull(DB::table('simulations')->find($byPhone));
-        $this->assertNotNull(DB::table('simulations')->find($stranger));
+        $this->assertNull(DB::table('simulations')->find($unconfirmed));
+        $this->assertNotNull(DB::table('simulations')->find($untied));
         $this->assertNull($lead->fresh()->email);
     }
 

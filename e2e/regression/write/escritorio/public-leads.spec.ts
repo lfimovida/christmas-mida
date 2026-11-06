@@ -55,7 +55,7 @@ test.describe('Simulador de crédito → «quero que um gestor me contacte» →
     await form.getByRole('button', { name: 'Confirmar pedido' }).click();
 
     await expect(page.getByRole('heading', { name: 'Pedido registado' })).toBeVisible();
-    await expect(page.getByText('Um gestor de crédito vai contactá-lo em breve.')).toBeVisible();
+    await expect(page.getByText('Registámos o seu pedido de contacto.')).toBeVisible();
     expectNoPageErrors(errors);
     await ctx.close();
   });
@@ -96,7 +96,7 @@ test.describe('Pedido de financiamento (/financiamento) → lead', () => {
     await page.getByRole('button', { name: 'Enviar Pedido' }).click();
 
     await expect(
-      page.getByText('O seu pedido de financiamento foi enviado com sucesso! Entraremos em contacto em breve.'),
+      page.getByText('O seu pedido de financiamento foi registado com sucesso.'),
     ).toBeVisible();
     expectNoPageErrors(errors);
     await ctx.close();
