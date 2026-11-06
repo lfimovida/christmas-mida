@@ -7027,7 +7027,7 @@ class ProcessManagementController extends Controller
 
             return match ($reissue) {
                 'failed' => redirect()->back()->with('warning', 'Titular atualizado e links anteriores desativados, mas o email com o novo link de retirada do RGPD não saiu: o cliente não tem esse link até ao próximo email do processo. Verifique as Definições de Email e avise o cliente.'),
-                'shared_address' => redirect()->back()->with('warning', 'Titular atualizado e links anteriores desativados. O novo endereço é partilhado com outro titular, por isso o link de retirada do RGPD não foi enviado e os emails seguintes também não o levam. Corrija o email ou avise o cliente de que pode pedir a retirada à equipa.'),
+                'shared_address' => redirect()->back()->with('warning', 'Titular atualizado e links anteriores desativados. O novo endereço é partilhado com outro titular, por isso o link de retirada do RGPD não foi enviado e os emails seguintes também não o levam. Corrija o email do titular para um endereço só dele: o link segue quando o guardar.'),
                 default => redirect()->back()->with('success', 'Titular atualizado. Como o email mudou, os links enviados para o endereço anterior deixaram de funcionar. Se houver pedidos em curso, reenvie-os a partir do processo.'
                     . ($reissue === 'sent' ? ' O novo link para consultar ou retirar o consentimento foi enviado para o novo endereço.' : '')),
             };

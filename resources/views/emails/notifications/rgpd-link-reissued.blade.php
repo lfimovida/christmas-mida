@@ -46,7 +46,12 @@
 
     <tr>
         <td align="center" style="padding: 18px 32px 0;">
-            <p style="margin: 0; color: #555555; font-size: 13px; line-height: 1.6;">Se este email não lhe diz respeito, ignore-o e informe-nos respondendo a esta mensagem.</p>
+            {{-- Só o crédito tem um Reply-To que chega a uma pessoa (a gestora). --}}
+            @if(($data['email_brand'] ?? null) === 'real_estate')
+                <p style="margin: 0; color: #555555; font-size: 13px; line-height: 1.6;">Se este email não lhe diz respeito, ignore-o e contacte o seu consultor.</p>
+            @else
+                <p style="margin: 0; color: #555555; font-size: 13px; line-height: 1.6;">Se este email não lhe diz respeito, ignore-o e informe-nos respondendo a esta mensagem.</p>
+            @endif
         </td>
     </tr>
 @endsection

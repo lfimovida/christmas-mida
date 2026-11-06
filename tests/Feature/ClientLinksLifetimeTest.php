@@ -621,6 +621,45 @@ class ClientLinksLifetimeTest extends TestCase
         $this->assertArrayNotHasKey('segundo@invalid.example', $this->sent);
     }
 
+    public function test_the_reissued_owner_mail_points_to_the_consultant_and_the_credit_one_to_a_reply(): void
+    {
+        $process = $this->ownerProcess();
+        $this->actingAs($this->ceo)->patch(route('real-estate.process.update-owner', ['id' => $process->id]), [
+            'owner_name' => $process->owner_name, 'owner_email' => 'novo@invalid.example', 'owner_phone' => '912345678',
+        ])->assertSessionHasNoErrors();
+        $owner = html_entity_decode($this->sent['novo@invalid.example']);
+        $this->assertStringContainsString('contacte o seu consultor', $owner);
+        $this->assertStringNotContainsString('respondendo a esta mensagem', $owner);
+
+        $this->sent = [];
+        $proposal = $this->makeCreditProcess();
+        $holder = $this->holder($proposal, true);
+        $this->signedConsent($proposal, $holder);
+        $this->correctEmail($proposal, $holder, 'novo-credito@invalid.example')->assertSessionHasNoErrors();
+        $client = html_entity_decode($this->sent['novo-credito@invalid.example']);
+        $this->assertStringContainsString('respondendo a esta mensagem', $client);
+        $this->assertStringNotContainsString('contacte o seu consultor', $client);
+    }
+
+    public function test_a_refusal_warns_signed_co_holders_at_their_current_address(): void
+    {
+        $proposal = $this->makeCreditProcess(['stage' => 'RGPD enviado', 'docs_request_token' => null, 'bank_choice_token' => null]);
+        (new ProposalStatus)->forceFill(['slug' => 'funding-rgpd-rejected', 'name' => 'Recusado RGPD', 'business_sector_id' => 2])->save();
+        $first = $this->holder($proposal, true);
+        $second = $this->holder($proposal, false);
+        $pending = ProposalRgpdConsent::create([
+            'proposal_id' => $proposal->id, 'account_holder_id' => $first->id, 'client_email' => $first->email,
+            'client_name' => $first->name, 'sent_at' => now(),
+        ]);
+        $this->signedConsent($proposal, $second);
+        $second->forceFill(['email' => 'novo-segundo@invalid.example'])->save();
+
+        $this->post(route('public.rgpd.reject', ['token' => $pending->token]));
+
+        $this->assertArrayHasKey('novo-segundo@invalid.example', $this->sent);
+        $this->assertArrayNotHasKey('segundo@invalid.example', $this->sent);
+    }
+
     // ——— Lead 20: cópias ———
 
     public function test_copies_of_a_client_email_do_not_carry_his_links_but_he_does(): void

@@ -570,12 +570,13 @@ class RgpdConsentController extends Controller
                     ->whereNotNull('signed_at')
                     ->whereNull('rejected_at')
                     ->whereNull('superseded_at')
-                    ->get(['client_email', 'client_name']);
+                    ->get(['account_holder_id', 'client_email', 'client_name']);
 
                 if ($signed->isNotEmpty()) {
                     RgpdCancellationNotifier::notify(
                         $consent->proposal,
-                        $signed->map(fn ($c) => ['email' => $c->client_email, 'name' => $c->client_name])->all(),
+                        // LF-100646: o endereço actual; o do consentimento fica como prova.
+                        $signed->map(fn ($c) => ['email' => $c->currentEmail(), 'name' => $c->client_name])->all(),
                         $stageBeforeCancellation
                     );
                 }
