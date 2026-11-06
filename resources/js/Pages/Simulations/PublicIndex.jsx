@@ -5,7 +5,7 @@ import TextInput from "@/Components/TextInput";
 import { useState } from "react";
 import { Button } from "@headlessui/react";
 
-export default function PublicSimulationsIndex({ simulations: grantedSimulations = null, accessPending = false, accessLinkInvalid = false }) {
+export default function PublicSimulationsIndex({ simulations: grantedSimulations = null, accessPending = false, accessLinkInvalid = false, accessNeedsCookies = false }) {
     const [email, setEmail] = useState("");
     // LF-100637 — a lista só chega depois de usado o link enviado por email
     // (ou, ao voltar de um detalhe, o que esta sessão já abriu).
@@ -13,7 +13,11 @@ export default function PublicSimulationsIndex({ simulations: grantedSimulations
         grantedSimulations && grantedSimulations.length > 0 ? grantedSimulations : null
     );
     const [loading, setLoading] = useState(false);
-    const [error, setError] = useState(accessLinkInvalid ? "Este link já foi usado ou expirou. Peça um novo link abaixo." : "");
+    const [error, setError] = useState(
+        accessNeedsCookies
+            ? "Para abrir o link, o seu navegador tem de aceitar cookies deste site. Ative os cookies e abra novamente o link do email."
+            : accessLinkInvalid ? "Este link já foi usado ou expirou. Peça um novo link abaixo." : ""
+    );
     const [message, setMessage] = useState("");
     const [pendingLink, setPendingLink] = useState(accessPending);
 

@@ -135,6 +135,75 @@ class CreditSimulatorLeadCentreTest extends TestCase
             fn ($n) => ($n->toArray($ceo)['data']['contacts_unconfirmed'] ?? null) === true);
     }
 
+    /** LF-100637 — pedir o email e depois a chamada na mesma página é a mesma pessoa. */
+    public function test_the_same_session_can_add_the_call_and_the_phone_to_its_own_lead(): void
+    {
+        Notification::fake();
+        $this->simulate();
+        $this->requestContact(['client_phone' => '', 'request_email' => true, 'request_call' => false])->assertSessionHasNoErrors();
+        $lead = Lead::sole();
+        $this->assertNull($lead->phone_normalized);
+
+        $this->requestContact(['request_email' => false, 'request_call' => true])->assertSessionHasNoErrors();
+
+        $lead->refresh();
+        $this->assertSame(1, Lead::count());
+        $this->assertSame('912345678', $lead->phone_normalized);
+        $this->assertTrue($lead->creditSimulation->request_call);
+        $this->assertSame(2, $lead->creditSimulation->submission_count);
+    }
+
+    /** LF-100637 — a mesma submissão, noutra sessão, não tem a chave: nada muda na lead. */
+    public function test_another_session_with_the_same_contacts_as_a_one_contact_lead_changes_nothing(): void
+    {
+        Notification::fake();
+        $this->simulate();
+        $this->requestContact(['client_phone' => '', 'request_email' => true, 'request_call' => false])->assertSessionHasNoErrors();
+        $lead = Lead::sole();
+
+        $this->flushSession();
+        $this->simulate();
+        $response = $this->requestContact(['request_email' => false, 'request_call' => true])->assertSessionHasNoErrors();
+
+        // A página diz o mesmo a quem caiu numa lead alheia, e o que diz é verdade.
+        $response->assertSessionHas('success', 'Registámos o seu pedido de contacto.');
+        $this->assertArrayNotHasKey('lead_id', session('credit_simulator_public'));
+
+        $lead->refresh();
+        $this->assertNull($lead->phone_normalized);
+        $this->assertFalse($lead->creditSimulation->request_call);
+        $this->assertTrue($lead->activities()->where('note', 'like', '%Contactos não confirmados%')->exists());
+    }
+
+    /** LF-100637 — um aviso por lead por hora; a cronologia guarda todas as submissões. */
+    public function test_unconfirmed_submissions_do_not_flood_the_team(): void
+    {
+        Notification::fake();
+        $ceo = $this->userWithRole('CEO');
+        $lead = $this->makeSimulatorLead();
+        $submit = function () {
+            $this->flushSession();
+            $this->simulate();
+            $this->requestContact(['client_email' => 'ana@example.com', 'client_phone' => '922222222']);
+        };
+
+        $submit();
+        $submit();
+        Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 1);
+        Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class,
+            fn ($n) => ! str_contains($n->toArray($ceo)['title'], 'Nova Lead'));
+        $this->assertSame(2, $lead->activities()->where('note', 'like', '%Contactos não confirmados%')->count());
+
+        $this->travel(61)->minutes();
+        $submit();
+        Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 2);
+
+        $html = view('emails.notifications.new-credit-simulation-lead', ['data' => ['contacts_unconfirmed' => true]])->render();
+        $this->assertStringContainsString('contactos não confirmados', $html);
+        $this->assertStringNotContainsString('sem os restantes', $html);
+        $this->assertStringNotContainsString('Nova Lead', $html);
+    }
+
     /** Uma lead do simulador já no Centro de Leads, sem passar pelo formulário. */
     private function makeSimulatorLead(array $lead = [], array $simulation = []): Lead
     {
@@ -286,7 +355,7 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $this->simulate();
         $this->requestContact(['request_email' => true, 'request_call' => false]);
         $this->simulate(['term_years' => 20]);
-        $this->requestContact(['client_phone' => '+351 912 345 678', 'request_email' => false, 'request_call' => true]);
+        $this->requestContact(['client_email' => '', 'client_phone' => '+351 912 345 678', 'request_email' => false, 'request_call' => true]);
 
         $this->assertSame(1, Lead::count());
         $this->assertSame(1, LeadCreditSimulation::count());

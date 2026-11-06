@@ -29,7 +29,7 @@
                             @if(!empty($data['contacts_unconfirmed']))
                             {{-- LF-100637 --}}
                             Foi enviado no site um pedido de financiamento com um contacto de uma lead já
-                            aberta, mas sem os restantes contactos dela: <strong>contactos não confirmados</strong>.
+                            aberta, sem prova de que seja a mesma pessoa: <strong>contactos não confirmados</strong>.
                             A lead não foi alterada; o pedido ficou na cronologia. Os dados abaixo são os
                             indicados no formulário e podem não ser da pessoa da lead.
                             @elseif(!empty($data['assigned_name']))

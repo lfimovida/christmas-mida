@@ -108,6 +108,12 @@ class FinanciamentoController extends Controller
             ? User::find($lead->assigned_consultant_id)
             : null;
 
+        // LF-100637 — at most one "unconfirmed" alert per lead per hour; the same
+        // answer to the visitor, and the timeline keeps every submission.
+        if ($lead->captureContactsUnconfirmed && ! LeadCaptureService::claimUnconfirmedAlert($lead)) {
+            return back()->with('success', 'O seu pedido de financiamento foi enviado com sucesso! Entraremos em contacto em breve.');
+        }
+
         $alert = [
             'lead_id' => $lead->id,
             'lead_name' => $validated['client_name'],

@@ -222,12 +222,12 @@ class LeadPersonTest extends TestCase
     }
 
     /**
-     * LF-100637 — o que a pessoa e a lead já têm nunca é reescrito por uma
-     * submissão, e um contacto por provar também já não lhes acrescenta nada:
-     * nem o email a quem só tinha telefone. Fica na cronologia. Só quem traz os
-     * dois contactos preenche o que falta (aqui, o nome).
+     * Um contacto novo (o email de quem só tinha telefone) é ACRESCENTADO à
+     * pessoa; o que ela já tem nunca é reescrito por uma submissão — nem na
+     * pessoa, nem na lead aberta, que só preenche o que lhe falta e anota na
+     * cronologia o contacto diferente que veio nesta submissão.
      */
-    public function test_an_unproven_contact_detail_adds_nothing_and_nothing_is_overwritten(): void
+    public function test_a_new_contact_detail_is_added_to_the_person_but_nothing_is_overwritten(): void
     {
         // 1.ª: só telefone, sem nome.
         $this->simulate();
@@ -239,18 +239,36 @@ class LeadPersonTest extends TestCase
         $this->assertSame('912345678', $person->phone_normalized);
         $this->assertNull($lead->email);
 
-        // 2.ª: mesmo telefone + email + nome → a pessoa e a lead ficam como estão.
+        // 2.ª: mesmo telefone + email + nome → a pessoa ganha o email e o nome; a lead aberta preenche o que lhe faltava.
         $this->simulate(['term_years' => 25]);
         $this->requestContact(['client_name' => 'Maria Exemplo', 'request_email' => true])->assertSessionHasNoErrors();
         $this->assertSame(1, Lead::count());
         $this->assertSame(1, LeadPerson::count());
-        $this->assertNull($person->fresh()->email);
-        $this->assertNull($person->fresh()->name);
-        $this->assertNull($lead->fresh()->email);
+        $person->refresh();
+        $lead->refresh();
+        $this->assertSame('maria@example.com', $person->email);
+        $this->assertSame('Maria Exemplo', $person->name);
+        $this->assertSame('maria@example.com', $lead->email);
+        $this->assertSame('Maria Exemplo', $lead->name);
+
+        // 3.ª: mesmo email, OUTRO telefone e outro nome → nada é reescrito; fica anotado na entrada da simulação.
+        $this->simulate(['term_years' => 20]);
+        $this->requestContact(['client_name' => 'Outra Grafia', 'client_phone' => '966 000 111'])->assertSessionHasNoErrors();
+        $this->assertSame(1, Lead::count());
+        $this->assertSame(1, LeadPerson::count());
+        $person->refresh();
+        $lead->refresh();
+        $this->assertSame('912345678', $person->phone_normalized);
+        $this->assertSame('+351912345678', $person->phone);
+        $this->assertSame('Maria Exemplo', $person->name);
+        $this->assertSame('+351912345678', $lead->phone);
+        $this->assertSame('Maria Exemplo', $lead->name);
 
         $entry = LeadActivity::where('lead_id', $lead->id)->where('event', 'simulation')->latest('id')->firstOrFail();
-        $this->assertSame(['maria@example.com', '+351912345678'], $entry->meta['submitted_contacts']);
-        $this->assertStringContainsString('Contactos não confirmados', $entry->note);
+        $this->assertSame(3, $entry->meta['submission']);
+        $this->assertSame(['+351966000111'], $entry->meta['submitted_contacts']);
+        $this->assertStringContainsString('+351966000111', $entry->note);
+        $this->assertStringContainsString('a lead mantém os contactos que já tinha', $entry->note);
     }
 
     /** Email de uma pessoa + telefone de OUTRA: fica a do email, com aviso; ninguém é fundido nem perde nada. */

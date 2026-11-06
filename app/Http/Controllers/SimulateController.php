@@ -1423,7 +1423,9 @@ class SimulateController extends Controller
                     'notes' => $note,
                 ]);
 
-            if ($lead) {
+            // LF-100637 — uma correspondência por provar não junta esta simulação
+            // à lead de outra pessoa; a lead vem na mesma, marcada, para o aviso.
+            if ($lead && ! $lead->captureContactsUnconfirmed) {
                 $simulation->forceFill(['lead_id' => $lead->id])->save();
             }
 
@@ -2041,10 +2043,15 @@ class SimulateController extends Controller
                         'premium_total' => $premiumTotal,
                         'capital' => $capital,
                         'detail_url' => $lead ? route('leads.show', $lead->id) : null,
+                        'contacts_unconfirmed' => (bool) $lead?->captureContactsUnconfirmed,
                     ];
                     // A returning visitor whose lead is already being worked:
                     // the assignee hears about it directly, not twice.
                     $assignee = $this->leadAssignee($lead);
+                    // LF-100637 — at most one such alert per lead per hour.
+                    if ($lead?->captureContactsUnconfirmed && ! LeadCaptureService::claimUnconfirmedAlert($lead)) {
+                        return $simulation;
+                    }
                     // LF-100369 D13 — o aviso geral «Nova Lead Criada» só sai
                     // para uma lead que nasceu agora (ou sem lead, se a captura
                     // falhou): fundida numa lead já aberta não é nova. O
@@ -2450,6 +2457,7 @@ class SimulateController extends Controller
             'simulations' => $this->lookupListing($this->grantedSimulationIds($request)),
             'accessPending' => is_string($pending) && $this->accessLinkEmail($pending) !== null,
             'accessLinkInvalid' => $request->hasSession() && (bool) $request->session()->get('public_simulation_access_invalid'),
+            'accessNeedsCookies' => $request->has('ligacao') && ! ($request->hasSession() && $request->session()->has('public_simulation_access_seen')),
         ])->toResponse($request)->withHeaders(['Referrer-Policy' => 'no-referrer']);
     }
 
@@ -2463,7 +2471,10 @@ class SimulateController extends Controller
     public function showPublicSimulationAccess(Request $request, string $token)
     {
         $hash = hash('sha256', $token);
-        $redirect = redirect()->route('simulations.public');
+        // ?ligacao=1 + este marcador na sessão: se a página não o encontrar, o
+        // browser não guarda cookies e o link nunca poderá ser usado.
+        $redirect = redirect()->route('simulations.public', ['ligacao' => 1]);
+        $request->session()->put('public_simulation_access_seen', true);
 
         if ($this->accessLinkEmail($hash) !== null) {
             $request->session()->put(self::ACCESS_PENDING_SESSION_KEY, $hash);
@@ -2638,12 +2649,17 @@ class SimulateController extends Controller
             ];
             foreach ($caps as [$key, $max]) {
                 if (RateLimiter::tooManyAttempts($key, $max)) {
+                    if ($key === 'public-simulation-access-global') {
+                        Log::warning('Public simulation access link: overall hourly cap reached, no links are going out.');
+                    }
+
                     return;
                 }
             }
 
+            $cooldownKey = 'public-simulation-access-sent:' . hash('sha256', $email);
             if (! Cache::add(
-                'public-simulation-access-sent:' . hash('sha256', $email),
+                $cooldownKey,
                 true,
                 now()->addMinutes(self::ACCESS_LINK_RESEND_COOLDOWN_MINUTES)
             )) {
@@ -2658,13 +2674,26 @@ class SimulateController extends Controller
             $hash = hash('sha256', $token);
             $expires = now()->addMinutes(self::ACCESS_LINK_TTL_MINUTES);
             Cache::put($this->accessLinkCacheKey($hash), $email, $expires);
-            Cache::put($this->accessLinkCurrentKey($email), $hash, $expires);
 
-            \App\Services\EmailNotificationService::send('public_simulation_access_link', [
+            $sent = \App\Services\EmailNotificationService::send('public_simulation_access_link', [
                 'email' => $email,
                 'access_url' => route('simulations.public.access', $token),
                 'expires_minutes' => self::ACCESS_LINK_TTL_MINUTES,
             ], null, $email);
+
+            // A failed send costs nobody a slot, and the older link keeps working:
+            // only a link that went out replaces it.
+            if (! $sent) {
+                Cache::forget($this->accessLinkCacheKey($hash));
+                Cache::forget($cooldownKey);
+                foreach ($caps as [$key, , $decay]) {
+                    RateLimiter::decrement($key, $decay);
+                }
+
+                return;
+            }
+
+            Cache::put($this->accessLinkCurrentKey($email), $hash, $expires);
         } catch (\Throwable $e) {
             Log::warning('Failed to send the public simulation access link: ' . $e->getMessage());
         }
@@ -2879,7 +2908,9 @@ class SimulateController extends Controller
                 // (nota «Pediu para ser contactado», aviso ao consultor) não
                 // via a lead criada pelo modal.
                 $simulation->setRawAttributes($fresh->getAttributes(), true);
-                $simulation->setRelation('lead', $lead);
+                // LF-100637 — o resto do pedido (nota, aviso ao consultor) não
+                // toca na lead de outra pessoa; o aviso abaixo segue com a marca.
+                $simulation->setRelation('lead', $lead?->captureContactsUnconfirmed ? null : $lead);
 
                 return $lead;
             });
@@ -2889,7 +2920,8 @@ class SimulateController extends Controller
             // «Cliente quer ser contactado» deste mesmo pedido (abaixo) não
             // recebe também o «Nova Lead»: um pedido, uma notificação por
             // pessoa. Os destinatários de cada tipo não mudam.
-            if ($lead) {
+            // LF-100637 — at most one "unconfirmed" alert per lead per hour.
+            if ($lead && (! $lead->captureContactsUnconfirmed || LeadCaptureService::claimUnconfirmedAlert($lead))) {
                 $alert = [
                     'simulation_type' => $simulation->simulation_type,
                     'email' => $simulation->email,
@@ -2897,6 +2929,7 @@ class SimulateController extends Controller
                     'premium_total' => $simulation->premium_total,
                     'capital' => $simulation->capital,
                     'detail_url' => route('leads.show', $lead->id),
+                    'contacts_unconfirmed' => $lead->captureContactsUnconfirmed,
                 ];
                 $assignee = $this->leadAssignee($lead);
                 $wantsContactFollows = ! $oldWantsContact;

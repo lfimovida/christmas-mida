@@ -208,9 +208,13 @@ class CreditSimulatorController extends Controller
         // inputs, e o passo de contacto anterior — se o houve — dizia respeito
         // à simulação anterior. A lead dessa fica na base de dados como está;
         // se a pessoa voltar a pedir contacto, o dedupe reaproveita-a.
-        session([self::SESSION_KEY => [
+        // LF-100637 — só a lead que esta sessão provou continua: quem refaz a
+        // simulação na mesma visita é a mesma pessoa.
+        $provenLeadId = session(self::SESSION_KEY . '.lead_id');
+        session([self::SESSION_KEY => array_filter([
             'inputs' => $this->simulationInputs($validated),
-        ]]);
+            'lead_id' => $provenLeadId,
+        ], fn ($value) => $value !== null)]);
 
         return redirect()->route('credit-simulator.public.results');
     }
@@ -390,10 +394,14 @@ class CreditSimulatorController extends Controller
             : collect();
         $lead = $previousLeads->first(fn (Lead $candidate) => ! $candidate->isClosed());
         $isNew = $lead === null;
-        // LF-100637 — um email ou telefone alheio não prova nada: só quem traz os
-        // dois contactos que a lead aberta já tem a altera. O resto fica como
-        // entrada na cronologia, e a equipa é avisada.
-        $contactsUnconfirmed = ! $isNew && ! LeadCaptureService::corroborates($lead, $email, $phone);
+        // LF-100637 — um email ou telefone alheio não prova nada: só altera a
+        // lead aberta quem traz os dois contactos que ela já tem, ou a sessão
+        // que a criou ou já a provou (state['lead_id']; quem pediu o email e a
+        // seguir a chamada na mesma página). O resto fica como entrada na
+        // cronologia, e a equipa é avisada.
+        $contactsUnconfirmed = ! $isNew
+            && (int) ($state['lead_id'] ?? 0) !== (int) $lead->id
+            && ! LeadCaptureService::corroborates($lead, $email, $phone);
         // A lead mais recente (fechada) da pessoa, quando a de agora é nova:
         // é o que o aviso interno e a cronologia contam à equipa.
         $latestClosed = $isNew ? $previousLeads->first() : null;
@@ -525,7 +533,7 @@ class CreditSimulatorController extends Controller
         // a simulação: mandar outro email por cada carregar do botão treinava
         // a equipa a ignorá-los. Gated pelas Definições de Email e best
         // effort: um email que falha nunca parte a submissão pública.
-        if ($isNew || $returning || $contactsUnconfirmed) {
+        if ($contactsUnconfirmed ? LeadCaptureService::claimUnconfirmedAlert($lead) : ($isNew || $returning)) {
             $this->notifyNewLead($lead, $returning, $previousLeads, $latestClosed, $contactsUnconfirmed);
         }
 
@@ -556,7 +564,11 @@ class CreditSimulatorController extends Controller
         // mostrasse «registámos o seu pedido para receber por email» a quem só
         // pediu uma chamada, qualquer pessoa com um número alheio ficava a
         // saber que esse número já era uma lead nossa (e o que tinha pedido).
-        $state['lead_id'] = $lead->id;
+        // LF-100637 — a chave é a prova da sessão: nunca sai de uma submissão por
+        // confirmar.
+        if (! $contactsUnconfirmed) {
+            $state['lead_id'] = $lead->id;
+        }
         $state['contact'] = [
             'request_email' => $requestEmail || (bool) ($state['contact']['request_email'] ?? false),
             'request_call' => $requestCall || (bool) ($state['contact']['request_call'] ?? false),
@@ -720,7 +732,9 @@ class CreditSimulatorController extends Controller
         $contact = $state['contact'] ?? null;
 
         return [
-            'submitted' => ! empty($state['lead_id']) && is_array($contact),
+            // LF-100637 — só o contacto: state['lead_id'] é a prova da sessão, e a
+            // página não pode distinguir quem caiu numa lead de outra pessoa.
+            'submitted' => is_array($contact),
             'requestEmail' => (bool) ($contact['request_email'] ?? false),
             'requestCall' => (bool) ($contact['request_call'] ?? false),
             'emailSent' => (bool) ($contact['email_sent'] ?? false),
@@ -736,7 +750,10 @@ class CreditSimulatorController extends Controller
                 : 'Registámos o seu pedido para receber a simulação por email.';
         }
         if ($requestCall) {
-            $parts[] = 'Um gestor de crédito vai contactá-lo em breve.';
+            // LF-100637 — verdade em todos os casos (uma submissão por confirmar
+            // fica na cronologia) e igual em todos: não revela se o contacto já
+            // tinha uma lead.
+            $parts[] = 'Registámos o seu pedido de contacto.';
         }
 
         return implode(' ', $parts) ?: 'Obrigado, registámos o seu pedido.';

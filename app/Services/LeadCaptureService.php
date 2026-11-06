@@ -292,6 +292,15 @@ class LeadCaptureService
     }
 
     /**
+     * LF-100637 — at most one "unconfirmed" alert per lead per hour: knowing a
+     * contact must not let anyone flood the team. The timeline keeps every one.
+     */
+    public static function claimUnconfirmedAlert(Lead $lead): bool
+    {
+        return \Illuminate\Support\Facades\Cache::add('lead-unconfirmed-alert:' . $lead->id, true, now()->addMinutes(60));
+    }
+
+    /**
      * LF-100637 — the submission carries both contacts the lead already has
      * (email, and phone compared normalised). Not proof either, but it is no
      * longer enough to know one of them.
