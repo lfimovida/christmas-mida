@@ -2,7 +2,7 @@
 import * as store from './store.js';
 import { chat as azureChat } from './azure.js';
 import { config } from './config.js';
-import { EVIDENCE_PROMPT, validateNotes, assembleMinutes } from './grounded-minutes.js';
+import { SUMMARY_PROMPT, normalizeBlock, assembleMinutes } from './grounded-minutes.js';
 
 const fmt = (sec) => {
     if (sec == null || Number.isNaN(sec)) return '--:--';
@@ -10,10 +10,29 @@ const fmt = (sec) => {
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
 };
 
-function recallFinalLines(sid) {
+/**
+ * Recall hands over one segment per burst of words, so a meeting becomes pages of one-word lines.
+ * Merge consecutive lines of the same speaker (gap <= `gap` s, <= `maxChars`) into sentence-level lines.
+ * ponytail: time/length heuristic, not sentence detection - revisit if blocks still read choppy.
+ */
+export function groupLines(lines, { gap = 2.5, maxChars = 500 } = {}) {
+    const out = [];
+    for (const l of lines) {
+        const last = out.at(-1);
+        const lastEnd = last && (Number.isFinite(last.end) ? last.end : last.rel);
+        if (last && !l.mida && !last.mida && last.speaker === l.speaker && Number.isFinite(l.rel) && Number.isFinite(lastEnd)
+            && l.rel - lastEnd <= gap && last.text.length + l.text.length < maxChars) {
+            last.text = `${last.text} ${l.text}`.replace(/\s+([,.!?;:])/g, '$1');
+            last.end = Number.isFinite(l.end) ? l.end : l.rel;
+        } else out.push({ ...l });
+    }
+    return out;
+}
+
+export function recallFinalLines(sid) {
     const data = store.readJson(sid, 'recall-final.json');
     if (!Array.isArray(data)) return [];
-    return data.filter((seg) => String(seg.participant?.name || '').trim().toLowerCase() !== config.botName.toLowerCase()).map((seg) => {
+    return groupLines(data.filter((seg) => String(seg.participant?.name || '').trim().toLowerCase() !== config.botName.toLowerCase()).map((seg) => {
         const words = seg.words || [];
         return {
             rel: words[0]?.start_timestamp?.relative ?? null,
@@ -21,7 +40,7 @@ function recallFinalLines(sid) {
             speaker: seg.participant?.name || 'Participante',
             text: words.map((w) => w.text).join(' ').replace(/\s+([,.!?;:])/g, '$1').trim(),
         };
-    }).filter((l) => l.text);
+    }).filter((l) => l.text));
 }
 
 // Provider segmentation varies. Require its intervals (with 30 s tolerance) to cover
@@ -53,7 +72,7 @@ export function bestTranscript(sid, meta = {}) {
     const liveHuman = live.filter((l) => !l.mida);
     const mida = live.filter((l) => l.mida);
     const final = recallFinalLines(sid);
-    const rt = store.readJsonl(sid, 'recall.jsonl');
+    const rt = groupLines(store.readJsonl(sid, 'recall.jsonl'));
     const humanWords = (ls) => ls.reduce((n, l) => n + l.text.split(/\s+/).length, 0);
     const liveWords = humanWords(liveHuman);
     let base = liveHuman, source = 'live (Azure STT)';
@@ -69,7 +88,7 @@ const meetingDate = (meta) => new Date([meta.liveAt, meta.joinAt, meta.createdAt
 export const transcriptText = (lines) => lines.map((l) => `[${fmt(l.rel)}] ${l.speaker}: ${l.text}`).join('\n');
 
 // A long meeting in one prompt gets summarised by its last part only, so the transcript is cut
-// into ~15-minute blocks. Validated verbatim notes are merged without a second LLM rewrite.
+// into ~15-minute blocks, each summarised on its own and merged without a second LLM pass.
 const BLOCK_SECONDS = 15 * 60;
 
 function blocksOf(lines) {
@@ -87,28 +106,29 @@ export async function generateReport(sid, meta, { chat = azureChat } = {}) {
     if (!lines.length) throw new Error('sem transcrição ainda');
     const participantsSeen = [...new Set(lines.map((l) => l.mida ? 'Mida (assistente virtual)' : l.speaker))];
     const dateText = meetingDate(meta);
-    const blocks = blocksOf(lines.map((line, i) => ({ ...line, id: `L${i + 1}` })));
+    const blocks = blocksOf(lines);
     const notes = [];
     for (let i = 0; i < blocks.length; i++) {
-        const block = blocks[i];
         const output = await chat([
-            { role: 'system', content: EVIDENCE_PROMPT },
-            { role: 'user', content: `Data da reunião: ${dateText}. Preserve prazos literais.\nBloco ${i + 1} de ${blocks.length}.\nLinhas (JSON):\n${JSON.stringify(block.map(({ id, rel, speaker, text, mida }) => ({ id, rel, speaker, text, assistente: !!mida })))}` },
+            { role: 'system', content: SUMMARY_PROMPT },
+            { role: 'user', content: `Data da reunião: ${dateText}. Preserve prazos literais.
+Bloco ${i + 1} de ${blocks.length}.
+Transcrição:
+${transcriptText(blocks[i])}` },
         ], { json: true, maxTokens: 4000, temperature: 0 });
-        if (!['temas', 'decisoes', 'tarefas', 'questoes_em_aberto'].every(key => Array.isArray(output?.[key]))) throw new Error('invalid minutes evidence response');
-        notes.push(validateNotes(output, block));
+        if (typeof output?.resumo !== 'string') throw new Error('invalid minutes response');
+        notes.push(normalizeBlock(output));
     }
-    // Deterministic merge: a second generative pass cannot alter decisions or invent owners.
     return assembleMinutes(notes, { participants: participantsSeen, source, counts, lines: lines.length });
 }
 
 export function reportMarkdown(r, meta) {
     if (!r || !['participantes', 'decisoes', 'tarefas', 'questoes_em_aberto'].every((key) => Array.isArray(r[key]))) throw new Error('minutes artifact unavailable');
-    const li = (xs) => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : '- (nenhuma)');
+    const li = (xs) => (xs.length ? xs.map((x) => `- ${x}`).join('\n') : 'Nenhuma identificada.');
     const tasks = r.tarefas.length
         ? r.tarefas.map((t) => `- ${t.tarefa} — Responsável: ${t.responsavel || 'Por definir'} — Prazo: ${t.prazo || 'Por definir'}`).join('\n')
-        : '- (nenhuma)';
+        : 'Nenhuma identificada.';
     const generated = r.generatedAt ? new Date(r.generatedAt).toLocaleString('pt-PT', { timeZone: 'Europe/Lisbon' }) : 'data desconhecida';
     const review = r.quality?.requiresHumanReview ? `\n\nRevisão necessária: ${r.quality.notice}` : '';
-    return `# Ata — ${r.titulo}\n\nReunião: ${meta.title || meta.meetingUrl}\nGerada: ${generated} (fonte: ${r.source})${review}\n\n## Participantes\n${li(r.participantes)}\n\n## Resumo\n${r.resumo}\n\n## Decisões\n${li(r.decisoes)}\n\n## Tarefas\n${tasks}\n\n## Questões em aberto\n${li(r.questoes_em_aberto)}\n`;
+    return `# Ata — ${r.titulo}\n\nReunião: ${meta.title || meta.meetingUrl}\nGerada: ${generated} (fonte: ${r.source})${review}\n\n## Participantes\n${li(r.participantes)}\n\n## Resumo\n${r.resumo || 'Sem conteúdo suficiente para resumir.'}\n\n## Decisões\n${li(r.decisoes)}\n\n## Tarefas\n${tasks}\n\n## Questões em aberto\n${li(r.questoes_em_aberto)}\n`;
 }

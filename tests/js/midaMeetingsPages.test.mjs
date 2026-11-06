@@ -41,7 +41,9 @@ test('Show: polling ao /estado enquanto a reunião não terminou, e os artefacto
     assert.ok(show.includes('meeting.artifacts?.[kind] ?'), 'o link só aparece quando o ficheiro existe');
     assert.ok(show.includes('Mostrar mais') && show.includes('hasMore && meeting.is_finished'));
     assert.ok(show.includes('maxLength={sayMax}'));
-    assert.ok(show.includes('Decisões e intervenções relevantes') && show.includes('Diagnóstico técnico'));
+    assert.ok(show.includes('Diagnóstico técnico') && !show.includes('Decisões e intervenções relevantes'), 'decisões técnicas só em diagnóstico');
+    for (const tab of ['"ata", "Ata"', '"transcricao", "Transcrição"', '"consumos", "Consumos"']) assert.ok(show.includes(tab), `falta o separador ${tab}`);
+    assert.ok(show.includes('Repetir captura') && !show.includes('Pedir verificação'), 'a captura arranca sozinha; o botão só repete após falha');
     assert.ok(show.includes('estimado') && show.includes('medido localmente'), 'o consumo distingue estimativas de medições locais');
 });
 

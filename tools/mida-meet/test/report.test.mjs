@@ -76,3 +76,9 @@ for (const [label, meta, date] of [
         for (const call of chat.calls) assert.ok(JSON.stringify(call).includes(date));
     });
 }
+
+test('an ata with nothing identified says so instead of leaving sections empty', () => {
+    const text = reportMarkdown({ titulo: 'T', source: 'x', participantes: [], resumo: '', decisoes: [], tarefas: [], questoes_em_aberto: [] }, { title: 'R' });
+    assert.match(text, /## Resumo\nSem conteúdo suficiente para resumir\./);
+    assert.equal(text.match(/Nenhuma identificada\./g).length, 4);
+});

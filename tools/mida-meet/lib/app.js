@@ -503,18 +503,25 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
     server.on('upgrade', (req, socket, head) => {
         const url = new URL(req.url, 'http://x');
         const q = Object.fromEntries(url.searchParams);
-        let kind = null, meeting = null;
+        let kind = null, meeting = null, why = 'unknown path';
         const signedWs = url.pathname === '/ws/recall' && recallSignatureOk({ headers: req.headers }, Buffer.alloc(0));
         if (url.pathname === '/ws/recall' && (signedWs || (unsignedRecallAllowed() && safeEq(q.token, config.webhookSecret)))) {
             meeting = meetings.get(q.sid || '') || null;
-            if (meeting && q.generation === meeting.meta.generation && mediaAuthorized(meeting.meta, deps)) {
+            if (!meeting) why = 'no meeting for sid';
+            else if (q.generation !== meeting.meta.generation) why = 'generation mismatch';
+            else if (!mediaAuthorized(meeting.meta, deps)) why = 'media not authorized (capture not confirmed)';
+            else {
                 const replay = signedWs ? recallReplay(req.headers['webhook-id'], Buffer.alloc(0)) : { duplicate: false };
                 if (replay && !replay.duplicate) kind = 'recall';
+                else why = 'replayed or invalid webhook-id';
             }
+        } else if (url.pathname === '/ws/recall') {
+            why = `bad signature/token (signed=${signedWs}, unsignedAllowed=${!!unsignedRecallAllowed()})`;
         } else if (url.pathname === '/ws/avatar' && (meeting = avatarOk(q))) {
             kind = 'avatar';
         }
         if (!kind) {
+            console.log(`[${String(q.sid || '-').slice(0, 40)}] ws upgrade rejected ${url.pathname}: ${why}`);
             // Finish a complete HTTP rejection before closing. Destroying the
             // socket immediately after write can truncate it at an upstream proxy.
             return socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\nCache-Control: no-store\r\n\r\n');

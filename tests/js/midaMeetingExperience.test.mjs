@@ -48,7 +48,7 @@ test('meeting detail distinguishes delivered information from capture authority 
     assert.match(plain(html), /não autoriza/);
 });
 
-test('meeting diagnostics never become business decisions and historical events remain intact', () => {
+test('speech (including what Mida said) is the transcript; every worker decision, state and error is diagnostics', () => {
     const events = [
         { id: 1, kind: 'decision', text: '[addressed] addressed: wake word' },
         { id: 2, kind: 'decision', text: '[answer] answer: LLM 147 ms' },
@@ -60,9 +60,9 @@ test('meeting diagnostics never become business decisions and historical events 
     ];
     const original = structuredClone(events);
     const grouped = meetingEvents(events);
-    assert.deepEqual(grouped.transcript.map(e => e.id), [5]);
-    assert.deepEqual(grouped.interventions.map(e => e.id), [4, 6]);
-    assert.deepEqual(grouped.diagnostics.map(e => e.id), [1, 2, 3, 7]);
+    assert.deepEqual(grouped.transcript.map(e => e.id), [4, 5]);
+    assert.deepEqual(grouped.diagnostics.map(e => e.id), [1, 2, 3, 6, 7]);
+    assert.equal(grouped.interventions, undefined);
     assert.deepEqual(events, original);
 });
 

@@ -113,11 +113,12 @@ export function fakeChat() {
         onUsage?.(10);
         if (sys.includes('Decida se a frase é dirigida')) return { addressed: true };
         if (sys.includes('Só intervém por escrito')) return { speak: false, confidence: 0 };
-        if (sys.includes('COM EVIDÊNCIA')) {
-            const lines = JSON.parse(user.split('Linhas (JSON):\n')[1]).filter(line => !line.assistente);
-            const citation = line => ({ linha: line.id, citacao: line.text });
-            return { temas: lines.map(citation), decisoes: lines.filter(line => /decidido/i.test(line.text)).map(citation),
-                tarefas: lines.filter(line => /rever/i.test(line.text)).map(line => ({ ...citation(line), responsavel: null, prazo: null })), questoes_em_aberto: [] };
+        if (sys.includes('Escreva notas de reunião')) {
+            const lines = user.split('Transcrição:\n')[1].split('\n').filter(Boolean);
+            const instante = (l) => /^\[(\d+:\d+)\]/.exec(l)?.[1] ?? null;
+            const texto = (l) => l.replace(/^\[\d+:\d+\] [^:]+: /, '');
+            return { resumo: lines.join(' '), decisoes: lines.filter((l) => /decidido/i.test(l)).map((l) => ({ texto: texto(l), instante: instante(l) })),
+                tarefas: lines.filter((l) => /rever/i.test(l)).map((l) => ({ tarefa: texto(l), responsavel: null, prazo: null, instante: instante(l) })), questoes_em_aberto: [] };
         }
         if (sys.includes('Anote TUDO')) {
             const lines = user.split('Transcrição:\n')[1].split('\n').filter(Boolean);

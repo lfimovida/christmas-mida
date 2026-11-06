@@ -69,18 +69,14 @@ export const KIND_LABELS = {
     error: "Erro",
 };
 
-// Worker execution choices are not decisions made by meeting participants.
-const TECHNICAL_DECISIONS = /^(?:\[(?:addressed|mention|none|answer|weak-confirmed|weak-rejected|muted|unmuted|chat-fallback|greet|proactive-chat|proactive-skip|audio-restored|leave)\]|(?:LLM\s+\d+\s*ms|chat-fallback)\b)/i;
-
+// Fala (transcrição, chat e o que a Mida disse) vs. execução do worker (estados, erros, decisões técnicas).
 export function meetingEvents(events = []) {
-    const transcript = [], interventions = [], diagnostics = [];
+    const transcript = [], diagnostics = [];
     for (const event of events) {
-        if (["error", "state"].includes(event.kind) || (event.kind === "decision" && TECHNICAL_DECISIONS.test(event.text || ""))) diagnostics.push(event);
-        else if (["mida_said", "decision"].includes(event.kind)) interventions.push(event);
-        else if (["transcript", "chat"].includes(event.kind)) transcript.push(event);
+        if (["transcript", "chat", "mida_said"].includes(event.kind)) transcript.push(event);
         else diagnostics.push(event);
     }
-    return { transcript, interventions, diagnostics };
+    return { transcript, diagnostics };
 }
 
 const unknownSpeaker = (name) => !name || /^(?:Participante(?:\s+(?:\d+|\?))?|Orador(?:\s+(?:\d+|\?))?|Unknown|Speaker\s*\d*)$/i.test(name);
