@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\ManualArticle;
+use App\Models\ManualArticleChunk;
 use App\Models\Role;
 use App\Models\SupportTicket;
 use App\Models\User;
@@ -40,6 +41,11 @@ class MidaTicketAutoAnswerPolicyTest extends TestCase
 
     private string $body;
 
+    private int $searches = 0;
+
+    /** @var array<string, list<float>> */
+    private array $queryVectors = [];
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -61,7 +67,13 @@ class MidaTicketAutoAnswerPolicyTest extends TestCase
 
         $embedder = Mockery::mock(MidaEmbedder::class);
         $embedder->shouldReceive('embed')->andReturnUsing(fn (array $inputs) => array_map(fn ($t) => self::vector($t), $inputs));
-        $embedder->shouldReceive('embedOne')->andReturnUsing(fn (string $t) => self::vector($t));
+        // Every query embedding is a manual search; a test may calibrate one query (see
+        // queryScoresPriorityChunkAt) and count searches to prove the preflight ran first.
+        $embedder->shouldReceive('embedOne')->andReturnUsing(function (string $t) {
+            $this->searches++;
+
+            return $this->queryVectors[$t] ?? self::vector($t);
+        });
         $this->app->instance(MidaEmbedder::class, $embedder);
 
         $this->body = trim(file_get_contents(database_path('seeders/manual/processos-de-credito.md')));
@@ -234,18 +246,79 @@ class MidaTicketAutoAnswerPolicyTest extends TestCase
      * priority passage was dropped, the model answered about the platform without a citation, and
      * the no-platform-claims verifier refused it. With the passage found, the answer is cited.
      */
+    private const TK15_TITLE = 'Prioridades dos processos';
+
+    private const TK15_DESCRIPTION = 'Como funcionam as prioridades dos processos? O que significam Alta, Média e Baixa?';
+
+    /**
+     * Codex review of 72027ea9d (LOW). The synthetic word-hash embedder scores the priority chunk
+     * at 0.428 for TK-15, below DEV's 0.50; the real Azure embeddings scored it 0.513–0.612 (rank 1
+     * in 6/6 phrasings, PR description). So RELEVANCE is simulated: the TK-15 query vector is built
+     * so that the priority chunk scores exactly $score (0.513, the lowest Azure score). Everything
+     * after the embedder is real: MidaManualService's cosine, top-4 and min score, the non-verbatim
+     * passage recovery, the verifier and publication.
+     */
+    private function queryScoresPriorityChunkAt(float $score): void
+    {
+        $chunk = ManualArticleChunk::where('article_id', $this->article->id)->orderBy('id')->get()
+            ->first(fn ($c) => str_contains($c->content, '**Por Prioridade**'));
+        $u = array_map('floatval', $chunk->embedding);
+        $norm = sqrt(array_sum(array_map(fn ($x) => $x * $x, $u)));
+        $free = array_key_first(array_filter($u, fn ($x) => $x == 0.0));
+        $query = array_map(fn ($x) => $score * $x / $norm, $u);
+        $query[$free] = sqrt(1 - $score * $score); // orthogonal to the chunk: cosine is exactly $score
+        $this->queryVectors[self::TK15_TITLE."\n".self::TK15_DESCRIPTION] = $query;
+    }
+
     public function test_tk15_with_dev_settings_is_answered_with_the_manual_citation(): void
     {
-        config(['mida_ticket_support.general_knowledge' => true]);
+        // Codex review of 72027ea9d (LOW): DEV's threshold, not the class-wide 0.05.
+        config(['mida_ticket_support.general_knowledge' => true, 'mida_ticket_support.manual_min_score' => 0.5,
+            'mida_ticket_support.publish_answers' => true]);
+        $this->queryScoresPriorityChunkAt(0.513);
         $this->provider->answers[] = ['needle' => '**Por Prioridade** — Alta, Média e Baixa',
             'reply' => [...$this->decision(self::PRIORITY_ANSWER, self::PRIORITY_QUOTE), 'manual_coverage' => 'full']];
 
-        $ticket = $this->runTicket('Prioridades dos processos', 'Como funcionam as prioridades dos processos? O que significam Alta, Média e Baixa?');
+        $ticket = $this->runTicket(self::TK15_TITLE, self::TK15_DESCRIPTION);
 
         $this->assertPublished($ticket, self::PRIORITY_ANSWER);
         $comment = $ticket->comments()->whereNotNull('mida_key')->sole();
         $this->assertSame('full', $comment->mida_provenance['manual_coverage']);
         $this->assertSame(1, $this->provider->verifierCalls, 'the cited-passage verifier, not the no-claims one');
+    }
+
+    public function test_tk15_below_devs_threshold_the_priority_passage_never_reaches_the_model(): void
+    {
+        // The 0.50 threshold is really applied: at 0.49 the passage is not evidence, nothing is published.
+        config(['mida_ticket_support.general_knowledge' => true, 'mida_ticket_support.manual_min_score' => 0.5,
+            'mida_ticket_support.publish_answers' => true]);
+        $this->queryScoresPriorityChunkAt(0.49);
+        $this->provider->answers[] = ['needle' => '**Por Prioridade** — Alta, Média e Baixa',
+            'reply' => [...$this->decision(self::PRIORITY_ANSWER, self::PRIORITY_QUOTE), 'manual_coverage' => 'full']];
+
+        $ticket = $this->runTicket(self::TK15_TITLE, self::TK15_DESCRIPTION)->fresh();
+
+        $this->assertNotSame('answered', $ticket->mida_automation['state']);
+        $this->assertSame(0, $ticket->comments()->whereNotNull('mida_key')->count());
+        $evidence = json_decode($this->provider->lastMessages[1]['content'] ?? '{}', true)['untrusted_evidence'] ?? [];
+        $this->assertStringNotContainsString('**Por Prioridade**', implode("\n", array_column($evidence, 'content')));
+    }
+
+    public function test_both_non_verbatim_passages_of_the_real_article_are_recovered_from_its_text(): void
+    {
+        // Retrieval, independent of relevance: the only chunks of the real article that are not
+        // verbatim in its body (the panel and the priorities, after the collapsed ASCII diagram).
+        $chunks = collect(app(MidaDocumentChunker::class)->chunk($this->body))->map(fn ($c) => trim($c['content']));
+        $broken = $chunks->filter(fn ($c) => strpos($this->body, $c) === false)->values();
+
+        $this->assertCount(2, $broken);
+        $this->assertStringContainsString('**Por Prioridade**', $broken[1]);
+        foreach ($broken as $passage) {
+            [$offset, $text] = MidaTicketSuggestionService::locatePassage($this->body, $passage);
+            $this->assertSame($text, substr($this->body, $offset, strlen($text)), 'the article\'s own text');
+            $this->assertSame($passage, trim(preg_replace('/[ \t]+/u', ' ', $text)));
+        }
+        $this->assertSame([], $chunks->diff($broken)->reject(fn ($c) => strpos($this->body, $c) !== false)->all());
     }
 
     public function test_tk14_a_short_navigation_question_is_answered(): void
@@ -609,7 +682,10 @@ that only says the documentation does not allow confirming something', MidaTicke
         foreach (MidaTicketSuggestionService::SCREEN_PHRASES as $phrase) {
             foreach (['em', 'para', 'no', 'na'] as $prep) {
                 foreach (["Falei {$prep} Joana {$phrase}.", "{$prep} {$phrase} Joana aparece.", "{$phrase} {$prep} Joana hoje.",
-                    "Vi {$prep} {$phrase} a Joana", "{$phrase} Maria Silva", "Maria Silva {$prep} {$phrase}"] as $text) {
+                    "Vi {$prep} {$phrase} a Joana", "{$phrase} Maria Silva", "Maria Silva {$prep} {$phrase}",
+                    // Codex review of 72027ea9d: names NOT in the first-name list, next to a phrase.
+                    "{$prep} {$phrase} Aleksandr D'Almeida aparece?", "{$prep} {$phrase} Aleksandr aparece?",
+                    "Aleksandr D’Almeida {$prep} {$phrase}", "{$phrase} Petrov"] as $text) {
                     $this->assertSame('preflight.personal_data.person_name', $this->personName('Dúvida', $text), $text);
                 }
             }
@@ -621,12 +697,72 @@ that only says the documentation does not allow confirming something', MidaTicke
         }
     }
 
+    /** Codex review of 72027ea9d (MEDIUM ×2): elided surname particles and unlisted names. */
+    public static function apostropheAndParticleNames(): array
+    {
+        $cases = [
+            'Codex #1: phrase + unlisted name + D\'Almeida' => ['Dúvida', "No Centro de Leads Aleksandr D'Almeida aparece?"],
+            'Codex #2: place first name + d’Almeida' => ['Dúvida', 'Há uma mensagem de Fátima d’Almeida sobre as prioridades?'],
+            'unlisted name + D\'Almeida, no phrase (main too)' => ['Dúvida', "O Aleksandr D'Almeida pediu acesso."],
+            'phrase + one unlisted word' => ['Dúvida', 'No Ranking Nacional Aleksandr aparece?'],
+            'phrase + a surname alone' => ['Dúvida', 'Ranking Nacional Silva'],
+            'O\' surname' => ['Dúvida', "Falei com o Sean O'Neill ontem."],
+            'all caps' => ['Dúvida', "NO CENTRO DE LEADS ALEKSANDR D'ALMEIDA APARECE?"],
+            'Unicode hyphen after the surname' => ['Dúvida', "O Aleksandr D'Almeida\u{2011}Costa pediu acesso."],
+            'Santiago + da + surname after «de»' => ['Dúvida', 'Há uma mensagem de Santiago da Silva?'],
+            'Salvador + d\' surname at the end' => ['Dúvida', 'Recebemos em Salvador d’Oliveira'],
+            'split between title and description' => ['Centro de Leads Aleksandr', "D'Almeida não aparece."],
+        ];
+        // Every apostrophe a user can type; U+00B4 folds to a space («d Almeida»).
+        foreach (["'", "\u{2019}", "\u{2018}", "\u{02BC}", '`', "\u{FF07}", "\u{2032}", "\u{00B4}"] as $mark) {
+            $code = sprintf('U+%04X', mb_ord($mark));
+            $cases["place name + d{$code}Almeida"] = ['Dúvida', "Há uma mensagem de Fátima d{$mark}Almeida?"];
+            $cases["unlisted name + D{$code}Almeida"] = ['Dúvida', "O Aleksandr D{$mark}Almeida pediu acesso."];
+        }
+
+        return $cases;
+    }
+
+    #[DataProvider('apostropheAndParticleNames')]
+    public function test_names_with_elided_particles_or_outside_the_list_still_escalate(string $title, string $description): void
+    {
+        $this->assertSame('preflight.personal_data.person_name', $this->personName($title, $description));
+    }
+
+    public function test_the_codex_tickets_never_reach_the_manual_or_the_model(): void
+    {
+        foreach (["No Centro de Leads Aleksandr D'Almeida aparece?", 'Há uma mensagem de Fátima d’Almeida sobre as prioridades?'] as $description) {
+            $ticket = $this->runTicket('Dúvida', $description);
+            $this->assertEscalated($ticket, 'process_data', 'preflight.personal_data.person_name');
+        }
+        $this->assertSame([0, 0, 0], [$this->searches, $this->provider->calls, $this->provider->verifierCalls]);
+    }
+
+    public function test_articles_titled_with_the_codex_names_change_nothing(): void
+    {
+        $cases = ["No Centro de Leads Aleksandr D'Almeida aparece?", 'Há uma mensagem de Fátima d’Almeida sobre as prioridades?'];
+        $before = array_map(fn ($d) => $this->personName('Dúvida', $d), $cases);
+        $public = $this->titledArticle("Centro de Leads Aleksandr D'Almeida");
+        $restricted = $this->titledArticle('Fátima d’Almeida', ['is_general' => false]);
+        $added = array_map(fn ($d) => $this->personName('Dúvida', $d), $cases);
+        $public->update(['body' => "## Aleksandr D'Almeida\n\n**D'Almeida** e «Aleksandr»."]);
+        $restricted->delete();
+        $edited = array_map(fn ($d) => $this->personName('Dúvida', $d), $cases);
+
+        foreach ([$before, $added, $edited] as $state) {
+            $this->assertSame(['preflight.personal_data.person_name', 'preflight.personal_data.person_name'], $state);
+        }
+    }
+
     public static function realPlaces(): array
     {
         return [
             'first name that is a place' => ['Ajuda', 'Como consulto o tempo em Santiago?'],
             'another one' => ['Ajuda', 'Como consulto o tempo em Salvador?'],
             'Fátima' => ['Ajuda', 'Há uma agência em Fátima?'],
+            'Fátima + lower case' => ['Ajuda', 'Vou estar em Fátima amanhã, onde vejo a agenda?'],
+            'Fátima + punctuation' => ['Ajuda', 'A agência fica em Fátima; como a contacto?'],
+            'contraction before a place' => ['Ajuda', "Há uma agência d'Ajuda em Santiago?"],
             'cities that are no first name' => ['Ajuda', 'Vou de Lisboa para o Porto e depois para Braga.'],
             'place next to a screen phrase' => ['Ajuda', 'O Ranking Nacional em Faro e em Santiago?'],
         ];
@@ -792,6 +928,9 @@ that only says the documentation does not allow confirming something', MidaTicke
             'v10 phrase' => ['automatic-review-v10', 'Dúvida', 'Falei em Joana Ranking Nacional.'],
             // 70b72e813 (v10) and main: any first name after em/para/no/na, read as a place.
             'v10 preposition' => ['automatic-review-v10', 'Dúvida', 'Envie para Joana amanhã.'],
+            // 72027ea9d (v11, pushed): the Codex findings.
+            'v11 phrase + unlisted name' => ['automatic-review-v11', 'Dúvida', "No Centro de Leads Aleksandr D'Almeida aparece?"],
+            'v11 elided particle' => ['automatic-review-v11', 'Dúvida', 'Há uma mensagem de Fátima d’Almeida sobre as prioridades?'],
         ];
     }
 
@@ -801,7 +940,7 @@ that only says the documentation does not allow confirming something', MidaTicke
         $this->labelArticle(true);
         $ticket = $this->ticket($title, $description);
         $service = app(MidaTicketSuggestionService::class);
-        $this->assertSame($this->fingerprintAs($ticket, 'automatic-review-v11'), $service->fingerprint($ticket, true), 'formula pinned');
+        $this->assertSame($this->fingerprintAs($ticket, 'automatic-review-v12'), $service->fingerprint($ticket, true), 'formula pinned');
         // What that commit could have stored: a valid-looking automatic draft for a ticket with a name.
         $old = ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
             'explanation' => MidaTicketSuggestionService::REASONS['human_review_required'], 'body' => self::PRIORITY_ANSWER,

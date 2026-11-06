@@ -139,8 +139,10 @@ class MidaTicketSuggestionService
             // v10 retires every v9 draft: v9 also tagged 2620a0cc4, whose screen-phrase separator
             // let «No Ranking Nacional Maria» through as a place (PR-A review round 3); v11 retires
             // every v10 draft (pushed in 70b72e813): « ecra » right after a name and any first name
-            // after em/para/no/na read as a place («Falei em Joana Ranking Nacional»).
-            $automatic ? 'automatic-review-v11'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v11', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+            // after em/para/no/na read as a place («Falei em Joana Ranking Nacional»); v12 retires
+            // every v11 draft (pushed in 72027ea9d, Codex review): a phrase next to an unlisted name
+            // and elided surname particles («No Centro de Leads Aleksandr D'Almeida», «de Fátima d’Almeida»).
+            $automatic ? 'automatic-review-v12'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v12', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
                 'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
             $ticket->comments()->get(['id', 'body', 'updated_at'])->toArray(), $roles,
             ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)
@@ -805,17 +807,26 @@ class MidaTicketSuggestionService
 
             return false;
         };
-        preg_match_all('/(?<![\p{L}\p{N}])\p{Lu}[\p{L}]+(?:[ -]+(?:d[aeo]s?[ -]+)?\p{Lu}[\p{L}]+)+(?![\p{L}\p{N}])/u', $text, $sequences, PREG_OFFSET_CAPTURE);
+        // Codex review of 72027ea9d (MEDIUM): a word may carry an elided particle («D'Almeida»,
+        // «d’Almeida», «O'Neill», any apostrophe a user types; ´ folds to a space, so a lone «d»
+        // joins a sequence like «da»), and a sequence that touches a screen phrase counts the
+        // phrase as ONE word: «No Centro de Leads Aleksandr» and «Ranking Nacional Silva» stay a
+        // name as on main, while the phrase alone («Onde está o Centro de Leads?») is not one.
+        $word = '(?:\p{L}'.self::APOSTROPHE.')?\p{Lu}\p{L}+';
+        preg_match_all('/(?<![\p{L}\p{N}])'.$word.'(?:[ -]+(?:(?i:d(?:[aeo]s?)?)[ -]+)?'.$word.')+(?![\p{L}\p{N}])/u', $text, $sequences, PREG_OFFSET_CAPTURE);
         $names = self::firstNames();
         foreach ($sequences[0] as [$sequence, $offset]) {
-            preg_match_all('/\p{L}+/u', $sequence, $parts, PREG_OFFSET_CAPTURE);
+            preg_match_all('/(?:\p{L}'.self::APOSTROPHE.')?\p{L}+/u', $sequence, $parts, PREG_OFFSET_CAPTURE);
             $words = [];
-            foreach ($parts[0] as [$word, $at]) {
-                if (! $inScreen($offset + $at) && ! in_array(mb_strtolower($word), [...self::ACRONYMS, ...self::COMMON_WORDS, 'da', 'de', 'do', 'das', 'dos'], true)) {
-                    $words[] = $word;
+            $phrase = 0;
+            foreach ($parts[0] as [$part, $at]) {
+                if ($inScreen($offset + $at)) {
+                    $phrase = 1;
+                } elseif (! in_array(mb_strtolower($part), [...self::ACRONYMS, ...self::COMMON_WORDS, 'd', 'da', 'de', 'do', 'das', 'dos'], true)) {
+                    $words[] = $part;
                 }
             }
-            if (count($words) >= 2 && ! $this->isInterfacePhrase($words, $names)) {
+            if (count($words) + $phrase >= 2 && ! $this->isInterfacePhrase($words, $names)) {
                 return true;
             }
         }
@@ -823,17 +834,23 @@ class MidaTicketSuggestionService
         // place (PLACE_FIRST_NAMES), right after a place preposition and not followed by another
         // capitalised or listed name, is a place («o tempo em Santiago»). «Envie para Joana
         // amanhã» is a person; «o cliente Santiago Costa» and «para Santiago Costa» stay a person.
-        preg_match_all('/\p{L}+/u', $text, $words);
+        // Codex review of 72027ea9d: «d’Almeida» or «da Silva» right after it is a surname, not
+        // a lower-case word («Há uma mensagem de Fátima d’Almeida» is a person).
+        preg_match_all('/(?:\p{L}'.self::APOSTROPHE.')?\p{L}+/u', $text, $words);
         $words = $words[0];
+        $capitalised = fn (?string $w) => $w !== null && (preg_match('/^(?:\p{L}'.self::APOSTROPHE.')?\p{Lu}/u', $w) === 1
+            || in_array(mb_strtolower($w), $names, true));
         foreach ($words as $i => $word) {
             if (! in_array(mb_strtolower($word), $names, true)) {
                 continue;
             }
             $before = mb_strtolower($words[$i - 1] ?? '');
             $after = $words[$i + 1] ?? null;
+            $surname = $capitalised($after) || (in_array(mb_strtolower((string) $after), ['d', 'da', 'de', 'do', 'das', 'dos'], true)
+                && $capitalised($words[$i + 2] ?? null));
             $place = in_array(mb_strtolower($word), self::PLACE_FIRST_NAMES, true)
                 && in_array($before, ['em', 'de', 'para', 'ate', 'no', 'na'], true)
-                && ($after === null || (! preg_match('/^\p{Lu}/u', $after) && ! in_array(mb_strtolower($after), $names, true)));
+                && ! $surname;
             if (! $place) {
                 return true;
             }
@@ -874,6 +891,13 @@ class MidaTicketSuggestionService
      * code. Any other first name after em/para/no/na is a person.
      */
     public const PLACE_FIRST_NAMES = ['santiago', 'salvador', 'fatima'];
+
+    /**
+     * Codex review of 72027ea9d: an apostrophe after an elided particle, as it reaches the folded
+     * text (fold() maps U+FF07 to «'», U+00B4 to a space). U+02BC is a letter, so «dʼAlmeida» would
+     * otherwise be one lower-case word.
+     */
+    private const APOSTROPHE = "['\x{2019}\x{2018}\x{02BC}\x{0060}\x{2032}]";
 
     /**
      * Byte ranges [start, end) of every SCREEN_PHRASES occurrence in the folded text (any case,
