@@ -24,7 +24,9 @@ final class MidaMeetTariffSeederTest extends TestCase
             $m('recall', 'bot', 'web_gpu', 'second', '1375'),
         ], MidaMeetTariffSeeder::tariffs());
 
-        self::assertArrayNotHasKey('unknown', $quote);
+        // O QuoteEngine devolve sempre a chave `unknown`: sem medições por preço é uma lista vazia.
+        self::assertSame([], $quote['unknown']);
+        self::assertSame('known', $quote['status']);
         self::assertCount(4, $quote['lines']);
         self::assertSame('0.253394', $quote['totals']['USD']);
     }
