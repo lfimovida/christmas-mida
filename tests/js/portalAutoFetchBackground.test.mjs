@@ -183,6 +183,19 @@ await test('uma visita Inertia a decorrer (um upload) não é cortada: o fim da 
     assert.deepStrictEqual(reloads, [], 'the upload brings the fresh page itself');
 });
 
+await test('fechar a janela com uma visita Inertia a decorrer (um upload) não a corta: fecha sem recarregar', async () => {
+    const p = await page();
+    await openSession(p);
+    await p.evaluate(() => window.__toCollecting());
+    await p.getByText('Já podes fechar esta página.').waitFor();
+    await p.evaluate(() => document.dispatchEvent(new CustomEvent('inertia:start', { detail: { visit: {} } })));
+    await p.getByRole('button', { name: BACKGROUND }).click();
+    await p.getByRole('dialog').waitFor({ state: 'detached' });
+    const reloads = await p.evaluate(() => window.__RELOADS__);
+    await p.close();
+    assert.deepStrictEqual(reloads, [], 'the upload brings the fresh page itself');
+});
+
 await test('com o separador escondido não relê', async () => {
     const p = await page();
     await p.evaluate(() => Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' }));

@@ -50,8 +50,10 @@ test('each finished result card can be closed; closing hides only that card', as
     assert.equal(closeButtons(tree).length, 1);
 });
 
-test('a session still open has no close button', () => {
+test('a session still open has no close button', (t) => {
     const tree = render(React.createElement(PortalAutoFetch, props([session('at', 'Portal das Finanças', true)])));
+    // LF-1629: an open session re-reads itself on a timer, which only stops on unmount
+    t.after(() => tree.unmount());
     assert.equal(closeButtons(tree).length, 0);
     assert.match(text(tree), /sessão aberta/);
 });

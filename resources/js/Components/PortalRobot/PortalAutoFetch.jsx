@@ -253,7 +253,7 @@ function StreamView({ stream, onPhase, onNotice, onReconnect, senderRef }) {
     );
 }
 
-function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
+function SessionModal({ token, session, tab, stream: initialStream, onClose, visiting }) {
     const [phase, setPhase] = useState("login");
     const [notice, setNotice] = useState(null);
     const [stream, setStream] = useState(initialStream);
@@ -333,7 +333,8 @@ function SessionModal({ token, session, tab, stream: initialStream, onClose }) {
 
     const close = () => {
         onClose();
-        router.reload({ preserveScroll: true });
+        // LF-1629: a visit in flight (an upload) brings the fresh page itself; a reload here would cut it
+        if (!visiting.current) router.reload({ preserveScroll: true });
     };
     // LF-1629: after the login the robot works without this page; only the login itself is live
     const inBackground = phase === "collecting" && !ended;
@@ -524,7 +525,7 @@ export default function PortalAutoFetch({ token, portalRobot, disabled = false }
                 </div>
             )}
 
-            {open && <SessionModal token={token} session={open.session} tab={open.tab} stream={open.stream} onClose={() => setOpen(null)} />}
+            {open && <SessionModal token={token} session={open.session} tab={open.tab} stream={open.stream} onClose={() => setOpen(null)} visiting={visiting} />}
         </section>
     );
 }
