@@ -114,7 +114,9 @@ export async function generateReport(sid, meta, { chat = azureChat } = {}) {
             { role: 'user', content: `Data da reunião: ${dateText}. Preserve prazos literais.
 Bloco ${i + 1} de ${blocks.length}.
 Transcrição:
-${transcriptText(blocks[i])}` },
+<transcricao>
+${transcriptText(blocks[i]).replaceAll('</transcricao>', '')}
+</transcricao>` },
         ], { json: true, maxTokens: 4000, temperature: 0 });
         if (typeof output?.resumo !== 'string') throw new Error('invalid minutes response');
         notes.push(normalizeBlock(output));

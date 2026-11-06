@@ -114,7 +114,7 @@ export function fakeChat() {
         if (sys.includes('Decida se a frase é dirigida')) return { addressed: true };
         if (sys.includes('Só intervém por escrito')) return { speak: false, confidence: 0 };
         if (sys.includes('Escreva notas de reunião')) {
-            const lines = user.split('Transcrição:\n')[1].split('\n').filter(Boolean);
+            const lines = user.split('<transcricao>\n')[1].split('\n</transcricao>')[0].split('\n').filter(Boolean);
             const instante = (l) => /^\[(\d+:\d+)\]/.exec(l)?.[1] ?? null;
             const texto = (l) => l.replace(/^\[\d+:\d+\] [^:]+: /, '');
             return { resumo: lines.join(' '), decisoes: lines.filter((l) => /decidido/i.test(l)).map((l) => ({ texto: texto(l), instante: instante(l) })),

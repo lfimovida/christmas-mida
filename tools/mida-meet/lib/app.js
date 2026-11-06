@@ -521,7 +521,7 @@ export function createWorker({ deps = defaultDeps(), invites = null } = {}) {
             kind = 'avatar';
         }
         if (!kind) {
-            console.log(`[${String(q.sid || '-').slice(0, 40)}] ws upgrade rejected ${url.pathname}: ${why}`);
+            console.log(`[${String(q.sid || '-').slice(0, 40).replace(/[^ -~]/g, '?')}] ws upgrade rejected ${url.pathname.replace(/[^ -~]/g, '?')}: ${why}`);
             // Finish a complete HTTP rejection before closing. Destroying the
             // socket immediately after write can truncate it at an upstream proxy.
             return socket.end('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\nCache-Control: no-store\r\n\r\n');
