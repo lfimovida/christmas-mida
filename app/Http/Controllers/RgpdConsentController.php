@@ -22,6 +22,9 @@ use Inertia\Response;
 
 class RgpdConsentController extends Controller
 {
+    /** LF-100642: o contacto da equipa nas mensagens do código de retirada. */
+    private const WITHDRAWAL_HELP = 'Se precisar de ajuda, escreva para financiamento@lfimovida.pt.';
+
     /**
      * LF-100480: um token substituído (pedido reenviado, email do titular
      * alterado) deixa de responder — 404, como um token que nunca existiu. Antes
@@ -146,8 +149,8 @@ class RgpdConsentController extends Controller
 
     /**
      * LF-100642: envia ao titular o código que confirma a retirada. Só onde a
-     * página oferece a retirada; quando o envio falha, a página passa a pedir o
-     * NIF, para a retirada nunca ficar impossível.
+     * página oferece a retirada. Um envio falhado pede para tentar mais tarde;
+     * não abre o recurso ao NIF.
      */
     public function sendWithdrawalCode(string $token)
     {
@@ -166,10 +169,11 @@ class RgpdConsentController extends Controller
             $consent->proposal,
             $consent->client_name,
             false,
+            self::WITHDRAWAL_HELP,
         );
 
         return $error !== null
-            ? back()->withErrors(['code' => $error.' Se precisar de ajuda, escreva para financiamento@lfimovida.pt.'])
+            ? back()->withErrors(['code' => $error])
             : redirect()->route('public.rgpd.show', ['token' => $consent->token]);
     }
 
@@ -503,10 +507,10 @@ class RgpdConsentController extends Controller
 
             if ($alreadyWithdrawn) {
                 $result = RgpdConsentWithdrawalService::withdrawConfirmed($consent, $request);
-            } elseif (RgpdWithdrawalCode::method($consent, $address) === RgpdWithdrawalCode::METHOD_CODE) {
+            } elseif (RgpdWithdrawalCode::method($address) === RgpdWithdrawalCode::METHOD_CODE) {
                 $validated = $request->validate(['code' => ['required', 'string']], ['code.required' => RgpdWithdrawalCode::CODE_REQUIRED_MESSAGE]);
 
-                if (($codeError = RgpdWithdrawalCode::verify($consent, $address, $validated['code'])) !== null) {
+                if (($codeError = RgpdWithdrawalCode::verify($consent, $address, $validated['code'], self::WITHDRAWAL_HELP)) !== null) {
                     return back()->withErrors(['code' => $codeError]);
                 }
 

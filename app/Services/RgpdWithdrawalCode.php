@@ -4,8 +4,12 @@ namespace App\Services;
 
 use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
+use App\Notifications\RgpdWithdrawalCodeNotification;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Facades\RateLimiter;
 
 /**
@@ -13,12 +17,15 @@ use Illuminate\Support\Facades\RateLimiter;
  * RGPD, no crédito e no imobiliário. O NIF deixou de servir de prova: o link
  * público mostrava-o, e continua a ir no email de confirmação da assinatura.
  *
- * O código vive só na cache (como HMAC, ligado ao consentimento e ao endereço)
- * e expira sozinho: nenhuma tabela nova e nada para apagar numa retirada.
+ * O código vive só na cache (cifrado com a APP_KEY, ligado ao consentimento e
+ * ao endereço) e expira sozinho: nenhuma tabela nova e nada para apagar numa
+ * retirada.
  *
  * A retirada é um direito e nunca pode ficar impossível. Sem o tipo de email
- * ligado nas Definições de Email, sem endereço válido, ou depois de um envio
- * falhado, a confirmação volta a ser o NIF escrito à mão.
+ * ligado nas Definições de Email, ou sem endereço válido, a confirmação volta a
+ * ser o NIF escrito à mão. Um envio falhado ou um limite atingido NÃO abrem esse
+ * recurso (quem tem o link podia provocá-los): o cliente é mandado tentar mais
+ * tarde ou contactar a equipa.
  */
 class RgpdWithdrawalCode
 {
@@ -30,97 +37,141 @@ class RgpdWithdrawalCode
 
     public const TTL_MINUTES = 15;
 
+    /** Tentativas por código. */
     public const MAX_ATTEMPTS = 5;
 
     public const MAX_SENDS_PER_HOUR = 5;
 
-    public const RESEND_COOLDOWN_SECONDS = 60;
+    /** Limites por consentimento, em 24 h. */
+    public const MAX_SENDS_PER_DAY = 10;
 
-    /** Quanto tempo a página pede o NIF depois de um envio falhado. */
-    public const SEND_FAILED_MINUTES = 30;
+    public const MAX_GUESSES_PER_DAY = 20;
+
+    /** Envios por IP, numa hora, somando todos os consentimentos. */
+    public const MAX_SENDS_PER_IP_HOUR = 10;
+
+    public const RESEND_COOLDOWN_SECONDS = 60;
 
     public const CODE_REQUIRED_MESSAGE = 'Indique o código de confirmação.';
 
-    /** Como esta retirada se confirma agora. */
-    public static function method(Model $consent, ?string $address): string
+    /** Como esta retirada se confirma: só o tipo desligado ou a falta de endereço dão o NIF. */
+    public static function method(?string $address): string
     {
-        return self::canSend($address) && ! Cache::has(self::key($consent, 'send-failed'))
-            ? self::METHOD_CODE
-            : self::METHOD_NIF;
+        return self::canSend($address) ? self::METHOD_CODE : self::METHOD_NIF;
     }
 
     /** O que a página precisa de saber para pedir a confirmação. */
     public static function pageProps(Model $consent, ?string $address): array
     {
-        $method = self::method($consent, $address);
+        $method = self::method($address);
+        $live = $method === self::METHOD_CODE ? self::liveCode($consent, $address) : null;
 
         return [
             'method' => $method,
-            'codeSent' => $method === self::METHOD_CODE && Cache::has(self::codeKey($consent, $address)),
+            'codeSent' => $live !== null,
+            'expiresInMinutes' => $live ? self::minutesLeft($live) : null,
             'emailHint' => $method === self::METHOD_CODE ? self::maskEmail((string) $address) : null,
-            'sendFailed' => Cache::has(self::key($consent, 'send-failed')),
         ];
     }
 
     /**
-     * Gera e envia um código novo; o anterior deixa de valer. Devolve a mensagem
-     * para o cliente quando não há envio por causa dos limites, null nos outros
-     * casos: o envio saiu, ou falhou e a página passa a pedir o NIF.
+     * Envia o código ao titular. Um código ainda válido é reenviado tal como
+     * está (um terceiro com o link não consegue invalidar o que o cliente já
+     * recebeu); só sem código válido se gera um novo. Devolve null quando o
+     * email saiu, senão a mensagem para o cliente.
+     *
+     * Síncrono de propósito (notifyNow): o código nunca fica em `jobs` nem em
+     * `failed_jobs`, e uma falha do envio é conhecida aqui. O tipo e o
+     * destinatário são os das Definições de Email (canSend).
      */
-    public static function send(Model $consent, ?string $address, ?Model $relatedModel, ?string $clientName, bool $realEstate): ?string
+    public static function send(Model $consent, ?string $address, ?Model $relatedModel, ?string $clientName, bool $realEstate, string $help): ?string
     {
-        if (self::method($consent, $address) !== self::METHOD_CODE) {
+        if (self::method($address) !== self::METHOD_CODE) {
             return null;
         }
 
-        if (RateLimiter::tooManyAttempts(self::key($consent, 'sends'), self::MAX_SENDS_PER_HOUR)) {
-            return 'Já foram pedidos vários códigos. Tente novamente mais tarde.';
-        }
         if (! Cache::add(self::key($consent, 'cooldown'), 1, self::RESEND_COOLDOWN_SECONDS)) {
             return 'Já enviámos um código há instantes. Aguarde um minuto antes de pedir outro.';
         }
-        RateLimiter::hit(self::key($consent, 'sends'), 3600);
+        if (RateLimiter::hit('rgpd-withdrawal-code:ip:'.hash('sha256', (string) request()->ip()), 3600) > self::MAX_SENDS_PER_IP_HOUR) {
+            return 'Foram pedidos demasiados códigos a partir desta ligação. Tente novamente mais tarde. '.$help;
+        }
+        if (RateLimiter::hit(self::key($consent, 'sends-day'), 86400) > self::MAX_SENDS_PER_DAY) {
+            return self::dailyLimitMessage($help);
+        }
+        if (RateLimiter::hit(self::key($consent, 'sends'), 3600) > self::MAX_SENDS_PER_HOUR) {
+            return 'Já foram pedidos vários códigos. Tente novamente mais tarde. '.$help;
+        }
 
-        $code = str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT);
         $codeKey = self::codeKey($consent, $address);
-        Cache::put($codeKey, self::hash($code, $codeKey), now()->addMinutes(self::TTL_MINUTES));
-        Cache::forget($codeKey.':attempts');
+        $live = self::liveCode($consent, $address);
+        if ($live === null) {
+            $expires = now()->addMinutes(self::TTL_MINUTES);
+            $live = [
+                'code' => Crypt::encryptString(str_pad((string) random_int(0, 999999), 6, '0', STR_PAD_LEFT)),
+                'expires' => $expires->getTimestamp(),
+            ];
+            Cache::put($codeKey, $live, $expires);
+            Cache::forget($codeKey.':attempts');
+        }
 
-        $sent = EmailNotificationService::send(self::TYPE, [
-            'client_name' => $clientName,
-            'code' => $code,
-            'ttl_minutes' => self::TTL_MINUTES,
-            'real_estate' => $realEstate,
-        ], $relatedModel, $address);
+        try {
+            Notification::route('mail', $address)->notifyNow(new RgpdWithdrawalCodeNotification([
+                'client_name' => $clientName,
+                'code' => Crypt::decryptString($live['code']),
+                'ttl_minutes' => self::minutesLeft($live),
+                'real_estate' => $realEstate,
+            ], $relatedModel));
+        } catch (\Throwable $e) {
+            // Sem o endereço no log. O código fica válido: um novo pedido daqui a
+            // um minuto reenvia o mesmo.
+            Log::warning('Código de retirada RGPD não enviado', ['consent' => class_basename($consent).':'.$consent->getKey(), 'error_class' => $e::class]);
 
-        if (! $sent) {
-            Cache::forget($codeKey);
-            Cache::put(self::key($consent, 'send-failed'), 1, now()->addMinutes(self::SEND_FAILED_MINUTES));
+            return 'Não foi possível enviar o código neste momento. Tente novamente mais tarde. '.$help;
         }
 
         return null;
     }
 
-    /** Null quando o código confere (e fica gasto); senão a mensagem para o cliente. */
-    public static function verify(Model $consent, ?string $address, string $code): ?string
+    /**
+     * Null quando o código confere (e fica gasto); senão a mensagem para o
+     * cliente. A tentativa conta ANTES da comparação: pedidos em paralelo não
+     * ganham palpites a mais. O gasto é um Cache::add (atómico): dois pedidos
+     * com o código certo não confirmam duas vezes.
+     */
+    public static function verify(Model $consent, ?string $address, string $code, string $help): ?string
     {
+        if (RateLimiter::hit(self::key($consent, 'guesses-day'), 86400) > self::MAX_GUESSES_PER_DAY) {
+            return 'Atingiu o limite diário de tentativas. Para concluir a retirada, contacte a equipa. '.$help;
+        }
+
         $codeKey = self::codeKey($consent, $address);
-        $stored = Cache::get($codeKey);
-        if (! is_string($stored)) {
+        $live = self::liveCode($consent, $address);
+        if ($live === null) {
             return 'O código expirou ou já foi utilizado. Peça um novo código.';
         }
 
-        if (hash_equals($stored, self::hash((string) preg_replace('/\D/', '', $code), $codeKey))) {
+        Cache::add($codeKey.':attempts', 0, now()->setTimestamp($live['expires']));
+        $attempt = (int) Cache::increment($codeKey.':attempts');
+        if ($attempt > self::MAX_ATTEMPTS) {
+            Cache::forget($codeKey);
+
+            return 'Excedeu o número de tentativas. Peça um novo código.';
+        }
+
+        $expected = Crypt::decryptString($live['code']);
+        if (hash_equals($expected, (string) preg_replace('/\D/', '', $code))) {
+            if (! Cache::add($codeKey.':used:'.hash('sha256', $live['code']), 1, now()->addMinutes(self::TTL_MINUTES))) {
+                return 'O código expirou ou já foi utilizado. Peça um novo código.';
+            }
             Cache::forget($codeKey);
             Cache::forget($codeKey.':attempts');
 
             return null;
         }
 
-        Cache::add($codeKey.':attempts', 0, now()->addMinutes(self::TTL_MINUTES));
-        if (Cache::increment($codeKey.':attempts') >= self::MAX_ATTEMPTS) {
+        if ($attempt >= self::MAX_ATTEMPTS) {
             Cache::forget($codeKey);
-            Cache::forget($codeKey.':attempts');
 
             return 'Excedeu o número de tentativas. Peça um novo código.';
         }
@@ -141,6 +192,24 @@ class RgpdWithdrawalCode
         [$local, $domain] = array_pad(explode('@', trim($email), 2), 2, '');
 
         return mb_substr($local, 0, 2).'***@'.$domain;
+    }
+
+    private static function dailyLimitMessage(string $help): string
+    {
+        return 'Atingiu o limite diário de códigos de confirmação. Para concluir a retirada, contacte a equipa. '.$help;
+    }
+
+    /** @return array{code: string, expires: int}|null */
+    private static function liveCode(Model $consent, ?string $address): ?array
+    {
+        $live = Cache::get(self::codeKey($consent, $address));
+
+        return is_array($live) && isset($live['code'], $live['expires']) && $live['expires'] > now()->getTimestamp() ? $live : null;
+    }
+
+    private static function minutesLeft(array $live): int
+    {
+        return max(1, (int) ceil(($live['expires'] - now()->getTimestamp()) / 60));
     }
 
     /** O tipo ligado, a chegar mesmo ao cliente, e um endereço que valide. */
@@ -164,10 +233,5 @@ class RgpdWithdrawalCode
     private static function codeKey(Model $consent, ?string $address): string
     {
         return self::key($consent, hash('sha256', mb_strtolower(trim((string) $address))));
-    }
-
-    private static function hash(string $code, string $codeKey): string
-    {
-        return hash_hmac('sha256', $codeKey.'|'.$code, (string) config('app.key'));
     }
 }

@@ -42,7 +42,7 @@ export default function RgpdWithdrawalConfirm({ confirmation, submitUrl, sendCod
             {codeSent && (
                 <>
                     <p id="rgpd-withdraw-hint" className="mb-4 text-xs leading-relaxed text-neutral-600">
-                        Enviámos um código de 6 dígitos para {confirmation.emailHint}. É válido durante 15 minutos e só pode ser utilizado uma vez.
+                        Enviámos um código de 6 dígitos para {confirmation.emailHint}. É válido durante {confirmation.expiresInMinutes} minutos e só pode ser utilizado uma vez.
                     </p>
                     <input
                         type="text"
@@ -64,11 +64,6 @@ export default function RgpdWithdrawalConfirm({ confirmation, submitUrl, sendCod
             )}
             {!usesCode && (
                 <>
-                    {confirmation?.sendFailed && (
-                        <p className="mb-2 text-xs leading-relaxed text-neutral-600">
-                            Não foi possível enviar o código por email neste momento. Para confirmar a retirada, indique o seu NIF.
-                        </p>
-                    )}
                     <p id="rgpd-withdraw-hint" className="mb-4 text-xs leading-relaxed text-neutral-600">{nifHint}</p>
                     <input
                         type="text"

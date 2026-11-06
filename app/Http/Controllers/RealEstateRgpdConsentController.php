@@ -28,6 +28,9 @@ use Inertia\Response;
  */
 class RealEstateRgpdConsentController extends Controller
 {
+    /** LF-100642: o contacto nas mensagens do código de retirada. */
+    private const WITHDRAWAL_HELP = 'Se precisar de ajuda, contacte o consultor responsável ou escreva para geral@lfimovida.pt.';
+
     public function show(string $token): Response
     {
         $consent = RealEstateRgpdConsent::with('process.house')->where('token', $token)->firstOrFail();
@@ -249,10 +252,10 @@ class RealEstateRgpdConsentController extends Controller
         }
 
         $address = $this->withdrawalCodeAddress($consent);
-        if (RgpdWithdrawalCode::method($consent, $address) === RgpdWithdrawalCode::METHOD_CODE) {
+        if (RgpdWithdrawalCode::method($address) === RgpdWithdrawalCode::METHOD_CODE) {
             $validated = $request->validate(['code' => ['required', 'string']], ['code.required' => RgpdWithdrawalCode::CODE_REQUIRED_MESSAGE]);
 
-            if (($codeError = RgpdWithdrawalCode::verify($consent, $address, $validated['code'])) !== null) {
+            if (($codeError = RgpdWithdrawalCode::verify($consent, $address, $validated['code'], self::WITHDRAWAL_HELP)) !== null) {
                 return back()->withErrors(['code' => $codeError]);
             }
         } else {
@@ -312,9 +315,8 @@ class RealEstateRgpdConsentController extends Controller
     }
 
     /**
-     * LF-100642: envia ao proprietário o código que confirma a retirada. Quando
-     * o envio falha, a página passa a pedir o NIF, para a retirada nunca ficar
-     * impossível.
+     * LF-100642: envia ao proprietário o código que confirma a retirada. Um
+     * envio falhado pede para tentar mais tarde; não abre o recurso ao NIF.
      */
     public function sendWithdrawalCode(string $token)
     {
@@ -327,10 +329,11 @@ class RealEstateRgpdConsentController extends Controller
             $consent->process,
             $consent->client_name,
             true,
+            self::WITHDRAWAL_HELP,
         );
 
         return $error !== null
-            ? back()->withErrors(['code' => $error.' Se precisar de ajuda, contacte o consultor responsável ou escreva para geral@lfimovida.pt.'])
+            ? back()->withErrors(['code' => $error])
             : redirect()->route('public.real-estate-rgpd.show', ['token' => $consent->token]);
     }
 

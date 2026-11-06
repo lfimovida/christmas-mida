@@ -14,6 +14,7 @@ use App\Models\RealEstateProcess;
 use App\Models\RealEstateRgpdConsent;
 use App\Models\User;
 use App\Notifications\RgpdWithdrawalCodeNotification;
+use App\Services\RgpdWithdrawalCode;
 use Illuminate\Contracts\Notifications\Dispatcher;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Notifications\AnonymousNotifiable;
@@ -148,7 +149,7 @@ class RgpdWithdrawalCodeTest extends TestCase
         $code = $this->requestCreditCode($consent);
         $key = 'rgpd-withdrawal-code:ProposalRgpdConsent:'.$consent->id.':'.hash('sha256', 'joana@teste.pt');
         $this->assertTrue(cache()->has($key));
-        $this->assertStringNotContainsString($code, (string) cache()->get($key), 'na cache só o HMAC');
+        $this->assertStringNotContainsString($code, json_encode(cache()->get($key)), 'na cache só cifrado');
 
         $this->post(route('public.rgpd.reject', $consent->token), ['code' => $code])->assertRedirect();
         $this->assertSame(1, DB::table('rgpd_withdrawal_requests')->count());
@@ -223,7 +224,6 @@ class RgpdWithdrawalCodeTest extends TestCase
 
         $this->get(route('public.rgpd.show', $consent->token))->assertInertia(fn (Assert $page) => $page
             ->where('withdrawalConfirmation.method', 'nif')
-            ->where('withdrawalConfirmation.sendFailed', false)
             ->where('withdrawalConfirmation.emailHint', null));
 
         $this->post(route('public.rgpd.withdrawal-code', $consent->token))->assertRedirect();
@@ -248,31 +248,138 @@ class RgpdWithdrawalCodeTest extends TestCase
         $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
     }
 
-    public function test_a_failed_send_tells_the_client_and_falls_back_to_the_nif(): void
+    public function test_a_failed_send_is_a_clean_refusal_and_never_opens_the_nif(): void
     {
         [$proposal, $consent] = $this->creditProcess();
         $this->app->instance(Dispatcher::class, new class implements Dispatcher
         {
             public function send($notifiables, $notification): void
             {
-                throw new \RuntimeException('relay em baixo');
+                throw new \App\Mail\Transport\MailServerUnavailable('disjuntor armado');
             }
 
             public function sendNow($notifiables, $notification, ?array $channels = null): void
             {
-                throw new \RuntimeException('relay em baixo');
+                throw new \App\Mail\Transport\MailServerUnavailable('disjuntor armado');
             }
         });
 
-        $this->post(route('public.rgpd.withdrawal-code', $consent->token))
-            ->assertRedirect(route('public.rgpd.show', $consent->token));
+        $this->from('/x')->post(route('public.rgpd.withdrawal-code', $consent->token))
+            ->assertSessionHasErrors(['code' => 'Não foi possível enviar o código neste momento. Tente novamente mais tarde. Se precisar de ajuda, escreva para financiamento@lfimovida.pt.']);
 
         $this->get(route('public.rgpd.show', $consent->token))->assertInertia(fn (Assert $page) => $page
-            ->where('withdrawalConfirmation.method', 'nif')
-            ->where('withdrawalConfirmation.sendFailed', true));
+            ->where('withdrawalConfirmation.method', 'code'));
 
-        $this->post(route('public.rgpd.reject', $consent->token), ['nif' => self::NIF])->assertRedirect();
+        $this->from('/x')->post(route('public.rgpd.reject', $consent->token), ['nif' => self::NIF])
+            ->assertSessionHasErrors(['code' => 'Indique o código de confirmação.']);
+        $this->assertSame('Simulação banco', $proposal->fresh()->stage);
+    }
+
+    public function test_a_resend_sends_the_same_live_code_so_a_third_party_cannot_invalidate_it(): void
+    {
+        [$proposal, $consent] = $this->creditProcess();
+        $first = $this->requestCreditCode($consent);
+
+        $this->travel(2)->minutes();
+        $this->post(route('public.rgpd.withdrawal-code', $consent->token))->assertRedirect();
+        $codes = [];
+        Notification::assertSentOnDemand(RgpdWithdrawalCodeNotification::class, function ($n) use (&$codes) {
+            $codes[] = $n->logData()['code'];
+
+            return true;
+        });
+        $this->assertSame([$first, $first], $codes);
+
+        $this->post(route('public.rgpd.reject', $consent->token), ['code' => $first])->assertRedirect();
         $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+    }
+
+    public function test_attempts_are_counted_before_comparing_so_a_burst_gets_at_most_five_guesses(): void
+    {
+        [, $consent] = $this->creditProcess();
+        $code = $this->requestCreditCode($consent);
+        $key = 'rgpd-withdrawal-code:ProposalRgpdConsent:'.$consent->id.':'.hash('sha256', 'joana@teste.pt');
+
+        // Cinco pedidos em paralelo já contaram a sua tentativa e ainda não
+        // compararam: o sexto, mesmo com o código certo, não chega a comparar.
+        cache()->put($key.':attempts', RgpdWithdrawalCode::MAX_ATTEMPTS, now()->addMinutes(15));
+
+        $this->assertSame('Excedeu o número de tentativas. Peça um novo código.', RgpdWithdrawalCode::verify($consent, 'joana@teste.pt', $code, ''));
+        $this->assertSame('O código expirou ou já foi utilizado. Peça um novo código.', RgpdWithdrawalCode::verify($consent, 'joana@teste.pt', $code, ''));
+    }
+
+    public function test_two_requests_with_the_right_code_confirm_only_once(): void
+    {
+        [, $consent] = $this->creditProcess();
+        $code = $this->requestCreditCode($consent);
+        $key = 'rgpd-withdrawal-code:ProposalRgpdConsent:'.$consent->id.':'.hash('sha256', 'joana@teste.pt');
+        $live = cache()->get($key);
+
+        // O primeiro gastou o código entre a leitura e a escrita do segundo:
+        // o segundo vê o código ainda na cache, mas a marca de uso já existe.
+        cache()->add($key.':used:'.hash('sha256', $live['code']), 1, now()->addMinutes(15));
+
+        $this->assertSame('O código expirou ou já foi utilizado. Peça um novo código.', RgpdWithdrawalCode::verify($consent, 'joana@teste.pt', $code, ''));
+    }
+
+    public function test_the_daily_caps_refuse_with_the_team_contact_and_never_the_nif(): void
+    {
+        [$proposal, $consent] = $this->creditProcess();
+
+        foreach (range(1, RgpdWithdrawalCode::MAX_SENDS_PER_DAY) as $i) {
+            $this->travel(13)->minutes();
+            $this->withServerVariables(['REMOTE_ADDR' => '10.0.0.'.$i])->post(route('public.rgpd.withdrawal-code', $consent->token))
+                ->assertSessionHasNoErrors();
+        }
+        $this->travel(13)->minutes();
+        $this->withServerVariables(['REMOTE_ADDR' => '10.0.1.1'])->from('/x')->post(route('public.rgpd.withdrawal-code', $consent->token))
+            ->assertSessionHasErrors(['code' => 'Atingiu o limite diário de códigos de confirmação. Para concluir a retirada, contacte a equipa. Se precisar de ajuda, escreva para financiamento@lfimovida.pt.']);
+
+        foreach (range(1, RgpdWithdrawalCode::MAX_GUESSES_PER_DAY) as $_) {
+            RgpdWithdrawalCode::verify($consent, 'joana@teste.pt', 'x', '');
+        }
+        $this->from('/x')->post(route('public.rgpd.reject', $consent->token), ['code' => '123456'])
+            ->assertSessionHasErrors(['code' => 'Atingiu o limite diário de tentativas. Para concluir a retirada, contacte a equipa. Se precisar de ajuda, escreva para financiamento@lfimovida.pt.']);
+
+        $this->get(route('public.rgpd.show', $consent->token))->assertInertia(fn (Assert $page) => $page
+            ->where('withdrawalConfirmation.method', 'code'));
+        $this->from('/x')->post(route('public.rgpd.reject', $consent->token), ['nif' => self::NIF])->assertSessionHasErrors('code');
+        $this->assertSame('Simulação banco', $proposal->fresh()->stage);
+    }
+
+    public function test_one_address_cannot_send_codes_without_limit(): void
+    {
+        foreach (range(1, RgpdWithdrawalCode::MAX_SENDS_PER_IP_HOUR) as $i) {
+            [, $consent] = $this->creditProcess(number: (string) (9500 + $i));
+            $this->travel(61)->seconds();
+            $this->withServerVariables(['REMOTE_ADDR' => '10.9.9.9'])->post(route('public.rgpd.withdrawal-code', $consent->token))->assertSessionHasNoErrors();
+        }
+        [, $consent] = $this->creditProcess(number: '9600');
+
+        $this->withServerVariables(['REMOTE_ADDR' => '10.9.9.9'])->from('/x')->post(route('public.rgpd.withdrawal-code', $consent->token))
+            ->assertSessionHasErrors(['code' => 'Foram pedidos demasiados códigos a partir desta ligação. Tente novamente mais tarde. Se precisar de ajuda, escreva para financiamento@lfimovida.pt.']);
+    }
+
+    public function test_the_code_email_is_sent_now_and_never_queued(): void
+    {
+        [, $consent] = $this->creditProcess();
+        Notification::fake();
+        \Illuminate\Support\Facades\Queue::fake();
+
+        $this->requestCreditCode($consent);
+
+        \Illuminate\Support\Facades\Queue::assertNothingPushed();
+    }
+
+    public function test_the_real_estate_confirmation_email_masks_the_nif(): void
+    {
+        $consent = $this->realEstateConsent();
+
+        Notification::assertSentOnDemand(\App\Notifications\RealEstateRgpdConsentConfirmedNotification::class, function ($n) {
+            $html = (string) $n->toMail(new AnonymousNotifiable)->render();
+
+            return str_contains($html, '******789') && ! str_contains($html, '123456789');
+        });
     }
 
     public function test_an_already_withdrawn_co_holder_is_told_so_without_a_code(): void

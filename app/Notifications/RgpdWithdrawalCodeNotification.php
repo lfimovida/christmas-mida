@@ -4,7 +4,8 @@ namespace App\Notifications;
 
 /**
  * LF-100642 — o código de uso único que confirma a retirada do consentimento
- * RGPD. Enviado por RgpdWithdrawalCode, sem cópias (NO_COPY_KEYS).
+ * RGPD. Enviado por RgpdWithdrawalCode, sem cópias (NO_COPY_KEYS), e sempre
+ * com notifyNow: o código nunca passa pela fila (jobs/failed_jobs).
  */
 class RgpdWithdrawalCodeNotification extends BaseNotification
 {
