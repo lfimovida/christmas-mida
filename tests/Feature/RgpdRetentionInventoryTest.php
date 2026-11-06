@@ -382,6 +382,8 @@ class RgpdRetentionInventoryTest extends TestCase
         'portal_robot_sessions.reason' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_sessions.tab_key_hash' => 'linha apagada (deletePortalRobotRuns)',
         'portal_robot_sessions.consent_version' => 'linha apagada (deletePortalRobotRuns)',
+        // LF-1628 — o que o serviço disse do fim da sessão no portal (ok | failed | none)
+        'portal_robot_sessions.logout_status' => 'linha apagada (deletePortalRobotRuns)',
         'fine_extractions.original_filename' => 'expurgada (purgeFines)',
         'fine_extractions.stored_path' => 'expurgada (purgeFines)',
         'fine_extractions.bank_name' => 'mantida: de que banco era a FINE',
@@ -490,6 +492,9 @@ class RgpdRetentionInventoryTest extends TestCase
         'support_tickets.author_role'                => 'mantida: o cargo de quem abriu o ticket',
         'support_tickets.projectstasks_task_id'      => 'mantida: id do card no quadro (o card só leva referência, categoria, estado, cargo do autor e link — nenhum texto do autor)',
         'support_tickets.projectstasks_synced_status' => 'mantida: último estado confirmado pelo quadro',
+        'support_tickets.projectstasks_card_mode'    => 'mantida: código fechado (immediate/on_escalation) de quando o card é criado, nenhum texto do autor',
+        'support_tickets.closure_reason'             => 'mantida: código fechado do encerramento automático (p. ex. no_reply), nenhum texto do autor',
+        'support_tickets.escalation_reason'          => 'mantida: código fechado do motivo de escalamento (TicketEscalation::REASONS), nenhum texto do autor',
         'support_ticket_comments.body'               => 'expurgada (anonymiseSupportTickets)',
         'support_ticket_comments.mida_provenance'    => 'expurgada (anonymiseSupportTickets): proveniência da resposta MIDA',
         'support_ticket_comments.mida_key'           => 'mantida: hash técnico de idempotência, sem texto do ticket',

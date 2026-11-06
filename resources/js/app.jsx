@@ -22,6 +22,8 @@ import { guardBackForwardLoad, installHistoryGuard, readInitialPage } from '@/li
 import AppErrorBoundaryFallback from '@/Components/AppErrorBoundaryFallback';
 import { installFilterMemory } from '@/lib/filterMemory';
 import { recordVisit } from '@/lib/breadcrumbs';
+import { buildSentryOptions } from '@/lib/sentryOptions';
+import { scrubTokens } from '@/lib/sentryScrub';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
@@ -39,18 +41,13 @@ if (
     import.meta.env.VITE_SENTRY_ENVIRONMENT &&
     import.meta.env.VITE_SENTRY_ENVIRONMENT !== 'local'
 ) {
-    Sentry.init({
+    Sentry.init(buildSentryOptions({
         dsn: import.meta.env.VITE_SENTRY_DSN,
         environment: import.meta.env.VITE_SENTRY_ENVIRONMENT,
         release: import.meta.env.VITE_SENTRY_RELEASE || undefined,
         tracesSampleRate: Number(import.meta.env.VITE_SENTRY_TRACES_SAMPLE_RATE ?? 0.1),
-        // LF-1433 — o chunk obsoleto tratado pela guarda (recarregar/aviso) não
-        // é um erro; se a guarda desistiu (mesmo chunk já recarregado) o evento passa.
-        beforeSend: (event, hint) => {
-            const original = hint?.originalException;
-            return original && typeof original === 'object' && handledChunkErrors.has(original) ? null : event;
-        },
-    });
+        handledChunkErrors,
+    }));
 }
 
 // Force a fresh server request on browser back/forward within proposal pages.
@@ -93,7 +90,7 @@ router.on('exception', makeInertiaExceptionHandler({
         }
         Sentry.captureMessage('Pedido sem resposta (Network Error)', {
             level: 'warning',
-            tags: { request_method: exception.config?.method, request_path: requestPath },
+            tags: { request_method: exception.config?.method, request_path: scrubTokens(requestPath) },
         });
     },
 }));

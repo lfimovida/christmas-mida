@@ -506,6 +506,11 @@ class SendDailyBankReminders extends Command
             return;
         }
 
+        // LF-100653 — gestora arquivada não recebe a escalada.
+        if (\App\Http\Middleware\EnsureUserIsActive::isInactive($gc)) {
+            return;
+        }
+
         try {
             Mail::to($gc->email)->send(new BankRemindersEscalationMail(
                 mode: 'check',

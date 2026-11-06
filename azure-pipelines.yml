@@ -1,7 +1,7 @@
 # LF Seguros — CI/CD on the house pattern (deploy-outsmartis-app, HZ-100036).
 #
-#   DEV  -> automatic: every push to `main`. The image is built on a hosted ADO
-#           agent and pushed to the gitea registry; Coolify only pulls it. The
+#   DEV  -> automatic: every push to `main`. The image is built on dev-central
+#           (pool dev-central-deploy, rootless BuildKit) and pushed to the gitea registry; Coolify only pulls it. The
 #           compose Coolify runs is generated from docker-compose.yml on every
 #           deploy (deploy/coolify-compose.py).
 #   PROD -> manual: "Run pipeline" with deployEnvironment=prod (or both), and
@@ -31,6 +31,8 @@
 # Runtime values (APP_KEY, passwords, mail…) live in Coolify, not here.
 
 trigger:
+  # A burst of merges runs once, for the newest commit, instead of deploying each one in turn (HZ-100071).
+  batch: true
   branches: { include: [ main ] }
   paths: { exclude: [ '*.md', '**/*.md', 'docs/**' ] }
 
@@ -56,7 +58,10 @@ stages:
     variables: [ group: LfDevSettings ]
     jobs:
       - job: BuildPush_Dev
-        pool: { vmImage: 'ubuntu-latest' }
+        # Self-hosted on dev-central (rootless BuildKit, HZ-100071). Back to Microsoft: vmImage ubuntu-latest and the
+        # docker build/push steps in deploy/build-steps.yml before this change.
+        pool: dev-central-deploy
+        workspace: { clean: all }
         steps:
           - template: deploy/build-steps.yml
             parameters: { tagPrefix: dev }
@@ -67,7 +72,6 @@ stages:
     condition: succeeded('Build_Dev')
     variables:
       - group: LfDevSettings
-      - group: TailscaleCI
       # coolify.outsmart.is still resolves to cockpit (100.64.0.14) on headscale,
       # which no longer answers on :8000 since Coolify moved to coolify-central
       # (HZ-100060). Same address the other projects' prod pipelines use. Prod
@@ -77,7 +81,8 @@ stages:
     jobs:
       - deployment: DeployDev
         environment: lf-dev
-        pool: { vmImage: 'ubuntu-latest' }
+        # On dev-central's deploy pool, which reaches the Coolify API directly (HZ-100071).
+        pool: dev-central-deploy
         strategy:
           runOnce:
             deploy:
@@ -90,6 +95,7 @@ stages:
                     svcUuid: $(COOLIFY_DEV_SVC_UUID)
                     coolifyToken: $(COOLIFY_DEV_TOKEN)
                     settleSeconds: 60
+                    viaTailnet: false
 
   # Before the Coolify call, Deploy_Prod dumps the prod DB on the LF box
   # (HZ-100038); if the dump fails, nothing is deployed.

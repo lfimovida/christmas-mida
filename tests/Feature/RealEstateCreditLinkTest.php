@@ -220,6 +220,30 @@ class RealEstateCreditLinkTest extends TestCase
     }
 
     /**
+     * LF-1628 validation (F3): the portal robot writes its entry/exit to the
+     * credit process history; that is not a change to the process, so the
+     * card's «Última alteração» does not move. A person's row still does.
+     */
+    public function test_the_portal_robot_rows_do_not_move_the_last_change_of_the_credit_card(): void
+    {
+        $this->acceptedOffer();
+        $this->actingAs($this->consultant)
+            ->post(route('real-estate.process.open-credit-analysis', ['id' => $this->process->id]));
+        $credit = Proposal::where('business_sector_id', 2)->firstOrFail();
+        \App\Models\ProposalStatusHistory::create(['proposal_id' => $credit->id, 'proposal_status_id' => $credit->proposal_status_id, 'user_id' => $this->consultant->id, 'description' => 'Nota de teste.']);
+        $before = $this->creditPayload()['proposal']['last_change_formatted'];
+        $this->assertNotNull($before);
+
+        $this->travel(2)->days();
+        \App\Models\ProposalStatusHistory::create(['proposal_id' => $credit->id, 'proposal_status_id' => $credit->proposal_status_id, 'user_id' => null, 'description' => 'Robô dos portais: ligação ao Portal das Finanças terminada às 01-01-2026 10:00:00 sem entrada do robô (cancelada pelo cliente).']);
+        $this->assertSame($before, $this->creditPayload()['proposal']['last_change_formatted']);
+
+        // a platform row that is not the robot's still counts, as before
+        \App\Models\ProposalStatusHistory::create(['proposal_id' => $credit->id, 'proposal_status_id' => $credit->proposal_status_id, 'user_id' => null, 'description' => 'Documentos enviados aos bancos.']);
+        $this->assertSame(now()->format('d-m-Y H:i'), $this->creditPayload()['proposal']['last_change_formatted']);
+    }
+
+    /**
      * LF-100416 — com o processo de crédito aberto em «Propostas Recebidas»,
      * o cartão «Análise de Crédito» mandava mudar para «Processo em Análise de
      * Crédito» enquanto o cartão de etapa (pendingReason) dizia, e bem,

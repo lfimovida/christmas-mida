@@ -11,35 +11,49 @@ use Illuminate\Support\Str;
 /**
  * LF-100519 — the cap on failed logins against a mail host.
  *
- * The mail host (cPanel/dovecot + csf) bans the source IP at the 5th failed
- * login in an hour, and that IP is shared by every app on the server. The
- * breaker (MailCircuitBreaker) and the mailbox poller each stop their own
- * path, but the platform SMTP, the managers' SMTP (Mail::build), the IMAP
- * poller, the on-demand reads and the «ligar caixa» test all log in to the
- * same host: this guard counts every login in the shared cache, and a login
- * that could go over a cap is not even tried until the oldest failure leaves
- * the one-hour window.
+ * The platform SMTP, the managers' SMTP (Mail::build), the IMAP poller, the
+ * on-demand reads and the «ligar caixa» test all log in to the same host
+ * from the same shared IP: this guard counts every login in the shared
+ * cache, and a login that could go over a cap is not even tried until the
+ * oldest failure leaves the window.
  *
- * LF-100521 — the counts, all over the same rolling hour, per host:
+ * History, short: on 08/10 the host's fail2ban/csf banned our shared IP at
+ * the 5th failed login in an hour, so the caps were set at 1 (platform) + 2
+ * (managers) = 3 an hour, 1 per account. 1 per account locked a manager out
+ * for an hour after one typo, her retry with the right password never
+ * reaching the server. The caps are now config (config/mail_login_guard.php,
+ * MAIL_LOGIN_* env). Defaults 2 per account, 1 platform, 3 mailboxes: one
+ * typo no longer locks her out, one manager's 2 refusals leave the others a
+ * slot (mailboxes > per account), and the host total stays at 4 an hour,
+ * below the ban whether or not the host whitelists us (mida-meet's IMAP, dev
+ * only and off by default, would make it 5).
+ * Higher caps only by env, once the host confirms the whitelist in writing
+ * for the production and the dev server IPs.
+ *
+ * LF-100521 — the counts, all over the same rolling window
+ * (windowSeconds(), default 1 hour), per host:
  *
  *  - two POOLS, so that one side cannot spend the other's budget:
  *    · POOL_PLATFORM, the configured mailers (MAIL_HOST / MAIL_USERNAME):
- *      1 failed login an hour;
+ *      maxPerPool(platform) failed logins (default 1);
  *    · POOL_MAILBOXES, every manager's own SMTP and IMAP (and «ligar caixa»):
- *      2 failed logins an hour, shared by all managers.
+ *      maxPerPool(mailboxes) (default 3), shared by all managers.
  *    A manager's wrong password therefore never stops the platform mail
  *    (client emails, reminders), however many mailboxes are stale.
- *  - per ACCOUNT: 1 an hour. One stale mailbox takes one of the managers' two
- *    slots and the other managers keep working. A manager's account is
- *    host + username + the VERSION of her stored credentials (a random token
- *    in this cache, renewed by credentialsChanged() when she links the
- *    mailbox again; never derived from the password): a new password starts
- *    a new count, while the old one stays capped. SMTP and IMAP share it.
- *    «ligar caixa» tests a password that is not stored yet under the LINK
- *    version of the stored one (withNewCredentials()): never blocked by the
- *    stored password's refusal, and capped at 1 an hour itself, so retyping
- *    a wrong password costs the managers' pool one slot, never two.
+ *  - per ACCOUNT: maxPerAccount() (default 2). One stale mailbox takes part
+ *    of the managers' pool and the other managers keep working. A manager's
+ *    account is host + username + the VERSION of her stored credentials (a
+ *    random token in this cache, renewed by credentialsChanged() when she
+ *    links the mailbox again; never derived from the password): a new
+ *    password starts a new count, while the old one stays capped. SMTP and
+ *    IMAP share it. «ligar caixa» tests a password that is not stored yet
+ *    under the LINK version of the stored one (withNewCredentials()): never
+ *    blocked by the stored password's refusals, and capped per account
+ *    itself, so retyping a wrong password spends at most maxPerAccount() of
+ *    the managers' pool per stored version.
  *    The platform's account is host + username (its password is config).
+ *  - the HOST as a whole: maxPerHost(), always the sum of the pools (never
+ *    configured on its own, so it cannot drift from them).
  *
  * Reserve before login: under the per-host lock, a login takes a slot in its
  * pool and its account BEFORE it talks to the server; success gives the slot
@@ -48,25 +62,17 @@ use Illuminate\Support\Str;
  * pass the check and all fail. Without the lock no login is tried (fail
  * closed). A login that finds a cap full only because of logins still in
  * flight waits for them (up to WAIT_SECONDS, wall clock), then gives up with
- * REASON_BUSY, logged as an error. The platform pool holds one login at a
- * time: at about 1 s per login (TLS + EHLO + AUTH on 465), about 10
- * platform logins fit in one wait; a reused connection needs no login.
+ * REASON_BUSY, logged as an error. A reused connection needs no login.
  *
  * A slot still in flight after IN_FLIGHT_SECONDS is a process that died
  * mid-login (a deploy restart, a killed worker):
- *  - in the managers' pool it counts as a failure for the rest of the hour;
+ *  - in the managers' pool it counts as a failure for the rest of the window;
  *  - in the platform pool it is released, so one dead process never stops
- *    the platform mail for an hour; it still counts against the host as a
- *    whole (MAX_FAILURES_PER_HOST_PER_HOUR), which the managers' pool checks.
- *    Residual risk: the server counted a refusal we did not, only when the
- *    kill landed during a refused login (dovecot answers in about 2 s).
+ *    the platform mail for the window; it still counts against the host as a
+ *    whole (maxPerHost()), which both pools check.
  *
- * Worst case in an hour from this app: 1 (platform) + 2 (mailboxes) = 3
- * failed logins, in flight included. With k stale platform slots the
- * managers get 3 - 1 - k: still 3 for k <= 2 (k = 3 would need three kills,
- * each during a refused platform login, in one hour). mida-meet
- * (tools/mida-meet) keeps its own count from the same IP and stops at its
- * first refusal: 3 + 1 = 4, one below the ban.
+ * Worst case in a window from this app: maxPerHost() failed logins, in flight
+ * included. mida-meet (tools/mida-meet) keeps its own count from the same IP.
  *
  * Before LF-100521 there was a single count per host with a cap of 2 and the
  * check came after the login: since MAIL_HOST is the managers' host
@@ -87,19 +93,15 @@ final class MailLoginGuard
 
     public const POOL_MAILBOXES = 'mailboxes';
 
-    /** Failed logins an hour per pool on one host. */
-    public const MAX_FAILURES_PER_POOL_PER_HOUR = [
-        self::POOL_PLATFORM => 1,
-        self::POOL_MAILBOXES => 2,
-    ];
+    /** @var list<string> */
+    public const POOLS = [self::POOL_PLATFORM, self::POOL_MAILBOXES];
 
-    /** Per account (and, for a manager, per version of her credentials). */
-    public const MAX_FAILURES_PER_ACCOUNT_PER_HOUR = 1;
+    /** Upper bounds on the configured caps, so no env value switches the guard off in practice. */
+    public const CEILING_PER_ACCOUNT = 20;
 
-    /** The sum of the pools: what this app can cost the host in an hour. */
-    public const MAX_FAILURES_PER_HOST_PER_HOUR = 3;
+    public const CEILING_PER_POOL = 50;
 
-    public const WINDOW_SECONDS = 3600;
+    public const CEILING_WINDOW_SECONDS = 86400;
 
     /** How long (wall clock) a login waits for the logins in flight before giving up. */
     public const WAIT_SECONDS = 10;
@@ -142,6 +144,32 @@ final class MailLoginGuard
 
     private static bool $lastDenialBusy = false;
 
+    /** Failed logins per account (and, for a manager, per version of her credentials) in the window. */
+    public static function maxPerAccount(): int
+    {
+        return min(self::CEILING_PER_ACCOUNT, max(1, (int) config('mail_login_guard.max_failures_per_account', 2)));
+    }
+
+    /** Failed logins per pool on one host in the window. */
+    public static function maxPerPool(string $pool): int
+    {
+        return min(self::CEILING_PER_POOL, max(1, (int) ($pool === self::POOL_PLATFORM
+            ? config('mail_login_guard.max_failures_platform', 1)
+            : config('mail_login_guard.max_failures_mailboxes', 3))));
+    }
+
+    /** What this app can cost the host in the window: always the sum of the pools, never configured. */
+    public static function maxPerHost(): int
+    {
+        return array_sum(array_map(fn (string $pool) => self::maxPerPool($pool), self::POOLS));
+    }
+
+    /** The rolling window, in seconds. */
+    public static function windowSeconds(): int
+    {
+        return min(self::CEILING_WINDOW_SECONDS, max(1, (int) config('mail_login_guard.window_seconds', 3600)));
+    }
+
     /** The pool a login path belongs to: the managers' SMTP and IMAP, or the platform. */
     public static function poolFor(string $path): string
     {
@@ -166,11 +194,11 @@ final class MailLoginGuard
     /**
      * Runs $work (the «ligar caixa» test) with a password that is not stored
      * yet: its logins count under the LINK version of the stored one
-     * ('link:' + version), so the refusal of the stored password does not
-     * block it. Review round 3, NEW-2: that link version has the same cap of
-     * 1 an hour, so a manager retyping a wrong password spends at most one of
-     * the managers' two slots per stored version; the next test waits for
-     * the hour (or for a successful link, which renews the version).
+     * ('link:' + version), so the refusals of the stored password do not
+     * block it. Review round 3, NEW-2: that link version has the same
+     * per-account cap, so a manager retyping a wrong password spends at most
+     * maxPerAccount() of the managers' pool per stored version; the next test
+     * waits for the window (or for a successful link, which renews the version).
      */
     public static function withNewCredentials(string $username, \Closure $work): mixed
     {
@@ -264,7 +292,7 @@ final class MailLoginGuard
             'account' => self::accountTag($username),
             'cause' => $verdict === self::NO_LOCK ? 'lock' : 'in_flight',
             'in_flight' => count(array_filter(self::poolEntries($host, $pool), fn (array $e) => self::isFreshInFlight($e))),
-            'max_per_pool' => self::MAX_FAILURES_PER_POOL_PER_HOUR[$pool],
+            'max_per_pool' => self::maxPerPool($pool),
         ]);
 
         return null;
@@ -368,7 +396,7 @@ final class MailLoginGuard
     /**
      * May a login be attempted right now? With a pool, checks that pool (and
      * the account, when given); without one, whether the host as a whole
-     * still has budget (MAX_FAILURES_PER_HOST_PER_HOUR). Logins in flight do
+     * still has budget (maxPerHost()). Logins in flight do
      * not make it false: the login waits for them in reserve().
      */
     public static function allows(string $host, ?string $username = null, ?string $pool = null): bool
@@ -420,12 +448,28 @@ final class MailLoginGuard
         return array_column($entries, 'at');
     }
 
+    /**
+     * How many logins of this account the server itself refused in the window
+     * (logins in flight not included): for a manager, the current version of
+     * her credentials (the link version inside withNewCredentials()). Lets
+     * «ligar caixa» tell a refused password apart from a pool that other
+     * managers filled.
+     */
+    public static function refusalsWithin(string $host, string $username, string $pool = self::POOL_MAILBOXES): int
+    {
+        $key = self::accountKey(self::normalise($host), $username, $pool);
+
+        // An unreadable store answers with placeholder entries (fail closed):
+        // they are not refusals by the server.
+        return $key === null ? 0 : count(array_filter(self::entries($key), fn (array $e) => ! $e['flight'] && empty($e['unread'])));
+    }
+
     /** Forgets the host's counts, and that account's (both pools, current version) when given. */
     public static function reset(string $host, ?string $username = null): void
     {
         $host = self::normalise($host);
         try {
-            foreach (array_keys(self::MAX_FAILURES_PER_POOL_PER_HOUR) as $pool) {
+            foreach (self::POOLS as $pool) {
                 MailGuardStore::cache()->forget(self::poolKey($host, $pool));
                 if (($account = self::accountKey($host, $username, $pool)) !== null) {
                     MailGuardStore::cache()->forget($account);
@@ -471,11 +515,11 @@ final class MailLoginGuard
                 'pool' => $pool,
                 'account' => self::accountTag($username),
                 'failures_last_hour' => $hostCount,
-                'max_per_hour' => self::MAX_FAILURES_PER_HOST_PER_HOUR,
+                'max_per_hour' => self::maxPerHost(),
                 'pool_failures_last_hour' => count(self::poolEntries($host, $pool)),
-                'max_per_pool' => self::MAX_FAILURES_PER_POOL_PER_HOUR[$pool],
+                'max_per_pool' => self::maxPerPool($pool),
                 'account_failures_last_hour' => $username ? count(self::failuresWithin($host, $username, $pool)) : null,
-                'max_per_account' => self::MAX_FAILURES_PER_ACCOUNT_PER_HOUR,
+                'max_per_account' => self::maxPerAccount(),
                 'next_attempt_at' => $next?->toIso8601String(),
             ]
         );
@@ -498,21 +542,21 @@ final class MailLoginGuard
         $limits = [];
         if ($pool === self::POOL_PLATFORM) {
             // A dead platform login is released here (it stays in the host's count below).
-            $limits[] = [$live(self::poolEntries($host, $pool)), self::MAX_FAILURES_PER_POOL_PER_HOUR[$pool]];
+            $limits[] = [$live(self::poolEntries($host, $pool)), self::maxPerPool($pool)];
             // ...and the host total holds for the platform too, dead logins
-            // included (André 20/10: the ban «can't happen»). The managers take
-            // at most 2, so this only bites when dead platform logins already
-            // filled the host: without it, 3 killed logins that were really
-            // refused + 1 more = 4 in the hour (5 on DEV with mida-meet).
-            $limits[] = [self::poolEntries($host, null), self::MAX_FAILURES_PER_HOST_PER_HOUR];
+            // included (André 20/10). The managers take at most their pool,
+            // so this only bites when dead platform logins already filled the
+            // host: without it, killed logins that were really refused would
+            // let the host go over maxPerHost() in the window.
+            $limits[] = [self::poolEntries($host, null), self::maxPerHost()];
         } else {
             if ($pool !== null) {
-                $limits[] = [self::poolEntries($host, $pool), self::MAX_FAILURES_PER_POOL_PER_HOUR[$pool]];
+                $limits[] = [self::poolEntries($host, $pool), self::maxPerPool($pool)];
             }
-            $limits[] = [self::poolEntries($host, null), self::MAX_FAILURES_PER_HOST_PER_HOUR];
+            $limits[] = [self::poolEntries($host, null), self::maxPerHost()];
         }
         if (($account = self::accountKey($host, $username, $pool ?? self::POOL_MAILBOXES)) !== null) {
-            $limits[] = [$live(self::entries($account)), self::MAX_FAILURES_PER_ACCOUNT_PER_HOUR];
+            $limits[] = [$live(self::entries($account)), self::maxPerAccount()];
         }
 
         $until = null;
@@ -523,7 +567,7 @@ final class MailLoginGuard
             if (count($entries) < $max) {
                 continue;
             }
-            $expiries = array_map(fn (array $e) => Carbon::parse($e['at'])->addSeconds(self::isFreshInFlight($e) ? self::IN_FLIGHT_SECONDS : self::WINDOW_SECONDS), array_values($entries));
+            $expiries = array_map(fn (array $e) => Carbon::parse($e['at'])->addSeconds(self::isFreshInFlight($e) ? self::IN_FLIGHT_SECONDS : self::windowSeconds()), array_values($entries));
             usort($expiries, fn (Carbon $a, Carbon $b) => $a <=> $b);
             // The cap opens when count - max + 1 entries have expired.
             $at = $expiries[count($expiries) - $max];
@@ -553,7 +597,7 @@ final class MailLoginGuard
     /** @return list<array{at: string, id: ?string, flight: bool, pool: string}> one pool, or both (null) */
     private static function poolEntries(string $host, ?string $pool): array
     {
-        $pools = $pool === null ? array_keys(self::MAX_FAILURES_PER_POOL_PER_HOUR) : [$pool];
+        $pools = $pool === null ? self::POOLS : [$pool];
 
         return array_merge(...array_map(fn (string $p) => self::entries(self::poolKey($host, $p), $p), $pools));
     }
@@ -618,12 +662,12 @@ final class MailLoginGuard
             // real logins in flight, and a refusal 5 s later went uncounted).
             Log::error('Email: estado dos logins ilegível; logins suspensos.', ['exception' => get_class($e)]);
 
-            return array_fill(0, self::MAX_FAILURES_PER_HOST_PER_HOUR, ['at' => now()->toIso8601String(), 'id' => null, 'flight' => false, 'pool' => $pool, 'unread' => true]);
+            return array_fill(0, self::maxPerHost(), ['at' => now()->toIso8601String(), 'id' => null, 'flight' => false, 'pool' => $pool, 'unread' => true]);
         }
         if (! is_array($stored)) {
             return [];
         }
-        $floor = now()->subSeconds(self::WINDOW_SECONDS);
+        $floor = now()->subSeconds(self::windowSeconds());
         $entries = [];
         foreach ($stored as $entry) {
             // A plain timestamp is a failure (the format before LF-100521).
@@ -664,7 +708,7 @@ final class MailLoginGuard
             return false;
         }
         try {
-            return MailGuardStore::cache()->put($key, $entries, self::WINDOW_SECONDS) !== false;
+            return MailGuardStore::cache()->put($key, $entries, self::windowSeconds()) !== false;
         } catch (\Throwable $e) {
             Log::error('Email: estado dos logins não gravado.', ['exception' => get_class($e)]);
 

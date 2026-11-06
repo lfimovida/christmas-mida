@@ -8,7 +8,8 @@
 //   WS     /ws                        first message {type:'hello', ticket}
 //
 // Callbacks: POST <callbackBase>/internal/portal-robot/sessions/<sid>/<kind>
-// (kind = streaming | authenticated | failed | result), signed the same way.
+// (kind = streaming | authenticated | failed | result | closed), signed the same way.
+// `closed` (LF-1628) always comes last, after the session browser is destroyed.
 //
 // Logging goes through makeLogger (an allowlist of fields). WebSocket
 // messages are never logged; neither are request bodies.
@@ -151,7 +152,8 @@ export async function startStreamServer(o) {
                 const body = await readBody(req);
                 if (!signed(body)) return json(res, 401, { error: 'signature' });
                 const s = sessions.get(m[1]);
-                if (s) await s.fail('cancelled');
+                // LF-1628: answered at once; the session ends (logout, kill, `closed` callback) on its own
+                if (s) s.fail('cancelled').catch(() => {});
                 return json(res, 204);
             }
             return json(res, 404, { error: 'not_found' });
