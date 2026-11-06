@@ -151,9 +151,12 @@ class WhatsAppInboundAlertService
     /**
      * LF-100656 — o cliente escreveu por WhatsApp num processo «Recusado RGPD»
      * (ou com o consentimento retirado). A mensagem não ficou no processo: está
-     * em «WhatsApp por associar». Avisa no sino, sem o texto, quem a regra do
-     * tipo `whatsapp_client_replied` avisaria (gestora atribuída, …) e pode
-     * abrir essa fila — o consultor não a abre e o aviso não lhe serviria.
+     * em «WhatsApp por associar». Avisa no sino, sem o texto:
+     *  - a gestora atribuída ao processo (credit_manager_id), sempre — mesmo
+     *    que não abra a fila (CreditTeamManager): então o sino não aponta para
+     *    a fila e diz só que a resposta ficou retida;
+     *  - quem a regra do tipo `whatsapp_client_replied` avisaria e pode abrir
+     *    a fila (o consultor não a abre e o aviso não lhe serviria).
      *
      * Governado pelo mesmo interruptor em Definições de Email. Sem email: o
      * email deste tipo leva o texto do cliente, e um processo recusado não o
@@ -173,6 +176,10 @@ class WhatsAppInboundAlertService
         }
 
         $users = [];
+        $assigned = $proposal->credit_manager_id ? User::find($proposal->credit_manager_id) : null;
+        if ($assigned) {
+            $users[$assigned->id] = $assigned;
+        }
         foreach (array_merge(EmailNotificationService::getRecipients($setting, $proposal), [$proposal->responsibleConsultant()]) as $recipient) {
             if (is_string($recipient) && filter_var($recipient, FILTER_VALIDATE_EMAIL)) {
                 $recipient = User::where('email', $recipient)->first();
@@ -203,6 +210,8 @@ class WhatsAppInboundAlertService
 
         foreach ($users as $user) {
             try {
+                // Só aponta para a fila quem a pode abrir.
+                $payload['data']['queue'] = WhatsAppUnmatchedAccess::allows($user);
                 self::writeBell($user, $payload);
             } catch (\Throwable $e) {
                 Log::warning('Failed to write the WhatsApp RGPD-refused bell entry: ' . $e->getMessage(), [

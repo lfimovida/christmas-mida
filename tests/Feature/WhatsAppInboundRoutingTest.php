@@ -182,4 +182,68 @@ class WhatsAppInboundRoutingTest extends TestCase
         $this->assertSame('rgpd_refused', WhatsAppUnmatchedMessage::where('wa_message_id', 'wamid.G3')->value('reason'));
         $this->assertSame(0, DatabaseNotification::count());
     }
+
+    // ---------------------------------------------------------------
+    // Revisão da PR #922
+    // ---------------------------------------------------------------
+
+    public function test_the_assigned_credit_team_manager_is_told_without_a_link_to_the_queue(): void
+    {
+        [$proposal] = $this->makeWaProcess(creator: $this->makeWaUser('Consultant'));
+        $gestora = $this->makeWaUser('CreditTeamManager');   // não abre a fila
+        $proposal->forceFill(['stage' => 'Recusado RGPD', 'credit_manager_id' => $gestora->id])->save();
+
+        Notification::fake();
+        $this->text('wamid.V1', 'O meu NIF é 245678913');
+
+        $bells = DatabaseNotification::where('notifiable_id', $gestora->id)->get();
+        $this->assertCount(1, $bells, 'a gestora atribuída é avisada mesmo sem acesso à fila');
+        $this->assertSame(WhatsAppInboundAlertService::RGPD_REFUSED_KEY, $bells->first()->data['type']);
+        $this->assertFalse($bells->first()->data['data']['queue'], 'quem não abre a fila não recebe o caminho para ela');
+        $this->assertStringNotContainsString('245678913', json_encode($bells->first()->data));
+        Notification::assertNothingSent();
+    }
+
+    public function test_a_closed_last_sender_does_not_steal_the_reply_from_a_live_process(): void
+    {
+        // Telemóvel partilhado: o processo do marido já foi escriturado (e
+        // escreveu-lhe ontem), o da mulher está aberto.
+        [$deeded, $deededHolder] = $this->makeWaProcess(number: '9001');
+        [$live] = $this->makeWaProcess(number: '9002');
+        $this->sentTo($deeded, $deededHolder->id);
+        $deeded->forceFill(['stage' => 'Escriturado'])->save();
+
+        $this->text('wamid.V2');
+
+        $this->assertSame($live->id, WhatsAppMessage::where('wa_message_id', 'wamid.V2')->value('proposal_id'));
+    }
+
+    public function test_a_send_still_queued_does_not_bind_the_reply(): void
+    {
+        [$a, $aHolder] = $this->makeWaProcess(number: '9001');
+        $this->makeWaProcess(number: '9002');
+        $this->sentTo($a, $aHolder->id, 'queued');   // nunca saiu
+
+        $this->text('wamid.V3');
+
+        $this->assertSame(0, WhatsAppMessage::where('direction', 'inbound')->count());
+        $this->assertSame('ambiguous_phone', WhatsAppUnmatchedMessage::where('wa_message_id', 'wamid.V3')->value('reason'));
+    }
+
+    public function test_the_rgpd_warning_is_its_own_bell_entry_not_a_bump_of_the_reply_one(): void
+    {
+        [$proposal] = $this->makeWaProcess();
+        $gc = $this->makeWaUser('CreditManager');
+        $proposal->forceFill(['credit_manager_id' => $gc->id])->save();
+
+        // Uma mensagem normal antes da recusa: entrada por ler, dentro da janela.
+        $this->text('wamid.V4a');
+        $proposal->forceFill(['stage' => 'Recusado RGPD'])->save();
+        $this->text('wamid.V4b');
+
+        $bells = DatabaseNotification::where('notifiable_id', $gc->id)->get()->keyBy(fn ($n) => $n->data['type']);
+        $this->assertCount(2, $bells);
+        $this->assertSame(1, $bells[WhatsAppInboundAlertService::TYPE_KEY]->data['data']['count']);
+        $this->assertSame(1, $bells[WhatsAppInboundAlertService::RGPD_REFUSED_KEY]->data['data']['count']);
+    }
 }

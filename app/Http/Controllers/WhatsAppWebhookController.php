@@ -601,11 +601,18 @@ class WhatsAppWebhookController extends Controller
      * O telefone declarado é texto livre, sem verificação nem unicidade: um
      * titular novo com o mesmo número (plantado ou não) passava a receber as
      * mensagens do dono do número. Um envio nosso, pelo contrário, é uma
-     * conversa que existe: é a ela que o cliente responde. Um envio falhado ou
-     * retido pelo ambiente de testes nunca chegou ao cliente e não conta.
+     * conversa que existe: é a ela que o cliente responde. Só conta um envio
+     * que saiu de facto (sent/delivered/read): um falhado, retido pelo
+     * ambiente de testes ou parado em `queued` nunca chegou ao cliente.
      *
      * Como na resposta citada, o número ainda tem de ser de um titular desse
      * processo: se entretanto mudou, a mensagem segue as regras do telefone.
+     *
+     * Só manda se esse processo está vivo: um processo fechado nunca rouba a
+     * mensagem a um vivo (num telemóvel partilhado, o outro titular pode ter o
+     * seu processo aberto), por isso aí seguem as regras do telefone. A exceção
+     * é o processo recusado por RGPD: volta daqui para a mensagem ficar retida
+     * e a gestora ser avisada, em vez de ir parar a outro processo.
      */
     private function matchHolderByLastOutbound(string $phone): ?AccountHolder
     {
@@ -614,7 +621,7 @@ class WhatsAppWebhookController extends Controller
         $last = WhatsAppMessage::where('direction', 'outbound')
             ->where('phone', $phone)
             ->whereNotNull('proposal_id')
-            ->whereNotIn('status', ['failed', WhatsAppService::STATUS_NOT_SENT_TEST])
+            ->whereIn('status', self::DELIVERED_STATUSES)
             ->where('created_at', '>=', now()->subDays($days))
             ->orderByDesc('created_at')
             ->orderByDesc('id')
@@ -624,11 +631,38 @@ class WhatsAppWebhookController extends Controller
         }
 
         $holder = $this->holderOfProcessWithPhone($last->proposal_id, $phone);
-        if ($holder) {
-            Log::info('WhatsApp inbound matched by the last message we sent', ['proposal_id' => $last->proposal_id]);
+        if (! $holder) {
+            return null;
         }
 
+        $proposal = $holder->fundingProposal->proposal;
+        if (! self::isLiveProcess($proposal) && ! $proposal->rgpdWithdrawn()) {
+            return null;
+        }
+
+        Log::info('WhatsApp inbound matched by the last message we sent', ['proposal_id' => $last->proposal_id]);
+
         return $holder;
+    }
+
+    /** LF-100656: estados de um envio que chegou a sair para o cliente. */
+    private const DELIVERED_STATUSES = ['sent', 'delivered', 'read'];
+
+    /**
+     * Processo vivo = estágio não terminal. Terminal stages are the ones
+     * Proposal::STAGE_TO_PENDING_SIDE maps to null, so this follows the same
+     * definition the rest of the app uses and cannot drift from it.
+     */
+    private static function isLiveProcess(?Proposal $proposal): bool
+    {
+        $stage = $proposal?->stage;
+
+        // array_key_exists, not ??: a terminal stage maps to NULL, and
+        // `?? 'unknown'` turns exactly the value we are looking for into a
+        // miss — every closed process read as live.
+        return $stage !== null
+            && (! array_key_exists($stage, Proposal::STAGE_TO_PENDING_SIDE)
+                || Proposal::STAGE_TO_PENDING_SIDE[$stage] !== null);
     }
 
     /** O titular desse processo cujo telefone é este número (o mais recente, se forem dois). */
@@ -676,19 +710,8 @@ class WhatsAppWebhookController extends Controller
         // A closed process must never steal a message from a live one. Picking
         // "the most recent" alone did exactly that: a credit deeded last month
         // outranks the one being worked on today, and the message lands where
-        // nobody is looking — the quietest possible failure. Terminal stages are
-        // the ones Proposal::STAGE_TO_PENDING_SIDE maps to null, so this follows
-        // the same definition the rest of the app uses and cannot drift from it.
-        $live = array_values(array_filter($matches, function ($h) {
-            $stage = $h->fundingProposal?->proposal?->stage;
-
-            // array_key_exists, not ??: a terminal stage maps to NULL, and
-            // `?? 'unknown'` turns exactly the value we are looking for into a
-            // miss — every closed process read as live.
-            return $stage !== null
-                && (! array_key_exists($stage, \App\Models\Proposal::STAGE_TO_PENDING_SIDE)
-                    || \App\Models\Proposal::STAGE_TO_PENDING_SIDE[$stage] !== null);
-        }));
+        // nobody is looking — the quietest possible failure (isLiveProcess).
+        $live = array_values(array_filter($matches, fn ($h) => self::isLiveProcess($h->fundingProposal?->proposal)));
 
         if ($live !== [] && count($live) !== count($matches)) {
             Log::info('WhatsApp inbound: closed processes skipped in favour of a live one', [
