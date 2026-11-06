@@ -499,9 +499,8 @@ class PublicContactProofTest extends TestCase
         $old = $this->mailedAccessUrl('cliente@example.test');
 
         $this->travel(4)->minutes();
-        // A mail that fails: the type's recipient resolves to nobody.
-        EmailNotificationType::where('key', 'public_simulation_access_link')->sole()
-            ->setting->update(['user_related_field' => 'owner_id']);
+        // A mail that fails: EmailNotificationService counts it and returns false.
+        Notification::shouldReceive('route')->andThrow(new \RuntimeException('relay down'));
         $attempts = RateLimiter::attempts('public-simulation-access-global');
         $this->postJson('/publico/simulacoes', ['email' => 'cliente@example.test'])->assertOk();
         $this->assertSame($attempts, RateLimiter::attempts('public-simulation-access-global'));

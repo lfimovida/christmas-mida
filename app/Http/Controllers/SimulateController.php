@@ -2932,7 +2932,9 @@ class SimulateController extends Controller
                     'contacts_unconfirmed' => $lead->captureContactsUnconfirmed,
                 ];
                 $assignee = $this->leadAssignee($lead);
-                $wantsContactFollows = ! $oldWantsContact;
+                // LF-100637 — the "wants contact" alert carries no lead link and no
+                // flag, so it does not replace this one when the match is unproven.
+                $wantsContactFollows = ! $oldWantsContact && ! $lead->captureContactsUnconfirmed;
                 $skip = [];
                 if ($wantsContactFollows) {
                     $wantsAssigneeId = $lead->assigned_consultant_id;
