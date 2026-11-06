@@ -357,6 +357,7 @@ class RgpdWithdrawalRecoveryTest extends TestCase
             }
         });
         foreach ([1, 2] as $attempt) {
+            $this->confirmRgpdWithdrawalWithNif();
             $this->post(route('public.rgpd.reject', $consent->token), ['nif' => '245678913'])
                 ->assertRedirect(route('public.rgpd.show', $consent->token));
             $this->assertRecorded($proposal, $consent);
