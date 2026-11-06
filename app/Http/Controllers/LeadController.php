@@ -1510,7 +1510,7 @@ class LeadController extends Controller
         $personId = $lead->person_id;
 
         DB::transaction(function () use ($lead, $user, $validated, $personId) {
-            LeadDeletion::create([
+            $deletion = LeadDeletion::create([
                 'lead_id' => $lead->id,
                 'lead_email_masked' => LeadDeletion::maskEmail($lead->email),
                 'lead_created_at' => $lead->created_at,
@@ -1522,7 +1522,7 @@ class LeadController extends Controller
                 'created_at' => now(),
             ]);
 
-            $this->purgeMidaLeadEvidence($lead);
+            $this->purgeMidaLeadEvidence($lead, $deletion);
             $this->purgeMarketingConsents($lead);
             $this->purgeStaffNotifications($lead);
             $this->purgeLinkedSimulations($lead);
@@ -1705,50 +1705,46 @@ class LeadController extends Controller
      * isto só era escondido quando alguém reabrisse a conversa; aqui sai da
      * base de dados, pelo mesmo expurgo da retirada de consentimento
      * (MidaFragmentStore::purgeLeadEvidence), pelos recibos tool_lead_ids.
-     * As memórias da Mida que citam a pessoa saem como na retirada, mas só
-     * depois do commit: mutateMemories escreve o estado na ligação separada e
-     * um rollback deixava a memória de volta, marcada como revogada.
+     * As memórias da Mida que citam a pessoa saem como na retirada.
      *
-     * Corre outra vez depois do commit: um turno da Mida validado antes de a
-     * lead desaparecer e gravado depois da primeira passagem é apanhado aí. Se
-     * esta passagem falhar, o mida:reconcile-erasures repete-a a partir de
-     * lead_deletions.
+     * Na transação só se lê e se guarda o que falta fazer: os ids das memórias
+     * ficam em lead_deletions. O resto corre depois do commit, porque espera
+     * por locks da Mida (um lock ocupado não pode virar um 500 num apagamento)
+     * e escreve na ligação separada (um rollback deixava a memória de volta,
+     * marcada como revogada). Se falhar, ou se o processo morrer antes, o
+     * mida:reconcile-erasures repete a partir de lead_deletions.
      */
-    private function purgeMidaLeadEvidence(Lead $lead): void
+    private function purgeMidaLeadEvidence(Lead $lead, LeadDeletion $deletion): void
     {
         $leadId = (int) $lead->id;
         [$identifiers, $names] = $this->midaMemoryTerms($lead);
-        $store = app(\App\Services\Mida\MidaFragmentStore::class);
 
         $messageIds = fn () => DB::table('mida_messages')
             ->whereJsonContains('tool_calls->tool_lead_ids', $leadId)
             ->pluck('id')
             ->map(fn ($id) => (int) $id)
             ->all();
-        $sweep = fn () => \App\Services\Mida\MidaPrivateQueries::run(fn () => $store->purgeLeadEvidence($messageIds(), [$leadId]));
 
-        // A procura vem antes do expurgo: é ele que apaga os recibos que dizem
-        // que contas leram a lead.
         $memoryIds = \App\Services\Mida\MidaPrivateQueries::run(function () use ($messageIds, $identifiers, $names): array {
             $scoped = DB::table('mida_messages')->whereIn('id', $messageIds())->pluck('conversation_id')->unique()->values();
 
             return \App\Services\RgpdConsentWithdrawalService::midaMemoryIdsMentioning($identifiers, $names, $scoped)
                 ->map(fn ($id) => (int) $id)->all();
         });
-        $sweep();
+        if ($memoryIds !== []) {
+            $deletion->update(['mida_memory_ids' => $memoryIds]);
+        }
 
-        DB::afterCommit(function () use ($store, $sweep, $memoryIds, $leadId): void {
+        DB::afterCommit(function () use ($deletion, $messageIds, $leadId): void {
             try {
-                if ($memoryIds !== []) {
-                    \App\Services\Mida\MidaPrivateQueries::run(fn () => $store->mutateMemories($memoryIds, fn () => DB::table('mida_memories')->whereIn('id', $memoryIds)->delete()));
-                }
+                $deletion->eraseMidaMemories();
             } catch (\Throwable) {
-                Log::warning('LF-100644: o apagamento das memórias da Mida falhou', ['lead_id' => $leadId, 'memory_ids' => $memoryIds]);
+                Log::warning('LF-100644: o apagamento das memórias da Mida falhou; o reconcile repete', ['lead_id' => $leadId]);
             }
             try {
-                $sweep();
+                \App\Services\Mida\MidaPrivateQueries::run(fn () => app(\App\Services\Mida\MidaFragmentStore::class)->purgeLeadEvidence($messageIds(), [$leadId]));
             } catch (\Throwable) {
-                Log::warning('LF-100644: segunda passagem do expurgo da Mida falhou', ['lead_id' => $leadId]);
+                Log::warning('LF-100644: o expurgo do texto da Mida falhou; o reconcile repete', ['lead_id' => $leadId]);
             }
         });
     }
@@ -1756,8 +1752,9 @@ class LeadController extends Controller
     /**
      * O que identifica SÓ esta pessoa, para procurar nas memórias da Mida. Um
      * apagamento de memória não se desfaz: o telefone da família, o email da
-     * empresa ou um nome repetido, que outra lead ou um colaborador ainda têm,
-     * não contam, nem os nomes que o sistema põe a uma lead sem nome.
+     * empresa ou um nome repetido, que outra lead, um colaborador ou um titular
+     * de um processo ainda têm, não contam, nem os nomes que o sistema põe a uma
+     * lead sem nome.
      *
      * @return array{0: array<int, string>, 1: array<int, string>}
      */
@@ -1768,15 +1765,17 @@ class LeadController extends Controller
 
         $email = trim((string) $lead->email);
         if ($email !== '' && ! (clone $others)->whereRaw('LOWER(email) = ?', [mb_strtolower($email)])->exists()
-            && ! DB::table('users')->whereRaw('LOWER(email) = ?', [mb_strtolower($email)])->exists()) {
+            && ! DB::table('users')->whereRaw('LOWER(email) = ?', [mb_strtolower($email)])->exists()
+            && ! DB::table('account_holders')->whereRaw('LOWER(email) = ?', [mb_strtolower($email)])->exists()) {
             $identifiers[] = $email;
         }
 
         // `phone` guarda-se em E.164 (+351…), mas uma memória cita-o como foi dito.
         $national = (string) $lead->phone_normalized;
-        $staffPhones = DB::table('users')->whereNotNull('phone_number')->pluck('phone_number');
+        $knownPhones = DB::table('users')->whereNotNull('phone_number')->pluck('phone_number')
+            ->merge(DB::table('account_holders')->whereNotNull('phone_number')->pluck('phone_number'));
         if ($national !== '' && ! (clone $others)->where('phone_normalized', $national)->exists()
-            && ! $staffPhones->contains(fn ($phone) => Lead::normalisePhone($phone) === $national)) {
+            && ! $knownPhones->contains(fn ($phone) => Lead::normalisePhone($phone) === $national)) {
             array_push($identifiers, trim((string) $lead->phone), $national, preg_replace('/^(\d{3})(\d{3})(\d{3})$/', '$1 $2 $3', $national));
         }
         $identifiers = array_values(array_unique(array_filter($identifiers, fn ($v) => mb_strlen($v) >= 6)));
@@ -1787,7 +1786,8 @@ class LeadController extends Controller
         if (count(explode(' ', $name)) >= 2
             && ! in_array($folded, array_map('mb_strtolower', [Lead::PLACEHOLDER_NAME, 'Interesse imobiliário']), true)
             && ! (clone $others)->whereRaw('LOWER(TRIM(name)) = ?', [$folded])->exists()
-            && ! DB::table('users')->whereRaw('LOWER(TRIM(name)) = ?', [$folded])->exists()) {
+            && ! DB::table('users')->whereRaw('LOWER(TRIM(name)) = ?', [$folded])->exists()
+            && ! DB::table('account_holders')->whereRaw('LOWER(TRIM(name)) = ?', [$folded])->exists()) {
             $names[] = $name;
         }
 

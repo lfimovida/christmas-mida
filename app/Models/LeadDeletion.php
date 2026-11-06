@@ -32,13 +32,34 @@ class LeadDeletion extends Model
         'deleted_by_name',
         'reason',
         'created_at',
+        'mida_purged_at',
+        'mida_memory_ids',
     ];
 
     protected $casts = [
         'lead_id' => 'integer',
         'lead_created_at' => 'datetime',
         'created_at' => 'datetime',
+        'mida_purged_at' => 'datetime',
+        'mida_memory_ids' => 'array',
     ];
+
+    /**
+     * LF-100644 — apaga as memórias da Mida guardadas nesta linha (só ids) e só
+     * depois limpa a lista: se falhar, o mida:reconcile-erasures repete.
+     */
+    public function eraseMidaMemories(): void
+    {
+        $ids = array_map('intval', $this->mida_memory_ids ?? []);
+        if ($ids === []) {
+            return;
+        }
+
+        \App\Services\Mida\MidaPrivateQueries::run(fn () => app(\App\Services\Mida\MidaFragmentStore::class)
+            ->mutateMemories($ids, fn () => \Illuminate\Support\Facades\DB::table('mida_memories')->whereIn('id', $ids)->delete()));
+
+        $this->update(['mida_memory_ids' => null]);
+    }
 
     public function deletedBy()
     {

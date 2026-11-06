@@ -756,7 +756,7 @@ class RgpdRetentionInventoryTest extends TestCase
         'roles' => 'papéis e permissões (Spatie), sem pessoas',
         'wallet_threshold_history' => 'dados de colaboradores da L&F, não de titulares',
         // --- reconciliação com o main (28/09) ---
-        'lead_deletions' => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado',
+        'lead_deletions' => 'ledger de apagamentos de leads (ex-credit_simulation_lead_deletions): email MASCARADO, quem apagou e o motivo — prova do Art. 17, não o dado apagado; mida_memory_ids são só ids (LF-100644)',
         'mida_meetings' => self::MIDA_REUNIOES,
         'mida_meeting_events' => self::MIDA_REUNIOES,
         'mida_meeting_quotes' => self::MIDA_REUNIOES.' (métricas e snapshots técnicos, sem transcrição; limpeza explícita ao eliminar a reunião)',
@@ -1230,8 +1230,9 @@ class RgpdRetentionInventoryTest extends TestCase
      */
     private const OTHER_ERASURE_PURGES = [
         'real_estate_leads (apagamento no Centro de Leads)' => ['app/Http/Controllers/LeadController.php', "\$this->anonymiseRealEstateSource(\$lead);"],
-        'mida_messages / mida_message_fragments (apagamento no Centro de Leads)' => ['app/Http/Controllers/LeadController.php', "\$this->purgeMidaLeadEvidence(\$lead);"],
+        'mida_messages / mida_message_fragments (apagamento no Centro de Leads)' => ['app/Http/Controllers/LeadController.php', "\$this->purgeMidaLeadEvidence(\$lead, \$deletion);"],
         'mida_messages / mida_message_fragments (repetição a partir de lead_deletions)' => ['app/Console/Commands/ReconcileMidaErasures.php', '$store->purgeLeadEvidence($messageIds, [$leadId])'],
+        'mida_memories (repetição a partir de lead_deletions)' => ['app/Console/Commands/ReconcileMidaErasures.php', '$row->eraseMidaMemories()'],
         'candidate_notes (apagar candidato)' => ['app/Models/AcademyCandidate.php', "CandidateNote::where('candidate_id', \$candidate->id)->delete();"],
         'academy_email_history (apagar candidato)' => ['app/Models/AcademyCandidate.php', "AcademyEmailHistory::where('candidate_id', \$candidate->id)->delete();"],
     ];

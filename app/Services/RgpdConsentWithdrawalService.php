@@ -1282,7 +1282,44 @@ class RgpdConsentWithdrawalService
      */
     public static function midaMemoryIdsMentioning(array $identifiers, array $names, $scopedConversations): \Illuminate\Support\Collection
     {
-        return self::midaMemoryIds($identifiers, $names, $scopedConversations);
+        $ids = self::midaMemoryIds($identifiers, $names, $scopedConversations);
+        if ($names === [] || $ids->isEmpty()) {
+            return $ids;
+        }
+
+        return DB::table('mida_memories')->whereIn('id', $ids)->get(['id', 'value'])
+            ->filter(fn ($memory) => self::mentionsAny((string) $memory->value, $identifiers)
+                || self::mentionsWholeName((string) $memory->value, $names))
+            ->pluck('id')->values();
+    }
+
+    /**
+     * «Ana Silva» não é «Ana Silva Costa» nem «Maria Ana Silva». Sem separar
+     * nomes de frases, uma palavra com maiúscula colada ao nome (ou ligada por
+     * de/da/do/dos/das) conta como parte de um nome mais longo. «Cliente Ana
+     * Silva» também cai aqui: uma memória que fica é reparável, uma apagada não.
+     *
+     * @param  array<int, string>  $names
+     */
+    private static function mentionsWholeName(string $text, array $names): bool
+    {
+        $text = Str::ascii($text);
+
+        foreach ($names as $name) {
+            $words = array_map(fn ($w) => preg_quote($w, '/'), preg_split('/\s+/u', Str::ascii($name), -1, PREG_SPLIT_NO_EMPTY) ?: []);
+            if ($words === [] || ! preg_match_all('/(?<![\p{L}\p{N}])'.implode('\s+', $words).'(?![\p{L}\p{N}])/iu', $text, $matches, PREG_OFFSET_CAPTURE)) {
+                continue;
+            }
+            foreach ($matches[0] as [$match, $offset]) {
+                $before = substr($text, 0, $offset);
+                $after = substr($text, $offset + strlen($match));
+                if (! preg_match('/^\s+(?:d[aeo]s?\s+)?[A-Z]/', $after) && ! preg_match('/(?:^|[^\p{L}])[A-Z]\p{L}*\s+(?:d[aeo]s?\s+)?$/u', $before)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     private static function midaMemoryIds(array $numbers, array $names, $scopedConversations): \Illuminate\Support\Collection

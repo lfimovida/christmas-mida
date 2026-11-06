@@ -18,6 +18,7 @@ use App\Services\Mida\MidaToolEvidence;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
+use Tests\Concerns\MakesProcessEmailFixtures;
 use Tests\TestCase;
 
 /**
@@ -30,7 +31,7 @@ use Tests\TestCase;
  */
 class RgpdErasureCopiesTest extends TestCase
 {
-    use RefreshDatabase;
+    use MakesProcessEmailFixtures, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -203,6 +204,41 @@ class RgpdErasureCopiesTest extends TestCase
         $this->assertDatabaseHas('mida_memories', ['id' => $byPhone->id]);
     }
 
+    public function test_a_contact_or_name_a_process_holder_has_keeps_the_memory(): void
+    {
+        $this->setUpProcessEmail();
+        $ceo = $this->userWithRole('CEO');
+        [, $holder] = $this->creditProcess($ceo, 'LF-100644-H', 'Titular Sintético');
+        $holder->forceFill(['email' => 'titular100644@invalid.example', 'phone_number' => '919 990 646'])->save();
+        $lead = $this->leadReadBy($ceo, ['name' => 'Titular Sintético', 'email' => 'titular100644@invalid.example', 'phone' => '919990646']);
+        $byEmail = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'email', 'value' => 'Escrever a titular100644@invalid.example']);
+        $byPhone = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'phone', 'value' => 'Ligar ao 919990646']);
+        $byName = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'nome', 'value' => 'Falar com o Titular Sintético']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        foreach ([$byEmail, $byPhone, $byName] as $memory) {
+            $this->assertDatabaseHas('mida_memories', ['id' => $memory->id]);
+        }
+    }
+
+    public function test_a_name_inside_a_longer_name_keeps_the_memory(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $lead = $this->leadReadBy($ceo, ['name' => 'Ana Silva']);
+        $longer = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'a', 'value' => 'Falar com Ana Silva Costa amanhã']);
+        $particle = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'b', 'value' => 'Falar com Ana Silva da Costa amanhã']);
+        $prefixed = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'c', 'value' => 'Falar com Maria Ana Silva amanhã']);
+        $whole = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'd', 'value' => 'falar com ana silva amanhã']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        foreach ([$longer, $particle, $prefixed] as $memory) {
+            $this->assertDatabaseHas('mida_memories', ['id' => $memory->id]);
+        }
+        $this->assertDatabaseMissing('mida_memories', ['id' => $whole->id]);
+    }
+
     public function test_a_placeholder_or_shared_name_deletes_no_memory(): void
     {
         $ceo = $this->userWithRole('CEO');
@@ -248,6 +284,11 @@ class RgpdErasureCopiesTest extends TestCase
         $lead = Lead::create(['name' => 'Pessoa Sintética', 'phone' => '919990644', 'owner_id' => $ceo->id,
             'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
         $memory = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'contacto', 'value' => 'Ligar ao 919990644']);
+        $chat = MidaConversation::create(['user_id' => $ceo->id, 'title' => 'Leads da semana']);
+        $message = MidaMessage::create(['conversation_id' => $chat->id, 'role' => 'assistant', 'content' => 'A Pessoa Sintética tem o telefone 919990644.', 'tool_calls' => [
+            'tool_evidence' => [app(MidaToolEvidence::class)->captureRow('list_leads', ['id' => $lead->id, 'name' => $lead->name], [], $ceo)],
+            'tool_lead_ids' => [$lead->id],
+        ]]);
         Lead::deleting(function () {
             throw new \RuntimeException('Falha sintética a meio do apagamento.');
         });
@@ -257,6 +298,8 @@ class RgpdErasureCopiesTest extends TestCase
         $this->assertDatabaseHas('leads', ['id' => $lead->id]);
         $this->assertDatabaseHas('mida_memories', ['id' => $memory->id]);
         $this->assertNull($this->memoryLifecycle($memory->id));
+        $this->assertSame('A Pessoa Sintética tem o telefone 919990644.', DB::table('mida_messages')->where('id', $message->id)->value('content'));
+        $this->assertDatabaseMissing('lead_deletions', ['lead_id' => $lead->id]);
     }
 
     public function test_a_committed_erasure_revokes_the_memory_it_deletes(): void
@@ -319,7 +362,7 @@ class RgpdErasureCopiesTest extends TestCase
         $this->assertSame('Outra conversa', DB::table('mida_conversations')->where('id', $otherChat->id)->value('title'));
     }
 
-    public function test_a_mida_turn_saved_after_the_first_scan_is_purged_after_the_commit(): void
+    public function test_a_mida_turn_saved_during_the_erasure_is_purged_after_the_commit(): void
     {
         $ceo = $this->userWithRole('CEO');
         $lead = Lead::create(['name' => 'Pessoa Sintética', 'phone' => '919990644', 'owner_id' => $ceo->id,
@@ -327,7 +370,7 @@ class RgpdErasureCopiesTest extends TestCase
         $receipt = app(MidaToolEvidence::class)->captureRow('list_leads', ['id' => $lead->id, 'name' => $lead->name], [], $ceo);
         $chat = MidaConversation::create(['user_id' => $ceo->id, 'title' => 'Leads da semana']);
 
-        // Um turno validado com a lead ainda de pé grava já depois da primeira passagem.
+        // Um turno validado com a lead ainda de pé grava durante o apagamento.
         $late = null;
         Lead::deleted(function () use (&$late, $chat, $lead, $receipt) {
             $late = MidaMessage::create(['conversation_id' => $chat->id, 'role' => 'assistant',
