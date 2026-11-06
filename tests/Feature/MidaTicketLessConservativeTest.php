@@ -799,8 +799,11 @@ class MidaTicketLessConservativeTest extends TestCase
             'azure', config('services.mida.azure.deployment'),
         ], JSON_THROW_ON_ERROR));
         // The v7 line proves the hash above is the real formula, so the v6 inequality means something.
-        $this->assertSame($hash('automatic-review-v10-general'), $service->fingerprint($ticket, true));
-        $this->assertSame($hash('manual-review-v10'), $service->fingerprint($ticket));
+        $this->assertSame($hash('automatic-review-v11-general'), $service->fingerprint($ticket, true));
+        $this->assertSame($hash('manual-review-v11'), $service->fingerprint($ticket));
+        // Review of 70b72e813: v10 (pushed) let a first name after em/para/no/na through as a place.
+        $this->assertNotSame($hash('automatic-review-v10-general'), $service->fingerprint($ticket, true));
+        $this->assertNotSame($hash('manual-review-v10'), $service->fingerprint($ticket));
         // PR-A review round 3: v9 also tagged 2620a0cc4, whose screen-phrase separator hid a name.
         $this->assertNotSame($hash('automatic-review-v9-general'), $service->fingerprint($ticket, true));
         $this->assertNotSame($hash('manual-review-v9'), $service->fingerprint($ticket));

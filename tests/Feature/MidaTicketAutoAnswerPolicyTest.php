@@ -579,7 +579,72 @@ that only says the documentation does not allow confirming something', MidaTicke
             'first name after a phrase after «no»' => ['Dúvida', 'No Ranking Nacional Maria aparece em primeiro.'],
             'first name after a phrase after «em»' => ['Dúvida', 'Vi em Centro de Leads Joana ontem.'],
             'first name ending the text after a phrase' => ['Dúvida', 'Quem aparece no Gerir Vouchers? A Sofia'],
+            // Review of 70b72e813: « ecra » right after the name made it look like a place.
+            'name after «em» right before a phrase' => ['Dúvida', 'Falei em Joana Ranking Nacional.'],
+            'name after «para» right before a phrase' => ['Dúvida', 'Envie para Pedro Centro de Leads.'],
         ];
+    }
+
+    public static function namesAfterPlacePrepositions(): array
+    {
+        // Inherited from main: any listed first name after em/para/no/na, with nothing
+        // capitalised after it, was read as a place.
+        return [
+            'para + name + lower case' => ['Dúvida', 'Envie para Joana amanhã.'],
+            'em + name + end of text' => ['Dúvida', 'Falei em Joana'],
+            'no + name + lower case' => ['Dúvida', 'Pensei no Pedro ontem.'],
+            'na + name + punctuation' => ['Dúvida', 'Confio na Sofia, ela sabe.'],
+            'de + name + lower case' => ['Dúvida', 'Ontem recebi de Tiago uma mensagem.'],
+        ];
+    }
+
+    #[DataProvider('namesAfterPlacePrepositions')]
+    public function test_a_first_name_after_a_preposition_is_still_a_name(string $title, string $description): void
+    {
+        $this->assertSame('preflight.personal_data.person_name', $this->personName($title, $description));
+    }
+
+    public function test_every_screen_phrase_with_every_place_preposition_keeps_a_name_a_name(): void
+    {
+        foreach (MidaTicketSuggestionService::SCREEN_PHRASES as $phrase) {
+            foreach (['em', 'para', 'no', 'na'] as $prep) {
+                foreach (["Falei {$prep} Joana {$phrase}.", "{$prep} {$phrase} Joana aparece.", "{$phrase} {$prep} Joana hoje.",
+                    "Vi {$prep} {$phrase} a Joana", "{$phrase} Maria Silva", "Maria Silva {$prep} {$phrase}"] as $text) {
+                    $this->assertSame('preflight.personal_data.person_name', $this->personName('Dúvida', $text), $text);
+                }
+            }
+            foreach ([$phrase, mb_strtolower($phrase), mb_strtoupper($phrase)] as $variant) {
+                foreach (['em', 'para', 'no', 'na'] as $prep) {
+                    $this->assertNull($this->personName('Dúvida', "Como entro {$prep} {$variant} pelo menu?"), "{$prep} {$variant}");
+                }
+            }
+        }
+    }
+
+    public static function realPlaces(): array
+    {
+        return [
+            'first name that is a place' => ['Ajuda', 'Como consulto o tempo em Santiago?'],
+            'another one' => ['Ajuda', 'Como consulto o tempo em Salvador?'],
+            'Fátima' => ['Ajuda', 'Há uma agência em Fátima?'],
+            'cities that are no first name' => ['Ajuda', 'Vou de Lisboa para o Porto e depois para Braga.'],
+            'place next to a screen phrase' => ['Ajuda', 'O Ranking Nacional em Faro e em Santiago?'],
+        ];
+    }
+
+    #[DataProvider('realPlaces')]
+    public function test_real_places_are_not_names(string $title, string $description): void
+    {
+        $this->assertNull($this->personName($title, $description));
+    }
+
+    public function test_place_first_names_are_a_closed_subset_of_the_first_names(): void
+    {
+        $this->assertSame(['santiago', 'salvador', 'fatima'], MidaTicketSuggestionService::PLACE_FIRST_NAMES);
+        $this->assertSame([], array_diff(MidaTicketSuggestionService::PLACE_FIRST_NAMES, MidaTicketSuggestionService::firstNames()));
+        // Still a person when followed by a surname, and the exemption is for these three only.
+        $this->assertSame('preflight.personal_data.person_name', $this->personName('Pedido', 'O pedido é para Santiago Costa'));
+        $this->assertSame('preflight.personal_data.person_name', $this->personName('Ajuda', 'Como consulto o tempo em Madalena?'));
     }
 
     #[DataProvider('namesAroundScreenPhrases')]
@@ -723,6 +788,10 @@ that only says the documentation does not allow confirming something', MidaTicke
             'v8' => ['automatic-review-v8', 'Consulta Pacheco-Vilhena', 'Onde vejo os processos?'],
             // 2620a0cc4 (also tagged v9): « . » left «no» before the name, read as a place.
             'v9' => ['automatic-review-v9', 'Dúvida', 'No Ranking Nacional Maria aparece em primeiro.'],
+            // 70b72e813 (v10, pushed): « ecra » right after the name, read as a place.
+            'v10 phrase' => ['automatic-review-v10', 'Dúvida', 'Falei em Joana Ranking Nacional.'],
+            // 70b72e813 (v10) and main: any first name after em/para/no/na, read as a place.
+            'v10 preposition' => ['automatic-review-v10', 'Dúvida', 'Envie para Joana amanhã.'],
         ];
     }
 
@@ -732,7 +801,7 @@ that only says the documentation does not allow confirming something', MidaTicke
         $this->labelArticle(true);
         $ticket = $this->ticket($title, $description);
         $service = app(MidaTicketSuggestionService::class);
-        $this->assertSame($this->fingerprintAs($ticket, 'automatic-review-v10'), $service->fingerprint($ticket, true), 'formula pinned');
+        $this->assertSame($this->fingerprintAs($ticket, 'automatic-review-v11'), $service->fingerprint($ticket, true), 'formula pinned');
         // What that commit could have stored: a valid-looking automatic draft for a ticket with a name.
         $old = ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
             'explanation' => MidaTicketSuggestionService::REASONS['human_review_required'], 'body' => self::PRIORITY_ANSWER,

@@ -137,8 +137,10 @@ class MidaTicketSuggestionService
             // interface phrases, publication prompt, verifier wording); v9 retires every v8 draft,
             // made while editable manual labels could exempt a name (review of c252d11bc, HIGH);
             // v10 retires every v9 draft: v9 also tagged 2620a0cc4, whose screen-phrase separator
-            // let «No Ranking Nacional Maria» through as a place (PR-A review round 3).
-            $automatic ? 'automatic-review-v10'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v10', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+            // let «No Ranking Nacional Maria» through as a place (PR-A review round 3); v11 retires
+            // every v10 draft (pushed in 70b72e813): « ecra » right after a name and any first name
+            // after em/para/no/na read as a place («Falei em Joana Ranking Nacional»).
+            $automatic ? 'automatic-review-v11'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v11', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
                 'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
             $ticket->comments()->get(['id', 'body', 'updated_at'])->toArray(), $roles,
             ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)
@@ -789,28 +791,48 @@ class MidaTicketSuggestionService
     {
         // Round 9 (R8-02): title and message joined, so «Aleksandr» + «Petrov» is one name;
         // common words (sentence openers such as «Como», «Bom dia») never count as a name.
-        $text = self::withoutScreenPhrases(preg_replace('/\R/u', ' ', $text));
-        preg_match_all('/(?<![\p{L}\p{N}])\p{Lu}[\p{L}]+(?:[ -]+(?:d[aeo]s?[ -]+)?\p{Lu}[\p{L}]+)+(?![\p{L}\p{N}])/u', $text, $sequences);
+        $text = preg_replace('/\R/u', ' ', $text);
+        // PR-A, review of 70b72e813: the text is never rewritten. Screen phrases are byte ranges
+        // of the original text and only their own words are dropped from a capitalised sequence,
+        // so every other word keeps its real neighbours.
+        $screen = self::screenPhraseRanges($text);
+        $inScreen = function (int $offset) use ($screen): bool {
+            foreach ($screen as [$start, $end]) {
+                if ($offset >= $start && $offset < $end) {
+                    return true;
+                }
+            }
+
+            return false;
+        };
+        preg_match_all('/(?<![\p{L}\p{N}])\p{Lu}[\p{L}]+(?:[ -]+(?:d[aeo]s?[ -]+)?\p{Lu}[\p{L}]+)+(?![\p{L}\p{N}])/u', $text, $sequences, PREG_OFFSET_CAPTURE);
         $names = self::firstNames();
-        foreach ($sequences[0] as $sequence) {
-            $words = array_filter(preg_split('/[ -]+/u', $sequence), fn ($w) => ! in_array(mb_strtolower($w), [...self::ACRONYMS, ...self::COMMON_WORDS, 'da', 'de', 'do', 'das', 'dos'], true));
+        foreach ($sequences[0] as [$sequence, $offset]) {
+            preg_match_all('/\p{L}+/u', $sequence, $parts, PREG_OFFSET_CAPTURE);
+            $words = [];
+            foreach ($parts[0] as [$word, $at]) {
+                if (! $inScreen($offset + $at) && ! in_array(mb_strtolower($word), [...self::ACRONYMS, ...self::COMMON_WORDS, 'da', 'de', 'do', 'das', 'dos'], true)) {
+                    $words[] = $word;
+                }
+            }
             if (count($words) >= 2 && ! $this->isInterfacePhrase($words, $names)) {
                 return true;
             }
         }
-        // Round 10: a listed name right after a place preposition and not followed by another
-        // capitalised or listed name is a place («o tempo em Santiago»); «o cliente Santiago
-        // Costa» and «para Santiago Costa» stay a person.
+        // Round 10, narrowed in the review of 70b72e813: only a listed first name that is also a
+        // place (PLACE_FIRST_NAMES), right after a place preposition and not followed by another
+        // capitalised or listed name, is a place («o tempo em Santiago»). «Envie para Joana
+        // amanhã» is a person; «o cliente Santiago Costa» and «para Santiago Costa» stay a person.
         preg_match_all('/\p{L}+/u', $text, $words);
         $words = $words[0];
-        $names = self::firstNames();
         foreach ($words as $i => $word) {
             if (! in_array(mb_strtolower($word), $names, true)) {
                 continue;
             }
             $before = mb_strtolower($words[$i - 1] ?? '');
             $after = $words[$i + 1] ?? null;
-            $place = in_array($before, ['em', 'de', 'para', 'ate', 'no', 'na'], true)
+            $place = in_array(mb_strtolower($word), self::PLACE_FIRST_NAMES, true)
+                && in_array($before, ['em', 'de', 'para', 'ate', 'no', 'na'], true)
                 && ($after === null || (! preg_match('/^\p{Lu}/u', $after) && ! in_array(mb_strtolower($after), $names, true)));
             if (! $place) {
                 return true;
@@ -834,9 +856,10 @@ class MidaTicketSuggestionService
     /**
      * PR-A, review round 3: screen names exactly as the platform shows them (homepage cards in
      * resources/js/Components/Homepage/ResponsibilityCards and their pages), so «Onde está o Centro
-     * de Leads?» is not read as a person. Whole phrases only, in code, never from the manual; each
-     * one is replaced by a separator, so a name next to it («Ranking Nacional Maria Silva») is still
-     * a name. Adding one needs the screen to exist in code and a test (no first name in it).
+     * de Leads?» is not read as a person. Whole phrases only, in code, never from the manual; only
+     * the phrase's own words leave the name check, so a name next to it («Ranking Nacional Maria
+     * Silva») is still a name. Adding one needs the screen to exist in code and a test (no first
+     * name in it).
      */
     public const SCREEN_PHRASES = ['Rever Propostas', 'Registos Internos', 'Emitir Propostas', 'Ranking Nacional',
         'O Meu Acompanhamento Pós-Formação', 'Acompanhamento Pós-Formação', 'Centro de Leads', 'Avaliação de Performance',
@@ -846,18 +869,29 @@ class MidaTicketSuggestionService
         'Configurações Gerais', 'Acompanhamento da Academia', 'Testes de Avaliação'];
 
     /**
-     * The folded text with every SCREEN_PHRASES occurrence (any case, whole words) replaced by
-     * « ecra »: a lower-case word that breaks a capitalised sequence and is not a place
-     * preposition, so «No Ranking Nacional Maria aparece» keeps «Maria» a person (a bare « . »
-     * left «no» right before her and the place rule let her through).
+     * Review of 70b72e813: listed first names that are also a place a ticket may name on its own
+     * («o tempo em Santiago», «em Salvador», «em Fátima»). Folded, lower case, a closed list in
+     * code. Any other first name after em/para/no/na is a person.
      */
-    private static function withoutScreenPhrases(string $text): string
+    public const PLACE_FIRST_NAMES = ['santiago', 'salvador', 'fatima'];
+
+    /**
+     * Byte ranges [start, end) of every SCREEN_PHRASES occurrence in the folded text (any case,
+     * whole words, a hyphen counts as part of a word). The text itself is not changed.
+     *
+     * @return list<array{int, int}>
+     */
+    private static function screenPhraseRanges(string $text): array
     {
+        $ranges = [];
         foreach (self::SCREEN_PHRASES as $phrase) {
-            $text = preg_replace('/(?<![\p{L}\p{N}-])'.preg_quote(self::fold($phrase), '/').'(?![\p{L}\p{N}-])/iu', ' ecra ', $text);
+            preg_match_all('/(?<![\p{L}\p{N}-])'.preg_quote(self::fold($phrase), '/').'(?![\p{L}\p{N}-])/iu', $text, $found, PREG_OFFSET_CAPTURE);
+            foreach ($found[0] as [$match, $start]) {
+                $ranges[] = [$start, $start + strlen($match)];
+            }
         }
 
-        return $text;
+        return $ranges;
     }
 
     /**
