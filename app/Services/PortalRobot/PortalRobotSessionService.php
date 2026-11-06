@@ -422,6 +422,7 @@ final class PortalRobotSessionService
                 return null;
             }
             $s->forceFill(['status' => 'done', 'finished_at' => now()])->save();
+            self::recordUnrecordedEntry($s);
 
             return $s;
         });
@@ -537,16 +538,35 @@ final class PortalRobotSessionService
             ]);
         }
         $logout = in_array($payload['logout'] ?? null, ['ok', 'failed', 'none'], true) ? $payload['logout'] : 'failed';
+        $entered = ! empty($payload['entered']);
 
-        DB::transaction(function () use ($session, $logout) {
+        DB::transaction(function () use ($session, $logout, $entered) {
             $s = PortalRobotSession::whereKey($session->id)->lockForUpdate()->first();
             if ($s && $s->exit_logged_at === null && $s->logout_status === null) {
+                if ($entered) {
+                    self::recordUnrecordedEntry($s);
+                }
                 $s->forceFill(['logout_status' => $logout])->save();
             }
         });
         self::closeIfReported($session);
 
         return true;
+    }
+
+    /**
+     * The robot was inside the portal (its result came, or `closed` says so)
+     * but the `authenticated` callback never reached the platform: the legal
+     * record still gets its entry row, without a made-up time. Called under the
+     * session's row lock.
+     */
+    private static function recordUnrecordedEntry(PortalRobotSession $s): void
+    {
+        if ($s->authenticated_at !== null || $s->entry_logged_at !== null) {
+            return;
+        }
+        $s->forceFill(['entry_logged_at' => now()])->save();
+        PortalRobotHistory::entryUnrecorded($s);
     }
 
     /**
@@ -709,7 +729,7 @@ final class PortalRobotSessionService
         };
         // confirmed by the service: when it reported; otherwise when the session ended
         $closedAt = ($session->logout_status !== null ? $session->exit_logged_at : $session->finished_at) ?? $session->exit_logged_at ?? now();
-        $entered = $session->authenticated_at !== null;
+        $entered = PortalRobotHistory::entered($session);
 
         return [
             'proposal_id'        => $proposal->id,
@@ -720,7 +740,10 @@ final class PortalRobotSessionService
             'portal_of'          => PortalRobotHistory::of($session),
             'outcome'            => $outcome,
             'reason_label'       => $outcome === 'refused' ? (PortalRobotHistory::REFUSALS[$refusal] ?? PortalRobotHistory::REASONS['refused']) : PortalRobotHistory::reason($session->reason),
-            'entered_at'         => $entered ? PortalRobotHistory::date($session->authenticated_at) . ' às ' . PortalRobotHistory::time($session->authenticated_at) : null,
+            // the entry was recorded without its time when the `authenticated` callback was lost (never made up)
+            'entered_at'         => $session->authenticated_at !== null
+                ? PortalRobotHistory::date($session->authenticated_at) . ' às ' . PortalRobotHistory::time($session->authenticated_at)
+                : ($entered ? 'não registada' : null),
             'closed_at'          => PortalRobotHistory::time($closedAt),
             // only what the service confirmed: the robot logged out, or nobody was ever logged in
             'access_closed'      => $session->logout_status === 'ok' || (! $entered && $session->logout_status === 'none'),

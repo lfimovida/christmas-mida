@@ -221,7 +221,12 @@ class RealEstateCreditHandoff
             return null;
         }
 
-        $lastHistory = $proposal->proposalStatusHistory()->latest('id')->first();
+        // LF-1628: the portal robot's entry/exit rows are not a change to the credit process
+        $lastHistory = $proposal->proposalStatusHistory()
+            ->where(fn ($q) => $q->whereNotNull('user_id')
+                ->orWhereNull('description')
+                ->orWhere('description', 'not like', addcslashes(\App\Services\PortalRobot\PortalRobotHistory::PREFIX, '\\%_') . '%'))
+            ->latest('id')->first();
 
         return [
             'id' => $proposal->id,
