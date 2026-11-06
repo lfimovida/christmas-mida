@@ -27,12 +27,12 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
         if (!file) return true; // No file is valid (optional field)
 
         // Validate file type
-        const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/gif'];
+        const validTypes = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
         if (!validTypes.includes(file.type)) {
             handleToast({
                 message: 'Tipo de ficheiro inválido',
                 type: 'error',
-                description: 'Os formatos permitidos são JPG, PNG e GIF.',
+                description: 'Os formatos permitidos são JPG, JPEG, PNG e WEBP.',
             });
             return false;
         }
@@ -325,7 +325,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                 className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                             />
                                             <p className="text-sm text-neutral-700 mt-1">
-                                                Formatos: JPG, PNG, GIF
+                                                Formatos: JPG, JPEG, PNG e WEBP
                                             </p>
                                         </div>
                                         <div className="flex gap-2">
@@ -418,7 +418,7 @@ export default function RealEstateSettings({ auth, settings, statistics }) {
                                                         className="rounded-full mt-1 block w-full bg-primary-light text-black border-none focus:border-none focus:ring-0"
                                                     />
                                                     <p className="text-sm text-neutral-700 mt-1">
-                                                        Formatos: JPG, PNG, GIF
+                                                        Formatos: JPG, JPEG, PNG e WEBP
                                                     </p>
                                                 </div>
                                                 <div className="flex flex-col">
