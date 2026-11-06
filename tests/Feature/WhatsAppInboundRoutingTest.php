@@ -246,4 +246,18 @@ class WhatsAppInboundRoutingTest extends TestCase
         $this->assertSame(1, $bells[WhatsAppInboundAlertService::TYPE_KEY]->data['data']['count']);
         $this->assertSame(1, $bells[WhatsAppInboundAlertService::RGPD_REFUSED_KEY]->data['data']['count']);
     }
+
+    public function test_the_assigned_gestora_is_not_told_when_the_setting_leaves_her_out(): void
+    {
+        [$proposal] = $this->makeWaProcess(creator: $this->makeWaUser('Consultant'));
+        $gestora = $this->makeWaUser('CreditTeamManager');
+        $proposal->forceFill(['stage' => 'Recusado RGPD', 'credit_manager_id' => $gestora->id])->save();
+        \App\Models\EmailNotificationType::where('key', WhatsAppInboundAlertService::TYPE_KEY)->firstOrFail()
+            ->setting->update(['include_credit_manager' => false]);
+
+        $this->text('wamid.V5');
+
+        $this->assertSame('rgpd_refused', WhatsAppUnmatchedMessage::where('wa_message_id', 'wamid.V5')->value('reason'));
+        $this->assertSame(0, DatabaseNotification::where('notifiable_id', $gestora->id)->count(), '«Gestora atribuída» desligado em Definições de Email');
+    }
 }

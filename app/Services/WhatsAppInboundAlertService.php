@@ -152,8 +152,8 @@ class WhatsAppInboundAlertService
      * LF-100656 — o cliente escreveu por WhatsApp num processo «Recusado RGPD»
      * (ou com o consentimento retirado). A mensagem não ficou no processo: está
      * em «WhatsApp por associar». Avisa no sino, sem o texto:
-     *  - a gestora atribuída ao processo (credit_manager_id), sempre — mesmo
-     *    que não abra a fila (CreditTeamManager): então o sino não aponta para
+     *  - a gestora atribuída ao processo (credit_manager_id), quando o tipo tem
+     *    «Gestora de Crédito atribuída» ligado — mesmo que não abra a fila (CreditTeamManager): então o sino não aponta para
      *    a fila e diz só que a resposta ficou retida;
      *  - quem a regra do tipo `whatsapp_client_replied` avisaria e pode abrir
      *    a fila (o consultor não a abre e o aviso não lhe serviria).
@@ -176,7 +176,11 @@ class WhatsAppInboundAlertService
         }
 
         $users = [];
-        $assigned = $proposal->credit_manager_id ? User::find($proposal->credit_manager_id) : null;
+        // Só com «Gestora de Crédito atribuída» ligado neste tipo, como no
+        // alerta normal (EmailNotificationService::getRecipients).
+        $assigned = $setting->include_credit_manager && $proposal->credit_manager_id
+            ? User::find($proposal->credit_manager_id)
+            : null;
         if ($assigned) {
             $users[$assigned->id] = $assigned;
         }
