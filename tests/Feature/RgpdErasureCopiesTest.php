@@ -124,6 +124,154 @@ class RgpdErasureCopiesTest extends TestCase
         $this->assertDatabaseHas('real_estate_leads', ['id' => $stranger->id, 'email' => 'outra100644@invalid.example', 'name' => 'Outra Pessoa']);
     }
 
+    public function test_an_enquiry_through_another_agent_or_without_agent_is_anonymised_too(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $otherAgent = $this->userWithRole('RealEstateAgent');
+        $lead = LeadCaptureService::captureFromRealEstate($this->realEstateLead($agent));
+        $viaOtherAgent = $this->realEstateLead($otherAgent);
+        $this->assertSame($lead->id, LeadCaptureService::captureFromRealEstate($viaOtherAgent)->id);
+        $noAgent = $this->realEstateLead($agent);
+        $noAgent->update(['agent_id' => null]);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        foreach ([$viaOtherAgent->id, $noAgent->id] as $id) {
+            $this->assertNull(DB::table('real_estate_leads')->where('id', $id)->value('email'));
+        }
+    }
+
+    public function test_a_contact_or_link_of_another_lead_keeps_its_real_estate_row(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $agent = $this->userWithRole('RealEstateAgent');
+        $lead = Lead::create(['name' => 'Pessoa Sintética', 'email' => 'lf100644@invalid.example', 'owner_id' => $ceo->id,
+            'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        $linkedRow = $this->realEstateLead($agent);
+        Lead::create(['name' => 'Outra Sintética', 'email' => 'outra100644@invalid.example', 'real_estate_lead_id' => $linkedRow->id, 'owner_id' => $ceo->id,
+            'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        $sharedRow = $this->realEstateLead($agent);
+        $sharedRow->update(['email' => 'partilhado100644@invalid.example', 'phone' => '918880644']);
+        $sharing = Lead::create(['name' => 'Com Partilha', 'email' => 'partilhado100644@invalid.example', 'owner_id' => $ceo->id,
+            'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        Lead::create(['name' => 'Com Partilha Dois', 'email' => 'partilhado100644@invalid.example', 'owner_id' => $ceo->id,
+            'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+        $this->actingAs($ceo)->delete(route('leads.destroy', $sharing->id))->assertRedirect();
+
+        $this->assertDatabaseHas('real_estate_leads', ['id' => $linkedRow->id, 'email' => 'lf100644@invalid.example']);
+        $this->assertDatabaseHas('real_estate_leads', ['id' => $sharedRow->id, 'email' => 'partilhado100644@invalid.example']);
+    }
+
+    private function leadReadBy(User $reader, array $attributes): Lead
+    {
+        $lead = Lead::create($attributes + ['owner_id' => $reader->id, 'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        $chat = MidaConversation::create(['user_id' => $reader->id, 'title' => 'Leads da semana']);
+        MidaMessage::create(['conversation_id' => $chat->id, 'role' => 'assistant', 'content' => 'Lida.', 'tool_calls' => [
+            'tool_evidence' => [app(MidaToolEvidence::class)->captureRow('list_leads', ['id' => $lead->id, 'name' => $lead->name], [], $reader)],
+            'tool_lead_ids' => [$lead->id],
+        ]]);
+
+        return $lead;
+    }
+
+    public function test_a_phone_another_lead_still_has_keeps_the_memory(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $lead = $this->leadReadBy($ceo, ['name' => 'Pessoa Sintética', 'phone' => '919990644']);
+        $this->leadReadBy($ceo, ['name' => 'Familiar Sintético', 'phone' => '+351 919 990 644']);
+        $memory = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'familia', 'value' => 'Ligar ao 919990644 para o Familiar']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        $this->assertDatabaseHas('mida_memories', ['id' => $memory->id]);
+    }
+
+    public function test_a_contact_a_staff_member_has_keeps_their_memory(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $staff = User::factory()->create(['email' => 'staff100644@invalid.example', 'phone_number' => '919 990 645']);
+        $lead = $this->leadReadBy($ceo, ['name' => 'Pessoa Sintética', 'email' => 'STAFF100644@invalid.example', 'phone' => '919990645']);
+        $byEmail = MidaMemory::create(['user_id' => $staff->id, 'key' => 'email', 'value' => 'O meu email é staff100644@invalid.example']);
+        $byPhone = MidaMemory::create(['user_id' => $staff->id, 'key' => 'phone', 'value' => 'O meu telefone é 919990645']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        $this->assertDatabaseHas('mida_memories', ['id' => $byEmail->id]);
+        $this->assertDatabaseHas('mida_memories', ['id' => $byPhone->id]);
+    }
+
+    public function test_a_placeholder_or_shared_name_deletes_no_memory(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        Lead::create(['name' => 'nome repetido', 'owner_id' => $ceo->id, 'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        foreach ([Lead::PLACEHOLDER_NAME, 'Interesse imobiliário', 'Nome Repetido'] as $i => $name) {
+            $lead = $this->leadReadBy($ceo, ['name' => $name, 'phone' => '91999070'.$i]);
+            $memory = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'nome'.$i, 'value' => "Nota sobre {$name} e mais nada"]);
+
+            $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+            $this->assertDatabaseHas('mida_memories', ['id' => $memory->id]);
+        }
+    }
+
+    public function test_a_unique_name_deletes_the_memory_of_who_read_the_lead_only(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $other = $this->userWithRole('CEO');
+        $lead = $this->leadReadBy($ceo, ['name' => 'Pessoa Sintética']);
+        $reader = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'nome', 'value' => 'Nota sobre Pessoa Sintética']);
+        $homonym = MidaMemory::create(['user_id' => $other->id, 'key' => 'nome', 'value' => 'Nota sobre Pessoa Sintética']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        $this->assertDatabaseMissing('mida_memories', ['id' => $reader->id]);
+        $this->assertDatabaseHas('mida_memories', ['id' => $homonym->id]);
+    }
+
+    /** O estado da memória vive na ligação separada: lê-se por outra, fora da transação do teste. */
+    private function memoryLifecycle(int $memoryId): ?object
+    {
+        config(['database.connections.lf100644_probe' => config('database.connections.'.config('database.default'))]);
+        try {
+            return DB::connection('lf100644_probe')->table('mida_memory_lifecycles')->where('memory_id', $memoryId)->first();
+        } finally {
+            DB::purge('lf100644_probe');
+        }
+    }
+
+    public function test_a_rolled_back_erasure_leaves_the_memory_alive_and_not_revoked(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $lead = Lead::create(['name' => 'Pessoa Sintética', 'phone' => '919990644', 'owner_id' => $ceo->id,
+            'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        $memory = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'contacto', 'value' => 'Ligar ao 919990644']);
+        Lead::deleting(function () {
+            throw new \RuntimeException('Falha sintética a meio do apagamento.');
+        });
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertServerError();
+
+        $this->assertDatabaseHas('leads', ['id' => $lead->id]);
+        $this->assertDatabaseHas('mida_memories', ['id' => $memory->id]);
+        $this->assertNull($this->memoryLifecycle($memory->id));
+    }
+
+    public function test_a_committed_erasure_revokes_the_memory_it_deletes(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $lead = Lead::create(['name' => 'Pessoa Sintética', 'phone' => '919990644', 'owner_id' => $ceo->id,
+            'interest' => 'financiamento', 'status' => 'novo', 'source' => 'pessoal']);
+        $memory = MidaMemory::create(['user_id' => $ceo->id, 'key' => 'contacto', 'value' => 'Ligar ao 919990644']);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $lead->id))->assertRedirect();
+
+        $this->assertDatabaseMissing('mida_memories', ['id' => $memory->id]);
+        $this->assertTrue((bool) $this->memoryLifecycle($memory->id)?->revoked);
+    }
+
     public function test_erasing_a_lead_deletes_the_mida_memories_that_name_it(): void
     {
         $ceo = $this->userWithRole('CEO');

@@ -1277,6 +1277,8 @@ class RgpdConsentWithdrawalService
      * LF-100644 — o apagamento no Centro de Leads usa a mesma procura de
      * memórias: identificadores exatos (email/telefone) em qualquer conta, o
      * nome só nas contas das conversas que leram a lead.
+     * Quem chama garante que os termos são só desta pessoa
+     * (LeadController::midaMemoryTerms).
      */
     public static function midaMemoryIdsMentioning(array $identifiers, array $names, $scopedConversations): \Illuminate\Support\Collection
     {

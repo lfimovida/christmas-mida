@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Services\Mida\MidaFragmentStore;
+use App\Services\Mida\MidaPrivateQueries;
 use App\Services\RgpdConsentWithdrawalService;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
@@ -70,6 +71,61 @@ class ReconcileMidaErasures extends Command
 
         $this->info(sprintf('%sPending: %d; recovered: %d; retry: %d.', $this->option('dry-run') ? '[dry-run] ' : '', $counts['pending'], $counts['recovered'], $counts['failed']));
 
-        return $counts['failed'] > 0 ? self::FAILURE : self::SUCCESS;
+        $leadFailures = $this->sweepErasedLeads($store, $limit);
+
+        return $counts['failed'] > 0 || $leadFailures > 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * LF-100644 — o apagamento no Centro de Leads não tem plano por processo: a
+     * prova é a linha em lead_deletions. O texto da Mida que ainda aponta para
+     * uma lead apagada sai aqui, sem depender da passagem feita no pedido. Lê a
+     * tabela inteira (ids e recibos, nunca o texto); uma lead viva com esse id
+     * não é tocada.
+     */
+    private function sweepErasedLeads(MidaFragmentStore $store, int $limit): int
+    {
+        $erased = MidaPrivateQueries::run(function (): array {
+            $deleted = DB::table('lead_deletions')->whereNotNull('lead_id')
+                ->whereNotExists(fn ($q) => $q->selectRaw('1')->from('leads')->whereColumn('leads.id', 'lead_deletions.lead_id'))
+                ->pluck('lead_id')->map(fn ($id) => (int) $id)->flip();
+            if ($deleted->isEmpty()) {
+                return [];
+            }
+            $byLead = [];
+            $rows = DB::table('mida_messages')->whereRaw("JSON_LENGTH(tool_calls, '$.tool_lead_ids') > 0")
+                ->selectRaw("id, JSON_EXTRACT(tool_calls, '$.tool_lead_ids') AS lead_ids")->get();
+            foreach ($rows as $row) {
+                foreach (json_decode((string) $row->lead_ids, true) ?: [] as $leadId) {
+                    if ($deleted->has((int) $leadId)) {
+                        $byLead[(int) $leadId][] = (int) $row->id;
+                    }
+                }
+            }
+            ksort($byLead);
+
+            return $byLead;
+        });
+        if ($erased === []) {
+            return 0;
+        }
+
+        $purged = 0;
+        $failed = 0;
+        if (! $this->option('dry-run')) {
+            foreach (array_slice($erased, 0, $limit, true) as $leadId => $messageIds) {
+                try {
+                    MidaPrivateQueries::run(fn () => $store->purgeLeadEvidence($messageIds, [$leadId]));
+                    $purged++;
+                } catch (\Throwable) {
+                    // Como acima: a exceção pode trazer SQL; repete na próxima corrida.
+                    $failed++;
+                    $this->warn('Mida text still pending for erased lead ID '.(int) $leadId.'.');
+                }
+            }
+        }
+        $this->info(sprintf('%sErased leads with Mida text: %d; purged: %d; retry: %d.', $this->option('dry-run') ? '[dry-run] ' : '', count($erased), $purged, $failed));
+
+        return $failed;
     }
 }

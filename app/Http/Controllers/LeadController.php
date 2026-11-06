@@ -1648,21 +1648,15 @@ class LeadController extends Controller
      * contas do agente, sem a pessoa.
      *
      * Só o PRIMEIRO pedido fica ligado por real_estate_lead_id: um segundo
-     * pedido da mesma pessoa junta-se à lead por email/telefone
-     * (LeadCaptureService::findDuplicate) e a linha dele não fica ligada.
-     * Por isso também saem os pedidos do mesmo agente com o email ou o
-     * telefone desta lead — menos os ligados a outra lead e os contactos que
-     * outra lead ainda tem (esses pedidos podem ser dela).
+     * pedido da mesma pessoa junta-se à lead por email/telefone, de qualquer
+     * agente (LeadCaptureService::findDuplicate), e a linha dele não fica
+     * ligada. Por isso também saem os pedidos com o email ou o telefone desta
+     * lead — menos os ligados a outra lead e os contactos que outra lead ainda
+     * tem (esses pedidos podem ser dela).
      */
     private function anonymiseRealEstateSource(Lead $lead): void
     {
         $ids = $lead->real_estate_lead_id ? [(int) $lead->real_estate_lead_id] : [];
-
-        $agentIds = DB::table('real_estate_leads')->whereIn('id', $ids)->pluck('agent_id');
-        if ($lead->source === 'imobiliario' && $lead->assigned_consultant_id) {
-            $agentIds->push($lead->assigned_consultant_id);
-        }
-        $agentIds = $agentIds->filter()->unique()->values();
 
         $others = Lead::query()->where('id', '!=', $lead->id);
         $email = mb_strtolower(trim((string) $lead->email));
@@ -1674,10 +1668,9 @@ class LeadController extends Controller
             $phone = null;
         }
 
-        if ($agentIds->isNotEmpty() && ($email !== '' || $phone)) {
+        if ($email !== '' || $phone) {
             $linkedElsewhere = (clone $others)->whereNotNull('real_estate_lead_id')->pluck('real_estate_lead_id');
             DB::table('real_estate_leads')
-                ->whereIn('agent_id', $agentIds->all())
                 ->whereNotIn('id', $linkedElsewhere->all())
                 ->where(fn ($q) => $q->whereNotNull('email')->orWhereNotNull('phone'))
                 ->get(['id', 'email', 'phone'])
@@ -1712,57 +1705,93 @@ class LeadController extends Controller
      * isto só era escondido quando alguém reabrisse a conversa; aqui sai da
      * base de dados, pelo mesmo expurgo da retirada de consentimento
      * (MidaFragmentStore::purgeLeadEvidence), pelos recibos tool_lead_ids.
-     * As memórias da Mida que citam o email/telefone (ou o nome, nas contas
-     * que leram a lead) saem como na retirada.
+     * As memórias da Mida que citam a pessoa saem como na retirada, mas só
+     * depois do commit: mutateMemories escreve o estado na ligação separada e
+     * um rollback deixava a memória de volta, marcada como revogada.
      *
      * Corre outra vez depois do commit: um turno da Mida validado antes de a
-     * lead desaparecer e gravado depois da primeira passagem é apanhado aí
-     * (os planos de retirada são por processo; uma lead sem processo não tem
-     * onde ficar registada como «em apagamento»).
+     * lead desaparecer e gravado depois da primeira passagem é apanhado aí. Se
+     * esta passagem falhar, o mida:reconcile-erasures repete-a a partir de
+     * lead_deletions.
      */
     private function purgeMidaLeadEvidence(Lead $lead): void
     {
         $leadId = (int) $lead->id;
-        // `phone` guarda-se em E.164 (+351…), mas uma memória cita-o como foi dito.
-        $national = (string) $lead->phone_normalized;
-        $identifiers = array_values(array_unique(array_filter([
-            trim((string) $lead->email), trim((string) $lead->phone), $national,
-            preg_replace('/^(\d{3})(\d{3})(\d{3})$/', '$1 $2 $3', $national),
-        ], fn ($v) => mb_strlen($v) >= 6)));
-        $name = trim(preg_replace('/\s+/u', ' ', (string) $lead->name));
-        $names = count(explode(' ', $name)) >= 2 ? [$name] : [];
+        [$identifiers, $names] = $this->midaMemoryTerms($lead);
+        $store = app(\App\Services\Mida\MidaFragmentStore::class);
 
-        $sweep = function (bool $memories) use ($leadId, $identifiers, $names): void {
-            \App\Services\Mida\MidaPrivateQueries::run(function () use ($leadId, $identifiers, $names, $memories): void {
-                $messageIds = DB::table('mida_messages')
-                    ->whereJsonContains('tool_calls->tool_lead_ids', $leadId)
-                    ->pluck('id')
-                    ->map(fn ($id) => (int) $id)
-                    ->all();
+        $messageIds = fn () => DB::table('mida_messages')
+            ->whereJsonContains('tool_calls->tool_lead_ids', $leadId)
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+        $sweep = fn () => \App\Services\Mida\MidaPrivateQueries::run(fn () => $store->purgeLeadEvidence($messageIds(), [$leadId]));
 
-                $store = app(\App\Services\Mida\MidaFragmentStore::class);
-                if ($memories) {
-                    $scoped = DB::table('mida_messages')->whereIn('id', $messageIds)->pluck('conversation_id')->unique()->values();
-                    $memoryIds = \App\Services\RgpdConsentWithdrawalService::midaMemoryIdsMentioning($identifiers, $names, $scoped)
-                        ->map(fn ($id) => (int) $id)->all();
-                    if ($memoryIds !== []) {
-                        $store->mutateMemories($memoryIds, fn () => DB::table('mida_memories')->whereIn('id', $memoryIds)->delete());
-                    }
-                }
+        // A procura vem antes do expurgo: é ele que apaga os recibos que dizem
+        // que contas leram a lead.
+        $memoryIds = \App\Services\Mida\MidaPrivateQueries::run(function () use ($messageIds, $identifiers, $names): array {
+            $scoped = DB::table('mida_messages')->whereIn('id', $messageIds())->pluck('conversation_id')->unique()->values();
 
-                $store->purgeLeadEvidence($messageIds, [$leadId]);
-            });
-        };
+            return \App\Services\RgpdConsentWithdrawalService::midaMemoryIdsMentioning($identifiers, $names, $scoped)
+                ->map(fn ($id) => (int) $id)->all();
+        });
+        $sweep();
 
-        $sweep(true);
-        DB::afterCommit(function () use ($sweep, $leadId): void {
+        DB::afterCommit(function () use ($store, $sweep, $memoryIds, $leadId): void {
             try {
-                $sweep(false);
-            } catch (\Throwable $e) {
-                // A lead já saiu e o texto que sobrar fica escondido na leitura.
+                if ($memoryIds !== []) {
+                    \App\Services\Mida\MidaPrivateQueries::run(fn () => $store->mutateMemories($memoryIds, fn () => DB::table('mida_memories')->whereIn('id', $memoryIds)->delete()));
+                }
+            } catch (\Throwable) {
+                Log::warning('LF-100644: o apagamento das memórias da Mida falhou', ['lead_id' => $leadId, 'memory_ids' => $memoryIds]);
+            }
+            try {
+                $sweep();
+            } catch (\Throwable) {
                 Log::warning('LF-100644: segunda passagem do expurgo da Mida falhou', ['lead_id' => $leadId]);
             }
         });
+    }
+
+    /**
+     * O que identifica SÓ esta pessoa, para procurar nas memórias da Mida. Um
+     * apagamento de memória não se desfaz: o telefone da família, o email da
+     * empresa ou um nome repetido, que outra lead ou um colaborador ainda têm,
+     * não contam, nem os nomes que o sistema põe a uma lead sem nome.
+     *
+     * @return array{0: array<int, string>, 1: array<int, string>}
+     */
+    private function midaMemoryTerms(Lead $lead): array
+    {
+        $others = Lead::query()->where('id', '!=', $lead->id);
+        $identifiers = [];
+
+        $email = trim((string) $lead->email);
+        if ($email !== '' && ! (clone $others)->whereRaw('LOWER(email) = ?', [mb_strtolower($email)])->exists()
+            && ! DB::table('users')->whereRaw('LOWER(email) = ?', [mb_strtolower($email)])->exists()) {
+            $identifiers[] = $email;
+        }
+
+        // `phone` guarda-se em E.164 (+351…), mas uma memória cita-o como foi dito.
+        $national = (string) $lead->phone_normalized;
+        $staffPhones = DB::table('users')->whereNotNull('phone_number')->pluck('phone_number');
+        if ($national !== '' && ! (clone $others)->where('phone_normalized', $national)->exists()
+            && ! $staffPhones->contains(fn ($phone) => Lead::normalisePhone($phone) === $national)) {
+            array_push($identifiers, trim((string) $lead->phone), $national, preg_replace('/^(\d{3})(\d{3})(\d{3})$/', '$1 $2 $3', $national));
+        }
+        $identifiers = array_values(array_unique(array_filter($identifiers, fn ($v) => mb_strlen($v) >= 6)));
+
+        $name = trim(preg_replace('/\s+/u', ' ', (string) $lead->name));
+        $folded = mb_strtolower($name);
+        $names = [];
+        if (count(explode(' ', $name)) >= 2
+            && ! in_array($folded, array_map('mb_strtolower', [Lead::PLACEHOLDER_NAME, 'Interesse imobiliário']), true)
+            && ! (clone $others)->whereRaw('LOWER(TRIM(name)) = ?', [$folded])->exists()
+            && ! DB::table('users')->whereRaw('LOWER(TRIM(name)) = ?', [$folded])->exists()) {
+            $names[] = $name;
+        }
+
+        return [$identifiers, $names];
     }
 
     // Transform / option helpers ------------------------------------------
