@@ -575,6 +575,10 @@ that only says the documentation does not allow confirming something', MidaTicke
             'phrase word + surname (partial overlap)' => ['Dúvida', 'O Ranking Silva não mostra nada.'],
             'phrase words + surname' => ['Dúvida', 'O Centro Pacheco Vilhena pediu acesso.'],
             'hyphen glued to the phrase' => ['Dúvida', 'O Ranking Nacional-Silva pediu ajuda.'],
+            // The removed phrase must not leave «no»/«em» right before the name (the place rule).
+            'first name after a phrase after «no»' => ['Dúvida', 'No Ranking Nacional Maria aparece em primeiro.'],
+            'first name after a phrase after «em»' => ['Dúvida', 'Vi em Centro de Leads Joana ontem.'],
+            'first name ending the text after a phrase' => ['Dúvida', 'Quem aparece no Gerir Vouchers? A Sofia'],
         ];
     }
 
@@ -602,13 +606,28 @@ that only says the documentation does not allow confirming something', MidaTicke
 
     public function test_an_article_titled_like_a_screen_plus_a_name_changes_nothing(): void
     {
-        $before = $this->personName('Dúvida', 'O Centro de Leads Pacheco Vilhena pediu acesso.');
-        $this->titledArticle('Centro de Leads Pacheco Vilhena');
-        $this->titledArticle('Pacheco Vilhena', ['is_general' => false]);
+        $decisions = fn () => [$this->personName('Dúvida', 'O Centro de Leads Pacheco Vilhena pediu acesso.'),
+            $this->personName('Dúvida', 'Onde está o Centro de Leads?')];
+        $before = $decisions();
+        $public = $this->titledArticle('Centro de Leads Pacheco Vilhena');
+        $restricted = $this->titledArticle('Pacheco Vilhena', ['is_general' => false]);
+        $added = $decisions();
+        $public->update(['title' => 'Centro de Leads', 'body' => '## Pacheco Vilhena']);
+        $restricted->update(['title' => 'Centro de Leads Maria', 'status' => 'draft']);
+        $edited = $decisions();
+        $public->delete();
+        $restricted->delete();
+        $removed = $decisions();
 
-        $this->assertSame('preflight.personal_data.person_name', $before);
-        $this->assertSame($before, $this->personName('Dúvida', 'O Centro de Leads Pacheco Vilhena pediu acesso.'));
-        $this->assertNull($this->personName('Dúvida', 'Onde está o Centro de Leads?'));
+        foreach ([$before, $added, $edited, $removed] as $state) {
+            $this->assertSame(['preflight.personal_data.person_name', null], $state);
+        }
+        // The screen phrases come from code: the name check reads no article at all.
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        (new \ReflectionMethod(MidaTicketSuggestionService::class, 'containsPersonName'))
+            ->invoke(app(MidaTicketSuggestionService::class), 'Onde esta o Centro de Leads?');
+        $this->assertSame([], DB::getQueryLog());
     }
 
     public function test_a_screen_question_reaches_the_model(): void
@@ -697,20 +716,31 @@ that only says the documentation does not allow confirming something', MidaTicke
         ], JSON_THROW_ON_ERROR));
     }
 
-    public function test_a_v8_draft_made_under_the_vulnerable_policy_is_never_reused_or_published(): void
+    public static function vulnerableDrafts(): array
+    {
+        return [
+            // c252d11bc: an editable manual label exempted the name.
+            'v8' => ['automatic-review-v8', 'Consulta Pacheco-Vilhena', 'Onde vejo os processos?'],
+            // 2620a0cc4 (also tagged v9): « . » left «no» before the name, read as a place.
+            'v9' => ['automatic-review-v9', 'Dúvida', 'No Ranking Nacional Maria aparece em primeiro.'],
+        ];
+    }
+
+    #[DataProvider('vulnerableDrafts')]
+    public function test_a_draft_made_under_a_vulnerable_policy_is_never_reused_or_published(string $version, string $title, string $description): void
     {
         $this->labelArticle(true);
-        $ticket = $this->ticket('Consulta Pacheco-Vilhena', 'Onde vejo os processos?');
+        $ticket = $this->ticket($title, $description);
         $service = app(MidaTicketSuggestionService::class);
-        $this->assertSame($this->fingerprintAs($ticket, 'automatic-review-v9'), $service->fingerprint($ticket, true), 'formula pinned');
-        // What c252d11bc could have stored: a valid-looking automatic draft for a ticket with names.
-        $v8 = ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
+        $this->assertSame($this->fingerprintAs($ticket, 'automatic-review-v10'), $service->fingerprint($ticket, true), 'formula pinned');
+        // What that commit could have stored: a valid-looking automatic draft for a ticket with a name.
+        $old = ['status' => 'suggested', 'classification' => 'how_to', 'reason' => 'human_review_required',
             'explanation' => MidaTicketSuggestionService::REASONS['human_review_required'], 'body' => self::PRIORITY_ANSWER,
             'evidence_quote' => self::PRIORITY_QUOTE, 'sources' => [], 'selected_source_id' => null, 'requires_human_review' => true,
-            'fingerprint' => $this->fingerprintAs($ticket, 'automatic-review-v8'), 'mode' => 'automatic', 'created_at' => now()->toISOString()];
-        SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_suggestion' => json_encode($v8)]);
+            'fingerprint' => $this->fingerprintAs($ticket, $version), 'mode' => 'automatic', 'created_at' => now()->toISOString()];
+        SupportTicket::whereKey($ticket->id)->toBase()->update(['mida_suggestion' => json_encode($old)]);
 
-        $this->assertNull($service->current($ticket->fresh()), 'v8 draft is not current');
+        $this->assertNull($service->current($ticket->fresh()), "{$version} draft is not current");
         // And through the job: the corrected preflight runs again, nothing is published.
         app(\App\Services\Tickets\MidaAutomaticTicketSupport::class)->schedule($ticket->fresh());
         $this->artisan('queue:work', ['connection' => 'mida_tickets', '--queue' => 'mida-tickets',

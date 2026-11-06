@@ -135,8 +135,10 @@ class MidaTicketSuggestionService
             // Round 9 (R8-03): each version retires every draft cached before the current
             // preflight; v7 is the TK-10 preflight fix (DEV validation 04/11); v8 was PR-A (passages,
             // interface phrases, publication prompt, verifier wording); v9 retires every v8 draft,
-            // made while editable manual labels could exempt a name (review of c252d11bc, HIGH).
-            $automatic ? 'automatic-review-v9'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v9', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
+            // made while editable manual labels could exempt a name (review of c252d11bc, HIGH);
+            // v10 retires every v9 draft: v9 also tagged 2620a0cc4, whose screen-phrase separator
+            // let «No Ranking Nacional Maria» through as a place (PR-A review round 3).
+            $automatic ? 'automatic-review-v10'.(config('mida_ticket_support.general_knowledge') ? '-general' : '') : 'manual-review-v10', $ticket->only(['id', 'user_id', 'category', 'title', 'description', 'status', 'assigned_to',
                 'process_reference', 'proposal_id', 'real_estate_process_id', 'attachment_path']),
             $ticket->comments()->get(['id', 'body', 'updated_at'])->toArray(), $roles,
             ManualArticle::with('roles')->where('status', 'published')->where('include_in_mida', true)
@@ -843,11 +845,16 @@ class MidaTicketSuggestionService
         'Campanhas de Produtividade', 'Gerir Notícias', 'Configurações Imobiliário', 'Estatísticas Imobiliário',
         'Configurações Gerais', 'Acompanhamento da Academia', 'Testes de Avaliação'];
 
-    /** The folded text with every SCREEN_PHRASES occurrence (any case, whole words) replaced by « . ». */
+    /**
+     * The folded text with every SCREEN_PHRASES occurrence (any case, whole words) replaced by
+     * « ecra »: a lower-case word that breaks a capitalised sequence and is not a place
+     * preposition, so «No Ranking Nacional Maria aparece» keeps «Maria» a person (a bare « . »
+     * left «no» right before her and the place rule let her through).
+     */
     private static function withoutScreenPhrases(string $text): string
     {
         foreach (self::SCREEN_PHRASES as $phrase) {
-            $text = preg_replace('/(?<![\p{L}\p{N}-])'.preg_quote(self::fold($phrase), '/').'(?![\p{L}\p{N}-])/iu', ' . ', $text);
+            $text = preg_replace('/(?<![\p{L}\p{N}-])'.preg_quote(self::fold($phrase), '/').'(?![\p{L}\p{N}-])/iu', ' ecra ', $text);
         }
 
         return $text;
