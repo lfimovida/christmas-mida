@@ -41,6 +41,9 @@ class RgpdConsentController extends Controller
     public function show(string $token): Response
     {
         $consent = $this->consentForToken($token, ['accountHolder']);
+        // LF-100646: a página mostra o endereço actual. Só nesta resposta; a coluna
+        // fica como prova do que foi assinado.
+        $consent->client_email = $consent->currentEmail();
 
         // Already-funded proposals can't be retired under RGPD because legal
         // retention duties (AML 7y, fiscal 10y) take precedence over Art. 17.
@@ -83,7 +86,7 @@ class RgpdConsentController extends Controller
             // consent snapshot wins once the holder has saved corrections.
             'clientData' => [
                 'name'  => $consent->client_name ?? $holder?->name ?? '',
-                'email' => $consent->currentEmail() ?? '',
+                'email' => $consent->client_email ?? $holder?->email ?? '',
                 'nif'   => $consent->client_nif ?? $holder?->nif ?? '',
                 'phone' => $consent->client_phone ?? $holder?->phone_number ?? '',
             ],

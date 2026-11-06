@@ -1858,11 +1858,12 @@ class Proposal extends Model
      * passa a existir. A resposta ao email roda-se em vez de se fechar, porque o
      * estado fechado ainda mostra os nomes dos ficheiros.
      *
-     * Um consentimento assinado não se pode reenviar, por isso a confirmação vai
-     * para o endereço novo com o link de retirada novo: devolve se saiu, ou null
-     * quando não havia confirmação a enviar.
+     * Um consentimento assinado não se pode reenviar, por isso o link de retirada
+     * novo vai para o endereço novo: devolve o resultado desse envio
+     * (ProposalRgpdConsent::sendLinkReissuedEmail), ou null quando não havia nada
+     * a enviar.
      */
-    public function rotateClientLinksFor(AccountHolder $holder): ?bool
+    public function rotateClientLinksFor(AccountHolder $holder): ?string
     {
         $signed = ProposalRgpdConsent::where('proposal_id', $this->id)
             ->where('account_holder_id', $holder->id)
@@ -1894,7 +1895,7 @@ class Proposal extends Model
 
         $consent = $signed->last();
 
-        return $consent && ! $consent->withdrawalAlreadyRecorded() ? $consent->sendConfirmedEmail() : null;
+        return $consent && ! $consent->withdrawalAlreadyRecorded() ? $consent->sendLinkReissuedEmail() : null;
     }
 
     public function loadProposalDetails()

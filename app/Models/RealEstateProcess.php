@@ -588,11 +588,11 @@ class RealEstateProcess extends Model
      * envio leva o link novo. O CPCV só se ia para o proprietário (pode ser do
      * comprador); o RGPD por assinar já é substituído por quem chama.
      *
-     * Um consentimento assinado não se pode reenviar, por isso a confirmação vai
-     * para o endereço novo com o link de retirada novo: devolve se saiu, ou null
-     * quando não havia confirmação a enviar.
+     * Um consentimento assinado não se pode reenviar, por isso o link de retirada
+     * novo vai para o endereço novo: devolve 'sent', 'failed' ou 'no_address', ou
+     * null quando não havia nada a enviar.
      */
-    public function rotateOwnerLinks(?string $previousEmail): ?bool
+    public function rotateOwnerLinks(?string $previousEmail): ?string
     {
         $rotate = fn ($query, string $model) => $query->orderBy('id')->get()
             ->each(fn ($row) => $row->update(['token' => $model::generateUniqueToken()]));
@@ -616,7 +616,11 @@ class RealEstateProcess extends Model
         }
 
         // Sem endereço novo não há para onde mandar, e a caixa antiga é a errada.
-        return blank($this->owner_email) ? false : $consent->sendConfirmedEmail();
+        if (blank($this->owner_email)) {
+            return 'no_address';
+        }
+
+        return $consent->sendLinkReissuedEmail((string) $this->owner_email) ? 'sent' : 'failed';
     }
 
     public function activeRgpdConsent(): ?RealEstateRgpdConsent

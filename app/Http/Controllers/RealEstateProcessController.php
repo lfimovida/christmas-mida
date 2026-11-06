@@ -1300,15 +1300,17 @@ class RealEstateProcessController extends Controller
             RealEstateRgpdConsent::supersedePendingFor($process);
 
             // LF-100646: os links já entregues ficaram na caixa antiga. Os novos
-            // seguem no próximo envio; o de retirada segue já, na confirmação.
-            $confirmation = $process->rotateOwnerLinks($previousEmail);
+            // seguem no próximo envio; o de retirada segue já.
+            $reissue = $process->rotateOwnerLinks($previousEmail);
+            $sentNote = $reissue === 'sent' ? ' O novo link para consultar ou retirar o consentimento foi enviado para o novo endereço.' : '';
 
-            if ($confirmation === false) {
-                return redirect()->back()->with('warning', 'Dados do proprietário guardados e links anteriores desativados, mas o email com o novo link de retirada do RGPD não saiu: o proprietário não tem esse link até ao próximo email do processo. Verifique o email e as Definições de Email e avise o proprietário.');
-            }
-
-            return redirect()->back()->with('success', 'Dados do proprietário guardados. Como o email mudou, os links enviados para o endereço anterior deixaram de funcionar. Se houver pedidos em curso, reenvie-os a partir do processo.'
-                . ($confirmation ? ' A confirmação do RGPD, com o novo link de retirada, foi enviada para o novo endereço.' : ''));
+            return match (true) {
+                $reissue === 'failed' => redirect()->back()->with('warning', 'Dados do proprietário guardados e links anteriores desativados, mas o email com o novo link de retirada do RGPD não saiu: o proprietário não tem esse link até ao próximo email do processo. Verifique as Definições de Email e avise o proprietário.'),
+                $reissue === 'no_address' => redirect()->back()->with('warning', 'Dados do proprietário guardados e links anteriores desativados. O processo ficou sem email do proprietário, por isso o novo link de retirada do RGPD não foi enviado. Preencha o email: o link segue quando o guardar.'),
+                blank($process->owner_email) => redirect()->back()->with('success', 'Dados do proprietário guardados. Como o email foi removido, os links enviados para o endereço anterior deixaram de funcionar. Preencha o email do proprietário antes de reenviar pedidos.'),
+                blank($previousEmail) => redirect()->back()->with('success', 'Dados do proprietário guardados.' . $sentNote),
+                default => redirect()->back()->with('success', 'Dados do proprietário guardados. Como o email mudou, os links enviados para o endereço anterior deixaram de funcionar. Se houver pedidos em curso, reenvie-os a partir do processo.' . $sentNote),
+            };
         }
 
         return redirect()->back()->with('success', 'Dados do proprietário guardados.');

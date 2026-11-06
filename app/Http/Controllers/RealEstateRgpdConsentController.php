@@ -30,6 +30,9 @@ class RealEstateRgpdConsentController extends Controller
     public function show(string $token): Response
     {
         $consent = RealEstateRgpdConsent::with('process.house')->where('token', $token)->firstOrFail();
+        // LF-100646: a página mostra o endereço actual. Só nesta resposta; a coluna
+        // fica como prova do que foi assinado.
+        $consent->client_email = $consent->process?->owner_email ?: $consent->client_email;
 
         // Um pedido substituído (o email do proprietário foi corrigido) está na
         // caixa de correio errada: nem formulário nem dados — lê-se como expirado.
@@ -50,8 +53,7 @@ class RealEstateRgpdConsentController extends Controller
         // pré-preenchido como no crédito) e o recibo (assinado).
         $clientData = $state === 'expired' ? null : [
             'name' => $consent->client_name ?? $process?->owner_name ?? '',
-            // LF-100646: o endereço actual; client_email fica como prova.
-            'email' => $process?->owner_email ?: ($consent->client_email ?? ''),
+            'email' => $consent->client_email ?? $process?->owner_email ?? '',
             'nif' => $consent->client_nif ?? $process?->owner_nif ?? '',
             'phone' => $consent->client_phone ?? $process?->owner_phone ?? '',
         ];

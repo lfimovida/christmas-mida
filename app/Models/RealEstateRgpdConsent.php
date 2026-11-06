@@ -76,9 +76,7 @@ class RealEstateRgpdConsent extends Model
     }
 
     /**
-     * A confirmação ao proprietário que assinou, com o link de retirada. Também
-     * sai quando o email dele é corrigido (LF-100646), para o endereço actual
-     * do processo. True só quando saiu.
+     * A confirmação ao proprietário que assinou, com o link de retirada.
      */
     public function sendConfirmedEmail(): bool
     {
@@ -99,6 +97,29 @@ class RealEstateRgpdConsent extends Model
             ], $process, $email);
         } catch (\Throwable $e) {
             Log::warning('real_estate_rgpd_consent_confirmed não enviado', ['consent_id' => $this->id, 'error' => $e->getMessage()]);
+
+            return false;
+        }
+    }
+
+    /**
+     * LF-100646 — o email do proprietário foi corrigido e o token rodou: o aviso
+     * e o link novo, sem nenhum dado dele (o endereço pode estar mal escrito).
+     */
+    public function sendLinkReissuedEmail(string $email): bool
+    {
+        try {
+            if (! EmailNotificationService::addressesClient('real_estate_rgpd_consent_confirmed', $this->process, $email)) {
+                return false;
+            }
+
+            return (bool) EmailNotificationService::send('real_estate_rgpd_consent_confirmed', [
+                'link_reissued' => true,
+                'email_brand' => 'real_estate',
+                'rgpd_withdraw_url' => route('public.real-estate-rgpd.show', ['token' => $this->token]),
+            ], $this->process, $email);
+        } catch (\Throwable $e) {
+            Log::warning('Novo link RGPD do proprietário não enviado', ['consent_id' => $this->id, 'error' => $e->getMessage()]);
 
             return false;
         }

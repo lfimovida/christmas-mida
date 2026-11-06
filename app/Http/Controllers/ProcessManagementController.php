@@ -7022,15 +7022,15 @@ class ProcessManagementController extends Controller
                 ->update(['superseded_at' => now()]);
 
             // LF-100646: os links já entregues ficaram na caixa antiga. Os novos
-            // seguem no próximo envio; o de retirada segue já, na confirmação.
-            $confirmation = $proposal->rotateClientLinksFor($holder);
+            // seguem no próximo envio; o de retirada segue já.
+            $reissue = $proposal->rotateClientLinksFor($holder);
 
-            if ($confirmation === false) {
-                return redirect()->back()->with('warning', 'Titular atualizado e links anteriores desativados, mas o email com o novo link de retirada do RGPD não saiu: o cliente não tem esse link até ao próximo email do processo. Verifique as Definições de Email e avise o cliente.');
-            }
-
-            return redirect()->back()->with('success', 'Titular atualizado. Como o email mudou, os links enviados para o endereço anterior deixaram de funcionar. Se houver pedidos em curso, reenvie-os a partir do processo.'
-                . ($confirmation ? ' A confirmação do RGPD, com o novo link de retirada, foi enviada para o novo endereço.' : ''));
+            return match ($reissue) {
+                'failed' => redirect()->back()->with('warning', 'Titular atualizado e links anteriores desativados, mas o email com o novo link de retirada do RGPD não saiu: o cliente não tem esse link até ao próximo email do processo. Verifique as Definições de Email e avise o cliente.'),
+                'shared_address' => redirect()->back()->with('warning', 'Titular atualizado e links anteriores desativados. O novo endereço é partilhado com outro titular, por isso o link de retirada do RGPD não foi enviado e os emails seguintes também não o levam. Corrija o email ou avise o cliente de que pode pedir a retirada à equipa.'),
+                default => redirect()->back()->with('success', 'Titular atualizado. Como o email mudou, os links enviados para o endereço anterior deixaram de funcionar. Se houver pedidos em curso, reenvie-os a partir do processo.'
+                    . ($reissue === 'sent' ? ' O novo link para consultar ou retirar o consentimento foi enviado para o novo endereço.' : '')),
+            };
         }
 
         return redirect()->back()->with('success', 'Account holder updated successfully');

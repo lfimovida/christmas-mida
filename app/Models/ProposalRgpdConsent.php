@@ -214,8 +214,7 @@ class ProposalRgpdConsent extends Model
 
     /**
      * Confirmation email to the holder that signed: UX feedback and RGPD
-     * evidence (Art. 7.1), and it carries the withdrawal link. Also sent when
-     * his email is corrected (LF-100646). True only when it went out.
+     * evidence (Art. 7.1), and it carries the withdrawal link.
      */
     public function sendConfirmedEmail(?string $marketingUnsubscribeUrl = null): bool
     {
@@ -274,6 +273,41 @@ class ProposalRgpdConsent extends Model
             ]);
 
             return false;
+        }
+    }
+
+    /**
+     * LF-100646 — o email do titular foi corrigido e o token rodou: o aviso e o
+     * link novo, sem nenhum dado dele (o endereço pode estar mal escrito).
+     * Numa caixa partilhada com outro titular não há link (LF-252).
+     *
+     * @return string 'sent' | 'failed' | 'shared_address'
+     */
+    public function sendLinkReissuedEmail(): string
+    {
+        try {
+            $proposal = $this->proposal;
+            if (self::withdrawUrlForHolder($proposal, $this->account_holder_id) === null) {
+                return 'shared_address';
+            }
+            if (! \App\Services\EmailNotificationService::addressesClient('rgpd_consent_confirmed', $proposal, (string) $this->currentEmail())) {
+                return 'failed';
+            }
+
+            return \App\Services\EmailNotificationService::send(
+                'rgpd_consent_confirmed',
+                [
+                    'link_reissued'     => true,
+                    'proposal_id'       => $this->proposal_id,
+                    'rgpd_withdraw_url' => route('public.rgpd.show', ['token' => $this->token]),
+                ],
+                $proposal,
+                $this->currentEmail()
+            ) ? 'sent' : 'failed';
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to send the reissued RGPD link', ['consent_id' => $this->id, 'error' => $e->getMessage()]);
+
+            return 'failed';
         }
     }
 

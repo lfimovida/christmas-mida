@@ -486,6 +486,33 @@ class EmailNotificationService
      *
      * @return array<int,string>
      */
+    public static function addressesClient(string $typeKey, ?Model $relatedModel, string $clientEmail): bool
+    {
+        // LF-100646 — o envio chega mesmo ao cliente? Quem diz à equipa «foi
+        // enviado ao novo endereço» pergunta isto, porque send() devolve true
+        // também quando só as cópias internas saíram.
+        try {
+            $setting = EmailNotificationType::where('key', $typeKey)->where('is_active', true)->first()?->setting;
+            if (! $setting || ! $setting->is_enabled) {
+                return false;
+            }
+            $client = mb_strtolower(trim($clientEmail));
+
+            foreach (self::getRecipients($setting->loadMissing('notificationType'), $relatedModel, $clientEmail) as $recipient) {
+                $address = $recipient instanceof User ? $recipient->email : (is_string($recipient) ? $recipient : null);
+                if ($address !== null && mb_strtolower(trim($address)) === $client) {
+                    return true;
+                }
+            }
+
+            return false;
+        } catch (\Throwable $e) {
+            Log::warning("Could not resolve recipients of '{$typeKey}': " . $e->getMessage());
+
+            return false;
+        }
+    }
+
     public static function recipientKeys(string $typeKey, ?Model $relatedModel = null, ?int $excludeUserId = null): array
     {
         try {

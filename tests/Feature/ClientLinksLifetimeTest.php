@@ -253,7 +253,7 @@ class ClientLinksLifetimeTest extends TestCase
         $old = route('public.rgpd.show', ['token' => $consent->token]);
 
         $this->correctEmail($proposal, $holder, 'novo@invalid.example')
-            ->assertSessionHas('success', fn ($m) => str_contains($m, 'foi enviada para o novo endereço'));
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'foi enviado para o novo endereço'));
         auth()->logout();
 
         $new = route('public.rgpd.show', ['token' => $consent->fresh()->token]);
@@ -283,7 +283,7 @@ class ClientLinksLifetimeTest extends TestCase
         $proposal = $this->makeCreditProcess();
 
         $this->correctEmail($proposal, $this->holder($proposal, true), 'novo@invalid.example')
-            ->assertSessionHas('success', fn ($m) => ! str_contains($m, 'foi enviada'));
+            ->assertSessionHas('success', fn ($m) => ! str_contains($m, 'foi enviado'));
 
         $this->assertSame([], $this->sent);
     }
@@ -448,7 +448,7 @@ class ClientLinksLifetimeTest extends TestCase
 
         $this->actingAs($this->ceo)->patch(route('real-estate.process.update-owner', ['id' => $process->id]), [
             'owner_name' => $process->owner_name, 'owner_email' => 'novo@invalid.example', 'owner_phone' => '912345678',
-        ])->assertSessionHas('success', fn ($m) => str_contains($m, 'reenvie-os') && str_contains($m, 'foi enviada para o novo endereço'));
+        ])->assertSessionHas('success', fn ($m) => str_contains($m, 'reenvie-os') && str_contains($m, 'foi enviado para o novo endereço'));
         auth()->logout();
 
         $new = route('public.real-estate-rgpd.show', ['token' => $consent->fresh()->token]);
@@ -465,7 +465,7 @@ class ClientLinksLifetimeTest extends TestCase
 
         $this->actingAs($this->ceo)->patch(route('real-estate.process.update-owner', ['id' => $process->id]), [
             'owner_name' => $process->owner_name, 'owner_email' => '', 'owner_phone' => '912345678',
-        ])->assertSessionHas('warning', fn ($m) => str_contains($m, 'não saiu'));
+        ])->assertSessionHas('warning', fn ($m) => str_contains($m, 'Preencha o email') && ! str_contains($m, 'próximo email'));
 
         $this->assertSame([], $this->sent);
     }
@@ -507,6 +507,118 @@ class ClientLinksLifetimeTest extends TestCase
         $this->assertSame($proposal->docs_request_token, $proposal->fresh()->docs_request_token);
         $this->assertSame($consent->token, $consent->fresh()->token);
         $this->assertSame([], $this->sent);
+    }
+
+    public function test_clearing_the_email_with_nothing_signed_asks_for_the_address_not_a_resend(): void
+    {
+        $process = $this->makeProcess($this->userWithRole('Consultant'), ['stage' => 'Angariação do Imóvel']);
+
+        $this->actingAs($this->ceo)->patch(route('real-estate.process.update-owner', ['id' => $process->id]), [
+            'owner_name' => $process->owner_name, 'owner_email' => '', 'owner_phone' => '912345678',
+        ])->assertSessionHas('success', fn ($m) => str_contains($m, 'Preencha o email') && ! str_contains($m, 'reenvie-os'));
+
+        $this->assertSame([], $this->sent);
+    }
+
+    public function test_the_reissued_owner_mail_carries_the_link_and_no_personal_data(): void
+    {
+        $process = $this->ownerProcess();
+        $consent = $process->activeRgpdConsent();
+        $consent->update(['client_nif' => '123456789', 'client_phone' => '919876543', 'client_name' => 'Maria Reservada']);
+        $process->forceFill(['owner_name' => 'Maria Reservada', 'owner_nif' => '123456789', 'owner_phone' => '919876543'])->save();
+
+        $this->actingAs($this->ceo)->patch(route('real-estate.process.update-owner', ['id' => $process->id]), [
+            'owner_name' => 'Maria Reservada', 'owner_email' => 'novo@invalid.example', 'owner_phone' => '919876543',
+        ])->assertSessionHasNoErrors();
+
+        $html = html_entity_decode($this->sent['novo@invalid.example']);
+        $this->assertStringContainsString(route('public.real-estate-rgpd.show', ['token' => $consent->fresh()->token]), $html);
+        foreach (['123456789', '919876543', 'Maria Reservada', 'Obrigado'] as $absent) {
+            $this->assertStringNotContainsString($absent, $html);
+        }
+        $this->assertStringContainsString('foi atualizado para este endereço', $html);
+    }
+
+    public function test_the_reissued_holder_mail_carries_the_link_and_no_personal_data(): void
+    {
+        $proposal = $this->makeCreditProcess();
+        $holder = $this->holder($proposal, true);
+        $consent = $this->signedConsent($proposal, $holder);
+        $consent->update(['client_nif' => '123456789', 'client_phone' => '919876543', 'client_name' => 'Joana Reservada']);
+
+        $this->correctEmail($proposal, $holder, 'novo@invalid.example')->assertSessionHasNoErrors();
+
+        $html = html_entity_decode($this->sent['novo@invalid.example']);
+        $this->assertStringContainsString(route('public.rgpd.show', ['token' => $consent->fresh()->token]), $html);
+        foreach (['123456789', '919876543', 'Joana Reservada', 'Obrigado', 'pedido de documentos'] as $absent) {
+            $this->assertStringNotContainsString($absent, $html);
+        }
+        $this->assertStringContainsString('foi atualizado para este endereço', $html);
+    }
+
+    public function test_a_copy_of_the_reissued_mail_carries_no_link(): void
+    {
+        $this->mixedCopies('rgpd_consent_confirmed');
+        $proposal = $this->makeCreditProcess();
+        $holder = $this->holder($proposal, true);
+        $consent = $this->signedConsent($proposal, $holder);
+
+        $this->correctEmail($proposal, $holder, 'novo@invalid.example')->assertSessionHasNoErrors();
+
+        $this->assertStringNotContainsString((string) $consent->fresh()->token, $this->sent['copia@invalid.example']);
+        $this->assertStringContainsString('Cópia interna', html_entity_decode($this->sent['copia@invalid.example']));
+    }
+
+    public function test_correcting_to_an_address_shared_with_a_co_holder_sends_no_link(): void
+    {
+        $proposal = $this->makeCreditProcess();
+        $holder = $this->holder($proposal, true);
+        $this->signedConsent($proposal, $holder);
+
+        $this->correctEmail($proposal, $holder, 'segundo@invalid.example')
+            ->assertSessionHas('warning', fn ($m) => str_contains($m, 'partilhado'))
+            ->assertSessionMissing('success');
+
+        $this->assertSame([], $this->sent);
+    }
+
+    /** A rede do LF-100152 junta o cliente a uma linha antiga: o flash diz a verdade. */
+    public function test_a_row_without_form_email_still_reaches_the_client_so_the_claim_holds(): void
+    {
+        EmailNotificationType::where('key', 'rgpd_consent_confirmed')->firstOrFail()->setting->update([
+            'is_enabled' => true,
+            'recipient_type' => 'roles',
+            'recipient_roles' => ['CreditManager'],
+            'user_related_field' => null,
+        ]);
+        $this->userWithRole('CreditManager', null, ['email' => 'gestora@invalid.example']);
+        $proposal = $this->makeCreditProcess();
+        $holder = $this->holder($proposal, true);
+        $this->signedConsent($proposal, $holder);
+
+        $this->correctEmail($proposal, $holder, 'novo@invalid.example')
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'foi enviado para o novo endereço'));
+
+        $this->assertArrayHasKey('novo@invalid.example', $this->sent);
+    }
+
+    public function test_the_expiry_job_warns_a_co_holder_at_his_current_address(): void
+    {
+        $proposal = $this->makeCreditProcess(['stage' => 'RGPD enviado', 'docs_request_token' => null, 'bank_choice_token' => null]);
+        (new ProposalStatus)->forceFill(['slug' => 'funding-rgpd-rejected', 'name' => 'Recusado RGPD', 'business_sector_id' => 2])->save();
+        $first = $this->holder($proposal, true);
+        $second = $this->holder($proposal, false);
+        ProposalRgpdConsent::create([
+            'proposal_id' => $proposal->id, 'account_holder_id' => $first->id, 'client_email' => $first->email,
+            'client_name' => $first->name, 'sent_at' => now()->subDays(30),
+        ]);
+        $this->signedConsent($proposal, $second);
+        $second->forceFill(['email' => 'novo-segundo@invalid.example'])->save();
+
+        $this->artisan('rgpd:check-expired')->assertSuccessful();
+
+        $this->assertArrayHasKey('novo-segundo@invalid.example', $this->sent);
+        $this->assertArrayNotHasKey('segundo@invalid.example', $this->sent);
     }
 
     // ——— Lead 20: cópias ———
