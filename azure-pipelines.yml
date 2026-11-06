@@ -72,7 +72,6 @@ stages:
     condition: succeeded('Build_Dev')
     variables:
       - group: LfDevSettings
-      - group: TailscaleCI
       # coolify.outsmart.is still resolves to cockpit (100.64.0.14) on headscale,
       # which no longer answers on :8000 since Coolify moved to coolify-central
       # (HZ-100060). Same address the other projects' prod pipelines use. Prod

@@ -174,7 +174,8 @@ steps:
     displayName: 'Coolify deploy + probe'
     env:
       COOLIFY_TOKEN: ${{ parameters.coolifyToken }}
-      HS_AUTHKEY: $(HS_AUTHKEY)
+      ${{ if eq(parameters.viaTailnet, true) }}:
+        HS_AUTHKEY: $(HS_AUTHKEY)
       ${{ if eq(parameters.predeployBackup, true) }}:
         PREDEPLOY_BACKUP: 'yes'
         PREDEPLOY_SSH_KEY_B64: $(PREDEPLOY_SSH_KEY_B64)
