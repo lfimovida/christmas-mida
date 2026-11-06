@@ -100,11 +100,13 @@ Schedule::command('reminders:credit-process')
 // Client birthday reminders. Runs daily; the command itself applies the
 // weekend/holiday "previous business day" shift and the lead + day-of offsets,
 // and is idempotent via the reminder_logs ledger.
+// LF-1635: hourly through the day, so an email postponed because the mail server
+// was down at 07:15 goes out when it returns (the reminder is only due that day).
 Schedule::command('reminders:send-birthdays')
-    ->dailyAt('07:15')
+    ->cron('15 7-20 * * *') // 07:15 (as before), then hourly until 20:15
     ->timezone('Europe/Lisbon')
     ->onOneServer()
-    ->withoutOverlapping();
+    ->withoutOverlapping(55);
 
 // Email dos processos (LF-100372): lê as caixas ligadas pelas gestoras. Cada
 // caixa tem a sua vez (next_poll_at, PROCESS_EMAIL_POLL_MINUTES) e a sua espera
